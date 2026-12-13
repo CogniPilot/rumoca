@@ -251,6 +251,34 @@ impl SourceMap {
         self.storage.name_to_id.clone()
     }
 
+    /// A copy holding only the sources whose names `keep` accepts, each under
+    /// its own id, so spans into a kept source still resolve.
+    pub fn retaining(&self, mut keep: impl FnMut(&str) -> bool) -> Self {
+        let files: Vec<_> = self
+            .storage
+            .files
+            .iter()
+            .filter(|(_, name, _)| keep(name))
+            .cloned()
+            .collect();
+        let name_to_id = files
+            .iter()
+            .map(|(id, name, _)| (name.clone(), *id))
+            .collect();
+        let id_to_index = files
+            .iter()
+            .enumerate()
+            .map(|(index, (id, _, _))| (*id, index))
+            .collect();
+        Self {
+            storage: Arc::new(SourceMapStorage {
+                files,
+                name_to_id,
+                id_to_index,
+            }),
+        }
+    }
+
     /// Return a copy that preserves source-id/name mappings but omits source text.
     pub fn without_source_contents(&self) -> Self {
         let files = self

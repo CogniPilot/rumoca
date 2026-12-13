@@ -1514,6 +1514,7 @@ mod tests {
     mod recursion;
     mod reduction_extrema;
     mod scalar_boundary;
+    mod self_compare;
     mod shared_values;
     mod static_assertions;
     mod table_sharing;

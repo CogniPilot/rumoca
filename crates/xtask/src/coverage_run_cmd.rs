@@ -90,7 +90,7 @@ mod tests {
                 "--tests",
                 "--no-report",
                 "--features",
-                "rumoca-bind-wasm/native-assignments",
+                "rumoca-bind-wasm/native-assignments,rumoca-bind-wasm/sim-rk45",
             ]
         );
         assert_eq!(

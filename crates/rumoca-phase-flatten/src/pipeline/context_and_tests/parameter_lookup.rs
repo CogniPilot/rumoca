@@ -61,7 +61,7 @@ impl Context {
             functions: rustc_hash::FxHashMap::default(),
             function_result_shapes: crate::function_precollect::FunctionResultShapes::default(),
             record_aliases: rustc_hash::FxHashMap::default(),
-            component_members: component_member_scope::ComponentMemberScopes::default(),
+            component_members: std::sync::Arc::default(),
             vcg_is_root: rustc_hash::FxHashMap::default(),
             vcg_rooted: rustc_hash::FxHashMap::default(),
             cardinality_counts: rustc_hash::FxHashMap::default(),

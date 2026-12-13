@@ -71,7 +71,9 @@ pub mod source_roots {
     pub use crate::package_layout::PackageLayoutError;
     pub use crate::portable_source_root_cache::{
         PortableSourceRoot, PortableSourceRootCacheIssue, PortableSourceRootCacheReport,
-        decode_source_root_snapshot, encode_source_root_snapshot, write_portable_source_root_cache,
+        SnapshotTrees, decode_source_root_snapshot, encode_parsed_source_documents,
+        encode_source_root_snapshot, write_model_source_root_cache,
+        write_portable_source_root_cache,
     };
     pub use crate::session::SourceRootRefreshPlan;
     pub use crate::source_root_cache::{

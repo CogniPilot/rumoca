@@ -415,7 +415,7 @@ Defines state-to-state transitions with priority and timing control.
 | INST-016 | Conditional evaluable | §4.5 | "Condition expression must be evaluable Boolean scalar" |
 | INST-017 | Conditional no redeclare | §4.5 | "Redeclaration shall not include a condition attribute" |
 | INST-018 | Outer same class | §5.4 | "Two outer declarations with same name but different classes is error" |
-| INST-019 | Outer partial error | §5.4 | "Outer of partial class is error" |
+| INST-019 | Outer partial error | §5.4 | "Outer of partial class is error only without a matching inner (its inner cannot be created); a matched outer may be partial" |
 | INST-020 | Inner/outer connector | §4.8 | "Inner/outer component shall not have top-level public connectors containing inputs" |
 | INST-021 | Lookup non-partial | §5.3 | "Class looked inside shall not be partial in simulation model" |
 | INST-022 | Constant not redeclared | §7.3.3 | "An element declared as constant cannot be redeclared" |
@@ -557,7 +557,7 @@ Defines state-to-state transitions with priority and timing control.
 | ALG-001 | No equation syntax | §11 | "Equation equality = shall not be used in an algorithm section" |
 | ALG-002 | LHS component types | §11.1 | "Only type, record, operator record, connector may appear as left-hand-side" |
 | ALG-003 | For event evaluable | §11.2 | "If for-statement contains event-generating expressions, index shall be evaluable" |
-| ALG-004 | For no array overwrite | §11.2 | "No assignments to entire arrays subscripted with loop variable inside for" |
+| ALG-004 | For no array overwrite | §11.2.2.1 | "There may not be assignments to the entire arrays that are subscripted with IDENT inside the loop". This belongs to implicit iteration ranges (`for i loop`); with an explicit range a whole-array assignment in the body is an ordinary sequential statement. |
 | ALG-005 | While scalar Boolean | §11.2 | "Expression of while-statement shall be a scalar Boolean expression" |
 | ALG-006 | While no events | §11.2 | "Event-generating expressions not allowed in while condition or body" |
 | ALG-007 | When not in function | §11.2 | "When-statement shall not be used inside a function class" |

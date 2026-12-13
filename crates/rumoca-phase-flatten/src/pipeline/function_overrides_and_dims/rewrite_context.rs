@@ -79,11 +79,20 @@ impl<'a> FunctionOverrideRewriteContext<'a> {
         let relative = ComponentPath::from_reference(reference)
             .parent()
             .expect("a receiver has at least one path part");
+        // MLS §5.3: the receiver is the nearest enclosing instance of that name,
+        // whether or not it selects function modifications; a farther one of the
+        // same name (an unrelated top-level `world`) never stands in for it.
         let mut enclosing = Some(self.active_scope.clone());
         while let Some(scope) = enclosing {
             let path = scope.join(&relative);
             if let Some(selected) = overrides.get(&path) {
                 return (Some(selected), path);
+            }
+            if self
+                .component_members
+                .is_some_and(|members| members.contains_component_path(&path))
+            {
+                return (None, path);
             }
             enclosing = scope.parent();
         }

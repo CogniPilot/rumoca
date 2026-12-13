@@ -197,6 +197,16 @@ pub fn set_numerics(enabled: bool) {
 #[cfg(test)]
 pub(crate) static NUMERICS_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// Holds [`NUMERICS_TEST_LOCK`]: taken by a test that flips the switch, and by
+/// a test whose result depends on it (a prebuilt artifact's key records it),
+/// so neither sees the other's setting mid-run.
+#[cfg(all(test, feature = "sim-rk45"))]
+pub(crate) fn numerics_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    NUMERICS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Whether [`set_numerics`] put the embedded numerics on the path.
 pub(crate) fn numerics_enabled() -> bool {
     NUMERICS.load(std::sync::atomic::Ordering::Relaxed)

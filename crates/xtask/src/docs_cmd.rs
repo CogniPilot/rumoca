@@ -227,7 +227,12 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
         source_root_specs.push((source_root.key.to_string(), source.to_path_buf()));
         let dedicated_cache = if source_root.key == "modelica/Rumoca" {
             let path = out_dir.join("rumoca.bin.gz");
-            build_source_root_cache(root, &path, &[(source_root.key.to_owned(), source.clone())])?;
+            build_source_root_cache(
+                root,
+                &path,
+                &[(source_root.key.to_owned(), source.clone())],
+                None,
+            )?;
             Some(fingerprint_cache(&path)?)
         } else {
             workspace_roots.push(source_root.key.to_string());
@@ -241,14 +246,16 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
     }
 
     let cache_path = out_dir.join(SOURCE_ROOT_CACHE_FILE);
-    build_source_root_cache(root, &cache_path, &source_root_specs)?;
+    build_source_root_cache(root, &cache_path, &source_root_specs, None)?;
+    let scenarios = scenario_closures(root, out_dir, &source_root_specs)?;
     // The builder writes the cache only when at least one file parses, so its
     // presence is the signal for whether the manifest should advertise it.
     let cache_present = cache_path.is_file();
     let manifest = json!({
         "version": 1,
         "cache": if cache_present { Some(fingerprint_cache(&cache_path)?) } else { None },
-        "roots": roots
+        "roots": roots,
+        "scenarios": scenarios
     });
     fs::write(
         out_dir.join("manifest.json"),
@@ -261,6 +268,102 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
         )
     })?;
     Ok(workspace_roots)
+}
+
+/// One cache per scenario a guide page runs (its `rumoca-live-scenario:`
+/// directive) that names source roots: only the library
+/// documents its model reads, with their parsed trees, so the guide runs an
+/// unedited example without parsing the libraries. The scenario's own model
+/// is the editor's text, so it's an entry: read for the closure, not cached.
+/// Maps each scenario's path below the staged examples to its cache file.
+fn scenario_closures(
+    root: &Path,
+    out_dir: &Path,
+    source_root_specs: &[(String, std::path::PathBuf)],
+) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let examples = out_dir
+        .parent()
+        .context("the staged source roots have no examples directory")?;
+    let mut scenarios = Vec::new();
+    for relative in page_scenarios(&root.join(USER_GUIDE_DIR).join("src"))? {
+        let scenario = examples.join(&relative);
+        anyhow::ensure!(
+            scenario.is_file(),
+            "a guide page runs {relative}, which isn't among the staged examples"
+        );
+        scenarios.push(scenario);
+    }
+    let mut closures = serde_json::Map::new();
+    for scenario in scenarios {
+        let text = fs::read_to_string(&scenario)
+            .with_context(|| format!("failed to read {}", scenario.display()))?;
+        let config: toml::Value = toml::from_str(&text)
+            .with_context(|| format!("failed to parse {}", scenario.display()))?;
+        let names_roots = config
+            .get("source_roots")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|roots| !roots.is_empty());
+        let model = config.get("model");
+        let name = model
+            .and_then(|model| model.get("name"))
+            .and_then(toml::Value::as_str);
+        let file = model
+            .and_then(|model| model.get("file"))
+            .and_then(toml::Value::as_str);
+        let (true, Some(name), Some(file)) = (names_roots, name, file) else {
+            continue;
+        };
+        let entry = scenario
+            .parent()
+            .context("a scenario file has no directory")?
+            .join(file);
+        let key = scenario
+            .strip_prefix(examples)
+            .context("a scenario is outside the staged examples")?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let path = out_dir.join("closure.bin.gz");
+        build_source_root_cache(root, &path, source_root_specs, Some((name, &entry)))
+            .with_context(|| format!("failed to build the closure for {key} ({name})"))?;
+        let cache = fingerprint_cache(&path)
+            .with_context(|| format!("no closure was written for {key} ({name})"))?;
+        closures.insert(key, json!(cache));
+    }
+    Ok(closures)
+}
+
+/// The scenarios the guide's pages run: each `rumoca-live-scenario:` path
+/// below `repo-examples/`, from every page under `dir`, sorted and once each.
+fn page_scenarios(dir: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let mut scenarios = std::collections::BTreeSet::new();
+    for entry in sorted_dir_entries(dir)? {
+        let path = entry.path();
+        if path.is_dir() {
+            scenarios.extend(page_scenarios(&path)?);
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            let page = fs::read_to_string(&path)
+                .with_context(|| format!("failed to read {}", path.display()))?;
+            scenarios.extend(scenarios_on_page(&page));
+        }
+    }
+    Ok(scenarios)
+}
+
+/// The `rumoca-live-scenario:` targets on one page that are staged examples
+/// (below `repo-examples/`). A scenario kept in a page's own assets has no
+/// staged path, so the page never asks for its closure; it's skipped.
+fn scenarios_on_page(page: &str) -> Vec<String> {
+    page.lines()
+        .filter_map(|line| {
+            line.split_once("rumoca-live-scenario:")
+                .map(|(_, target)| target.trim())
+        })
+        .filter_map(|target| {
+            target
+                .split_once("repo-examples/")
+                .map(|(_, relative)| relative.to_owned())
+        })
+        .collect()
 }
 
 fn fingerprint_cache(path: &Path) -> Result<String> {
@@ -276,6 +379,7 @@ fn build_source_root_cache(
     root: &Path,
     cache_path: &Path,
     source_root_specs: &[(String, std::path::PathBuf)],
+    model: Option<(&str, &Path)>,
 ) -> Result<()> {
     if source_root_specs.is_empty() {
         return Ok(());
@@ -287,8 +391,11 @@ fn build_source_root_cache(
         .arg("rumoca-compile")
         .arg("--bin")
         .arg("rumoca-source-root-cache")
-        .arg("--")
-        .arg(cache_path);
+        .arg("--");
+    if let Some((name, entry)) = model {
+        cmd.arg("--model").arg(name).arg("--entry").arg(entry);
+    }
+    cmd.arg(cache_path);
     for (key, path) in source_root_specs {
         cmd.arg(key).arg(path);
     }
@@ -378,5 +485,28 @@ fn urls_for_book(book: DocsBook) -> Vec<(&'static str, &'static str)> {
         ],
         DocsBook::User => vec![("User guide", USER_GUIDE_URL)],
         DocsBook::Dev => vec![("Developer guide", DEV_GUIDE_URL)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_name_the_scenarios_they_run() {
+        let page = "Intro\n// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.pidmsl.toml\n\
+                    text\n// rumoca-live-scenario: ../../repo-examples/interactive/rover/rumoca-scenario.toml\n";
+        assert_eq!(
+            scenarios_on_page(page),
+            [
+                "simulation/rumoca-scenario.pidmsl.toml",
+                "interactive/rover/rumoca-scenario.toml"
+            ]
+        );
+        // A page's own asset scenario has no staged path and no closure.
+        assert!(
+            scenarios_on_page("// rumoca-live-scenario: ./assets/balloon/rumoca-scenario.toml\n")
+                .is_empty()
+        );
     }
 }

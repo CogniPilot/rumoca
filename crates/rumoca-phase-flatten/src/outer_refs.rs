@@ -24,6 +24,18 @@ pub(crate) fn redirect_outer_variable_refs(
     }
 }
 
+/// Redirect outer-prefixed VarRef names in one binding written after
+/// [`redirect_outer_variable_refs`] ran, such as an array comprehension
+/// expanded once its ranges are known (MLS §5.4).
+pub(crate) fn redirect_outer_binding(
+    binding: &mut rumoca_core::Expression,
+    outer_to_inner: &IndexMap<ComponentPath, ComponentPath>,
+) {
+    if !outer_to_inner.is_empty() {
+        redirect_flat_expr(binding, outer_to_inner);
+    }
+}
+
 /// Redirect outer-prefixed VarRef names in flattened equations and algorithms
 /// (MLS §5.4).
 ///

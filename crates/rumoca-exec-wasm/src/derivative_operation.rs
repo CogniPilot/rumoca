@@ -1,16 +1,14 @@
 //! Unactivated code product for one complete original causal FMI derivative.
 #[cfg(feature = "precompiled-programs")]
 mod artifact;
+use crate::CheckedNativeWasmCapacityPolicy;
 use crate::{CompiledNativeCallProgramWasm, WasmCompileError};
 #[cfg(feature = "precompiled-programs")]
 pub use artifact::{
     BoundFmiDerivativeOperation, FmiDerivativeCall, FmiDerivativeFailure, FmiKinematicCall,
     PrecompiledFmiDerivativeOperation,
 };
-use rumoca_ir_solve::{
-    CheckedNativeWasmCapacityPolicy,
-    fmi::{FmiDerivativeCausalOperation, FmiDerivativeWorkspace},
-};
+use rumoca_ir_solve::fmi::{FmiDerivativeCausalOperation, FmiDerivativeWorkspace};
 
 pub struct CompiledFmiDerivativeOperationWasm {
     #[cfg(feature = "precompiled-programs")]
@@ -82,9 +80,13 @@ pub fn compile_fmi_derivative_operation_wasm(
                 .chain(std::iter::once(&values))
                 .chain(kinematic.iter())
                 .map(|p| p.scratch_bytes()),
-            CheckedNativeWasmCapacityPolicy::default(),
         )
         .map_err(|e| WasmCompileError::Input(e.to_string()))?;
+    // Solve IR states the workspace demand; the deployment bound is this
+    // target's policy.
+    CheckedNativeWasmCapacityPolicy::default()
+        .require_public_bytes(control.workspace().bytes())
+        .map_err(WasmCompileError::Input)?;
     let workspace = control.workspace();
     let bytes = crate::emit::derivative_operation::emit(operation, &control);
     Ok(CompiledFmiDerivativeOperationWasm {

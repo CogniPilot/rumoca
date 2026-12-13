@@ -888,6 +888,9 @@ fn cmd_coverage_run(args: CoverageRunArgs) -> Result<()> {
     fs::create_dir_all(&output_dir)
         .with_context(|| format!("failed to create {}", output_dir.display()))?;
 
+    // The feature-gated bind-wasm rows compile models against the pinned MSL
+    // and CMM, the same libraries the workspace test lane ensures.
+    modelica_dependency_cache::ensure_example_libraries(&root, false)?;
     let cargo_args = coverage_run_cmd::cargo_args(&args);
     let mut runbook = String::new();
     runbook.push_str("# rumoca coverage runbook\n");

@@ -484,3 +484,75 @@ fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
         );
     }
 }
+
+const EXTENDS_UNKNOWN_ELEMENT: &str = r#"
+model Redecl
+  model Base
+    parameter Real k = 1;
+    Real x;
+  equation
+    x = k;
+  end Base;
+  model Derived
+    extends Base(roach = 2);
+  end Derived;
+  Derived d;
+end Redecl;
+"#;
+
+const EXTENDS_KNOWN_ELEMENTS: &str = r#"
+model Redecl
+  type Length
+    extends Real(unit = "m", nominal = 2);
+  end Length;
+  record Gains
+    Real p = 1;
+  end Gains;
+  model Root
+    parameter Real k = 1;
+  end Root;
+  model Base
+    extends Root;
+    parameter Gains g;
+    Length x;
+  equation
+    x = k*g.p;
+  end Base;
+  model Derived
+    extends Base(k = 3, g(p = 2), x(start = 1));
+  end Derived;
+  Derived d;
+end Redecl;
+"#;
+
+#[test]
+fn an_extends_modification_of_an_unknown_element_is_refused_by_name() {
+    let Err(error) = compile_redeclaration(EXTENDS_UNKNOWN_ELEMENT) else {
+        panic!("roach is not an element of Base");
+    };
+    let CompilerError::CompileDiagnosticsError { failures, .. } = error else {
+        panic!("expected the instantiation diagnostic, got {error:?}");
+    };
+    assert!(
+        failures.iter().any(|failure| {
+            failure.error_code.as_deref() == Some("EI002") && failure.error.contains("`roach")
+        }),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn extends_modifications_of_inherited_components_and_attributes_stay_legal() {
+    let compiled = compile_redeclaration(EXTENDS_KNOWN_ELEMENTS)
+        .expect("k (inherited), g(p) (nested) and the Real attributes are elements");
+    let mut simulation = SimulationSession::new(&compiled.dae, SimOptions::default())
+        .expect("initialize the extended model");
+    simulation
+        .advance_to(0.1)
+        .expect("advance the extended model");
+    let value = simulation
+        .get("d.x")
+        .expect("read d.x")
+        .expect("d.x is visible");
+    assert_eq!(value.to_bits(), 6.0_f64.to_bits());
+}

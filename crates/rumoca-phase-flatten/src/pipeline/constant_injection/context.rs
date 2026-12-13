@@ -175,7 +175,11 @@ pub(crate) struct Context {
     ///
     /// Flatten qualification uses this to apply MLS §5.3 direct-member lookup
     /// before imports without recovering hierarchy from rendered flat names.
-    pub(crate) component_members: super::super::component_member_scope::ComponentMemberScopes,
+    /// Built once per instantiation and only read afterwards; shared so a
+    /// class instance's function rewrite can resolve receivers while the
+    /// context itself is borrowed mutably.
+    pub(crate) component_members:
+        std::sync::Arc<super::super::component_member_scope::ComponentMemberScopes>,
     /// VCG isRoot results: path -> true if this node is the root of its component (MLS §9.4).
     pub vcg_is_root: rustc_hash::FxHashMap<String, bool>,
     /// VCG rooted results: path -> true if this node is on the "rooted" side (MLS §9.4).

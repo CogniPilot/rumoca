@@ -309,11 +309,10 @@ fn real_inner_wins_over_synthesis() {
     );
 }
 
-/// MLS §5.4: an outer whose class is partial cannot be synthesized. rumoca
-/// already rejects a partial-class outer in the resolve phase (ER005) before
-/// synthesis is reached, so the compiler never papers over it with a default
-/// inner. `retry_with_synthetic_inners` keeps a defensive EI012 backstop should
-/// such a declaration ever reach it.
+/// MLS §5.4: an outer whose class is partial cannot be synthesized. An outer
+/// may be of a partial class, so resolve accepts the declaration; with no
+/// matching inner, synthesis would instantiate the partial class and is refused
+/// (EI012) rather than papered over with a default inner.
 #[test]
 fn unmatched_outer_of_partial_class_is_rejected() {
     let source = r"
@@ -330,15 +329,11 @@ fn unmatched_outer_of_partial_class_is_rejected() {
             Uses uses;
         end Root;
     ";
-    let file_name = "<conditional_outer_test>";
-    let stored = parse_to_ast(source, file_name).expect("parse should succeed");
-    let mut tree = ast::ClassTree::from_parsed(stored);
-    tree.source_map.add(file_name, source);
-    let error = resolve(ast::ParsedTree::new(tree))
-        .expect_err("a partial-class outer must be rejected, not synthesized");
+    let error = instantiate_result(source, "Root")
+        .expect_err("a partial-class outer with no inner must be rejected, not synthesized");
     assert!(
-        error.iter().any(|diag| diag.message.contains("partial")),
-        "expected a partial-class rejection, got: {error:?}"
+        matches!(*error, InstantiateError::PartialClassInstantiation { .. }),
+        "expected EI012, got: {error:?}"
     );
 }
 

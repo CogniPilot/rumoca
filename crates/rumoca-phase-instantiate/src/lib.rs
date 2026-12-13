@@ -912,12 +912,15 @@ fn extract_instance_connections(
         effective_components,
         resolve_class_components: resolve_effective_components_for_eval,
     };
+    let rank =
+        |names: &[&str]| connections::declared_component_rank(tree, effective_components, names);
     connections::extract_connections_with_evaluator(
         equations,
         prefix,
         params,
         &tree.source_map,
         &|expression| rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression),
+        &rank,
     )
 }
 
@@ -1359,7 +1362,10 @@ fn validate_partial_component_instantiation(
     type_name: &str,
     allow_partial_instantiation: bool,
 ) -> InstantiateResult<()> {
-    if allow_partial_instantiation {
+    // MLS §5.4: an `outer` element may be of a partial class; it is not
+    // instantiated (see `instantiate_nested_component_if_needed`), and an
+    // inner synthesized for it is refused when its class is partial.
+    if allow_partial_instantiation || comp.outer && !comp.inner {
         return Ok(());
     }
 

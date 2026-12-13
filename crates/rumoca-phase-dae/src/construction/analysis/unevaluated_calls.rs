@@ -144,7 +144,9 @@ fn replayed_at_model_level(
     let rumoca_core::Statement::FunctionCall { comp, span, .. } = wrapper.body.first()? else {
         return None;
     };
-    let rumoca_core::Expression::FunctionCall { args, .. } = &assertion.condition else {
+    let (guard, rumoca_core::Expression::FunctionCall { args, .. }) =
+        assertion.asserting_call_parts()?
+    else {
         return None;
     };
     let statement = rumoca_core::Statement::FunctionCall {
@@ -157,7 +159,8 @@ fn replayed_at_model_level(
     reject_unsupported_checking_call(&call).ok()?;
     let replayed = expand_checking_call(&call, constants).ok()?;
     let mut checks = Vec::new();
-    fold_checks(flat, &replayed, None, &assertion.origin, &mut checks)?;
+    // A call in an if-equation branch checks only while its branch is taken.
+    fold_checks(flat, &replayed, guard, &assertion.origin, &mut checks)?;
     let mut strings = StringConstants { constants };
     for check in &mut checks {
         check.message = strings.rewrite_expression(&check.message);
@@ -252,7 +255,7 @@ fn fold_checks(
 
 /// The generated function an evaluated-call assertion calls.
 fn wrapper_name(assertion: &flat::AssertEquation) -> Option<&rumoca_core::VarName> {
-    match &assertion.condition {
+    match assertion.asserting_call_parts()?.1 {
         rumoca_core::Expression::FunctionCall { name, .. } => Some(name.var_name()),
         _ => None,
     }

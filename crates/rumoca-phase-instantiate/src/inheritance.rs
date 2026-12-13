@@ -1038,6 +1038,7 @@ fn apply_extends_modifications(
     extend: &ast::Extend,
 ) -> InstantiateResult<()> {
     let mut final_override: Option<String> = None;
+    let mut unknown_element: Option<String> = None;
     walk_extend_modifications(extend, |modification| {
         let Some((name, value, is_final)) =
             try_extract_value_modification_any(modification, extend)
@@ -1048,6 +1049,19 @@ fn apply_extends_modifications(
             return;
         }
         let Some(comp) = target.components.get_mut(&name) else {
+            // MLS 3.7 §7.2: a modification names an element of the class it
+            // modifies. A plain name that is neither a component (declared or
+            // inherited), a class of the base, nor a predefined attribute (for a
+            // base derived from Real, Integer, ...) is refused, not dropped.
+            let plain = !name.contains('.') && !name.contains('[');
+            let attribute = rumoca_core::PREDEFINED_COMPONENT_ATTRIBUTES.contains(&name.as_str());
+            if plain
+                && !attribute
+                && !base_class.classes.contains_key(&name)
+                && unknown_element.is_none()
+            {
+                unknown_element = Some(name);
+            }
             return;
         };
         if comp.is_final {
@@ -1060,6 +1074,17 @@ fn apply_extends_modifications(
             comp.is_final = true;
         }
     });
+    if let Some(name) = unknown_element {
+        let extend_span = location_to_span(
+            &extend.location,
+            &tree.source_map,
+            "extends modification of an unknown element",
+        )?;
+        return Err(Box::new(InstantiateError::invalid_mod_path(
+            format!("{name} (not an element of the extended class)"),
+            extend_span,
+        )));
+    }
     if let Some(name) = final_override {
         let extend_span = location_to_span(
             &extend.location,

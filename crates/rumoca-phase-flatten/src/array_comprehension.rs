@@ -152,12 +152,19 @@ pub(crate) fn expand_array_comprehension_bindings(
             span: *span,
         };
 
-        let flat_binding = lower_expanded_comprehension_binding(
+        let mut flat_binding = lower_expanded_comprehension_binding(
             &expanded_array,
             &prefix,
             binding_imports,
             ast_lower::PredefinedIntrinsicIds::from_tree(tree),
         )?;
+        // The expansion is lowered from source after outer references in the
+        // bindings were redirected, so an `outer` element it names (passed to
+        // a function inside the comprehension, say) is redirected here.
+        crate::outer_refs::redirect_outer_binding(
+            &mut flat_binding,
+            &overlay.outer_prefix_to_inner,
+        );
 
         flat_var.binding = Some(flat_binding.clone());
         changed_binding = true;

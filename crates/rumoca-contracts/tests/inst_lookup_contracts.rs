@@ -151,8 +151,61 @@ fn inst_018_outer_type_mismatch_rejected() {
 
 // =============================================================================
 // INST-019: Outer partial error
-// "Outer of partial class is error"
+// "Outer of partial class is error only without a matching inner"
 // =============================================================================
+
+/// MLS §5.4: an outer may be of a partial class when a non-partial inner
+/// matches it; the outer instantiates nothing.
+#[test]
+fn inst_019_matched_partial_outer_accepted() {
+    expect_success(
+        r#"
+        partial model World
+            parameter Integer nData = 0;
+            Real data[nData];
+        end World;
+        model TunnelWorld
+            extends World(nData = 1);
+            Real jet(start = 0, fixed = true);
+        equation
+            der(jet) = 5 - jet;
+            data = {jet};
+        end TunnelWorld;
+        model Plane
+            outer World world;
+            Real a = world.data[1];
+        end Plane;
+        model Test
+            inner TunnelWorld world;
+            Plane p;
+        end Test;
+    "#,
+        "Test",
+    );
+}
+
+/// Without a matching inner, the inner would be created from the partial class,
+/// which is refused where it is synthesized.
+#[test]
+fn inst_019_unmatched_partial_outer_rejected() {
+    expect_failure_in_phase_with_code(
+        r#"
+        partial model World
+            Real g;
+        end World;
+        model Plane
+            outer World world;
+            Real a = world.g;
+        end Plane;
+        model Test
+            Plane p;
+        end Test;
+    "#,
+        "Test",
+        FailedPhase::Instantiate,
+        "EI012",
+    );
+}
 
 #[test]
 fn inst_019_inner_of_partial_class_rejected() {

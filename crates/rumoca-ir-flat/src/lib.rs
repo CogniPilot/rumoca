@@ -1655,6 +1655,65 @@ impl AssertEquation {
             evaluated_call: false,
         }
     }
+
+    /// Holds only where `guard` does: the condition becomes
+    /// `if guard then condition else true` (an assertion written in an
+    /// if-equation's branch, MLS §8.3.4). An if-expression evaluates only the
+    /// arm it selects, so a condition that calls a function (an evaluated
+    /// call, whose function asserts) is not evaluated where its branch is
+    /// not taken; `not guard or condition` would let it be. An evaluated call
+    /// keeps its call as the selected arm, where
+    /// [`Self::asserting_call_parts`] finds it.
+    pub fn guarded_by(mut self, guard: Expression) -> Self {
+        let span = self.span;
+        let condition = std::mem::replace(&mut self.condition, Expression::Empty { span });
+        self.condition = Expression::If {
+            branches: vec![(guard, condition)],
+            else_branch: Box::new(Expression::Literal {
+                value: rumoca_core::Literal::Boolean(true),
+                span,
+            }),
+            span,
+        };
+        self
+    }
+
+    /// An evaluated call's guard (None when it holds everywhere) and its
+    /// call: the condition is the call, or `if guard then call else true`.
+    pub fn asserting_call_parts(&self) -> Option<(Option<&Expression>, &Expression)> {
+        if !self.evaluated_call {
+            return None;
+        }
+        match &self.condition {
+            call @ Expression::FunctionCall { .. } => Some((None, call)),
+            Expression::If {
+                branches,
+                else_branch,
+                ..
+            } => match (branches.as_slice(), else_branch.as_ref()) {
+                (
+                    [(guard, call @ Expression::FunctionCall { .. })],
+                    Expression::Literal {
+                        value: rumoca_core::Literal::Boolean(true),
+                        ..
+                    },
+                ) => Some((Some(guard), call)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The call of an evaluated-call assertion, to be rewritten in place.
+    pub fn asserting_call_mut(&mut self) -> Option<&mut Expression> {
+        if self.asserting_call_parts()?.0.is_none() {
+            return Some(&mut self.condition);
+        }
+        match &mut self.condition {
+            Expression::If { branches, .. } => branches.first_mut().map(|(_, call)| call),
+            _ => None,
+        }
+    }
 }
 
 /// Algorithm section with preserved structure (SPEC_0007 / MLS §11).

@@ -69,7 +69,6 @@ impl FmiDerivativeCausalOperation<'_> {
     pub fn control_plan(
         &self,
         helper_bytes: impl IntoIterator<Item = u32>,
-        capacity: crate::CheckedNativeWasmCapacityPolicy,
     ) -> Result<FmiDerivativeControlPlan, FmiDerivativeCausalRefusal> {
         let encoded_byte_bound = encoded_bound(
             self.static_targets().intervals().count(),
@@ -77,7 +76,7 @@ impl FmiDerivativeCausalOperation<'_> {
             self.kinematic()
                 .map_or(0, |kinematic| kinematic.rows().intervals().count()),
         )?;
-        let workspace = self.workspace(helper_bytes, capacity)?;
+        let workspace = self.workspace(helper_bytes)?;
         let instructions = super::control_builder::instructions(self, workspace).into();
         let kinematic = self
             .kinematic()

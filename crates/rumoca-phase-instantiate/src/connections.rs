@@ -25,10 +25,24 @@ impl ConnectionParams {
     }
 }
 
+mod range_family;
+pub(crate) use range_family::declared_component_rank;
+#[cfg(test)]
+use range_family::range_connection_endpoint_template;
+use range_family::try_compact_range_subscript_connection;
+
 struct ConnectionEval<'a> {
     params: &'a ConnectionParams,
     integer: &'a dyn Fn(&ast::Expression) -> Option<i64>,
+    /// The declared array rank of the component a connect reference names,
+    /// by its parts relative to the class being instantiated (None when it
+    /// cannot be told). Used to place the implicit indices of an endpoint
+    /// written without subscripts, such as `drones.rendered` for `drones[2]`.
+    rank: &'a DeclaredRank<'a>,
 }
+
+/// The declared array rank of a component, by its name parts.
+pub(crate) type DeclaredRank<'a> = dyn Fn(&[&str]) -> Option<usize> + 'a;
 
 impl std::ops::Deref for ConnectionEval<'_> {
     type Target = ConnectionParams;
@@ -49,7 +63,7 @@ pub fn extract_connections(
     params: &ConnectionParams,
     source_map: &SourceMap,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
-    extract_connections_with_evaluator(equations, prefix, params, source_map, &|_| None)
+    extract_connections_with_evaluator(equations, prefix, params, source_map, &|_| None, &|_| None)
 }
 
 pub(crate) fn extract_connections_with_evaluator(
@@ -58,8 +72,13 @@ pub(crate) fn extract_connections_with_evaluator(
     params: &ConnectionParams,
     source_map: &SourceMap,
     integer: &dyn Fn(&ast::Expression) -> Option<i64>,
+    rank: &DeclaredRank<'_>,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
-    let params = &ConnectionEval { params, integer };
+    let params = &ConnectionEval {
+        params,
+        integer,
+        rank,
+    };
     if connection_params_debug_enabled() {
         let mut ints: Vec<_> = params.integers.iter().collect();
         ints.sort_by(|a, b| a.0.cmp(b.0));
@@ -127,7 +146,7 @@ fn extract_connections_from_equation(
             // Preserve range/slice connects as one authoritative structured
             // family. Flattening derives the scalar union-find view once.
             if let Some(connection) =
-                try_compact_range_subscript_connection(&lhs, &rhs, prefix, &params.integers, span)?
+                try_compact_range_subscript_connection(&lhs, &rhs, prefix, params, span)?
             {
                 connections.push(connection);
             } else {
@@ -1173,274 +1192,6 @@ fn eval_unary_i64(op: &rumoca_core::OpUnary, val: i64) -> Option<i64> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct CompactConnectionRange {
-    part_index: usize,
-    subscript_index: usize,
-    dimension: usize,
-    start: i64,
-    step: i64,
-    count: usize,
-}
-
-fn try_compact_range_subscript_connection(
-    lhs: &ast::ComponentReference,
-    rhs: &ast::ComponentReference,
-    prefix: &ast::QualifiedName,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
-    span: Span,
-) -> InstantiateResult<Option<ast::InstanceConnection>> {
-    let lhs_ranges = compact_connection_ranges(lhs, int_params, prefix).ok_or_else(|| {
-        Box::new(InstantiateError::structural_param_error(
-            "connection range".to_string(),
-            "cannot evaluate connection range subscript".to_string(),
-            span,
-        ))
-    })?;
-    let rhs_ranges = compact_connection_ranges(rhs, int_params, prefix).ok_or_else(|| {
-        Box::new(InstantiateError::structural_param_error(
-            "connection range".to_string(),
-            "cannot evaluate connection range subscript".to_string(),
-            span,
-        ))
-    })?;
-    if lhs_ranges.is_empty() && rhs_ranges.is_empty() {
-        return Ok(None);
-    }
-    if !lhs_ranges.is_empty()
-        && !rhs_ranges.is_empty()
-        && !connection_range_shapes_match(&lhs_ranges, &rhs_ranges)
-    {
-        return Err(Box::new(InstantiateError::array_dim_mismatch(
-            "connect".to_string(),
-            connection_range_shape(&lhs_ranges),
-            connection_range_shape(&rhs_ranges),
-            span,
-        )));
-    }
-    let shape = if lhs_ranges.is_empty() {
-        connection_range_counts(&rhs_ranges)
-    } else {
-        connection_range_counts(&lhs_ranges)
-    };
-    let domain = rumoca_core::StructuredIndexDomain {
-        binders: connection_range_binders(&shape, span)?,
-    };
-    let a_template =
-        range_connection_endpoint_template(lhs, prefix, int_params, &lhs_ranges, shape.len())?;
-    let b_template =
-        range_connection_endpoint_template(rhs, prefix, int_params, &rhs_ranges, shape.len())?;
-    let family = ast::InstanceConnectionFamily {
-        domain,
-        a: a_template,
-        b: b_template,
-    };
-    let first = vec![1; shape.len()];
-    let a = rumoca_eval_ast::connection::evaluate_connection_endpoint(&family.a, &first).map_err(
-        |reason| {
-            Box::new(InstantiateError::structural_param_error(
-                "connection range".to_string(),
-                reason,
-                span,
-            ))
-        },
-    )?;
-    let b = rumoca_eval_ast::connection::evaluate_connection_endpoint(&family.b, &first).map_err(
-        |reason| {
-            Box::new(InstantiateError::structural_param_error(
-                "connection range".to_string(),
-                reason,
-                span,
-            ))
-        },
-    )?;
-    Ok(Some(ast::InstanceConnection {
-        a,
-        b,
-        connector_type: None,
-        span,
-        scope: prefix.to_flat_string(),
-        family: Some(family),
-    }))
-}
-
-fn connection_range_counts(ranges: &[CompactConnectionRange]) -> Vec<usize> {
-    ranges.iter().map(|range| range.count).collect()
-}
-
-fn connection_range_shape(ranges: &[CompactConnectionRange]) -> String {
-    format!("{:?}", connection_range_counts(ranges))
-}
-
-fn connection_range_shapes_match(
-    lhs: &[CompactConnectionRange],
-    rhs: &[CompactConnectionRange],
-) -> bool {
-    lhs.len() == rhs.len() && lhs.iter().zip(rhs).all(|(lhs, rhs)| lhs.count == rhs.count)
-}
-
-fn connection_range_binders(
-    shape: &[usize],
-    span: Span,
-) -> InstantiateResult<Vec<rumoca_core::StructuredIndexBinder>> {
-    shape
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(dimension, count)| {
-            Ok(rumoca_core::StructuredIndexBinder {
-                provenance: rumoca_core::IndexBinderProvenance::Generated,
-                id: dimension,
-                display_name: format!("__connection_index_{}", dimension + 1),
-                lower: 1,
-                upper: i64::try_from(count).map_err(|_| {
-                    Box::new(InstantiateError::array_dim_mismatch(
-                        "connect".to_string(),
-                        "range extent within i64".to_string(),
-                        count.to_string(),
-                        span,
-                    ))
-                })?,
-                step: 1,
-            })
-        })
-        .collect()
-}
-
-fn compact_connection_ranges(
-    reference: &ast::ComponentReference,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
-    prefix: &ast::QualifiedName,
-) -> Option<Vec<CompactConnectionRange>> {
-    let mut found = Vec::new();
-    for (part_index, part) in reference.parts.iter().enumerate() {
-        for (subscript_index, subscript) in part.subs.as_deref().unwrap_or(&[]).iter().enumerate() {
-            let ast::Subscript::Expression(ast::Expression::Range {
-                start, step, end, ..
-            }) = subscript
-            else {
-                continue;
-            };
-            let start = expr_to_i64_with_params(start, int_params, prefix)?;
-            let end = expr_to_i64_with_params(end, int_params, prefix)?;
-            let step = match step {
-                Some(step) => expr_to_i64_with_params(step, int_params, prefix)?,
-                None => 1,
-            };
-            let domain = rumoca_core::StructuredIndexDomain {
-                binders: vec![rumoca_core::StructuredIndexBinder {
-                    provenance: rumoca_core::IndexBinderProvenance::Generated,
-                    id: 0,
-                    display_name: "__connection_range".to_string(),
-                    lower: start,
-                    upper: end,
-                    step,
-                }],
-            };
-            let count = domain.scalar_count().ok()?;
-            found.push(CompactConnectionRange {
-                part_index,
-                subscript_index,
-                dimension: found.len(),
-                start,
-                step,
-                count,
-            });
-        }
-    }
-    Some(found)
-}
-
-fn range_connection_endpoint_template(
-    reference: &ast::ComponentReference,
-    prefix: &ast::QualifiedName,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
-    ranges: &[CompactConnectionRange],
-    rank: usize,
-) -> InstantiateResult<ast::InstanceConnectionEndpoint> {
-    let mut parts = prefix
-        .parts
-        .iter()
-        .map(|(name, subscripts)| {
-            (
-                name.clone(),
-                subscripts
-                    .iter()
-                    .map(|value| rumoca_core::AffineForm::constant(*value, rank))
-                    .collect(),
-            )
-        })
-        .collect::<Vec<_>>();
-    for (part_index, part) in reference.parts.iter().enumerate() {
-        let mut subscripts = Vec::new();
-        for (subscript_index, subscript) in part.subs.as_deref().unwrap_or(&[]).iter().enumerate() {
-            if let Some(range) = ranges.iter().copied().find(|range| {
-                range.part_index == part_index && range.subscript_index == subscript_index
-            }) {
-                subscripts.push(connection_range_affine_form(range, rank, reference.span)?);
-                continue;
-            }
-            let ast::Subscript::Expression(expression) = subscript else {
-                return Err(Box::new(InstantiateError::structural_param_error(
-                    "connection subscript".to_string(),
-                    "non-expression subscript in range connection".to_string(),
-                    reference.span,
-                )));
-            };
-            let value =
-                expr_to_i64_with_params(expression, int_params, prefix).ok_or_else(|| {
-                    Box::new(InstantiateError::structural_param_error(
-                        "connection subscript".to_string(),
-                        format!("cannot evaluate connection subscript `{expression}`"),
-                        reference.span,
-                    ))
-                })?;
-            subscripts.push(rumoca_core::AffineForm::constant(value, rank));
-        }
-        parts.push((part.ident.text.to_string(), subscripts));
-    }
-    if ranges.is_empty() {
-        let Some((_, subscripts)) = parts.last_mut() else {
-            return Err(Box::new(InstantiateError::array_dim_mismatch(
-                "connect".to_string(),
-                "non-empty endpoint".to_string(),
-                "empty endpoint".to_string(),
-                reference.span,
-            )));
-        };
-        for dimension in 0..rank {
-            subscripts.push(rumoca_core::AffineForm::unit_binder(dimension, rank));
-        }
-    }
-    Ok(ast::InstanceConnectionEndpoint { parts })
-}
-
-fn connection_range_affine_form(
-    range: CompactConnectionRange,
-    rank: usize,
-    span: Span,
-) -> InstantiateResult<rumoca_core::AffineForm> {
-    let constant = range.start.checked_sub(range.step).ok_or_else(|| {
-        Box::new(InstantiateError::array_dim_mismatch(
-            "connect".to_string(),
-            "affine range within i64".to_string(),
-            format!("{}:{}", range.start, range.step),
-            span,
-        ))
-    })?;
-    let mut coeffs = vec![0; rank];
-    let Some(coefficient) = coeffs.get_mut(range.dimension) else {
-        return Err(Box::new(InstantiateError::array_dim_mismatch(
-            "connect".to_string(),
-            "range dimension within endpoint rank".to_string(),
-            range.dimension.to_string(),
-            span,
-        )));
-    };
-    *coefficient = range.step;
-    Ok(rumoca_core::AffineForm { constant, coeffs })
-}
-
 /// Check if an equation is a connect statement.
 pub(crate) fn is_connect_equation(eq: &ast::Equation) -> bool {
     matches!(eq, ast::Equation::Connect { .. })
@@ -1989,5 +1740,53 @@ mod tests {
 
         let scope = ast::QualifiedName::new();
         assert_eq!(resolve_int_param_ref(&cr, &int_params, &scope), None);
+    }
+
+    /// An endpoint without a range whose first part's rank is known (`a`, one
+    /// dimension) but a later part's is not (`a.b`), against a range of two
+    /// dimensions: one index is placed by declaration and the other cannot be,
+    /// so the connect is refused by name instead of guessing the last part.
+    #[test]
+    fn a_partly_resolved_range_placement_is_refused_by_name() {
+        let params = ConnectionParams::new();
+        let rank = |names: &[&str]| match names {
+            ["a"] => Some(1),
+            _ => None,
+        };
+        let context = ConnectionEval {
+            params: &params,
+            integer: &|_| None,
+            rank: &rank,
+        };
+        let refused = range_connection_endpoint_template(
+            &make_comp_ref(&["a", "b"]),
+            &ast::QualifiedName::new(),
+            &context,
+            &[],
+            2,
+        )
+        .expect_err("a partly resolved placement is a guess");
+        assert!(
+            refused
+                .to_string()
+                .contains("cannot tell which parts of `a.b`"),
+            "{refused}"
+        );
+        // With nothing resolved, the old last-part placement is kept.
+        let none = |_: &[&str]| None;
+        let unresolved = ConnectionEval {
+            params: &params,
+            integer: &|_| None,
+            rank: &none,
+        };
+        let endpoint = range_connection_endpoint_template(
+            &make_comp_ref(&["a", "b"]),
+            &ast::QualifiedName::new(),
+            &unresolved,
+            &[],
+            2,
+        )
+        .expect("an unresolved endpoint keeps the last-part placement");
+        assert_eq!(endpoint.parts.last().map(|(_, subs)| subs.len()), Some(2));
     }
 }

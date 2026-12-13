@@ -179,6 +179,85 @@ try {
   check(dae?.storage?.continuous_equation_operations?.length > 0,
     "authored SympyDecay Show DAE includes its checked continuous equation");
 
+  // --- Libraries page: an unedited MSL example runs from its scenario's
+  // closure (only the library files its model reads); the reader's first
+  // edit switches it, for good, to the whole-roots cache. Nothing is retried
+  // on an error, so a real error is reported once. ---
+  {
+    const manifestUrl = base + "/docs/user-guide/book/repo-examples/source-roots/manifest.json";
+    const manifest = await (await fetch(manifestUrl)).json();
+    const closure = manifest.scenarios?.["simulation/rumoca-scenario.pidmsl.toml"];
+    check(Boolean(closure), "the guide serves a closure for the PIDMSL scenario");
+    const fetched = [];
+    const record = (request) => {
+      const name = /\/source-roots\/([^/?#]+\.bin\.gz)/.exec(request.url())?.[1];
+      if (name) fetched.push(name);
+    };
+    page.context().on("request", record);
+    await page.goto(base + "/docs/user-guide/book/language/libraries.html", { waitUntil: "domcontentloaded" });
+    const pid = page.locator(".rumoca-live").filter({ hasText: "PIDMSL" }).first();
+    await pid.locator(".monaco-editor").waitFor({ timeout: 30000 });
+    const freshPlot = async () => {
+      await pid.evaluate((widget) => widget.querySelector(".rumoca-live-plot-svg")?.remove());
+      await pid.locator(".rumoca-live-run").click();
+      return pid.locator(".rumoca-live-plot-svg").waitFor({ timeout: 180000 }).then(() => true).catch(() => false);
+    };
+    check(await freshPlot(), "the unedited PIDMSL example runs");
+    check(fetched.includes(closure), "the unedited example loads its closure");
+    // The page also warms the whole-roots archive into the HTTP cache at low
+    // priority (a download, not a parse), so the session's choice is read from
+    // the widget, not from the network.
+    check(await pid.getAttribute("data-source-roots") === "closure", "the unedited example's session loads its closure, not the whole roots");
+
+    // The first edit adds a block outside the closure: it runs, from the whole roots.
+    await page.evaluate(() => {
+      const model = window.monaco.editor.getModels().find((candidate) => /^model PIDMSL/m.test(candidate.getValue()));
+      model.setValue(model.getValue().replace(/^equation$/m, "  Modelica.Blocks.Sources.Sine sine(f = 1);\nequation"));
+    });
+    check(await freshPlot(), "the edited PIDMSL example, with a block outside its closure, runs");
+    check(await pid.getAttribute("data-source-roots") === "whole", "the first edit switches the example to the whole-roots cache");
+
+    // Completion in the edited example offers MSL classes outside the closure.
+    const offered = await page.evaluate(async () => {
+      const editor = window.monaco.editor.getEditors()
+        .find((candidate) => /^model PIDMSL/m.test(candidate.getModel()?.getValue() ?? ""));
+      const model = editor.getModel();
+      const line = model.getValue().split("\n").findIndex((text) => /^equation$/.test(text)) + 1;
+      editor.setPosition({ lineNumber: line, column: 1 });
+      // The suggest list is alphabetical and renders its first rows, so narrow it.
+      editor.trigger("guide-smoke", "type", { text: "  Modelica.Electrical.Analog.Basic.Res" });
+      // Right after the switch the editor worker is still parsing the whole
+      // roots, so an early request can come back empty and close the widget:
+      // ask again until the list arrives.
+      for (let i = 0; i < 600; i++) {
+        if (i % 15 === 0) editor.trigger("guide-smoke", "editor.action.triggerSuggest", {});
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const rows = [...document.querySelectorAll(".suggest-widget .monaco-list-row")].map((row) => row.textContent);
+        if (rows.some((text) => text.includes("Resistor"))) return true;
+      }
+      return false;
+    });
+    check(offered, "completion in the edited example offers Modelica.Electrical.Analog.Basic.Resistor");
+    await page.keyboard.press("Escape");
+
+    // A real error in the edited example is reported once, as the compiler
+    // states it, and nothing is refetched or retried. (The editor's live
+    // diagnostics don't type-check, so the run reports it.)
+    const before = fetched.length;
+    await page.evaluate(() => {
+      const model = window.monaco.editor.getModels().find((candidate) => /^model PIDMSL/m.test(candidate.getValue()));
+      model.setValue("model PIDMSL\n  Real x(start = 0);\n  Boolean b = time > 1;\nequation\n  der(x) = b;\nend PIDMSL;");
+    });
+    await pid.locator(".rumoca-live-run").click();
+    const error = await pid.locator(".rumoca-live-error").filter({ hasText: "type mismatch" })
+      .textContent({ timeout: 180000 }).catch(() => "");
+    check((error.match(/type mismatch/g) ?? []).length === 1 && /expected `Real`, found `Boolean`/.test(error),
+      `a type error in the edited example is reported once, unchanged: ${JSON.stringify(error)}`);
+    const during = fetched.slice(before);
+    check(during.every((name) => name === manifest.cache), `a compile error loads no cache but the whole roots it already uses: ${JSON.stringify(during)}`);
+    page.context().off("request", record);
+  }
+
   // --- Turkey page: editable visualization scripts ---
   await page.goto(`${base}/docs/user-guide/book/language/arrays-pde.html`, {
     waitUntil: "domcontentloaded",

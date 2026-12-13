@@ -41,14 +41,16 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
         if !assertion.evaluated_call {
             return Ok(true);
         }
-        let rumoca_core::Expression::FunctionCall {
+        // The call, alone or under its if-equation branch's guard.
+        let Some(rumoca_core::Expression::FunctionCall {
             name, args, span, ..
-        } = &assertion.condition
+        }) = assertion.asserting_call_mut().map(|call| &*call)
         else {
             return Err(FlattenError::internal(
                 "an evaluated function-call equation lost its call before lowering",
             ));
         };
+        let (name, args, span) = (name.clone(), args.clone(), *span);
         // Call names are resolved before flatten, so a callee that function
         // collection did not keep is one with nothing to evaluate.
         let Some(callee) = flat.functions.get(name.var_name()) else {
@@ -58,7 +60,7 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
             Some(wrapper) => wrapper.clone(),
             None => {
                 let wrapper =
-                    evaluating_function(callee, name, boolean, &flat.functions, next_instance)?;
+                    evaluating_function(callee, &name, boolean, &flat.functions, next_instance)?;
                 next_instance += 1;
                 wrappers.insert(callee.name.clone(), wrapper.clone());
                 wrapper
@@ -67,7 +69,10 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
         let instance_id = wrapper.instance_id.ok_or_else(|| {
             FlattenError::internal("a generated evaluating function has no instance id")
         })?;
-        assertion.condition = rumoca_core::Expression::FunctionCall {
+        let call = assertion
+            .asserting_call_mut()
+            .expect("the call was found above");
+        *call = rumoca_core::Expression::FunctionCall {
             // A generated reference: the call names the generated function,
             // not a source occurrence, so no replaceable-function selection
             // applies to it (that already happened for `f`).
@@ -78,9 +83,9 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
                     transitively_non_replaceable: wrapper.transitively_non_replaceable,
                 },
             ),
-            args: args.clone(),
+            args,
             is_constructor: false,
-            span: *span,
+            span,
         };
         Ok(true)
     };

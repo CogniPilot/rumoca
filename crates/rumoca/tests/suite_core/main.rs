@@ -24,10 +24,12 @@
 //! libtest filters are substring matches over the full path, so filtering by
 //! bare test name still works, and `<file_stem>::` selects one member file.
 
+mod algorithm_join_determinism;
 mod discrete_array_history_ranges;
 mod extends_order;
 mod history_operator_checked;
 mod if_arm_at_located_root;
+mod if_branch_checks;
 mod inactive_when_assertion;
 mod initial_boolean_parameter;
 mod initial_relation_refresh_owner;
@@ -40,6 +42,7 @@ mod multi_output_truncated_receivers;
 mod negated_package_constants;
 mod nested_class_redeclare;
 mod nested_function_receiver;
+mod nested_package_redeclare_levels;
 mod parameter_vector_subscripts;
 mod periodic_clock_session;
 mod record_constructor_scoped_defaults;
@@ -161,6 +164,8 @@ mod fmi_derivative_admission;
 #[cfg(target_os = "linux")]
 mod fmi_event_c_warnings;
 mod fmi_family_map_loops;
+#[cfg(target_os = "linux")]
+mod fmi_frame_size;
 mod fmi_held_interval;
 mod fmi_integer_of_enumeration;
 mod fmi_ls_dae_package;
@@ -356,6 +361,7 @@ mod overdetermined_connection_loop;
 mod overdetermined_rooted_consistency;
 mod override_promoted_array_mask;
 mod package_constant_bindings;
+mod package_constant_comprehension;
 mod package_constant_record_per_package;
 mod package_exposed_function_constants;
 mod parameter_comprehension_values;
@@ -366,6 +372,7 @@ mod periodic_source_counter_regression;
 mod phasor_sources;
 mod piecewise_index_reduction;
 mod pipeline_test;
+mod population_family_lowering;
 mod predefined_attribute_modifiers;
 mod predefined_function_lookup;
 mod prepared_vectors_refresh;
@@ -397,6 +404,7 @@ mod sampled_integral_consistency;
 mod sampled_timer_accuracy;
 mod selected_package_vectorization;
 mod semi_linear_zero_flow;
+mod shared_default_replaceable_functions;
 mod sign_integer_result;
 mod stage_past_root_surface;
 mod state_coordinate_sources;
@@ -436,6 +444,7 @@ mod simulation_work_counts;
 mod singular_active_mode;
 mod singular_algebraic_seed;
 mod size_of_call_results;
+mod sliced_connector_array_connect;
 mod sliding_mode_events;
 mod smooth_index_reduction;
 mod solve_model_round_trip;
@@ -480,6 +489,7 @@ mod when_seeded_condition;
 mod when_written_reads;
 
 mod carried_array_second_write;
+mod connected_constants;
 mod structural_binding_functions;
 mod structural_branch_selections;
 mod structural_parameters;

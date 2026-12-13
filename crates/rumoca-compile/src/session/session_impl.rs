@@ -630,6 +630,32 @@ impl Session {
         self.resolve_strict_target_from_plan(model_name, plan)
     }
 
+    /// The source files a strict compile of `model_name` reads: the files of
+    /// every class it reaches, and of their enclosing packages. It is the set
+    /// `resolve_strict_target_from_plan` resolves, so a session holding only
+    /// these documents compiles the model as one holding them all.
+    pub fn strict_target_source_files(&mut self, model_name: &str) -> Result<Vec<String>> {
+        let (plan, _, _) = self
+            .resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
+            .map_err(|diagnostics| {
+                anyhow::anyhow!(
+                    "the source roots don't resolve ({} diagnostics), so {model_name}'s files are unknown",
+                    diagnostics.iter().count()
+                )
+            })?;
+        let planning_tree = plan.tree();
+        let closure = self.reachable_model_closure_query(
+            planning_tree,
+            ResolveBuildMode::StrictCompileRecovery,
+            model_name,
+        );
+        Ok(
+            collect_target_source_files(planning_tree, &closure.reachable_classes)
+                .into_iter()
+                .collect(),
+        )
+    }
+
     fn resolve_strict_target_from_plan(
         &mut self,
         model_name: &str,

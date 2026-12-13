@@ -1281,8 +1281,12 @@ fn resolve_sibling_class<'a>(
     def.classes.get(name)
 }
 
-/// MLS §11.2 / ALG-004: inside a for-loop, assigning the entire array is not
-/// allowed when the same array is also subscripted with the loop variable.
+/// MLS §11.2.2.1 / ALG-004: inside a for-loop with an implicit iteration range
+/// (`for i loop`, the range deduced from the arrays `i` subscripts), assigning
+/// the entire array is not allowed when the same array is also subscripted
+/// with that loop variable. The rule belongs to implicit ranges only: with an
+/// explicit range (`for i in 1:n loop`) a whole-array assignment in the body is
+/// an ordinary sequential statement.
 pub(super) fn check_whole_array_assignment_in_for(class: &ClassDef, diags: &mut Vec<Diagnostic>) {
     for section in class
         .algorithms
@@ -1306,9 +1310,11 @@ fn scan_for_whole_array_assignment(
         } => {
             let loop_vars: HashSet<&str> = indices
                 .iter()
+                .filter(|index| matches!(index.range, Expression::Empty { .. }))
                 .map(|index| index.ident.text.as_ref())
                 .collect();
-            // Arrays subscripted with a loop variable anywhere in the body.
+            // Arrays subscripted with an implicit-range loop variable anywhere
+            // in the body.
             let mut indexed: HashSet<String> = HashSet::new();
             for inner in equations {
                 collect_loop_indexed_arrays(inner, &loop_vars, &mut indexed);
@@ -1399,7 +1405,7 @@ fn flag_whole_array_assignments(
         diags.push(semantic_error(
             ER121_WHOLE_ARRAY_IN_FOR,
             format!(
-                "assignment to the entire array '{name}' inside a for-loop that also subscripts it with the loop variable (MLS §11.2)"
+                "assignment to the entire array '{name}' inside a for-loop whose implicit range comes from subscripting it with the loop variable (MLS §11.2.2.1)"
             ),
             label_from_token(
                 &part.ident,

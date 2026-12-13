@@ -588,3 +588,118 @@ end DerivedDerivative;"#;
         );
     }
 }
+
+/// A clock intermediate that is constant only by folding (`noEvent(c > .5 and
+/// v*v > .01)` with a constant `c = 0`) lowers to a literal row, so the C
+/// profile's seeded-literal check admits it (the Ocean world's `hasExternalGate`).
+#[test]
+fn a_constant_clock_intermediate_folds_to_the_literal_the_c_profile_admits() {
+    let source = r#"
+model ConstantGate
+  constant Real externalCourse = 0;
+  discrete Real gate[2](each start=0, each fixed=true);
+  Boolean hasGate;
+  discrete Real count(start=0, fixed=true);
+equation
+  hasGate = noEvent(externalCourse > .5 and gate*gate > .01);
+  when sample(0, .05) then
+    gate = {pre(gate[1]) + 1, 0};
+    count = pre(count) + (if hasGate then 1 else 0);
+  end when;
+end ConstantGate;
+"#;
+    let compiled = Compiler::new()
+        .model("ConstantGate")
+        .compile_str(source, "ConstantGate.mo")
+        .unwrap();
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    let intermediates = &problem.discrete.clock_partition_intermediates;
+    assert_eq!(
+        problem.discrete.clock_partition_intermediate_targets.len(),
+        1
+    );
+    assert_eq!(intermediates.finite_literal_output(0), Some(0.0));
+    rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .expect("a folded constant intermediate is a seeded literal");
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.2,
+            dt: Some(0.05),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    session.advance_to(0.2).unwrap();
+    assert_eq!(session.state().unwrap().values["count"], 0.0);
+}
+
+/// A sampled read of a definition chain that depends on the event's own
+/// target derives each definition once, even when sibling conditional
+/// contexts read it (`wet`'s if/elseif, `arm`'s if, `orb`'s sum): the Ocean
+/// world's foil family, which grew past cranelift's function limit.
+#[test]
+fn a_current_definition_read_from_sibling_conditionals_is_derived_once() {
+    let source = r#"
+model Foil
+  parameter Real top[2] = {0.5, 0.4};
+  parameter Real bottom[2] = {-0.5, -0.6};
+  Real heave(start=0.1, fixed=true);
+  discrete Real lift(start=0, fixed=true);
+  discrete Real d(start=0, fixed=true);
+  Real depth[2,2], wet[2], arm[2], orb[2];
+equation
+  der(heave) = -heave + 0.01*sum(orb);
+  for k in 1:2 loop
+    for tip in 1:2 loop
+      depth[k,tip] = d - heave + (if tip==1 then top[k] else bottom[k]) + 0.1*sin(heave + k);
+    end for;
+    wet[k] = if min(depth[k,:]) >= 0 then 1 elseif max(depth[k,:]) <= 0 then 0
+      else max(depth[k,:])/max(1e-9, abs(depth[k,1]-depth[k,2]));
+    arm[k] = if depth[k,1] > depth[k,2] then top[k] + .5*wet[k]*(bottom[k]-top[k])
+      else bottom[k] + .5*wet[k]*(top[k]-bottom[k]);
+    orb[k] = exp(-max(0, .5*sum(depth[k,:])))*sin(heave + arm[k]);
+  end for;
+  when sample(0, 0.1) then
+    d = pre(d) + 0.05;
+    lift = sum(orb);
+  end when;
+end Foil;
+"#;
+    let compiled = Compiler::new()
+        .model("Foil")
+        .compile_str(source, "Foil.mo")
+        .unwrap();
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    // Two depths per foil (one `sin` each) and one `sin` in orb: 3 per foil.
+    let sines = problem
+        .discrete
+        .guarded_assignments
+        .iter()
+        .flat_map(|group| serde_json::to_string(group.program()).ok())
+        .map(|program| program.matches("\"Sin\"").count())
+        .sum::<usize>();
+    assert_eq!(sines, 6);
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.3,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for time in [0.1, 0.2, 0.3] {
+        session.advance_to(time).unwrap();
+        let values = &session.state().unwrap().values;
+        // The sample reads the definitions at the new d, as the same instant's
+        // continuous equations do.
+        let orb = values["orb[1]"] + values["orb[2]"];
+        assert_eq!(values["lift"].to_bits(), orb.to_bits(), "t={time}");
+    }
+}

@@ -27,8 +27,9 @@ Built-in targets include:
 | `dae-modelica` | dae | source-transform | Modelica representation of the checked DAE |
 | `fmi2` / `fmi3` | fmi | standards container | Source-code Model Exchange and Co-Simulation FMUs |
 | `fmi-ls-wasm` | fmi | compiled component | Experimental FMI-LS WebAssembly component crate |
-| `galec` / `galec-production` | algorithm-code | eFMI | Algorithm Code and Production Code eFMU containers |
-| `embedded-c-galec` | algorithm-code | compiled | GALEC-derived embedded C without an eFMI container |
+| `galec` | algorithm-code | eFMI | Algorithm Code eFMU container |
+| `galec-production` | algorithm-block | eFMI | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
+| `embedded-c-galec` | algorithm-block | compiled | GALEC-derived embedded C from the checked `SolveAlgorithmBlock`, without an eFMI container |
 
 Targets without a complete checked artifact and executable or independent
 validation evidence are intentionally absent. Rumoca does not expose aliases

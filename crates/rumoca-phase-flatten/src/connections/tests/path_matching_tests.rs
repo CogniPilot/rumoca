@@ -455,6 +455,7 @@ fn test_connect_sub_variable_indexes_collapsed_b_array_member() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("plugs_n.pin", &subs_b, &var_index);
 
@@ -506,6 +507,7 @@ fn test_connect_sub_variable_does_not_index_scalar_b_member() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("r0.n", &subs_b, &var_index);
 
@@ -552,6 +554,7 @@ fn test_connect_sub_variable_does_not_index_single_element_b_array_member() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("starpoints.pin", &subs_b, &var_index);
 

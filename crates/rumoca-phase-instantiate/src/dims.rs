@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// - `type Orientation = QuaternionBase;`
 ///
 /// this returns `[4]` for `Orientation`.
-fn collect_type_alias_subscripts(
+pub(super) fn collect_type_alias_subscripts(
     tree: &ast::ClassTree,
     class_def: Option<&ast::ClassDef>,
 ) -> Vec<ast::Subscript> {

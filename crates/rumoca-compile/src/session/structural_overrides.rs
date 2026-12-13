@@ -85,8 +85,16 @@ impl StructuralOverride {
     }
 }
 
+const STRUCTURAL_OVERRIDE_SOURCE_PREFIX: &str = "<rumoca structural override:";
+
 fn structural_override_source_name(target: &QualifiedName) -> String {
-    format!("<rumoca structural override:{target}>")
+    format!("{STRUCTURAL_OVERRIDE_SOURCE_PREFIX}{target}>")
+}
+
+/// Whether a source is a structural override's virtual source: an input of
+/// the compile it was set for, though no document holds it.
+pub(super) fn is_structural_override_source(name: &str) -> bool {
+    name.starts_with(STRUCTURAL_OVERRIDE_SOURCE_PREFIX)
 }
 
 impl Session {
@@ -203,6 +211,45 @@ mod tests {
         .and_then(|id| map.get_source(id))
         .map(|(_, text)| text.to_string())
         .expect("the override source should be mapped")
+    }
+
+    #[test]
+    fn compiled_model_carries_only_the_sources_it_was_compiled_from() {
+        let mut session = Session::new(SessionConfig::default());
+        session
+            .add_document("lib/Gain.mo", "block Gain parameter Real k = 2; end Gain;")
+            .expect("fixture should parse");
+        session
+            .add_document(
+                "lib/Unused.mo",
+                "model Unused Real y; equation y = 1; end Unused;",
+            )
+            .expect("fixture should parse");
+        session
+            .add_document(
+                "input.mo",
+                "model M\n  parameter Integer n = 2;\n  Gain g;\n  Real x[n];\nequation\n  der(x) = -g.k * x;\nend M;\n",
+            )
+            .expect("fixture should parse");
+        let names = |session: &mut Session| {
+            let report = session.compile_model_strict("M").expect("M should compile");
+            let mut names: Vec<String> = report
+                .result()
+                .dae
+                .source_map()
+                .source_ids()
+                .into_keys()
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&mut session), ["input.mo", "lib/Gain.mo"]);
+        // A structural override's virtual source is an input of the compile, so it's kept.
+        session.set_structural_overrides(&[("n".to_string(), StructuralOverride::Int(3))]);
+        assert_eq!(
+            names(&mut session),
+            ["<rumoca structural override:n>", "input.mo", "lib/Gain.mo"]
+        );
     }
 
     fn state_scalar_count(result: &crate::session::CompilationResult) -> usize {

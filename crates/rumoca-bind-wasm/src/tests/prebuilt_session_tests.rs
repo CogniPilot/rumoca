@@ -35,6 +35,7 @@ fn load(
 
 #[test]
 fn prebuilt_key_covers_complete_sources_model_compiler_and_canonical_paths() {
+    let _numerics = crate::numerics_test_guard();
     let original = prebuilt_artifact_key(SOURCE, "Prebuilt", &sources()).unwrap();
     let key: Value = serde_json::from_str(&original).unwrap();
     assert_eq!(key["version"], 1);
@@ -70,6 +71,7 @@ fn prebuilt_key_covers_complete_sources_model_compiler_and_canonical_paths() {
 #[test]
 fn prebuilt_session_roundtrips_inputs_parameters_experiment_and_reset_without_compilation() {
     let _guard = session_test_guard();
+    let _numerics = crate::numerics_test_guard();
     let artifact = artifact();
     for policy in ["interpreter", "auto"] {
         clear_source_root_cache().unwrap();
@@ -136,6 +138,7 @@ fn prebuilt_session_roundtrips_inputs_parameters_experiment_and_reset_without_co
 
 #[test]
 fn prebuilt_loader_refuses_source_dependency_model_build_and_schema_mismatches() {
+    let _numerics = crate::numerics_test_guard();
     let artifact = artifact();
     for (source, model, workspace) in [
         (format!("{SOURCE}\n"), "Prebuilt", sources()),
@@ -182,6 +185,7 @@ fn changed_payload(artifact: &str, edit: impl FnOnce(&mut Value)) -> String {
 
 #[test]
 fn prebuilt_loader_checks_payload_integrity_checked_dae_replay_and_options() {
+    let _numerics = crate::numerics_test_guard();
     let artifact = artifact();
     let mut corrupt: Value = serde_json::from_str(&artifact).unwrap();
     corrupt["payload_json"] = "{}".into();

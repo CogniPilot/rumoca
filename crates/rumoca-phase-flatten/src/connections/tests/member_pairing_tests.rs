@@ -341,6 +341,7 @@ fn primitive_connect_rejects_a_one_sided_stream_instead_of_dropping_it() {
         &mut flow_pairs,
         &mut potential_uf,
         &mut stream_uf,
+        &mut StructuralPairs::default(),
     )
     .expect_err("a stream/non-stream pair has no equation to generate");
 
@@ -372,6 +373,7 @@ fn primitive_connect_rejects_a_one_sided_parameter_instead_of_dropping_it() {
         &mut flow_pairs,
         &mut potential_uf,
         &mut stream_uf,
+        &mut StructuralPairs::default(),
     )
     .expect_err("MLS §9.3 admits only parameter-to-parameter");
 
@@ -400,6 +402,7 @@ fn primitive_connect_generates_nothing_for_a_structural_pair() {
         &mut flow_pairs,
         &mut potential_uf,
         &mut stream_uf,
+        &mut StructuralPairs::default(),
     )
     .expect("MLS §9.3 generates no connection for a structural pair");
 
@@ -427,6 +430,7 @@ fn expanded_connect_rejects_a_one_sided_stream_instead_of_equating_it() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("port_b", &subs_b, &var_index);
 
@@ -464,6 +468,7 @@ fn expanded_connect_still_routes_stream_to_stream_into_the_stream_set() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("port_b", &subs_b, &var_index);
 
@@ -500,6 +505,7 @@ fn expanded_connect_rejects_a_parameter_on_the_matched_side() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("plug_b", &subs_b, &var_index);
 
@@ -538,6 +544,7 @@ fn expanded_connect_reports_a_structural_pair_as_unmatched() {
         flow_pairs: &mut flow_pairs,
         potential_uf: &mut potential_uf,
         stream_uf: &mut stream_uf,
+        structural_pairs: &mut StructuralPairs::default(),
     };
     let sub_match_index = ConnectionSubMatchIndex::new("plug_b", &subs_b, &var_index);
 

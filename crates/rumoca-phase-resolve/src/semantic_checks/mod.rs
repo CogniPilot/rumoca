@@ -920,6 +920,13 @@ fn check_partial_class_instantiation_restriction(
     if class.partial || comp.is_replaceable {
         return;
     }
+    // MLS §5.4: an `outer` element may be of a partial class; it instantiates
+    // nothing, and the inner it refers to must be non-partial. Only an outer
+    // with no matching inner is an error, because its inner would be created
+    // from the partial class; instantiation refuses that synthesis (EI012).
+    if comp.outer && !comp.inner {
+        return;
+    }
     let Some(tc) = type_class else {
         return;
     };

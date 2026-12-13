@@ -2657,7 +2657,7 @@ fn pre_coordinate_variable(coordinate: dae::CoordinateView<'_>) -> Option<u32> {
     }
 }
 
-fn compare_operator(operator: dae::BinaryOperator) -> solve::CompareOp {
+pub(crate) fn compare_operator(operator: dae::BinaryOperator) -> solve::CompareOp {
     match operator {
         dae::BinaryOperator::Equal => solve::CompareOp::Eq,
         dae::BinaryOperator::NotEqual => solve::CompareOp::Ne,

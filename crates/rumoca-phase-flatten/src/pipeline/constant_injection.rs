@@ -714,8 +714,52 @@ pub(crate) fn try_eval_const_flat_expr_with_scope(
             else_branch,
             ..
         } => try_eval_const_if_expr(branches, else_branch, ctx, scope),
+        ast::Expression::ArrayComprehension {
+            expr: body,
+            indices,
+            filter: None,
+            ..
+        } => try_eval_const_comprehension(body, indices, expr.span(), ctx, scope),
         _ => None,
     }
+}
+
+/// MLS §10.4.1: a comprehension over one iterator whose range is a constant
+/// Integer range is the array of its body at each index, so a constant bound
+/// to one (`{{w*k, 0, 0} for k in 1:n}`) is a constant array. Other forms
+/// (several iterators, a filter, a range that is not constant) are not
+/// evaluated here.
+fn try_eval_const_comprehension(
+    body: &ast::Expression,
+    indices: &[ast::ForIndex],
+    span: rumoca_core::Span,
+    ctx: &Context,
+    scope: &str,
+) -> Option<rumoca_core::Expression> {
+    let [index] = indices else {
+        return None;
+    };
+    let substitution = crate::equations::IndexSubstitution::from_index(index).ok()?;
+    let values = crate::equations::expand_range_indices(
+        ctx,
+        &index.range,
+        &QualifiedName::from_dotted(scope),
+        index.range.span(),
+    )
+    .ok()?;
+    let elements = values
+        .into_iter()
+        .map(|value| {
+            let element =
+                crate::equations::substitute_index_in_expression(body, substitution, value);
+            try_eval_const_flat_expr_with_scope(&element, ctx, scope)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(rumoca_core::Expression::Array {
+        elements,
+        kind: rumoca_core::ArrayConstructor::Array,
+        span: required_owner_span(span, "constant comprehension evaluation")?,
+    })
 }
 
 fn try_eval_const_field_access_expr(
