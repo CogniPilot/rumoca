@@ -166,7 +166,9 @@ fn workspace_dependencies(manifest: &str) -> Vec<String> {
         if line.starts_with('[') {
             in_dependencies = line == "[dependencies]";
         } else if in_dependencies {
-            let name = line.split(['=', ' ', '.']).next().unwrap_or_default();
+            let Some(name) = line.split(['=', ' ', '.']).next() else {
+                continue;
+            };
             if name.starts_with("rumoca-") {
                 names.push(name.to_owned());
             }
