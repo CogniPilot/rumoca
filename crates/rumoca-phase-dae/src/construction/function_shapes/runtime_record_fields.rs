@@ -115,40 +115,6 @@ pub(super) fn whole_value_reference(expression: &Expression) -> Option<&rumoca_c
     (subscripts.is_empty() && name.parts().iter().all(|part| part.subs.is_empty())).then_some(name)
 }
 
-/// A colon-sized value whose whole-value sources all use the runtime
-/// descriptor representation. Element writes preserve this declaration.
-pub(super) fn runtime_value_axes(
-    value: &rumoca_core::FunctionParam,
-    statements: &[rumoca_core::Statement],
-    values: &ShapeEnvironment,
-) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
-    if !super::record_fields::has_colon(value) {
-        return Ok(None);
-    }
-    let mut sources = value
-        .default
-        .iter()
-        .chain(expression_rules::whole_array_assignments(
-            statements,
-            &value.name,
-        ));
-    let Some(first) = sources.next() else {
-        return Ok(None);
-    };
-    let Some(actual) = values.runtime_expression_axes(first)? else {
-        return Ok(None);
-    };
-    let declared = field_axes(value, values)?;
-    check_field_axes(value, &declared, &actual)?;
-    for source in sources {
-        let Some(actual) = values.runtime_expression_axes(source)? else {
-            return Ok(None);
-        };
-        check_field_axes(value, &declared, &actual)?;
-    }
-    Ok(Some(declared))
-}
-
 pub(super) fn field_axes(
     field: &rumoca_core::FunctionParam,
     values: &ShapeEnvironment,

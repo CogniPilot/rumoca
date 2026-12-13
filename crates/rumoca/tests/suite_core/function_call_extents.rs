@@ -79,6 +79,59 @@ end RuntimeMatrixResult;
 }
 
 #[test]
+fn ordinary_runtime_results_size_bound_and_assigned_locals() {
+    let source = r#"
+model RuntimeResultLocals
+  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0,n,3);
+  end makePoints;
+
+  function readPoints
+    input Integer n;
+    output Real result;
+  protected
+    Real bound[:,:] = makePoints(n);
+    Real assigned[:,3];
+  algorithm
+    assigned := makePoints(n + 1);
+    result := sum(bound) + 2 * sum(assigned);
+  end readPoints;
+
+  output Real observed = readPoints(if time < 0.05 then 2 else 3);
+end RuntimeResultLocals;
+"#;
+    let compiled = Compiler::new()
+        .model("RuntimeResultLocals")
+        .compile_str(source, "RuntimeResultLocals.mo")
+        .expect("both locals keep their call result descriptors");
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap();
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        let values = &result.data[observed];
+        assert_eq!(values.first(), Some(&48.0), "{execution_policy:?}");
+        assert_eq!(values.last(), Some(&66.0), "{execution_policy:?}");
+    }
+}
+
+#[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()
         .model("Extents.M")

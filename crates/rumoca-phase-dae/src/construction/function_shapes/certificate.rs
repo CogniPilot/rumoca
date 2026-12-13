@@ -77,9 +77,7 @@ pub(super) fn resolve_certificate(
     let mut results = Vec::with_capacity(function.outputs.len());
     let mut deferred_records = Vec::new();
     for result in &function.outputs {
-        if let Some(axes) =
-            runtime_record_fields::runtime_value_axes(result, &function.body, &values)?
-        {
+        if let Some(axes) = runtime_value_axes(flat, analysis, result, &function.body, &values)? {
             values.bind_runtime_axes(VarName::new(&result.name), axes.clone());
             results.push(FunctionValueShape::Runtime(axes));
             continue;
@@ -116,7 +114,7 @@ fn bind_local(
     values: &mut ShapeEnvironment,
 ) -> Result<(), CertificateError> {
     let name = VarName::new(&local.name);
-    if let Some(axes) = runtime_record_fields::runtime_value_axes(local, sources.body, values)? {
+    if let Some(axes) = runtime_value_axes(flat, analysis, local, sources.body, values)? {
         values.bind_runtime_axes(name, axes);
         return Ok(());
     }
@@ -179,11 +177,65 @@ fn bind_record_value(
         Some(sources),
         returned_fields.as_ref(),
         values,
-        &mut |argument, scope| constructor_call_operand(flat, analysis, argument, scope),
+        &mut |argument, scope| ordinary_call_result_shape(flat, analysis, argument, scope),
     )
 }
 
-fn constructor_call_operand(
+/// A colon-sized value uses a descriptor if each whole-value source supplies
+/// one. Element writes preserve the declaration and do not size it.
+fn runtime_value_axes(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    value: &rumoca_core::FunctionParam,
+    statements: &[rumoca_core::Statement],
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+    if !has_colon(value) {
+        return Ok(None);
+    }
+    let mut sources = value
+        .default
+        .iter()
+        .chain(expression_rules::whole_array_assignments(
+            statements,
+            &value.name,
+        ));
+    let Some(first) = sources.next() else {
+        return Ok(None);
+    };
+    let source_axes = |source| runtime_source_axes(flat, analysis, source, values);
+    let Some(actual) = source_axes(first)? else {
+        return Ok(None);
+    };
+    let declared = runtime_record_fields::field_axes(value, values)?;
+    runtime_record_fields::check_field_axes(value, &declared, &actual)?;
+    for source in sources {
+        let Some(actual) = source_axes(source)? else {
+            return Ok(None);
+        };
+        runtime_record_fields::check_field_axes(value, &declared, &actual)?;
+    }
+    Ok(Some(declared))
+}
+
+fn runtime_source_axes(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    source: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+    if let Some(axes) = values.runtime_expression_axes(source)? {
+        return Ok(Some(axes));
+    }
+    Ok(
+        match ordinary_call_result_shape(flat, analysis, source, values)? {
+            Some(FunctionValueShape::Runtime(axes)) => Some(axes),
+            _ => None,
+        },
+    )
+}
+
+fn ordinary_call_result_shape(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
     expression: &Expression,
