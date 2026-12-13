@@ -26,9 +26,9 @@ pub use assertions::TypedAssertionFailure;
 use assertions::{AssertionStop, InvocationCompletion, ObservedAssertion};
 pub(crate) use elements::element_matches_type;
 use elements::{
-    ResolvedTensorViewAxis, increment_coordinate, invalid, invalid_error, project_slice,
-    project_tensor_view, row_major_offset, scalar_boolean, scalar_element, scalar_integer,
-    select_modelica_element, tensor_view_coordinate,
+    ResolvedTensorViewAxis, increment_coordinate, invalid, invalid_error, modelica_element_offset,
+    project_slice, project_tensor_view, row_major_offset, scalar_boolean, scalar_element,
+    scalar_integer, select_modelica_element, tensor_view_coordinate,
 };
 use number::{
     eval_binary_element, eval_binary_typed, eval_compare_typed, eval_convert_typed,
@@ -1600,19 +1600,14 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
             .iter()
             .map(|index| scalar_integer(self.read(*index, provenance)?, provenance))
             .collect::<Result<Vec<_>, _>>()?;
-        let coordinates = coordinates
-            .into_iter()
-            .map(|index| {
-                index
-                    .checked_sub(1)
-                    .and_then(|index| u32::try_from(index).ok())
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or(invalid_error("update aggregate element", provenance))?;
         let element = scalar_element(self.read(value, provenance)?, provenance)?;
         let aggregate = self.read_owned(aggregate, provenance)?;
-        let offset = row_major_offset(aggregate.value_type.dimensions(), &coordinates)
-            .ok_or(invalid_error("update aggregate element", provenance))?;
+        let offset = modelica_element_offset(
+            aggregate.value_type.dimensions(),
+            &coordinates,
+            "update aggregate element",
+            provenance,
+        )?;
         let destination_type = self.destination_type(destination, provenance)?.clone();
         let value = aggregate.updated(destination_type, &[element], provenance, |elements| {
             *elements.get_mut(offset)? = element;
