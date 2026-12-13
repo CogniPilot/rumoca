@@ -17,3 +17,4 @@ UkfWaypointMission
 UkfGlobalWaypointMission
 ConsistencyEnsemble
 Rdd2RateFeedforwardChecks
+CommandedDrone

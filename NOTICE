@@ -62,8 +62,10 @@ The marine environment, sail, mooring, propulsion, imaging sonar, gull
 and ONR Tumblehome models incorporate Apache-2.0 code from CogniPilot
 ocean_web. Worlds/Ocean/Boardwalk.mo contains deck geometry derived from
 the ocean_web boardwalk asset. The wave synthesis follows Jerry Tessendorf's Simulating Ocean
-Water. Model 5613 particulars are from the University of Iowa IIHR ONR
-Tumblehome benchmark.
+Water. The ONR Tumblehome model 5613 principal particulars are as published by
+Wang, Zhao and Wan (ICCM 2016) and Elshiekh (University of Iowa, 2014,
+doi:10.17077/etd.8fia5blv); its hull lines, layout and propeller curves
+(the Wageningen B-series) are generic, not the benchmark data.
 https://github.com/CogniPilot/ocean_web
 
 Fluid mesh refinement

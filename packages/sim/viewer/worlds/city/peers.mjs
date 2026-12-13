@@ -5,12 +5,16 @@ import {PeerTimeline} from '../../fleet-timeline.mjs';
 import {fleetProtocol} from './protocol.mjs';
 
 // Other players in City. A page joins the room its address names, sends its
-// vehicle's pose ten times a second, and holds each other player's poses on a
+// entity's Rendered rows ten times a second, and holds each other player's on a
 // timeline so they are drawn between samples.
 
-// A pose frame: body position and attitude, four wheel spins, two wheel
-// steers, braking, and the sender's clock in seconds.
-export const frame = Object.freeze({length: 14, position: 0, attitude: 3, spin: 6, steer: 10, braking: 12, stamp: 13});
+// A pose frame is one entity's Rendered rows, in rendered.mjs's read order:
+// its id, the pose {e, n, u, qw, qx, qy, qz}, the active link count, `maxLinks`
+// link rows of the same layout, and last the sender's clock in seconds.
+// Nothing in it names a vehicle.
+export function renderFrame(maxLinks) {
+  return Object.freeze({length: 1 + 7 + 1 + 7 * maxLinks + 1, id: 0, pose: 1, nLinks: 8, links: 9, stamp: 9 + 7 * maxLinks, maxLinks});
+}
 const sendPeriod = 100;
 
 // The room an address asks for: its name, public fleet number and, for a
@@ -25,8 +29,9 @@ export function requestedRoom(address) {
 }
 
 // Joins the room. `password` is asked for only when the room is private.
-// `onChange` is told when the players or the status line change.
-export async function joinCity({room, fleet, name}, {password, onChange, host = false}) {
+// `onChange` is told when the players or the status line change. `frame` is
+// the renderFrame every player in the room sends.
+export async function joinCity({room, fleet, name}, {password, onChange, host = false, frame}) {
   const unavailable = multiplayerUnavailable();
   if (unavailable) throw new Error(unavailable);
   const named = namedRoomId(room);

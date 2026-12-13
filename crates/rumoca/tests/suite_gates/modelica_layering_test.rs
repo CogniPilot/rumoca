@@ -305,3 +305,194 @@ fn package_imports_form_no_cycle() {
         assert!(cycle.is_none(), "package imports form a cycle: {cycle:?}");
     }
 }
+
+/// The classes declared in `code`, by name.
+fn declared_classes(code: &str) -> Vec<String> {
+    const KINDS: [&str; 8] = [
+        "model",
+        "record",
+        "connector",
+        "package",
+        "function",
+        "block",
+        "type",
+        "class",
+    ];
+    let words = code.split_whitespace().collect::<Vec<_>>();
+    words
+        .windows(2)
+        .filter(|pair| KINDS.contains(&pair[0]))
+        .map(|pair| pair[1].trim_end_matches(';').to_string())
+        .collect()
+}
+
+/// The identifiers of `code`, each with its dotted tail (`a.b.c`), in order.
+fn qualified_identifiers(code: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut chars = code.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !(c.is_alphabetic() || c == '_') {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some(&(at, next)) = chars.peek() {
+            if !(next.is_alphanumeric() || next == '_' || next == '.') {
+                break;
+            }
+            end = at + next.len_utf8();
+            chars.next();
+        }
+        // A member after `a[i].` belongs to the component before it, not a class name.
+        if !code[..start].ends_with('.') {
+            names.push(code[start..end].trim_end_matches('.'));
+        }
+    }
+    names
+}
+
+/// The byte just past the `)` that closes the first `(` of `text`, or the end
+/// of `text` when the group is not closed.
+fn group_end(text: &str) -> usize {
+    let mut depth = 0usize;
+    for (offset, c) in text.char_indices() {
+        depth = match c {
+            '(' => depth + 1,
+            ')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        if c == ')' && depth == 0 {
+            return offset + 1;
+        }
+    }
+    text.len()
+}
+
+/// `code` with every `annotation(...)` clause blanked: its keys (`Documentation`,
+/// `Icon`, ...) are annotation names, not class references.
+fn without_annotations(code: &str) -> String {
+    let mut out = code.to_string();
+    let mut from = 0;
+    while let Some(found) = out[from..].find("annotation") {
+        let start = from + found;
+        let after = start + "annotation".len();
+        let open = out[after..].trim_start();
+        let boundary =
+            !out[..start].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.');
+        if !boundary || !open.starts_with('(') {
+            from = after;
+            continue;
+        }
+        let end = after + group_end(&out[after..]);
+        let blank = blanked(&out[start..end]);
+        out.replace_range(start..end, &blank);
+        from = end;
+    }
+    out
+}
+
+/// The segments of a dotted class name as written in Modelica source (`A.B.C`).
+/// These gates read library source text, not an AST, so this is their one
+/// boundary parser for a written name; nothing else here splits on the dot.
+fn written_name_segments(name: &str) -> std::str::Split<'_, fn(char) -> bool> {
+    fn is_name_separator(c: char) -> bool {
+        c == '.'
+    }
+    name.split(is_name_separator as fn(char) -> bool)
+}
+
+/// What `Simulation.Core`'s code names that a domain-neutral core must not: a class
+/// outside Core and the Modelica Standard Library, or a word of the robotics layer or
+/// of an Earth world (its packages, its frame, its fields).
+fn core_offences(code: &str) -> Vec<String> {
+    const EARTHLY: [&str; 12] = [
+        "Robotics",
+        "EarthWorld",
+        "Earth",
+        "Body",
+        "ENU",
+        "FLU",
+        "air",
+        "water",
+        "surface",
+        "terrain",
+        "gravity",
+        "g",
+    ];
+    // The `within` clause names the enclosing package, which is where Core lives.
+    let code = match code.trim_start().strip_prefix("within") {
+        Some(rest) => rest.split_once(';').map_or("", |(_, after)| after),
+        None => code,
+    };
+    // The predefined types (MLS 4.9), which every class may name unqualified.
+    const PREDEFINED: [&str; 8] = [
+        "Real",
+        "Integer",
+        "Boolean",
+        "String",
+        "Clock",
+        "StateSelect",
+        "AssertionLevel",
+        "ExternalObject",
+    ];
+    let code = &without_annotations(code);
+    let own = declared_classes(code);
+    let mut offences = Vec::new();
+    for name in qualified_identifiers(code) {
+        let mut segments = written_name_segments(name);
+        let first = segments.next().unwrap_or_default();
+        // An unqualified class name counts too: Core's enclosing scope would resolve it
+        // (MLS 5.3), so `extends PartialSystem;` reaches whatever Simulation holds by that name.
+        let outside = first.starts_with(char::is_uppercase)
+            && first != "Modelica"
+            && !name.starts_with("Rumoca.Simulation.Core.")
+            && !(segments.next().is_none() && PREDEFINED.contains(&first))
+            && !own.iter().any(|class| class == first);
+        let earthly = written_name_segments(name).any(|segment| EARTHLY.contains(&segment));
+        if outside || earthly {
+            offences.push(name.to_string());
+        }
+    }
+    offences.sort();
+    offences.dedup();
+    offences
+}
+
+#[test]
+fn the_simulation_core_names_nothing_of_robotics_or_earth() {
+    let mut files = Vec::new();
+    modelica_files(&modelica_root().join("Simulation/Core"), &mut files);
+    assert!(!files.is_empty(), "Simulation.Core has no source");
+    for path in files {
+        let code = code_only(&fs::read_to_string(&path).expect("readable source"));
+        let offences = core_offences(&code);
+        assert!(
+            offences.is_empty(),
+            "{} is domain-neutral but names {offences:?}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn core_offences_finds_what_a_neutral_core_must_not_name() {
+    let neutral = code_only(
+        "within Rumoca.Simulation; package Core \"a frame, ENU for Earth\" model Entity RenderedPort rendered; end Entity;\n\
+         connector RenderedPort Real r[3]; Integer n = rows[1].nLinks; end RenderedPort; Rumoca.Simulation.Core.Entity e;\n\
+         extends Modelica.Icons.Package; annotation(Documentation(info=\"x\"), Icon(graphics={Text()})); end Core;",
+    );
+    assert_eq!(core_offences(&neutral), Vec::<String>::new());
+    let earthly = code_only(
+        "package Core model E extends Rumoca.Simulation.Robotics.Body; extends PartialSystem; outer EarthWorld world;\n\
+         Real h = world.terrain(r, t, d); Real v[3] = Rumoca.LieGroups.SO3.Quat.rotate(q, x); end E; end Core;",
+    );
+    assert_eq!(
+        core_offences(&earthly),
+        [
+            "EarthWorld",
+            "PartialSystem",
+            "Rumoca.LieGroups.SO3.Quat.rotate",
+            "Rumoca.Simulation.Robotics.Body",
+            "world.terrain",
+        ]
+    );
+}

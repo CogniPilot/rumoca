@@ -1,0 +1,24 @@
+#musicRadio {
+  --radio-gutter:var(--hud-gutter,12px);
+  position:fixed;right:max(var(--radio-gutter),env(safe-area-inset-right));
+  bottom:max(var(--radio-gutter),env(safe-area-inset-bottom));z-index:32;
+  width:min(340px,calc(100vw - 2 * var(--radio-gutter)));box-sizing:border-box;padding:12px;pointer-events:auto;
+  color:#eff7f5;background:#071f2be8;border:1px solid #a2d6d054;border-left:3px solid #f8a441;
+  border-radius:5px;box-shadow:0 2px 9px #03141c36;font:13px system-ui,sans-serif;
+}
+#musicRadio[hidden],#musicRadio [hidden] {display:none!important}
+#musicRadio .radio-heading,#musicRadio .radio-volume {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#musicRadio .radio-heading {margin-bottom:8px}
+#musicRadioTitle {margin:0;font:normal 20px/1.1 Georgia,serif;color:#f2f8f5}
+#musicTrack {display:block;float:none;font:14px system-ui,sans-serif;color:#edfff9}
+#musicCredit {display:block;font-size:11px;margin-top:3px}
+#musicCredit a {color:#a4e5e4}
+#musicRadio .radio-transport {display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:10px 0}
+#musicRadio button {background:#103540;color:#effdf9;border:1px solid #659995;border-radius:5px;padding:7px;min-height:34px;font:inherit}
+#musicRadio button[aria-pressed=true] {background:#2c655d}
+#musicRadio button:focus-visible {outline:2px solid #ffca7f;outline-offset:2px}
+#musicRadio label {margin:0;font-size:13px}
+#musicRadio .radio-volume label {font-weight:600}
+#musicVolumeText {color:#a4e4d9;font-variant-numeric:tabular-nums}
+#musicVolume {display:block;width:100%;min-height:30px;margin:0;accent-color:#85d4c0;touch-action:pan-y}
+@media(pointer:coarse){#musicRadio button,#musicVolume {min-height:44px}}

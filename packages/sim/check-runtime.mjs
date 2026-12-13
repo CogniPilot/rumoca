@@ -27,7 +27,10 @@ const plan = {
     [3, [0, 1, 0, 0, 0]],
     [3, [0.5, 0, 0.3, 0, 1]],
   ],
-  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin)\\[|^(speed|engineRPM|gear|braking|northSouthSignal|eastWestSignal)$',
+  // The drive's own outputs, and everything its Render System gives the page
+  // (rendered.mjs), wherever the world puts it.
+  outputs: '^(chassisENU|wheelsENU|attitude|wheelSteer|wheelSpin)\\[|^(speed|engineRPM|gear|braking|northSouthSignal|eastWestSignal)$'
+    + '|(^|\\.)render\\.(id|meshId|pose|nLinks|linkPose)\\[',
 };
 // How far the two runs may differ, per output family, with the unit. The
 // Defender advances in sampled steps of its own and has no continuous state,
@@ -43,6 +46,12 @@ const tolerance = [
   [/^speed$/, 1e-9, 'm/s'],
   [/^engineRPM$/, 1e-6, 'rev/min'],
   [/^(gear|braking|northSouthSignal|eastWestSignal)$/, 0, ''],
+  // The Render System's rows: positions in metres, quaternions unitless, ids and counts exact.
+  [/render\.pose\[\d+,[123]\]$/, 1e-9, 'm'],
+  [/render\.pose\[\d+,[4567]\]$/, 1e-9, ''],
+  [/render\.linkPose\[\d+,\d+,[123]\]$/, 1e-9, 'm'],
+  [/render\.linkPose\[\d+,\d+,[4567]\]$/, 1e-9, ''],
+  [/render\.(id|meshId|nLinks)\[/, 0, ''],
 ];
 
 // Runs the drive in the component and returns the output names with their
@@ -96,7 +105,10 @@ if (trial) {
 const {names, frames} = component;
 assert.equal(component.model, model.replaceAll('.', '_'));
 assert.deepEqual(component.inputNames, plan.inputs, 'the runtime takes the five driver inputs');
-assert.equal(names.length, 3 + 3 + 12 + 4 + 2 + 1 + 1 + 1 + 1 + 2, 'the runtime has the drive outputs and the two signal aspects');
+const renderNames = names.filter(name => /render\./.test(name));
+assert.equal(names.length - renderNames.length, 3 + 3 + 12 + 4 + 2 + 1 + 1 + 1 + 1 + 2, 'the runtime has the drive outputs and the two signal aspects');
+// The Defender is one entity with four wheel rows: id, meshId, pose[7], nLinks and linkPose[4,7].
+assert.equal(renderNames.length, 1 + 1 + 7 + 1 + 4 * 7, 'the runtime renders the Defender and its four wheels: ' + renderNames.length);
 assert.ok(names.every(name => tolerance.some(([pattern]) => pattern.test(name))), 'every output has a tolerance');
 
 // The native simulator, one session over standard input and output.
@@ -145,6 +157,7 @@ assert.ok(reversed, 'the vehicle reversed after stopping');
 assert.ok(turned > 0.3, 'the vehicle turned, ' + turned.toFixed(2) + ' rad');
 const families = tolerance.map(([pattern, limit, unit]) => {
   const members = names.filter(name => pattern.test(name));
+  assert.ok(members.length, 'the runtime has outputs matching ' + pattern);
   const found = Math.max(...members.map(name => worst.get(name)));
   return {limit, unit, found, name: members.find(name => worst.get(name) === found)};
 });

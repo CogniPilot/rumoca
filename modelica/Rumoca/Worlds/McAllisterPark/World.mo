@@ -1,25 +1,51 @@
 within Rumoca.Worlds.McAllisterPark;
 model World "McAllister Park terrain and the Wabash River"
-  extends Rumoca.Simulation.PartialEnvironment;
+  extends Rumoca.Simulation.Robotics.EarthWorld(
+    nData=6,
+    redeclare function air = wind,
+    redeclare function terrain = bed,
+    redeclare function surface = level,
+    redeclare function water = river);
   parameter Real windENU[3](each unit="m/s")=zeros(3) "Uniform ambient wind";
+  function wind "The uniform ambient wind"
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  algorithm
+    v := data[1:3];
+  end wind;
   parameter Real currentENU[3](each unit="m/s")=zeros(3) "Prescribed river current";
-protected
-  Real bankDistance[nSites](each unit="m") "Positive inside the mapped channel";
-  Real level[nSites](each unit="m");
-  Real ground[nSites](each unit="m");
-  Real bedWeight[nSites], depthWeight[nSites];
+  function channel "Bed and water level at a point: the survey, carved where the channel runs"
+    input Real east, north;
+    output Real terrain, surface, bankDistance "Positive inside the mapped channel";
+  protected
+    Real ground, level, bedWeight, depthWeight;
+  algorithm
+    ground := surveyHeight(east, north);
+    (bankDistance, level) := riverSection(east, north);
+    bedWeight := min(1, max(0, (bankDistance + 6)/3.5));
+    depthWeight := min(1, max(0, bankDistance/23));
+    terrain := ground + bedWeight^2*(3 - 2*bedWeight)*
+      min(0, level - 0.10 - 3.45*depthWeight^2*(3 - 2*depthWeight) - ground);
+    surface := if bankDistance >= 0 then max(terrain, level) else terrain;
+  end channel;
+  function bed
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  algorithm
+    (value) := channel(r[1], r[2]);
+  end bed;
+  function level
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  algorithm
+    (, value) := channel(r[1], r[2]);
+  end level;
+  function river "The prescribed current inside the channel, between bed and surface; still water elsewhere"
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  protected
+    Real terrain, surface, bankDistance;
+  algorithm
+    (terrain, surface, bankDistance) := channel(r[1], r[2]);
+    v := if bankDistance >= 0 and r[3] >= terrain and r[3] <= surface then data[4:6] else zeros(3);
+  end river;
 equation
-  for i in 1:nSites loop
-    ground[i]=surveyHeight(sites[i,1],sites[i,2]);
-    (bankDistance[i],level[i])=riverSection(sites[i,1],sites[i,2]);
-    bedWeight[i]=min(1,max(0,(bankDistance[i]+6)/3.5));
-    depthWeight[i]=min(1,max(0,bankDistance[i]/23));
-    terrain[i]=ground[i]+bedWeight[i]^2*(3-2*bedWeight[i])*
-      min(0,level[i]-0.10-3.45*depthWeight[i]^2*(3-2*depthWeight[i])-ground[i]);
-    surface[i]=if bankDistance[i]>=0 then max(terrain[i],level[i]) else terrain[i];
-    water[i,:]=if bankDistance[i]>=0 and sites[i,3]>=terrain[i] and sites[i,3]<=surface[i]
-      then currentENU else zeros(3);
-    air[i,:]=windENU;
-  end for;
+  data=cat(1, windENU, currentENU);
   annotation(Documentation(info="<html><p>ENU coordinates in metres. The 5 m USGS 3DEP survey is clamped at its boundary. Wabash water levels follow the smoothed DEM channel centre. The submerged bed is illustrative. Set currentENU and windENU for the experiment.</p></html>"));
 end World;

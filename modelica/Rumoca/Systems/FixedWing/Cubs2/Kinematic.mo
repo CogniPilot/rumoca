@@ -1,6 +1,7 @@
 within Rumoca.Systems.FixedWing.Cubs2;
 model Kinematic "Prescribed airspeed, climb and heading for route studies"
-  extends Rumoca.Simulation.PartialSystem(final nSites=1);
+  extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=1);
+  Real air[nSites,3]={world.air(sites[i,:],time,worldData) for i in 1:nSites} "Air velocity at each site [m/s]";
   parameter Real initialPosition[3](each unit="m")={0,0,1};
   input Real trueAirspeed(unit="m/s",min=0)=6;
   input Real heading(unit="rad")=0 "Counterclockwise from east toward north";

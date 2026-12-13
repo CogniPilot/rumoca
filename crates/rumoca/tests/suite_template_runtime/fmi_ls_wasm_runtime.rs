@@ -1322,10 +1322,20 @@ fn fmi_ls_wasm_ci_lane_provisions_its_prerequisites_and_runs_strict() {
         ) && runtime_step.contains("else\n            \"${runtime_check[@]}\"\n          fi"),
         "the wasm lane must execute the required-tools command array"
     );
+    // The step may serve other backends too (the fmi lane's replay row reads the
+    // same checkout); what matters is that it names the Fourbar1 check and runs
+    // for the wasm backend.
+    let ensure_msl = ci
+        .split("- name: Ensure MSL (")
+        .skip(1)
+        .filter_map(|step| step.split("- name:").next())
+        .find(|step| step.starts_with("fmi-ls-wasm Fourbar1 check"))
+        .expect("the template-runtime job stages MSL for the Fourbar1 check");
     assert!(
-        ci.contains(
-            "- name: Ensure MSL (fmi-ls-wasm Fourbar1 check)\n        if: matrix.backend == 'wasm'"
-        ),
+        ensure_msl.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("if:") && line.contains("matrix.backend == 'wasm'")
+        }),
         "the wasm lane must provide the MSL checkout the Fourbar1 check reads"
     );
     let shell = dev_shell_definition(&flake, "ci-template-wasm");

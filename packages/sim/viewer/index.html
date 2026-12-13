@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml"><meta name="ocean-lobby-endpoint" content=""><meta name="ocean-turn-endpoint" content=""><meta name="ocean-electrode-url" content=""><title>Rumoca Sim</title><style>
+:root{--hud-gutter:14px}
+*{box-sizing:border-box}body{margin:0;background:#092f39;color:#f0f8f6;font:15px system-ui,sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}body>header,footer{position:fixed;left:max(var(--hud-gutter),env(safe-area-inset-left));padding:15px 20px}body>header{top:20px;pointer-events:none}h1{font:normal clamp(23px,3vw,36px) Georgia,serif;margin:.12em 0}small,output{font:12px ui-monospace,monospace;color:#a4e4d9}footer{bottom:18px;max-width:calc(100% - 24px)}select,button{background:#103540;color:#effdf9;border:1px solid #659995;border-radius:5px;padding:7px}button[aria-pressed=true]{background:#2c655d}label{font-size:13px}p{margin:8px 0 0;color:#c7dcdf;font-size:13px}nav{margin-top:8px;display:flex;gap:5px}button{touch-action:none}a{color:#c5eee5}
+aside{position:fixed;right:18px;top:20px;padding:10px 16px;display:grid;gap:2px}#countdown{font:600 clamp(26px,4vw,54px)/1.05 ui-monospace,monospace;color:#ffc371}#raceStatus{font-size:12px}footer{max-height:43vh;overflow:auto}@media(max-width:650px){header{max-width:55%;padding:8px}aside{right:6px;max-width:40%;padding:7px}footer{padding:8px}}
+#harborMap{position:fixed;inset:auto 14px 14px auto;margin:0;width:clamp(298px,33vw,460px);max-height:47dvh;overflow:auto;padding:9px 10px}
+#harborMap>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#spawnForm label{display:block}#spawnPoint,#respawnVehicle{max-width:100%}
+#spawnHint:not(:empty),#spawnStatus:not(:empty){display:block;margin-top:.3rem;line-height:1.35}
+#spawnStatus:not(:empty){color:#ffcc85}
+#harborMap h2{font:17px Georgia,serif;margin:0}
+#harborMapCanvas{position:static;display:block;width:100%;height:auto;margin:5px 0;background:#aed5dc;max-height:28dvh;object-fit:contain}
+#harborMapLegend{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:12px}#harborMapLegend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--point);margin-right:4px}
+#harborMapRoster{display:block;margin-top:7px;font:12px/1.45 ui-monospace,monospace}
+#physicsCanvas{pointer-events:none}#physicsLayers{display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center}
+/* Microduck's halftone, glass vignette and phosphor pattern share a cached layer. */
+#crtOverlay{position:fixed;inset:0;pointer-events:none;will-change:transform}
+#stallWarning{position:fixed;z-index:19;inset:12px auto auto 50%;transform:translateX(-50%);max-width:calc(100% - 24px);padding:.45em .85em;border:1px solid #ffc371;border-radius:5px;background:#35241b;color:#fff3db;font:600 13px ui-monospace,monospace;pointer-events:none}
+#crtOverlay::before,#crtOverlay .crt-glass,#crtOverlay .crt-glass::after{position:absolute;inset:0}
+#crtOverlay::before{
+  content:"";background-image:radial-gradient(#ffffff0d 1px,transparent 1.5px);
+  background-size:21px 21px;mask-image:linear-gradient(to bottom,transparent 30%,black 100%)
+}
+#crtOverlay .crt-glass{background:radial-gradient(115% 90% at 50% 50%,transparent 62%,#0000006b 100%)}
+#crtOverlay .crt-glass::after{
+  content:"";opacity:.13;background:
+    repeating-linear-gradient(to bottom,#0000008c 0,#0000008c 1px,transparent 1px,transparent 3px),
+    repeating-linear-gradient(to right,#ff463c0d 0,#ff463c0d 1px,#46ff5a09 1px,#46ff5a09 2px,#466eff0d 2px,#466eff0d 3px)
+}
+#physicsLayers label{white-space:nowrap}#physicsStatus{display:block}
+#cabinControls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;pointer-events:auto;margin-top:7px}
+#cabinControls button{min-height:44px;touch-action:manipulation;cursor:pointer}
+#cabinRadio{min-width:96px}#cabinRadio:disabled{opacity:.5}
+#cabinRadioState{display:inline-block;min-width:24px;margin-left:4px;text-align:center;font-size:11px}
+#cabinRadioStatus:not(:empty){flex-basis:100%}#cruiserIntegrity{display:block;margin-top:4px}#vesselLoss:not([hidden]){display:block;color:#ffbc8d;font-weight:700;margin:.3em 0}
+#subAim:not([hidden]){display:block;font-variant-numeric:tabular-nums}.stick.sub-heave{width:56px;height:88px;border-radius:28px}
+#subBattery{display:block;font-variant-numeric:tabular-nums}#runStats{display:block;margin-top:4px;font-variant-numeric:tabular-nums}#vehiclePanel{display:inline}#online{display:inline-block;margin:0 .6em 0 .25em}#sticks{position:fixed;inset:auto 12px calc(var(--panel-height,66px) + 20px);display:flex;justify-content:space-between;pointer-events:none}.stick{touch-action:none;user-select:none;pointer-events:auto;background:#082936bc;color:white;border:1px solid #92c9ce;width:88px;height:88px;border-radius:50%;display:grid;place-items:center;position:relative}.knob{width:32px;height:32px;border-radius:50%;background:#c6eddfaa;border:1px solid white}.stick small{position:absolute;top:-16px;white-space:nowrap;color:white;text-shadow:0 1px 3px black;font-size:11px}#sound,#music{min-width:44px;min-height:44px;font-size:18px;vertical-align:middle}#collapsePanel{margin-right:5px}
+#racePenalty{padding:.45em .65em;background:#8c2237;color:#fff;border-radius:4px;font-variant-numeric:tabular-nums}
+ [hidden]{display:none!important}#dial{position:static;width:274px;max-width:100%;height:auto;inset:auto;display:block}nav{flex-wrap:wrap}#droneCovariance{display:block;white-space:pre-line}#setup{margin-top:6px}@media(pointer:coarse){footer{right:6px;bottom:6px;max-width:none}button,select{min-height:36px}}#flightHud{position:fixed;left:50%;top:50%;width:min(96vw,680px);height:min(64vh,510px);translate:-50% -50%;pointer-events:none}
+#vehiclePicker{color:#ecf6f5;background:#0b2938;border:1px solid #5c868b;border-radius:12px;padding:clamp(18px,4vw,36px);width:min(460px,calc(100vw - 50px));box-sizing:border-box}#vehiclePicker::backdrop{background:#071d27e6}#vehiclePicker h2{font:32px Georgia,serif;margin:0 0 18px}#vehiclePicker form{display:grid;gap:5px}#vehiclePicker button{min-height:46px}
+#subPanel{position:fixed;right:12px;top:145px;padding:8px}
+#subPanel:has(details[open]){width:min(430px,48vw)}
+#dvlMapLegend{display:none}#subPanel:has(#sonarMap:checked) #dvlMapLegend{display:block}
+#subPanel summary{cursor:pointer;font:13px ui-monospace,monospace;color:#a4e4d9}
+.sensor-images{margin:6px 0}
+.sensor-images figure{margin:0}
+.sensor-images figcaption{font:12px ui-monospace,monospace;color:#bfd4d6;margin-bottom:3px}
+.sensor-images canvas{position:static;display:block;width:100%;height:auto;background:#06131c}
+@media(max-width:650px){
+  #subPanel{top:20px;right:8px}
+  #subPanel:has(details[open]){width:min(450px,calc(100vw - 16px));max-height:50dvh;overflow-y:auto}
+}
+@media(max-height:600px){
+  #subPanel{top:8px}
+  #subPanel:has(details[open]){max-height:55dvh;overflow-y:auto}
+}
+#fpvVideo{position:fixed;inset:0;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at center,transparent 42%,rgba(9,12,16,.2) 100%)}#fpvVideo::before{content:"";position:absolute;inset:-16px;background-image:var(--fpv-grain);opacity:.06;animation:fpv-grain .38s steps(1,end) infinite}#fpvVideo::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.06) 0 1px,transparent 1px 3px)}@keyframes fpv-grain{0%{transform:translate(0,0)}25%{transform:translate(7px,-13px)}50%{transform:translate(-9px,5px)}75%{transform:translate(13px,8px)}}@media(prefers-reduced-motion:reduce){#fpvVideo::before{animation:none}}
+#racePanel summary,#fleetRoster summary{cursor:pointer;color:#a4e4d9;font:12px ui-monospace,monospace;text-transform:uppercase}
+#racePanel[open] #countdown{display:block;margin:3px 0}
+#racePanel:not([open]) #countdown{font-size:14px;margin-left:6px}
+#racePanel>div{display:grid;gap:3px}
+#bestLaps{border-top:1px solid #94cac34d;margin-top:7px;padding-top:6px;font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+#bestLaps small{display:block;margin-top:3px}
+#bestLaps ol{padding-left:2.6em;margin:4px 0 0;max-height:100px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#bestLaps li{line-height:18px;padding:1px 0;white-space:nowrap}
+#bestLaps li span{display:inline-block;max-width:calc(100% - 11ch);overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+#bestLaps time{float:right;margin-left:1em;color:#ffc371}
+#bestLaps p{font:inherit}
+#fleetRoster{border-top:1px solid #94cac34d;margin-top:7px;padding-top:6px;color:#d7efed;font:12px/1.35 ui-monospace,monospace}
+#fleetRoster:first-child,#racePanel:is([hidden],[data-hud-dismissed=true])+#fleetRoster{border-top:0;margin:0;padding:0}
+#fleetRoster summary{overflow-wrap:anywhere}
+#fleetRoster>div{margin-top:4px;max-height:18dvh;overflow:auto}
+#fleetRoster table{border-collapse:collapse;width:100%;text-align:left}
+#fleetRoster th{color:#a4e4d9;font-size:11px;font-weight:normal}
+#fleetRoster th,#fleetRoster td{padding:2px 0;overflow-wrap:anywhere;vertical-align:top}
+#fleetRoster th:first-child,#fleetRoster td:first-child{padding-right:8px}
+#fleetRoster td small{display:block;font-size:11px}
+#fleetRoster td button{margin:3px 4px 0 0}
+#mastPanel{margin-top:5px;border-top:1px solid #94cac34d;padding-top:6px}
+#mastPanel canvas{position:static;display:block;width:min(240px,26vh,100%);height:auto;aspect-ratio:1;margin:6px auto;background:#02070b}
+#mastPanel select,#mastPanel button{font-size:12px}
+header:has(#dial:not([hidden])):has(+ #flightHud[hidden]){padding:6px 10px}header:has(#dial:not([hidden]))>small{display:none}header:has(#dial:not([hidden])) h1{font-size:19px}header:has(#dial.sailing-wind:not([hidden])) #readout{display:none}header:has(#dial:not([hidden])) #runStats{font-size:10px}
+#animalSensors{position:fixed;right:12px;top:12px;padding:8px;font:12px monospace}#animalSonar{position:static;display:block;width:min(320px,40vw);height:auto}#fishFinder summary{cursor:pointer}#fleetRoster+#fishFinder{margin-top:6px}
+#motorSensors{position:fixed;right:clamp(8px,2vw,24px);top:20px;padding:8px 12px;font:12px ui-monospace,monospace}
+#motorSensors summary{cursor:pointer;padding:3px 0}#motorSensors:has(#cruiserCameras[open]){width:min(320px,44vw)}
+#motorSensors{max-height:min(65dvh,calc(100dvh - var(--panel-height,80px) - 34px));overflow:auto}
+#motorSensors details+details{border-top:1px solid #65999570;margin-top:5px;padding-top:4px}
+.camera-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:7px 0}.camera-grid:has(figure[hidden]){grid-template-columns:1fr}
+.camera-grid figure{margin:0;min-width:0}.camera-grid figcaption{font-size:11px;color:#a4e4d9}
+.camera-grid canvas{display:block;position:static;width:100%;height:auto;background:#06131c}#openCamera{max-width:100%;font:inherit}
+.echo-view{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:7px}.echo-view select{min-width:0;max-width:100%;font:inherit}
+#motorSensors:has(#cruiserSonarPanel[open]){width:min(800px,60vw)}
+.sonar-desk{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px;margin-top:5px}
+.sonar-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sonar-tabs{display:none}
+.chart-heading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.sonar-spec{color:#a7c8ce;font-size:11px}
+#cruiserSonarCanvas,#cruiserChartCanvas{position:static;display:block;width:100%;height:auto;margin:6px 0;touch-action:manipulation}
+@media(max-width:1100px){
+  .sonar-tabs{display:flex;gap:4px}
+  .sonar-tabs [aria-pressed="true"]{background:#245563}
+  .sonar-desk{grid-template-columns:minmax(0,1fr)}
+  #cruiserSonarPanel[data-view="sonar"] .chart-pane,#cruiserSonarPanel[data-view="chart"] .sonar-pane{display:none}
+  .chart-heading span{display:none}
+}
+#cruiserSonarReturn{display:block;line-height:1.4;color:#c8e7ea}
+@media(max-width:650px){body:has(#motorSensors:not([hidden])) header{max-width:calc(54vw - 16px)}#motorSensors{top:8px;padding:6px 8px}#motorSensors summary{min-height:32px;line-height:26px}#motorSensors:has(#cruiserCameras[open]){width:min(230px,44vw)}
+  #motorSensors:has(#cruiserCameras[open]),#motorSensors:has(#cruiserSonarPanel[open]){top:90px;width:calc(100vw - 16px);max-height:calc(100dvh - var(--panel-height,80px) - 115px)}
+  body:has(#cruiserSonarPanel[open]) header{max-width:calc(100vw - 24px);top:8px}
+  body:has(#cruiserSonarPanel[open]) header h1{font-size:19px}
+  body:has(#cruiserSonarPanel[open]) header small{display:none}
+  #cruiserChartCanvas{max-height:max(150px,calc(100dvh - var(--panel-height,80px) - 355px));object-fit:contain;background:#91bdcd}
+  #motorSensors:has(#cruiserCameras[open]) .camera-grid canvas{max-height:18dvh;object-fit:contain}
+}
+footer{bottom:14px;width:min(540px,calc(100% - 28px));max-height:min(58dvh,560px);padding:0;display:flex;flex-direction:column;overflow:hidden}
+footer button,footer select,footer input[type="text"]{min-height:36px;font:inherit;font-size:13px}
+footer button{touch-action:manipulation;cursor:pointer}
+footer button[aria-expanded="true"]#settings{background:#2c655d;border-color:#9fd0bd}
+footer button:focus-visible,footer select:focus-visible,footer input:focus-visible,footer summary:focus-visible{outline:2px solid #ffca7f;outline-offset:2px}
+.control-toolbar{padding:8px 10px;border-bottom:1px solid #b3dfdf28}
+.control-toolbar #sound{min-width:38px;min-height:36px;font-size:16px}
+.control-toolbar #collapsePanel{margin-left:auto;margin-right:0}
+#vehiclePanel{display:block;overflow:auto;overscroll-behavior:contain;scrollbar-color:#53817c transparent;min-height:0}
+.control-toolbar .control-row,.control-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.control-row:empty,.control-row:not(:has(>:not([hidden]))){display:none}
+.control-fields{display:grid;gap:10px;padding:10px}
+.quick-controls .control-grid,.control-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px 14px}
+.quick-controls .control-grid{gap:8px}
+.control-select{display:grid;min-width:0;gap:4px;color:#d4e9e8}
+.control-select select,.control-select input{min-width:0;width:100%}
+.control-select input{border:1px solid #659995;border-radius:5px;padding:5px 7px;background:#103540;color:#effdf9}
+.control-settings{display:grid;gap:5px;padding:3px 10px 10px;margin:0}
+.control-pane{min-width:0;border:1px solid #9ad7d530;border-radius:6px;background:#0c2b36}
+.control-pane>summary{padding:9px 11px;min-height:36px;line-height:18px;font-weight:600;font-size:14px;cursor:pointer}
+.control-pane[open]>summary{border-bottom:1px solid #9ad7d530}
+.control-pane>summary::marker{color:#a4e4d9}
+.control-pane p,.quick-controls p{margin:0;line-height:1.4}
+.control-label,.control-scale{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.control-label label{font-weight:600}
+.control-label output{font-variant-numeric:tabular-nums;text-align:right}
+.control-scale{font-size:11px;color:#afcbd0}
+.control-check{display:inline-flex;align-items:center;min-height:30px;gap:6px;color:#e8f3f1}
+.control-check input{margin:0;width:16px;height:16px;accent-color:#85d4c0}
+.control-slider{min-width:0}
+.control-slider input{display:block;width:100%;min-height:30px;margin:0;accent-color:#85d4c0;touch-action:pan-y}
+.control-slider input:disabled{opacity:.5}
+.control-slider small{display:block;margin-top:5px;color:#afcbd0}
+#setup #physicsLayers{display:grid;padding:0}
+#setup #physicsLayers label{white-space:normal}
+#online{margin:0;overflow-wrap:anywhere}
+#spawnAnimal[data-state="added"]{background:#3a785d;border-color:#a3e5bd;color:#fff}
+#spawnWarning{color:#ffd391}
+#spawnAnimal[data-state="error"]{background:#714b2d;border-color:#efbc8b;color:#fff}
+@media(max-width:580px){
+  :root{--hud-gutter:6px}
+  footer{right:max(var(--hud-gutter),env(safe-area-inset-right));bottom:max(6px,env(safe-area-inset-bottom));width:auto;max-width:none;max-height:58dvh}
+  footer button,footer select,footer input[type="text"],.control-toolbar #sound{min-height:42px}
+  .control-toolbar{padding:6px}
+  .control-toolbar .control-row{gap:5px}
+  .control-toolbar #collapsePanel{margin-left:0}
+  .control-toolbar #sound{min-width:42px}
+  .control-fields{padding:8px}
+  .control-settings{padding-inline:8px}
+  .control-pane>summary{min-height:42px;padding-block:11px}
+  .control-pane .control-grid{grid-template-columns:minmax(0,1fr)}
+  .control-check,.control-slider input{min-height:40px}
+}
+
+#roomChat{position:absolute;top:calc(100% + 7px);left:-1px;width:min(322px,46vw);background:#082633ed;color:#eff7f5;border:1px solid #65878b;border-radius:8px;pointer-events:auto}
+#roomChat:not([open]){width:max-content}
+#roomChat>summary{padding:7px 10px;color:#b7e8de;font:13px ui-monospace,monospace;cursor:pointer}
+#roomChat[open]>summary{border-bottom:1px solid #42666e}
+.chat-compose{display:flex;align-items:center;gap:6px;padding:0 8px 8px}
+#chatLog{min-height:42px;max-height:min(20dvh,142px);overflow:auto;overflow-wrap:anywhere;padding:4px 8px;margin:3px 0;list-style:none;font-size:13px}
+#chatLog li{padding:3px 0}
+#chatLog strong{margin-inline-end:.5em;color:#a4e4d9}
+#chatMessage{min-width:0;flex:1;border:1px solid #659995;background:#103540;color:#effdf9;border-radius:5px;padding:8px;font:inherit}
+#chatStatus:not(:empty){display:block;padding:0 8px 6px}
+#chatInvite,#chatRoomQr{margin:0 4px 8px}
+@media(max-width:960px){
+  #harborMap{right:6px;bottom:calc(var(--panel-height,66px) + 14px);width:min(75vw,325px);max-height:36dvh}
+  #harborMapCanvas{max-height:22dvh}
+}
+@media(max-width:650px){#roomChat{width:min(270px,55vw)}#chatMessage{padding:5px}#chatLog{min-height:28px;max-height:min(16dvh,105px)}}
+@media(pointer:coarse){#roomChat button,#chatMessage{min-height:36px}#chatMessage{font-size:16px}}
+#startupScreen{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 50% 65%,#123c48,#081f2c 75%);text-align:center}
+#startupScreen h2{margin:0;font:normal clamp(26px,6vw,38px) Georgia,serif}
+#startupScreen .startup-brand{display:grid;justify-items:center;gap:14px;margin:14px 0 22px;color:#b7e8de}
+#startupScreen .startup-brand img{display:block;width:128px;height:128px}
+#startupScreen progress{display:block;width:min(72vw,248px);height:8px;margin:18px auto 0;accent-color:#91d8ca}
+#startupScreen button{margin-top:16px}
+
+.trainingHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.trainingHead h2{font:24px Georgia,serif;margin:0}
+#sticks .swim-fast{position:absolute;pointer-events:auto;left:0;bottom:calc(100% + 21px);min-width:44px;min-height:44px}
+#hobieCockpit{position:fixed;right:max(var(--hud-gutter),env(safe-area-inset-right));bottom:max(var(--hud-gutter),env(safe-area-inset-bottom));width:min(290px,calc(100vw - 2 * var(--hud-gutter)));display:grid;gap:6px}
+#crewTrim{padding:8px 10px}
+#crewTrim>summary{cursor:pointer;color:#a4e4d9;font:12px ui-monospace,monospace;text-transform:uppercase}
+#crewTrim .hud-instrument-close{top:6px;right:8px;cursor:pointer}
+#crewTrim[open]>summary{padding-inline-end:54px;min-height:28px}
+.trim-grid{display:grid;grid-template-columns:minmax(0,1fr)}
+.trim-control{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;font-size:12px;line-height:1.1}
+.trim-grid output{font-variant-numeric:tabular-nums;color:#a4e4d9;font-size:11px;text-align:right}
+.trim-stepper{grid-column:1/-1;display:grid;grid-template-columns:25px minmax(0,1fr) 25px;align-items:center;gap:4px}
+.trim-stepper button{height:20px;min-height:0;padding:0;border-radius:4px;font:14px/1 ui-monospace,monospace}
+.trim-stepper button:disabled{opacity:.45}
+.trim-stepper input{width:100%;height:22px;margin:0;touch-action:pan-y;accent-color:#86d9c7}
+.trim-grid [data-trim="jibSheet"]{appearance:none;background:transparent}
+.trim-grid [data-trim="jibSheet"]::-webkit-slider-runnable-track{height:7px;border:1px solid #63878a;border-radius:6px;background:linear-gradient(90deg,#23434c 49%,#a4d7cc 49% 51%,#23434c 51%)}
+.trim-grid [data-trim="jibSheet"]::-moz-range-track{height:7px;border:1px solid #63878a;border-radius:6px;background:linear-gradient(90deg,#23434c 49%,#a4d7cc 49% 51%,#23434c 51%)}
+.trim-grid [data-trim="jibSheet"]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;background:#86d9c7}
+.trim-grid [data-trim="jibSheet"]::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#86d9c7}
+.trim-assists{display:flex;flex-wrap:wrap;gap:3px 10px;margin-top:2px}
+.trim-assists .control-check{min-height:30px;font-size:12px}
+#hobieRudderPanel{padding:5px 10px 4px}
+#hobieRudderPanel label{font-size:12px}
+#hobieRudderPanel .trim-stepper{display:block}
+#hobieRudderPanel .trim-stepper button{display:none}
+#hobieRudder{
+  --helm-pressure:#245c7a;appearance:none;display:block;width:100%;height:36px;margin:0;touch-action:none;
+  border:0;background:transparent;cursor:ew-resize
+}
+#hobieRudder::-webkit-slider-runnable-track{height:17px;border:1px solid #659995;border-radius:999px;background:linear-gradient(90deg,var(--helm-pressure) 49.5%,#a4d7cc 49.5% 50.5%,var(--helm-pressure) 50.5%)}
+#hobieRudder::-moz-range-track{height:17px;border:1px solid #659995;border-radius:999px;background:linear-gradient(90deg,var(--helm-pressure) 49.5%,#a4d7cc 49.5% 50.5%,var(--helm-pressure) 50.5%)}
+#hobieRudder::-webkit-slider-thumb{appearance:none;width:25px;height:25px;margin-top:-5px;border-radius:50%;border:1px solid #fff;background:#e8f8f4}
+#hobieRudder::-moz-range-thumb{width:23px;height:23px;border-radius:50%;border:1px solid #fff;background:#e8f8f4}
+#hobieRudder:disabled{opacity:.6;cursor:default}
+@media(max-width:650px) and (orientation:portrait){
+  #hobieCockpit{width:min(252px,calc(70vw - var(--hud-gutter)));bottom:calc(max(var(--hud-gutter),env(safe-area-inset-bottom)) + 62px)}
+  .trim-control{font-size:11px}
+}
+@media(max-height:520px) and (orientation:landscape){
+  #hobieCockpit{width:min(365px,54vw);gap:4px}
+  .trim-control{font-size:11px;line-height:1}
+  .trim-grid input{height:17px}
+  .trim-stepper button{height:16px}
+  #crewTrim{padding:6px 8px}
+  #crewTrim[open]>summary{min-height:24px}
+  #crewTrim .hud-instrument-close{min-height:27px;top:3px}
+  .trim-assists .control-check{min-height:20px}
+  #hobieRudderPanel{padding-block:3px}
+  #hobieRudder{height:28px}
+}
+
+@media(max-height:520px) and (max-width:720px) and (orientation:landscape){
+  #hobieCockpit{bottom:calc(max(var(--hud-gutter),env(safe-area-inset-bottom)) + 54px)}
+}
+@media(max-height:360px) and (orientation:landscape){
+  #crewTrim{padding:4px 8px}
+  .trim-grid input{height:14px}
+  .trim-stepper button{height:14px}
+  #hobieCockpit:has(#crewTrim[open]:not([data-hud-dismissed=true])) #hobieRudderPanel{
+    position:absolute;right:calc(100% + 8px);bottom:0;width:min(245px,calc(46vw - 8px - 2 * var(--hud-gutter)));
+  }
+}
+#roomQrDialog{width:min(340px,92vw);max-height:92dvh;overflow:auto;margin:auto;padding:20px;border:1px solid #659995;border-radius:9px;background:#0b2935;color:#effdf9;text-align:center}
+#roomQrDialog::backdrop{background:#02151bd9}
+#roomQrDialog h2{margin:0 0 12px;font:normal 24px Georgia,serif}
+#roomQrImage{display:block;margin:auto;width:min(100%,55dvh);height:auto;image-rendering:pixelated}
+#roomQrName{margin:10px 0;overflow-wrap:anywhere}
+#roomQrDialog button{min-height:44px;min-width:80px}
+
+#worldType{margin:4px 0 12px}
+#basinInfo{margin:0 0 12px}
+#fleetProtocolWarning{position:fixed;z-index:12;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;margin:0;padding:10px 14px;border:1px solid #ffc781;border-radius:8px;background:#2e2319;color:#fff2d8;text-align:center;pointer-events:none}
+#fleetBrowser{border:0;padding:0;min-width:0}
+#fleetBrowser legend{font-weight:600;margin-bottom:4px}
+#fleetBrowser label{display:flex;align-items:center;gap:7px;min-height:34px;cursor:pointer}
+#fleetBrowser input{accent-color:#9adbd2}
+#fleetBrowser table{border-collapse:collapse;width:100%;text-align:left;font-size:13px;font-variant-numeric:tabular-nums}
+#fleetBrowser :is(th,td){border-bottom:1px solid #44656e;padding:4px}
+#fleetBrowser th{color:#b5d5d6;font-weight:500}
+#fleetBrowser tbody tr:has(:checked){background:#24545e}
+#fleetBrowser tbody tr:has(:disabled){opacity:.65}
+#serverTable{max-height:24dvh;overflow:auto;margin-top:6px}
+/* The fields scroll. The button that starts the simulation sits below them, so it is in view at any window height. */
+#vehiclePicker{max-height:92dvh;overflow:hidden}
+#vehiclePicker[open]{display:flex;flex-direction:column}
+#entryForm{display:flex;flex-direction:column;min-height:0}
+#vehiclePicker .entry-fields{flex:1 1 auto;min-height:0;overflow:auto;margin:-3px;padding:3px}
+#vehiclePicker .entry-actions{flex:none}
+/* The fleet or the world is named in one line and the vehicle is chosen here; the world, the server list and the rest are behind More options. */
+#vehiclePicker h2{font-size:clamp(24px,6.4vw,32px)}
+#entryChoice{margin:0 0 8px;color:#b5d5d6;overflow-wrap:anywhere}
+#vehiclePicker label[for=vehicleType]{display:block;margin:6px 0 5px}
+#entryPlayerNameLabel:not([hidden]),#fleetPasswordLabel:not([hidden]){display:flex;align-items:center;gap:8px;min-height:44px}
+#entryPlayerNameLabel input,#fleetPasswordLabel input{flex:1;min-width:0;min-height:30px}
+#entryOptions>summary{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer;color:#b5d5d6}
+#entryOptions>summary::before{content:'▸'}
+#entryOptions[open]>summary::before{content:'▾'}
+#vehiclePicker .mode-switch{display:flex;gap:6px;margin-bottom:16px}
+#vehiclePicker .mode-switch button{flex:1}
+#vehiclePicker [aria-pressed=true]{border-color:#a4e4d9;background:#24545e;box-shadow:inset 0 0 0 1px #a4e4d9}
+#vehiclePicker button:disabled{opacity:.55}
+#fleetBrowser{margin:0 0 16px}
+#vehiclePicker select,#launchFleet{width:100%;min-height:44px}
+#fleetDirectoryStatus,#fleetLaunchStatus{display:block;margin-top:5px}
+#launchFleet{margin-top:14px;background:#9adbd2;color:#102b35;font-weight:650}
+</style><link rel="stylesheet" href="harbor-hud.css?v=47b0c91b988ee2da"><link rel="stylesheet" href="harbor-aux.css"><link rel="stylesheet" href="performance-timeline.css"><link rel="stylesheet" href="music-radio.css"><script type="importmap">{"imports":{"./harbor-hud.mjs":"./harbor-hud.mjs?v=019f3590171ef166"}}</script></head><body><section id="startupScreen" aria-labelledby="startupTitle">
+  <div><h2 id="startupTitle">Rumoca Sim</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
+    <progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
+    <button id="startupRetry" type="button" hidden>Reload simulator</button>
+  </div>
+</section>
+<p id="fleetProtocolWarning" role="alert" hidden></p>
+<canvas id="view" tabindex="0" aria-label="Interactive ocean simulation"></canvas>
+<div id="fleetNameplates" aria-hidden="true" hidden></div>
+<output id="loadProbe" hidden style="position:fixed;z-index:5;pointer-events:none;padding:.35em .6em;color:white;background:#092935;border-radius:.3em"></output>
+<output id="stallWarning" role="status" hidden></output>
+<svg id="diverMaskRim" aria-hidden="true" hidden viewBox="0 0 1000 600" preserveAspectRatio="none" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none">
+  <defs><path id="diverLens" d="M -5,236 Q -2,19 145,7 C 320,-2 680,-2 855,7 Q 1002,19 1005,236 L 1005,385 Q 997,557 922,581 C 831,610 638,611 555,590 C 524,582 523,558 500,557 C 477,558 476,582 445,590 C 362,611 169,610 78,581 Q 3,557 -5,385 Z"/>
+  <mask id="diverLensOpening"><rect width="100%" height="100%" fill="white"/><use href="#diverLens" fill="black"/></mask></defs>
+  <rect width="100%" height="100%" fill="#0c171a" mask="url(#diverLensOpening)"/>
+  <use href="#diverLens" fill="none" stroke="#24383a" stroke-width="9" vector-effect="non-scaling-stroke"/>
+  <use href="#diverLens" fill="none" stroke="#628381" stroke-opacity=".55" stroke-width="2" vector-effect="non-scaling-stroke"/>
+</svg>
+<div id="crtOverlay" aria-hidden="true"><div class="crt-glass"></div></div>
+<canvas id="physicsCanvas" aria-hidden="true" hidden></canvas><div id="fpvVideo" aria-hidden="true" hidden></div><header class="hud-panel"><small>OCEAN_WEB / RUMOCA FMI 3</small><div class="hud-heading"><button id="hudMinimize" type="button" aria-label="Minimize instruments" aria-controls="hudReadouts" aria-expanded="true" title="Minimize instruments"><canvas id="hudMiniCompass" width="120" height="120" aria-hidden="true" hidden></canvas></button><h1>Sailboat</h1>
+<div id="hudShortcuts" role="group" aria-label="Instrument shortcuts">
+  <button id="hudMusic" type="button" aria-label="Radio" aria-controls="musicRadio" aria-expanded="false" title="Open radio"><span aria-hidden="true">♫</span></button>
+  <button id="showPlayerNames" type="button" aria-label="Player and NPC nameplates" aria-controls="fleetNameplates" aria-keyshortcuts="Tab" aria-pressed="false" title="Player and NPC nameplates (Tab)"><span aria-hidden="true"></span></button>
+</div></div><output id="vesselLoss" role="status" aria-live="polite" hidden></output>
+<output id="hudCompactReadout" aria-live="off" role="button" tabindex="0" aria-controls="hudReadouts" aria-labelledby="hudCompactReadout" aria-describedby="hudCompactHint"></output><span id="hudCompactHint" hidden>Opens the instruments</span><button id="hudRaceClock" type="button" aria-controls="racePanel" aria-expanded="false" hidden></button><div id="hudReadouts"><output id="hudBrief" aria-live="off"></output><output id="readout" aria-live="off">Starting vehicle…</output><output id="hudRaceStatus" aria-live="off">Race · Waiting for start</output><output id="feedingHeat" aria-live="off" hidden></output><output id="subAim" aria-live="off" hidden></output><output id="subBattery" aria-live="off" hidden></output><output id="runStats" aria-live="off">— FPS · —× real time</output><canvas class="race-navigation" id="dial" width="548" height="264" hidden></canvas><output id="droneCovariance" aria-live="off" hidden></output><output id="cruiserIntegrity" hidden></output><div id="cabinControls" hidden><button id="cabinLight" type="button" aria-pressed="false">Cabin light</button> <button id="cabinRadio" type="button" aria-label="Cabin radio" aria-pressed="false">Radio <span id="cabinRadioState" aria-hidden="true">Off</span></button><output id="cabinRadioStatus" aria-live="polite"></output></div></div>
+<details class="hud-panel" id="roomChat" hidden>
+<summary id="roomChatTitle">Room chat</summary>
+<button id="chatClose" type="button" aria-label="Close room chat">Close</button>
+<ol id="chatLog" role="log" aria-label="Messages" aria-live="polite"></ol>
+<form id="chatSend" class="chat-compose">
+<input type="text" id="chatMessage" placeholder="Message" aria-label="Message" maxlength="400" autocomplete="off" required>
+<button type="submit">Send</button>
+</form>
+<output id="chatStatus" aria-live="polite"></output>
+<button id="chatInvite" type="button" hidden>Copy room link</button>
+<button id="chatRoomQr" type="button" aria-haspopup="dialog" aria-controls="roomQrDialog" hidden>Show room QR</button>
+</details>
+<div id="flightModeLabel" hidden>
+  <label for="flightMode">Flight mode</label>
+  <select id="flightMode" aria-keyshortcuts="Z"><option value="0">Position hold</option><option value="1">Auto level</option><option value="2">Acro</option><option value="acro-policy" hidden disabled>Acro position (RL)</option><option value="takeoff">Auto takeoff</option><option id="autoLandMode" value="3" hidden disabled>Autoland</option><option id="missionFlightMode" value="auto" hidden disabled>Auto</option><option value="race">Race autopilot</option></select>
+  <label for="flightController">Flight controller</label>
+  <select id="flightController"><option value="modelica">Modelica (Cerebri)</option></select>
+  <button id="cutMotors" type="button" aria-pressed="false" aria-keyshortcuts="Shift+C">Disarm</button>
+  <button id="droneLights" type="button" aria-pressed="false" aria-keyshortcuts="X">Lights</button>
+  <output id="flightModeStatus" aria-live="polite"></output>
+</div>
+</header>
+<section class="hud-panel" id="motorSensors" aria-label="Cruiser sensors" hidden><details id="cruiserSonarPanel" data-view="sonar"><summary>Argos 350 · 3D imaging sonar</summary>
+<div class="sonar-controls"><label>Range <select id="cruiserSonarRange"><option value="100">100 m</option><option value="200">200 m</option><option value="350">350 m</option></select></label> <span class="sonar-spec">90° fan · 18 kn limit</span>
+<div class="sonar-tabs"><button type="button" data-pane="sonar" aria-pressed="true">Sonar</button><button type="button" data-pane="chart" aria-pressed="false">Chart</button></div></div>
+<div class="sonar-desk"><div class="sonar-pane">
+<canvas width="640" height="360" id="cruiserSonarCanvas" aria-label="Perspective view of the seabed and forward sonar returns. Tap a return for range, bearing and depth."></canvas><output id="cruiserSonarReturn">Acquiring sonar…</output></div>
+<section class="chart-pane" aria-label="Local harbor chart"><div class="chart-heading"><span>Harbor chart</span><button id="cruiserChartFit" type="button" aria-pressed="false">Fit sonar range</button></div>
+<canvas width="480" height="360" id="cruiserChartCanvas" aria-label="Chart of the simulated harbor with depth contours, wreck dive sites, boat and sonar coverage."></canvas></section>
+</div></details><details id="cruiserCameras"><summary>Underwater cameras</summary><label><input id="cameraKeelLamp" type="checkbox" aria-keyshortcuts="X"> Underwater lights (X)</label> <label class="echo-view">Feed <select id="echoCamera"><option value="all">All cameras</option><option value="motorBow">Bow</option><option value="motorStern">Stern</option><option value="motorPort">Port</option><option value="motorStarboard">Starboard</option><option value="motorKeel">Keel (down)</option></select></label><div class="camera-grid"><figure><figcaption>Bow</figcaption><canvas data-camera="motorBow" width="256" height="144" aria-label="Live underwater bow camera"></canvas></figure><figure><figcaption>Stern</figcaption><canvas data-camera="motorStern" width="256" height="144" aria-label="Live underwater stern camera"></canvas></figure><figure><figcaption>Port</figcaption><canvas data-camera="motorPort" width="256" height="144" aria-label="Live underwater port camera"></canvas></figure><figure><figcaption>Starboard</figcaption><canvas data-camera="motorStarboard" width="256" height="144" aria-label="Live underwater starboard camera"></canvas></figure><figure><figcaption>Keel (down)</figcaption><canvas data-camera="motorKeel" width="256" height="144" aria-label="Live downward-facing keel camera"></canvas></figure></div><button id="openCamera" disabled>Open selected feed in main view</button></details></section>
+<section class="hud-panel" id="animalSensors" aria-label="Animal sensors" hidden><details id="fishFinder"><summary>Fish finder · <output id="fishCaught">0 fish caught</output></summary><canvas id="animalSonar" width="320" height="140" aria-label="Forward sonar in plan and elevation, range 15 metres"></canvas></details></section>
+<canvas id="flightHud" role="img" hidden></canvas><section class="hud-panel" id="subPanel" hidden><details id="subSensors"><summary>Imaging sonar</summary><div class="sensor-images"><figure><figcaption>Forward imaging sonar</figcaption><canvas id="sonarFan" width="320" height="185" aria-label="Sonar echoes by bearing and range, 18 metres ahead"></canvas></figure></div><label><input type="checkbox" id="sonarMap"> Sonar map</label><small id="dvlMapLegend">White points show DVL bottom-lock hits. Soft marks show fan echoes with uncertain elevation.</small></details><details id="subOptical"><summary>Optical camera</summary><div class="sensor-images"><canvas id="sensorCam" width="320" height="238" aria-label="Forward RGB camera for computer vision"></canvas></div></details></section><aside class="hud-panel" id="raceSidebar" aria-label="Race and fleet">
+<details id="racePanel" open>
+<summary><span class="race-title">Race committee</span><span class="compact-race-title">Race</span><output id="countdown" aria-label="Next fleet start">—</output></summary>
+<div><small id="raceCourse"></small><small id="raceAssists"></small><output id="raceStatus"></output><output id="raceWinner" aria-live="polite" hidden></output></div>
+<details id="raceDetail"><summary>Race in detail</summary><div><section id="raceSequence" aria-labelledby="raceSequenceTitle"><h3 id="raceSequenceTitle">Start sequence</h3><ol></ol><p></p></section>
+<section id="raceLegs" aria-labelledby="raceLegsTitle"><h3 id="raceLegsTitle">Legs and marks</h3><ol></ol></section>
+<section id="racePositions" aria-labelledby="racePositionsTitle"><h3 id="racePositionsTitle">Positions</h3><ol></ol><p data-empty>No boat is in a heat.</p></section>
+<section id="raceFouls" aria-labelledby="raceFoulsTitle"><h3 id="raceFoulsTitle">Penalties</h3><ul></ul><p data-empty>No penalty called on you in this heat.</p></section></div></details>
+<button id="openRaceCourse" type="button" aria-haspopup="dialog" aria-controls="raceCourseDialog">Set course</button>
+<p id="racePenalty" role="status" hidden></p><section id="bestLaps" aria-label="Best laps"><label>Leaderboard <select aria-label="Leaderboard event"></select></label><small></small><ol tabindex="0" aria-label="Leaderboard results" hidden></ol><p>No finished laps yet.</p><button id="clearRoomLeaderboard" type="button" hidden>Clear room leaderboard</button></section>
+</details><details id="fleetRoster"><summary>Players &amp; NPCs <span id="fleetCount"></span></summary><div><table aria-label="Players and NPCs"><thead><tr><th scope="col">Name</th><th scope="col">Model</th></tr></thead><tbody id="fleetEntries"></tbody></table></div></details><section id="mastPanel" aria-label="Live mast cameras" hidden><button type="button" id="mastClose" aria-label="Close mast cameras">Close</button><label>Mast camera <select id="mastPort"><option value="0">Forward</option><option value="1">Port</option><option value="2">Aft</option><option value="3">Starboard</option></select></label><canvas id="mastImage" width="256" height="256" aria-label="Live mast fisheye image"></canvas><button type="button" id="mastExport">Export calibrated capture</button></section></aside><footer class="hud-panel" aria-label="Simulator controls">
+<div class="control-toolbar"><div class="control-row">
+<button type="button" id="harborMapButton" aria-controls="harborMap" aria-expanded="false" aria-haspopup="dialog" aria-keyshortcuts="M">Map</button>
+<button id="collapsePanel" aria-controls="vehicleControls" aria-expanded="false">Controls</button>
+<button id="hobieTrimButton" type="button" aria-controls="crewTrim" aria-expanded="false" hidden>Trim</button>
+<button type="button" id="hudPlayers" aria-controls="fleetRoster" aria-expanded="false">Players<span id="hudPlayersCount"></span></button>
+<button type="button" id="hudInstruments" aria-expanded="false" aria-controls="hudCustomize">Instruments</button>
+<button id="settings" aria-expanded="false" aria-controls="setup">Settings</button>
+<button type="button" id="hudMore" aria-expanded="false" aria-controls="hudActions">Menu</button>
+</div></div>
+<section id="vehiclePanel" aria-labelledby="hudMenuTitle" hidden>
+<div class="hud-drawer-head"><h2 id="hudMenuTitle">Controls</h2><button type="button" id="hudDone">Close</button></div>
+<div id="vehicleControls" class="control-fields quick-controls"><div class="control-grid">
+<label class="control-select"><span>Model</span><select id="controlTarget" disabled></select></label>
+<label class="control-select"><span>Camera</span><select id="cameraDepth"><option value="deck">Orbit</option><option value="line">Waterline</option><option value="keel">Under hull</option><option hidden id="droneFpvOption" value="fpv">Drone FPV</option><option hidden id="droneDownOption" value="droneDown">Downward camera</option><option hidden id="onboardOption" value="onboard">Piccard Sub FPV</option><option value="gull" hidden disabled>Gull cam</option><option value="whale" hidden disabled>Whale cam</option><option value="shark" hidden disabled>Shark cam</option><option value="manta" hidden disabled>Manta cam</option><option value="diver" hidden disabled>Diver orbit</option><option value="diverEyes" hidden disabled>Diver first person</option></select></label>
+<label class="control-select" id="hobieControllerLabel" hidden><span>Helm controller</span><select id="hobieController"><option value="manual">Manual</option><option value="vmg">VMG autopilot</option><option value="rl">RL policy</option></select></label>
+<button id="duckTaxiCall" type="button" hidden>Call RDD2 taxi</button>
+<button id="duckGrab" type="button" hidden>Grab rope</button>
+<label class="control-select" id="duckSongLabel" hidden><span>Singing mode</span><select id="duckSong"><option value="off">Disabled</option><option value="chorale">Pollen chorale</option><option value="music">Singalong</option></select></label>
+<label class="control-select" id="duckActuatorLabel" hidden><span>MicroDuck actuators (respawns robot)</span><select id="duckActuator"><option value="position">Pollen browser position servos</option><option value="electrical">Electrical servos and battery</option></select></label>
+<label class="control-select" id="sailAeroLabel" hidden><span>Sail aerodynamics</span><select id="sailAero"><option value="0">Panel model</option><option value="1">Steady vortex lattice</option><option value="2">Unsteady vortex lattice (experimental)</option></select><output id="sailAeroStatus" hidden></output></label>
+<label class="control-select" id="diverModeLabel" hidden><span>Dive mode</span><select id="diverMode"><option value="manual">Manual</option><option value="learned">Learned swim</option><option value="auto">Auto patrol</option></select></label>
+<label class="control-select" id="sharkControllerLabel" hidden><span>Swim controller</span><select id="sharkController"><option value="deterministic">Deterministic</option><option value="pretrained" selected>Pre-trained RL</option></select></label>
+<label class="control-select" id="subModeLabel" hidden><span id="subModeTitle">Sub control mode</span><select id="subMode" aria-labelledby="subModeTitle"><option value="0">Position hold</option><option value="1">Auto level</option><option value="2">Acro</option></select></label>
+<label class="control-select" id="subBallastLabel" hidden><span>Buoyancy</span><select id="subBallastMode"><option value="auto">Automatic trim</option><option value="manual">Manual trim</option><option value="float">Float for pickup</option></select></label>
+</div><div class="control-slider" id="subBallastSlider" hidden><div class="control-label"><label for="subBallastFill">Tank fill</label><output id="subBallastTarget" for="subBallastFill">52%</output></div><input id="subBallastFill" type="range" min="0" max="100" step="1" value="52"><div class="control-scale"><span>Empty</span><span>Full</span></div></div><output id="subBallastStatus" hidden></output><div class="control-row">
+<span id="subAccessories" hidden><button type="button" id="subLamp" aria-pressed="true" aria-keyshortcuts="Z">Survey lamp (Z)</button></span>
+<button type="button" id="diverTorch" hidden aria-pressed="false" aria-keyshortcuts="X">Equip flashlight</button>
+<button type="button" id="openModelTraining" aria-haspopup="dialog" aria-controls="modelTraining">Model training</button>
+<button id="showSticks" aria-controls="sticks" aria-pressed="false">On-screen controls</button>
+<button type="button" id="recenterView" aria-keyshortcuts="Home" title="Restore the selected camera’s default view (Home)">Recenter view</button>
+<button type="button" id="takeNpcControl" hidden>Take control of NPC</button>
+<output id="takeNpcStatus" hidden></output>
+<button id="helm" title="Sail the regatta course automatically">Engage race autopilot</button>
+<button type="button" id="easeTraveler" aria-keyshortcuts="C" title="Release the main traveler line fully (C)" hidden>Ease traveler</button>
+<button type="button" id="gullCall" hidden>Caw</button>
+<button type="button" id="goBelow" hidden>Go below</button>
+</div>
+<p id="whalerKeys" hidden>W/S throttle · Shift full throttle · A/D steer · C anchor</p>
+<section class="control-row" id="animalPilot" hidden><button type="button" id="animalFeed">Feed (F)</button> <button id="animalBreach" type="button">Breach</button> <span id="swimKeys"></span></section>
+<details class="control-pane" data-boat><summary>Sail trim</summary>
+<label id="policyCourseField" hidden>Policy point of sail <select id="policyCourse"><option value="hold">Hold initial wind angle</option><option value="45">Port close-hauled · 45°</option><option value="90">Port beam reach · 90°</option><option value="135">Port broad reach · 135°</option><option value="175">Port run · 175°</option><option value="-45">Starboard close-hauled · 45°</option><option value="-90">Starboard beam reach · 90°</option><option value="-135">Starboard broad reach · 135°</option><option value="-175">Starboard run · 175°</option></select></label>
+<div class="control-fields">
+<div class="control-grid">
+<div class="control-slider" id="vangControl"><div class="control-label"><label for="vang"><span id="luffControlName">Vang</span></label><output id="vangSet" for="vang">50%</output></div>
+<input id="vang" type="range" min="0" max="100" value="50" title="Ease left, tighten right" aria-describedby="vangScale"><div class="control-scale" id="vangScale"><span>Eased</span><span>Tight</span></div><small>Line load <output id="vangLoad">0 N</output></small></div>
+<div id="outhaulControl"><div class="control-slider"><div class="control-label"><label for="outhaul">Mainsail outhaul</label><output id="outhaulSet" for="outhaul">65%</output></div>
+<input id="outhaul" type="range" min="0" max="100" value="65" title="Ease left, tighten right" aria-describedby="outhaulScale"><div class="control-scale" id="outhaulScale"><span>Eased</span><span>Tight</span></div><small>Clew offset <output id="clewTravel" for="outhaul">0 cm</output></small></div></div>
+</div>
+<output id="mainSheetStatus" hidden></output>
+<div class="control-slider" hidden><div class="control-label"><label for="jibHalyard">Jib halyard</label><output id="jibHalyardValue" for="jibHalyard">55%</output></div>
+<input id="jibHalyard" type="range" min="0" max="100" value="55"><div class="control-scale"><span>Eased</span><span>Tight</span></div><small id="jibHalyardLoad"></small></div>
+<details class="control-pane" id="hobieTrim" hidden><summary>Travelers &amp; jib sheet</summary>
+<div class="control-fields">
+<div class="control-row">
+<label class="control-check"><input id="autoDeck" type="checkbox" checked><span>Auto travelers</span></label>
+<label class="control-check"><input id="autoJib" type="checkbox" checked><span>Auto jib</span></label>
+<label class="control-check"><input id="jibTackAssist" type="checkbox" checked><span>Jib tack assist</span></label>
+</div>
+<div class="control-grid">
+<div class="control-slider"><div class="control-label"><label for="mainCar">Main traveler line</label><output id="mainCarValue" for="mainCar">Auto</output></div>
+<input id="mainCar" type="range" min="0" max="100" value="0" aria-describedby="mainCarScale"><div class="control-scale" id="mainCarScale"><span>Hauled in</span><span>Eased</span></div><small id="travelerLoad"></small></div>
+<div class="control-slider"><div class="control-label"><label for="jibCar">Jib travelers</label><output id="jibCarValue" for="jibCar">Auto</output></div>
+<input id="jibCar" type="range" min="40" max="88" value="53" aria-describedby="jibCarScale"><div class="control-scale" id="jibCarScale"><span>Inboard</span><span>Outboard</span></div></div>
+<div class="control-slider"><div class="control-label"><label for="jibSheet">Jib sheet</label><output id="jibSheetValue" for="jibSheet">Auto</output></div>
+<input id="jibSheet" type="range" min="-100" max="100" value="0" aria-describedby="jibSheetScale"><div class="control-scale" id="jibSheetScale"><span>Port</span><span>Slack</span><span>Starboard</span></div><small id="jibSheetLoad"></small></div>
+</div>
+<p>R eases the selected jib sheet and F hauls it in. T eases the main traveler, G hauls it in, and C releases it fully. Q moves the jib travelers inboard and E moves them outboard.</p>
+</div></details>
+</div></details>
+<details class="control-pane" id="trampoline" hidden><summary>Crew &amp; ballast</summary>
+<div class="control-fields">
+<div class="control-row">
+<label class="control-check"><input id="autoTrim" type="checkbox" checked><span>Auto ballast</span></label>
+<label class="control-check"><input id="showBallastMarker" type="checkbox" checked><span>Ballast marker</span></label>
+</div>
+<div class="control-grid">
+<div class="control-slider"><div class="control-label"><label for="ballX">Ballast fore–aft</label><output id="ballXValue" for="ballX">Auto</output></div>
+<input id="ballX" type="range" min="-72" max="72" value="0" aria-describedby="ballXScale"><div class="control-scale" id="ballXScale"><span>Aft</span><span>Forward</span></div></div>
+<div class="control-slider"><div class="control-label"><label for="ballY">Ballast port–starboard</label><output id="ballYValue" for="ballY">Auto</output></div>
+<input id="ballY" type="range" min="-210" max="210" value="0" aria-describedby="ballYScale"><div class="control-scale" id="ballYScale"><span>Port trapeze</span><span>Starboard trapeze</span></div></div>
+</div>
+<output id="weightPos"></output>
+<p>↑/↓ move ballast forward/aft. ←/→ move it to port/starboard. Pressing an arrow takes over from auto ballast.</p>
+</div></details>
+<details class="control-pane" id="motorPanel" hidden><summary>Throttle, lights &amp; deck equipment</summary>
+<div class="control-fields">
+<div class="control-grid">
+<div class="control-slider"><div class="control-label"><label for="shaftLever">Throttle</label><output id="shaftPercent" for="shaftLever">0%</output></div>
+<input id="shaftLever" type="range" min="-100" max="100" value="0" aria-describedby="shaftLeverScale"><div class="control-scale" id="shaftLeverScale"><span>Astern</span><span>Ahead</span></div></div>
+</div>
+<div class="control-row">
+<label class="control-check" data-cruiser-control><input id="searchLamp" type="checkbox" aria-keyshortcuts="Z"><span>Searchlight (Z)</span></label>
+<label class="control-check" data-cruiser-control><input id="keelLamp" type="checkbox" aria-keyshortcuts="X"><span>Underwater lights (X)</span></label>
+<button type="button" id="anchorSwitch" aria-keyshortcuts="C" aria-pressed="false" hidden>Lower anchor (C)</button>
+<button id="moveSternLift" aria-keyshortcuts="Space" type="button" hidden>Launch over port side</button><output id="sternLiftStatus" hidden></output>
+<output id="anchorReadout" hidden></output>
+<button id="bilgeSwitch" type="button" aria-pressed="false" hidden>Bilge pump</button>
+<output id="bilgeReadout" hidden></output>
+<button id="lampCenter" type="button" data-cruiser-control>Center searchlight</button>
+<label class="control-check" id="wiperControl" hidden><input id="wiperSwitch" type="checkbox"><span>Windshield wipers</span></label>
+</div>
+<div class="control-grid" data-cruiser-control>
+<div class="control-slider"><div class="control-label"><label for="lampYaw">Searchlight bearing</label><output id="yawDegrees">0°</output></div>
+<input id="lampYaw" type="range" min="-150" max="150" value="0" aria-describedby="lampYawScale"><div class="control-scale" id="lampYawScale"><span>Starboard</span><span>Port</span></div></div>
+<div class="control-slider"><div class="control-label"><label for="lampTilt">Searchlight elevation</label><output id="tiltDegrees">−12°</output></div>
+<input id="lampTilt" type="range" min="-65" max="15" value="-12" aria-describedby="lampTiltScale"><div class="control-scale" id="lampTiltScale"><span>Down</span><span>Up</span></div></div>
+</div>
+<output id="fuelReadout" hidden aria-label="Fuel remaining and consumption"></output>
+<p id="motorKeys" data-cruiser-control>W/S throttle · Shift full throttle · A/D helm · Arrows aim searchlight · Z/X lights · Space hoist · C anchor</p>
+</div></details>
+
+</div>
+<div id="setup" class="control-settings" aria-label="Settings" hidden>
+<details class="control-pane"><summary>Environment</summary>
+<div class="control-fields">
+<div class="control-grid">
+<div class="control-slider"><div class="control-label"><label for="wind">Wind speed</label><output id="windOut" for="wind">10.0 kn</output></div>
+<input type="range" id="wind" min="0" max="12.86" step=".01" value="5.14" aria-valuetext="10.0 kn" aria-describedby="windScale"><div class="control-scale" id="windScale"><span>Calm</span><span>25.0 kn</span></div></div>
+<label class="control-select"><span>Sea state</span><select id="seaState"><option value="0" selected>Calm</option><option value=".45">Swell</option><option value="1.1">Steep swell</option><option value="1.5">Long swell</option></select></label>
+<label class="control-select"><span>Time of day</span><select id="sky"><option>Day</option><option>Sunset</option><option>Moonlit</option><option>Cycle</option></select></label>
+</div>
+<div class="control-row">
+<label class="control-check"><input id="storm" type="checkbox"><span>Rain and storm</span></label>
+</div>
+</div></details>
+<details class="control-pane"><summary>View &amp; diagnostics</summary>
+<div class="control-fields">
+<div class="control-row">
+<label class="control-check"><input type="checkbox" id="showForces" aria-describedby="loadLegend"><span>Forces and moments</span></label>
+<label class="control-check"><input type="checkbox" id="crtFilter" checked><span>CRT filter</span></label>
+<label class="control-check"><input type="checkbox" id="cameraCones"><span>Camera view cones</span></label>
+</div>
+<div class="control-row">
+<label class="control-check"><input type="checkbox" id="physicsView"><span>Physics view</span></label>
+<label class="control-check"><input type="checkbox" id="collisionShapes" title="Show contact surfaces, grounding probes and landing targets"><span>Collision shapes</span></label>
+<label class="control-check"><input type="checkbox" id="inertiaShapes" title="Show inertia ellipsoids and colored radii of gyration for individual moments"><span>Inertia shapes</span></label>
+<label class="control-check" id="subDvlLabel" hidden><input type="checkbox" id="showDvlRays" aria-keyshortcuts="C"><span>DVL rays (C)</span></label>
+<label class="control-check" id="droneCovarianceLabel" hidden><input type="checkbox" id="showDroneCovariance"><span>Drone covariance</span></label>
+</div>
+<label id="diverLoadChoice" hidden>Diver loads
+<select id="diverLoadGroup">
+<option value="overview">Overview</option><option value="buoyancy">Buoyancy by site</option><option value="weight">Weight by body</option><option value="drag">Hydrodynamic drag</option><option value="joints">Joint moments</option><option value="strokes">Fin and hand strokes</option><option value="contact">Contact forces</option><option value="all">All loads</option>
+</select></label>
+<output id="loadLegend" hidden>Arrows show force (N), pink arcs show moment (N·m). Point or tap for the source and value. <span id="diverLoadKey" hidden>Orange: weight · Teal: body buoyancy · Lime: bladder · Blue: drag.</span></output>
+<div class="control-fields" id="physicsLayers" hidden><div class="control-row">
+<label class="control-check"><input id="physicsRig" type="checkbox" checked><span>Bodies and joints</span></label>
+<label class="control-select" hidden><span>Inspect part</span><select id="inspectPart"><option value="">Overview</option></select></label>
+<label class="control-check"><input id="physicsTextLabels" type="checkbox" checked><span>Text labels</span></label>
+<label class="control-check"><input id="physicsAllLabels" type="checkbox"><span>Show all rig labels</span></label>
+<label class="control-check"><input id="physicsHulls" type="checkbox" checked><span>Hull sections</span></label>
+<label class="control-check"><input id="physicsWater" type="checkbox" checked><span>Wave grids</span></label>
+<label class="control-check"><input id="physicsAir" type="checkbox"><span>Airflow</span></label>
+<label class="control-check"><input id="physicsCurrent" type="checkbox"><span>Water current arrows</span></label>
+<label class="control-check"><input id="physicsStreamlines" type="checkbox"><span>Wreck current streamlines</span></label>
+<output id="streamlineStatus" aria-live="polite"></output>
+<label class="control-select" id="waveLayerControl"><span>Wave layer</span><select id="waveLayer"><option value="auto">Automatic</option><option value="surface">Surface height</option><option value="pontoons">Pontoon water samples</option><option value="near">Local displacement wake</option><option value="wind">Wind sea</option><option value="wake">Shared displacement wake</option><option value="contours">Wake elevation contours</option><option value="all">All fields</option></select></label>
+</div><output id="physicsStatus"></output></div>
+
+</div></details>
+<details class="control-pane"><summary>Graphics &amp; performance</summary>
+<div class="control-fields">
+<div class="control-grid">
+<label class="control-select"><span>Graphics quality</span><select id="quality"><option value="fast">Fast (simplified water)</option><option value="low">Low (wakes off)</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
+<label class="control-select"><span>Offline simulation speed</span><select id="simulationSpeed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="10">10×</option><option value="16">16×</option><option value="20">20×</option></select></label>
+</div>
+<div class="control-row">
+<button type="button" id="measureFrames" disabled>Test frame rate (15 s)</button>
+<button id="headroom" type="button" hidden>Test simulation headroom (15 s)</button>
+<button id="performanceSettings" type="button" aria-controls="performanceTimeline" aria-expanded="false">Performance timeline</button>
+<button id="saveResponsiveness" type="button">Download responsiveness log</button>
+</div>
+<output id="frameResult" aria-live="polite"></output>
+</div></details>
+<details class="control-pane"><summary>Audio</summary>
+<div class="control-fields">
+<div class="control-row">
+<button id="musicRadioOpen" type="button" aria-controls="musicRadio" aria-expanded="false">Open radio</button>
+</div>
+<div class="control-grid">
+<div class="control-slider"><div class="control-label"><label for="effectsVolume">Sound effects volume</label><output id="effectsVolumeText">100%</output></div>
+<input id="effectsVolume" type="range" min="0" max="100" value="100" aria-describedby="effectsVolumeScale"><div class="control-scale" id="effectsVolumeScale"><span>Muted</span><span>Full</span></div></div>
+</div>
+<div id="localCabinRadio" hidden>
+<label class="control-select"><span>Local cabin radio track</span><input id="radioRecording" type="file" accept="audio/*,.mp3,.wav,.ogg"></label>
+<output id="radioRecordingStatus" aria-live="polite">Bundled Spanish Ladies</output>
+<button id="resetRadioRecording" type="button" hidden>Use bundled track</button>
+</div>
+</div></details>
+<details class="control-pane" id="fleetPane"><summary>Multiplayer fleet</summary>
+<div class="control-fields">
+<div class="control-row">
+<label class="control-select"><span>Room name</span><input type="text" id="roomName" value="regatta" maxlength="64" size="10" spellcheck="false" autocomplete="off"></label>
+<label class="control-select"><span>Player name</span><input id="playerName" type="text" maxlength="24" autocomplete="nickname" placeholder="Automatic"></label>
+<button id="multiplayer" type="button" aria-pressed="false">Multiplayer</button>
+<button id="invite" type="button" hidden>Copy room link</button>
+<button id="showRoomQr" type="button" aria-haspopup="dialog" aria-controls="roomQrDialog">Show room QR</button>
+<button type="button" data-fleet-network aria-haspopup="dialog" aria-controls="fleetNetworkDialog">Network settings</button>
+</div>
+<output id="online" aria-label="Multiplayer connection">Offline</output>
+<output id="fleetListingStatus" aria-live="polite"></output>
+<details id="fleetDiagnostics"><summary>Connection details</summary><output id="fleetConnectionDetails" style="white-space:pre-line">Offline</output></details>
+<div id="roomHostControls" class="control-row" hidden>
+<label class="control-select"><span>New host</span><select id="hostTarget"><option value="">Select a player</option></select></label>
+<button id="transferHost" type="button" disabled>Transfer host</button>
+<button id="restartRace" type="button">Restart countdown</button>
+<label class="control-check"><input id="roomAutoSails" type="checkbox" checked><span>Allow automatic sail trim</span></label>
+<label class="control-check"><input id="roomAutoHelm" type="checkbox" checked><span>Allow helm autopilot</span></label>
+<label class="control-check"><input id="roomAutoCrew" type="checkbox" checked><span>Allow automatic crew weight</span></label>
+</div>
+<details id="crew" hidden><summary>Players</summary><ul></ul></details>
+</div></details>
+<details class="control-pane" id="wildlifeSpawn"><summary>Spawn NPC</summary>
+<div class="control-fields">
+<div class="control-row">
+<label class="control-select"><span>NPC model</span><select id="spawnKind" aria-label="NPC model"></select></label>
+<label class="control-select" id="npcControllerLabel"><span>Hobie controller</span><select id="npcController"></select></label>
+<label class="control-select" id="npcDiveSiteLabel" hidden><span>Dive site</span><select id="npcDiveSite"></select></label>
+<label class="control-select" id="npcMicroduckModeLabel" hidden><span>MicroDuck movement</span><select id="npcMicroduckMode"><option value="walk">Walk</option><option value="rollers">Roller skate</option></select></label>
+<button id="spawnAnimal" type="button">Spawn NPC</button> <button id="spawnHobieRace" type="button" title="Add four Hobie 16s to the same race, one per controller">Race all four controllers</button>
+</div>
+<output id="spawnWarning" aria-live="polite" hidden></output>
+<output id="spawnResult" aria-live="polite"></output>
+<details id="repositoryModels" hidden><summary>Repository models</summary>
+<div class="control-fields">
+<label>Public GitHub repository or folder <input type="url" id="repositoryUrl" placeholder="https://github.com/owner/repo"></label>
+<button type="button" id="repositoryLoad">Load catalog</button>
+<label>Or open a local catalog folder <input type="file" id="repositoryFolder" webkitdirectory multiple></label>
+<label>Model <select id="repositoryModel"></select></label>
+<button type="button" id="repositorySpawn" disabled>Spawn in view</button>
+<label>Running models <select id="repositoryInstances"></select></label>
+<button type="button" id="repositoryRemove" disabled>Remove model</button>
+<output id="repositoryStatus" aria-live="polite"></output>
+</div></details>
+</div></details>
+<details class="control-pane" id="keyboardHelp"><summary>Keyboard shortcuts</summary>
+<div class="control-fields">
+<label class="control-select"><span>Keyboard layout</span><select id="keyLayout"><option value="wasd">WASD + Q/E + R/F</option><option value="mode2">WASD + arrows (Mode 2)</option></select></label>
+<p id="gullKeys" hidden>R/F pitch · Q/E bank · A/D turn · W flap · S glide · Space call</p>
+<p id="subKeys" hidden>↑/↓ pitch the bow · ←/→ or A/D yaw · W/S forward/back · Q/E strafe · R/F rise/dive · Release pitch to hold the angle · V view · Z lamp · X sonar map · C DVL rays</p>
+<p id="flightKeys" hidden>RDD2 · W/S forward/back · A/D yaw · Q/E strafe · R/F climb/descend · Z flight mode · X lights · Shift+C arm/disarm</p>
+<p id="sailKeys" data-boat>A/D steer · W eases the sheets · S hauls them in.</p>
+<p>Hold Shift for faster vehicle control or Ctrl for finer control. P pauses or resumes the simulation, V cycles cameras, M opens the map, and Enter opens room chat. Hold Tab in the game view or use the person icon in the top card to show nameplates.</p>
+<p>External camera · Numpad 8/2 forward/back, 4/6 left/right, 9/3 up/down. Hold Shift to fly faster, drag to look around, and press Home to return to the vehicle.</p>
+<button type="button" id="closeKeyboardHelp">Close shortcuts</button>
+</div></details>
+</div>
+
+<div id="hudActions" hidden><button type="button" id="mainMenu">Main menu</button>
+<button id="play" type="button" aria-keyshortcuts="P">Pause</button>
+<button id="sound" type="button" aria-label="Mute audio" title="Mute audio" aria-pressed="false"><span aria-hidden="true">🔊</span></button>
+<button type="button" id="resetSimulation" title="Choose a spawn point">Respawn</button>
+<button type="button" id="fleetButton">Invite a friend</button>
+<button id="openChat" type="button" aria-controls="roomChat" aria-keyshortcuts="Enter" hidden>Chat</button>
+<button type="button" data-about-ocean aria-haspopup="dialog" aria-controls="aboutOcean">About</button>
+<a id="wreckFlowLink" href="./wreck-volume.html" target="_blank" rel="noopener">Wreck Flow CFD</a></div>
+<div id="hudCustomize" hidden>
+<button type="button" id="performanceInstrument" aria-controls="performanceTimeline" aria-expanded="false">Performance timeline</button>
+<button type="button" id="openGroundStation" aria-haspopup="dialog" aria-controls="groundStation" hidden>Ground station</button>
+<details id="duckSensors" class="control-pane" hidden>
+  <summary>MicroDuck sensors</summary>
+  <div class="control-fields">
+    <label>Hearing <output id="duckHearing">Quiet</output></label>
+    <label>Musical key <output id="duckKey">Listening</output></label>
+    <div>Head ToF · 8×8 · 15 Hz · metres</div>
+    <pre id="duckDepth" aria-label="Head time-of-flight ranges in metres"></pre>
+    <output id="duckRanges">Waiting for a scan</output>
+  </div>
+</details>
+<details id="droneSensors" class="control-pane" hidden>
+  <summary>Downward-facing cameras</summary>
+  <div class="control-fields">
+    <label class="control-select"><span>Optical flow sensor</span><select id="flowSensor"><option>PAW3902</option><option>PMW3901</option></select></label>
+    <div class="drone-range">Laser altimeter <output id="droneLaserReading">Waiting for a return</output></div>
+    <div class="drone-sensor-feeds">
+      <figure><figcaption>Raw optical flow · 42°</figcaption><canvas id="droneFlowRaw" width="35" height="35" aria-label="Raw optical flow camera image"></canvas><output id="droneFlowReading">Waiting for frames</output></figure>
+      <figure><figcaption>Landing camera</figcaption><canvas id="dronePadRaw" width="120" height="120" aria-label="Landing camera with detected helipad outlined"></canvas><output id="dronePadReading">Searching for helipad</output></figure>
+    </div>
+  </div>
+</details>
+<fieldset><legend>Readouts</legend><div id="hudWidgets"></div><button type="button" aria-pressed="false" id="showCompass">Navigation compass</button><label class="control-select" data-boat><span>Wind display</span><select id="compassWind"><option value="apparent">Apparent</option><option value="true">True</option></select></label><label data-boat><input type="checkbox" id="compassDetails"> Detailed compass</label></fieldset>
+<fieldset><legend>Panels</legend><div id="hudPanels"></div><button type="button" data-boat id="mastCapture" aria-controls="mastPanel" aria-expanded="false">Mast cameras</button></fieldset><details id="hudShortcutSettings"><summary>Toolbar shortcuts</summary><div id="hudShortcutOptions"></div></details><button type="button" id="hudReset">Restore defaults</button></div></section></footer><div id="sticks" hidden></div>
+<section id="hobieCockpit" aria-label="Hobie sailing controls" hidden>
+<details class="hud-panel touch-trim" id="crewTrim" open><summary>Crew &amp; trim</summary>
+<div class="trim-grid">
+<div id="mainsheetControl" class="trim-control"><label for="mainsheetSlider">Mainsheet</label><output id="mainsheetValue" for="mainsheetSlider"></output><div class="trim-stepper"><input id="mainsheetSlider" type="range" min="0" max="100" value="19" aria-label="Mainsheet payout, hauled in to eased"></div></div>
+<div class="trim-control"><label for="cockpitJibSheet">Jib sheet</label><output for="cockpitJibSheet"></output><div class="trim-stepper"><input id="cockpitJibSheet" type="range" data-trim="jibSheet" aria-label="Jib sheet, port through slack to starboard"></div></div>
+<div class="trim-control"><label for="cockpitMainCar">Main traveler</label><output for="cockpitMainCar"></output><div class="trim-stepper"><input id="cockpitMainCar" type="range" data-trim="mainCar"></div></div>
+<div class="trim-control"><label for="cockpitJibCar">Jib travelers</label><output for="cockpitJibCar"></output><div class="trim-stepper"><input id="cockpitJibCar" type="range" data-trim="jibCar"></div></div>
+<div class="trim-control"><label for="cockpitBallX">Crew fore–aft</label><output for="cockpitBallX"></output><div class="trim-stepper"><input id="cockpitBallX" type="range" data-trim="ballX"></div></div>
+<div class="trim-control"><label for="cockpitBallY">Crew port–starboard</label><output for="cockpitBallY"></output><div class="trim-stepper"><input id="cockpitBallY" type="range" data-trim="ballY"></div></div>
+</div>
+<div class="trim-assists">
+<label class="control-check"><input type="checkbox" data-trim-toggle="autoJib"><span>Auto jib</span></label>
+<label class="control-check"><input type="checkbox" data-trim-toggle="autoDeck"><span>Auto travelers</span></label>
+<label class="control-check"><input type="checkbox" data-trim-toggle="autoTrim"><span>Auto crew weight</span></label>
+</div>
+</details>
+<div class="hud-panel" id="hobieRudderPanel">
+<div class="control-label"><label for="hobieRudder">Rudder</label></div>
+<div class="trim-stepper"><input id="hobieRudder" type="range" min="-100" max="100" step="1" value="0"></div>
+</div>
+<div id="hobieQuickTrim" class="hud-panel" hidden></div>
+</section>
+<dialog id="groundStation" aria-labelledby="groundStationTitle">
+  <header><h2 id="groundStationTitle">RDD2 ground station</h2><button type="button" id="groundStationTab">Open in new tab</button><form method="dialog"><button>Close</button></form></header>
+  <div id="electrodeFrame"></div>
+  <details id="groundCameraFeeds"><summary>Cameras</summary><div class="drone-sensor-feeds">
+    <figure><figcaption>Optical flow</figcaption><canvas id="groundFlow" width="35" height="35" aria-label="Raw optical flow camera image"></canvas></figure>
+    <figure><figcaption>Landing camera</figcaption><canvas id="groundLanding" width="120" height="120" aria-label="RDD2 landing camera image"></canvas></figure>
+  </div></details>
+</dialog>
+<dialog id="modelTraining" aria-labelledby="modelTrainingTitle">
+  <div class="trainingHead"><h2 id="modelTrainingTitle">Model training</h2><div class="model-actions"><button id="modelTrainingRun" type="submit" form="modelTrainingForm">Start training</button><button type="button" id="modelTrainingClose" autofocus>Close</button></div></div>
+  <div class="training-workspace">
+  <div class="training-stage">
+  <div id="modelTrainingViewport" hidden>
+    <canvas id="modelTrainingFleet" aria-label="Live training rollouts. Left-drag to orbit. Right-drag to pan. Scroll to zoom."></canvas>
+    <output id="modelTrainingViewStatus" role="status"></output>
+    <output id="modelTrainingStep" aria-live="off"></output>
+    <div class="fleet-zoom"><button type="button" id="modelTrainingZoomIn" aria-label="Zoom in">+</button><button type="button" id="modelTrainingZoomOut" aria-label="Zoom out">−</button></div>
+  </div>
+  <div id="modelTrainingViewTools" hidden><label>View <select id="modelTrainingFocus"><option value="-1">All instances</option></select></label>
+    <label>Playback <select id="trainingPlayback"><option value="live">Live</option><option value="replay" disabled>Recorded · 1×</option></select></label>
+    <label id="modelTrainingOverlayLabel" hidden><input id="trainingOverlay" type="checkbox"> Bodies and joints</label>
+    <label id="modelTrainingWaveLabel" hidden><input id="modelTrainingWave" type="checkbox"> Local wave grids</label>
+  </div>
+  </div>
+  <div class="training-controls">
+  <form id="modelTrainingForm">
+    <div class="model-fields">
+      <label>Model<select id="modelTrainingTask"></select></label>
+      <label id="modelTrainingFlightLabel" hidden>Drone controller<select id="modelTrainingFlight"><option value="drone">Position hold</option><option value="drone-acro">Acro position control</option></select></label>
+      <label>Start from<select id="modelTrainingInit"><option value="scratch">Scratch</option><option value="pretrained">Pre-trained policy</option><option value="current">Saved policy</option></select></label>
+      <label>Physics<select id="modelTrainingPhysics"><option value="cpu">CPU (WASM)</option><option value="cuda" disabled>GPU (CUDA)</option></select></label>
+      <label id="modelTrainingCpuWorkersLabel">CPU workers<input id="modelTrainingCpuWorkers" type="number" min="1" step="1" required></label>
+      <label>Policy updates<select id="modelTrainingBackend"><option value="cpu">CPU</option><option value="gpu" disabled>GPU (WebGPU)</option></select></label>
+      <label>Count<select id="modelTrainingLanes"><option value="auto">Auto</option><option>1</option><option selected>4</option><option>16</option><option>32</option><option>64</option><option value="manual">Manual…</option></select></label>
+      <label id="modelTrainingCountLabel" hidden>Instance count<input id="modelTrainingCount" type="number" min="1" max="256" step="1" value="4" required></label>
+    </div>
+    <p id="modelTrainingObjective"></p><p id="modelTrainingAvailability" role="status"></p>
+    <div class="model-actions"><span id="modelTrainingLocalLinks" hidden><a id="modelTrainingLocal" href="http://127.0.0.1:18588/" target="_blank" rel="noopener">Open local CUDA trainer</a> · <a href="https://github.com/CogniPilot/ocean_web/blob/HEAD/tools/fmi-cuda-batch/README.md#model-training-service" target="_blank" rel="noopener">Setup instructions</a></span>
+      <button type="button" id="modelTrainingRefresh">Refresh devices</button></div>
+    <div class="model-actions">
+      <label>Saved policy <select id="modelTrainingSaved" disabled><option>No saved policies</option></select></label>
+      <button type="button" id="modelTrainingLoad">Import policies…</button><input type="file" id="modelTrainingFile" aria-label="Policy checkpoint files" accept=".json,application/json" multiple hidden>
+      <button type="button" id="modelTrainingSave" disabled>Export checkpoint</button>
+      <button type="button" id="modelTrainingApply" disabled>Use in simulation</button><button type="button" id="modelTrainingRestore" hidden>Restore default policy</button></div>
+    <output id="modelTrainingApplied" hidden></output>
+  </form>
+  <section aria-label="Training progress" class="model-progress">
+    <output id="modelTrainingStatus" role="status">Ready</output>
+    <progress id="modelTrainingProgress" aria-label="Rollout progress" hidden></progress>
+    <output id="modelTrainingMetrics" aria-live="off"></output>
+  </section>
+  <div id="modelTrainingPlots" hidden><figure><figcaption>Displacement from rollout start</figcaption>
+    <canvas id="modelTrainingPaths" aria-label="East and north displacement in metres from each instance’s first sample"></canvas></figure>
+    <figure id="modelTrainingChart" hidden><figcaption>Validation reward <span>Current</span> / <span>Best</span></figcaption><canvas id="modelTrainingReward" aria-label="Current and best validation reward by round"></canvas></figure>
+    <figure id="modelTrainingErrorChart" hidden><figcaption>Forward speed error · m/s</figcaption><canvas id="modelTrainingError" aria-label="Mean absolute forward speed error by round"></canvas></figure>
+  </div>
+  </div></div>
+</dialog>
+<dialog id="roomQrDialog" aria-labelledby="roomQrTitle" aria-describedby="roomQrName">
+<h2 id="roomQrTitle">Scan to join</h2><img id="roomQrImage" alt="QR code for the multiplayer room">
+<p id="roomQrName"></p><form method="dialog"><button autofocus>Close</button></form></dialog>
+<dialog id="raceCourseDialog" aria-labelledby="raceCourseTitle">
+<h2 id="raceCourseTitle">Race course</h2>
+<label>Course <select id="raceCourseExample"><option value="triangle">Default triangle (automatic)</option><option value="windwardLeeward">Windward/leeward with gate</option><option value="olympic">Olympic triangle and beat</option><option value="outerTrapezoid">Outer trapezoid</option><option value="">Custom sequence</option></select></label>
+<table id="raceCoursePositions" hidden>
+<thead><tr><th>Mark</th><th scope="col">East (m)</th><th scope="col">North (m)</th></tr></thead>
+<tbody id="raceCoursePositionRows"></tbody>
+</table>
+<div id="raceCourseCustom" hidden>
+<label for="raceCourseJson">Course definition in east/north metres</label>
+<textarea id="raceCourseJson" rows="14" cols="52" spellcheck="false" style="display:block;max-width:100%;font:inherit"></textarea>
+<p>Coordinate 0 is the start pin and 1 is the committee boat. Use [index, "port"] or [index, "starboard"] to round a buoy. Use two indices for a gate. The last pair is the finish line.</p>
+</div>
+<details id="raceCourseSailingInstructions" open>
+<summary>Sailing instructions</summary>
+<ol id="raceCourseInstructions"></ol>
+</details>
+<output id="raceCourseError" role="status"></output>
+<button id="applyRaceCourse" type="button">Set course and restart countdown</button>
+<form method="dialog" style="display:inline"><button>Close</button></form>
+</dialog>
+<dialog id="fleetNetworkDialog" aria-labelledby="fleetNetworkTitle">
+<h2 id="fleetNetworkTitle">Multiplayer network</h2>
+<p>Paste a shared network configuration or edit the relay addresses. Saving reconnects an active room.</p>
+<label for="fleetNetworkJson">Network configuration (JSON)</label>
+<textarea id="fleetNetworkJson" rows="14" spellcheck="false" style="display:block;width:100%;box-sizing:border-box"></textarea>
+<p id="fleetNetworkSuggestions" style="overflow-wrap:anywhere"></p>
+<div class="control-row">
+<button type="button" id="fleetNetworkSave">Save</button>
+<button type="button" id="fleetNetworkExport">Export JSON</button>
+<button type="button" id="fleetNetworkDefaults">Restore defaults</button>
+<form method="dialog"><button>Cancel</button></form>
+</div>
+<output id="fleetNetworkStatus" role="status"></output>
+</dialog>
+<dialog id="vehiclePicker" aria-labelledby="vehiclePickerTitle"><form method="dialog" id="entryForm"><div class="entry-fields"><h2 id="vehiclePickerTitle">Choose a world and vehicle</h2>
+<div class="mode-switch" role="group" aria-label="Play mode"><button id="pickSolo" type="button" aria-pressed="true" autofocus>Solo</button><button id="pickFleet" type="button" aria-pressed="false">Multiplayer</button></div>
+<p id="entryChoice"></p>
+<label id="entryPlayerNameLabel" for="entryPlayerName" hidden>Player name <input id="entryPlayerName" form="entryForm" type="text" maxlength="24" autocomplete="nickname" placeholder="Automatic"></label>
+<label for="fleetPassword" id="fleetPasswordLabel" hidden>Password <input id="fleetPassword" type="password" maxlength="128" autocomplete="off"></label>
+<label for="vehicleType">Vehicle type</label>
+<select id="vehicleType"></select>
+<details id="entryOptions"><summary>More options</summary>
+<label for="worldType">World</label>
+<select id="worldType"><option value="ocean">Open ocean</option><option value="basin">Iowa wave basin</option><option value="tunnel">Twisted Flow Wind Tunnel</option></select>
+<p id="basinInfo" hidden>Compare the simulated hull motion with measurements from the Iowa wave basin.</p>
+<fieldset id="fleetBrowser" hidden><legend>Server list</legend>
+<label id="inviteChoice" hidden><input type="radio" name="fleetChoice" value="invite"><span></span></label>
+<label><input type="radio" name="fleetChoice" value="any" checked>First available public fleet</label>
+<label for="fleetSort">Sort by <select id="fleetSort"><option value="players">Most players</option><option value="name">Name</option><option value="public">Public first</option><option value="private">Private first</option></select></label>
+<div id="serverTable"><table aria-label="Multiplayer servers"><thead><tr><th scope="col">Server</th><th scope="col">Players</th><th scope="col">Access</th></tr></thead><tbody id="publicFleets"></tbody></table></div>
+<label><input type="radio" name="fleetChoice" value="host">Host a server</label>
+<div id="fleetHostFields" hidden>
+  <label for="fleetName">Server name</label><input id="fleetName" type="text" maxlength="64" autocomplete="off">
+  <label for="fleetAccess">Access <select id="fleetAccess"><option value="public">Public</option><option value="private">Password required</option></select></label>
+</div>
+<output id="fleetDirectoryStatus" aria-live="polite"></output></fieldset>
+<button type="button" data-fleet-network aria-haspopup="dialog" aria-controls="fleetNetworkDialog">Network settings</button>
+<div id="entrySpawnFields" hidden><label for="entrySpawn">Spawn point</label>
+<div class="entry-spawn-row"><select id="entrySpawn"></select><button type="button" id="entryMapOpen" aria-haspopup="dialog" aria-controls="entryMap">Choose on map</button></div></div>
+<button id="entryModelTraining" type="button" aria-haspopup="dialog" aria-controls="modelTraining">Model training</button>
+<button type="button" data-about-ocean aria-haspopup="dialog" aria-controls="aboutOcean">About</button>
+</details></div>
+<div class="entry-actions"><button id="launchFleet" type="submit">Start simulation</button><output id="fleetLaunchStatus" aria-live="polite"></output></div>
+</form></dialog>
+<dialog id="aboutOcean" class="hud-panel" aria-labelledby="aboutOceanTitle">
+  <header><h2 id="aboutOceanTitle">About Rumoca Sim</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></header>
+  <p>Developed by CogniPilot (Purdue University <a href="https://engineering.purdue.edu/PURT" target="_blank" rel="noopener">PURT</a> &amp; NXP)</p>
+  <h3>Thank you</h3>
+  <ul>
+    <li>The University of Iowa’s IIHR Wave Basin team for the measurements used in the ONR Tumblehome wave basin comparison. <a href="https://iihr.uiowa.edu/facilities-and-resources/wave-basin-and-towing-tank" target="_blank" rel="noopener">IIHR Wave Basin</a></li>
+    <li>The University of Auckland’s Yacht Research Unit and Twisted Flow Wind Tunnel team for publishing the sail pressure measurements that our comparison uses. <a href="./yru-tunnel.html" target="_blank" rel="noopener">Wind tunnel comparison</a></li>
+    <li>Quaternius for the base character models, rigs, and animations used by the diver and marine life. <a href="https://quaternius.com/packs/universalbasecharacters.html" target="_blank" rel="noopener">Character pack</a></li>
+    <li>Olivier Bérubé, Kevin MacLeod, and Bryan Teoh for the radio music, and Brett VanDonsel for guitar on <cite>Maccary Bay</cite>. <a href="./NOTICE" target="_blank" rel="noopener">Track credits and licenses</a></li>
+  </ul>
+</dialog>
+<dialog class="hud-panel" id="entryMap" aria-labelledby="entryMapTitle"><div class="entry-map-header"><h2 id="entryMapTitle">Choose a spawn point</h2><button type="button" id="entryMapBack" autofocus>Back</button></div>
+<canvas id="entryMapCanvas" tabindex="0" aria-label="Spawn map. Select a pin, drag or use arrow keys to pan, and pinch or use plus and minus to zoom."></canvas>
+<nav aria-label="Spawn map navigation"><button id="entryMapOut" type="button" aria-label="Zoom out">−</button><button id="entryMapIn" type="button" aria-label="Zoom in">+</button><button id="entryMapFit" type="button">Fit map</button></nav>
+<div class="entry-map-footer"><label for="entryMapChoice">Spawn point<select id="entryMapChoice"></select></label><button type="button" id="entryMapUse">Use spawn point</button></div></dialog>
+<script>
+// A script or module that fails to load at startup (a phone moving between Wi-Fi and cellular, a lossy link) leaves a
+// page that never starts, and the browser keeps that failure until the page reloads. So reload once, automatically;
+// if it fails again, say so and offer the reload. The guard lives in sessionStorage, so this can never loop, and a
+// clean load clears it for the next visit. Without sessionStorage there is no automatic reload at all.
+(()=>{
+  const key='ocean.startup-retry';
+  const read=()=>{try{return sessionStorage.getItem(key);}catch{return null;}};
+  const write=value=>{try{if(value===null)sessionStorage.removeItem(key);else sessionStorage.setItem(key,value);return true;}catch{return false;}};
+  let failed=false;
+  addEventListener('error',event=>{
+    const script=event.target;
+    if(!(script instanceof HTMLScriptElement)||failed)return;
+    failed=true;
+    const name=(script.src||'a script').split('/').pop().split('?')[0],retried=read()!==null;
+    console.error('Startup: could not load '+name+(retried?' again; not reloading':'; reloading once'));
+    if(!retried&&write(String(Date.now()))){reloadWhenReachable();return;}
+    offerReload();
+  },true);
+  // A failed load often comes with a network change, and a reload at once can land on the browser's own error
+  // page. Reload as soon as this page's address answers again. Each request gets at most 4 s, and after 16 s in
+  // all the button is offered instead, even if a request never answers.
+  async function reloadWhenReachable(){
+    const deadline=Date.now()+16000,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    for(let wait=250;Date.now()<deadline;wait=Math.min(2*wait,4000)){
+      const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),Math.min(4000,deadline-Date.now()));
+      try{if((await fetch(location.href,{method:'HEAD',cache:'no-store',signal:abort.signal})).ok){location.reload();return;}}catch{}
+      finally{clearTimeout(timer);}
+      await sleep(Math.max(0,Math.min(wait,deadline-Date.now())));
+    }
+    offerReload();
+  }
+  function offerReload(){
+    const status=document.getElementById('startupStatus'),retry=document.getElementById('startupRetry');
+    if(status)status.textContent='Could not load · Reload';
+    if(retry){retry.hidden=false;retry.onclick=()=>{write(null);location.reload();};}
+  }
+  addEventListener('load',()=>{if(!failed)write(null);});
+})();
+</script><script src="propulsion.js"></script><script src="subsea-materials.js"></script><script src="vehicle.js?viewport=2"></script><script src="atmosphere.js?reflection=2"></script><script src="fauna.js"></script><script src="island-landscape.js"></script><script src="bathymetry.js"></script><script src="visuals.js"></script><dialog class="hud-panel" id="harborMap" aria-labelledby="harborMapTitle"><div><h2 id="harborMapTitle">Harbor chart</h2><form method="dialog"><button type="submit">Close</button></form></div>
+<canvas id="harborMapCanvas" width="680" height="420" tabindex="0" aria-label="Harbor map. Drag or use arrow keys to pan. Pinch or use plus and minus to zoom. Select a spawn pin or use Choose spawn."></canvas>
+<nav class="chart-tools" aria-label="Chart navigation"><button id="mapChooseSpawn" type="button">Choose spawn</button><span class="chart-zoom"><button id="mapZoomOut" type="button" aria-label="Zoom out">−</button><button id="mapZoomIn" type="button" aria-label="Zoom in">+</button><button id="mapFit" type="button">Fit map</button></span><button id="mapOverlayButton" type="button" aria-controls="mapOverlayForm" aria-expanded="false">Overlay</button></nav>
+<form id="mapOverlayForm" hidden><label>Image <input id="mapOverlayFile" type="file" accept="image/*"></label><label>West m <input id="mapOverlayWest" type="number" step="any" required></label><label>East m <input id="mapOverlayEast" type="number" step="any" required></label><label>South m <input id="mapOverlaySouth" type="number" step="any" required></label><label>North m <input id="mapOverlayNorth" type="number" step="any" required></label><label>Opacity <input id="mapOverlayOpacity" type="range" min="0.1" max="1" step="0.05" value="0.85"></label> <button type="submit">Show overlay</button> <button id="mapOverlayRemove" type="button">Remove</button> <output id="mapOverlayStatus" role="status"></output></form>
+<form id="spawnForm" hidden><label>Vehicle <select id="respawnVehicle"></select></label><label>Spawn point <span id="mapSpawnDepth"></span><select id="spawnPoint" aria-describedby="spawnHint"></select></label> <button type="submit">Respawn here</button> <output id="spawnHint" for="spawnPoint" aria-live="polite" aria-atomic="true"></output> <output id="spawnStatus" role="status"></output></form>
+<div id="harborMapLegend"><span style="--point:#ffe7a1">You</span><span style="--point:#6dd3bc">Spawn</span><span style="--point:#ecab8a">Race course</span></div><output id="harborMapRoster" aria-label="Your coordinates"></output></dialog>
+<audio id="theme" preload="none"></audio>
+<script type="module" src="sailing-live.mjs?hud=4"></script></body></html>
