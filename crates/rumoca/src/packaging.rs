@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(feature = "fmu-packaging")]
 use crate::compile_products::{
-    Product, discard_products, record_package_archive, record_package_root,
+    Product, discard_products, install_staged_path, record_package_archive, record_package_root,
 };
 use anyhow::{Context, Result, bail};
 #[cfg(feature = "fmu-packaging")]
@@ -590,9 +590,9 @@ fn install_staged_package(
     let zip = archive
         .map(|(staged, target)| record_package_archive(&staged.file, target))
         .transpose()?;
-    persist_staged_path(staged_root.path(), final_root)?;
+    install_staged_path(staged_root.path(), final_root)?;
     if let Some((staged, target)) = archive
-        && let Err(error) = persist_staged_path(&staged.file, target)
+        && let Err(error) = install_staged_path(&staged.file, target)
     {
         if let Err(rollback_error) = discard_products(&[root]) {
             return Err(error.context(format!("Package rollback failed: {rollback_error:#}")));
@@ -602,16 +602,6 @@ fn install_staged_package(
     Ok(PublishedPackage {
         products: std::iter::once(root).chain(zip).collect(),
     })
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn persist_staged_path(source: &Path, target: &Path) -> Result<()> {
-    let mut path = tempfile::TempPath::try_from_path(source)?;
-    // The staging directory retains responsibility for cleanup on refusal.
-    path.disable_cleanup(true);
-    path.persist_noclobber(target)
-        .map_err(|error| error.error)
-        .with_context(|| format!("Install staged compiler product '{}'", target.display()))
 }
 
 /// Write a deterministic flat zip of `package_root` to a new staging file.

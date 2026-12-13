@@ -6,6 +6,8 @@ use std::process::Command;
 
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use crate::compile_products;
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+use crate::compile_products::OutputRecord;
 #[cfg(feature = "scheduled-sim")]
 use crate::compile_products::Product;
 #[cfg(feature = "fmu-packaging")]
@@ -46,20 +48,33 @@ pub(crate) fn compile_target(
     output: Option<PathBuf>,
     phase: Option<TemplateIr>,
     emission_policy: EmissionPolicy,
+    record: Option<&OutputRecord>,
 ) -> Result<Vec<Product>> {
     if raw_template_target(target) {
         let identity = TargetModelIdentity::new(model);
         // A raw .jinja receives the IR chosen by --phase (default DAE).
-        return compile_raw_template_target(
+        let products = compile_raw_template_target(
             result,
             &identity,
             target,
             output,
             phase.unwrap_or(TemplateIr::Dae),
-        );
+        )?;
+        if let Some(record) = record {
+            record.finish(&products)?;
+        }
+        return Ok(products);
     }
     let (bundle, manifest) = resolve_manifest_target(target, phase)?;
-    compile_manifest_target(result, model, &bundle, &manifest, output, emission_policy)
+    compile_manifest_target(
+        result,
+        model,
+        &bundle,
+        &manifest,
+        output,
+        emission_policy,
+        record,
+    )
 }
 
 /// Compile one manifest-declared package through the same checked renderer and
@@ -75,13 +90,16 @@ pub fn compile_packaged_target(
     output: PathBuf,
 ) -> Result<PublishedPackage> {
     let (bundle, manifest, identity, renderer) = resolve_packaged_context(result, model, target)?;
-    compile_manifest_package(
+    let record = OutputRecord::package(&output, target, model)?;
+    record.invalidate()?;
+    publish_recorded_package(
         result,
         &renderer,
         &bundle,
         &manifest,
         &output,
         &identity.artifact_stem,
+        &record,
     )
 }
 
@@ -653,6 +671,7 @@ fn compile_manifest_target(
     manifest: &TargetManifest,
     output: Option<PathBuf>,
     emission_policy: EmissionPolicy,
+    record: Option<&OutputRecord>,
 ) -> Result<Vec<Product>> {
     ensure_target_has_rendered_files(manifest)?;
     let validated = validate_target_bundle_requirements(result, manifest, bundle)?;
@@ -679,13 +698,14 @@ fn compile_manifest_target(
     let products = if manifest.package.is_some() {
         #[cfg(feature = "fmu-packaging")]
         {
-            compile_manifest_package(
+            publish_recorded_package(
                 result,
                 &renderer,
                 bundle,
                 manifest,
                 &out_dir,
                 &identity.artifact_stem,
+                record.context("Missing compiler package product record")?,
             )?
             .products
         }
@@ -695,17 +715,51 @@ fn compile_manifest_target(
             bundle.label(manifest)
         );
     } else {
-        write_manifest_files(
-            result,
-            &renderer,
-            bundle,
-            manifest,
-            &out_dir,
-            &identity.artifact_stem,
-        )?
+        let publish = |destination: &Path| {
+            write_manifest_files(
+                result,
+                &renderer,
+                bundle,
+                manifest,
+                destination,
+                &identity.artifact_stem,
+            )
+        };
+        let products = match record {
+            Some(record) => record.publish_target(&out_dir, publish)?,
+            None => publish(&out_dir)?,
+        };
+        for product in &products {
+            eprintln!("  wrote {}", product.path.display());
+        }
+        products
     };
     eprintln!("\n{completion}");
     Ok(products)
+}
+
+#[cfg(feature = "fmu-packaging")]
+fn publish_recorded_package(
+    result: &CompilationResult,
+    renderer: &ManifestRenderer,
+    bundle: &TargetBundle,
+    manifest: &TargetManifest,
+    out_dir: &Path,
+    model_identifier: &str,
+    record: &OutputRecord,
+) -> Result<PublishedPackage> {
+    let products = record.publish_target(out_dir, |destination| {
+        compile_manifest_package(
+            result,
+            renderer,
+            bundle,
+            manifest,
+            destination,
+            model_identifier,
+        )
+        .map(|package| package.products)
+    })?;
+    Ok(PublishedPackage { products })
 }
 
 #[cfg(feature = "fmu-packaging")]
@@ -864,7 +918,6 @@ fn write_manifest_files(
             compile_products::discard_products(&products)?;
             return Err(error);
         }
-        eprintln!("  wrote {}", output_path.display());
     }
     Ok(products)
 }

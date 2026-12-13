@@ -433,6 +433,42 @@ fn parse_failure_invalidates_owned_outputs_without_model_inference() {
     }
 }
 
+#[cfg(all(unix, feature = "fmu-packaging"))]
+#[test]
+fn cli_publishes_and_rebuilds_a_package_inside_a_read_only_parent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (dir, source) = named_fixture_file("ModelicaStagesFixture", MODELICA_STAGES_FIXTURE);
+    let parent = dir.path().join("caller");
+    let destination = parent.join("output");
+    fs::create_dir_all(&destination).expect("create the caller's output directory");
+    let compile = || {
+        compile_owned_output(
+            dir.path(),
+            &source,
+            &["--target", "fmi3"],
+            &destination,
+            &dir.path().join("cache"),
+        )
+    };
+
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let first = compile();
+    let second = compile();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for publication in [first, second] {
+        assert!(
+            publication.status.success(),
+            "{}",
+            String::from_utf8_lossy(&publication.stderr),
+        );
+    }
+    assert!(destination.join("ModelicaStagesFixture.fmu").is_file());
+    assert!(destination.join(".rumoca-products").is_dir());
+    assert!(!parent.join(".rumoca-products").exists());
+}
+
 #[test]
 fn failed_emit_preserves_an_unowned_destination() {
     let (dir, source) = named_fixture_file("Broken", "model ;\n");

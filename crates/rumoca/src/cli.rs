@@ -1129,20 +1129,16 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             args.output,
             output_record.as_ref(),
         ),
-        (None, Some(target)) => {
-            let products = target_manifest::compile_target(
-                &result,
-                &model,
-                &target,
-                args.output,
-                args.phase.map(TemplateIr::from),
-                emission_policy,
-            )?;
-            if let Some(record) = output_record {
-                record.finish(products)?;
-            }
-            Ok(())
-        }
+        (None, Some(target)) => target_manifest::compile_target(
+            &result,
+            &model,
+            &target,
+            args.output,
+            args.phase.map(TemplateIr::from),
+            emission_policy,
+            output_record.as_ref(),
+        )
+        .map(|_| ()),
         // Neither: just report the compilation summary. There is no artifact to
         // write here, so `--output` would be a silent no-op — reject it instead
         // of lying by omission.
