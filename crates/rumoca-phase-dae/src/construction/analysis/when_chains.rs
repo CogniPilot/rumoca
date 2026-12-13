@@ -268,23 +268,25 @@ fn validate_assignment(
 }
 
 /// An event assignment, including each output of a multi-result call, defines
-/// a discrete coordinate.
+/// a discrete coordinate. An input of the simulated model gets its value from
+/// outside the model, so an assignment to it is an invalid model, not an
+/// unsupported one.
 fn validate_discrete_target(
     target: &VarName,
     span: Span,
     scope: WhenScope<'_>,
 ) -> Result<(), ToDaeError> {
-    if matches!(
-        scope.roles.get(target),
-        Some(PlannedRole::DiscreteReal | PlannedRole::DiscreteValue)
-    ) {
-        return Ok(());
+    match scope.roles.get(target) {
+        Some(PlannedRole::DiscreteReal | PlannedRole::DiscreteValue) => Ok(()),
+        Some(PlannedRole::Input) => {
+            Err(ToDaeError::input_defined_by_model(target.to_string(), span))
+        }
+        _ => Err(ToDaeError::unsupported_flat(
+            "when assignment",
+            format!("`{target}` is not a discrete coordinate"),
+            span,
+        )),
     }
-    Err(ToDaeError::unsupported_flat(
-        "when assignment",
-        format!("`{target}` is not a discrete coordinate"),
-        span,
-    ))
 }
 
 fn validate_clocked_temporal_expressions(

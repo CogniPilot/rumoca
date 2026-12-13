@@ -889,14 +889,14 @@ fn check_example_continuation(model: &str) {
         "",
         "[fmi_deployment]\ninterfaces = \"co-simulation\"\nvariable_kinds = [\"Real\", \"Integer\", \"Enumeration\", \"Boolean\"]\nfmu_state = true\nserialize_fmu_state = true\n",
     );
-    let output = work.path().join("out");
-    rumoca::compile_packaged_target(&compiled, model, target.to_str().unwrap(), output.clone())
-        .unwrap_or_else(|error| panic!("package {model} for replay: {error:#}"));
-    let package = fs::read_dir(&output)
-        .expect("read replay package output")
-        .map(|entry| entry.expect("replay package entry").path())
-        .find(|path| path.is_dir())
-        .expect("one unpacked replay FMU");
+    let published = rumoca::compile_packaged_target(
+        &compiled,
+        model,
+        target.to_str().unwrap(),
+        work.path().join("out"),
+    )
+    .unwrap_or_else(|error| panic!("package {model} for replay: {error:#}"));
+    let (package, _) = published_fmu_paths(&published);
     let xml = fs::read_to_string(package.join("modelDescription.xml")).unwrap();
     assert!(xml.contains("canGetAndSetFMUState=\"true\""));
     assert!(xml.contains("canSerializeFMUState=\"true\""));
@@ -911,7 +911,7 @@ fn check_example_continuation(model: &str) {
             .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken")),
     )
     .unwrap();
-    run_fmi_driver(&package, &driver, model);
+    run_fmi_driver(package, &driver, model);
 }
 
 const EXAMPLE_REPLAY_DRIVER: &str = r#"

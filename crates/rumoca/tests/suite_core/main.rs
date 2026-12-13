@@ -308,6 +308,7 @@ mod initialization_ordering;
 mod initialization_parameter_scale;
 mod initialization_tensor_incidence;
 mod inline_calls;
+mod input_defined_by_model;
 mod integer_builtin_checked;
 mod integer_elementwise_operators;
 mod integer_step_events;

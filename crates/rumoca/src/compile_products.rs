@@ -65,8 +65,12 @@ impl Product {
         match result {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error)
-                .with_context(|| format!("Invalidate compiler output '{}'", self.path.display())),
+            Err(error) => Err(error).with_context(|| {
+                format!(
+                    "Invalidate compiler output '{}'",
+                    display_product_path(&self.path)
+                )
+            }),
         }
     }
 }
@@ -164,7 +168,10 @@ impl OutputRecord {
         check_regular_file(&self.receipt)?;
         let products = match fs::read(&self.receipt) {
             Ok(bytes) => serde_json::from_slice::<Vec<Product>>(&bytes).with_context(|| {
-                format!("Read compiler product record '{}'", self.receipt.display())
+                format!(
+                    "Read compiler product record '{}'",
+                    display_product_path(&self.receipt)
+                )
             })?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error.into()),
@@ -182,7 +189,7 @@ impl OutputRecord {
             if !product.present()? {
                 bail!(
                     "Published compiler product '{}' is missing",
-                    product.path.display()
+                    display_product_path(&product.path)
                 );
             }
         }
@@ -209,7 +216,7 @@ impl OutputRecord {
             if check_regular_file(&self.receipt)? {
                 bail!(
                     "Compiler product record '{}' appeared while compiling",
-                    self.receipt.display()
+                    display_product_path(&self.receipt)
                 );
             }
             Some(lease)
@@ -248,7 +255,7 @@ impl OutputRecord {
             if !product.present()? {
                 bail!(
                     "Staged compiler product '{}' is missing",
-                    product.path.display()
+                    display_product_path(&product.path)
                 );
             }
             product.path = output.join(product.path.strip_prefix(&staged_output)?);
@@ -284,7 +291,7 @@ impl OutputRecord {
         if !in_scope || path.components().any(|part| part == Component::ParentDir) {
             bail!(
                 "Compiler product '{}' is outside its output scope",
-                path.display()
+                display_product_path(path)
             );
         }
         check_record_boundary(&self.scope, path)
@@ -297,7 +304,7 @@ fn directory_exists(path: &Path) -> Result<bool> {
         Ok(metadata) if metadata.is_dir() => Ok(true),
         Ok(_) => bail!(
             "Compiler product scope '{}' is not a directory",
-            path.display()
+            display_product_path(path)
         ),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
@@ -307,8 +314,12 @@ fn directory_exists(path: &Path) -> Result<bool> {
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 fn lock_record(lock: &Path) -> Result<File> {
     let state = parent(lock)?;
-    fs::create_dir_all(state)
-        .with_context(|| format!("Create compiler product records in '{}'", state.display()))?;
+    fs::create_dir_all(state).with_context(|| {
+        format!(
+            "Create compiler product records in '{}'",
+            display_product_path(state)
+        )
+    })?;
     directory_exists(state)?;
     check_regular_file(lock)?;
     let lease = File::options()
@@ -389,7 +400,7 @@ pub(crate) fn publish_file(path: &Path, bytes: &[u8]) -> Result<Product> {
     staged.write_all(bytes)?;
     staged
         .persist_noclobber(&path)
-        .with_context(|| format!("Publish compiler output '{}'", path.display()))?;
+        .with_context(|| format!("Publish compiler output '{}'", display_product_path(&path)))?;
     Ok(Product {
         path,
         kind: ProductKind::File,
@@ -398,10 +409,15 @@ pub(crate) fn publish_file(path: &Path, bytes: &[u8]) -> Result<Product> {
 }
 
 pub(crate) fn require_absent(path: &Path) -> Result<()> {
+    require_absent_with_requested_path(path, path)
+}
+
+fn require_absent_with_requested_path(path: &Path, requested: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(_) => foreign(path),
+        Ok(_) => foreign(requested),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("Inspect output '{}'", path.display())),
+        Err(error) => Err(error)
+            .with_context(|| format!("Inspect output '{}'", display_product_path(requested))),
     }
 }
 
@@ -411,18 +427,18 @@ pub(crate) fn require_target_destination_absent(scope: &Path, path: &Path) -> Re
     if resolved == scope || !resolved.starts_with(&scope) {
         bail!(
             "Compiler product '{}' is outside its output scope",
-            path.display()
+            display_product_path(path)
         );
     }
     check_record_boundary(&scope, &resolved)?;
-    require_absent(&resolved)
+    require_absent_with_requested_path(&resolved, path)
 }
 
 fn check_record_boundary(scope: &Path, product: &Path) -> Result<()> {
     if product.starts_with(scope.join(RECORD_DIRECTORY)) {
         bail!(
             "Compiler product '{}' overlaps the product record directory",
-            product.display()
+            display_product_path(product)
         );
     }
     Ok(())
@@ -434,7 +450,12 @@ pub(crate) fn install_staged_path(source: &Path, target: &Path) -> Result<()> {
     path.disable_cleanup(true);
     path.persist_noclobber(target)
         .map_err(|error| error.error)
-        .with_context(|| format!("Install staged compiler product '{}'", target.display()))
+        .with_context(|| {
+            format!(
+                "Install staged compiler product '{}'",
+                display_product_path(target)
+            )
+        })
 }
 
 pub(crate) fn discard_products(products: &[Product]) -> Result<()> {
@@ -474,6 +495,29 @@ fn file_digest(path: &Path) -> Result<Option<[u8; 20]>> {
     }
 }
 
+/// Present a product path without the Windows namespace used by
+/// `canonicalize` for ordinary drive and network paths.
+pub(crate) fn display_product_path(path: &Path) -> String {
+    let display = path.to_string_lossy();
+    if cfg!(windows) {
+        display_windows_product_path(&display)
+    } else {
+        display.into_owned()
+    }
+}
+
+fn display_windows_product_path(path: &str) -> String {
+    if let Some(network) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{network}");
+    }
+    if let Some(drive_path) = path.strip_prefix(r"\\?\")
+        && matches!(drive_path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+    {
+        return drive_path.to_owned();
+    }
+    path.to_owned()
+}
+
 pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
     let path = std::path::absolute(path)?;
     match path.canonicalize() {
@@ -482,17 +526,23 @@ pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let name = path
                 .file_name()
-                .with_context(|| format!("Resolve output '{}'", path.display()))?;
+                .with_context(|| format!("Resolve output '{}'", display_product_path(&path)))?;
             let parent = parent(&path)?;
             Ok(absolute(parent)?.join(name))
         }
-        Err(error) => Err(error).with_context(|| format!("Resolve path '{}'", path.display())),
+        Err(error) => {
+            Err(error).with_context(|| format!("Resolve path '{}'", display_product_path(&path)))
+        }
     }
 }
 
 fn parent(path: &Path) -> Result<&Path> {
-    path.parent()
-        .with_context(|| format!("Compiler output '{}' needs a parent", path.display()))
+    path.parent().with_context(|| {
+        format!(
+            "Compiler output '{}' needs a parent",
+            display_product_path(path)
+        )
+    })
 }
 
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
@@ -512,6 +562,6 @@ fn update_key(digest: &mut Sha1, bytes: &[u8]) {
 fn foreign<T>(path: &Path) -> Result<T> {
     bail!(
         "Output '{}' is not a recognized compiler product; refusing to remove it.",
-        path.display()
+        display_product_path(path)
     );
 }

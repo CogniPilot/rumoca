@@ -28,6 +28,7 @@ use rumoca_ir_dae as dae;
 
 pub use causal_definitions::{CausalDefinitions, CausalSeed, causal_seeds};
 pub use causal_discrete::{CausalDiscreteError, CausalDiscretePlan, DiscreteRealDefinition};
+pub use dae_transform::expose_conserved_balance;
 pub use dae_transform::{
     AliasClassReport, AliasMemberReport, AliasQuotientReport, AliasQuotientScope, AliasRefusal,
     FormalDerivativeStage, FormalDerivativeSystem, FormalDerivativeView, FormalStageCoordinate,

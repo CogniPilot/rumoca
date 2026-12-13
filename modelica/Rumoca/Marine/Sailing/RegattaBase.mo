@@ -20,10 +20,10 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   final parameter Real upE=-cos(windBearing),upN=-sin(windBearing);
   final parameter Real rightE=upN,rightN=-upE "Starboard when facing the wind";
   output Real pinEast,pinNorth,committeeEast,committeeNorth,markEast[2],markNorth[2];
-  replaceable input Real wakeTile[64,64];
-  replaceable input Real backgroundTile[32,32];
+  replaceable Real wakeTile[64,64];
+  replaceable Real backgroundTile[32,32];
   input Real driftEast,driftNorth,tide,swellHeight;
-  replaceable input Real hullWaveTile[64,64];
+  replaceable Real hullWaveTile[64,64];
   input Real bowSources[14,6]=zeros(14,6),bowFrame[4]=zeros(4),bowSpeed[2]=zeros(2);
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;

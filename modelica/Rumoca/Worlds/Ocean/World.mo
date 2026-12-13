@@ -6,13 +6,13 @@ model World "The shared sea, wind and swell around a focus point; it holds no ve
   parameter Real stations[7]={-2.520,-1.9,-.9,.15,1.12,1.95,2.520} "Hull stations of the local wake source [m]";
   parameter Boolean localHull=false "The local hull radiates its own wake into the wave grid";
   parameter Boolean separatePeerSurface=false "Keep peers' wakes in their own surface grid";
-  Real seaClockOffset "Shared incident sea time minus simulation time [s]";
-  Real omitWake,peerWake[4,38],windAnchor[5];
-  Real windSpeed,windBearing,seaState,epoch;
-  Real focus[3] "The point the sea grid and the wind follow, ENU [m]";
-  Real windProbe[2] "Where the wind's second sample is taken, ENU [m]";
-  Real hullHeading,hullHeel,hullPitch "Attitude of the local wake source [rad]";
-  Real hullBeam[7],hullSeparation,hullVolume[2,6] "Shape of the local wake source";
+  input Real seaClockOffset "Shared incident sea time minus simulation time [s]";
+  input Real omitWake,peerWake[4,38],windAnchor[5];
+  input Real windSpeed,windBearing,seaState,epoch;
+  input Real focus[3] "The point the sea grid and the wind follow, ENU [m]";
+  input Real windProbe[2] "Where the wind's second sample is taken, ENU [m]";
+  input Real hullHeading,hullHeel,hullPitch "Attitude of the local wake source [rad]";
+  input Real hullBeam[7],hullSeparation,hullVolume[2,6] "Shape of the local wake source";
   Real swellK=Rumoca.Marine.Environment.SpectralSea.swellWaveNumber(seaState);
   Real swellOmega=sqrt(Rumoca.Marine.Wreck.g*swellK*tanh(swellK*boatWater.waterDepth));
   output Real swell[4] "Amplitude, phase at ENU origin, east and north wavevector";
@@ -34,4 +34,5 @@ equation
     waterStamp=time;
   end when;
   waterFraction=min(1,max(0,(time-waterStamp)/.1));
+  annotation(missingInnerMessage="Ocean.World holds the fields its scenario sets: place this part in a Rumoca.Worlds.Ocean.Scenarios model, which declares the inner world");
 end World;

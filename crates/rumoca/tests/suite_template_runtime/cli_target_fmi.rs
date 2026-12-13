@@ -107,6 +107,33 @@ struct FmiStandard {
 }
 
 #[test]
+fn fresh_packaged_target_reports_only_its_published_fmu_products() {
+    let result = rumoca::Compiler::new()
+        .model(MODEL)
+        .compile_str(SOURCE, "FmiTensorDecay.mo")
+        .expect("compile FMI tensor fixture");
+    let work = tempfile::tempdir().expect("package output directory");
+    let destination = work.path().join("output");
+    let published = rumoca::compile_packaged_target(&result, MODEL, "fmi3", destination.clone())
+        .expect("publish into the fresh output directory");
+    let [package_root, archive] = [
+        destination.join(MODEL),
+        destination.join(format!("{MODEL}.fmu")),
+    ]
+    .map(|path| {
+        path.canonicalize()
+            .expect("resolve the published FMU product")
+    });
+    assert_eq!(
+        published.paths().collect::<Vec<_>>(),
+        [package_root.as_path(), archive.as_path()],
+    );
+    assert!(package_root.join("modelDescription.xml").is_file());
+    assert!(archive.is_file());
+    assert!(destination.join(".rumoca-products").is_dir());
+}
+
+#[test]
 fn packaged_target_replaces_only_its_recorded_products() {
     let result = rumoca::Compiler::new()
         .model(MODEL)
@@ -291,14 +318,26 @@ fn build_named_fmu(
     target: &'static str,
     model: &str,
 ) -> BuiltFmu {
-    let out = work.join(target);
-    rumoca::compile_packaged_target(result, model, target, out.clone())
+    let package = rumoca::compile_packaged_target(result, model, target, work.join(target))
         .unwrap_or_else(|error| panic!("compile {target} source FMU: {error:#}"));
+    let (root, archive) = published_fmu_paths(&package);
     BuiltFmu {
         version: target,
-        root: out.join(model),
-        archive: out.join(format!("{model}.fmu")),
+        root: root.to_path_buf(),
+        archive: archive.to_path_buf(),
     }
+}
+
+/// Read the two products of a zipped FMI target in publication order.
+fn published_fmu_paths(package: &rumoca::PublishedPackage) -> (&Path, &Path) {
+    let mut products = package.paths();
+    let root = products.next().expect("published FMU directory");
+    let archive = products.next().expect("published FMU archive");
+    assert!(
+        products.next().is_none(),
+        "unexpected additional FMI product"
+    );
+    (root, archive)
 }
 
 fn validate_package(fmu: &BuiltFmu, standard: &FmiStandard) {

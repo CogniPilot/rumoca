@@ -317,3 +317,61 @@ fn saturated_inductor_projects_across_the_saturation_knee() {
         "peak coil.i = {peak_current}, OMC reports 1.5350 A"
     );
 }
+
+#[test]
+fn polyphase_ims_initializes_terminal_voltage_and_preserves_current_balance() {
+    use rumoca_eval_solve::projection_policy::ALGEBRAIC_REFRESH_MAX_ITERS;
+    use rumoca_ir_solve::ScalarSlot;
+    use rumoca_solver::runtime::solve_runtime::SolveRuntime;
+
+    let dae = require_msl_compiler()
+        .model("Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase")
+        .compile_str("package ImsProbe import Modelica; end ImsProbe;", "ImsProbe.mo")
+        .expect("compile the pinned standard library model")
+        .dae;
+    let options = SimOptions::default();
+    let model = rumoca_sim::lower_dae_for_simulation(&dae, &options)
+        .expect("lower the polyphase machine for simulation");
+    let runtime = SolveRuntime::new(&model).expect("construct the scalar runtime");
+    let mut y = model.initial_y.to_vec();
+    let mut p = model.parameters.to_vec();
+    runtime
+        .settle_initialization_system(
+            &mut y,
+            &mut p,
+            0.0,
+            options.rtol,
+            ALGEBRAIC_REFRESH_MAX_ITERS,
+        )
+        .expect("settle the machine's initial equations");
+    runtime
+        .refresh_algebraic_and_output_slots_certified(
+            0.0,
+            &mut y,
+            &p,
+            options.rtol,
+            ALGEBRAIC_REFRESH_MAX_ITERS,
+        )
+        .expect("refresh and certify the initial terminal voltage");
+
+    let value = |name: &str| match model.problem.layout.binding(name) {
+        Some(ScalarSlot::Y { index, .. }) => y[index],
+        Some(ScalarSlot::P { index, .. }) => p[index],
+        slot => panic!("unsupported IMS result slot for {name}: {slot:?}"),
+    };
+    let pin_voltage = value("terminalBoxM.plug_sp.pin[2].v");
+    // OpenModelica with MSL 4.1.0 publishes this voltage at t = 0.
+    let reference_voltage = -134.4997023927915;
+    assert!(
+        (pin_voltage - reference_voltage).abs() < 1e-4,
+        "{pin_voltage}"
+    );
+    let current_sum: f64 = (1..=5)
+        .map(|phase| value(&format!("aimsM.stator.zeroInductor.i[{phase}]")))
+        .sum();
+    let zero_sequence = value("aimsM.stator.zeroInductor.i0");
+    assert!(
+        (5.0 * zero_sequence - current_sum).abs() <= options.rtol,
+        "zero-sequence current {zero_sequence} disagrees with phase-current sum {current_sum}",
+    );
+}

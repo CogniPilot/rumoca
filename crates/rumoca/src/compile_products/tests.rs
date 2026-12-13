@@ -67,3 +67,42 @@ fn a_rejected_fresh_scope_leaves_no_output_directory() {
     assert_eq!(error.to_string(), "target rejected");
     assert!(fs::read_dir(work.path()).unwrap().next().is_none());
 }
+
+#[test]
+fn output_paths_use_ordinary_windows_drive_and_network_spelling() {
+    for (canonical, given) in [
+        (
+            r"\\?\C:\Users\Example\out\GalecCliSmoke",
+            r"C:\Users\Example\out\GalecCliSmoke",
+        ),
+        (
+            r"\\?\UNC\server\share\model.efmu",
+            r"\\server\share\model.efmu",
+        ),
+        (r"D:\out\model.efmu", r"D:\out\model.efmu"),
+        (r"out\model.efmu", r"out\model.efmu"),
+        (r"\\?\Volume{example}\out", r"\\?\Volume{example}\out"),
+    ] {
+        assert_eq!(display_windows_product_path(canonical), given);
+    }
+}
+
+#[test]
+fn destination_refusal_keeps_the_requested_path_spelling() {
+    let work = tempfile::tempdir().unwrap();
+    let output = work.path().join("out");
+    let path = output.join("model");
+    fs::create_dir_all(&path).unwrap();
+    let requested = output.join(".").join("model");
+    assert_ne!(requested.as_os_str(), path.as_os_str());
+    let error = require_target_destination_absent(&output, &requested)
+        .expect_err("an unowned destination must be refused");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "Output '{}' is not a recognized compiler product; refusing to remove it.",
+            display_product_path(&requested),
+        ),
+    );
+    assert!(path.is_dir());
+}
