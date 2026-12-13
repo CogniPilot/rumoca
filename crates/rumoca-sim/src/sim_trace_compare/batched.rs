@@ -20,9 +20,9 @@ use super::{
     ArrayGroupFloors, BAD_CHANNEL_MAX_THRESHOLD, ChannelDeviationMetric, CommonChannels,
     CoverageGap, ExcursionChannel, ModelDeviationMetric, ReferenceDefect,
     SEVERE_CHANNEL_MAX_THRESHOLD, SimTrace, SimTraceVariableMeta, TraceCompareError, TraceSide,
-    add_reference_floor, compare_common_channels, comparison_window,
-    count_channel_agreement_bands_default, discrete_channel_names, initial_condition_stats,
-    median_of_sorted, reference_floor_channels, validate_trace,
+    add_reference_floor, compare_common_channels, count_channel_agreement_bands_default,
+    discrete_channel_names, initial_condition_stats, median_of_sorted, reference_floor_channels,
+    validate_trace,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,13 +62,14 @@ pub fn compare_trace_batch(
 /// The array-group floors of two whole traces, reading the reference one
 /// channel at a time through `omc_channel` (by name; `None` when the
 /// reference has no such channel). These are exactly the floors the whole
-/// comparison computes.
+/// comparison computes, given the window it scores (`scoring_window`).
 pub fn array_group_floors<E>(
     rumoca: (&[f64], &[String], Option<&[SimTraceVariableMeta]>),
     omc: (&[f64], &[String], Option<&[SimTraceVariableMeta]>),
+    window: Option<(f64, f64)>,
     mut omc_channel: impl FnMut(&str) -> Result<Option<Vec<Option<f64>>>, E>,
 ) -> Result<ArrayGroupFloors, E> {
-    let (rumoca_times, rumoca_names, rumoca_meta) = rumoca;
+    let (_, rumoca_names, rumoca_meta) = rumoca;
     let (omc_times, omc_names, omc_meta) = omc;
     let omc_names = omc_names.iter().collect::<BTreeSet<_>>();
     let common = rumoca_names
@@ -78,7 +79,6 @@ pub fn array_group_floors<E>(
         .collect::<BTreeSet<_>>();
     let rumoca_discrete = discrete_channel_names(rumoca_meta);
     let omc_discrete = discrete_channel_names(omc_meta);
-    let window = comparison_window(rumoca_times, omc_times);
     let mut floors = ArrayGroupFloors::new();
     for name in reference_floor_channels(&common, &rumoca_discrete, &omc_discrete, window) {
         if let Some(values) = omc_channel(name)? {
@@ -345,6 +345,7 @@ fn batched_comparison(
             rumoca.variable_meta.as_deref(),
         ),
         (&omc.times, &omc.names, omc.variable_meta.as_deref()),
+        super::trace_coverage::scoring_window_of(rumoca, omc),
         |name| {
             Ok(omc
                 .names

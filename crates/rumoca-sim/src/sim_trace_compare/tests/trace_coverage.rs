@@ -142,3 +142,32 @@ fn a_candidate_that_omits_a_required_channel_fails_instead_of_agreeing() {
     let metric = compare_model_traces("M", &complete, &reference(), None).expect("compare");
     assert!(metric.candidate_coverage_gaps.is_empty());
 }
+
+#[test]
+fn samples_past_the_stop_time_are_never_scored() {
+    // Both traces run to t = 3 under an experiment that stops at t = 2, and
+    // they disagree only after it: the one range that judges coverage also
+    // bounds the scored window, so they agree and no gap is named.
+    let experiment = Some(TraceExperiment {
+        start_time: 0.0,
+        stop_time: 2.0,
+    });
+    let times = vec![0.0, 1.0, 2.0, 2.5, 3.0];
+    let mut candidate = trace(
+        "M",
+        times.clone(),
+        vec!["x", "y"],
+        vec![vec![1.0; 5], vec![0.0, 0.5, 1.0, 1.0, 1.0]],
+    );
+    let mut reference = trace(
+        "M",
+        times,
+        vec!["x", "y"],
+        vec![vec![1.0; 5], vec![0.0, 0.5, 1.0, 9.0, -9.0]],
+    );
+    candidate.experiment = experiment;
+    reference.experiment = experiment;
+    let metric = compare_model_traces("M", &candidate, &reference, None).expect("compare");
+    assert!(metric.candidate_coverage_gaps.is_empty());
+    assert_eq!(band(&metric), AgreementBand::HighAgreement);
+}

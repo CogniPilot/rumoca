@@ -25,7 +25,7 @@ use rumoca_sim::sim_trace_compare::{
     ModelDeviationMetric, SimTrace, SimTraceVariableMeta, TraceCertificationProfile,
     TraceCompareError, TraceExperiment, array_group_floors, compare_trace_batch,
     comparison_batches, finish_model_comparison, missing_required_channels,
-    reference_excursion_channels, validate_trace_shape,
+    reference_excursion_channels, scoring_window, validate_trace_shape,
 };
 use rumoca_solver::timeline::sample_time_match_with_tol;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -511,6 +511,10 @@ pub(super) fn compare_stored_traces(
             rumoca.variable_meta.as_deref(),
         ),
         (&omc.times, &omc.names, omc.variable_meta.as_deref()),
+        scoring_window(
+            (&rumoca.times, rumoca.experiment),
+            (&omc.times, omc.experiment),
+        ),
         |name| {
             omc_positions
                 .get(name)

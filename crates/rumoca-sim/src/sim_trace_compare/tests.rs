@@ -24,6 +24,7 @@ impl ChannelRule<'_> {
             array_group_floor: None,
             phasor: None,
             omc_tight: None,
+            window: None,
         }
     }
 }

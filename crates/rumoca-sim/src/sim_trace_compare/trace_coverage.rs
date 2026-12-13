@@ -88,6 +88,62 @@ fn same_experiment(a: TraceExperiment, b: TraceExperiment) -> bool {
     close(a.start_time, b.start_time) && close(a.stop_time, b.stop_time)
 }
 
+/// One trace's sample times and the experiment it says it ran, if any.
+pub(super) type TraceRange<'a> = (&'a [f64], Option<TraceExperiment>);
+
+/// The range two traces are judged against.
+enum ExpectedRange {
+    /// From `start` to `end`.
+    Span(f64, f64),
+    /// The two traces name different experiments.
+    Mismatch(TraceExperiment, TraceExperiment),
+}
+
+/// The one rule for the expected range, used by both the coverage check and
+/// the scoring window: the experiment's, when either trace carries one; two
+/// different experiments are named, never resolved by picking one; only a
+/// pair that carries none is held to the span of both traces.
+fn expected_range(rumoca: TraceRange<'_>, reference: TraceRange<'_>) -> Option<ExpectedRange> {
+    let span = |times: &[f64]| Some((*times.first()?, *times.last()?));
+    let ((rumoca_start, rumoca_end), (reference_start, reference_end)) =
+        (span(rumoca.0)?, span(reference.0)?);
+    Some(match (rumoca.1, reference.1) {
+        (Some(rumoca), Some(reference)) if !same_experiment(rumoca, reference) => {
+            ExpectedRange::Mismatch(rumoca, reference)
+        }
+        (Some(experiment), _) | (None, Some(experiment)) => {
+            ExpectedRange::Span(experiment.start_time, experiment.stop_time)
+        }
+        (None, None) => ExpectedRange::Span(
+            rumoca_start.min(reference_start),
+            rumoca_end.max(reference_end),
+        ),
+    })
+}
+
+/// The window a comparison scores: the overlap of the two traces, clipped to
+/// the expected range, so no sample outside the experiment is ever scored.
+/// Without an experiment it is exactly the overlap.
+pub fn scoring_window(rumoca: TraceRange<'_>, reference: TraceRange<'_>) -> Option<(f64, f64)> {
+    let start = rumoca.0.first()?.max(*reference.0.first()?);
+    let end = rumoca.0.last()?.min(*reference.0.last()?);
+    let (start, end) = match expected_range(rumoca, reference)? {
+        ExpectedRange::Span(expected_start, expected_end) => {
+            (start.max(expected_start), end.min(expected_end))
+        }
+        ExpectedRange::Mismatch(..) => (start, end),
+    };
+    (end > start).then_some((start, end))
+}
+
+/// [`scoring_window`] of two whole traces.
+pub(super) fn scoring_window_of(rumoca: &SimTrace, reference: &SimTrace) -> Option<(f64, f64)> {
+    scoring_window(
+        (&rumoca.times, rumoca.experiment),
+        (&reference.times, reference.experiment),
+    )
+}
+
 /// The time-range gaps of two traces: two experiments that differ, or each
 /// trace that starts after the expected start or ends before the expected end.
 pub(super) fn range_gaps(rumoca: &SimTrace, reference: &SimTrace) -> Vec<(TraceSide, CoverageGap)> {
@@ -97,24 +153,19 @@ pub(super) fn range_gaps(rumoca: &SimTrace, reference: &SimTrace) -> Vec<(TraceS
     ) else {
         return Vec::new();
     };
-    // Both edges come from the experiment the run was asked to cover; only a
-    // pair of traces that carries none is held to each other's range. Two
-    // different experiments are named, never resolved by picking one.
-    let experiment = match (rumoca.experiment, reference.experiment) {
-        (Some(rumoca), Some(reference)) if !same_experiment(rumoca, reference) => {
+    let expected = expected_range(
+        (&rumoca.times, rumoca.experiment),
+        (&reference.times, reference.experiment),
+    );
+    let (expected_start, expected_end) = match expected {
+        Some(ExpectedRange::Span(start, end)) => (start, end),
+        Some(ExpectedRange::Mismatch(rumoca, reference)) => {
             return vec![(
                 TraceSide::Rumoca,
                 CoverageGap::ExperimentMismatch { rumoca, reference },
             )];
         }
-        (rumoca, reference) => rumoca.or(reference),
-    };
-    let (expected_start, expected_end) = match experiment {
-        Some(experiment) => (experiment.start_time, experiment.stop_time),
-        None => (
-            rumoca_start.min(reference_start),
-            rumoca_end.max(reference_end),
-        ),
+        None => return Vec::new(),
     };
     let mut gaps = Vec::new();
     for (side, first_time, last_time) in [
