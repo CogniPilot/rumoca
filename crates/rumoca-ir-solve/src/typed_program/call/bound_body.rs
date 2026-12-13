@@ -51,14 +51,7 @@ impl Eq for BoundSolvePureCallBody<'_> {}
 
 impl std::hash::Hash for BoundSolvePureCallBody<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(
-            &(
-                Arc::as_ptr(&self.table.immutable_lineage),
-                self.owner.id,
-                self.form(),
-            ),
-            state,
-        );
+        std::hash::Hash::hash(&self.binding_key(), state);
     }
 }
 
@@ -194,9 +187,16 @@ impl<'source> BoundSolvePureCallBody<'source> {
 
     /// Value-equal replay or a different body form has a different binding.
     pub fn shares_binding(self, other: Self) -> bool {
-        self.table.shares_table_owner(other.table)
-            && self.owner.id == other.owner.id
-            && self.form() == other.form()
+        self.binding_key() == other.binding_key()
+    }
+
+    /// The process-local lookup key. Bound bodies retain the lineage it names.
+    pub(in crate::typed_program) fn binding_key(self) -> (usize, SolvePureCallOwnerId, bool) {
+        (
+            Arc::as_ptr(&self.table.immutable_lineage).addr(),
+            self.owner.id,
+            self.is_directional(),
+        )
     }
 
     fn form(self) -> BodyForm {
