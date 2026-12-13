@@ -6,6 +6,8 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
+use crate::errors::CodegenError;
+
 #[derive(Debug)]
 pub(super) struct ConditionalOccurrence(pub Arc<solve::FunctionConditionalProgram>);
 
@@ -58,13 +60,13 @@ impl Object for PlacedConditionalBody {
 }
 
 #[derive(Debug)]
-pub(super) struct EventRegions {
+struct EventRegions {
     catalog: solve::ConditionalRegionCatalog,
     workspaces: Vec<solve::ConditionalWorkspace>,
 }
 
 impl EventRegions {
-    pub(super) fn new(discrete: &solve::DiscreteSolveSystem) -> Option<Self> {
+    fn new(discrete: &solve::DiscreteSolveSystem) -> Option<Self> {
         let catalog = solve::ConditionalRegionCatalog::derive(discrete);
         let workspaces = rumoca_pass_workspace::conditional_workspaces(&catalog)?;
         debug_assert_eq!(catalog.bodies().len(), workspaces.len());
@@ -74,13 +76,28 @@ impl EventRegions {
         })
     }
 
-    pub(super) fn extent(&self) -> usize {
+    fn extent(&self) -> usize {
         self.workspaces
             .iter()
             .map(solve::ConditionalWorkspace::extent)
             .max()
             .unwrap_or(0)
     }
+}
+
+pub(super) fn fmi_workspace(
+    component: &solve::fmi::FmiCCodegenView,
+) -> Result<(Value, Option<solve::fmi::EventWorkspace>), CodegenError> {
+    if !component.uses_scalar_events() {
+        return Ok((Value::default(), None));
+    }
+    let regions = EventRegions::new(&component.problem().discrete)
+        .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
+    let workspace = component
+        .event_workspace_request(regions.extent())
+        .and_then(|request| rumoca_pass_workspace::event_workspace(&request))
+        .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
+    Ok((Value::from_object(regions), Some(workspace)))
 }
 
 impl Object for EventRegions {

@@ -20,6 +20,7 @@ pub use assertion_flow::{
 };
 mod observation_records;
 mod trial_fault;
+pub(super) use bound_body::BindingKey;
 pub use bound_body::{BoundSolvePureCallBody, SolveCallValueRole};
 pub use scalar_boundary::{
     SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,

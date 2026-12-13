@@ -254,18 +254,8 @@ impl SolveTemplateRenderer {
             .ok_or_else(|| {
                 CodegenError::template("missing checked FMI assignment register capacity")
             })?;
-        let (event_regions, event_workspace) = if component.uses_scalar_events() {
-            let regions =
-                super::event_conditional_regions::EventRegions::new(&component.problem().discrete)
-                    .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
-            let workspace = component
-                .event_workspace_request(regions.extent())
-                .and_then(|request| rumoca_pass_workspace::event_workspace(&request))
-                .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
-            (Value::from_object(regions), Some(workspace))
-        } else {
-            (Value::default(), None)
-        };
+        let (event_regions, event_workspace) =
+            super::event_conditional_regions::fmi_workspace(&component)?;
         let workspace = component
             .workspace(
                 assignment_registers.max(tangent_registers).max(1),

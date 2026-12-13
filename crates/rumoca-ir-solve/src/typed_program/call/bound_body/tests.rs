@@ -86,13 +86,13 @@ fn cloned_source_shares_binding_but_equal_reconstruction_and_other_form_do_not()
     assert!(source.shares_binding(clone.bind_original_body(id, span()).unwrap()));
     assert!(!source.shares_binding(replay.bind_original_body(id, span()).unwrap()));
     let mut cache = std::collections::HashMap::new();
-    cache.insert(source, 17);
+    cache.insert(source.binding_key(), 17);
     assert_eq!(
-        cache.get(&clone.bind_original_body(id, span()).unwrap()),
+        cache.get(&clone.bind_original_body(id, span()).unwrap().binding_key()),
         Some(&17)
     );
     assert_eq!(
-        cache.get(&replay.bind_original_body(id, span()).unwrap()),
+        cache.get(&replay.bind_original_body(id, span()).unwrap().binding_key()),
         None
     );
     assert_eq!(source.recursion_profile(), table.recursion);

@@ -11,6 +11,13 @@ enum BodyForm {
     Directional,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::typed_program) struct BindingKey {
+    lineage: usize,
+    owner: SolvePureCallOwnerId,
+    form: BodyForm,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum BoundBody<'source> {
     Original(&'source SolvePureCallOwner),
@@ -191,12 +198,12 @@ impl<'source> BoundSolvePureCallBody<'source> {
     }
 
     /// The process-local lookup key. Bound bodies retain the lineage it names.
-    pub(in crate::typed_program) fn binding_key(self) -> (usize, SolvePureCallOwnerId, bool) {
-        (
-            Arc::as_ptr(&self.table.immutable_lineage).addr(),
-            self.owner.id,
-            self.is_directional(),
-        )
+    pub(in crate::typed_program) fn binding_key(self) -> BindingKey {
+        BindingKey {
+            lineage: Arc::as_ptr(&self.table.immutable_lineage).addr(),
+            owner: self.owner.id,
+            form: self.form(),
+        }
     }
 
     fn form(self) -> BodyForm {
