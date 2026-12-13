@@ -89,7 +89,7 @@ fn lane_seed_loads_are_checked_in_their_own_units() {
 fn a_dispatched_program_stays_out_of_line_only_past_the_inlining_bound() {
     let program = |ops: usize| {
         minijinja::context! {
-            temporary_count => 1,
+            temporary_extent => 1,
             ops => vec![minijinja::context! { kind => "Move", dst => 0, src => 0 }; ops],
         }
     };
