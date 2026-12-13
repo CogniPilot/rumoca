@@ -67,6 +67,10 @@ impl ScalarProgramPlan {
         Ok(Self { block, metadata })
     }
 
+    pub(super) fn register_capacity(&self) -> usize {
+        self.block.max_register_count()
+    }
+
     /// The plan of shared row functions: per program, the argument slot of
     /// each load whose index the function reads from its argument table
     /// (`load_arg` on that operation).
@@ -106,7 +110,6 @@ impl Object for ScalarProgramPlan {
             })),
             "output_count" => Some(Value::from(self.block.output_count())),
             "stored_output_count" => Some(Value::from(self.block.stored_output_count())),
-            "register_capacity" => Some(Value::from(self.block.max_register_count())),
             "uses_linear_solve_component" => {
                 Some(Value::from(self.block.uses_linear_solve_component()))
             }
@@ -119,7 +122,6 @@ impl Object for ScalarProgramPlan {
             "programs",
             "output_count",
             "stored_output_count",
-            "register_capacity",
             "uses_linear_solve_component",
         ])
     }

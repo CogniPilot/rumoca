@@ -235,11 +235,10 @@ impl SolveTemplateRenderer {
         };
         let (constant_parameters, constant_parameter_index) =
             super::fmi_constant_parameters::view(&component);
-        let assignment_registers = me_refresh
-            .get_attr("assign")?
-            .get_attr("plan")?
-            .get_attr("register_capacity")?
-            .as_usize()
+        let assignment_plan = me_refresh.get_attr("assign")?.get_attr("plan")?;
+        let assignment_registers = assignment_plan
+            .downcast_object_ref::<super::scalar_program_plan::ScalarProgramPlan>()
+            .map(super::scalar_program_plan::ScalarProgramPlan::register_capacity)
             .ok_or_else(|| {
                 CodegenError::template("missing checked FMI assignment register capacity")
             })?;
