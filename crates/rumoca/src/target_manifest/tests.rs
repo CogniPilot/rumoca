@@ -1,7 +1,7 @@
 #[cfg(feature = "fmi")]
 mod fmi_diagnostics;
 
-use rumoca_compile::codegen::targets::{TargetFileEach, validate_solve_tensor_inventory};
+use rumoca_compile::codegen::targets::validate_solve_tensor_inventory;
 
 use super::*;
 use crate::Compiler;
@@ -906,29 +906,35 @@ fn each_function_target_refuses_files_that_share_a_path() {
 }
 
 #[test]
-fn each_outputs_are_invalidated_by_their_pattern() {
+fn each_outputs_are_invalidated_by_their_publication_record() {
     let out_dir = tempfile::tempdir().expect("output dir");
-    let dir = out_dir.path().join("fn");
-    std::fs::create_dir(&dir).expect("fn dir");
-    std::fs::create_dir(dir.join("Pkg")).expect("nested dir");
-    for name in ["Old.out", "notes.txt", ".out", "Pkg/Inner.out"] {
-        std::fs::write(dir.join(name), "x").expect("plant file");
-    }
-    let pattern = EachOutputPattern::of("fn/{{ function.name }}.out", TargetFileEach::Function)
-        .expect("pattern");
-    invalidate_each_outputs(out_dir.path(), &pattern, "M").expect("invalidate");
-    assert!(
-        !dir.join("Pkg/Inner.out").exists(),
-        "a nested per-function file is removed"
-    );
-    assert!(
-        !dir.join("Old.out").exists(),
-        "a previous per-function file is removed"
-    );
-    assert!(dir.join("notes.txt").exists(), "an unrelated file is kept");
-    assert!(dir.join(".out").exists(), "a name without an item is kept");
-    let absent = out_dir.path().join("absent");
-    invalidate_each_outputs(&absent, &pattern, "M").expect("no directory, nothing to do");
+    let config = tempfile::tempdir().expect("target config dir");
+    let destination = out_dir.path().join("product");
+    let target = each_function_target(config.path(), "fn/{{ function.name }}.out");
+    let source = config.path().join("TwoFunctions.mo");
+    let record = compile_products::OutputRecord::target(&source, &target, None, Some(&destination))
+        .expect("prepare record");
+    let products = compile_target(
+        &compile_two_functions(),
+        "TwoFunctions",
+        &target,
+        Some(destination.clone()),
+        None,
+        EmissionPolicy::reviewable(),
+    )
+    .expect("publish target");
+    assert_eq!(products.len(), 2);
+    let owned = products
+        .iter()
+        .map(|product| product.path.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(owned.len(), 2);
+    record.finish(products).expect("record the owned files");
+    let neighbor = destination.join("fn/neighbor.out");
+    std::fs::write(&neighbor, "user notes").expect("write a matching but unowned file");
+    record.invalidate().expect("invalidate prior products");
+    assert!(owned.iter().all(|path| !path.exists()));
+    assert_eq!(std::fs::read_to_string(neighbor).unwrap(), "user notes");
 }
 
 #[cfg(feature = "fmu-packaging")]

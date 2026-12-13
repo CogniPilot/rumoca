@@ -543,6 +543,30 @@ fn failed_compile_invalidates_previous_container_and_archive() {
 }
 
 #[test]
+fn failed_compile_preserves_a_container_with_an_unowned_file() {
+    let dir = tempdir().expect("tempdir");
+    let out_dir = dir.path().join("out");
+    let container = build_container(dir.path(), &out_dir);
+    assert!(container.efmu_zip.is_file());
+    let notes = container.root.join("notes.txt");
+    std::fs::write(&notes, "user notes").expect("add a foreign file to the product directory");
+
+    let file = write_fixture(dir.path(), MODEL, "model ;");
+    let failed = run_compile_galec_production(&file, &out_dir);
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        diagnostic_contains(&stderr, "not a recognized compiler product"),
+        "expected the ownership diagnostic, got:\n{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(notes).unwrap(), "user notes");
+    assert!(
+        !container.efmu_zip.exists(),
+        "the unchanged archive is still a recognized product and must be invalidated"
+    );
+}
+
+#[test]
 fn algebraic_component_output_read_by_sampled_parent_compiles() {
     let dir = tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");

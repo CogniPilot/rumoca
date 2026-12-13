@@ -36,6 +36,10 @@ use std::io::Write as _;
 #[cfg(feature = "fmu-packaging")]
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "fmu-packaging")]
+use crate::compile_products::{
+    Product, discard_products, record_package_archive, record_package_root,
+};
 use anyhow::{Context, Result, bail};
 #[cfg(feature = "fmu-packaging")]
 use rumoca_compile::codegen::targets::{AssetBundle, TargetAssetFile, safe_target_join};
@@ -49,7 +53,7 @@ use uuid::Uuid;
 /// How the rendered files + assets are finalized on disk (contract §4b).
 #[cfg(feature = "fmu-packaging")]
 pub struct PackageSpec {
-    /// Files whose presence recognizes a directory as a previous product.
+    /// Files that must be present in the staged product.
     pub required_files: Vec<String>,
     /// The zip package form, if the product has one. `None` = directory-only.
     pub zip: Option<ZipPackage>,
@@ -70,8 +74,22 @@ struct PreparedProduct {
 
 #[cfg(feature = "fmu-packaging")]
 struct StagedArchive {
-    directory: tempfile::TempDir,
+    _directory: tempfile::TempDir,
     file: PathBuf,
+}
+
+/// Paths published from one staged package, in directory-then-archive order.
+#[cfg(feature = "fmu-packaging")]
+#[derive(Debug)]
+pub struct PublishedPackage {
+    pub(crate) products: Vec<Product>,
+}
+
+#[cfg(feature = "fmu-packaging")]
+impl PublishedPackage {
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.products.iter().map(|product| product.path.as_path())
+    }
 }
 
 /// Immutable facts shared by every artifact rendered in one invocation.
@@ -194,9 +212,8 @@ pub fn topo_sort(files: &[TargetFile]) -> Result<Vec<usize>> {
 /// context is built. `asset_source(bundle)` resolves one declared tree; it
 /// takes the whole bundle, not just its `source`, because a bundle may declare
 /// that another target owns its bytes (`shared_from`).
-/// Nothing is written until every byte is
-/// rendered and hashed, so a render or topo failure leaves the product path
-/// untouched.
+/// Every byte is rendered and hashed before staging. Publication requires
+/// vacant destination paths.
 #[cfg(feature = "fmu-packaging")]
 pub fn render_and_package(
     files: &[TargetFile],
@@ -205,7 +222,7 @@ pub fn render_and_package(
     asset_source: impl Fn(&AssetBundle) -> Result<Vec<TargetAssetFile>>,
     package: &PackageSpec,
     out_dir: &Path,
-) -> Result<()> {
+) -> Result<PublishedPackage> {
     let out_dir = resolve_product_root(out_dir)?;
     let required_files = resolve_required_files(&package.required_files)?;
     let rendered = render_web(files, render)?;
@@ -220,16 +237,7 @@ pub fn render_and_package(
         })
         .collect::<Result<Vec<_>>>()?;
     let prepared = prepare_product(rendered, resolved_assets, required_files)?;
-    install_prepared_product(&prepared, package, &out_dir)
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn install_prepared_product(
-    prepared: &PreparedProduct,
-    package: &PackageSpec,
-    out_dir: &Path,
-) -> Result<()> {
-    install_prepared_files(&prepared.files, &prepared.required_files, package, out_dir)
+    install_prepared_files(&prepared.files, &prepared.required_files, package, &out_dir)
 }
 
 #[cfg(feature = "fmu-packaging")]
@@ -238,18 +246,13 @@ fn install_prepared_files(
     required_files: &[PathBuf],
     package: &PackageSpec,
     out_dir: &Path,
-) -> Result<()> {
+) -> Result<PublishedPackage> {
     let out_dir = resolve_product_root(out_dir)?;
     let archive_path = package
         .zip
         .as_ref()
         .map(|zip| resolve_archive_path(&zip.archive_path, &out_dir))
         .transpose()?;
-    let markers = resolve_required_files(&package.required_files)?;
-    validate_existing_root(&out_dir, &markers)?;
-    if let Some(archive_path) = &archive_path {
-        validate_existing_archive(archive_path, &markers)?;
-    }
 
     let parent = out_dir
         .parent()
@@ -267,48 +270,10 @@ fn install_prepared_files(
         .map(|archive_path| stage_archive(staged_root.path(), archive_path))
         .transpose()?;
     install_staged_package(
-        staged_root,
+        &staged_root,
         &out_dir,
-        staged_archive,
-        archive_path.as_deref(),
-    )?;
-    Ok(())
-}
-
-/// Remove a recognized product directory and archive before a new compilation
-/// attempt. Validation is completed for both paths before either is removed, so
-/// a foreign directory or archive is never partially destroyed.
-#[cfg(all(feature = "fmu-packaging", feature = "scheduled-sim"))]
-pub(crate) fn invalidate_existing_package(
-    out_dir: &Path,
-    archive_path: Option<&Path>,
-    required_files: &[String],
-) -> Result<()> {
-    let out_dir = resolve_product_root(out_dir)?;
-    let archive_path = archive_path
-        .map(|archive| resolve_archive_path(archive, &out_dir))
-        .transpose()?;
-    let required_files = resolve_required_files(required_files)?;
-    validate_existing_root(&out_dir, &required_files)?;
-    if let Some(archive_path) = archive_path.as_deref() {
-        validate_existing_archive(archive_path, &required_files)?;
-    }
-
-    if out_dir.exists() {
-        fs::remove_dir_all(&out_dir)
-            .with_context(|| format!("Invalidate previous product '{}'", out_dir.display()))?;
-    }
-    if let Some(archive_path) = archive_path.as_deref()
-        && archive_path.exists()
-    {
-        fs::remove_file(archive_path).with_context(|| {
-            format!(
-                "Invalidate previous package archive '{}'",
-                archive_path.display()
-            )
-        })?;
-    }
-    Ok(())
+        staged_archive.as_ref().zip(archive_path.as_deref()),
+    )
 }
 
 /// Render every declared file in dependency order, hashing the exact bytes
@@ -568,91 +533,6 @@ fn validate_file_tree(files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
         .map_err(anyhow::Error::msg)
 }
 
-/// Make way for this run's product directory. A directory holding all declared
-/// marker files is a previous build and can be replaced; any other non-empty
-/// directory is treated as foreign.
-#[cfg(feature = "fmu-packaging")]
-fn validate_existing_root(out_dir: &Path, required_files: &[PathBuf]) -> Result<()> {
-    if !out_dir.exists() {
-        return Ok(());
-    }
-    let previous_product = out_dir.is_dir()
-        && required_files
-            .iter()
-            .all(|required| out_dir.join(required).is_file());
-    if previous_product {
-        return Ok(());
-    }
-    let empty = out_dir.is_dir()
-        && fs::read_dir(out_dir)
-            .with_context(|| format!("Read product directory `{}`", out_dir.display()))?
-            .next()
-            .is_none();
-    if empty {
-        return Ok(());
-    }
-    bail!(
-        "product output path `{}` exists but is not a build product from a previous run \
-         (required marker files are missing); refusing to remove it. Delete it or choose a different `--output` \
-         directory.",
-        out_dir.display()
-    );
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn validate_existing_archive(archive_path: &Path, required_files: &[PathBuf]) -> Result<()> {
-    if !archive_path.exists() {
-        return Ok(());
-    }
-    let metadata = fs::symlink_metadata(archive_path)
-        .with_context(|| format!("Inspect package archive '{}'", archive_path.display()))?;
-    if !metadata.file_type().is_file() {
-        bail!(
-            "package archive path '{}' exists but is not a regular file",
-            archive_path.display()
-        );
-    }
-    let file = fs::File::open(archive_path)
-        .with_context(|| format!("Open previous package archive '{}'", archive_path.display()))?;
-    let mut archive = zip::ZipArchive::new(file).with_context(|| {
-        format!(
-            "package archive '{}' is not a recognized previous product",
-            archive_path.display()
-        )
-    })?;
-    for required in required_files {
-        let marker = zip_entry_name(required)?;
-        let entry = archive.by_name(&marker).with_context(|| {
-            format!(
-                "package archive '{}' is not a recognized previous product: marker '{}' is missing",
-                archive_path.display(),
-                marker
-            )
-        })?;
-        if !entry.is_file() {
-            bail!(
-                "package archive '{}' has non-file marker '{}'",
-                archive_path.display(),
-                marker
-            );
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn zip_entry_name(path: &Path) -> Result<String> {
-    path.components()
-        .map(|component| {
-            component
-                .as_os_str()
-                .to_str()
-                .context("Package paths must be valid UTF-8")
-        })
-        .collect::<Result<Vec<_>>>()
-        .map(|segments| segments.join("/"))
-}
-
 #[cfg(feature = "fmu-packaging")]
 fn write_prepared_files(root: &Path, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
     for (path, bytes) in files {
@@ -694,163 +574,44 @@ fn stage_archive(package_root: &Path, final_path: &Path) -> Result<StagedArchive
         .with_context(|| format!("Create archive staging directory in '{}'", parent.display()))?;
     let file = directory.path().join("package.zip");
     write_zip_package(package_root, &file).context("Build staged package archive")?;
-    Ok(StagedArchive { directory, file })
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn install_staged_package(
-    staged_root: tempfile::TempDir,
-    final_root: &Path,
-    staged_archive: Option<StagedArchive>,
-    final_archive: Option<&Path>,
-) -> Result<()> {
-    let parent = final_root
-        .parent()
-        .expect("validated product root has a parent");
-    let transaction = tempfile::Builder::new()
-        .prefix(".rumoca-replace-")
-        .tempdir_in(parent)
-        .with_context(|| format!("Create replacement transaction in '{}'", parent.display()))?;
-    let previous_root = transaction.path().join("previous-product");
-    let had_root = final_root.exists();
-    if had_root {
-        fs::rename(final_root, &previous_root)
-            .with_context(|| format!("Stage previous product '{}'", final_root.display()))?;
-    }
-
-    let previous_archive = staged_archive
-        .as_ref()
-        .map(|staged| staged.directory.path().join("previous"));
-    let had_archive = final_archive.is_some_and(Path::exists);
-    if let (Some(final_path), Some(previous)) = (final_archive, previous_archive.as_deref())
-        && had_archive
-        && let Err(error) = fs::rename(final_path, previous)
-    {
-        let primary = anyhow::Error::new(error)
-            .context(format!("Stage previous archive '{}'", final_path.display()));
-        let rollback =
-            collect_rollback_errors([restore_previous_root(had_root, &previous_root, final_root)]);
-        return Err(abort_install(
-            primary,
-            rollback,
-            staged_root,
-            transaction,
-            staged_archive,
-        ));
-    }
-
-    if let Err(error) = fs::rename(staged_root.path(), final_root) {
-        let primary = anyhow::Error::new(error)
-            .context(format!("Install staged product '{}'", final_root.display()));
-        let rollback = collect_rollback_errors([
-            restore_previous_archive(had_archive, previous_archive.as_deref(), final_archive),
-            restore_previous_root(had_root, &previous_root, final_root),
-        ]);
-        return Err(abort_install(
-            primary,
-            rollback,
-            staged_root,
-            transaction,
-            staged_archive,
-        ));
-    }
-
-    if let (Some(staged), Some(final_path)) = (staged_archive.as_ref(), final_archive)
-        && let Err(error) = fs::rename(&staged.file, final_path)
-    {
-        let primary = anyhow::Error::new(error).context(format!(
-            "Install package archive '{}'",
-            final_path.display()
-        ));
-        let rollback = collect_rollback_errors([
-            restore_staged_root(staged_root.path(), final_root),
-            restore_previous_archive(had_archive, previous_archive.as_deref(), final_archive),
-            restore_previous_root(had_root, &previous_root, final_root),
-        ]);
-        return Err(abort_install(
-            primary,
-            rollback,
-            staged_root,
-            transaction,
-            staged_archive,
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn collect_rollback_errors<const N: usize>(results: [Result<()>; N]) -> Vec<anyhow::Error> {
-    results.into_iter().filter_map(Result::err).collect()
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn abort_install(
-    primary: anyhow::Error,
-    rollback_errors: Vec<anyhow::Error>,
-    staged_root: tempfile::TempDir,
-    transaction: tempfile::TempDir,
-    staged_archive: Option<StagedArchive>,
-) -> anyhow::Error {
-    if rollback_errors.is_empty() {
-        return primary;
-    }
-    let mut recovery = vec![staged_root.keep(), transaction.keep()];
-    if let Some(staged_archive) = staged_archive {
-        recovery.push(staged_archive.directory.keep());
-    }
-    let recovery = recovery
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rollback = rollback_errors
-        .iter()
-        .map(|error| format!("{error:#}"))
-        .collect::<Vec<_>>()
-        .join("; ");
-    primary.context(format!(
-        "replacement rollback was incomplete ({rollback}); recovery directories retained: {recovery}"
-    ))
-}
-
-#[cfg(feature = "fmu-packaging")]
-fn restore_staged_root(staged_root: &Path, final_root: &Path) -> Result<()> {
-    fs::rename(final_root, staged_root).with_context(|| {
-        format!(
-            "Rollback newly installed product '{}'",
-            final_root.display()
-        )
+    Ok(StagedArchive {
+        _directory: directory,
+        file,
     })
 }
 
 #[cfg(feature = "fmu-packaging")]
-fn restore_previous_root(had_root: bool, previous_root: &Path, final_root: &Path) -> Result<()> {
-    if had_root {
-        fs::rename(previous_root, final_root)
-            .with_context(|| format!("Restore previous product '{}'", final_root.display()))?;
+fn install_staged_package(
+    staged_root: &tempfile::TempDir,
+    final_root: &Path,
+    archive: Option<(&StagedArchive, &Path)>,
+) -> Result<PublishedPackage> {
+    let root = record_package_root(staged_root.path(), final_root)?;
+    let zip = archive
+        .map(|(staged, target)| record_package_archive(&staged.file, target))
+        .transpose()?;
+    persist_staged_path(staged_root.path(), final_root)?;
+    if let Some((staged, target)) = archive
+        && let Err(error) = persist_staged_path(&staged.file, target)
+    {
+        if let Err(rollback_error) = discard_products(&[root]) {
+            return Err(error.context(format!("Package rollback failed: {rollback_error:#}")));
+        }
+        return Err(error);
     }
-    Ok(())
+    Ok(PublishedPackage {
+        products: std::iter::once(root).chain(zip).collect(),
+    })
 }
 
 #[cfg(feature = "fmu-packaging")]
-fn restore_previous_archive(
-    had_archive: bool,
-    previous_archive: Option<&Path>,
-    final_archive: Option<&Path>,
-) -> Result<()> {
-    if had_archive {
-        fs::rename(
-            previous_archive.expect("previous archive path exists"),
-            final_archive.expect("final archive path exists"),
-        )
-        .with_context(|| {
-            format!(
-                "Restore previous archive '{}'",
-                final_archive.expect("final archive path exists").display()
-            )
-        })?;
-    }
-    Ok(())
+fn persist_staged_path(source: &Path, target: &Path) -> Result<()> {
+    let mut path = tempfile::TempPath::try_from_path(source)?;
+    // The staging directory retains responsibility for cleanup on refusal.
+    path.disable_cleanup(true);
+    path.persist_noclobber(target)
+        .map_err(|error| error.error)
+        .with_context(|| format!("Install staged compiler product '{}'", target.display()))
 }
 
 /// Write a deterministic flat zip of `package_root` to a new staging file.

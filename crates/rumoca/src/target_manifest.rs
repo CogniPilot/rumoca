@@ -4,16 +4,22 @@ use std::path::PathBuf;
 #[cfg(all(test, feature = "scheduled-sim"))]
 use std::process::Command;
 
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+use crate::compile_products;
+#[cfg(feature = "scheduled-sim")]
+use crate::compile_products::Product;
+#[cfg(feature = "fmu-packaging")]
+use crate::packaging::PublishedPackage;
 use crate::{CompilationResult, TemplateIr, error::CompilerError};
 use anyhow::{Context, Result, bail};
-#[cfg(feature = "scheduled-sim")]
-use rumoca_compile::codegen::targets::EachOutputPattern;
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+use rumoca_compile::codegen::targets::safe_target_join;
 use rumoca_compile::codegen::targets::{
     RenderedTargetFile, TargetBundle, TargetFile, TargetManifest, TargetTemplateIr,
     TargetTemplateSource, bind_template, ensure_target_has_rendered_files, target_file_bindings,
 };
-#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
-use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot, safe_target_join};
+#[cfg(feature = "fmu-packaging")]
+use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot};
 use rumoca_core::{PhaseError, SourceMap};
 use rumoca_ir_galec::package::EmissionPolicy;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
@@ -40,7 +46,7 @@ pub(crate) fn compile_target(
     output: Option<PathBuf>,
     phase: Option<TemplateIr>,
     emission_policy: EmissionPolicy,
-) -> Result<()> {
+) -> Result<Vec<Product>> {
     if raw_template_target(target) {
         let identity = TargetModelIdentity::new(model);
         // A raw .jinja receives the IR chosen by --phase (default DAE).
@@ -56,144 +62,6 @@ pub(crate) fn compile_target(
     compile_manifest_target(result, model, &bundle, &manifest, output, emission_policy)
 }
 
-/// Invalidate artifacts from a previous built-in target invocation before the
-/// semantic compiler runs. Built-in output paths depend only on the selected
-/// model name; external target paths may depend on arbitrary semantic context
-/// and therefore remain owned by their caller until that target has rendered.
-#[cfg(feature = "scheduled-sim")]
-pub(crate) fn invalidate_target_output(
-    model: &str,
-    target: &str,
-    output: Option<&Path>,
-    phase: Option<TemplateIr>,
-) -> Result<()> {
-    if raw_template_target(target) {
-        if let Some(path) = output {
-            invalidate_output_file(path)?;
-        }
-        return Ok(());
-    }
-
-    let is_builtin = TargetBundle::builtin(target).is_some();
-    let (_bundle, manifest) = resolve_manifest_target(target, phase)?;
-    if !is_builtin {
-        return Ok(());
-    }
-
-    let identity = TargetModelIdentity::new(model);
-    let out_dir = output
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| default_target_output_dir(&manifest, &identity.artifact_stem));
-    if let Some(package) = &manifest.package {
-        if !package.inputs.is_empty() {
-            // Exact build provenance is not available before semantic compilation;
-            // the completed publisher owns replacement for compiled-input products.
-            return Ok(());
-        }
-        let root = render_builtin_output_path(&package.root, &identity.artifact_stem)?;
-        let root = safe_target_join(&out_dir, root.trim())?;
-        let archive = package
-            .archive
-            .as_ref()
-            .map(|archive| {
-                render_builtin_output_path(&archive.path, &identity.artifact_stem)
-                    .and_then(|path| safe_target_join(&out_dir, path.trim()))
-            })
-            .transpose()?;
-        #[cfg(feature = "fmu-packaging")]
-        crate::packaging::invalidate_existing_package(
-            &root,
-            archive.as_deref(),
-            &package.required_files,
-        )?;
-        #[cfg(not(feature = "fmu-packaging"))]
-        let _ = (root, archive);
-        return Ok(());
-    }
-
-    for file in &manifest.files {
-        if let Some(each) = file.each {
-            let pattern = EachOutputPattern::of(&file.path, each)?;
-            invalidate_each_outputs(&out_dir, &pattern, &identity.artifact_stem)?;
-            continue;
-        }
-        let path = render_builtin_output_path(&file.path, &identity.artifact_stem)?;
-        invalidate_output_file(&safe_target_join(&out_dir, path.trim())?)?;
-    }
-    Ok(())
-}
-
-/// Remove the files a previous compile rendered for a per-item (`each`)
-/// entry: those below its directory whose relative path matches its pattern.
-#[cfg(feature = "scheduled-sim")]
-fn invalidate_each_outputs(
-    out_dir: &Path,
-    pattern: &EachOutputPattern,
-    model_identifier: &str,
-) -> Result<()> {
-    let dir = render_builtin_output_path(&pattern.dir, model_identifier)?;
-    let dir = safe_target_join(out_dir, dir.trim())?;
-    let mut pending = vec![dir.clone()];
-    while let Some(current) = pending.pop() {
-        let entries = match std::fs::read_dir(&current) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("Read output directory '{}'", current.display()));
-            }
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else if each_output_matches(&dir, &path, pattern) {
-                invalidate_output_file(&path)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "scheduled-sim")]
-fn each_output_matches(dir: &Path, path: &Path, pattern: &EachOutputPattern) -> bool {
-    let Ok(relative) = path.strip_prefix(dir) else {
-        return false;
-    };
-    let parts: Option<Vec<&str>> = relative
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect();
-    parts.is_some_and(|parts| pattern.matches(&parts.join("/")))
-}
-
-#[cfg(feature = "scheduled-sim")]
-fn render_builtin_output_path(template: &str, model_identifier: &str) -> Result<String> {
-    let mut env = minijinja::Environment::new();
-    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
-    env.add_template("output_path", template)
-        .context("Parse built-in target output path")?;
-    env.get_template("output_path")?
-        .render(minijinja::context! { model_name => model_identifier })
-        .context("Render built-in target output path")
-}
-
-#[cfg(feature = "scheduled-sim")]
-fn invalidate_output_file(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    if path.is_dir() {
-        bail!(
-            "output path `{}` is a directory; refusing to remove it as a generated file",
-            path.display()
-        );
-    }
-    std::fs::remove_file(path)
-        .with_context(|| format!("Invalidate previous output '{}'", path.display()))
-}
-
 /// Compile one manifest-declared package through the same checked renderer and
 /// transactional package writer used by `rumoca compile --target`.
 ///
@@ -205,7 +73,7 @@ pub fn compile_packaged_target(
     model: &str,
     target: &str,
     output: PathBuf,
-) -> Result<()> {
+) -> Result<PublishedPackage> {
     let (bundle, manifest, identity, renderer) = resolve_packaged_context(result, model, target)?;
     compile_manifest_package(
         result,
@@ -292,7 +160,7 @@ pub fn publish_wasm_component(
     prepared: crate::packaging::PreparedTargetPackage,
     component: rumoca_exec_wasm::CompiledWasmComponent<crate::packaging::ArtifactSession>,
     output: &Path,
-) -> Result<()> {
+) -> Result<PublishedPackage> {
     let slot = sealed_slot(&prepared, component.binding())?;
     prepared.publish(
         std::collections::BTreeMap::from([(slot, component.into_bytes())]),
@@ -716,7 +584,7 @@ fn manifest_file_bindings(
     })
 }
 
-fn raw_template_target(target: &str) -> bool {
+pub(crate) fn raw_template_target(target: &str) -> bool {
     Path::new(target)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -745,11 +613,11 @@ fn compile_raw_template_target(
     target: &str,
     output: Option<PathBuf>,
     ir: TemplateIr,
-) -> Result<()> {
+) -> Result<Vec<Product>> {
     let rendered = render_raw_template(result, identity, target, ir)?;
     let Some(output_path) = output else {
         print!("{rendered}");
-        return Ok(());
+        return Ok(Vec::new());
     };
     if let Some(parent) = output_path
         .parent()
@@ -757,9 +625,9 @@ fn compile_raw_template_target(
     {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&output_path, rendered)?;
+    let product = compile_products::publish_file(&output_path, rendered.as_bytes())?;
     eprintln!("Rendered raw template to: {}", output_path.display());
-    Ok(())
+    Ok(vec![product])
 }
 
 fn template_ir_to_cli(value: TargetTemplateIr) -> TemplateIr {
@@ -785,7 +653,7 @@ fn compile_manifest_target(
     manifest: &TargetManifest,
     output: Option<PathBuf>,
     emission_policy: EmissionPolicy,
-) -> Result<()> {
+) -> Result<Vec<Product>> {
     ensure_target_has_rendered_files(manifest)?;
     let validated = validate_target_bundle_requirements(result, manifest, bundle)?;
 
@@ -797,6 +665,7 @@ fn compile_manifest_target(
         resolve_manifest_renderer(result, manifest, &identity, emission_policy, validated)?;
     let out_dir =
         output.unwrap_or_else(|| default_target_output_dir(manifest, &identity.artifact_stem));
+    let completion = render_target_completion_message(manifest, &out_dir, &identity.artifact_stem)?;
 
     eprintln!(
         "Compiling target '{}' for {}",
@@ -807,16 +676,19 @@ fn compile_manifest_target(
         eprintln!("  {description}");
     }
 
-    if manifest.package.is_some() {
+    let products = if manifest.package.is_some() {
         #[cfg(feature = "fmu-packaging")]
-        compile_manifest_package(
-            result,
-            &renderer,
-            bundle,
-            manifest,
-            &out_dir,
-            &identity.artifact_stem,
-        )?;
+        {
+            compile_manifest_package(
+                result,
+                &renderer,
+                bundle,
+                manifest,
+                &out_dir,
+                &identity.artifact_stem,
+            )?
+            .products
+        }
         #[cfg(not(feature = "fmu-packaging"))]
         bail!(
             "target '{}' requires the fmu-packaging feature",
@@ -830,10 +702,10 @@ fn compile_manifest_target(
             manifest,
             &out_dir,
             &identity.artifact_stem,
-        )?;
-    }
-    print_target_completion_message(manifest, &out_dir, &identity.artifact_stem)?;
-    Ok(())
+        )?
+    };
+    eprintln!("\n{completion}");
+    Ok(products)
 }
 
 #[cfg(feature = "fmu-packaging")]
@@ -844,7 +716,7 @@ fn compile_manifest_package(
     manifest: &TargetManifest,
     out_dir: &Path,
     model_identifier: &str,
-) -> Result<()> {
+) -> Result<PublishedPackage> {
     validate_manifest_package_policy(manifest)?;
     let declared = manifest
         .package
@@ -852,10 +724,13 @@ fn compile_manifest_package(
         .context("internal: packaged target has no [package] declaration")?;
     if !declared.inputs.is_empty() {
         #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
-        return crate::component_delivery::deliver(
-            prepare_manifest_package(result, bundle, manifest, model_identifier, renderer)?,
-            out_dir,
-        );
+        {
+            let prepared =
+                prepare_manifest_package(result, bundle, manifest, model_identifier, renderer)?;
+            let (root, package) = prepared.destination(out_dir)?;
+            require_package_destination_absent(out_dir, &root, &package)?;
+            return crate::component_delivery::deliver(prepared, out_dir);
+        }
         #[cfg(not(all(not(target_arch = "wasm32"), feature = "component-build")))]
         bail!(
             "target requires component-build, or explicit prepare_packaged_target and sealed publication"
@@ -879,6 +754,7 @@ fn compile_manifest_package(
         required_files: declared.required_files.clone(),
         zip: archive_path.map(|archive_path| crate::packaging::ZipPackage { archive_path }),
     };
+    require_package_destination_absent(out_dir, &package_root, &package)?;
     let render = |template_or_path: &str,
                   artifact: &crate::packaging::ArtifactRenderContext<'_>| {
         let source = bundle
@@ -893,7 +769,20 @@ fn compile_manifest_package(
         |asset| bundle.asset_files(asset),
         &package,
         &package_root,
-    )?;
+    )
+}
+
+#[cfg(feature = "fmu-packaging")]
+fn require_package_destination_absent(
+    output: &Path,
+    root: &Path,
+    package: &crate::packaging::PackageSpec,
+) -> Result<()> {
+    compile_products::require_target_destination_absent(output, root)
+        .context("Delete it or choose a different `--output` directory.")?;
+    if let Some(zip) = &package.zip {
+        compile_products::require_target_destination_absent(output, &zip.archive_path)?;
+    }
     Ok(())
 }
 
@@ -937,7 +826,7 @@ fn write_manifest_files(
     manifest: &TargetManifest,
     out_dir: &Path,
     model_identifier: &str,
-) -> Result<()> {
+) -> Result<Vec<Product>> {
     // Render every file before writing any, so a template that refuses
     // leaves no partial artifact behind (#483).
     let mut rendered = Vec::with_capacity(manifest.files.len());
@@ -955,16 +844,29 @@ fn write_manifest_files(
         }
     }
     ensure_distinct_output_paths(rendered.iter().map(|(_, path, _)| path))?;
+    for (_, path, _) in &rendered {
+        compile_products::require_target_destination_absent(out_dir, path)?;
+    }
     std::fs::create_dir_all(out_dir)?;
+    let mut products = Vec::with_capacity(rendered.len());
     for (file, output_path, content) in rendered {
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let publish = (|| {
+            if let Some(parent) = output_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            products.push(compile_products::publish_file(
+                &output_path,
+                content.as_bytes(),
+            )?);
+            apply_manifest_file_mode(&output_path, file.mode.as_deref())
+        })();
+        if let Err(error) = publish {
+            compile_products::discard_products(&products)?;
+            return Err(error);
         }
-        std::fs::write(&output_path, content)?;
-        apply_manifest_file_mode(&output_path, file.mode.as_deref())?;
         eprintln!("  wrote {}", output_path.display());
     }
-    Ok(())
+    Ok(products)
 }
 
 /// Two rendered files with one output path would overwrite each other (two
@@ -1206,11 +1108,11 @@ fn apply_manifest_file_mode(path: &Path, mode: Option<&str>) -> Result<()> {
 }
 
 #[cfg(feature = "scheduled-sim")]
-fn print_target_completion_message(
+fn render_target_completion_message(
     manifest: &TargetManifest,
     out_dir: &Path,
     model_identifier: &str,
-) -> Result<()> {
+) -> Result<String> {
     if let Some(message) = &manifest.completion_message {
         let mut env = minijinja::Environment::new();
         env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
@@ -1219,18 +1121,16 @@ fn print_target_completion_message(
         let template = env
             .get_template("completion_message")
             .context("Load target completion_message")?;
-        let rendered = template
+        template
             .render(minijinja::context! {
                 out_dir => out_dir.display().to_string(),
                 model_name => model_identifier,
                 target_name => manifest.name.as_deref().unwrap_or("custom"),
             })
-            .context("Render target completion_message")?;
-        eprintln!("\n{rendered}");
+            .context("Render target completion_message")
     } else {
-        eprintln!("\nTarget sources compiled to: {}", out_dir.display());
+        Ok(format!("Target sources compiled to: {}", out_dir.display()))
     }
-    Ok(())
 }
 
 mod capability_gate;

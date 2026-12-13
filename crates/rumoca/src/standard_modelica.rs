@@ -7,10 +7,15 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use crate::compile_products::OutputRecord;
+use anyhow::{Context, Result};
 
 /// Write the expanded standard Modelica of `model_file` to `output`, or stdout.
-pub(crate) fn run(model_file: &str, output: Option<&Path>) -> Result<()> {
+pub(crate) fn run(
+    model_file: &str,
+    output: Option<&Path>,
+    record: Option<&OutputRecord>,
+) -> Result<()> {
     let path = Path::new(model_file);
     let source = std::fs::read_to_string(path)
         .with_context(|| format!("Read Modelica input '{}'", path.display()))?;
@@ -20,13 +25,9 @@ pub(crate) fn run(model_file: &str, output: Option<&Path>) -> Result<()> {
         print!("{expanded}");
         return Ok(());
     };
-    if crate::cli::output_names_input_file(output, path)? {
-        bail!(
-            "output path `{}` is the Modelica input file; refusing to overwrite the source",
-            output.display()
-        );
-    }
-    std::fs::write(output, &expanded).with_context(|| format!("write {}", output.display()))?;
+    record
+        .context("Missing standard Modelica output record")?
+        .publish_named(expanded.as_bytes())?;
     eprintln!("wrote standard Modelica to {}", output.display());
     Ok(())
 }
