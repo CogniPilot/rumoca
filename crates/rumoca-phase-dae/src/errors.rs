@@ -42,6 +42,19 @@ pub enum ToDaeError {
         span: Span,
     },
 
+    #[error("`{name}` is an input of the simulated model, but the model defines it")]
+    #[diagnostic(
+        code(rumoca::todae::ED025),
+        help(
+            "an input of the simulated model receives its value from outside the model, so no equation or assignment of the model may define it; bind it where the model is used, or declare it without `input` (a redeclaration keeps the original declaration's `input`)"
+        )
+    )]
+    InputDefinedByModel {
+        name: String,
+        #[label("defines the input here")]
+        span: Span,
+    },
+
     #[error("Flat semantic owner is missing source provenance: {owner}")]
     #[diagnostic(
         code(rumoca::todae::ED007),
@@ -217,6 +230,13 @@ impl ToDaeError {
         }
     }
 
+    pub fn input_defined_by_model(name: impl Into<String>, span: Span) -> Self {
+        Self::InputDefinedByModel {
+            name: name.into(),
+            span,
+        }
+    }
+
     pub fn reinit_non_state(name: impl Into<String>, span: Span) -> Self {
         Self::ReinitNonState {
             name: name.into(),
@@ -309,6 +329,7 @@ impl ToDaeError {
         match self {
             Self::UnresolvedReference { span, .. }
             | Self::ReinitNonState { span, .. }
+            | Self::InputDefinedByModel { span, .. }
             | Self::DiscreteSolvedFormViolation { span, .. }
             | Self::UnsupportedAlgorithm { span, .. }
             | Self::UnsupportedRuntimeOperator { span, .. }
