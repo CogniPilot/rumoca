@@ -261,31 +261,7 @@ mod tests {
             CodegenError::TemplateError { .. } => {
                 // Also acceptable if debug feature doesn't expose source
             }
-            CodegenError::SerializationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never serialization errors"
-                );
-            }
-            CodegenError::SolveScalarizationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never scalarization errors"
-                );
-            }
-            CodegenError::DaePreparationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never DAE preparation errors"
-                );
-            }
-            CodegenError::NonMaterializedStructuredFamily { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never structured-family errors"
-                );
-            }
-            CodegenError::InvalidStructuredFamilyOwnership { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never structured-family ownership errors"
-                );
-            }
+            unexpected => panic!("unexpected template diagnostic: {unexpected:?}"),
         }
 
         use miette::Diagnostic;
