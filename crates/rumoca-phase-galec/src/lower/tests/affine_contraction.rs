@@ -125,3 +125,81 @@ fn only_an_unadjusted_product_attests_a_plain_row_contraction() {
         }
     }
 }
+
+/// `(A*X + M)*Y` where `M` is a function local the body assigned first (a
+/// function value, not a parameter coordinate), as `LieGroups.SE23.Quat.
+/// exp_mixed` writes its `Nr` (#983).
+fn lower_local_offset() -> Result<Vec<gast::UserFunction>, String> {
+    let mut sources = SourceMap::new();
+    let text = "function compose input Real A[2,3]; input Real X[3,4]; input Real N[2,4]; input Real Y[4,5]; output Real P[2,5]; protected Real M[2,4]; algorithm M := N; P := (A*X+M)*Y; end compose;";
+    let source = sources.add("affine-local-offset.mo", text);
+    let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
+    let model = dae::Dae::construct(sources, |dae| {
+        let (a, x, n, y, p) = dae.types(|t| {
+            Ok((
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [2, 3]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [3, 4]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [2, 4]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [4, 5]), at)?,
+                t.derived(dae::ValueType::array(dae::ScalarType::Real, [2, 5]), at)?,
+            ))
+        })?;
+        dae.function(
+            dae::FunctionSignature::new(VarName::new("compose"), [a, x, n, y], [p], at),
+            |dae, reservation| {
+                let arguments = dae.functions(|f| {
+                    (0..4)
+                        .map(|i| f.parameter(&reservation, VarName::new(format!("u{i}")), i, at))
+                        .collect::<Result<Vec<_>, _>>()
+                })?;
+                let (output, local) = dae.functions(|f| {
+                    Ok((
+                        f.output(&reservation, VarName::new("P"), 0, at)?,
+                        f.local(&reservation, VarName::new("M"), n, at)?,
+                    ))
+                })?;
+                let n = dae.expressions(|e| e.at(at).function_parameter(arguments[2]))?;
+                let mut body = dae.functions(|f| f.begin(reservation, at))?;
+                dae.functions(|f| f.assign(&mut body, local, n, at))?;
+                let m = dae.functions(|f| f.read(&body, local, at))?;
+                let value = dae.expressions(|e| {
+                    let a = e.at(at).function_parameter(arguments[0])?;
+                    let x = e.at(at).function_parameter(arguments[1])?;
+                    let y = e.at(at).function_parameter(arguments[3])?;
+                    combine(
+                        e,
+                        at,
+                        [a, x, m, y],
+                        Some((dae::BinaryOperator::Add, true)),
+                        true,
+                    )
+                })?;
+                dae.functions(|f| f.assign(&mut body, output, value, at))?;
+                dae.functions(|f| f.define(body, at))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    model.inspect(|view| {
+        let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
+        user_functions::lower_reachable(
+            view,
+            &definitions,
+            HashSet::from([0]),
+            EmissionFacts::structured(),
+        )
+        .map_err(|error| format!("{error:?}"))
+    })
+}
+
+/// A function local is as passive an offset as a parameter: the composed
+/// contraction carries it, so the inner product leaves the column loop and the
+/// retirement check finds no split. Before #983 this refused with "contraction
+/// body still fissions".
+#[test]
+fn a_function_local_offset_is_composed_like_a_parameter() -> Result<(), String> {
+    let lowered = lower_local_offset()?;
+    assert_eq!(lowered.len(), 1);
+    Ok(())
+}
