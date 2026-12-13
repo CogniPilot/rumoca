@@ -374,9 +374,7 @@ unsafe extern "C" fn read_native(
             0
         }
         Ok(SolveValueKind::Boolean(value)) => {
-            let mut bytes = [0; 8];
-            bytes[0] = u8::from(value);
-            *output = u64::from_ne_bytes(bytes);
+            *output = u64::from(value);
             0
         }
         Err(error) => super::super::native_fault::runtime_tensor(error, span),

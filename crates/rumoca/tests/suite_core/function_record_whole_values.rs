@@ -1207,10 +1207,14 @@ fn runtime_record_fields_accept_more_general_axis_declarations() {
 #[test]
 fn runtime_record_fields_check_declared_axes_against_concrete_extents() {
     let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[3, :]");
+    assert_runtime_record_fault(&source, "axis 1 requires extent 3 but the value has 2");
+}
+
+fn assert_runtime_record_fault(source: &str, expected: &str) {
     let compiled = Compiler::new()
         .model("RuntimeSizedRecord")
-        .compile_str(&source, "RuntimeSizedRecord.mo")
-        .expect("the first extent is known only at execution time");
+        .compile_str(source, "RuntimeSizedRecord.mo")
+        .expect("the shape or coordinate fault is known only at execution time");
     for execution_policy in [
         rumoca_sim::SimExecutionPolicy::Interpreter,
         rumoca_sim::SimExecutionPolicy::NativeRequired,
@@ -1223,14 +1227,45 @@ fn runtime_record_fields_check_declared_axes_against_concrete_extents() {
                 ..SimOptions::default()
             },
         )
-        .expect_err("the first invocation produces two rows for the three-row field");
+        .expect_err("the first invocation violates a runtime tensor constraint");
         assert!(
-            error
-                .to_string()
-                .contains("axis 1 requires extent 3 but the value has 2"),
-            "{execution_policy:?}: {error}"
+            error.to_string().contains(expected),
+            "{execution_policy:?}: expected {expected:?}, got {error}"
         );
     }
+}
+
+#[test]
+fn runtime_record_elements_refuse_out_of_bounds_reads_and_writes() {
+    let bad_read = RUNTIME_SIZED_RECORD.replace(
+        "sum(sample.points) + size(sample.offsets, 1)",
+        "sample.points[n+1, 3] + size(sample.offsets, 1)",
+    );
+    assert_runtime_record_fault(&bad_read, "tensor index 3");
+
+    let bad_write = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points)",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n+1, 3] := 4.0;
+    result := sum(points)",
+    );
+    assert_runtime_record_fault(&bad_write, "tensor index 3");
+}
+
+#[test]
+fn runtime_record_boolean_elements_read_as_canonical_true() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace("Real points[:, 3]", "Boolean points[:, 3]")
+        .replace("fill(2.0, n, 3)", "fill(true, n, 3)")
+        .replace(
+            "sum(sample.points) + size(sample.offsets, 1)",
+            "(if sample.points[n, 3] then 10.0 else 0.0) + size(sample.offsets, 1)",
+        );
+    assert_runtime_record_results(&source, [13.0, 14.0]);
 }
 
 #[test]
