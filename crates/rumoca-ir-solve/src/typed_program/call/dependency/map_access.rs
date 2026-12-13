@@ -11,9 +11,13 @@
 use rumoca_core::AffineForm;
 
 use super::*;
+use crate::typed_program::integer_interval::{
+    SolveIntegerInterval, scalar_integer_domain, transfer_integer_intervals,
+};
 use crate::{
     SolveBinaryOperator, SolveConversionOperator, SolveProgramRegion, SolveReductionOperator,
 };
+use crate::{SolveSlot, SolveValueType};
 
 /// The symbolic value of one region register over the coordinate space of
 /// the enclosing maps: `rank` output axes followed by `free` axes of nested
@@ -40,81 +44,68 @@ enum Symbol {
 /// products, and negations. A map that captures one reads it as a known
 /// coordinate offset; an element read or update at known coordinates touches
 /// exactly that element.
-pub(super) struct IntegerValues {
-    registers: Vec<Option<i64>>,
-    slots: Vec<Option<i64>>,
+pub(super) struct IntegerValues<'program> {
+    register_types: &'program [SolveValueType],
+    registers: Vec<Option<SolveIntegerInterval>>,
+    slots: Vec<Option<SolveIntegerInterval>>,
 }
 
-impl IntegerValues {
+impl<'program> IntegerValues<'program> {
     /// `inputs` gives the known value of each leading slot, `None` where the
     /// execution does not fix one.
-    pub(super) fn new(registers: usize, slots: usize, inputs: &[Option<i64>]) -> Self {
-        let mut slots = vec![None; slots];
-        for (slot, input) in slots.iter_mut().zip(inputs) {
-            *slot = *input;
-        }
+    pub(super) fn new(
+        register_types: &'program [SolveValueType],
+        slots: &[SolveSlot],
+        inputs: &[Option<i64>],
+    ) -> Self {
+        let slots = slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| {
+                let domain = scalar_integer_domain(slot.value_type())?;
+                SolveIntegerInterval::point(domain, inputs.get(index).copied().flatten()?)
+            })
+            .collect();
         Self {
-            registers: vec![None; registers],
+            register_types,
+            registers: vec![None; register_types.len()],
             slots,
         }
     }
 
     pub(super) fn value(&self, register: SolveRegisterId) -> Option<i64> {
-        self.registers.get(register.index()).copied().flatten()
+        point_value(self.registers.get(register.index()).copied().flatten())
     }
 
     /// The known value slot `slot` holds now.
     pub(super) fn slot(&self, slot: usize) -> Option<i64> {
-        self.slots.get(slot).copied().flatten()
+        point_value(self.slots.get(slot).copied().flatten())
     }
 
     /// Record the value an operation outside [`Self::track`] fixes.
     pub(super) fn set(&mut self, register: SolveRegisterId, value: Option<i64>) {
         if let Some(known) = self.registers.get_mut(register.index()) {
-            *known = value;
+            *known = value.and_then(|value| {
+                let domain = scalar_integer_domain(&self.register_types[register.index()])?;
+                SolveIntegerInterval::point(domain, value)
+            });
         }
     }
 
     pub(super) fn track(&mut self, operation: &SolveOperation) {
-        let (destination, value) = match operation {
-            SolveOperation::Load { destination, slot } => (destination, self.slot(slot.index())),
-            SolveOperation::Store { slot, source } => {
-                let value = self.value(*source);
-                if let Some(known) = self.slots.get_mut(slot.index()) {
-                    *known = value;
-                }
-                return;
-            }
-            SolveOperation::Constant { destination, value } => match value.kind() {
-                crate::SolveValueKind::Integer(value) => (destination, Some(value)),
-                _ => return,
-            },
-            SolveOperation::Binary {
-                destination,
-                operator,
-                lhs,
-                rhs,
-            } => {
-                let value =
-                    self.value(*lhs)
-                        .zip(self.value(*rhs))
-                        .and_then(|(l, r)| match operator {
-                            SolveBinaryOperator::Add => l.checked_add(r),
-                            SolveBinaryOperator::Subtract => l.checked_sub(r),
-                            SolveBinaryOperator::Multiply => l.checked_mul(r),
-                            _ => None,
-                        });
-                (destination, value)
-            }
-            SolveOperation::Unary {
-                destination,
-                operator: crate::SolveUnaryOperator::Negate,
-                operand,
-            } => (destination, self.value(*operand).and_then(i64::checked_neg)),
-            _ => return,
-        };
-        self.set(*destination, value);
+        transfer_integer_intervals(
+            operation,
+            self.register_types,
+            &mut self.registers,
+            &mut self.slots,
+        );
     }
+}
+
+fn point_value(interval: Option<SolveIntegerInterval>) -> Option<i64> {
+    interval
+        .filter(|interval| interval.low() == interval.high())
+        .map(SolveIntegerInterval::low)
 }
 
 /// The coordinate space a region is analyzed in.

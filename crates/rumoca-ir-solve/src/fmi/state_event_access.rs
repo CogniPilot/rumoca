@@ -48,9 +48,14 @@ fn state_run_may_reset(problem: &SolveProblem, base: usize, count: usize) -> boo
         return true;
     }
     let discrete = &problem.discrete;
-    // The current C profile refuses these owners. Keep state access closed
-    // if a future profile admits one without also exposing its exact targets.
-    if !discrete.event_transactions.is_empty() || !discrete.structured_updates.is_empty() {
+    // Structured C parameter copies write only P. Other aggregate owners
+    // may change the solver coordinate during the event.
+    if !discrete.event_transactions.is_empty()
+        || discrete
+            .structured_updates
+            .iter()
+            .any(|update| matches!(update.target.base, ScalarSlot::Y { .. }))
+    {
         return true;
     }
     let scalar_targets = discrete

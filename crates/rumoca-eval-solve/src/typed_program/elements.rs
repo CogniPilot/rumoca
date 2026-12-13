@@ -77,9 +77,27 @@ pub(super) fn select_modelica_element(
     indices: &[i64],
     provenance: Span,
 ) -> Result<SolveValueKind, TypedProgramEvalError> {
-    let dimensions = value.value_type.dimensions();
+    let offset = modelica_element_offset(
+        value.value_type.dimensions(),
+        indices,
+        "project aggregate element",
+        provenance,
+    )?;
+    value
+        .elements
+        .get(offset)
+        .copied()
+        .ok_or(invalid_error("project aggregate element", provenance))
+}
+
+pub(super) fn modelica_element_offset(
+    dimensions: &[u32],
+    indices: &[i64],
+    operation: &'static str,
+    provenance: Span,
+) -> Result<usize, TypedProgramEvalError> {
     if dimensions.len() != indices.len() {
-        return invalid("project aggregate element", provenance);
+        return invalid(operation, provenance);
     }
     let mut offset = 0usize;
     // MLS §10.5: source indices are one-based Integers within each declared axis.
@@ -92,18 +110,14 @@ pub(super) fn select_modelica_element(
                 provenance,
             });
         }
-        let coordinate = usize::try_from(index - 1)
-            .map_err(|_| invalid_error("project aggregate element", provenance))?;
+        let coordinate =
+            usize::try_from(index - 1).map_err(|_| invalid_error(operation, provenance))?;
         offset = offset
             .checked_mul(extent as usize)
             .and_then(|offset| offset.checked_add(coordinate))
-            .ok_or(invalid_error("project aggregate element", provenance))?;
+            .ok_or(invalid_error(operation, provenance))?;
     }
-    value
-        .elements
-        .get(offset)
-        .copied()
-        .ok_or(invalid_error("project aggregate element", provenance))
+    Ok(offset)
 }
 
 pub(super) fn project_slice(

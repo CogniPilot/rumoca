@@ -284,3 +284,92 @@ fn a_region_body_sees_the_intervals_of_its_binders_as_entered() {
     assert_eq!(body.integer_intervals().register(square), None);
     assert!(program.integer_intervals().region(0, 1).is_none());
 }
+
+#[test]
+fn a_local_store_proves_an_in_range_update_until_overwritten() {
+    let arithmetic = profile();
+    let real = SolveScalarType::real(arithmetic);
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let aggregate_slot = builder.declare_slot(
+            SolveValueType::tensor(real, vec![2]).unwrap(),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(0),
+        )?;
+        let unknown_slot = builder.declare_slot(
+            integer(arithmetic),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let local = builder.declare_slot(
+            integer(arithmetic),
+            SolveStorageClass::MethodLocal,
+            SolveSlotAccess::ReadWrite,
+            span(2),
+        )?;
+        let aggregate = builder.load(aggregate_slot, span(3))?;
+        let value = builder.constant(SolveValue::real(arithmetic, 7.0), span(4))?;
+        let in_range = builder.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(5))?;
+        let out_of_range =
+            builder.constant(SolveValue::integer(arithmetic, 3).unwrap(), span(6))?;
+        let unknown = builder.load(unknown_slot, span(7))?;
+        for stored in [in_range, unknown, out_of_range] {
+            builder.store(local, stored, span(8))?;
+            let index = builder.load(local, span(9))?;
+            builder.update_element(aggregate, value, &[index], span(10))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let updates = program
+        .operations()
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| matches!(op.operation(), SolveOperation::UpdateElement { .. }))
+        .map(|(ordinal, _)| program.fault_class(ordinal))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        updates,
+        [
+            FaultClass::CannotFault,
+            FaultClass::MayFault(FaultKind::IndexBounds),
+            FaultClass::MayFault(FaultKind::IndexBounds),
+        ],
+    );
+}
+
+#[test]
+fn an_overflowing_narrow_integer_result_clears_the_local_index_proof() {
+    let arithmetic = SolveArithmeticProfile::construct(
+        SolveRealFormat::Binary64,
+        SolveIntegerDomain::construct(-128, 127).unwrap(),
+    );
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let local = builder.declare_slot(
+            integer(arithmetic),
+            SolveStorageClass::MethodLocal,
+            SolveSlotAccess::ReadWrite,
+            span(0),
+        )?;
+        let known = builder.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(1))?;
+        builder.store(local, known, span(2))?;
+        let max = builder.constant(SolveValue::integer(arithmetic, 127).unwrap(), span(3))?;
+        let overflow = builder.binary(SolveBinaryOperator::Add, max, known, span(4))?;
+        let apparent_index =
+            builder.binary(SolveBinaryOperator::Subtract, overflow, max, span(5))?;
+        builder.store(local, apparent_index, span(6))?;
+        builder.load(local, span(7))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        program.fault_class(3),
+        FaultClass::MayFault(FaultKind::IntegerArithmetic)
+    );
+    let SolveOperation::Load { destination, .. } = program.operations().last().unwrap().operation()
+    else {
+        panic!("the final operation loads the local index");
+    };
+    assert_eq!(program.integer_intervals().register(*destination), None);
+}

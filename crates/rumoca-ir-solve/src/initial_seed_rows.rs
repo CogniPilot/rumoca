@@ -44,6 +44,14 @@ pub enum InitialSeedSource {
 impl SolveProblem {
     /// Rows needed to seed unclocked discrete equations from known initial data.
     pub fn initial_seed_rows(&self) -> Vec<InitialSeedRow> {
+        self.initial_seed_rows_after_copies(std::iter::empty())
+    }
+
+    /// The caller has published the checked initial parameter copies.
+    pub(crate) fn initial_seed_rows_after_copies(
+        &self,
+        copied_slots: impl Iterator<Item = usize>,
+    ) -> Vec<InitialSeedRow> {
         let discrete = &self.discrete;
         let discrete_seeds: Vec<_> = discrete_candidates(
             &discrete.rhs,
@@ -89,18 +97,16 @@ impl SolveProblem {
             .filter(|candidate| !discrete_targets.contains(&candidate.seed.target))
             .collect();
         candidates.extend(discrete_seeds);
-        order_initial_seeds(
-            candidates,
-            &fixed_parameter_slots(
-                &self.solve_layout.variable_storage_runs,
-                initialization
-                    .update_targets()
-                    .iter()
-                    .chain(initialization.projection_unknowns())
-                    .chain(initialization.row_targets().iter().flatten()),
-            ),
-            &self.solve_layout.pre_param_bindings,
-        )
+        let mut fixed = fixed_parameter_slots(
+            &self.solve_layout.variable_storage_runs,
+            initialization
+                .update_targets()
+                .iter()
+                .chain(initialization.projection_unknowns())
+                .chain(initialization.row_targets().iter().flatten()),
+        );
+        fixed.extend(copied_slots);
+        order_initial_seeds(candidates, &fixed, &self.solve_layout.pre_param_bindings)
     }
 }
 

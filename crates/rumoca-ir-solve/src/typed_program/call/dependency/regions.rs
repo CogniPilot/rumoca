@@ -23,7 +23,7 @@ pub(super) struct Context<'a> {
 pub(super) fn derive(
     context: Context<'_>,
     operation: &SolveOperation,
-    integers: &mut map_access::IntegerValues,
+    integers: &mut map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
 ) -> Result<bool, SolveProgramConstructionError> {
     match operation {
@@ -166,7 +166,7 @@ pub(super) fn conditional(
     captures: &[SolveRegisterId],
     destinations: &[SolveRegisterId],
     branches: [&SolveProgramRegion; 2],
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
 ) -> Result<(), SolveProgramConstructionError> {
     // A branch runs with the captures of this execution, so a capture whose
@@ -226,7 +226,7 @@ struct Fold<'a> {
 fn fold(
     context: Context<'_>,
     fold: Fold<'_>,
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
 ) -> Result<Vec<Option<i64>>, SolveProgramConstructionError> {
     let Fold {

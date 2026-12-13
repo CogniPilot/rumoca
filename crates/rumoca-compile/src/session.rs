@@ -32,10 +32,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+mod compile_warnings;
 mod lru_cache;
 mod parsed_source_document;
 mod session_impl;
 mod session_impl_query_indexes;
+use compile_warnings::{StrictCompileWarnings, SynthesizedInners};
 use lru_cache::{LruMap, SessionLruCache};
 pub use parsed_source_document::{ParsedSourceDocument, ParsedSourceRootLoad};
 
@@ -121,9 +123,9 @@ use compile_support::{
     compile_model_dae_internal_with_warnings, compile_model_internal,
     compile_model_internal_with_options, compile_phase_result_from_dae, dae_phase_result_from_dae,
     diagnostics_from_vec, diagnostics_to_anyhow, finalize_strict_compile_report,
-    finalize_strict_compile_report_from_uncached_targets, flatten_phase, instantiate_phase,
-    is_simulatable_class_type, missing_inner_label, split_cached_target_results, todae_phase,
-    typecheck_phase,
+    finalize_strict_compile_report_from_uncached_targets, flat_artifact_or_failure, flatten_phase,
+    instantiate_phase, is_simulatable_class_type, missing_inner_label, split_cached_target_results,
+    todae_phase, typecheck_phase,
 };
 mod compiled_source_root;
 pub use compiled_source_root::CompiledSourceRoot;
@@ -339,6 +341,7 @@ struct TypedModelQueryState {
 #[derive(Debug, Clone)]
 struct FlatModelArtifactData {
     flat: flat::Model,
+    synthesized: SynthesizedInners,
 }
 
 #[derive(Debug, Clone)]
@@ -352,6 +355,7 @@ enum FlatModelOutcome {
     TypecheckError(Vec<CommonDiagnostic>),
     FlattenError {
         error: Box<FlattenError>,
+        synthesized: SynthesizedInners,
     },
 }
 
@@ -390,20 +394,6 @@ struct DaeModelArtifactData {
     unevaluated_calls: Vec<rumoca_phase_dae::UnevaluatedCallEquation>,
 }
 
-/// The warnings a successful strict compile already established, kept so the
-/// model's Save diagnostics can report them without instantiating, flattening
-/// and building the DAE a second time: the synthesized inners of its typed
-/// overlay and the structural selections of its DAE artifact.
-#[derive(Debug, Clone)]
-struct StrictCompileWarnings {
-    synthesized_inners: Vec<String>,
-    synthesized_inner_messages: Vec<String>,
-    structural_selections: Vec<rumoca_phase_dae::StructuralSelection>,
-    unevaluated_calls: Vec<rumoca_phase_dae::UnevaluatedCallEquation>,
-    package_constant_ambiguities: Vec<rumoca_ir_flat::PackageConstantAmbiguity>,
-    ignored_call_equations: Vec<rumoca_ir_flat::IgnoredCallEquation>,
-}
-
 #[derive(Debug, Clone)]
 enum DaeModelOutcome {
     Success(Box<DaeModelArtifactData>),
@@ -415,9 +405,11 @@ enum DaeModelOutcome {
     TypecheckError(Vec<CommonDiagnostic>),
     FlattenError {
         error: Box<FlattenError>,
+        synthesized: SynthesizedInners,
     },
     ToDaeError {
         error: Box<ToDaeError>,
+        synthesized: SynthesizedInners,
     },
 }
 

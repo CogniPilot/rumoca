@@ -73,6 +73,7 @@ fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [Fmi
             _ => None,
         })
         .collect();
+    let structured = structured_equation_ranges(problem).collect::<Vec<_>>();
     // A state whose start reads a settable parameter is assigned from it.
     let assigned: std::collections::BTreeSet<_> = problem
         .initialization
@@ -97,7 +98,12 @@ fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [Fmi
         let range = storage.base()..storage.base() + storage.scalar_count();
         let column = storage.column();
         let calculated = match column {
-            super::FmiStorageColumn::P => range.clone().any(|i| defined.contains(&i)),
+            super::FmiStorageColumn::P => {
+                defined.range(range.clone()).next().is_some()
+                    || structured
+                        .iter()
+                        .any(|run| range.start < run.end && run.start < range.end)
+            }
             super::FmiStorageColumn::Y => range.clone().any(|i| assigned.contains(&i)),
         };
         if calculated {
@@ -110,6 +116,30 @@ fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [Fmi
             variable.initial = Some(super::FmiInitial::Approx);
         }
     }
+}
+
+fn structured_equation_ranges(
+    problem: &SolveProblem,
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let discrete = &problem.discrete;
+    discrete.event_iteration_plan.runs.iter().filter_map(|run| {
+        let crate::EventIterationOwner::StructuredUpdate { update_index } = run.owner else {
+            return None;
+        };
+        let update = discrete.structured_updates.get(update_index)?;
+        if update.role != crate::DiscreteRowRole::Equation {
+            return None;
+        }
+        // The checked event run covers the entire structured equation target.
+        let storage = problem
+            .solve_layout
+            .variable_storage_runs
+            .get(run.variable)?;
+        let ScalarSlot::P { index, .. } = storage.base else {
+            return None;
+        };
+        Some(index..index.checked_add(storage.scalar_count)?)
+    })
 }
 
 /// MLS §8.5 numeric event memory has an initialization program and a discrete

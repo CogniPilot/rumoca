@@ -8,6 +8,12 @@ const PAYLOADS = ['msl_quality_current.json', 'msl_results.json'];
 const MANIFEST = 'msl_main_snapshot.json';
 const SHA = /^[0-9a-f]{40}$/;
 
+// How long the msl-tested-main job waits for tested main's report: main
+// publishes it from its msl-merge job, after its shards (60 min) and the merge
+// itself (30 min), so the bound covers both and stays inside the lookup job's
+// own 100-minute timeout.
+export const TESTED_MAIN_WAIT_MS = 95 * 60 * 1000;
+
 export function testedMainSha(sourceSha, parentLine) {
   assert.match(sourceSha, SHA, 'invalid CI source SHA');
   const [commit, first, second, ...extra] = parentLine.trim().split(/\s+/);

@@ -1150,46 +1150,13 @@ impl Session {
             .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
-        let (phase, summary) =
-            match self.flat_model_query_impl(tree, target.query_mode, model_name, false) {
-                FlatModelOutcome::Success(result) => return Ok(result.flat),
-                FlatModelOutcome::NeedsInner { missing_inners, .. } => (
-                    FailedPhase::Instantiate,
-                    format!(
-                        "{model_name} failed in Instantiate: model needs inner declarations: {}",
-                        missing_inners.join(", ")
-                    ),
-                ),
-                FlatModelOutcome::InstantiateError(error) => (
-                    FailedPhase::Instantiate,
-                    format!("{model_name} failed in Instantiate: {error}"),
-                ),
-                FlatModelOutcome::TypecheckError(diags) => (
-                    FailedPhase::Typecheck,
-                    format!(
-                        "{model_name} failed in Typecheck: {}",
-                        diags
-                            .iter()
-                            .map(|diag| {
-                                diagnostic_message_with_primary_location(diag, &tree.source_map)
-                            })
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    ),
-                ),
-                FlatModelOutcome::FlattenError { error } => (
-                    FailedPhase::Flatten,
-                    format!("{model_name} failed in Flatten: {error}"),
-                ),
-            };
-        Err(Box::new(StrictCompileFailure {
-            summary,
-            phase: Some(phase),
-            error_code: None,
-            balance_detail: None,
-            failures: Vec::new(),
-            source_map: Box::new(tree.source_map.clone()),
-        }))
+        let outcome = self.flat_model_query_impl(tree, target.query_mode, model_name, false);
+        let failed = match flat_artifact_or_failure(outcome) {
+            Ok(artifact) => return Ok(artifact.flat),
+            Err(failure) => dae_phase_result_from_dae(tree, model_name, failure),
+        };
+        let failures = dae_phase_result_to_failures(tree, model_name, &failed);
+        Err(strict_failure(tree, model_name, &failed, failures))
     }
 
     /// Compile a model with phase-level tracking.
@@ -1383,21 +1350,18 @@ impl Session {
                 self.compile_policies,
             );
         self.record_policy_warnings(model_name, policy_warnings);
-        let requested = dae_phase_result_requested_message(model_name, &requested_result);
         failures.extend(dae_phase_result_to_failures(
             tree,
             model_name,
             &requested_result,
         ));
         if !failures.is_empty() {
-            let summary =
-                format_strict_failure_summary(model_name, requested, &failures, STRICT_MAX_RELATED);
-            return Err(Box::new(StrictCompileFailure::from_dae_phase_result(
-                summary,
+            return Err(strict_failure(
+                tree,
+                model_name,
                 &requested_result,
                 failures,
-                Box::new(tree.source_map.clone()),
-            )));
+            ));
         }
 
         match requested_result {
@@ -1596,4 +1560,24 @@ impl Session {
         }
         results
     }
+}
+
+/// The strict compile failure of a requested model's phase result: its
+/// summary, phase, code and structured failures, for the Flat-only and the
+/// DAE strict compile alike.
+fn strict_failure(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    result: &DaePhaseResult,
+    failures: Vec<ModelFailureDiagnostic>,
+) -> Box<StrictCompileFailure> {
+    let requested = dae_phase_result_requested_message(model_name, result);
+    let summary =
+        format_strict_failure_summary(model_name, requested, &failures, STRICT_MAX_RELATED);
+    Box::new(StrictCompileFailure::from_dae_phase_result(
+        summary,
+        result,
+        failures,
+        Box::new(tree.source_map.clone()),
+    ))
 }

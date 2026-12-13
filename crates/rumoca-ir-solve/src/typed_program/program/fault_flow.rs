@@ -16,9 +16,8 @@ use super::{
     SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
     SolveValueType,
 };
-use crate::SolveValueKind;
 use crate::fault::{FaultClass, FaultKind};
-use crate::typed_program::integer_interval::SolveIntegerInterval;
+use crate::typed_program::integer_interval::{SolveIntegerInterval, transfer_integer_intervals};
 use rumoca_core::StructuredIndexBinder;
 
 type Interval = Option<SolveIntegerInterval>;
@@ -340,49 +339,18 @@ impl Analysis<'_> {
     /// The class of an operation that has no region of its own to analyse.
     fn leaf_class(&mut self, operation: &SolveOperation) -> FaultClass {
         use SolveOperation as O;
+        transfer_integer_intervals(
+            operation,
+            self.register_types,
+            &mut self.intervals,
+            &mut self.slot_intervals,
+        );
         match operation {
             O::CheckFinite { .. } => FaultClass::MayFault(FaultKind::RealDomain),
-            O::Constant { destination, value } => {
-                if let (SolveValueKind::Integer(value), SolveScalarType::Integer(domain)) =
-                    (value.kind(), self.scalar(*destination))
-                {
-                    self.intervals[destination.index()] =
-                        SolveIntegerInterval::point(domain, value);
-                }
-                FaultClass::CannotFault
+            O::Unary { destination, .. } | O::Binary { destination, .. } => {
+                self.integer_scalar(operation, *destination)
             }
-            O::Load { destination, slot } => {
-                self.intervals[destination.index()] = self.slot_intervals[slot.index()];
-                FaultClass::CannotFault
-            }
-            O::Unary {
-                destination,
-                operator,
-                operand,
-            } => self.integer_scalar(operation, *destination, |this, domain| {
-                this.intervals[operand.index()]?.unary(*operator, domain)
-            }),
-            O::Binary {
-                destination,
-                operator,
-                lhs,
-                rhs,
-            } => self.integer_scalar(operation, *destination, |this, domain| {
-                this.intervals[lhs.index()]?.binary(*operator, this.intervals[rhs.index()]?, domain)
-            }),
-            O::Select {
-                destination,
-                if_true,
-                if_false,
-                ..
-            } => {
-                if self.is_integer(*destination) && self.is_scalar(*destination) {
-                    self.intervals[destination.index()] = self.intervals[if_true.index()]
-                        .zip(self.intervals[if_false.index()])
-                        .map(|(taken, other)| taken.hull(other));
-                }
-                FaultClass::CannotFault
-            }
+            O::Constant { .. } | O::Load { .. } | O::Select { .. } => FaultClass::CannotFault,
             O::Compare { .. }
             | O::Fill { .. }
             | O::ConstructAggregate { .. }
@@ -499,26 +467,18 @@ impl Analysis<'_> {
         }
     }
 
-    /// Classify a unary or binary operation. An Integer scalar result whose
-    /// interval `bound` proves inside the domain cannot fault and records the
-    /// interval; any other Integer operation can fault.
+    /// An Integer operation can fault unless the shared transfer proved its
+    /// result fits the destination type.
     fn integer_scalar(
-        &mut self,
+        &self,
         operation: &SolveOperation,
         destination: SolveRegisterId,
-        bound: impl FnOnce(&Self, crate::SolveIntegerDomain) -> Interval,
     ) -> FaultClass {
-        if !self.touches_integer(operation) {
-            return FaultClass::CannotFault;
+        if !self.touches_integer(operation) || self.intervals[destination.index()].is_some() {
+            FaultClass::CannotFault
+        } else {
+            FaultClass::MayFault(FaultKind::IntegerArithmetic)
         }
-        if let SolveScalarType::Integer(domain) = self.scalar(destination)
-            && self.is_scalar(destination)
-            && let Some(interval) = bound(self, domain)
-        {
-            self.intervals[destination.index()] = Some(interval);
-            return FaultClass::CannotFault;
-        }
-        FaultClass::MayFault(FaultKind::IntegerArithmetic)
     }
 
     /// The facts of a region body entered with `leading` unbounded inputs
