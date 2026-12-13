@@ -172,3 +172,55 @@ fn an_over_budget_composition_widens_as_before() {
     assert_eq!(result, naive(&reads, &registers));
     assert!(result.iter().all(SolveCallDependency::is_whole_input));
 }
+
+#[test]
+fn a_composition_proven_empty_is_cached_but_never_interned_or_read() {
+    // The argument depends on input i only for its elements 0 and 1; the
+    // callee reads its element 5, so the composed relation is empty.
+    let source = Coordinates::access(
+        1,
+        &[],
+        vec![AffineForm {
+            constant: 0,
+            coeffs: vec![1],
+        }],
+    )
+    .restricted(
+        AffineForm {
+            constant: 0,
+            coeffs: vec![1],
+        },
+        0,
+        1,
+    );
+    let registers = vec![vec![SolveCallDependency::exact_run(0, 8, source)]];
+    let access = Coordinates::access(
+        1,
+        &[],
+        vec![AffineForm {
+            constant: 5,
+            coeffs: vec![0],
+        }],
+    );
+    let reads = vec![(0, Some(access))];
+    let mut substitution = Substitution::unmetered();
+    let output = substituted(&mut substitution, &reads, &registers);
+    assert_eq!(output, naive(&reads, &registers));
+    assert!(output.is_empty());
+    assert!(
+        substitution
+            .composed
+            .values()
+            .all(|composition| matches!(composition, Composition::Empty))
+    );
+    assert!(!substitution.composed.is_empty());
+    assert!(
+        substitution
+            .interned
+            .coordinates
+            .iter()
+            .all(|coordinates| !coordinates.is_empty())
+    );
+    // Read again: answered from the cache, still nothing.
+    assert!(substituted(&mut substitution, &reads, &registers).is_empty());
+}

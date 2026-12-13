@@ -178,6 +178,17 @@ impl Coordinates {
     /// (or the relation is empty). Composed call paths otherwise each keep a
     /// private copy of such axes and equal relations never deduplicate.
     fn without_unused_axes(mut self) -> Self {
+        // A guard that is a checked flat index over its own existential axes
+        // is decided by its image first; the axes it leaves unguarded then
+        // project out below like any other unused axis.
+        while let Some((index, feasible)) = self.isolated_flat_index_guard() {
+            if !feasible {
+                return self.empty();
+            }
+            let mut guards = self.guards.into_vec();
+            guards.remove(index);
+            self.guards = guards.into();
+        }
         for axis in (0..self.free_dimensions.len()).rev() {
             let coefficient = self.output_rank + axis;
             if self
@@ -204,6 +215,63 @@ impl Coordinates {
             self = self.without_free_axis(axis);
         }
         self
+    }
+
+    /// A guard over two or more free axes that no subscript, no output axis
+    /// and no other guard reads, whose coefficients are exactly the
+    /// row-major (mixed-radix) strides of those axes' extents: `c + Σ s_i f_i`
+    /// then takes every integer in `[c, c + Π n_i - 1]` exactly once over the
+    /// axes' box, so the existential over them holds iff that interval meets
+    /// the guard's bounds. Returns the guard's index and that answer; `None`
+    /// when no guard has this form or its arithmetic does not check, which
+    /// leaves the per-axis projection to decide.
+    fn isolated_flat_index_guard(&self) -> Option<(usize, bool)> {
+        self.guards.iter().enumerate().find_map(|(index, guard)| {
+            let axes = self.isolated_free_axes(index)?;
+            let size = self.mixed_radix_size(&guard.form, &axes)?;
+            // An empty box (size 0) gives the empty image [c, c - 1], so it
+            // has no witness either.
+            let last = guard.form.constant.checked_add(size - 1)?;
+            Some((
+                index,
+                guard.form.constant.max(guard.lower) <= last.min(guard.upper),
+            ))
+        })
+    }
+
+    /// The free axes guard `index` reads, when there are at least two and
+    /// it reads no output axis, and no subscript or other guard reads them.
+    fn isolated_free_axes(&self, index: usize) -> Option<Vec<usize>> {
+        let rank = self.output_rank;
+        let reads_axis = |form: &AffineForm, axis: usize| form.coeffs[rank + axis] != 0;
+        let form = &self.guards[index].form;
+        if form.coeffs[..rank].iter().any(|&c| c != 0) {
+            return None;
+        }
+        let axes: Vec<usize> = (0..self.free_dimensions.len())
+            .filter(|&axis| reads_axis(form, axis))
+            .collect();
+        let shared = |axis: usize| {
+            self.subscripts
+                .iter()
+                .any(|subscript| reads_axis(subscript, axis))
+                || self
+                    .guards
+                    .iter()
+                    .enumerate()
+                    .any(|(other, guard)| other != index && reads_axis(&guard.form, axis))
+        };
+        (axes.len() >= 2 && !axes.iter().any(|&axis| shared(axis))).then_some(axes)
+    }
+
+    /// The number of points in `axes`' box, when `form`'s coefficients on
+    /// them are exactly their row-major strides (the last 1, each earlier one
+    /// the next one times that axis's extent), all checked in 64 bits.
+    fn mixed_radix_size(&self, form: &AffineForm, axes: &[usize]) -> Option<i64> {
+        axes.iter().rev().try_fold(1i64, |stride, &axis| {
+            (form.coeffs[self.output_rank + axis] == stride)
+                .then(|| stride.checked_mul(i64::from(self.free_dimensions[axis])))?
+        })
     }
 
     /// `None` when a guard on `axis` also reads another axis, so projection
@@ -586,6 +654,147 @@ mod tests {
         let none =
             Coordinates::access(1, &[3], vec![form(2, &[0, 0])]).restricted(form(0, &[0, 2]), 1, 1);
         assert!(none.without_unused_axes().is_empty());
+    }
+
+    /// The sampled #1011 shape: a 6x6 output reads one input element through
+    /// a 6x6 free pair that one flat-index guard pins to the value `pin`.
+    fn pinned_flat_index(constant: i64, lower: i64, upper: i64) -> Coordinates {
+        Coordinates::access(2, &[6, 6], vec![form(12, &[0, 0, 0, 0])]).restricted(
+            form(constant, &[0, 0, 6, 1]),
+            lower,
+            upper,
+        )
+    }
+
+    /// Every input element each output element reads, deduplicated.
+    fn reads(relation: &Coordinates, output: &[u32], input: &[u32]) -> Vec<Vec<usize>> {
+        let count = output.iter().product::<u32>() as usize;
+        (0..count)
+            .map(|element| {
+                let mut elements = relation.input_elements(output, element, input).unwrap();
+                elements.sort_unstable();
+                elements.dedup();
+                elements
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pinned_flat_index_group_projects_to_one_relation_for_every_pin() {
+        let projected = Coordinates::access(2, &[], vec![form(12, &[0, 0])]);
+        for pin in [0, 1, 17, 35] {
+            let raw = pinned_flat_index(0, pin, pin);
+            assert_eq!(raw.clone().without_unused_axes(), projected, "pin {pin}");
+            assert_eq!(
+                reads(&raw.clone().without_unused_axes(), &[6, 6], &[40]),
+                reads(&raw, &[6, 6], &[40])
+            );
+        }
+        // A constant shifts the image: c + 6*f0 + f1 takes [c, c + 35].
+        assert_eq!(
+            pinned_flat_index(-5, 30, 31).without_unused_axes(),
+            projected
+        );
+        assert!(
+            pinned_flat_index(-5, 31, 31)
+                .without_unused_axes()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_flat_index_group_outside_its_image_or_box_is_empty() {
+        for (lower, upper) in [(36, 40), (-3, -1), (2, 1)] {
+            let raw = pinned_flat_index(0, lower, upper);
+            assert!(
+                raw.clone().without_unused_axes().is_empty(),
+                "{lower}..{upper}"
+            );
+            assert!(reads(&raw, &[6, 6], &[40]).iter().all(Vec::is_empty));
+        }
+        let zero = Coordinates::access(1, &[0, 6], vec![form(1, &[0, 0, 0])]).restricted(
+            form(0, &[0, 6, 1]),
+            0,
+            0,
+        );
+        assert!(zero.without_unused_axes().is_empty());
+    }
+
+    #[test]
+    fn guards_that_are_not_an_isolated_flat_index_keep_todays_path() {
+        let unchanged = |relation: Coordinates| {
+            assert_eq!(relation.clone().without_unused_axes(), relation);
+        };
+        // Not the mixed-radix strides: bounds are met but 5 is unreachable.
+        unchanged(
+            Coordinates::access(1, &[2, 2], vec![form(1, &[0, 0, 0])]).restricted(
+                form(0, &[0, 4, 7]),
+                5,
+                5,
+            ),
+        );
+        // The guard also reads an output axis: o + 2*f0 + f1 = 0 holds only
+        // at output 0, so dropping it would widen the relation.
+        unchanged(
+            Coordinates::access(1, &[2, 2], vec![form(1, &[0, 0, 0])]).restricted(
+                form(0, &[1, 2, 1]),
+                0,
+                0,
+            ),
+        );
+        // Another guard reads one of the axes.
+        unchanged(pinned_flat_index(0, 7, 7).restricted(form(0, &[0, 0, 0, 1]), 0, 2));
+        // A subscript reads one of the axes.
+        unchanged(
+            Coordinates::access(2, &[6, 6], vec![form(0, &[0, 0, 0, 1])]).restricted(
+                form(0, &[0, 0, 6, 1]),
+                7,
+                7,
+            ),
+        );
+        // The strides do not fit in 64 bits: the proof does not check.
+        let wide = i64::from(u32::MAX);
+        unchanged(
+            Coordinates::access(
+                1,
+                &[u32::MAX, u32::MAX, u32::MAX],
+                vec![form(1, &[0, 0, 0, 0])],
+            )
+            .restricted(form(0, &[0, 1, wide, 1]), 3, 3),
+        );
+    }
+
+    #[test]
+    fn flat_index_projection_reads_exactly_what_the_raw_relation_reads() {
+        // Every pair of bounds, empty ones included, around the image.
+        let bounds = |size: i64| -> Vec<(i64, i64)> {
+            (-3..=size + 3)
+                .flat_map(|lower| (lower - 1..=size + 3).map(move |upper| (lower, upper)))
+                .collect()
+        };
+        let cases = [[1u32, 1], [2, 3], [3, 2], [4, 4]]
+            .into_iter()
+            .flat_map(|extents| {
+                let pairs = bounds(i64::from(extents[0] * extents[1]));
+                [-2, 0, 3].into_iter().flat_map(move |constant| {
+                    pairs
+                        .clone()
+                        .into_iter()
+                        .map(move |(lower, upper)| (extents, constant, lower, upper))
+                })
+            });
+        for (extents, constant, lower, upper) in cases {
+            let raw = Coordinates::access(1, &extents, vec![form(2, &[0, 0, 0])]).restricted(
+                form(constant, &[0, i64::from(extents[1]), 1]),
+                lower,
+                upper,
+            );
+            assert_eq!(
+                reads(&raw.clone().without_unused_axes(), &[3], &[5]),
+                reads(&raw, &[3], &[5]),
+                "{extents:?} c={constant} [{lower}, {upper}]"
+            );
+        }
     }
 
     #[test]

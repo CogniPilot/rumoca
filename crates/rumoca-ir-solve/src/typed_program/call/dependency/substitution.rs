@@ -72,13 +72,26 @@ pub(super) struct Substitution<'m> {
     interned: Interned,
     /// Each argument register's relations.
     arguments: HashMap<usize, Vec<Relation>>,
-    /// Composed coordinates per (access, source), `None` when whole.
-    composed: HashMap<(u32, u32), Option<u32>>,
+    /// Each (access, source) composition built so far.
+    composed: HashMap<(u32, u32), Composition>,
     /// Composed relations per (argument register, access).
     reads: HashMap<(usize, Option<u32>), ReadRelations>,
     /// Finished outputs per (summary, output type), while no argument has
     /// been reassigned.
     finished: HashMap<(Vec<SolveCallDependency>, SolveValueType), Vec<SolveCallDependency>>,
+}
+
+/// What composing an access with a source relation gave.
+#[derive(Clone, Copy)]
+enum Composition {
+    /// A dependency on the whole input.
+    Whole,
+    /// These interned coordinates.
+    Exact(u32),
+    /// No coordinates: the access never reaches the source's elements, so
+    /// the read adds no dependency. Kept so it is not composed again, never
+    /// interned and never read.
+    Empty,
 }
 
 /// One read's composed relations: its whole-input runs merged, and its
@@ -237,18 +250,19 @@ impl<'m> Substitution<'m> {
         source: u32,
         compose: &mut impl FnMut(&Coordinates, &Coordinates) -> Result<Option<Coordinates>, E>,
         overflow: &impl Fn() -> E,
-    ) -> Result<Option<u32>, E> {
+    ) -> Result<Composition, E> {
         self.charge(1);
         let relation = compose(
             &self.interned.coordinates[source as usize],
             &self.interned.coordinates[access as usize],
         )?;
-        let coordinates = match relation {
-            Some(relation) => Some(self.interned.id(&relation).ok_or_else(overflow)?),
-            None => None,
+        let composition = match relation {
+            None => Composition::Whole,
+            Some(relation) if relation.is_empty() => Composition::Empty,
+            Some(relation) => Composition::Exact(self.interned.id(&relation).ok_or_else(overflow)?),
         };
-        self.composed.insert((access, source), coordinates);
-        Ok(coordinates)
+        self.composed.insert((access, source), composition);
+        Ok(composition)
     }
 
     fn compose_read<E>(
@@ -271,16 +285,24 @@ impl<'m> Substitution<'m> {
         let mut composed = IndexSet::new();
         for index in 0..self.arguments[&register].len() {
             let (input, count, source) = self.arguments[&register][index];
-            let coordinates = match (access, source) {
+            let composition = match (access, source) {
                 // The callee reads the whole input, or the argument already
                 // depends on all of it.
-                (None, _) | (_, None) => None,
+                (None, _) | (_, None) => Composition::Whole,
                 (Some(access), Some(source)) => match self.composed.get(&(access, source)) {
-                    Some(&coordinates) => coordinates,
+                    Some(&composition) => composition,
                     None => self.compose_new(access, source, compose, overflow)?,
                 },
             };
-            composed.insert((input, count, coordinates));
+            match composition {
+                Composition::Whole => {
+                    composed.insert((input, count, None));
+                }
+                Composition::Exact(coordinates) => {
+                    composed.insert((input, count, Some(coordinates)));
+                }
+                Composition::Empty => {}
+            }
         }
         Ok(composed)
     }
