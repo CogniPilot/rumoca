@@ -1,0 +1,53 @@
+#performanceTimeline{box-sizing:border-box;position:fixed;z-index:12;right:max(10px,env(safe-area-inset-right));bottom:max(58px,env(safe-area-inset-bottom));width:min(490px,calc(100vw - 20px));max-height:calc(100dvh - 72px);overflow:auto;padding:8px 10px;font:12px/1.35 system-ui,sans-serif;overscroll-behavior:contain}
+#performanceTimeline .performance-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#performanceTimeline h2{font-size:15px;margin:0;flex:1}
+#performanceTimeline [data-move]{cursor:grab;touch-action:none;padding-inline:9px}
+#performanceTimeline [data-move]:active{cursor:grabbing}
+#performanceTimeline output{display:block;color:#a4e4d9;margin:3px 0 6px;font:11px ui-monospace,monospace}
+#performanceTimeline output{min-height:2lh}
+@media(max-width:500px){#performanceTimeline output{min-height:3lh}}
+#performanceTimeline{background:#112833;--idle:#354e60;--ink:#162e42bb}
+#performanceTimeline .timing-input{--segment:#ffd49b;--pattern:repeating-linear-gradient(90deg,transparent 0 5px,var(--ink) 5px 7px)}
+#performanceTimeline .timing-control{--segment:#d7bcff;--pattern:repeating-linear-gradient(45deg,transparent 0 4px,var(--ink) 4px 6px)}
+#performanceTimeline .timing-solve{--segment:#f5df80;--pattern:linear-gradient(90deg,var(--ink) 1px,transparent 1px),linear-gradient(var(--ink) 1px,transparent 1px);--tile:5px 5px}
+#performanceTimeline .timing-waves{--segment:#78cfff;--pattern:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6'%3E%3Cpath d='M-3 3Q0 -1 3 3T9 3T15 3' fill='none' stroke='%231b526e' stroke-width='1.4'/%3E%3C/svg%3E");--tile:12px 6px}
+#performanceTimeline .timing-graphics{--segment:#89e2bf;--pattern:conic-gradient(var(--ink) 25%,transparent 0 100%);--tile:5px 5px}
+#performanceTimeline .timing-audio{--segment:#ffc4df;--pattern:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cpath d='M1 4v2m3-4v6m3-8v10' stroke='%23633956' stroke-width='1.4'/%3E%3C/svg%3E");--tile:10px 10px}
+#performanceTimeline .timing-io{--segment:#a0dfe5;--pattern:repeating-linear-gradient(90deg,var(--ink) 0 5px,transparent 5px 8px);--tile:8px 2px;background-repeat:repeat-x;background-position:center}
+#performanceTimeline .timing-other{--segment:#d8dfe3;--pattern:radial-gradient(circle,var(--ink) 1px,transparent 1.4px);--tile:5px 5px}
+#performanceTimeline .timing-idle{--segment:var(--idle)}
+#performanceTimeline .frame-segments{position:relative}
+#performanceTimeline .frame-segments[data-peak]::after{content:"";position:absolute;inset-block:0;left:clamp(0px,var(--peak),calc(100% - 3px));width:3px;box-sizing:border-box;background:white;border-inline:1px solid #132a36;pointer-events:none}
+#performanceTimeline .frame-segments[data-peak="over"]::after{background:#ffdc76;border-color:#172634;width:5px;left:calc(100% - 5px)}
+#performanceTimeline .frame-budget{padding:6px 0 7px;border-bottom:1px solid #63888e66}
+#performanceTimeline .frame-budget header{display:flex;justify-content:space-between;gap:8px;max-width:none;padding:0}
+#performanceTimeline [data-worker-rows]{max-height:min(36dvh,16rem);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-inline:3px}
+#performanceTimeline [data-worker-rows] .frame-budget{padding:3px 0}
+#performanceTimeline [data-worker-rows] .frame-segments{margin:3px 0;height:8px}
+#performanceTimeline [data-worker-rows] header{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:baseline;gap:6px}
+#performanceTimeline [data-worker-rows] header strong{white-space:normal;overflow-wrap:anywhere;line-height:1.15}
+#performanceTimeline [data-worker-rows] header span{font-size:10px}
+#performanceTimeline [data-misses]{color:#bfced3}
+#performanceTimeline [data-misses].has-misses{color:#ffdc76}
+#performanceTimeline .frame-budget header strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#performanceTimeline .frame-budget header span{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:500px){#performanceTimeline .frame-budget:has([data-frame-total]) header{display:block}#performanceTimeline [data-frame-total]{display:block}}
+#performanceTimeline .frame-budget header span{color:#a4e4d9;font:11px ui-monospace,monospace}
+#performanceTimeline .frame-segments{display:flex;margin:5px 0;height:10px;border-radius:4px;overflow:hidden;background:var(--idle)}
+#performanceTimeline .at-deadline header span{color:#ffdc76;font-weight:bold}
+#performanceTimeline .at-deadline .frame-segments{outline:2px solid #ffdc76;outline-offset:1px}
+#performanceTimeline .frame-segments span{display:block;width:var(--share,0%);background-color:var(--segment);background-image:var(--pattern,none);background-size:var(--tile,auto)}
+#performanceTimeline .frame-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:2px 8px}
+#performanceTimeline .frame-legend span{max-width:100%;overflow-wrap:anywhere;font:10px/1.55 ui-monospace,monospace}
+#performanceTimeline .frame-legend span::before{content:"";display:inline-block;width:18px;height:10px;margin-right:5px;background-color:var(--segment);background-image:var(--pattern,none);background-size:var(--tile,auto)}
+#performanceTimeline .frame-legend .timing-io::before{background-repeat:repeat-x;background-position:center}
+#performanceTimeline .performance-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:6px 0}
+#performanceTimeline small{font-size:10px;color:#a4c9ca}
+@media(max-width:620px) and (min-height:540px){#performanceTimeline{bottom:max(52px,env(safe-area-inset-bottom))}}
+/* Pages without the harbor HUD mount the same panel with a button of their own. */
+#performanceTimeline.standalone{color:#e8f4f3;border:1px solid #3d6570;border-radius:8px;bottom:max(46px,env(safe-area-inset-bottom))}
+#performanceTimeline.standalone>output{display:none}
+#performanceTimeline.standalone.on-left{left:max(10px,env(safe-area-inset-left));right:auto}
+#performanceTimeline.standalone :is(button,select){font:inherit;color:inherit;background:#1d4150;border:1px solid #4e7d88;border-radius:5px;padding:2px 8px}
+#performanceInstrument.timing-toggle{position:fixed;z-index:12;right:max(10px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));font:12px system-ui,sans-serif;color:#e8f4f3;background:#112833;border:1px solid #3d6570;border-radius:6px;padding:5px 10px;cursor:pointer}
+#performanceInstrument.timing-toggle.in-page{position:static;margin-inline:auto 12px}

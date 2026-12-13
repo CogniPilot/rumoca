@@ -1,6 +1,9 @@
 import {heldVessel, worlds as presented} from './worlds.mjs';
 
-const environmentContract = /\bextends\s+Rumoca\.Simulation\.PartialEnvironment\b/;
+// A /sim world is a robotics-layer world: Robotics.Scenario constrains its
+// Environment to EarthWorld, so a world on the bare Core alone could not be
+// placed in a scenario and is not listed.
+const environmentContract = /\bextends\s+Rumoca\.Simulation\.Robotics\.EarthWorld\b/;
 
 // The worlds this viewer can launch: the worlds it presents whose model is in
 // the catalog, declares the environment contract, and has at least one of its
@@ -27,7 +30,7 @@ export async function simWorlds(catalog, readSource, table = presented) {
 }
 
 const spawnId = /^[a-z0-9-]*$/i;
-const scenario = /^model\s+RumocaSimScenario\s+extends\s+Rumoca\.Simulation\.Scenario\s*\(\s*redeclare\s+model\s+Environment\s*=\s*([\w.]+)\s*,\s*redeclare\s+model\s+PlatformType\s*=\s*([\w.]+)\s*\)\s*;\s*parameter\s+Boolean\s+multiplayer\s*=\s*(true|false)\s*;\s*parameter\s+String\s+spawnPoint\s*=\s*"([a-zA-Z0-9-]*)"\s*;\s*end\s+RumocaSimScenario\s*;$/;
+const scenario = /^model\s+RumocaSimScenario\s+extends\s+Rumoca\.Simulation\.Robotics\.Scenario\s*\(\s*redeclare\s+model\s+Environment\s*=\s*([\w.]+)\s*,\s*redeclare\s+model\s+PlatformType\s*=\s*([\w.]+)\s*\)\s*;\s*parameter\s+Boolean\s+multiplayer\s*=\s*(true|false)\s*;\s*parameter\s+String\s+spawnPoint\s*=\s*"([a-zA-Z0-9-]*)"\s*;\s*end\s+RumocaSimScenario\s*;$/;
 
 export function writeScenario(world, system, multiplayer, spawnPoint) {
   const model = world?.bindings.get(system);
@@ -35,7 +38,7 @@ export function writeScenario(world, system, multiplayer, spawnPoint) {
   if (!model || !spawnId.test(spawnPoint)) throw new Error('Choose a world, a compatible system and a spawn point.');
   return [
     'model RumocaSimScenario',
-    '  extends Rumoca.Simulation.Scenario(',
+    '  extends Rumoca.Simulation.Robotics.Scenario(',
     '    redeclare model Environment = ' + world.model + ',',
     '    redeclare model PlatformType = ' + model + ');',
     '  parameter Boolean multiplayer = ' + (multiplayer ? 'true' : 'false') + ';',

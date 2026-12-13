@@ -1,7 +1,4 @@
-PartialEnvironment
-PartialSystem
-SurfaceContactInputs
-UniformEnvironment
-FieldProbe
-Scenario
+Core
+Robotics
 FMI3
+Examples

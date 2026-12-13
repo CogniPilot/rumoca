@@ -1,6 +1,6 @@
 within Rumoca.Systems.GroundVehicle.Defender110;
 model Drive "Defender110 driven through simulation inputs in a chosen world"
-  extends Rumoca.Simulation.Scenario(
+  extends Rumoca.Simulation.Robotics.Scenario(
     redeclare model PlatformType = System(drive=drive,brake=brake,steering=steering,boost=boost,
       reverseRequest=reverseRequest,final nBodies=nBodies,bodies=bodies,bodyId=bodyId));
   parameter Integer nBodies(min=0)=0 "Other vehicles this one can be told of";

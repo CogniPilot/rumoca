@@ -4,8 +4,8 @@ model LevelGroundDrive "Pull away, turn right, brake to a stop and reverse on le
     drive=if time<6 or time>=14 then 1 else 0,
     steering=if time>=3 and time<6 then 1 else 0,
     brake=if time>=6 and time<14 then 1 else 0,
-    reverseRequest=if time>=12 then 1 else 0,
-    air=zeros(4,3),water=zeros(4,3),surface=zeros(4),terrain=zeros(4));
+    reverseRequest=if time>=12 then 1 else 0);
+  inner Rumoca.Simulation.Robotics.UniformWorld world(floorHeight=0) "Level, dry ground with still air";
   Real east(unit="m")=system.plant.chassisENU[1];
   Real north(unit="m")=system.plant.chassisENU[2];
   Real heading(unit="rad")=system.plant.attitude[1] "Clockwise from north";

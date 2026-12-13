@@ -59,6 +59,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
   Real contactMomentWorld[3]=zeros(3);
   Real fluidForceWorld[3]=zeros(3);
   Real windWorld[3] = zeros(3) "Wind velocity ENU [m/s]";
+  Real contactElevation(unit="m") = groundAltitude "Terrain elevation the landing legs touch [m]";
   output Real aerodynamicDrag[3] = exposedFraction*dynamics.drag_b "Body FLU force [N]";
   Systems.Multirotor.Rdd2.ControllerInterfaces.MotorCommandInput commands;
   Avionics.ImuSampleOutput imu;
@@ -72,7 +73,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
 
 protected
   RigidBody.Flight.QuadrotorPlant dynamics(
-    contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
+    contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,contactElevation=contactElevation,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,
     gravity = gravity_m_s2,

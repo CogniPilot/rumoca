@@ -31,7 +31,7 @@ export const worlds = Object.freeze({
   },
   city: {
     model: 'Rumoca.Worlds.City.World',
-    page: './worlds/city/',
+    page: './city.html',
     protocol: './worlds/city/protocol.mjs',
     systems: {
       defender: 'GroundVehicle.Defender110',

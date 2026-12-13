@@ -3,7 +3,7 @@ within Rumoca.Systems.Humanoid.Microduck;
 model ArticulatedPlant "Clocked 15-hinge robot driven by the contacts and loads of its environment"
   import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
   extends PartialArticulatedPlant(final physicsStepsPerTick=1);
-  extends Rumoca.Simulation.SurfaceContactInputs;
+  extends Rumoca.Simulation.Robotics.SurfaceContactInputs;
   replaceable function sampleScene = SceneQuery.useExternalInputs constrainedby SceneQuery.queryScene
     "Evaluate scene contacts and applied loads at the start of the physics step";
 

@@ -1,0 +1,18 @@
+# RDD2 parameters for ArduPilot Copter, applied after ArduPilot's own default copter.parm (which the
+# page fetches from upstream at the build's commit; it is not part of this repository).
+# RDD2 airframe on ArduPilot's quad X (the page remaps motor order to RDD2's FR, RR, RL, FL).
+FRAME_CLASS 1
+FRAME_TYPE 1
+# Thrust curve derived from the rumoca RDD2 plant, not tuned by hand:
+#   motors command rotor speed linearly and thrust = k*w^2, so thrust ~ u^2      -> MOT_THST_EXPO 1.0
+#   hover thrust fraction = m*g / (4*k*w_max^2) = 2*9.80665 / (4*8.54858e-6*1100^2) = 0.474
+MOT_THST_EXPO 1.0
+MOT_THST_HOVER 0.474
+MOT_HOVER_LEARN 2
+# The simulator supplies RC (standard SITL); its mode switch sits low, so make that position GUIDED.
+FLTMODE1 4
+# Telemetry rates for the page.
+SR0_POSITION 10
+SR0_EXTRA1 10
+SR0_EXTRA2 10
+SR0_EXT_STAT 2

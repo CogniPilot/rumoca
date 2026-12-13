@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Systems.MarineAnimal.MantaRay;
 model Plant "Mobuliform swimming, gliding and surface breaches in an ENU harbor"
+  import Rumoca.Marine.Wreck.MantaContact;
   parameter Boolean enableContacts=true "Resolve geometric contacts with the environment" annotation(Evaluate=true);
   parameter Real span(unit="m")=5.5,mass(unit="kg")=420,wingArea(unit="m2")=5.8;
   parameter Real fullSwimSpeed(unit="m/s")=3.5, sprintSwimSpeed(unit="m/s")=7;
@@ -237,7 +238,11 @@ equation
   rateBias={ct*state[11]*state[10],sr*state[12]*state[11]+(ct*cr*state[12]-st*sr*state[11])*state[10],
     cr*state[12]*state[11]-(ct*sr*state[12]+st*cr*state[11])*state[10]};
   angular=acc[1:3]-rateBias;
-  der(x[1:3])=state[4:6];der(x[4:6])=acc[4:6];der(x[7:9])=state[10:12];
+  // Element-wise in a loop: rumoca refuses a range-sliced derivative of a partly
+  // differentiated array (EF004).
+  for i in 1:3 loop
+    der(x[i])=state[i+3];der(x[i+3])=acc[i+3];der(x[i+6])=state[i+9];
+  end for;
   der(x[10])=(sr*angular[2]+cr*angular[3])/pc;
   der(x[11])=-cr*angular[2]+sr*angular[3];
   der(x[12])=angular[1]-st*(sr*angular[2]+cr*angular[3])/pc;

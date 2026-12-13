@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {requireWebGL2} from './webgl-probe.mjs';
 
 // Chooses City on the setup page, starts it, and drives the Defender with the
 // keyboard. The drive is judged on the model's outputs as the page reports
@@ -12,6 +13,12 @@ const browser = await chromium.launch({
   // The page draws with WebGL; a headless browser may need to be told how.
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
+try {
+  await requireWebGL2(browser);
+} catch (error) {
+  await browser.close();
+  throw error;
+}
 try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 960, height: 600}});
   const page = await context.newPage();
@@ -40,13 +47,13 @@ try {
     [['defender', 'Defender 110', false]]);
   assert.equal(await page.$eval('#pickFleet', button => button.disabled), false, 'City offers multiplayer');
   record = true;
-  await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), page.click('#launchFleet')]);
+  await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/city.html')), page.click('#launchFleet')]);
   assert.equal(new URL(page.url()).searchParams.get('system'), 'defender');
 
   const state = () => page.$eval('#readout', readout => ({...readout.dataset}));
   const until = (test, what) => page.waitForFunction(test, null, {timeout: 120000, polling: 250})
     .catch(async () => { throw new Error(what + ' did not happen; state ' + JSON.stringify(await state())); });
-  await until(() => !document.getElementById('readout').hidden, 'the City page starting');
+  await until(() => document.getElementById('startupScreen').hidden, 'the City page starting');
   const start = await state();
   assert.ok(['Red', 'Amber', 'Green'].includes(start.northSouth) && ['Red', 'Amber', 'Green'].includes(start.eastWest), 'both signals show an aspect');
 
@@ -56,11 +63,12 @@ try {
   const moving = await state();
   assert.ok(Math.hypot(moving.east - start.east, moving.north - start.north) > 2, 'the vehicle travelled');
   await page.keyboard.down('KeyD');
-  await page.waitForFunction(heading => Number(document.getElementById('readout').dataset.heading) > heading + 0.3, Number(moving.heading), {timeout: 120000, polling: 250});
+  // The readout's yaw is the Rendered pose's, counterclockwise from east, so steering right lowers it.
+  await page.waitForFunction(yaw => Number(document.getElementById('readout').dataset.yaw) < yaw - 0.3, Number(moving.yaw), {timeout: 120000, polling: 250});
   await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
   const turned = await state();
-  assert.ok(turned.heading - moving.heading > 0.3, 'steering right turns the heading clockwise');
+  assert.ok(moving.yaw - turned.yaw > 0.3, 'steering right turns the vehicle clockwise');
   await page.keyboard.down('KeyS');
   await until(() => Math.abs(Number(document.getElementById('readout').dataset.speed)) < 0.05, 'braking to a stop');
   await page.keyboard.up('KeyS');

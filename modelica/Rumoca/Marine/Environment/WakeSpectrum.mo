@@ -269,7 +269,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     output Real wr[n,n],wi[n,n],displacedR[n,n],displacedI[n,n],tile[n,n],probe[3],load[3],wake[n,n];
   protected
     Real rowR[n],rowI[n],windR[n],windI[n],sourceR[n],sourceI[n],dx,kx,ky,k,omega,c,s,atten,along,across,ex,ny,a,b,amplitude,phase,slope;
-    Integer mx,my,wetStrips,oppositeRow,opposite[n];
+    Integer mx,my,wetStrips,oppositeRow,oppositeColumn,opposite[n];
     Real km,peak,windSpeed,directional,seed,trial,gainX[n],gainY[n],rowGain[n];
     Real modeR,modeI,windModeR,windModeI;
     Real sr,si,mr,mi,stripR,stripI,momentArm,crossTerm,forceScale;
@@ -277,6 +277,8 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     Real armAlong[12],armAcross[12],stripLength[12],stripWidth[12],stripDraft[12],sectionVolume[12];
     Real waveNumber[n],cosHeading,sinHeading,cosPitch,sinPitch,cosHeel,sinHeel;
     Real re[n,n],im[n,n],packedR[n,n],packedI[n,n],unused[n,n];
+    Real momentReal[div(n,2),n],momentImaginary[div(n,2),n];
+    Real momentRowReal[n],momentRowImaginary[n];
   algorithm
     // OceanRace supplies incident waves separately. With wake radiation off
     // and no wind here, every spectral mode and the inverse transform are zero.
@@ -320,29 +322,45 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     end if;
     re:=zeros(n,n);im:=zeros(n,n);displacedR:=oldR;displacedI:=oldI;
     wr:=prevR;wi:=prevI;
+    opposite:={1+mod(1-i,n) for i in 1:n};
+    momentReal:=zeros(div(n,2),n);momentImaginary:=zeros(div(n,2),n);
     for j in 1:n loop
+      my:=if j<=div(n,2) then j-1 else j-1-n;
+      oppositeRow:=opposite[j];
       sourceR:=zeros(n);sourceI:=zeros(n);
+      momentRowReal:=zeros(n);momentRowImaginary:=zeros(n);
       rowR:=prevR[j,:];rowI:=prevI[j,:];windR:=zeros(n);windI:=zeros(n);
       for i in 1:n loop
         mx:=if i<=div(n,2) then i-1 else i-1-n;
-        my:=if j<=div(n,2) then j-1 else j-1-n;
         kx:=waveNumber[i];ky:=waveNumber[j];k:=sqrt(kx^2+ky^2);
         sr:=0;si:=0;mr:=0;mi:=0;
         omega:=sqrt(9.80665*k*tanh(k*h));
         if active then
           // A Nyquist component has no signed direction on this even grid.
           if localHull and abs(mx)<div(n,2) and abs(my)<div(n,2) then
-            ka:=kx*cosHeading+ky*sinHeading;kb:=-kx*sinHeading+ky*cosHeading;
-            for strip in 1:wetStrips loop
-              // Match each strip's volume and rectangular second moments.
-              // Submerged sources radiate less energy at short wavelengths.
-              weight:=sectionVolume[strip]/dx^2*exp(-.5*k*stripDraft[strip]-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24);
-              stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-              stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
-              sr:=sr+stripR;si:=si+stripI;
-              momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
-              mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
-            end for;
+            if my<0 then
+              // Real displacement gives conjugate sources at opposite wave vectors.
+              // The yaw moment also includes an odd lever arm.
+              oppositeColumn:=opposite[i];
+              sr:=displacedR[oppositeRow,oppositeColumn];
+              si:=-displacedI[oppositeRow,oppositeColumn];
+              mr:=-momentReal[oppositeRow,oppositeColumn];
+              mi:=momentImaginary[oppositeRow,oppositeColumn];
+            else
+              ka:=kx*cosHeading+ky*sinHeading;kb:=-kx*sinHeading+ky*cosHeading;
+              for strip in 1:wetStrips loop
+                // Match each strip's volume and rectangular second moments.
+                // Submerged sources radiate less energy at short wavelengths.
+                weight:=sectionVolume[strip]/dx^2*exp(-.5*k*stripDraft[strip]-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24);
+                stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
+                stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                sr:=sr+stripR;si:=si+stripI;
+                momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
+                mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
+              end for;
+              momentRowReal[i]:=mr;
+              momentRowImaginary[i]:=mi;
+            end if;
           end if;
           c:=cos(omega*dt);s:=sin(omega*dt);
           atten:=exp(-dt*loss*(1+.08*k^2));
@@ -383,6 +401,10 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
         end if;
         windR[i]:=windModeR;windI[i]:=windModeI;
       end for;
+      if j<=div(n,2) and active and localHull then
+        momentReal[j,:]:=momentRowReal;
+        momentImaginary[j,:]:=momentRowImaginary;
+      end if;
       displacedR[j,:]:=sourceR;displacedI[j,:]:=sourceI;
       wr[j,:]:=rowR;wi[j,:]:=rowI;re[j,:]:=rowR+windR;im[j,:]:=rowI+windI;
     end for;
@@ -418,7 +440,6 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       // The Hermitian part of each spectrum reconstructs a real field.
       // Put the total sea in the real channel and the hull wake in the
       // imaginary channel to recover both fields in one inverse FFT.
-      opposite:={1+mod(1-i,n) for i in 1:n};
       for j in 1:n loop
         oppositeRow:=opposite[j];
         packedR[j,:]:={.5*(re[j,i]+re[oppositeRow,opposite[i]]-wi[j,i]+wi[oppositeRow,opposite[i]]) for i in 1:n};
@@ -442,7 +463,7 @@ equation
   end if;
   when sample(0,dt) then
     wakeActive=omitWake<.5;
-    sourceStrips=hullSource(east,north,heading,heel,pitch,stations,separation,volume);
+    sourceStrips=hullSource(pre(east),pre(north),pre(heading),pre(heel),pre(pitch),stations,separation,pre(volume));
     priorPeers=peers;
     for peer in 1:4 loop
       for axis in 1:2 loop
@@ -452,13 +473,13 @@ equation
     end for;
     // Both responses use the same forward transform of the received sources.
     (peerForcingR,peerForcingI,receivedPeer)=peerForcing(peers,pre(priorPeers),driftE,driftN,
-      pre(priorDrift),east,north,period,wakeActive);
+      pre(priorDrift),pre(east),pre(north),period,wakeActive);
     // A vehicle without a hull has zero radiation until a peer deposits a wake.
     // Keep evolving incoming waves after the peer has left until wakes are reset.
     radiationActive=wakeActive and (localHull or receivedPeer or pre(radiationActive));
     (modesR,modesI,displacementR,displacementI,height,incident,waveLoad,wakeHeight)=step(
-      pre(modesR),pre(modesI),pre(displacementR),pre(displacementI),volume,stations,beamHalf,separation,
-      east-driftE,north-driftN,heading,heel,pitch,windEast,windNorth,seaAmplitude,
+      pre(modesR),pre(modesI),pre(displacementR),pre(displacementI),pre(volume),stations,beamHalf,separation,
+      pre(east)-driftE,pre(north)-driftN,pre(heading),pre(heel),pre(pitch),windEast,windNorth,seaAmplitude,
       period,depth,dt,decay,time+seaClockOffset,time<dt/2 or not pre(wakeActive),
       peerForcingR,peerForcingI,radiationActive,localHull,edgeDamping);
     // Retain the total radiation for rendering and wave pressure. Only the
@@ -467,6 +488,6 @@ equation
       peerForcingR,peerForcingI,period,depth,dt,decay,
       separatePeerSurface and wakeActive and (pre(peerWakeActive) or receivedPeer));
     sectionHeight=sampleSections(if separatePeerSurface then peerHeight else height,
-      east-driftE,north-driftN,heading,heel,pitch,stations,separation,period);
+      pre(east)-driftE,pre(north)-driftN,pre(heading),pre(heel),pre(pitch),stations,separation,period);
   end when;
 end WakeSpectrum;

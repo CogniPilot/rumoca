@@ -6,7 +6,7 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
   constant Real halfWidth(unit="m") = 1.996/2 "The Defender's body half width";
 
   model Car "A Defender on level ground that is told of two other vehicles"
-    extends Rumoca.Simulation.Scenario(
+    extends Rumoca.Simulation.Robotics.Scenario(
       redeclare model PlatformType = Defender.System(drive=drive, initialState=initialState, final nBodies=2, bodies=others, bodyId=id));
     parameter Real initialState[21] = zeros(21) "East, north and heading first";
     parameter Real id = 1 "No other vehicle in a test has it";
@@ -19,7 +19,7 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
   end Car;
 
   model Contract "A system states no body and receives none unless it says so"
-    extends Rumoca.Simulation.Scenario;
+    extends Rumoca.Simulation.Robotics.Scenario;
   equation
     assert(system.nBodies == 0 and size(system.bodies, 1) == 0, "A system receives no bodies by default");
     assert(max(abs(system.body)) == 0, "A system with no solid states a row of zero extent");
@@ -36,7 +36,7 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
 
   model EmptyRows "Rows of zero extent are no body, wherever the vehicle is"
     Car told(drive=1, initialState=cat(1, {0, -10, 0}, zeros(18))) "Its two rows are empty";
-    Rumoca.Simulation.Scenario untold(
+    Rumoca.Simulation.Robotics.Scenario untold(
       redeclare model PlatformType = Defender.System(drive=1, initialState=cat(1, {0, -10, 0}, zeros(18)))) "Receives no rows at all";
     Real northUntold(unit="m") = untold.system.sites[1,2] "A front wheel of the vehicle that receives no rows";
     Real northTold(unit="m") = told.system.sites[1,2];
@@ -134,7 +134,7 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
   end SharedId;
 
   model WallAndBody "A vehicle pressed toward a wall by another vehicle stays out of the wall"
-    extends Rumoca.Simulation.Scenario(
+    extends Rumoca.Simulation.Robotics.Scenario(
       redeclare model Environment = Rumoca.Worlds.City.World,
       redeclare model PlatformType = Defender.System(drive=1, initialState=cat(1, {20, 6}, zeros(19)), final nBodies=1,
         bodies={{20, Layout.frontageOffset - 3*halfLength + 0.5, 0, halfLength, halfWidth, 1, pi/2, 9}}));

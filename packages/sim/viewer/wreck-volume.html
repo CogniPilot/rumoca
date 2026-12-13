@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml">
+<title>Yatush 3D flow · Rumoca Sim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1e27;color:#e6f4f1;font:15px system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:auto minmax(0,1fr);height:100dvh}
+header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid #345662}
+h1{font:normal clamp(22px,3vw,32px) Georgia,serif;margin:0}a{color:#91ddcf}section{min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+aside{display:flex;flex-direction:column;gap:16px;overflow:auto;background:#102b36;padding:18px}
+label,fieldset{display:grid;gap:5px}fieldset{border:0;padding:0;margin:0;gap:12px}.check{display:block}
+select,button{font:inherit;color:inherit;background:#183e4b;border:1px solid #56828b;border-radius:4px;padding:7px}button{cursor:pointer}
+progress{width:100%;accent-color:#83d8c7}legend{padding:0 0 8px;font-weight:600}input{accent-color:#83d8c7}input[type=range]{width:100%;margin:0}.scale{display:flex;align-items:center;gap:6px;font-size:13px}.ramp{width:100px;height:9px;background:linear-gradient(90deg,#56a6f0,#51e0ba,#f8d86a,#ff784f)}.ramp.spin{background:linear-gradient(90deg,#294683,#997ac2,#f4ab72,#ff574d)}p,output{margin:0;line-height:1.45;color:#c0d5d9}small{line-height:1.4}#status[data-error=true]{color:#ffae8f}[hidden]{display:none!important}
+@media(max-width:720px){main{display:flex;flex-direction:column;height:auto}section{height:58dvh;min-height:320px}aside{overflow:visible;display:grid;grid-template-columns:1fr 1fr}aside>p,aside>output,aside>fieldset,.legend,aside>small{grid-column:1/-1}}
+</style></head><body><main>
+<header><h1>Yatush 3D startup flow</h1><a id="meshLink" href="./wreck-mesh.html?region=door">Yatush mesh inspector</a></header>
+<section><canvas id="volume" tabindex="0" aria-label="Orbit the three-dimensional Yatush wreck and water velocity arrows"></canvas></section>
+<aside>
+<label>Wreck <select id="site"></select></label>
+<fieldset><legend>Incident current</legend>
+<label>Speed <output id="speedValue">0.204 m/s</output><input id="speed" type="range" min="0" max="3.5" step="0.001" value="0.204"></label>
+<label>Direction of travel <output id="bearingValue">78.69° true</output><input id="bearing" type="range" min="0" max="359" step="0.01" value="78.69"></label>
+<button id="compute" type="button" disabled>Recompute flow</button>
+<progress id="progress" max="100" hidden aria-label="Flow recomputation"></progress>
+<output id="computeStatus" role="status">Showing 0.204 m/s toward 78.69° true.</output></fieldset>
+<label>Focus <select id="focus"><option value="hull">Whole wreck</option><option value="door">Cabin entrance</option></select></label>
+<button id="tour" type="button" disabled>Sub fly-through</button>
+<fieldset id="tourControls" hidden><label>Stern to foredeck <output id="tourDistance"></output><input id="travel" type="range" min="0" max="1000" value="0"></label><button id="playTour" type="button">Pause fly-through</button></fieldset>
+<label>Display <select id="mode"><option value="volume">Full volume</option><option value="cut">Cutaway</option><option value="slice">Filled flow slice</option></select></label>
+<fieldset id="plane" hidden>
+<label>Azimuth <output id="azimuthValue"></output><input type="range" id="azimuth" min="0" max="359" value="0"></label>
+<label>Elevation <output id="elevationValue"></output><input type="range" id="elevation" min="-90" max="90" value="90"></label>
+<label>Plane offset <output id="depthValue"></output><input type="range" id="depth" min="-18" max="18" value="0" step=".05"></label>
+</fieldset>
+<label>Color by <select id="quantity"><option value="speed">Velocity magnitude</option><option value="curl" disabled>Vorticity magnitude</option></select></label>
+<label>Arrow density <select id="density"><option value="2">Sparse</option><option value="1.3" selected>Balanced</option><option value=".60">Dense</option><option value=".36">Very dense</option></select></label>
+<label>Streamline density <select id="lineCount"><option value="200">Sparse</option><option value="640" selected>Balanced</option><option value="1200">Dense</option><option value="2400">Very dense</option></select></label>
+<label class="check"><input id="bed" type="checkbox" checked> Show seabed</label>
+<label>Hull surface <select id="hullSurface"><option value="survey">Survey photographs</option><option value="wall">Fitted CFD wall</option></select></label>
+<label>Hull transparency <output id="opacityValue">25%</output><input id="transparency" type="range" min="0" max="100" value="25"></label>
+<label class="check"><input id="wall" type="checkbox" checked> Show wreck</label>
+<label class="check"><input id="arrows" type="checkbox"> Velocity arrows</label>
+<label class="check"><input id="streams" type="checkbox" checked> Streamlines</label>
+<label class="check"><input id="particles" type="checkbox" checked> Flow particles</label>
+<label>Particle playback <select id="rate"><option value="1">1×</option><option value="4">4×</option><option value="12" selected>12×</option></select></label>
+<div class="legend"><b id="legendTitle">Water speed</b><div class="scale"><span id="low">0</span> <span id="ramp" class="ramp"></span> <span id="upper">≥0.5 m/s</span></div></div>
+<small id="curlNote" hidden>Logarithmic scale spans the 5th to 95th percentile of positive vorticity in the selected region. Gray marks cells with insufficient independent neighbors for a curl estimate.</small>
+<output id="status" role="status">Loading fitted-mesh velocities…</output>
+<output id="sectionStatus" hidden></output>
+<output id="probe">Click or tap an arrow to read its east, north and up velocity.</output>
+<button id="reset" type="button">Reset camera</button>
+<small>Drag to orbit. Scroll or pinch to zoom. Right-drag to pan.</small>
+<p id="method"></p>
+<a href="./index.html">Rumoca Sim</a>
+</aside></main><script src="./atmosphere.js"></script><script src="./bathymetry.js"></script><script src="./visuals.js"></script><script type="module" src="./wreck-volume.mjs"></script></body></html>

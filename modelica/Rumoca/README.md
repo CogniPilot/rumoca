@@ -57,7 +57,7 @@ end Example;
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
-| `Simulation` | Compose a system and an environment in a common east-north-up frame |
+| `Simulation` | Entities, Components, Systems and Resources: a domain-neutral core and a robotics layer |
 | `Systems` | Complete systems grouped by platform type |
 | `Tests` | Assertion-based tests for the reusable Modelica libraries |
 | `Vision` | Calibrated visual acquisition, matching and registration |
