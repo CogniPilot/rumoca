@@ -554,7 +554,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool memory_row[{{ ndisc }}] = { {% for row in ev.condition_memory_rows %}{{ "true" if row else "false" }},{% endfor %} };
 {{- event_scratch("values", fmi_event_workspace.discrete) }}
-{{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
+{{- discrete_row_values(solve, prefix, outline, fmi_event_workspace) }}
 {%- endif %}
 {%- if nguard > 0 %}
     /* guarded_assignments.rs: every guarded owner reads the same snapshot as
@@ -658,7 +658,7 @@ static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) 
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool observed[{{ ndisc }}] = { {% for row in ev.observation_rows %}{{ "true" if row else "false" }},{% endfor %} };
 {{- event_scratch("values", fmi_event_workspace.discrete) }}
-{{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
+{{- discrete_row_values(solve, prefix, outline, fmi_event_workspace) }}
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (!observed[d]) continue;
         *changed |= memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;

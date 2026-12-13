@@ -68,15 +68,15 @@ impl Object for EventRegions {
                 .catalog
                 .bodies()
                 .iter()
-                .zip(self.workspaces.iter().copied())
-                .map(|(program, workspace)| {
+                .enumerate()
+                .map(|(index, program)| {
                     Value::from_object(ConditionalBody(
                         solve::LinearOp::FunctionConditional {
                             dst_start: 0,
                             capture_start: 0,
                             program: Arc::clone(program),
                         },
-                        Some(workspace),
+                        self.workspaces.get(index).copied(),
                     ))
                 })
                 .collect();
@@ -92,9 +92,10 @@ impl Object for EventRegions {
 }
 
 pub(super) fn catalog_value(discrete: &solve::DiscreteSolveSystem) -> Value {
-    EventRegions::new(discrete)
-        .map(Value::from_object)
-        .unwrap_or_default()
+    Value::from_object(EventRegions {
+        catalog: solve::ConditionalRegionCatalog::derive(discrete),
+        workspaces: Vec::new(),
+    })
 }
 
 #[cfg(test)]
