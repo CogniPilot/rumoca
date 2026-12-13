@@ -38,6 +38,7 @@ fn hydrated_omc_trace_is_normalized_at_the_producer_boundary() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("cached.json");
     let trace = SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some("Clocked".to_string()),
         times: vec![0.298, 0.3, 0.3, 0.299_999_999_999_999_9, 0.304],
@@ -485,6 +486,7 @@ fn cached_success_without_materialized_trace_source_is_not_reusable() {
     write_pretty_json(
         &omc_trace_dir.join(format!("{model_name}.json")),
         &SimTrace {
+            required_channels: Vec::new(),
             experiment: None,
             model_name: Some(model_name.to_string()),
             times: vec![0.0],
@@ -625,6 +627,7 @@ fn quantify_trace_differences_rejects_error_status_model_with_stale_traces() {
     };
     let model_name = "Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine".to_string();
     let trace = SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some(model_name.clone()),
         times: vec![0.0, 0.5, 1.0],
@@ -704,6 +707,7 @@ fn quantify_trace_differences_rejects_undeclared_omc_trace_file() {
     };
     let model_name = "Modelica.Blocks.Examples.PID_Controller".to_string();
     let trace = SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some(model_name.clone()),
         times: vec![0.0, 1.0],
@@ -765,6 +769,7 @@ fn quantify_trace_differences_rejects_undeclared_omc_trace_file() {
 #[test]
 fn trace_output_summary_rolls_up_initial_condition_stats() {
     let rumoca = SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
@@ -777,6 +782,7 @@ fn trace_output_summary_rolls_up_initial_condition_stats() {
         certification_profile: None,
     };
     let omc = SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
@@ -816,6 +822,7 @@ fn trace_output_summary_rolls_up_initial_condition_stats() {
 #[test]
 fn trace_output_summary_does_not_call_missing_initial_evidence_accurate() {
     let trace = |start| SimTrace {
+        required_channels: Vec::new(),
         experiment: None,
         model_name: Some("M".to_string()),
         times: vec![start, 1.0],

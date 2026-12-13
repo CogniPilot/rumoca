@@ -65,6 +65,9 @@ pub enum CoverageGap {
         last_value_time: f64,
         trace_end: f64,
     },
+    /// A channel the model requires (a source state or output, by the model's
+    /// own scalar naming) that the trace does not record at all.
+    MissingChannel { channel: String },
     /// Both traces name the experiment they ran, and the two differ: they are
     /// runs of different experiments, so neither range is compared. Recorded
     /// on Rumoca's side, so the model cannot pass on it.
@@ -140,6 +143,28 @@ pub(super) fn range_gaps(rumoca: &SimTrace, reference: &SimTrace) -> Vec<(TraceS
     gaps
 }
 
+/// The `required` channels that `recorded` lacks, in order. A projection of a
+/// trace keeps exactly these, so every batch of one trace names the same
+/// missing channels as the whole trace does.
+pub fn missing_required_channels(required: &[String], recorded: &[String]) -> Vec<String> {
+    let recorded = recorded.iter().collect::<std::collections::HashSet<_>>();
+    required
+        .iter()
+        .filter(|channel| !recorded.contains(channel))
+        .cloned()
+        .collect()
+}
+
+/// Rumoca's missing required channels: each one fails the model. (The
+/// reference side is not checked: a reference omits non-public variables, and
+/// the model does not yet say which those are.)
+pub(super) fn missing_channel_gaps(rumoca: &SimTrace) -> Vec<(TraceSide, CoverageGap)> {
+    missing_required_channels(&rumoca.required_channels, &rumoca.names)
+        .into_iter()
+        .map(|channel| (TraceSide::Rumoca, CoverageGap::MissingChannel { channel }))
+        .collect()
+}
+
 /// `channel`'s null tail in one trace (`times`, `values`), if it has one: no
 /// value after some time while the trace runs on. A channel with no value at
 /// all is a null tail from the trace's start.
@@ -170,6 +195,7 @@ mod tests {
 
     fn trace(times: &[f64]) -> SimTrace {
         SimTrace {
+            required_channels: Vec::new(),
             experiment: None,
             model_name: None,
             times: times.to_vec(),
@@ -268,6 +294,28 @@ mod tests {
         // The same request up to roundoff is one experiment.
         let same = run(&[0.0, 1.0, 2.0], 0.0, 2.0 + 1e-9);
         assert!(range_gaps(&candidate, &same).is_empty());
+    }
+
+    #[test]
+    fn a_required_channel_the_trace_does_not_record_is_missing() {
+        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            missing_required_channels(&names(&["x", "y[1]", "y[2]"]), &names(&["y[2]", "x"])),
+            names(&["y[1]"])
+        );
+        assert!(missing_required_channels(&names(&["x"]), &names(&["x", "z"])).is_empty());
+        let mut candidate = trace(&[0.0, 1.0]);
+        candidate.names = names(&["x"]);
+        candidate.required_channels = names(&["x", "y"]);
+        assert_eq!(
+            missing_channel_gaps(&candidate),
+            vec![(
+                TraceSide::Rumoca,
+                CoverageGap::MissingChannel {
+                    channel: "y".to_string(),
+                }
+            )]
+        );
     }
 
     #[test]

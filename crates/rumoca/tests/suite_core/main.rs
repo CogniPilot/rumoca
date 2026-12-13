@@ -398,6 +398,7 @@ mod replaceable_function_redeclare;
 mod replaceable_function_selection;
 mod replaceable_package_members;
 mod requested_states;
+mod required_trace_channels;
 mod root_time_event_coincidence;
 mod row_arithmetic_profile;
 mod sample_tick_pulses;

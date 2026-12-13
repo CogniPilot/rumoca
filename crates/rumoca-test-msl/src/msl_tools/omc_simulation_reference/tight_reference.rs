@@ -402,6 +402,7 @@ mod tests {
             })
             .collect();
         SimTrace {
+            required_channels: Vec::new(),
             experiment: None,
             model_name: None,
             times,

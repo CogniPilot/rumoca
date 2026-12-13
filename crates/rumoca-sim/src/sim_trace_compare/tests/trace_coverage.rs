@@ -121,3 +121,24 @@ fn a_candidate_that_starts_late_fails_instead_of_agreeing() {
     );
     assert_eq!(band(&metric), AgreementBand::Deviation);
 }
+
+#[test]
+fn a_candidate_that_omits_a_required_channel_fails_instead_of_agreeing() {
+    // The review's "omit y" control: x agrees everywhere and y, which the
+    // model requires, is not recorded at all, so only x would be scored.
+    let mut candidate = trace("M", vec![0.0, 1.0, 2.0, 3.0], vec!["x"], vec![vec![1.0; 4]]);
+    candidate.required_channels = vec!["x".to_string(), "y".to_string()];
+    let metric = compare_model_traces("M", &candidate, &reference(), None).expect("compare");
+    assert_eq!(
+        metric.candidate_coverage_gaps,
+        vec![CoverageGap::MissingChannel {
+            channel: "y".to_string(),
+        }]
+    );
+    assert_eq!(band(&metric), AgreementBand::Deviation);
+    // The control: recording every required channel leaves no gap.
+    let mut complete = reference();
+    complete.required_channels = vec!["x".to_string(), "y".to_string()];
+    let metric = compare_model_traces("M", &complete, &reference(), None).expect("compare");
+    assert!(metric.candidate_coverage_gaps.is_empty());
+}

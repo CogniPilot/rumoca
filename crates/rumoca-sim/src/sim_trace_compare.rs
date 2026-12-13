@@ -26,7 +26,7 @@ pub use excursion::{
 };
 pub use phasor::PhasorChannelEvidence;
 pub use reference_spikes::ReferenceDefect;
-pub use trace_coverage::{CoverageGap, TraceExperiment, TraceSide};
+pub use trace_coverage::{CoverageGap, TraceExperiment, TraceSide, missing_required_channels};
 
 const GRID_DEDUP_EPS: f64 = 1.0e-12;
 const THRESHOLD_COMPARE_EPS: f64 = 1.0e-12;
@@ -80,6 +80,9 @@ pub struct SimTrace {
     /// The time range the run was asked to cover (see `trace_coverage`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<TraceExperiment>,
+    /// The model's required channels, from the model (see `trace_coverage`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_channels: Vec<String>,
 }
 
 /// Why a trace is not identifiable by pointwise comparison against one OMC run.

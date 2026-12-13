@@ -136,6 +136,9 @@ struct SimTraceArtifact<'a> {
     certification_profile: Option<TraceCertificationProfile>,
     /// The time range the run was asked to cover (#1002).
     experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
+    /// The channels the model requires the trace to record (#1002).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    required_channels: Vec<String>,
 }
 
 fn panic_message(panic_info: Box<dyn std::any::Any + Send>) -> String {
@@ -426,6 +429,7 @@ fn write_trace_json(
     result: &SimResult,
     certification_profile: Option<TraceCertificationProfile>,
     opts: &SimOptions,
+    required_channels: Vec<String>,
 ) -> Result<(), String> {
     if let Some(parent) = trace_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -458,6 +462,7 @@ fn write_trace_json(
             start_time: opts.t_start,
             stop_time: opts.t_end,
         },
+        required_channels,
     };
 
     let file = File::create(trace_path).map_err(|e| {
@@ -555,6 +560,7 @@ type WorkerRunOk = (
     f64,
     f64,
     Option<TraceCertificationProfile>,
+    Vec<String>,
 );
 type WorkerRunErr = Box<(SimError, BuildSimulationTimings, f64, WorkerErrorPhase)>;
 
@@ -749,6 +755,7 @@ fn run_simulation_pipeline(
     let result = run_prepared_simulation(&prepared);
     let sim_run_seconds = run_started.elapsed().as_secs_f64();
     watchdog.clear();
+    let required_channels = dae.inspect(|view| view.required_trace_channels());
     result
         .map(|result| {
             (
@@ -758,6 +765,7 @@ fn run_simulation_pipeline(
                 sim_run_seconds,
                 ic_seconds,
                 certification_profile,
+                required_channels,
             )
         })
         .map_err(|err| {
@@ -873,6 +881,7 @@ fn classify_run_outcome(args: &Args, outcome: WorkerRunOutcome, elapsed: f64) ->
             sim_run_seconds,
             ic_seconds,
             certification_profile,
+            required_channels,
         ))) => {
             let mut worker_result = with_build_timings(
                 classify_success(&result, elapsed, sim_build_seconds, sim_run_seconds),
@@ -889,6 +898,7 @@ fn classify_run_outcome(args: &Args, outcome: WorkerRunOutcome, elapsed: f64) ->
                     &result,
                     certification_profile,
                     &sim_options_from_args(args),
+                    required_channels,
                 ) {
                     Ok(()) => {
                         worker_result.trace_file = Some(trace_path.to_string_lossy().to_string());

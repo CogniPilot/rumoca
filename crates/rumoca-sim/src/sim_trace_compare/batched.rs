@@ -381,6 +381,7 @@ fn project(trace: &SimTrace, names: &[String]) -> SimTrace {
         .unzip();
     SimTrace {
         experiment: trace.experiment,
+        required_channels: super::missing_required_channels(&trace.required_channels, &trace.names),
         model_name: trace.model_name.clone(),
         times: trace.times.clone(),
         names,
@@ -401,6 +402,7 @@ fn project(trace: &SimTrace, names: &[String]) -> SimTrace {
 /// [`finish_model_comparison`] keeps one.
 fn batch_coverage_gaps(rumoca: &SimTrace, omc: &SimTrace) -> Vec<(TraceSide, CoverageGap)> {
     let mut gaps = super::trace_coverage::range_gaps(rumoca, omc);
+    gaps.extend(super::trace_coverage::missing_channel_gaps(rumoca));
     let reference = omc.names.iter().zip(&omc.data).collect::<BTreeMap<_, _>>();
     for (name, rumoca_values) in rumoca.names.iter().zip(&rumoca.data) {
         let Some(reference_values) = reference.get(name) else {
