@@ -1663,7 +1663,7 @@ impl AssertEquation {
     /// call, whose function asserts) is not evaluated where its branch is
     /// not taken; `not guard or condition` would let it be. An evaluated call
     /// keeps its call as the selected arm, where
-    /// [`Self::evaluated_call_parts`] finds it.
+    /// [`Self::asserting_call_parts`] finds it.
     pub fn guarded_by(mut self, guard: Expression) -> Self {
         let span = self.span;
         let condition = std::mem::replace(&mut self.condition, Expression::Empty { span });
@@ -1680,7 +1680,7 @@ impl AssertEquation {
 
     /// An evaluated call's guard (None when it holds everywhere) and its
     /// call: the condition is the call, or `if guard then call else true`.
-    pub fn evaluated_call_parts(&self) -> Option<(Option<&Expression>, &Expression)> {
+    pub fn asserting_call_parts(&self) -> Option<(Option<&Expression>, &Expression)> {
         if !self.evaluated_call {
             return None;
         }
@@ -1705,8 +1705,8 @@ impl AssertEquation {
     }
 
     /// The call of an evaluated-call assertion, to be rewritten in place.
-    pub fn evaluated_call_mut(&mut self) -> Option<&mut Expression> {
-        if self.evaluated_call_parts()?.0.is_none() {
+    pub fn asserting_call_mut(&mut self) -> Option<&mut Expression> {
+        if self.asserting_call_parts()?.0.is_none() {
             return Some(&mut self.condition);
         }
         match &mut self.condition {

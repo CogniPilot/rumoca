@@ -44,7 +44,7 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
         // The call, alone or under its if-equation branch's guard.
         let Some(rumoca_core::Expression::FunctionCall {
             name, args, span, ..
-        }) = assertion.evaluated_call_mut().map(|call| &*call)
+        }) = assertion.asserting_call_mut().map(|call| &*call)
         else {
             return Err(FlattenError::internal(
                 "an evaluated function-call equation lost its call before lowering",
@@ -70,7 +70,7 @@ pub(crate) fn lower_evaluated_calls(flat: &mut flat::Model) -> Result<(), Flatte
             FlattenError::internal("a generated evaluating function has no instance id")
         })?;
         let call = assertion
-            .evaluated_call_mut()
+            .asserting_call_mut()
             .expect("the call was found above");
         *call = rumoca_core::Expression::FunctionCall {
             // A generated reference: the call names the generated function,

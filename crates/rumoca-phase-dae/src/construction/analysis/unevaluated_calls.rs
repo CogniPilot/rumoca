@@ -145,7 +145,7 @@ fn replayed_at_model_level(
         return None;
     };
     let (guard, rumoca_core::Expression::FunctionCall { args, .. }) =
-        assertion.evaluated_call_parts()?
+        assertion.asserting_call_parts()?
     else {
         return None;
     };
@@ -255,7 +255,7 @@ fn fold_checks(
 
 /// The generated function an evaluated-call assertion calls.
 fn wrapper_name(assertion: &flat::AssertEquation) -> Option<&rumoca_core::VarName> {
-    match assertion.evaluated_call_parts()?.1 {
+    match assertion.asserting_call_parts()?.1 {
         rumoca_core::Expression::FunctionCall { name, .. } => Some(name.var_name()),
         _ => None,
     }
