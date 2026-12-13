@@ -69,10 +69,23 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
 
 {%- macro event_fields(fmi) -%}
 {%- if fmi.scalar_events %} bool rmc_domain[{{ [fmi.event_indicator_roots|length, 1]|max }}]; bool rmc_domain_valid; double rmc_indicator[{{ [fmi.event_indicator_roots|length, 1]|max }}];
+{%- if fmi.scalar_events.workspace.extent > 0 %}
+#ifndef RMC_CUDA_NUMERIC_LANE
+    double rmc_event_workspace[{{ fmi.scalar_events.workspace.extent }}];
+#endif
+{% endif -%}
 {%- if fmi.scalar_events.entry.scalar_count > 0 %} double rmc_entry_values[{{ fmi.scalar_events.entry.scalar_count }}];{% endif -%}
 {%- if fmi.scalar_events.time_events.clocks|length > 0 %} double rmc_clock_committed[{{ fmi.scalar_events.time_events.clocks|length }}];{% endif -%}
 {%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass; double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
 {%- endmacro %}
+
+{%- macro event_scratch(name, count, offset) %}
+#ifdef RMC_CUDA_NUMERIC_LANE
+    double {{ name }}[{{ count }}];
+#else
+    double* {{ name }} = m->rmc_event_workspace + {{ offset }};
+#endif
+{% endmacro %}
 
 {%- macro entry_transfer(runs, destination) %}
 {%- for run in runs %}
@@ -542,7 +555,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- if ndisc > 0 %}
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool memory_row[{{ ndisc }}] = { {% for row in ev.condition_memory_rows %}{{ "true" if row else "false" }},{% endfor %} };
-    double values[{{ ndisc }}];
+{{- event_scratch("values", ndisc, ev.workspace.discrete) }}
 {{- discrete_row_values(solve, prefix, outline) }}
 {%- endif %}
 {%- if nguard > 0 %}
@@ -555,7 +568,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t run_begin[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ begin }}, {% endfor %}{{ nguard }} };
     const bool run_on[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ guarded_clock_gate(clocks) }}, {% endfor %} };
     static const bool gin_y[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ "true" if slot.column == "y" else "false" }},{% endfor %} };
-    double gvalues[{{ nguard }}];
+{{- event_scratch("gvalues", nguard, ev.workspace.guarded) }}
     if (!memories_only) {
 {%- for program in guarded_programs %}
 {%- set clocks = ev.guarded_clocks[program.output_indices[0]] %}
@@ -706,7 +719,7 @@ static const size_t rmc_iteration_lane_count = {{ ev.iteration_lanes|length }};
 static bool rmc_advance_lanes(ModelInstance* m) {
     bool changed = false;
 {%- if ev.iteration_lanes|length > 0 %}
-    double current[{{ [ev.iteration_lanes|length, 1]|max }}];
+{{- event_scratch("current", ev.iteration_lanes|length, ev.workspace.history) }}
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) current[k] = rmc_pre_source(m->y, m->p, rmc_iteration_lanes[k]);
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) {
         double* pre = &m->p[rmc_pre_dest[rmc_iteration_lanes[k]]];

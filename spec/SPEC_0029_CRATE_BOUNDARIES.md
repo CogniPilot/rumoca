@@ -342,6 +342,7 @@ exception; test fixtures are outside this production rule.
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
+| Checked Solve construction may call the dependency-free workspace placement pass with already-issued live ranges and validate the returned offsets | `rumoca-pass-workspace` and `rumoca-ir-solve` | The pass has no dependency on mutable IR, evaluators or backends. The IR owns the checked layout that emitters consume. |
 | The optional `rumoca-solver/native-wasm` feature consumes sealed `rumoca-exec-wasm` products and owns their canonical runtime error mapping; the execution crate never depends on the solver | Linked FMI kernel | Concrete entry execution preserves the dependency DAG |
 
 Input-boundary and simulation-composition ownership is

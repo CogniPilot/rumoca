@@ -1,0 +1,11 @@
+[package]
+name = "rumoca-pass-workspace"
+description = "Workspace placement for checked compiler live ranges"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true

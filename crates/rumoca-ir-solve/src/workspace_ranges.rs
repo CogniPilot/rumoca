@@ -1,82 +1,81 @@
-//! First-fit placement for the live ranges issued by Solve programs.
+//! Verify the address space and disjointness of an issued workspace plan.
 
-/// A contiguous value's extent and inclusive program lifetime.
-pub(crate) struct WorkspaceLifetime {
-    pub(crate) width: usize,
-    pub(crate) first: usize,
-    pub(crate) last: usize,
-}
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 
-#[derive(Clone, Copy)]
-struct Range {
-    base: usize,
-    width: usize,
-}
+pub(crate) use rumoca_pass_workspace::WorkspaceLifetime;
 
-/// Offsets in input order and the extent of the entire workspace.
-/// The original order breaks ties at a shared first operation. A range
-/// remains live through its last read, including any writes by that operation.
+/// Place and check one homogeneous workspace plane. Plane selection fixes the
+/// element type and alignment before placement, so offsets are in scalar cells.
 pub(crate) fn place_workspace_ranges(
     lifetimes: &[WorkspaceLifetime],
 ) -> Option<(Vec<usize>, usize)> {
-    let mut order = (0..lifetimes.len()).collect::<Vec<_>>();
-    order.sort_unstable_by_key(|&index| (lifetimes[index].first, index));
-    let mut offsets = vec![0; lifetimes.len()];
-    let mut live = Vec::<(usize, Range)>::new();
-    let mut free = Vec::<Range>::new();
-    let mut extent = 0usize;
-    for index in order {
-        let value = &lifetimes[index];
-        let (released, retained): (Vec<_>, Vec<_>) =
-            live.into_iter().partition(|(last, _)| *last < value.first);
-        live = retained;
-        for (_, range) in released {
-            release(&mut free, range)?;
-        }
-        let base = allocate(&mut free, &mut extent, value.width)?;
-        offsets[index] = base;
-        live.push((
-            value.last,
-            Range {
-                base,
-                width: value.width,
-            },
-        ));
-    }
+    let (offsets, extent) = rumoca_pass_workspace::place_workspace_ranges(lifetimes)?;
+    check_ranges(lifetimes, &offsets, extent)?;
     Some((offsets, extent))
 }
 
-/// Take the lowest fitting free range, or grow the extent.
-fn allocate(free: &mut Vec<Range>, extent: &mut usize, width: usize) -> Option<usize> {
-    if let Some(index) = free.iter().position(|range| range.width >= width) {
-        let base = free[index].base;
-        if free[index].width == width {
-            free.remove(index);
-        } else {
-            free[index].base = base.checked_add(width)?;
-            free[index].width -= width;
-        }
-        return Some(base);
+fn check_ranges(lifetimes: &[WorkspaceLifetime], offsets: &[usize], extent: usize) -> Option<()> {
+    if lifetimes.len() != offsets.len() {
+        return None;
     }
-    let base = *extent;
-    *extent = extent.checked_add(width)?;
-    Some(base)
+    let mut order = (0..lifetimes.len()).collect::<Vec<_>>();
+    order.sort_unstable_by_key(|&index| (lifetimes[index].first, index));
+    let mut live = BinaryHeap::new();
+    let mut occupied = BTreeMap::new();
+    for index in order {
+        let lifetime = &lifetimes[index];
+        let base = offsets[index];
+        let end = base.checked_add(lifetime.width)?;
+        if lifetime.first > lifetime.last || end > extent {
+            return None;
+        }
+        if lifetime.width == 0 {
+            continue;
+        }
+        while let Some(&Reverse((last, finished))) = live.peek()
+            && last < lifetime.first
+        {
+            live.pop();
+            occupied.remove(&offsets[finished]);
+        }
+        if occupied
+            .range(..=base)
+            .next_back()
+            .is_some_and(|(_, &previous_end)| previous_end > base)
+            || occupied
+                .range(base..)
+                .next()
+                .is_some_and(|(&next_base, _)| next_base < end)
+        {
+            return None;
+        }
+        occupied.insert(base, end);
+        live.push(Reverse((lifetime.last, index)));
+    }
+    Some(())
 }
 
-/// Return a range and merge adjacent free ranges in address order.
-fn release(free: &mut Vec<Range>, range: Range) -> Option<()> {
-    free.push(range);
-    free.sort_by_key(|range| range.base);
-    let mut merged = Vec::<Range>::with_capacity(free.len());
-    for range in free.drain(..) {
-        if let Some(previous) = merged.last_mut()
-            && previous.base.checked_add(previous.width)? == range.base
-        {
-            previous.width = previous.width.checked_add(range.width)?;
-        } else {
-            merged.push(range);
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_with_overlapping_live_ranges_is_refused() {
+        let lifetimes = [
+            WorkspaceLifetime {
+                width: 4,
+                first: 0,
+                last: 2,
+            },
+            WorkspaceLifetime {
+                width: 3,
+                first: 2,
+                last: 3,
+            },
+        ];
+        assert_eq!(check_ranges(&lifetimes, &[0, 4], 7), Some(()));
+        assert_eq!(check_ranges(&lifetimes, &[0, 1], 7), None);
+        assert_eq!(check_ranges(&lifetimes, &[0, 4], 6), None);
     }
-    *free = merged;
-    Some(())
 }

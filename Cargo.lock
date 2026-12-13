@@ -4736,6 +4736,7 @@ dependencies = [
  "blake3",
  "indexmap 2.14.0",
  "rumoca-core",
+ "rumoca-pass-workspace",
  "self_cell",
  "serde",
  "serde_json",
@@ -4768,6 +4769,10 @@ dependencies = [
  "rumoca-solver",
  "thiserror 2.0.18",
 ]
+
+[[package]]
+name = "rumoca-pass-workspace"
+version = "0.11.1"
 
 [[package]]
 name = "rumoca-phase-autodiff"

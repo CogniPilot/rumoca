@@ -19,6 +19,7 @@ mod parameter_copies;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 use serde::Serialize;
 
@@ -47,6 +48,8 @@ pub struct ScalarEventProfile {
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
+    /// Reused scratch of the discrete snapshot and history advance.
+    workspace: workspace::EventWorkspace,
     /// Parameter-backed pre reads that alias a destination require the
     /// pre-commit snapshot to preserve simultaneous history assignment.
     pre_commit_needs_snapshot: bool,
@@ -276,6 +279,12 @@ fn scalar_event_profile_inner(
         .iter()
         .any(|lane| lane.column == "p" && pre_destinations.contains(&lane.source));
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
+    let guarded_targets = guarded_targets(discrete)?;
+    let workspace = workspace::EventWorkspace::new(
+        discrete_targets.len(),
+        guarded_targets.len(),
+        iteration_lanes.len(),
+    )?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
     let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
@@ -296,6 +305,7 @@ fn scalar_event_profile_inner(
         pre_bindings,
         pre_commit_needs_snapshot,
         iteration_lanes,
+        workspace,
         entry_pre_rows: (0..discrete.row_roles.len())
             .map(|row| discrete.pre_modes.get(row) == Some(&DiscreteEventPreMode::EventEntry))
             .collect(),
@@ -311,7 +321,7 @@ fn scalar_event_profile_inner(
         observation_rows: discrete.observation_refresh.clone(),
         observation_reads_y: discrete.observation_refresh_reads_y,
         runtime_targets: slots(&discrete.runtime_assignment_targets)?,
-        guarded_targets: guarded_targets(discrete)?,
+        guarded_targets,
         guarded_clock_runs: guarded_clocks
             .iter()
             .enumerate()
