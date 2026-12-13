@@ -102,22 +102,30 @@ pub(super) fn modelica_element_offset(
     let mut offset = 0usize;
     // MLS §10.5: source indices are one-based Integers within each declared axis.
     for (axis, (&extent, &index)) in dimensions.iter().zip(indices).enumerate() {
-        if index < 1 || index > i64::from(extent) {
-            return Err(TypedProgramEvalError::TensorIndexOutOfBounds {
-                axis: axis + 1,
-                index,
-                extent,
-                provenance,
-            });
-        }
-        let coordinate =
-            usize::try_from(index - 1).map_err(|_| invalid_error(operation, provenance))?;
+        let coordinate = modelica_coordinate(axis, extent, index, provenance)? as usize;
         offset = offset
             .checked_mul(extent as usize)
             .and_then(|offset| offset.checked_add(coordinate))
             .ok_or(invalid_error(operation, provenance))?;
     }
     Ok(offset)
+}
+
+pub(super) fn modelica_coordinate(
+    axis: usize,
+    extent: u32,
+    index: i64,
+    provenance: Span,
+) -> Result<u32, TypedProgramEvalError> {
+    if index < 1 || index > i64::from(extent) {
+        return Err(TypedProgramEvalError::TensorIndexOutOfBounds {
+            axis: axis + 1,
+            index,
+            extent,
+            provenance,
+        });
+    }
+    Ok((index - 1) as u32)
 }
 
 pub(super) fn project_slice(
@@ -157,7 +165,8 @@ pub(super) enum ResolvedTensorViewAxis {
 }
 
 pub(super) fn project_tensor_view(
-    aggregate: &TypedValue,
+    source_dimensions: &[u32],
+    source_elements: &Payload,
     axes: &[ResolvedTensorViewAxis],
     destination_type: &SolveValueType,
     provenance: Span,
@@ -167,11 +176,10 @@ pub(super) fn project_tensor_view(
     let mut elements = Vec::with_capacity(destination_type.scalar_count() as usize);
     for _ in 0..destination_type.scalar_count() {
         let source = tensor_view_coordinate(axes, &coordinate, provenance)?;
-        let offset = row_major_offset(aggregate.value_type.dimensions(), &source)
+        let offset = row_major_offset(source_dimensions, &source)
             .ok_or(invalid_error("project aggregate view", provenance))?;
         elements.push(
-            aggregate
-                .elements
+            source_elements
                 .get(offset)
                 .copied()
                 .ok_or(invalid_error("project aggregate view", provenance))?,

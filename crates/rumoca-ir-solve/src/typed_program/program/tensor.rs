@@ -130,7 +130,7 @@ impl<'program> TypedProgramBuilder<'program> {
     }
 
     /// Requires that a view index axis addresses one scalar integer register.
-    fn require_scalar_view_index(
+    pub(super) fn require_scalar_view_index(
         &self,
         index: ProgramRegister<'program>,
         provenance: Span,
@@ -406,7 +406,7 @@ impl<'program> TypedProgramBuilder<'program> {
     }
 }
 
-fn encode_view_axes(axes: &[ProgramTensorViewAxis<'_>]) -> Box<[SolveTensorViewAxis]> {
+pub(super) fn encode_view_axes(axes: &[ProgramTensorViewAxis<'_>]) -> Box<[SolveTensorViewAxis]> {
     axes.iter()
         .map(|axis| match *axis {
             ProgramTensorViewAxis::Index(index) => SolveTensorViewAxis::Index(index.id),

@@ -72,7 +72,7 @@ fn reference_shape(
     span: Span,
 ) -> Result<ValueShape, ToDaeError> {
     if let Some(axes) = values.runtime_axes(name.var_name()) {
-        return runtime_element_shape(axes.len(), subscripts, values, span);
+        return runtime_selection_shape(axes, subscripts, values, span);
     }
     let unresolved = || ToDaeError::unresolved_reference(name.as_str(), span);
     let shape = if values.is_source_comprehension_binder(name) {
@@ -106,7 +106,7 @@ pub(super) fn expression_shape(
             base, subscripts, ..
         } => {
             if let Some(axes) = values.runtime_expression_axes(base)? {
-                return runtime_element_shape(axes.len(), subscripts, values, span);
+                return runtime_selection_shape(&axes, subscripts, values, span);
             }
             let shape = expression_shape(base, values, function_result)?;
             apply_subscripts(shape, subscripts, values)
@@ -1061,8 +1061,8 @@ fn binary_shape(
     }
 }
 
-fn runtime_element_shape(
-    rank: usize,
+fn runtime_selection_shape(
+    axes: &[ExtentConstraint],
     subscripts: &[Subscript],
     values: &ShapeEnvironment,
     span: Span,
@@ -1070,22 +1070,24 @@ fn runtime_element_shape(
     let unsupported = || {
         ToDaeError::unsupported_flat(
             "function shape proof",
-            "runtime tensor element access requires one scalar subscript per axis",
+            "runtime tensor selection requires scalar subscripts or whole fixed axes",
             span,
         )
     };
-    if subscripts.len() != rank {
+    if subscripts.len() != axes.len() {
         return Err(unsupported());
     }
-    for subscript in subscripts {
-        match subscript {
-            Subscript::Index { .. } => {}
-            Subscript::Expr { expr, .. }
+    let mut dimensions = Vec::new();
+    for (subscript, axis) in subscripts.iter().zip(axes) {
+        match (subscript, axis) {
+            (Subscript::Index { .. }, _) => {}
+            (Subscript::Expr { expr, .. }, _)
                 if expression_shape(expr, values, &mut reject_shape_call)?.is_empty() => {}
+            (Subscript::Colon { .. }, ExtentConstraint::Fixed(extent)) => dimensions.push(*extent),
             _ => return Err(unsupported()),
         }
     }
-    Ok(Vec::new())
+    Ok(dimensions)
 }
 
 fn apply_subscripts(

@@ -323,6 +323,11 @@ enum RuntimeTensorWire {
         tensor: SolveRuntimeTensorId,
         indices: Box<[SolveRegisterId]>,
     },
+    ProjectView {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axes: Box<[SolveTensorViewAxis]>,
+    },
     UpdateElement {
         destination: SolveRuntimeTensorId,
         tensor: SolveRuntimeTensorId,
@@ -1141,13 +1146,22 @@ fn replay_runtime_tensor<'program>(
             destination,
             tensor,
             indices,
-        } => {
-            let indices = operands(indices)?;
-            (
-                *destination,
-                builder.runtime_index(prior(*tensor), &indices, provenance)?,
-            )
-        }
+        } => (
+            *destination,
+            builder.runtime_index(prior(*tensor), &operands(indices)?, provenance)?,
+        ),
+        RuntimeTensorWire::ProjectView {
+            destination,
+            tensor,
+            axes,
+        } => (
+            *destination,
+            builder.runtime_project_view(
+                prior(*tensor),
+                &replay_view_axes(registers, axes)?,
+                provenance,
+            )?,
+        ),
         RuntimeTensorWire::UpdateElement {
             destination,
             tensor,

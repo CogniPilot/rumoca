@@ -1,13 +1,16 @@
 use rumoca_core::{CheckedExtents, Span};
 use rumoca_ir_solve::{
     SolveReductionOperator, SolveRuntimeTensorId, SolveRuntimeTensorOperation,
-    SolveRuntimeTensorType, SolveScalarType, SolveValueKind,
+    SolveRuntimeTensorType, SolveScalarType, SolveTensorViewAxis, SolveValueKind, SolveValueType,
 };
 
 use super::{
     EvalFrame, Payload, TypedProgramEvalError, TypedValue, element_matches_type,
-    elements::modelica_element_offset, invalid, invalid_error, payload, scalar_element,
-    scalar_integer, tensor::reduce_elements,
+    elements::{
+        ResolvedTensorViewAxis, modelica_coordinate, modelica_element_offset, project_tensor_view,
+    },
+    invalid, invalid_error, payload, scalar_element, scalar_integer,
+    tensor::reduce_elements,
 };
 
 /// A tensor with concrete function-local extents and a checked payload.
@@ -125,6 +128,45 @@ impl RuntimeTensorValue {
             .ok_or(invalid_error("project runtime tensor element", provenance))
     }
 
+    pub fn project_view(
+        &self,
+        axes: &[SolveTensorViewAxis],
+        coordinates: &[i64],
+        destination: &SolveValueType,
+        provenance: Span,
+    ) -> Result<Vec<SolveValueKind>, TypedProgramEvalError> {
+        let source = self.shape.dimensions();
+        let invalid = || invalid_error("project runtime tensor view", provenance);
+        if axes.len() != source.len() || destination.element_type() != self.element_type {
+            return Err(invalid());
+        }
+        let mut coordinates = coordinates.iter().copied();
+        let mut retained = destination.dimensions().iter().copied();
+        let view = axes
+            .iter()
+            .zip(source.iter().copied())
+            .enumerate()
+            .map(|(axis, (selection, length))| match *selection {
+                SolveTensorViewAxis::Index(_) => {
+                    let index = coordinates.next().ok_or_else(invalid)?;
+                    modelica_coordinate(axis, length, index, provenance)
+                        .map(ResolvedTensorViewAxis::Index)
+                }
+                SolveTensorViewAxis::Span { origin, extent }
+                    if retained.next() == Some(extent)
+                        && origin.checked_add(extent).is_some_and(|end| end <= length) =>
+                {
+                    Ok(ResolvedTensorViewAxis::Span { origin })
+                }
+                SolveTensorViewAxis::Span { .. } => Err(invalid()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if coordinates.next().is_some() || retained.next().is_some() {
+            return Err(invalid());
+        }
+        project_tensor_view(source, &self.elements, &view, destination, provenance)
+    }
+
     /// Update one element while preserving the shape and every shared value.
     pub fn update_element(
         mut self,
@@ -213,6 +255,14 @@ impl EvalFrame<'_, '_> {
                     .element(&indices, provenance)?;
                 (*destination, element)
             }
+            SolveRuntimeTensorOperation::ProjectView {
+                destination,
+                tensor,
+                axes,
+                value_type,
+            } => {
+                return self.eval_runtime_view(*destination, *tensor, axes, value_type, provenance);
+            }
             SolveRuntimeTensorOperation::UpdateElement {
                 destination,
                 tensor,
@@ -240,6 +290,29 @@ impl EvalFrame<'_, '_> {
         };
         let value_type = self.destination_type(destination, provenance)?.clone();
         let value = TypedValue::checked(value_type, vec![result], provenance)?;
+        self.write(destination, value, provenance)
+    }
+
+    fn eval_runtime_view(
+        &mut self,
+        destination: rumoca_ir_solve::SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axes: &[SolveTensorViewAxis],
+        value_type: &SolveValueType,
+        provenance: Span,
+    ) -> Result<(), TypedProgramEvalError> {
+        let coordinates = axes
+            .iter()
+            .filter_map(|axis| axis.index_register())
+            .map(|index| scalar_integer(self.read(index, provenance)?, provenance))
+            .collect::<Result<Vec<_>, _>>()?;
+        let values = self.read_runtime_tensor(tensor, provenance)?.project_view(
+            axes,
+            &coordinates,
+            value_type,
+            provenance,
+        )?;
+        let value = TypedValue::checked(value_type.clone(), values, provenance)?;
         self.write(destination, value, provenance)
     }
 

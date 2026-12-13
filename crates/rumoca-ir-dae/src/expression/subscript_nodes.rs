@@ -163,8 +163,7 @@ fn pack_subscripts(
                 PackedSubscriptKind::Index(expression.index())
             }
             Subscript::Whole { .. } => {
-                let extent = base_type.dimensions().get(axis).ok_or_else(invalid)?;
-                dimensions.push(*extent);
+                dimensions.push(fixed_axis_extent(&base_type, axis).ok_or_else(invalid)?);
                 PackedSubscriptKind::Whole
             }
             Subscript::Slice { expression, .. } => {
@@ -204,6 +203,17 @@ fn pack_subscripts(
         binder_domain,
     })
 }
+
+fn fixed_axis_extent(base: &ValueType, axis: usize) -> Option<u32> {
+    match base.runtime_axes() {
+        Some(axes) => match axes.get(axis)? {
+            rumoca_core::ExtentConstraint::Fixed(extent) => Some(*extent),
+            rumoca_core::ExtentConstraint::Flexible => None,
+        },
+        None => base.dimensions().get(axis).copied(),
+    }
+}
+
 fn packed_value_subscript(
     ty: &ValueType,
     expression: ExprId<'_>,

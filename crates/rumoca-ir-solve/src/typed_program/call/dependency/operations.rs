@@ -75,6 +75,7 @@ pub(super) fn derive_runtime_tensor(
     tensors: &mut Vec<RuntimeTensorDependencies>,
     provenance: Span,
 ) -> Result<(), SolveProgramConstructionError> {
+    let projected_indices;
     let (destination, tensor, indices, reads_values): (_, _, &[_], _) = match operation {
         SolveRuntimeTensorOperation::Fill {
             element, lengths, ..
@@ -105,6 +106,18 @@ pub(super) fn derive_runtime_tensor(
             tensor,
             indices,
         } => (*destination, *tensor, indices, true),
+        SolveRuntimeTensorOperation::ProjectView {
+            destination,
+            tensor,
+            axes,
+            ..
+        } => {
+            projected_indices = axes
+                .iter()
+                .filter_map(|axis| axis.index_register())
+                .collect::<Vec<_>>();
+            (*destination, *tensor, &projected_indices, true)
+        }
         SolveRuntimeTensorOperation::UpdateElement {
             tensor,
             indices,

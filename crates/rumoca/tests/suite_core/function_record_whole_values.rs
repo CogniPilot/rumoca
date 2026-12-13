@@ -1303,3 +1303,21 @@ fn runtime_record_fields_take_the_shape_of_an_indexed_local() {
         );
     assert_runtime_record_results(&source, [29.0, 42.0]);
 }
+
+#[test]
+fn runtime_record_fields_project_fixed_width_rows() {
+    let source = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n, 3] := 4.0;
+    result := points[n,:] * {1.0, 2.0, 4.0} + size(sample.offsets, 1);",
+    );
+    assert_runtime_record_results(&source, [25.0, 26.0]);
+
+    let bad_row = source.replace("points[n,:]", "points[n+1,:]");
+    assert_runtime_record_fault(&bad_row, "tensor index 3");
+}

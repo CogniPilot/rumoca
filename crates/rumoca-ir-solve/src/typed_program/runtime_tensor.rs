@@ -1,7 +1,10 @@
 use rumoca_core::{CheckedExtents, ExtentConstraint, ExtentError};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{SolveRegisterId, SolveScalarType, SolveTypeConstructionError};
+use super::{
+    SolveRegisterId, SolveScalarType, SolveTensorViewAxis, SolveTypeConstructionError,
+    SolveValueType,
+};
 
 /// A function-local tensor whose rank and element type are known before the
 /// concrete extents are established by a value.
@@ -89,6 +92,13 @@ pub enum SolveRuntimeTensorOperation {
         destination: SolveRegisterId,
         tensor: SolveRuntimeTensorId,
         indices: Box<[SolveRegisterId]>,
+    },
+    ProjectView {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axes: Box<[SolveTensorViewAxis]>,
+        #[serde(skip_serializing)]
+        value_type: SolveValueType,
     },
     UpdateElement {
         destination: SolveRuntimeTensorId,

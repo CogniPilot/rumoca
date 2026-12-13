@@ -29,9 +29,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
         if base_type.runtime_axes().is_some() {
             let base = self.expression(base)?.only_runtime_tensor(at)?;
-            let indices = self.runtime_projection_indices(subscripts, at)?;
-            let result = self.builder.runtime_index(base, &indices, at)?;
-            return Ok(LoweredValue::scalar(value_type, result));
+            return self.project_runtime_index(value_type, base, subscripts, at);
         }
         if self.needs_indexed_slice(subscripts) {
             return self.indexed_slice(value_type, base, subscripts, at);
@@ -118,6 +116,27 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             leaves.push(result);
         }
         Ok(LoweredValue::fixed(value_type, leaves))
+    }
+
+    fn project_runtime_index(
+        &mut self,
+        value_type: dae::ValueTypeId<'dae>,
+        base: solve::ProgramRuntimeTensor<'program>,
+        subscripts: dae::SubscriptsView<'dae>,
+        at: rumoca_core::Span,
+    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        let result = self
+            .view
+            .value_type(value_type)
+            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+        if result.dimensions().is_empty() {
+            let indices = self.runtime_projection_indices(subscripts, at)?;
+            let register = self.builder.runtime_index(base, &indices, at)?;
+            return Ok(LoweredValue::scalar(value_type, register));
+        }
+        let axes = self.tensor_view_axes(subscripts, result.dimensions(), at)?;
+        let register = self.builder.runtime_project_view(base, &axes, at)?;
+        Ok(LoweredValue::scalar(value_type, register))
     }
 
     pub(super) fn project_indexed_leaf(

@@ -116,6 +116,7 @@ impl SolveOperation {
                 | SolveRuntimeTensorOperation::Publish { .. } => {}
                 SolveRuntimeTensorOperation::Size { destination, .. }
                 | SolveRuntimeTensorOperation::Index { destination, .. }
+                | SolveRuntimeTensorOperation::ProjectView { destination, .. }
                 | SolveRuntimeTensorOperation::Sum { destination, .. } => visit(*destination),
             },
             Self::AssignedConditional { program } => {
@@ -190,6 +191,9 @@ fn visit_runtime_tensor_inputs(
         | SolveRuntimeTensorOperation::Publish { .. } => {}
         SolveRuntimeTensorOperation::Index { indices, .. } => {
             indices.iter().copied().for_each(visit)
+        }
+        SolveRuntimeTensorOperation::ProjectView { axes, .. } => {
+            visit_view_axis_registers(&[], axes, visit)
         }
     }
 }

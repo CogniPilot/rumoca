@@ -1421,7 +1421,13 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let axes = self.resolve_tensor_view_axes(axes, provenance)?;
         let aggregate = self.read(aggregate, provenance)?;
         let value_type = self.destination_type(destination, provenance)?.clone();
-        let elements = project_tensor_view(aggregate, &axes, &value_type, provenance)?;
+        let elements = project_tensor_view(
+            aggregate.value_type.dimensions(),
+            &aggregate.elements,
+            &axes,
+            &value_type,
+            provenance,
+        )?;
         let value = TypedValue::checked(value_type, elements, provenance)?;
         self.write(destination, value, provenance)
     }

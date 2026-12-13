@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_core::ExtentConstraint;
 
 impl<'program> TypedProgramBuilder<'program> {
     pub fn runtime_fill(
@@ -136,6 +137,49 @@ impl<'program> TypedProgramBuilder<'program> {
             tensor: tensor.id,
             indices: indices.iter().map(|index| index.id).collect(),
             element: element.id,
+        };
+        self.push(SolveOperation::RuntimeTensor { tensor }, provenance);
+        Ok(destination)
+    }
+
+    pub fn runtime_project_view(
+        &mut self,
+        tensor: ProgramRuntimeTensor<'program>,
+        axes: &[ProgramTensorViewAxis<'program>],
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        require_provenance(provenance)?;
+        let source = self.runtime_tensor_type(tensor, provenance)?;
+        let invalid = || SolveProgramConstructionError::InvalidProjection { provenance };
+        if axes.len() != source.axes().len() {
+            return Err(invalid());
+        }
+        let mut dimensions = Vec::new();
+        for (axis, constraint) in axes.iter().zip(source.axes()) {
+            match (*axis, *constraint) {
+                (ProgramTensorViewAxis::Index(index), _) => {
+                    self.require_scalar_view_index(index, provenance)?;
+                }
+                (
+                    ProgramTensorViewAxis::Span { origin, extent },
+                    ExtentConstraint::Fixed(limit),
+                ) if origin.checked_add(extent).is_some_and(|end| end <= limit) => {
+                    dimensions.push(extent);
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        if dimensions.is_empty() {
+            return Err(invalid());
+        }
+        let value_type =
+            SolveValueType::tensor(source.element_type(), dimensions).map_err(|_| invalid())?;
+        let destination = self.issue_register(value_type.clone(), provenance)?;
+        let tensor = SolveRuntimeTensorOperation::ProjectView {
+            destination: destination.id,
+            tensor: tensor.id,
+            axes: super::tensor::encode_view_axes(axes),
+            value_type,
         };
         self.push(SolveOperation::RuntimeTensor { tensor }, provenance);
         Ok(destination)

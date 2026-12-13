@@ -355,6 +355,7 @@ impl Analysis<'_> {
                 }
                 SolveRuntimeTensorOperation::Size { .. }
                 | SolveRuntimeTensorOperation::Index { .. }
+                | SolveRuntimeTensorOperation::ProjectView { .. }
                 | SolveRuntimeTensorOperation::UpdateElement { .. } => {
                     FaultClass::MayFault(FaultKind::IndexBounds)
                 }

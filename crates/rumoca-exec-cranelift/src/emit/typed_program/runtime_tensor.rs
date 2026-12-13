@@ -66,6 +66,19 @@ impl ProgramLowerer<'_, '_> {
                 let axis = self.builder.ins().iconst(types::I64, 0);
                 return self.read_runtime_tensor(*destination, *tensor, axis, indices);
             }
+            Op::ProjectView {
+                destination,
+                tensor,
+                axes,
+                value_type,
+            } => {
+                return self.read_runtime_view(
+                    *destination,
+                    *tensor,
+                    axes,
+                    value_type.scalar_count(),
+                );
+            }
             Op::UpdateElement {
                 destination,
                 tensor,
@@ -82,17 +95,7 @@ impl ProgramLowerer<'_, '_> {
                 )
             }
             Op::Publish { output, tensor } => {
-                let cell = self
-                    .layout
-                    .runtime_results
-                    .clone()
-                    .nth(*output)
-                    .ok_or_else(layout_error)?;
-                let destination =
-                    cell_pointer(self.builder, self.output, cell, "runtime tensor output")?;
-                let tensor = self.runtime_tensor_cell(*tensor)?;
-                self.copy_runtime_tensor(tensor, destination);
-                return Ok(());
+                return self.publish_runtime_tensor(*output, *tensor);
             }
         };
         self.emit_runtime_tensor_primitive(host, &arguments);
@@ -122,6 +125,49 @@ impl ProgramLowerer<'_, '_> {
         let value = self.builder.ins().load(kind, self.flags, result, 0);
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.store_scalar(&destination, zero, value)
+    }
+
+    fn read_runtime_view(
+        &mut self,
+        destination: solve::SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axes: &[solve::SolveTensorViewAxis],
+        cells: u32,
+    ) -> Result<(), CompileError> {
+        let input = self.runtime_tensor_cell(tensor)?;
+        let indices = axes
+            .iter()
+            .filter_map(|axis| axis.index_register())
+            .collect::<Vec<_>>();
+        let coordinates = self.packed_tape(&indices, "runtime tensor view indices")?;
+        let output = create_tape(self.builder, self.pointer_type, cells)?;
+        let arena = scratch::parameter(self.builder);
+        let source = self
+            .builder
+            .ins()
+            .iconst(self.pointer_type, self.operation as i64);
+        self.emit_runtime_tensor_primitive(
+            project_view_native as *const () as usize,
+            &[arena, source, input, coordinates, output],
+        );
+        self.unpack_registers(output, &[destination])
+    }
+
+    fn publish_runtime_tensor(
+        &mut self,
+        output: usize,
+        tensor: SolveRuntimeTensorId,
+    ) -> Result<(), CompileError> {
+        let cell = self
+            .layout
+            .runtime_results
+            .clone()
+            .nth(output)
+            .ok_or_else(layout_error)?;
+        let destination = cell_pointer(self.builder, self.output, cell, "runtime tensor output")?;
+        let tensor = self.runtime_tensor_cell(tensor)?;
+        self.copy_runtime_tensor(tensor, destination);
+        Ok(())
     }
 
     pub(super) fn lower_runtime_tensor_call(
@@ -250,6 +296,19 @@ fn element_from_bits(element: solve::SolveScalarType, bits: u64) -> SolveValueKi
     }
 }
 
+fn element_to_cell(value: SolveValueKind) -> u64 {
+    match value {
+        SolveValueKind::Real64(bits) => bits,
+        SolveValueKind::Integer(value) => value as u64,
+        SolveValueKind::Real32(bits) => {
+            let mut bytes = [0; 8];
+            bytes[..4].copy_from_slice(&bits.to_ne_bytes());
+            u64::from_ne_bytes(bytes)
+        }
+        SolveValueKind::Boolean(value) => u64::from(value),
+    }
+}
+
 unsafe extern "C" fn update_native(
     scratch: *mut scratch::NativeScratch,
     operation: *const solve::SolveSpannedOperation,
@@ -359,22 +418,53 @@ unsafe extern "C" fn read_native(
         _ => return status::NATIVE_BODY_FAILURE,
     };
     match result {
-        Ok(SolveValueKind::Real32(bits)) => {
-            let mut value = [0; 8];
-            value[..4].copy_from_slice(&bits.to_ne_bytes());
-            *output = u64::from_ne_bytes(value);
+        Ok(value) => {
+            *output = element_to_cell(value);
             0
         }
-        Ok(SolveValueKind::Real64(bits)) => {
-            *output = bits;
-            0
-        }
-        Ok(SolveValueKind::Integer(value)) => {
-            *output = value as u64;
-            0
-        }
-        Ok(SolveValueKind::Boolean(value)) => {
-            *output = u64::from(value);
+        Err(error) => super::super::native_fault::runtime_tensor(error, span),
+    }
+}
+
+unsafe extern "C" fn project_view_native(
+    scratch: *mut scratch::NativeScratch,
+    operation: *const solve::SolveSpannedOperation,
+    input: usize,
+    coordinates: *const i64,
+    output: *mut u64,
+) -> u8 {
+    if scratch.is_null() {
+        return status::NATIVE_BODY_FAILURE;
+    }
+    // SAFETY: the emitted call passes the pinned source operation for this view.
+    let Some(operation) = (unsafe { operation.as_ref() }) else {
+        return status::NATIVE_BODY_FAILURE;
+    };
+    let solve::SolveOperation::RuntimeTensor {
+        tensor: Op::ProjectView {
+            axes, value_type, ..
+        },
+    } = operation.operation()
+    else {
+        return status::NATIVE_BODY_FAILURE;
+    };
+    let count = axes.iter().filter_map(|axis| axis.index_register()).count();
+    // SAFETY: the emitted call packs the index registers in axis order and
+    // allocates a separate output tape of exactly the type's scalar count.
+    // The descriptor map is disjoint from both tapes.
+    let operands = unsafe { std::slice::from_raw_parts(coordinates, count) };
+    let Some(tensor) = (unsafe { &(*scratch).runtime_tensors }).get(&input) else {
+        return status::NATIVE_BODY_FAILURE;
+    };
+    let span = operation.provenance();
+    match tensor.project_view(axes, operands, value_type, span) {
+        Ok(values) => {
+            let cells = unsafe {
+                std::slice::from_raw_parts_mut(output, value_type.scalar_count() as usize)
+            };
+            for (cell, value) in cells.iter_mut().zip(values) {
+                *cell = element_to_cell(value);
+            }
             0
         }
         Err(error) => super::super::native_fault::runtime_tensor(error, span),
