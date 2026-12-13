@@ -93,6 +93,16 @@ pub(super) struct ParameterBindingSubstitutions<'dae> {
     bindings: HashMap<u32, dae::ExprId<'dae>>,
 }
 
+/// One whole-input tensor load, identified by what it reads in one semantic
+/// context, so every expression naming the same input slice shares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TensorLoadKey {
+    context: u64,
+    input: solve::TensorInputKind,
+    input_start: usize,
+    count: usize,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ScalarContextFrame<'dae> {
     NoEvent {
@@ -436,7 +446,7 @@ pub(super) struct ScalarCompiler<'layout, 'dae> {
     tensor_concatenate_cache: HashMap<(u64, dae::ExprId<'dae>), (solve::Reg, usize)>,
     tensor_update_cache: HashMap<(u64, dae::ExprId<'dae>), (solve::Reg, usize)>,
     tensor_generate_cache: HashMap<(u64, dae::ExprId<'dae>), (solve::Reg, usize)>,
-    tensor_load_cache: HashMap<(u64, dae::ExprId<'dae>), (solve::Reg, usize)>,
+    tensor_load_cache: HashMap<TensorLoadKey, solve::Reg>,
     fold_register_pack_cache: HashMap<Vec<solve::Reg>, solve::Reg>,
     record_field_cache: HashMap<(u64, dae::ExprId<'dae>, usize), solve::Reg>,
     function_definition_scalar_cache:
