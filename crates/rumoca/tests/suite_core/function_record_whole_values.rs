@@ -84,6 +84,48 @@ fn value(report: &rumoca_sim::EvalAtReport, name: &str) -> f64 {
 }
 
 #[test]
+fn constructor_operands_size_colon_declared_record_fields() {
+    const SOURCE: &str = r#"
+model ConstructorSizedRecord
+  record Sample
+    Real points[:, 3];
+    Integer offsets[:];
+  end Sample;
+
+  function readSample
+    input Integer n;
+    input Real scale;
+    output Real result;
+  protected
+    Sample sample = Sample(fill(scale, n, 3), fill(1, n + 1));
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);
+  end readSample;
+
+  output Real small = readSample(2, 2 + time);
+  output Real large = readSample(3, 2 + time);
+end ConstructorSizedRecord;
+"#;
+    let compiler = Compiler::new().model("ConstructorSizedRecord");
+    let compiled = compiler
+        .compile_str(SOURCE, "ConstructorSizedRecord.mo")
+        .expect("constructor operands prove the field extents");
+    for (time, small, large) in [(0.0, 15.0, 22.0), (0.125, 15.75, 23.125)] {
+        let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], time)
+            .expect("the constructor-sized record should evaluate");
+        assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+        assert_eq!(value(&probe.report, "small"), small);
+        assert_eq!(value(&probe.report, "large"), large);
+    }
+
+    let wrong_extent = SOURCE.replace("fill(scale, n, 3)", "fill(scale, n, 4)");
+    let error = compiler
+        .compile_str(&wrong_extent, "ConstructorSizedRecord.mo")
+        .expect_err("a constructor operand must agree with the fixed extent");
+    assert!(format!("{error:?}").contains("axis 2 requires extent 3"));
+}
+
+#[test]
 fn a_record_written_whole_updated_in_branches_and_read_whole_is_split() {
     let compiled = Compiler::new()
         .model("ObserveWholeValues")
