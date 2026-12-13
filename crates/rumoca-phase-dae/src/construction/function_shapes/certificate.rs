@@ -77,7 +77,9 @@ pub(super) fn resolve_certificate(
     let mut results = Vec::with_capacity(function.outputs.len());
     let mut deferred_records = Vec::new();
     for result in &function.outputs {
-        if let Some(axes) = runtime_value_axes(flat, analysis, result, &function.body, &values)? {
+        if let Some(axes) =
+            runtime_result_axes(flat, analysis, function, result, &assigned, &values)?
+        {
             values.bind_runtime_axes(VarName::new(&result.name), axes.clone());
             results.push(FunctionValueShape::Runtime(axes));
             continue;
@@ -104,6 +106,22 @@ pub(super) fn resolve_certificate(
         results,
         values,
     })
+}
+
+fn runtime_result_axes(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    function: &rumoca_core::Function,
+    output: &rumoca_core::FunctionParam,
+    assigned: &HashSet<String>,
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+    let matched =
+        runtime_record_fields::matching_fill_result_axes(flat, function, output, assigned, values)?;
+    if matched.is_some() {
+        return Ok(matched);
+    }
+    runtime_value_axes(flat, analysis, output, &function.body, values)
 }
 
 fn bind_local(

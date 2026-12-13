@@ -128,6 +128,110 @@ pub(super) fn field_axes(
         .collect()
 }
 
+/// A declared axis that reads an Integer input is sized by construction when
+/// every full write uses that same input as the corresponding `fill` length.
+/// The checked `fill` retains the runtime extent in its result descriptor.
+pub(super) fn matching_fill_result_axes(
+    flat: &flat::Model,
+    function: &rumoca_core::Function,
+    result: &rumoca_core::FunctionParam,
+    assigned: &HashSet<String>,
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
+    if !result
+        .shape_expr
+        .iter()
+        .any(|axis| matches!(axis, Subscript::Expr { .. }))
+    {
+        return Ok(None);
+    }
+    let Some(sources) = direct_result_sources(function, result) else {
+        return Ok(None);
+    };
+    let mut declared = Vec::with_capacity(result.dimensions().len());
+    let mut matches_runtime_formal = false;
+    for (axis, extent) in result.dimensions().iter().copied().enumerate() {
+        let constraint = match declared_axis(result, axis, extent, values) {
+            Ok(constraint) => constraint,
+            Err(_)
+                if matches_all_fill_lengths(flat, function, result, assigned, &sources, axis) =>
+            {
+                matches_runtime_formal = true;
+                ExtentConstraint::Flexible
+            }
+            Err(_) => return Ok(None),
+        };
+        declared.push(constraint);
+    }
+    if !matches_runtime_formal {
+        return Ok(None);
+    }
+    for source in sources {
+        let Some(actual) = values.runtime_expression_axes(source)? else {
+            return Ok(None);
+        };
+        check_field_axes(result, &declared, &actual)?;
+    }
+    Ok(Some(declared.into_boxed_slice()))
+}
+
+fn direct_result_sources<'function>(
+    function: &'function rumoca_core::Function,
+    result: &'function rumoca_core::FunctionParam,
+) -> Option<Vec<&'function Expression>> {
+    let mut sources = result.default.iter().collect::<Vec<_>>();
+    for statement in &function.body {
+        if !assigned_function_targets(std::slice::from_ref(statement)).contains(&result.name) {
+            continue;
+        }
+        let source = expression_rules::whole_array_assignments(
+            std::slice::from_ref(statement),
+            &result.name,
+        )
+        .next()?;
+        sources.push(source);
+    }
+    (!sources.is_empty()).then_some(sources)
+}
+
+fn matches_all_fill_lengths(
+    flat: &flat::Model,
+    function: &rumoca_core::Function,
+    result: &rumoca_core::FunctionParam,
+    assigned: &HashSet<String>,
+    sources: &[&Expression],
+    axis: usize,
+) -> bool {
+    let Some(Subscript::Expr { expr, .. }) = result.shape_expr.get(axis) else {
+        return false;
+    };
+    let Some(def_id) = whole_value_reference(expr).and_then(rumoca_core::Reference::target_def_id)
+    else {
+        return false;
+    };
+    let immutable_integer_input = function.inputs.iter().any(|input| {
+        input.def_id == Some(def_id)
+            && input.dimensions().is_empty()
+            && !assigned.contains(&input.name)
+            && effective_function_scalar_type(flat, input) == Some(dae::ScalarType::Integer)
+    });
+    immutable_integer_input
+        && sources.iter().all(|source| {
+            let Expression::BuiltinCall {
+                function: BuiltinFunction::Fill,
+                args,
+                ..
+            } = source
+            else {
+                return false;
+            };
+            args.get(axis + 1)
+                .and_then(whole_value_reference)
+                .and_then(rumoca_core::Reference::target_def_id)
+                == Some(def_id)
+        })
+}
+
 /// Keep the declared constraints for one direct scalar-element `fill` value.
 /// A settled length gives an exact axis. All other lengths retain their
 /// evaluation in the function, where the tensor operation checks them.

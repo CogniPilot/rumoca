@@ -29,9 +29,7 @@ package Extents
 end Extents;
 "#;
 
-#[test]
-fn ordinary_function_calls_return_runtime_sized_tensors() {
-    let source = r#"
+const RUNTIME_MATRIX_RESULT: &str = r#"
 model RuntimeMatrixResult
   function makePoints
     input Integer n;
@@ -50,6 +48,30 @@ model RuntimeMatrixResult
   output Real observed = readPoints(if time < 0.05 then 2 else 3);
 end RuntimeMatrixResult;
 "#;
+
+#[test]
+fn ordinary_function_calls_return_runtime_sized_tensors() {
+    assert_runtime_matrix_result(RUNTIME_MATRIX_RESULT);
+}
+
+#[test]
+fn a_runtime_integer_formal_can_size_a_proven_fill_result() {
+    let source = RUNTIME_MATRIX_RESULT.replace("points[:,3]", "points[n,3]");
+    assert_runtime_matrix_result(&source);
+    let mismatched = source.replace("fill(2.0,n,3)", "fill(2.0,n + 1,3)");
+    let error = Compiler::new()
+        .model("RuntimeMatrixResult")
+        .compile_str(&mismatched, "RuntimeMatrixResult.mo")
+        .expect_err("the fill length must prove the declared extent");
+    assert!(
+        error
+            .to_string()
+            .contains("extent depends on the value of scalar `n`"),
+        "{error}"
+    );
+}
+
+fn assert_runtime_matrix_result(source: &str) {
     let compiled = Compiler::new()
         .model("RuntimeMatrixResult")
         .compile_str(source, "RuntimeMatrixResult.mo")
