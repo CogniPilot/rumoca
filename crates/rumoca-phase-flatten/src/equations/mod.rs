@@ -38,6 +38,7 @@ mod conditional_and_eval;
 mod delay_families;
 mod der_divergent_branches;
 mod if_equation_alignment;
+mod if_equation_multi_output;
 mod parameter_selections;
 use branch_terminates::split_branch_terminates;
 use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
@@ -1503,18 +1504,13 @@ fn expand_if_equation(
 
     // Non-constant conditions: expand each branch to simple equations first
     // This handles for-equations, nested constant if-equations, etc.
-    let mut expanded_branches: Vec<(ast::Expression, Vec<SimpleEquation>)> = Vec::new();
-
-    for block in cond_blocks {
-        let simple_eqs = expand_to_simple_equations(ctx, &block.eqs, prefix, span)?;
-        expanded_branches.push((block.cond.clone(), simple_eqs));
-    }
-
-    let mut else_simple_eqs = if let Some(else_eqs) = else_block {
-        expand_to_simple_equations(ctx, else_eqs, prefix, span)?
-    } else {
-        vec![]
-    };
+    // A multi-output call's receivers become one row of their own (#1017).
+    let (mut expanded_branches, mut else_simple_eqs) =
+        expand_branches(ctx, cond_blocks, else_block, prefix, span)?;
+    let multi_output_rows = if_equation_multi_output::take_multi_output_rows(
+        &mut expanded_branches,
+        &mut else_simple_eqs,
+    );
 
     // Check if all branches have the same number of equations
     let num_equations = expanded_branches[0].1.len();
@@ -1549,6 +1545,10 @@ fn expand_if_equation(
             )?;
             result.append(flattened);
         }
+        result.append(if_equation_multi_output::lower_multi_output_rows(
+            &multi_output_rows,
+            &eq_context,
+        )?);
         Ok(result)
     } else {
         // MLS §8.3.4: Branches with different equation counts require parameter conditions.
@@ -1809,6 +1809,36 @@ fn condition_reference_debug(
 ///
 /// Expands for-equations and constant if-equations, returning a flat list
 /// of simple equations that can be matched across branches.
+/// Every branch of a run-time if-equation as simple equations, the else
+/// branch last (empty when absent).
+type ExpandedBranches = (
+    Vec<(ast::Expression, Vec<SimpleEquation>)>,
+    Vec<SimpleEquation>,
+);
+
+fn expand_branches(
+    ctx: &Context,
+    cond_blocks: &[ast::EquationBlock],
+    else_block: &Option<Vec<ast::Equation>>,
+    prefix: &ast::QualifiedName,
+    span: rumoca_core::Span,
+) -> Result<ExpandedBranches, FlattenError> {
+    let branches = cond_blocks
+        .iter()
+        .map(|block| {
+            Ok((
+                block.cond.clone(),
+                expand_to_simple_equations(ctx, &block.eqs, prefix, span)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, FlattenError>>()?;
+    let else_equations = match else_block {
+        Some(equations) => expand_to_simple_equations(ctx, equations, prefix, span)?,
+        None => Vec::new(),
+    };
+    Ok((branches, else_equations))
+}
+
 fn expand_to_simple_equations(
     ctx: &Context,
     equations: &[ast::Equation],

@@ -29,6 +29,7 @@ mod region_catalog;
 mod register_folding;
 mod register_ledger;
 pub(super) use register_ledger::MetadataBudget;
+pub(in crate::lower) mod multi_output_conditional;
 mod relation_initialization;
 mod selected_arm;
 mod selector;
@@ -1200,6 +1201,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             {
                 return self.pack_lazy_conditional_value(expression, operands, span);
             }
+            // One selected arm for every receiver of a multi-output row (#1017).
+            dae::ExpressionOperation::Conditional(operands)
+                if multi_output_conditional::is_multi_output_conditional(self.view, expression) =>
+            {
+                let width = scalar_count(self.view, expression);
+                return self.selected_arm_conditional(
+                    operands,
+                    selected_arm::ConditionalResult::Packed(width),
+                    span,
+                );
+            }
             dae::ExpressionOperation::Field { base, field } => {
                 return self.pack_record_field(base, field as usize, span);
             }
@@ -1459,6 +1471,19 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
                 self.binary_expression(operator, lhs, rhs, scalar, node.provenance().span())
+            }
+            // Every receiver of a multi-output row reads its element of the one
+            // packed selected arm, built once per program (#1017).
+            dae::ExpressionOperation::Conditional(_)
+                if multi_output_conditional::is_multi_output_conditional(self.view, expression) =>
+            {
+                let start = self.pack_expression(expression)?;
+                functions::function_conditional_reg_offset(
+                    start,
+                    scalar,
+                    node.provenance().span(),
+                    "multi-output conditional element",
+                )
             }
             dae::ExpressionOperation::Conditional(operands)
                 if node.function_scope().is_none()

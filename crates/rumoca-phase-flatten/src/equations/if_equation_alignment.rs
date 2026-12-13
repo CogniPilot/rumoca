@@ -4,10 +4,9 @@ use rumoca_ir_ast as ast;
 
 use super::SimpleEquation;
 
-/// The declaration identity of an unsubscripted component reference `v` that
-/// forms the left-hand side of an explicit `v = expr` equation.
-fn assigned_target_identity(equation: &SimpleEquation) -> Option<Vec<rumoca_core::DefId>> {
-    let ast::Expression::ComponentReference(reference) = &equation.lhs else {
+/// The declaration identity of an unsubscripted component reference.
+pub(super) fn target_identity(expression: &ast::Expression) -> Option<Vec<rumoca_core::DefId>> {
+    let ast::Expression::ComponentReference(reference) = expression else {
         return None;
     };
     reference
@@ -15,6 +14,12 @@ fn assigned_target_identity(equation: &SimpleEquation) -> Option<Vec<rumoca_core
         .iter()
         .map(|part| part.subs.is_none().then_some(part.def_id).flatten())
         .collect()
+}
+
+/// The declaration identity of an unsubscripted component reference `v` that
+/// forms the left-hand side of an explicit `v = expr` equation.
+fn assigned_target_identity(equation: &SimpleEquation) -> Option<Vec<rumoca_core::DefId>> {
+    target_identity(&equation.lhs)
 }
 
 /// Pair the rows of a run-time if-equation by the variable each row assigns.

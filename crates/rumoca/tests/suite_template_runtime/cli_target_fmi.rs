@@ -34,6 +34,7 @@ mod integer_quotients;
 mod lane_status_harness;
 mod lifecycle;
 mod mass_matrix;
+mod multi_output_if_equations;
 mod parameter_observation;
 mod projection;
 mod quotient_switch_instant;

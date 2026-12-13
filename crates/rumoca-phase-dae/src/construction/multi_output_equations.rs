@@ -121,6 +121,16 @@ pub(super) fn lower_multi_output_equation<'dae>(
     (owner, occurrence): (dae::DaeProvenance, Option<rumoca_core::ComponentOccurrence>),
     discrete: Option<MultiOutputDiscreteOwners<'_, 'dae>>,
 ) -> Result<(), dae::DaeConstructionError> {
+    if let Some(conditional) = conditional_multi_output(equation) {
+        return lower_conditional_multi_output(
+            construction,
+            (coordinates, functions),
+            &conditional,
+            plan,
+            (owner, occurrence),
+            discrete,
+        );
+    }
     lower_multi_output_source(
         construction,
         coordinates,
@@ -132,6 +142,22 @@ pub(super) fn lower_multi_output_equation<'dae>(
     )
 }
 
+fn multi_output_symbols<'symbols, 'dae>(
+    coordinates: &'symbols HashMap<VarName, Coordinate<'dae>>,
+    functions: &'symbols FunctionRegistry<'_, 'dae>,
+    discrete: Option<&MultiOutputDiscreteOwners<'_, 'dae>>,
+) -> LoweringSymbols<'symbols, 'dae> {
+    LoweringSymbols {
+        coordinates,
+        functions,
+        shapes: functions.shapes.model_values(),
+        function_body: None,
+        values: None,
+        owner_clock: discrete.and_then(|discrete| discrete.owner_clock),
+        source_comprehension_binders: None,
+    }
+}
+
 pub(super) fn lower_multi_output_source<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
@@ -141,19 +167,214 @@ pub(super) fn lower_multi_output_source<'dae>(
     owner: dae::DaeProvenance,
     discrete: Option<MultiOutputDiscreteOwners<'_, 'dae>>,
 ) -> Result<(), dae::DaeConstructionError> {
-    let symbols = LoweringSymbols {
-        coordinates,
-        functions,
-        shapes: functions.shapes.model_values(),
-        function_body: None,
-        values: None,
-        owner_clock: discrete.as_ref().and_then(|discrete| discrete.owner_clock),
-        source_comprehension_binders: None,
-    };
+    let symbols = multi_output_symbols(coordinates, functions, discrete.as_ref());
     let receivers = plan_receivers(plan, &source);
     let generated =
         dae::DaeProvenance::generated(dae::DaeGeneration::RecordEquationProjection, owner.span())?;
     let values = receiver_values(construction, symbols, &source, &receivers, generated)?;
+    define_receivers(
+        construction,
+        (coordinates, functions),
+        (&receivers, values),
+        (owner, source.provenance, source.occurrence, generated),
+        discrete,
+    )
+}
+
+/// A conditional multi-output row (#1017): each receiver reads the selected
+/// branch's value. A call branch's call is lowered once, its results shared
+/// by every receiver (one call site per branch), and read only through the
+/// conditional, so only while its branch is selected.
+fn lower_conditional_multi_output<'dae, 'flat>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    (coordinates, functions): (
+        &HashMap<VarName, Coordinate<'dae>>,
+        &FunctionRegistry<'_, 'dae>,
+    ),
+    conditional: &ConditionalMultiOutput<'flat>,
+    plan: &MultiOutputEquationPlan,
+    (owner, occurrence): (dae::DaeProvenance, Option<rumoca_core::ComponentOccurrence>),
+    discrete: Option<MultiOutputDiscreteOwners<'_, 'dae>>,
+) -> Result<(), dae::DaeConstructionError> {
+    let symbols = multi_output_symbols(coordinates, functions, discrete.as_ref());
+    let generated =
+        dae::DaeProvenance::generated(dae::DaeGeneration::RecordEquationProjection, owner.span())?;
+    let call_source = |function, arguments, span: rumoca_core::Span| {
+        dae::DaeProvenance::source(span).map(|provenance| MultiOutputSource {
+            receivers: conditional.receivers,
+            name: function,
+            arguments,
+            provenance,
+            occurrence,
+        })
+    };
+    // The receivers are planned from the first call branch (analysis proved
+    // there is one and that every call branch plans the same receivers).
+    let first = conditional
+        .branches
+        .iter()
+        .map(|(_, value)| value)
+        .chain(std::iter::once(&conditional.fallback))
+        .find_map(|value| match value {
+            ConditionalBranchValue::Call {
+                function,
+                arguments,
+                span,
+            } => Some(call_source(*function, *arguments, *span)),
+            ConditionalBranchValue::Values(_) => None,
+        })
+        .ok_or(dae::DaeConstructionError::InvalidExpressionForm {
+            span: conditional.span,
+        })??;
+    let receivers = plan_receivers(plan, &first);
+    // One branch's values in receiver order: its call lowered once, or its
+    // values.
+    let branch_values = |construction: &mut dae::DaeConstruction<'dae>,
+                         value: &ConditionalBranchValue<'flat>| {
+        match value {
+            ConditionalBranchValue::Call {
+                function,
+                arguments,
+                span,
+            } => {
+                let call = call_source(*function, *arguments, *span)?;
+                receiver_values(construction, symbols, &call, &receivers, generated)
+            }
+            ConditionalBranchValue::Values(values) => receivers
+                .iter()
+                .map(|receiver| {
+                    lower_expression(
+                        construction,
+                        coordinates,
+                        functions,
+                        &values[receiver.ordinal],
+                        None,
+                    )
+                })
+                .collect(),
+        }
+    };
+    // Analysis checked every receiver's shape (one per retained receiver, in
+    // the same result-ordinal order).
+    if plan.packed.len() != receivers.len() {
+        return Err(dae::DaeConstructionError::InvalidExpressionForm {
+            span: conditional.span,
+        });
+    }
+    // One conditional over every receiver's scalars: the selected arm is one
+    // array, so its call is evaluated once for all the receivers, and each
+    // receiver reads its own scalars back in its checked shape.
+    let mut arms = Vec::with_capacity(conditional.branches.len());
+    for (condition, value) in &conditional.branches {
+        let condition = lower_expression(construction, coordinates, functions, condition, None)?;
+        let values = branch_values(construction, value)?;
+        arms.push((
+            condition,
+            pack_scalars(construction, generated, values, &plan.packed)?,
+        ));
+    }
+    let fallback = branch_values(construction, &conditional.fallback)?;
+    let fallback = pack_scalars(construction, generated, fallback, &plan.packed)?;
+    let selected = construction
+        .expressions(|expressions| expressions.at(generated).conditional(arms, fallback))?;
+    let values = unpack_receivers(construction, generated, selected, &plan.packed)?;
+    define_receivers(
+        construction,
+        (coordinates, functions),
+        (&receivers, values),
+        (owner, first.provenance, occurrence, generated),
+        discrete,
+    )
+}
+
+/// Element `position` (1-based) of `base`.
+fn packed_element<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    generated: dae::DaeProvenance,
+    base: dae::ExprId<'dae>,
+    position: usize,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
+    construction.expressions(|expressions| {
+        let index = expressions
+            .at(generated)
+            .literal(dae::DaeLiteral::Integer(position as i64))?;
+        expressions.at(generated).index(
+            base,
+            [dae::Subscript::Index {
+                expression: index,
+                provenance: generated,
+            }],
+        )
+    })
+}
+
+/// One branch's receiver values as one array of Real scalars: a scalar
+/// receiver's value, then each element of a vector receiver's value.
+fn pack_scalars<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    generated: dae::DaeProvenance,
+    values: Vec<dae::ExprId<'dae>>,
+    shapes: &[PackedReceiver],
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
+    let mut scalars = Vec::new();
+    for (value, shape) in values.into_iter().zip(shapes) {
+        match *shape {
+            PackedReceiver::Scalar => scalars.push(value),
+            PackedReceiver::Vector(size) => scalars.extend(
+                (1..=size)
+                    .map(|position| packed_element(construction, generated, value, position))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        }
+    }
+    construction.expressions(|expressions| expressions.at(generated).array(scalars))
+}
+
+/// Each receiver's value read back from the packed selection, in its checked
+/// shape: one element for a scalar, an array of its elements for a vector.
+fn unpack_receivers<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    generated: dae::DaeProvenance,
+    selected: dae::ExprId<'dae>,
+    shapes: &[PackedReceiver],
+) -> Result<Vec<dae::ExprId<'dae>>, dae::DaeConstructionError> {
+    let mut values = Vec::with_capacity(shapes.len());
+    let mut next = 1;
+    for shape in shapes {
+        values.push(match *shape {
+            PackedReceiver::Scalar => {
+                next += 1;
+                packed_element(construction, generated, selected, next - 1)?
+            }
+            PackedReceiver::Vector(size) => {
+                let elements = (next..next + size)
+                    .map(|position| packed_element(construction, generated, selected, position))
+                    .collect::<Result<Vec<_>, _>>()?;
+                next += size;
+                construction.expressions(|expressions| expressions.at(generated).array(elements))?
+            }
+        });
+    }
+    Ok(values)
+}
+
+/// Define every receiver from its value: a discrete-valued receiver through
+/// its planned owner, any other by the residual `receiver - value`.
+fn define_receivers<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    (coordinates, functions): (
+        &HashMap<VarName, Coordinate<'dae>>,
+        &FunctionRegistry<'_, 'dae>,
+    ),
+    (receivers, values): (&[Receiver<'_>], Vec<dae::ExprId<'dae>>),
+    (owner, provenance, occurrence, generated): (
+        dae::DaeProvenance,
+        dae::DaeProvenance,
+        Option<rumoca_core::ComponentOccurrence>,
+        dae::DaeProvenance,
+    ),
+    discrete: Option<MultiOutputDiscreteOwners<'_, 'dae>>,
+) -> Result<(), dae::DaeConstructionError> {
     let initialization = discrete.is_none();
     let selected = receivers
         .iter()
@@ -163,13 +384,9 @@ pub(super) fn lower_multi_output_source<'dae>(
     for (receiver, value) in receivers.iter().zip(values) {
         match (coordinates[receiver.target], definition.as_mut()) {
             (Coordinate::DiscreteValue(target), Some(definition)) => {
-                definition.staging.always(
-                    definition.owner,
-                    target,
-                    value,
-                    owner,
-                    source.provenance,
-                )?;
+                definition
+                    .staging
+                    .always(definition.owner, target, value, owner, provenance)?;
             }
             (coordinate, _) => {
                 let lhs = match receiver.written {
@@ -184,7 +401,7 @@ pub(super) fn lower_multi_output_source<'dae>(
                     construction,
                     (lhs, value),
                     coordinate,
-                    (owner, initialization, source.occurrence),
+                    (owner, initialization, occurrence),
                 )?;
             }
         }

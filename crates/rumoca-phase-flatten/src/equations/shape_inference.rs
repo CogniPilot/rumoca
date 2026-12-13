@@ -441,8 +441,14 @@ pub(crate) fn infer_simple_equation_scalar_count(
     prefix: &ast::QualifiedName,
     ctx: &Context,
 ) -> usize {
+    // A receiver tuple counts by its receivers, whether one call or a tuple of
+    // one value per receiver defines them (#1017).
+    let defines_each_receiver = |elements: &[ast::Expression]| match rhs {
+        ast::Expression::FunctionCall { .. } => true,
+        _ => tuple_receiver_elements(rhs).is_some_and(|values| values.len() == elements.len()),
+    };
     if let Some(elements) = tuple_receiver_elements(lhs)
-        && matches!(rhs, ast::Expression::FunctionCall { .. })
+        && defines_each_receiver(elements)
         && let Some(count) = tuple_receiver_scalar_count(elements, prefix, ctx)
     {
         return count;
