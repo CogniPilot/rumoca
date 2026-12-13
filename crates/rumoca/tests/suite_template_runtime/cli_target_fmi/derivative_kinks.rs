@@ -56,8 +56,8 @@ fn c_block_jacobian_entries(source: &str, file: &str, model: &str) -> Option<Vec
         Err(error) => panic!("compile {model}: {error:?}"),
     };
     let work = tempdir().expect("kink harness work directory");
-    build_named_fmu(work.path(), &compiled, "fmi3", model);
-    let sources = generated_sources(&work.path().join("fmi3"), model);
+    let fmu = build_named_fmu(work.path(), &compiled, "fmi3", model);
+    let sources = fmu.root.join("sources");
     let harness = work.path().join("kink_harness.c");
     fs::write(&harness, HARNESS).expect("write the kink harness source");
     let binary = work.path().join("kink_harness");
@@ -100,25 +100,6 @@ fn c_block_jacobian_entries(source: &str, file: &str, model: &str) -> Option<Vec
         }
     }
     Some(entries)
-}
-
-/// The `sources` directory of the one package the target wrote under `out`.
-fn generated_sources(out: &Path, model: &str) -> PathBuf {
-    let packages = match fs::read_dir(out) {
-        Ok(entries) => entries,
-        Err(error) => panic!("{model}: read {}: {error}", out.display()),
-    };
-    let mut sources = packages
-        .filter_map(Result::ok)
-        .map(|entry| entry.path().join("sources"))
-        .filter(|sources| sources.join("model.c").is_file());
-    match (sources.next(), sources.next()) {
-        (Some(sources), None) => sources,
-        other => panic!(
-            "{model}: one generated package under {}: {other:?}",
-            out.display()
-        ),
-    }
 }
 
 /// Assert every entry is finite and the magnitudes are `expected` to roundoff,
