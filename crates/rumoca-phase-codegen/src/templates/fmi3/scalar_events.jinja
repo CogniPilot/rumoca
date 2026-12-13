@@ -149,10 +149,11 @@ static {{ prefix }}Status {{ name }}(ModelInstance* m, bool* changed) {
 {%- endmacro %}
 
 {#- Every discrete row at the current coordinate into `values`. -#}
-{%- macro discrete_row_values(solve, prefix, outline) %}
+{%- macro discrete_row_values(solve, prefix, outline, workspace) %}
 {%- for program in solve.discrete.rhs_plan.programs %}
     {
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+{{- event_scratch("r", program.temporary_count if program.temporary_count > 0 else 1, workspace.registers) }}
+    (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "values", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
@@ -502,10 +503,20 @@ static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) 
 #else
 #define RMC_EVENT_FRAME
 #endif
-{%- for body in outline.bodies %}
-static RMC_EVENT_FRAME {{ prefix }}Status rmc_event_conditional_{{ loop.index0 }}(ModelInstance* m, const double* fc_captures, double* result) {
+{%- if outline.bodies|length > 0 %}
+static inline double* rmc_outline_workspace(ModelInstance* m) {
+#ifdef RMC_WORKSPACE_BYTES
+    return (double*)m->rmc_workspace + {{ ev.workspace.conditional }};
+#else
     (void)m;
-{{ conditional_body(body, prefix ~ "Error", outline=outline) }}
+    return NULL;
+#endif
+}
+{%- endif %}
+{%- for body in outline.bodies %}
+static RMC_EVENT_FRAME {{ prefix }}Status rmc_event_conditional_{{ loop.index0 }}(ModelInstance* m, const double* fc_captures, double* result, double* fc_workspace) {
+    (void)m; (void)fc_workspace;
+{{ conditional_body(body, prefix ~ "Error", outline=outline, workspace=body.workspace) }}
     for (size_t k=0; k<{{ body.result_count }}; ++k) result[k] = fc_out[k];
     return {{ prefix }}OK;
 }
@@ -514,7 +525,8 @@ static RMC_EVENT_FRAME {{ prefix }}Status rmc_event_conditional_{{ loop.index0 }
 {%- if program.temporary_count >= 256 %}
 static RMC_EVENT_FRAME {{ prefix }}Status rmc_guarded_rhs_{{ loop.index0 }}(ModelInstance* m, double* gvalues) {
     (void)m;
-    double r[{{ program.temporary_count }}]; (void)r;
+{{- event_scratch("r", program.temporary_count, ev.workspace.registers) }}
+    (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
@@ -551,7 +563,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool memory_row[{{ ndisc }}] = { {% for row in ev.condition_memory_rows %}{{ "true" if row else "false" }},{% endfor %} };
 {{- event_scratch("values", ndisc, ev.workspace.discrete) }}
-{{- discrete_row_values(solve, prefix, outline) }}
+{{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
 {%- endif %}
 {%- if nguard > 0 %}
     /* guarded_assignments.rs: every guarded owner reads the same snapshot as
@@ -571,7 +583,8 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- if program.temporary_count >= 256 %}
         if (rmc_guarded_rhs_{{ loop.index0 }}(m, gvalues) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
-        double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+{{- event_scratch("r", program.temporary_count if program.temporary_count > 0 else 1, ev.workspace.registers) }}
+    (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
@@ -653,8 +666,8 @@ static {{ prefix }}Status rmc_release_condition_pulses(ModelInstance* m) {
 static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) {
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool observed[{{ ndisc }}] = { {% for row in ev.observation_rows %}{{ "true" if row else "false" }},{% endfor %} };
-    double values[{{ ndisc }}];
-{{- discrete_row_values(solve, prefix, outline) }}
+{{- event_scratch("values", ndisc, ev.workspace.discrete) }}
+{{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (!observed[d]) continue;
         *changed |= memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;

@@ -288,6 +288,7 @@ fn scalar_event_profile_inner(
         discrete_targets.len(),
         guarded_targets.len(),
         iteration_lanes.len(),
+        discrete,
     )?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;

@@ -103,7 +103,7 @@ pub use certificate::{
 };
 pub use chart_delta::{ChartDeltaError, ChartPlanDelta};
 pub use compact_pattern::CompactPatternLayout;
-pub use conditional_regions::ConditionalRegionCatalog;
+pub use conditional_regions::{ConditionalRegionCatalog, ConditionalWorkspace};
 pub use deferred_stores::{DeferredStores, HeldItem, HeldStore};
 pub use event_writes::{EventWrites, event_writes};
 pub use exact_initial_values::{
