@@ -56,6 +56,23 @@ fn check_ranges(lifetimes: &[WorkspaceLifetime], offsets: &[usize], extent: usiz
     Some(())
 }
 
+impl crate::ScalarProgramBlock {
+    /// Exact register capacity proved when this program entered the block.
+    pub fn program_register_count(&self, index: usize) -> Option<usize> {
+        self.data.program_register_counts.get(index).copied()
+    }
+
+    /// Capacity of one register buffer reused across the block's programs.
+    pub fn max_register_count(&self) -> usize {
+        self.data
+            .program_register_counts
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

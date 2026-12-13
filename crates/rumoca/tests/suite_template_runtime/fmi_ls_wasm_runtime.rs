@@ -193,10 +193,8 @@ fn prepare_build_publish(
     (crate_root, package_root, component)
 }
 
-/// The kernel runs on the component's own stack, which the generated build
-/// sizes to the native default, 8 MiB, rather than wasm-ld's 1 MiB (#992).
-/// The stack grows down from `__stack_pointer`'s initial value. This row goes
-/// with the link argument when frames stop scaling with the model (#993).
+/// The kernel uses wasm-ld's default 1 MiB guest stack (#993).
+/// The stack grows down from the initial `__stack_pointer`.
 fn assert_guest_stack(component: &Path) {
     let printed = checked_output(
         Command::new("wasm-tools").arg("print").arg(component),
@@ -208,8 +206,8 @@ fn assert_guest_stack(component: &Path) {
         .find(|line| line.contains("(global $__stack_pointer"))
         .expect("the kernel's core module defines its stack pointer");
     assert!(
-        stack.trim_end().ends_with("i32.const 8388608)"),
-        "the guest stack is not 8 MiB: {stack}"
+        stack.trim_end().ends_with("i32.const 1048576)"),
+        "expected the default 1 MiB guest stack: {stack}"
     );
 }
 

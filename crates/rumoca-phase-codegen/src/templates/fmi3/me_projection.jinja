@@ -67,13 +67,13 @@
     Past rmc_inline_program_max_ops operations it stays out of line
     (RMC_NOINLINE); a smaller one is left to the compiler, which may inline
     it into its case. -#}
-{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none, tangent_workspace=false) %}{%- set q = device_qualifier(device) %}
+{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none, scalar_workspace=false) %}{%- set q = device_qualifier(device) %}
 {{ q }} {% if dispatched and program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int {{ name }}({{ signature }}) {
-{% if tangent_workspace %}#ifdef RMC_TANGENT_WORKSPACE_OFFSET
-    double* r = (double*)(m->rmc_workspace + RMC_TANGENT_WORKSPACE_OFFSET);
+{% if scalar_workspace %}#ifdef RMC_SCALAR_WORKSPACE_OFFSET
+    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
 #else
 {% endif %}    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}];
-{% if tangent_workspace %}#endif
+{% if scalar_workspace %}#endif
 {% endif %}    (void)r; (void)m; (void)o;{% if seed %} (void)seed;{% endif %}{% if args %} (void)a;{% endif %}
 {%- for op in program.ops %}
 {{ scalar_op(op, "o", "-1", device=device, lane_seed_slots=lane_seed_slots) }}
@@ -2542,7 +2542,12 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- macro assignment_functions(me, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- for program in me.assign.plan.programs %}
 {{ q }} {% if program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int rmc_asg_p{{ loop.index0 }}(ModelInstance* m) {
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+#ifdef RMC_SCALAR_WORKSPACE_OFFSET
+    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
+#else
+    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}];
+#endif
+    (void)r;
 {%- for op in program.ops %}
 {%- if op.flush|length > 0 %}{{ held_flush(op.flush) }}{% endif %}
 {%- if op.held is defined %}
@@ -2915,7 +2920,11 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 {%- if plan.backup_size > 0 %}
     static const size_t runs[][2] = { {% for run in plan.backup_runs %}{ {{ run[0] }}, {{ run[1] }} }, {% endfor %} };
 {%- if not arena %}
+#ifdef RMC_REFRESH_WORKSPACE_OFFSET
+    double* incoming = (double*)(m->rmc_workspace + RMC_REFRESH_WORKSPACE_OFFSET);
+#else
     double incoming[{{ plan.backup_size }}];
+#endif
 {%- endif %}
 {%- endif %}
     return rmc_refresh(m, rmc_steps_{{ name }}{% if retain_static %} + first{% endif %}, {{ plan.steps|length }}{% if retain_static %} - first{% endif %}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, {% if replay_trial %}first ? 0 : {% endif %}sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {% if replay_trial %}first ? 0 : {% endif %}{{ plan.backup_size }}{% if observation_receipt %}, {{ "&m->rmc_algebraic_direct" if publish_receipt else "NULL" }}{% endif %});

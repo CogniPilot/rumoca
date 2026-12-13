@@ -25,14 +25,6 @@ fn main() {
         .warnings_into_errors(true)
         .files(sources)
         .compile("rumoca_fmi3_kernel");
-    // Stopgap for #992: the kernel runs on the component's own stack, and
-    // wasm-ld's default is 1 MiB, an eighth of what the same C gets natively.
-    // Frames scale with the model, because compiled function bodies keep
-    // every array temporary in the frame (a library world with 4,096-element
-    // arrays reaches about 1.2 MiB at exit-initialization). Give the guest the
-    // native default; this line goes when temporaries are reused by liveness
-    // and large ones leave the frame (#993).
-    println!("cargo:rustc-link-arg-cdylib=-zstack-size=8388608");
     for source in sources {
         println!("cargo:rerun-if-changed={source}");
     }

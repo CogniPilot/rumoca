@@ -101,7 +101,9 @@ struct FmiWorkspace {
     bytes: usize,
     typed_offset: usize,
     typed_bytes: usize,
-    tangent_offset: usize,
+    scalar_offset: usize,
+    step_offset: usize,
+    refresh_offset: usize,
 }
 
 impl FmiCCodegenView {
@@ -109,21 +111,34 @@ impl FmiCCodegenView {
     /// and a typed call may be live simultaneously.
     pub fn workspace(
         &self,
-        tangent_registers: usize,
+        scalar_registers: usize,
     ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
         let event_bytes = match &self.profile {
             Profile::ScalarEvents(_, events) => events.workspace_bytes().ok_or(None)?,
             _ => 0,
         };
         let typed_bytes = self.pure_calls().host_workspace_bytes().map_err(Some)?;
-        let tangent_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
-        let tangent_bytes = tangent_registers.checked_mul(8).ok_or(None)?;
-        let bytes = tangent_offset.checked_add(tangent_bytes).ok_or(None)?;
+        let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
+        let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;
+        // A scalar program can run within a refresh whose rollback is live.
+        // A co-simulation step can in turn hold its entry across that refresh.
+        let step_offset = scalar_offset.checked_add(scalar_bytes).ok_or(None)?;
+        let step_bytes = self
+            .problem()
+            .layout
+            .y_scalars()
+            .max(1)
+            .checked_mul(8)
+            .ok_or(None)?;
+        let refresh_offset = step_offset.checked_add(step_bytes).ok_or(None)?;
+        let bytes = refresh_offset.checked_add(step_bytes).ok_or(None)?;
         Ok(FmiWorkspace {
             bytes,
             typed_offset: event_bytes,
             typed_bytes,
-            tangent_offset,
+            scalar_offset,
+            step_offset,
+            refresh_offset,
         })
     }
 

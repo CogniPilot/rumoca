@@ -493,26 +493,11 @@ impl ScalarProgramBlock {
         &self.data.program_spans
     }
 
-    /// Exact register capacity proved when this program entered the block.
     /// Whether both blocks are clones of one construction, sharing every
     /// program.
     #[must_use]
     pub fn shares_programs_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
-    }
-
-    pub fn program_register_count(&self, index: usize) -> Option<usize> {
-        self.data.program_register_counts.get(index).copied()
-    }
-
-    /// Capacity of one register buffer reused across the block's programs.
-    pub fn max_register_count(&self) -> usize {
-        self.data
-            .program_register_counts
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
     }
 
     pub fn output_indices(&self) -> &[usize] {

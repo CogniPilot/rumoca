@@ -235,8 +235,16 @@ impl SolveTemplateRenderer {
         };
         let (constant_parameters, constant_parameter_index) =
             super::fmi_constant_parameters::view(&component);
+        let assignment_registers = me_refresh
+            .get_attr("assign")?
+            .get_attr("plan")?
+            .get_attr("register_capacity")?
+            .as_usize()
+            .ok_or_else(|| {
+                CodegenError::template("missing checked FMI assignment register capacity")
+            })?;
         let workspace = component
-            .workspace(tangent_registers)
+            .workspace(assignment_registers.max(tangent_registers).max(1))
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
         let fmi_workspace = Value::from_serialize(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());

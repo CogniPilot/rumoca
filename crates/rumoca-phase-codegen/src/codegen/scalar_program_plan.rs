@@ -106,6 +106,7 @@ impl Object for ScalarProgramPlan {
             })),
             "output_count" => Some(Value::from(self.block.output_count())),
             "stored_output_count" => Some(Value::from(self.block.stored_output_count())),
+            "register_capacity" => Some(Value::from(self.block.max_register_count())),
             "uses_linear_solve_component" => {
                 Some(Value::from(self.block.uses_linear_solve_component()))
             }
@@ -118,6 +119,7 @@ impl Object for ScalarProgramPlan {
             "programs",
             "output_count",
             "stored_output_count",
+            "register_capacity",
             "uses_linear_solve_component",
         ])
     }

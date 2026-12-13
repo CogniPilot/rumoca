@@ -488,7 +488,7 @@ static {{ prefix }}Status rmc_relation_refresh(ModelInstance* m, bool algebraic_
    report a change beyond the instance tolerance. */
 static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) {
     if (*changed) return refresh_algebraics(m);
-    double before[Y_LEN];
+{{ event_scratch("before", "Y_LEN", ev.workspace.projection) }}
     memcpy(before, m->y, sizeof(m->y));
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
     for (size_t k = 0; k < Y_LEN; ++k) if (rmc_value_changed(before[k], m->y[k], m->tolerance)) { *changed = true; break; }
@@ -1026,7 +1026,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     /* solve_events.rs event_action_params: actions read each condition memory
        at its event-entry value. */
     static const size_t memories[{{ ev.condition_memories|length }}] = { {% for index in ev.condition_memories %}{{ index }},{% endfor %} };
-    double held[{{ ev.condition_memories|length }}];
+{{ event_scratch("held", ev.condition_memories|length, ev.workspace.held) }}
 {%- if not ev.entry.full_parameters %}
     static const size_t captured[{{ ev.condition_memories|length }}] = { {% for index in ev.entry.condition_sources %}{{ index }},{% endfor %} };
 {%- endif %}
@@ -1047,7 +1047,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     /* pre_params.rs commit_pre_params_after_event_at. */
     bool history = false;
 {%- if ev.pre_commit_needs_snapshot %}
-    double committed_p[P_LEN];
+{{ event_scratch("committed_p", "P_LEN", ev.workspace.committed) }}
     memcpy(committed_p, m->p, sizeof(m->p));
 {%- endif %}
 {{- copy_history(fmi.history_runs, "m->p", "m->y",
@@ -1333,6 +1333,7 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
     the component's RootLocationPlan; `integrate` is the selected
     substep integrator over one interval. -#}
 {%- macro cs_events(fmi, integrate, prefix) %}
+{%- set scratch = fmi.scalar_events.workspace %}
 {%- set plan = fmi.root_location %}
 {%- set skip_history = fmi.reuse_interval_history %}
 {%- set reuse_history = skip_history or fmi.live_interval_history_runs|default(none) is not none %}
@@ -1438,7 +1439,7 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
    joins the time event's iteration, as it does in the simulation, whose
    integration reaches the instant. */
 static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, bool ends_at_time_event, double* advanced{% if reuse_history %}, bool* history_ready{% endif %}{% if fmi.accepted_assertions %}, bool* endpoint_settled{% endif %}) {
-    double y0[Y_LEN];
+{{ event_scratch("y0", "Y_LEN", scratch.interval) }}
     /* Every indicator buffer is defined on every path: rmc_domains_changed
        leaves its output untouched while no domain is armed, and the
        refinement copies whole buffers. */
@@ -1453,7 +1454,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     bool slide_changed[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
-    double probe_coordinate[Y_LEN];
+{{ event_scratch("probe_coordinate", "Y_LEN", scratch.probe) }}
     double extended_end = ends_at_time_event ? t + (h + rmc_location_tolerance(t, h)) : t;
     RmcHeunProbe probe = { probe_coordinate, t, extended_end, 0 };
     /* A ready history lets both trajectories read identical parameters.
@@ -1487,7 +1488,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         double* settled = resume ? y0 : probe_coordinate;
         const double* entry = resume ? probe_coordinate : y0;
 #else
-        double settled[Y_LEN];
+{{ event_scratch("settled", "Y_LEN", scratch.probe) }}
         const double* entry = y0;
 #endif
         memcpy(settled, m->y, sizeof(m->y));

@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
-use crate::{ConditionalRegionCatalog, DiscreteSolveSystem};
+use crate::{ConditionalRegionCatalog, SolveProblem};
 
 /// Offsets in double cells in the model instance's event workspace.
 #[derive(Debug, Serialize)]
@@ -13,6 +13,18 @@ pub(super) struct EventWorkspace {
     registers: usize,
     conditional: usize,
     seed_history: usize,
+    projection: usize,
+    held: usize,
+    committed: usize,
+    interval: usize,
+    probe: usize,
+}
+
+#[derive(Default)]
+struct SnapshotWidths {
+    coordinates: usize,
+    held: usize,
+    committed: usize,
 }
 
 impl EventWorkspace {
@@ -25,8 +37,10 @@ impl EventWorkspace {
         guarded: usize,
         history: usize,
         seed_history: usize,
-        system: &DiscreteSolveSystem,
+        problem: &SolveProblem,
+        snapshot_commit: bool,
     ) -> Result<Self, &'static str> {
+        let system = &problem.discrete;
         let registers = std::iter::once(system.rhs.max_register_count())
             .chain(
                 system
@@ -51,6 +65,15 @@ impl EventWorkspace {
             registers,
             conditional,
             seed_history,
+            SnapshotWidths {
+                coordinates: problem.layout.y_scalars().max(1),
+                held: problem.events.condition_memory_parameter_indices.len(),
+                committed: if snapshot_commit {
+                    problem.layout.p_scalars().max(1)
+                } else {
+                    0
+                },
+            },
         )
     }
 
@@ -61,10 +84,12 @@ impl EventWorkspace {
         registers: usize,
         conditional: usize,
         seed_history: usize,
+        snapshots: SnapshotWidths,
     ) -> Result<Self, &'static str> {
         // Both snapshots and the active call stay live during discrete
         // evaluation. The history snapshot is taken in a separate call.
-        // Initialization seed history survives all event passes until commit.
+        // Initialization seed history and the co-simulation coordinate
+        // checkpoints stay disjoint from all nested event evaluations.
         let lifetimes = [
             WorkspaceLifetime {
                 width: discrete,
@@ -94,7 +119,32 @@ impl EventWorkspace {
             WorkspaceLifetime {
                 width: seed_history,
                 first: 0,
-                last: 1,
+                last: 4,
+            },
+            WorkspaceLifetime {
+                width: snapshots.coordinates,
+                first: 2,
+                last: 2,
+            },
+            WorkspaceLifetime {
+                width: snapshots.held,
+                first: 3,
+                last: 3,
+            },
+            WorkspaceLifetime {
+                width: snapshots.committed,
+                first: 4,
+                last: 4,
+            },
+            WorkspaceLifetime {
+                width: snapshots.coordinates,
+                first: 0,
+                last: 4,
+            },
+            WorkspaceLifetime {
+                width: snapshots.coordinates,
+                first: 0,
+                last: 4,
             },
         ];
         let (offsets, extent) = place_workspace_ranges(&lifetimes)
@@ -107,6 +157,11 @@ impl EventWorkspace {
             registers: offsets[3],
             conditional: offsets[4],
             seed_history: offsets[5],
+            projection: offsets[6],
+            held: offsets[7],
+            committed: offsets[8],
+            interval: offsets[9],
+            probe: offsets[10],
         })
     }
 }
@@ -117,7 +172,8 @@ mod tests {
 
     #[test]
     fn simultaneous_output_snapshots_are_disjoint_and_history_reuses_them() {
-        let workspace = EventWorkspace::place(3, 5, 6, 7, 9, 257).unwrap();
+        let workspace =
+            EventWorkspace::place(3, 5, 6, 7, 9, 257, SnapshotWidths::default()).unwrap();
         assert_eq!(
             (
                 workspace.discrete,
