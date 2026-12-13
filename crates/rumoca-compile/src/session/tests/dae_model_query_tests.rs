@@ -55,6 +55,7 @@ fn dae_model_query_cache_is_reused_by_compile_and_diagnostics() {
         .expect("dae query should be cached")
         .outcome = DaeModelOutcome::ToDaeError {
         error: Box::new(ToDaeError::internal("dae cache sentinel")),
+        synthesized: SynthesizedInners::default(),
     };
 
     let parse_error = session.update_document(

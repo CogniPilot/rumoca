@@ -16,6 +16,7 @@ mod file_outline_tests;
 mod file_summary_tests;
 mod flat_model_query_tests;
 mod instantiation_query_tests;
+mod missing_inner_diagnostics_tests;
 mod model_closure_tests;
 mod observed_definition_warning_tests;
 mod operator_record_closure_tests;

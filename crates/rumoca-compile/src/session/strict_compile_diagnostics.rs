@@ -211,6 +211,8 @@ fn failed_phase_failures(
     if !spanned.is_empty() {
         return spanned;
     }
+    // An error without a source label is anchored at the model; it keeps the
+    // error's notes.
     vec![ModelFailureDiagnostic {
         model_name: model_name.to_string(),
         phase: Some(phase),
@@ -218,7 +220,11 @@ fn failed_phase_failures(
         error: error.to_string(),
         anchor: FailureAnchor::from_label(class_primary_label(tree, model_name, "phase failed")),
         secondary_labels: Vec::new(),
-        notes: Vec::new(),
+        notes: diagnostics
+            .iter()
+            .filter(|diag| diag.is_error())
+            .flat_map(|diag| diag.notes.iter().cloned())
+            .collect(),
     }]
 }
 

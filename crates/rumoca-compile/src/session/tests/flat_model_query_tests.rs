@@ -57,6 +57,7 @@ fn flat_model_query_cache_is_reused_by_compile_and_diagnostics() {
         .expect("flat query should be cached")
         .outcome = FlatModelOutcome::FlattenError {
         error: Box::new(FlattenError::internal("flat cache sentinel")),
+        synthesized: SynthesizedInners::default(),
     };
 
     let parse_error = session.update_document(

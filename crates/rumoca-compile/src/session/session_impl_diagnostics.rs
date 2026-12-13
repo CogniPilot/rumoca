@@ -863,17 +863,33 @@ fn build_model_diagnostics_for_dae_model(
         DaeModelOutcome::TypecheckError(diags) => {
             return model_diagnostics_for_tree(tree, diags);
         }
-        DaeModelOutcome::FlattenError { error } => {
+        // The body stage already reported any synthesized inner (WI013).
+        DaeModelOutcome::FlattenError { error, .. } => {
             collected.push(error.to_diagnostic());
             return model_diagnostics_for_tree(tree, collected);
         }
-        DaeModelOutcome::ToDaeError { error } => {
+        DaeModelOutcome::ToDaeError { error, .. } => {
             collected.push(error.to_diagnostic());
             return model_diagnostics_for_tree(tree, collected);
         }
     }
 
     model_diagnostics_for_tree(tree, collected)
+}
+
+impl SynthesizedInners {
+    /// The WI013 warning for these inners, at `model_name`'s declaration: the
+    /// compile path's one report of them when a later phase fails (the editor
+    /// path reports them from the typed overlay).
+    pub(super) fn diagnostics(
+        &self,
+        tree: &ast::ClassTree,
+        model_name: &str,
+    ) -> Vec<CommonDiagnostic> {
+        let model_span = class_primary_span(tree, model_name)
+            .unwrap_or_else(|| default_tree_span(&tree.source_map));
+        synthesized_inner_diagnostics(&self.names, &self.messages, model_span)
+    }
 }
 
 fn synthesized_inner_diagnostics(

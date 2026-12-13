@@ -438,6 +438,7 @@ fn flat_model_outcome_from_typed(
         }
     };
 
+    let synthesized = SynthesizedInners::of(&overlay);
     let target_closure = TargetClosure::new(tree, &closure.reachable_classes);
     let (flatten_result, connector_quantity_warnings) =
         flatten_ref_in_closure_with_connector_quantity_policy(
@@ -454,17 +455,40 @@ fn flat_model_outcome_from_typed(
         .collect();
     match flatten_result {
         Ok(flat) => (
-            FlatModelOutcome::Success(Box::new(FlatModelArtifactData { flat })),
+            FlatModelOutcome::Success(Box::new(FlatModelArtifactData { flat, synthesized })),
             true,
             connector_quantity_warnings,
         ),
         Err(error) => (
             FlatModelOutcome::FlattenError {
                 error: Box::new(error),
+                synthesized,
             },
             true,
             connector_quantity_warnings,
         ),
+    }
+}
+
+/// The flat artifact of a successful flatten, or the model outcome a failure
+/// before ToDae is: the one mapping of flat failures to model outcomes.
+pub(super) fn flat_artifact_or_failure(
+    flat_outcome: FlatModelOutcome,
+) -> Result<FlatModelArtifactData, DaeModelOutcome> {
+    match flat_outcome {
+        FlatModelOutcome::Success(artifact) => Ok(*artifact),
+        FlatModelOutcome::NeedsInner {
+            missing_inners,
+            missing_spans,
+        } => Err(DaeModelOutcome::NeedsInner {
+            missing_inners,
+            missing_spans,
+        }),
+        FlatModelOutcome::InstantiateError(error) => Err(DaeModelOutcome::InstantiateError(error)),
+        FlatModelOutcome::TypecheckError(diags) => Err(DaeModelOutcome::TypecheckError(diags)),
+        FlatModelOutcome::FlattenError { error, synthesized } => {
+            Err(DaeModelOutcome::FlattenError { error, synthesized })
+        }
     }
 }
 
@@ -474,29 +498,9 @@ fn dae_model_outcome_from_flat(
     flat_outcome: FlatModelOutcome,
     dae_options: rumoca_phase_dae::ToDaeOptions,
 ) -> (DaeModelOutcome, bool) {
-    let artifact = match flat_outcome {
-        FlatModelOutcome::Success(artifact) => *artifact,
-        FlatModelOutcome::NeedsInner {
-            missing_inners,
-            missing_spans,
-        } => {
-            return (
-                DaeModelOutcome::NeedsInner {
-                    missing_inners,
-                    missing_spans,
-                },
-                false,
-            );
-        }
-        FlatModelOutcome::InstantiateError(error) => {
-            return (DaeModelOutcome::InstantiateError(error), false);
-        }
-        FlatModelOutcome::TypecheckError(diags) => {
-            return (DaeModelOutcome::TypecheckError(diags), false);
-        }
-        FlatModelOutcome::FlattenError { error } => {
-            return (DaeModelOutcome::FlattenError { error }, false);
-        }
+    let artifact = match flat_artifact_or_failure(flat_outcome) {
+        Ok(artifact) => artifact,
+        Err(failure) => return (failure, false),
     };
 
     // MLS §5.6 / SPEC_0007: ToDae stays downstream of flatten and should
@@ -531,6 +535,7 @@ fn dae_model_outcome_from_flat(
         Err(error) => (
             DaeModelOutcome::ToDaeError {
                 error: Box::new(error),
+                synthesized: artifact.synthesized,
             },
             true,
         ),
@@ -568,6 +573,33 @@ fn phase_error_payload(
     let diagnostic = error.to_diagnostic();
     let code = diagnostic.code.clone();
     (error.to_string(), code, vec![diagnostic])
+}
+
+/// [`phase_error_payload`] of a phase after instantiation. The WI013 warning
+/// of the inners the compile synthesized is a note on the error: an authored
+/// missingInnerMessage explains the failure an absent inner usually causes,
+/// so it is shown next to it.
+fn phase_failure_payload(
+    error: &(impl PhaseError + std::fmt::Display),
+    tree: &ast::ClassTree,
+    model_name: &str,
+    synthesized: &SynthesizedInners,
+) -> (String, Option<String>, Vec<CommonDiagnostic>) {
+    let (error, code, mut diagnostics) = phase_error_payload(error);
+    if let Some(failure) = diagnostics.first_mut() {
+        failure
+            .notes
+            .extend(
+                synthesized
+                    .diagnostics(tree, model_name)
+                    .into_iter()
+                    .map(|warning| match warning.code {
+                        Some(code) => format!("{code}: {}", warning.message),
+                        None => warning.message,
+                    }),
+            );
+    }
+    (error, code, diagnostics)
 }
 
 pub(super) fn dae_phase_result_from_dae(
@@ -627,8 +659,9 @@ pub(super) fn dae_phase_result_from_dae(
                 balance_detail: None,
             }
         }
-        DaeModelOutcome::FlattenError { error, .. } => {
-            let (error, error_code, diagnostics) = phase_error_payload(&*error);
+        DaeModelOutcome::FlattenError { error, synthesized } => {
+            let (error, error_code, diagnostics) =
+                phase_failure_payload(&*error, tree, model_name, &synthesized);
             DaePhaseResult::Failed {
                 phase: FailedPhase::Flatten,
                 error,
@@ -637,13 +670,14 @@ pub(super) fn dae_phase_result_from_dae(
                 balance_detail: None,
             }
         }
-        DaeModelOutcome::ToDaeError { error, .. } => {
+        DaeModelOutcome::ToDaeError { error, synthesized } => {
             // ED001 carries the full component breakdown; keep it structured so
             // downstream triage never has to re-parse the message text.
             let balance_detail = error
                 .balance_detail()
                 .map(|detail| Box::new(detail.clone()));
-            let (error, error_code, diagnostics) = phase_error_payload(&*error);
+            let (error, error_code, diagnostics) =
+                phase_failure_payload(&*error, tree, model_name, &synthesized);
             DaePhaseResult::Failed {
                 phase: FailedPhase::ToDae,
                 error,
@@ -698,8 +732,9 @@ pub(super) fn compile_phase_result_from_dae(
                 diagnostics: diags,
             };
         }
-        DaeModelOutcome::FlattenError { error, .. } => {
-            let (error, error_code, diagnostics) = phase_error_payload(&*error);
+        DaeModelOutcome::FlattenError { error, synthesized } => {
+            let (error, error_code, diagnostics) =
+                phase_failure_payload(&*error, tree, model_name, &synthesized);
             return PhaseResult::Failed {
                 phase: FailedPhase::Flatten,
                 error,
@@ -707,8 +742,9 @@ pub(super) fn compile_phase_result_from_dae(
                 diagnostics,
             };
         }
-        DaeModelOutcome::ToDaeError { error, .. } => {
-            let (error, error_code, diagnostics) = phase_error_payload(&*error);
+        DaeModelOutcome::ToDaeError { error, synthesized } => {
+            let (error, error_code, diagnostics) =
+                phase_failure_payload(&*error, tree, model_name, &synthesized);
             return PhaseResult::Failed {
                 phase: FailedPhase::ToDae,
                 error,
