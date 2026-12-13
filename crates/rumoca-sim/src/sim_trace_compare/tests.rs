@@ -6,6 +6,7 @@ mod json_loading;
 mod json_roundtrip;
 mod phasor;
 mod reference_spikes;
+mod shared_grid;
 mod trace_coverage;
 
 use super::normalization::{
@@ -24,9 +25,24 @@ impl ChannelRule<'_> {
             array_group_floor: None,
             phasor: None,
             omc_tight: None,
-            window: None,
         }
     }
+}
+
+/// One channel compared on its own: on the grid of the two series' times
+/// alone, over their overlap.
+pub(super) fn compare_lone_channel(
+    name: &str,
+    rumoca: ChannelSeries<'_>,
+    omc: ChannelSeries<'_>,
+    rule: ChannelRule<'_>,
+) -> Option<ChannelDeviationMetric> {
+    compare_channel(
+        name,
+        (rumoca.values, omc.values),
+        rule,
+        &GridCell::new(rumoca.times, omc.times, None),
+    )
 }
 
 fn ramp_series(len: usize, f: impl Fn(f64) -> f64) -> (Vec<f64>, Vec<Option<f64>>) {
@@ -99,7 +115,7 @@ fn malformed_chaos_profile_fails_closed() {
 
 #[test]
 fn channel_normalized_l1_matches_expected_value() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(1.0), Some(2.0)]),
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(1.1), Some(2.1)]),
@@ -153,7 +169,7 @@ fn a_single_instant_experiment_compares_at_its_instant() {
 
 #[test]
 fn single_instants_at_different_times_are_not_compared() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&[0.0], &[Some(1.0)]),
         ChannelSeries::new(&[1.0, 1.0], &[Some(1.0), Some(1.0)]),
@@ -164,7 +180,7 @@ fn single_instants_at_different_times_are_not_compared() {
 
 #[test]
 fn channel_normalized_l1_is_finite_when_reference_is_near_zero() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "u",
         ChannelSeries::new(&[0.0, 1.0], &[Some(1.0), Some(1.0)]),
         ChannelSeries::new(&[0.0, 1.0], &[Some(0.0), Some(0.0)]),
@@ -182,7 +198,7 @@ fn channel_normalized_l1_is_finite_when_reference_is_near_zero() {
 
 #[test]
 fn channel_mean_abs_error_uses_time_weighted_integration() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&[0.0, 0.001, 1.0], &[Some(200.0), Some(100.0), Some(100.0)]),
         ChannelSeries::new(&[0.0, 0.001, 1.0], &[Some(100.0), Some(100.0), Some(100.0)]),
@@ -198,7 +214,7 @@ fn channel_mean_abs_error_uses_time_weighted_integration() {
 
 #[test]
 fn channel_shape_labels_constant_offset() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(1.0), Some(2.0), Some(3.0)]),
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(1.0), Some(2.0)]),
@@ -211,7 +227,7 @@ fn channel_shape_labels_constant_offset() {
 
 #[test]
 fn channel_shape_labels_scale_error() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(2.0), Some(4.0)]),
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(1.0), Some(2.0)]),
@@ -224,7 +240,7 @@ fn channel_shape_labels_scale_error() {
 
 #[test]
 fn channel_shape_labels_discrete_event_time_mismatch() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&[0.0, 0.6, 1.0], &[Some(0.0), Some(1.0), Some(1.0)]),
         ChannelSeries::new(&[0.0, 0.4, 1.0], &[Some(0.0), Some(1.0), Some(1.0)]),
@@ -252,7 +268,7 @@ fn one_tick_clock_lead_is_labelled_event_time_mismatch() {
     let (rumoca_times, rumoca_values) = one_tick_shifted_step(1);
     let (omc_times, omc_values) = one_tick_shifted_step(0);
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "sample1.y",
         ChannelSeries::new(&rumoca_times, &rumoca_values),
         ChannelSeries::new(&omc_times, &omc_values),
@@ -302,7 +318,7 @@ fn discrete_value_disagreement_is_not_labelled_event_time_mismatch() {
         })
         .collect::<Vec<_>>();
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "feedback.u2",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -334,7 +350,7 @@ fn discrete_inversion_over_the_whole_horizon_is_not_labelled_event_time_mismatch
         .map(|k| Some(if k % 2 == 0 { 0.0 } else { 1.0 }))
         .collect::<Vec<_>>();
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -352,7 +368,7 @@ fn numerically_coincident_discrete_events_compare_on_the_right_limit() {
     let omc_times = [0.0, 0.5 + 1.6e-13, 1.0];
     let omc_values = [Some(0.0), Some(1.0), Some(1.0)];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&rumoca_times, &rumoca_values),
         ChannelSeries::new(&omc_times, &omc_values),
@@ -378,7 +394,7 @@ fn continuous_event_left_limit_is_not_coalesced_with_the_settled_coordinate() {
     let omc_times = [0.0, event, event + 2.0e-10, 1.0];
     let omc_values = [Some(0.0), Some(0.0), Some(100.0), Some(0.0)];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "continuous_jump",
         ChannelSeries::new(&rumoca_times, &rumoca_values),
         ChannelSeries::new(&omc_times, &omc_values),
@@ -400,7 +416,7 @@ fn discrete_event_shift_integrates_only_the_different_hold_interval() {
     let omc_times = [0.0, 0.51, 1.0];
     let omc_values = [Some(0.0), Some(1.0), Some(1.0)];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&rumoca_times, &rumoca_values),
         ChannelSeries::new(&omc_times, &omc_values),
@@ -433,7 +449,7 @@ fn discrete_channel_metric(
     rumoca: &(Vec<f64>, Vec<Option<f64>>),
     omc: &(Vec<f64>, Vec<Option<f64>>),
 ) -> ChannelDeviationMetric {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&rumoca.0, &rumoca.1),
         ChannelSeries::new(&omc.0, &omc.1),
@@ -717,7 +733,7 @@ fn exact_start_time_event_rows_settle_before_initial_comparison() {
 
 #[test]
 fn discrete_channel_uses_step_hold_interpolation() {
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "q",
         ChannelSeries::new(&[0.0, 1.0], &[Some(0.0), Some(1.0)]),
         ChannelSeries::new(&[0.0, 0.5, 1.0], &[Some(0.0), Some(0.0), Some(1.0)]),
@@ -1170,7 +1186,7 @@ fn constant_zero_reference_channel_is_not_severe() {
     let (times, rumoca_values) = ramp_series(len, |t| 1.0e-9 * (t * 37.0).sin());
     let omc_values = vec![Some(0.0); len];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "ground.p.i",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1198,7 +1214,7 @@ fn small_constant_reference_uses_magnitude_floor() {
     let omc_values = vec![Some(1.0e-3); len];
     let rumoca_values = vec![Some(1.1e-3); len];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "leakage.i",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1226,7 +1242,7 @@ fn genuine_deviation_on_large_signal_is_unchanged() {
         .map(|value| value.map(|v| v + 4.0))
         .collect::<Vec<_>>();
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "x",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1251,7 +1267,7 @@ fn missing_channel_mapping_shape_still_reachable() {
     let rumoca_values = vec![Some(5.0), Some(-5.0), Some(5.0), Some(-5.0), Some(5.0)];
     let omc_values = vec![Some(0.0); 5];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "unmapped",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1278,7 +1294,7 @@ fn flat_non_zero_reference_still_reports_channel_mapping() {
     let omc_values = vec![Some(0.5); 5];
     let rumoca_values = vec![Some(5.0), Some(-5.0), Some(5.0), Some(-5.0), Some(5.0)];
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "unmapped.level",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1312,7 +1328,7 @@ fn large_dc_offset_channel_still_reports_a_real_deviation() {
     // rumoca reproduces the baseline but gets 60% of the dynamics wrong.
     let (_, rumoca_values) = ramp_series(len, |t| 300.0 + 0.4 * (t * std::f64::consts::TAU).sin());
 
-    let metric = compare_channel(
+    let metric = compare_lone_channel(
         "wall.T",
         ChannelSeries::new(&times, &rumoca_values),
         ChannelSeries::new(&times, &omc_values),
@@ -1610,7 +1626,7 @@ proptest! {
         let rumoca = rumoca_values.iter().map(|&v| Some(v)).collect::<Vec<_>>();
         let omc = rumoca_values.iter().map(|&v| Some(v + offset)).collect::<Vec<_>>();
 
-        let metric = compare_channel(
+        let metric = compare_lone_channel(
             "x",
             ChannelSeries::new(&times, &rumoca),
             ChannelSeries::new(&times, &omc),
@@ -1638,7 +1654,7 @@ proptest! {
         let fine_len = (coarse_len - 1) * refinement + 1;
         let (fine_times, fine_values) = ramp_series(fine_len, |t| slope * t + intercept);
 
-        let metric = compare_channel(
+        let metric = compare_lone_channel(
             "x",
             ChannelSeries::new(&coarse_times, &coarse_values),
             ChannelSeries::new(&fine_times, &fine_values),

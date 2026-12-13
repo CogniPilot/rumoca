@@ -39,7 +39,7 @@ use super::normalization::{
     CONTINUOUS_ABSOLUTE_SCALE_FLOOR, ReferenceScale, reference_is_information_free,
     reference_scale, robust_reference_percentiles,
 };
-use super::{ChannelRule, interp_channel, saturate};
+use super::{ChannelRule, grid::interp_channel, saturate};
 use serde::{Deserialize, Serialize};
 
 /// Fewest consecutive reference samples outside the robust band that form a
