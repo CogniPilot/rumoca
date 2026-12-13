@@ -18,10 +18,10 @@
 
 use super::{
     ArrayGroupFloors, BAD_CHANNEL_MAX_THRESHOLD, CommonChannels, ExcursionChannel,
-    ModelDeviationMetric, SEVERE_CHANNEL_MAX_THRESHOLD, SimTrace, SimTraceVariableMeta,
-    TraceCompareError, add_reference_floor, compare_common_channels, comparison_window,
-    count_channel_agreement_bands_default, discrete_channel_names, initial_condition_stats,
-    median_of_sorted, reference_floor_channels, validate_trace,
+    ModelDeviationMetric, ReferenceDefect, SEVERE_CHANNEL_MAX_THRESHOLD, SimTrace,
+    SimTraceVariableMeta, TraceCompareError, add_reference_floor, compare_common_channels,
+    comparison_window, count_channel_agreement_bands_default, discrete_channel_names,
+    initial_condition_stats, median_of_sorted, reference_floor_channels, validate_trace,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -117,6 +117,18 @@ pub fn finish_model_comparison(
             })
         })
         .collect::<Vec<_>>();
+    let reference_defects = channels
+        .iter()
+        .flat_map(|channel| {
+            channel
+                .reference_spike_times
+                .iter()
+                .map(|&time| ReferenceDefect::IsolatedSpike {
+                    channel: channel.name.clone(),
+                    time,
+                })
+        })
+        .collect::<Vec<_>>();
     channels.sort_by(|a, b| {
         b.bounded_normalized_l1_error
             .partial_cmp(&a.bounded_normalized_l1_error)
@@ -178,6 +190,7 @@ pub fn finish_model_comparison(
         undefined_phasor_channels,
         unbounded_channels,
         excursion_channels,
+        reference_defects,
     })
 }
 
