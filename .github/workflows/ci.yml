@@ -1571,6 +1571,71 @@ jobs:
           retention-days: 1
 
   # ============================================================================
+  # Tested main's MSL report, looked up once per pull request, in parallel with
+  # the shared MSL build. Main publishes it from its own msl-merge job, which
+  # can finish well after this run starts, so the lookup waits as long as main
+  # can still produce it. The shards (per-runner re-measurement) and msl-merge
+  # (the strict PR-vs-main comparison) consume this one result. The job never
+  # fails: `state` is `found`, `unavailable` (main finished without a usable
+  # report) or `error` (still pending at the bound, or an API or identity
+  # failure), with the reason. A push to main never runs it.
+  # ============================================================================
+  msl-tested-main:
+    if: github.event.action != 'closed' && github.event_name == 'pull_request'
+    name: MSL tested-main report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      state: ${{ steps.lookup.outputs.state }}
+      reason: ${{ steps.lookup.outputs.reason }}
+      sha: ${{ steps.lookup.outputs.sha }}
+      run-id: ${{ steps.lookup.outputs.run-id }}
+      artifact-id: ${{ steps.lookup.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+          fetch-depth: 2 # Both parents of the PR test merge, to find tested main.
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Look up tested main's MSL report
+        id: lookup
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { pathToFileURL } = require('url');
+            const { execFileSync } = require('child_process');
+            const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
+            try {
+              const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' });
+              const sha = helper.testedMainSha(process.env.CI_SOURCE_SHA, parents);
+              core.setOutput('sha', sha);
+              const found = await helper.resolveMainArtifact({
+                github, repo: context.repo, sha, timeoutMs: helper.TESTED_MAIN_WAIT_MS, log: core.info,
+              });
+              if (found.unavailable) {
+                core.warning(found.unavailable);
+                core.setOutput('state', 'unavailable');
+                core.setOutput('reason', found.unavailable);
+              } else {
+                core.setOutput('state', 'found');
+                core.setOutput('run-id', found.artifact.runId);
+                core.setOutput('artifact-id', found.artifact.artifactId);
+              }
+            } catch (error) {
+              core.warning(error.message);
+              core.setOutput('state', 'error');
+              core.setOutput('reason', error.message);
+            }
+
+  # ============================================================================
   # MSL parity gate, sharded. The ~54min root-example parity run (575 models +
   # OMC diff) is split into N round-robin shards over the slowest-first order
   # (so the timeout tail spreads evenly); the msl-merge job then runs the
@@ -1582,11 +1647,13 @@ jobs:
   # light `cargo xtask` wrapper builds.
   # ============================================================================
   msl-shards:
-    if: github.event.action != 'closed'
+    # The tested-main lookup runs only for a pull request; on a push it is
+    # skipped and the shards run without it.
+    if: github.event.action != 'closed' && (!cancelled() && needs.nix-build-msl.result == 'success' && (needs.msl-tested-main.result == 'success' || needs.msl-tested-main.result == 'skipped'))
     name: MSL Quality Gate (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    needs: nix-build-msl
+    needs: [nix-build-msl, msl-tested-main]
     strategy:
       fail-fast: false
       matrix:
@@ -1747,48 +1814,21 @@ jobs:
       # the shard's comparator tail runs again over them.
       # The PR-vs-main check compares with tested main, so a stage tested main
       # completed is re-measured too: one mechanism serves both comparisons.
-      - name: Resolve tested main for re-measurement
-        id: remeasure-main
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const { pathToFileURL } = require('url');
-            const { execFileSync } = require('child_process');
-            const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
-            const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' });
-            const sha = helper.testedMainSha(process.env.CI_SOURCE_SHA, parents);
-            // A main whose CI completed without a usable snapshot is not this
-            // shard's failure: candidates then come from the promoted asset
-            // alone, and the reason is recorded. The merge job's PR-vs-main
-            // step still judges that main. Anything else still fails here.
-            const found = await helper.resolveMainArtifact({ github, repo: context.repo, sha, log: core.info });
-            if (found.unavailable) {
-              core.warning(found.unavailable);
-              core.setOutput('available', 'false');
-              core.setOutput('reason', found.unavailable);
-            } else {
-              core.setOutput('available', 'true');
-              core.setOutput('run-id', found.artifact.runId);
-              core.setOutput('artifact-id', found.artifact.artifactId);
-              core.setOutput('sha', found.artifact.sha);
-            }
-
       - name: Download tested main results for re-measurement
-        if: ${{ github.event_name == 'pull_request' && steps.remeasure-main.outputs.available == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && needs.msl-tested-main.outputs.state == 'found' }}
         uses: actions/download-artifact@v8
         with:
-          artifact-ids: ${{ steps.remeasure-main.outputs.artifact-id }}
+          artifact-ids: ${{ needs.msl-tested-main.outputs.artifact-id }}
           path: target/msl/remeasure-main
-          run-id: ${{ steps.remeasure-main.outputs.run-id }}
+          run-id: ${{ needs.msl-tested-main.outputs.run-id }}
           github-token: ${{ github.token }}
 
       - name: Re-measure watchdog kills on this runner
         env:
-          TESTED_MAIN_AVAILABLE: ${{ steps.remeasure-main.outputs.available }}
-          TESTED_MAIN_UNAVAILABLE_REASON: ${{ steps.remeasure-main.outputs.reason }}
-          TESTED_MAIN_SHA: ${{ steps.remeasure-main.outputs.sha }}
-          TESTED_MAIN_RUN_ID: ${{ steps.remeasure-main.outputs.run-id }}
+          TESTED_MAIN_AVAILABLE: ${{ needs.msl-tested-main.outputs.state == 'found' }}
+          TESTED_MAIN_UNAVAILABLE_REASON: ${{ needs.msl-tested-main.outputs.reason }}
+          TESTED_MAIN_SHA: ${{ needs.msl-tested-main.outputs.sha }}
+          TESTED_MAIN_RUN_ID: ${{ needs.msl-tested-main.outputs.run-id }}
         run: |
           set -euo pipefail
           tested_main=()
@@ -1846,10 +1886,10 @@ jobs:
           retention-days: 7
 
   msl-merge:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && (!cancelled() && needs.nix-build-msl.result == 'success' && (needs.msl-tested-main.result == 'success' || needs.msl-tested-main.result == 'skipped') && needs.msl-shards.result == 'success')
     name: MSL Quality Gate (merge + gate)
     runs-on: ubuntu-24.04
-    needs: [nix-build-msl, msl-shards]
+    needs: [nix-build-msl, msl-tested-main, msl-shards]
     timeout-minutes: 30
     env:
       MSL_BASELINE_RELEASE_TAG: msl-quality-baseline
@@ -1966,28 +2006,33 @@ jobs:
             const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
             helper.recordMainSnapshot('target/msl/results', process.env.CI_SOURCE_SHA, context.runId);
 
+      # The strict comparison needs tested main's report: the msl-tested-main
+      # job's `found` result binds it; anything else fails here, with the reason.
       - name: Resolve tested main baseline
         id: main-baseline
         if: ${{ always() && github.event_name == 'pull_request' }}
         uses: actions/github-script@v8
+        env:
+          TESTED_MAIN_STATE: ${{ needs.msl-tested-main.outputs.state }}
+          TESTED_MAIN_REASON: ${{ needs.msl-tested-main.outputs.reason }}
+          TESTED_MAIN_SHA: ${{ needs.msl-tested-main.outputs.sha }}
+          TESTED_MAIN_RUN_ID: ${{ needs.msl-tested-main.outputs.run-id }}
+          TESTED_MAIN_ARTIFACT_ID: ${{ needs.msl-tested-main.outputs.artifact-id }}
         with:
           script: |
             const { pathToFileURL } = require('url');
-            const { execFileSync } = require('child_process');
             const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
-            let sha;
-            try {
-              const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' });
-              sha = helper.testedMainSha(process.env.CI_SOURCE_SHA, parents);
+            const { TESTED_MAIN_STATE: state, TESTED_MAIN_REASON: reason, TESTED_MAIN_SHA: sha } = process.env;
+            if (state === 'found') {
               core.setOutput('sha', sha);
-              const binding = await helper.findMainArtifact({
-                github, repo: context.repo, sha, log: core.info,
-              });
-              core.setOutput('run-id', binding.runId);
-              core.setOutput('artifact-id', binding.artifactId);
-            } catch (error) {
-              helper.writeBaselineFailure('target/msl/results', error.message, sha);
-              core.setFailed(error.message);
+              core.setOutput('run-id', process.env.TESTED_MAIN_RUN_ID);
+              core.setOutput('artifact-id', process.env.TESTED_MAIN_ARTIFACT_ID);
+            } else {
+              const message = state
+                ? 'tested main lookup ' + state + ': ' + reason
+                : 'tested main lookup did not run (state missing)';
+              helper.writeBaselineFailure('target/msl/results', message, sha || undefined);
+              core.setFailed(message);
             }
 
       - name: Download tested main MSL snapshot

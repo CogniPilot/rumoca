@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { ARTIFACT_NAME, testedMainSha, findMainArtifact, resolveMainArtifact, readFullSnapshot,
   recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate, readReviewedStageDrops,
-  STAGE_DROPS_FILE, renderMainComparison, writeBaselineFailure } from './msl-main-baseline.mjs';
+  STAGE_DROPS_FILE, renderMainComparison, writeBaselineFailure, TESTED_MAIN_WAIT_MS } from './msl-main-baseline.mjs';
 
 const MAIN = '1'.repeat(40), MERGE = '2'.repeat(40), HEAD = '3'.repeat(40);
 const repo = { owner: 'owner', repo: 'project' };
@@ -115,22 +115,104 @@ test('a cancelled main run still requires its own snapshot', async () => {
   assert.deepEqual(await findMainArtifact({ github: api(() => [superseded], () => [artifact()]), repo, sha: MAIN }), binding);
 });
 
-test('re-measurement on a PR resolves tested main without failing on a main that has no snapshot', () => {
+function job(ci, name) {
+  const start = ci.indexOf('\n  ' + name + ':\n');
+  assert.ok(start >= 0, 'job ' + name);
+  const rest = ci.slice(start + 1);
+  const next = rest.slice(1).search(/\n  [a-z0-9-]+:\n/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+test('one PR-only lookup binds tested main for the shards and the strict comparison', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
-  const step = ci.slice(ci.indexOf('- name: Resolve tested main for re-measurement'),
-    ci.indexOf('- name: Download tested main results for re-measurement'));
-  assert.match(step, /helper\.resolveMainArtifact\(/);
-  assert.doesNotMatch(step, /findMainArtifact|continue-on-error/);
-  assert.match(step, /core\.setOutput\('available', 'false'\)/);
-  const download = ci.slice(ci.indexOf('- name: Download tested main results for re-measurement'),
-    ci.indexOf('- name: Re-measure watchdog kills on this runner'));
-  assert.match(download, /steps\.remeasure-main\.outputs\.available == 'true'/);
-  const remeasure = ci.slice(ci.indexOf('- name: Re-measure watchdog kills on this runner'),
-    ci.indexOf('- name: Upload shard results'));
+  const lookup = job(ci, 'msl-tested-main');
+  // Runs only for a pull request, in parallel with the shared MSL build.
+  assert.match(lookup, /\n    if: github\.event\.action != 'closed' && github\.event_name == 'pull_request'\n/);
+  assert.doesNotMatch(lookup, /\n    needs:/);
+  assert.match(lookup, /helper\.testedMainSha\(process\.env\.CI_SOURCE_SHA, parents\)/);
+  assert.match(lookup, /timeoutMs: helper\.TESTED_MAIN_WAIT_MS/);
+  // It never fails: every outcome is a state with its reason.
+  assert.match(lookup, /\} catch \(error\) \{[\s\S]*core\.setOutput\('state', 'error'\)/);
+  assert.doesNotMatch(lookup, /core\.setFailed/);
+  for (const output of ['state', 'reason', 'sha', 'run-id', 'artifact-id']) {
+    assert.match(lookup, new RegExp(output + ': \\$\\{\\{ steps\\.lookup\\.outputs\\.' + output + ' \\}\\}'));
+  }
+  const timeout = Number(lookup.match(/timeout-minutes: (\d+)/)[1]);
+  assert.ok(TESTED_MAIN_WAIT_MS < timeout * 60 * 1000, 'the wait ends inside the lookup job');
+
+  // Both consumers need it, and still run on a push, where it is skipped.
+  for (const name of ['msl-shards', 'msl-merge']) {
+    const consumer = job(ci, name);
+    assert.match(consumer, /needs: \[nix-build-msl, msl-tested-main[\],]/, name);
+    assert.match(consumer, /needs\.msl-tested-main\.result == 'success' \|\| needs\.msl-tested-main\.result == 'skipped'/, name);
+    assert.match(consumer, /!cancelled\(\)/, name);
+  }
+  // The push path does not depend on the lookup.
+  const publishStart = ci.indexOf('- name: Record full main MSL snapshot');
+  const publish = ci.slice(publishStart, ci.indexOf('\n\n', publishStart));
+  assert.match(publish, /recordMainSnapshot/);
+  assert.doesNotMatch(publish, /msl-tested-main/);
+});
+
+/// Evaluate a job's `if: ${{ ... }}` for one event and set of upstream results,
+/// with the GitHub expression operators this workflow uses.
+function jobRuns(ci, name, { event, action, needs = {}, cancelled = false }) {
+  const expression = job(ci, name).match(/\n    if: (.+)\n/)[1].replace(/^\$\{\{ (.*) \}\}$/, '$1');
+  const js = expression
+    .replace(/!cancelled\(\)/g, String(!cancelled))
+    .replace(/github\.event_name/g, JSON.stringify(event))
+    .replace(/github\.event\.action/g, JSON.stringify(action ?? null))
+    .replace(/needs\.([a-z0-9-]+)\.result/g, (_, job) => JSON.stringify(needs[job] ?? 'skipped'))
+    .replace(/==/g, '===').replace(/!===/g, '!==').replace(/'/g, '"');
+  return new Function('return ' + js)();
+}
+
+test('job conditions: closed PRs skip everything, pushes skip only the lookup, merge needs green shards', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const green = { 'nix-build-msl': 'success', 'msl-tested-main': 'success', 'msl-shards': 'success' };
+  // A pull request runs the lookup, the shards and the merge.
+  assert.equal(jobRuns(ci, 'msl-tested-main', { event: 'pull_request', action: 'synchronize' }), true);
+  assert.equal(jobRuns(ci, 'msl-shards', { event: 'pull_request', action: 'synchronize', needs: green }), true);
+  assert.equal(jobRuns(ci, 'msl-merge', { event: 'pull_request', action: 'synchronize', needs: green }), true);
+  // Closing a pull request only cancels the old run: nothing here runs.
+  for (const name of ['msl-tested-main', 'msl-shards', 'msl-merge']) {
+    assert.equal(jobRuns(ci, name, { event: 'pull_request', action: 'closed', needs: green }), false, name);
+  }
+  // A push to main skips the lookup and still runs the shards and the merge.
+  const push = { ...green, 'msl-tested-main': 'skipped' };
+  assert.equal(jobRuns(ci, 'msl-tested-main', { event: 'push' }), false);
+  assert.equal(jobRuns(ci, 'msl-shards', { event: 'push', needs: push }), true);
+  assert.equal(jobRuns(ci, 'msl-merge', { event: 'push', needs: push }), true);
+  // The merge still requires every shard to succeed, on either path.
+  for (const [event, needs] of [['pull_request', green], ['push', push]]) {
+    assert.equal(jobRuns(ci, 'msl-merge', { event, action: 'synchronize',
+      needs: { ...needs, 'msl-shards': 'failure' } }), false, event);
+  }
+  // A failed build or a cancelled run starts neither consumer.
+  for (const name of ['msl-shards', 'msl-merge']) {
+    assert.equal(jobRuns(ci, name, { event: 'push', needs: { ...push, 'nix-build-msl': 'failure' } }), false, name);
+    assert.equal(jobRuns(ci, name, { event: 'push', needs: push, cancelled: true }), false, name);
+  }
+});
+
+test('each shard re-measures on its own runner from the one lookup', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const shards = job(ci, 'msl-shards');
+  assert.doesNotMatch(shards, /resolveMainArtifact|findMainArtifact/);
+  const download = shards.slice(shards.indexOf('- name: Download tested main results for re-measurement'),
+    shards.indexOf('- name: Re-measure watchdog kills on this runner'));
+  assert.match(download, /needs\.msl-tested-main\.outputs\.state == 'found'/);
+  assert.match(download, /artifact-ids: \$\{\{ needs\.msl-tested-main\.outputs\.artifact-id \}\}/);
+  const remeasure = shards.slice(shards.indexOf('- name: Re-measure watchdog kills on this runner'),
+    shards.indexOf('- name: Upload shard results'));
+  assert.match(remeasure, /TESTED_MAIN_AVAILABLE: \$\{\{ needs\.msl-tested-main\.outputs\.state == 'found' \}\}/);
+  assert.match(remeasure, /TESTED_MAIN_UNAVAILABLE_REASON: \$\{\{ needs\.msl-tested-main\.outputs\.reason \}\}/);
+  assert.match(remeasure, /TESTED_MAIN_SHA: \$\{\{ needs\.msl-tested-main\.outputs\.sha \}\}/);
   assert.match(remeasure, /--tested-main-unavailable/);
   assert.match(remeasure, /--tested-main-sha "\$TESTED_MAIN_SHA" --tested-main-run-id "\$TESTED_MAIN_RUN_ID"/);
-  assert.match(remeasure, /TESTED_MAIN_SHA: \$\{\{ steps\.remeasure-main\.outputs\.sha \}\}/);
-  assert.match(step, /core\.setOutput\('sha', found\.artifact\.sha\)/);
+  // The shard's own budget is unchanged.
+  assert.match(remeasure, /MSL_JOB_STARTED \+ 45 \* 60/);
+  assert.match(remeasure, /MSL_JOB_STARTED \+ 55 \* 60/);
   const upload = ci.slice(ci.indexOf('- name: Upload shard results'), ci.indexOf('  msl-merge:'));
   assert.match(upload, /if: \$\{\{ always\(\) \}\}/);
 });
@@ -139,10 +221,11 @@ test('the PR-vs-main download and validation depend on a successful required loo
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const merge = ci.slice(ci.indexOf('- name: Resolve tested main baseline'),
     ci.indexOf('- name: Download tested main MSL snapshot'));
-  assert.match(merge, /helper\.findMainArtifact\(/);
+  assert.match(merge, /needs\.msl-tested-main\.outputs\.state/);
+  assert.doesNotMatch(merge, /resolveMainArtifact|findMainArtifact/);
   assert.doesNotMatch(merge, /continue-on-error|core\.notice\(/);
   assert.match(merge, /helper\.writeBaselineFailure\(/);
-  assert.match(merge, /core\.setFailed\(error\.message\)/);
+  assert.match(merge, /core\.setFailed\(message\)/);
   const download = ci.slice(ci.indexOf('- name: Download tested main MSL snapshot'),
     ci.indexOf('- name: Validate tested main MSL snapshot'));
   const validate = ci.slice(ci.indexOf('- name: Validate tested main MSL snapshot'),
@@ -152,25 +235,30 @@ test('the PR-vs-main download and validation depend on a successful required loo
   }
 });
 
-test('executed PR lookup fails with a comment when the exact main snapshot is missing', t => {
+/// Run one github-script step of ci.yml in a scratch checkout holding the
+/// helper, with a fake GitHub API and environment; returns its outputs.
+function executeStep(t, { from, to, runs, artifacts, env = {} }) {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
-  const step = ci.split('      - name: Resolve tested main baseline')[1]
-    .split('      - name: Download tested main MSL snapshot')[0];
+  const step = ci.split(from)[1].split(to)[0];
   const script = step.split('          script: |\n')[1].split('\n').map(line => line.slice(12)).join('\n');
   const root = directory(t, snapshot());
   const helper = path.join(root, '.github/scripts/msl-main-baseline.mjs');
   fs.mkdirSync(path.dirname(helper), { recursive: true });
   fs.copyFileSync(new URL('./msl-main-baseline.mjs', import.meta.url), helper);
-  const execute = artifacts => spawnSync(process.execPath, ['--input-type=commonjs', '-e', `
+  const result = spawnSync(process.execPath, ['--input-type=commonjs', '-e', `
     const run = Object.getPrototypeOf(async function () {}).constructor;
     const outputs = {};
     const core = {
-      info() {}, setOutput(key, value) { outputs[key] = value; },
+      info() {}, warning() {}, setOutput(key, value) { outputs[key] = value; },
       setFailed(error) { process.stderr.write(error); process.exitCode = 1; },
     };
     const github = {
       rest: { actions: { listWorkflowRuns: 'runs', listWorkflowRunArtifacts: 'artifacts' } },
-      async paginate(method) { return method === 'runs' ? ${JSON.stringify([run()])} : ${JSON.stringify(artifacts)}; },
+      async paginate(method) {
+        const runs = ${JSON.stringify(runs)};
+        if (runs === 'throw') throw new Error('403 forbidden');
+        return method === 'runs' ? runs : ${JSON.stringify(artifacts)};
+      },
     };
     const workflowRequire = name => name === 'child_process' ? {
       execFileSync() { return ${JSON.stringify([MERGE, MAIN, HEAD].join(' '))}; },
@@ -178,20 +266,58 @@ test('executed PR lookup fails with a comment when the exact main snapshot is mi
     run('require', 'core', 'github', 'context', ${JSON.stringify(script)})(
       workflowRequire, core, github, { repo: ${JSON.stringify(repo)} },
     ).then(() => console.log(JSON.stringify(outputs)));
-  `], { cwd: root, encoding: 'utf8', env: { ...process.env, CI_SOURCE_SHA: MERGE } });
+  `], { cwd: root, encoding: 'utf8', env: { ...process.env, CI_SOURCE_SHA: MERGE, ...env } });
+  return { ...result, outputs: result.stdout ? JSON.parse(result.stdout) : undefined, root };
+}
 
-  const missing = execute([]);
-  assert.equal(missing.status, 1, missing.stderr);
-  assert.match(missing.stderr, new RegExp(MAIN + '.*no MSL snapshot'));
-  assert.deepEqual(JSON.parse(missing.stdout), { sha: MAIN });
-  const note = fs.readFileSync(path.join(root, 'target/msl/results/msl_pr_comment.md'), 'utf8');
-  assert.ok(note.startsWith(marker), note);
-  assert.match(note, /🔴 No PR-vs-main deltas/);
-  assert.match(note, new RegExp(MAIN));
-
-  const present = execute([artifact()]);
+test('executed lookup never fails: found, unavailable and error are states with reasons', t => {
+  const lookup = { from: '      - name: Look up tested main\'s MSL report', to: '\n  # ====' };
+  const present = executeStep(t, { ...lookup, runs: [run()], artifacts: [artifact()] });
   assert.equal(present.status, 0, present.stderr);
-  assert.deepEqual(JSON.parse(present.stdout), { sha: MAIN, 'run-id': 7, 'artifact-id': 9 });
+  assert.deepEqual(present.outputs, { sha: MAIN, state: 'found', 'run-id': 7, 'artifact-id': 9 });
+  const missing = executeStep(t, { ...lookup, runs: [run()], artifacts: [] });
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.equal(missing.outputs.state, 'unavailable');
+  assert.match(missing.outputs.reason, new RegExp(MAIN + '.*no MSL snapshot'));
+  const denied = executeStep(t, { ...lookup, runs: 'throw', artifacts: [] });
+  assert.equal(denied.status, 0, denied.stderr);
+  assert.deepEqual(denied.outputs, { sha: MAIN, state: 'error', reason: '403 forbidden' });
+  const foreign = executeStep(t, { ...lookup, runs: [run()], artifacts: [artifact({ workflow_run: { head_sha: HEAD } })] });
+  assert.equal(foreign.outputs.state, 'error');
+  assert.match(foreign.outputs.reason, /artifact workflow source differs/);
+});
+
+test('executed strict comparison binds a found report and fails explicitly otherwise', t => {
+  const resolve = { from: '      - name: Resolve tested main baseline', to: '      - name: Download tested main MSL snapshot',
+    runs: [], artifacts: [] };
+  const found = executeStep(t, { ...resolve, env: { TESTED_MAIN_STATE: 'found', TESTED_MAIN_SHA: MAIN,
+    TESTED_MAIN_RUN_ID: '7', TESTED_MAIN_ARTIFACT_ID: '9' } });
+  assert.equal(found.status, 0, found.stderr);
+  assert.deepEqual(found.outputs, { sha: MAIN, 'run-id': '7', 'artifact-id': '9' });
+  for (const [state, reason, shown] of [
+    ['unavailable', 'main baseline unavailable for ' + MAIN + ': main CI produced no MSL snapshot', /tested main lookup unavailable: .*no MSL snapshot/],
+    ['error', 'main baseline pending for ' + MAIN + ': bounded wait expired', /tested main lookup error: main baseline pending.*bounded wait expired/],
+    ['', '', /tested main lookup did not run \(state missing\)/],
+  ]) {
+    const failed = executeStep(t, { ...resolve, env: { TESTED_MAIN_STATE: state, TESTED_MAIN_REASON: reason,
+      TESTED_MAIN_SHA: state ? MAIN : '' } });
+    assert.equal(failed.status, 1, state + ': ' + failed.stderr);
+    assert.match(failed.stderr, shown);
+    const note = fs.readFileSync(path.join(failed.root, 'target/msl/results/msl_pr_comment.md'), 'utf8');
+    assert.ok(note.startsWith(marker), note);
+    assert.match(note, /🔴 No PR-vs-main deltas/);
+    if (state) assert.match(note, new RegExp('tested main lookup ' + state));
+  }
+});
+
+test('a late report arrives after the old ten-minute wait and before the bound', async () => {
+  let time = 0, polls = 0;
+  const minute = 60 * 1000;
+  const github = api(() => [run({ status: 'in_progress' })], () => (++polls * 15 * 1000 > 40 * minute ? [artifact()] : []));
+  const found = await resolveMainArtifact({ github, repo, sha: MAIN, timeoutMs: TESTED_MAIN_WAIT_MS,
+    now: () => time, sleep: async ms => { time += ms; } });
+  assert.deepEqual(found, { artifact: binding });
+  assert.ok(time > 10 * minute && time < TESTED_MAIN_WAIT_MS, String(time));
 });
 
 test('rerun artifact lookup does not confuse an expired attempt with the available exact run', async () => {
