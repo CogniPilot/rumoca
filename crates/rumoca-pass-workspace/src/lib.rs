@@ -1,16 +1,13 @@
 //! First-fit placement for the live ranges issued by Solve programs.
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+
 /// A contiguous value's extent and inclusive program lifetime.
 pub struct WorkspaceLifetime {
     pub width: usize,
     pub first: usize,
     pub last: usize,
-}
-
-#[derive(Clone, Copy)]
-struct Range {
-    base: usize,
-    width: usize,
 }
 
 /// Offsets in input order and the extent of the entire workspace.
@@ -20,39 +17,31 @@ pub fn place_workspace_ranges(lifetimes: &[WorkspaceLifetime]) -> Option<(Vec<us
     let mut order = (0..lifetimes.len()).collect::<Vec<_>>();
     order.sort_unstable_by_key(|&index| (lifetimes[index].first, index));
     let mut offsets = vec![0; lifetimes.len()];
-    let mut live = Vec::<(usize, Range)>::new();
-    let mut free = Vec::<Range>::new();
+    let mut live = BinaryHeap::<Reverse<(usize, usize, usize)>>::new();
+    let mut free = BTreeMap::new();
     let mut extent = 0usize;
     for index in order {
         let value = &lifetimes[index];
-        let (released, retained): (Vec<_>, Vec<_>) =
-            live.into_iter().partition(|(last, _)| *last < value.first);
-        live = retained;
-        for (_, range) in released {
-            release(&mut free, range)?;
+        if value.width == 0 {
+            continue;
+        }
+        while live.peek().is_some_and(|entry| entry.0.0 < value.first) {
+            let Reverse((_, base, width)) = live.pop()?;
+            release(&mut free, base, width)?;
         }
         let base = allocate(&mut free, &mut extent, value.width)?;
         offsets[index] = base;
-        live.push((
-            value.last,
-            Range {
-                base,
-                width: value.width,
-            },
-        ));
+        live.push(Reverse((value.last, base, value.width)));
     }
     Some((offsets, extent))
 }
 
 /// Take the lowest fitting free range, or grow the extent.
-fn allocate(free: &mut Vec<Range>, extent: &mut usize, width: usize) -> Option<usize> {
-    if let Some(index) = free.iter().position(|range| range.width >= width) {
-        let base = free[index].base;
-        if free[index].width == width {
-            free.remove(index);
-        } else {
-            free[index].base = base.checked_add(width)?;
-            free[index].width -= width;
+fn allocate(free: &mut BTreeMap<usize, usize>, extent: &mut usize, width: usize) -> Option<usize> {
+    if let Some((&base, &available)) = free.iter().find(|&(_, &size)| size >= width) {
+        free.remove(&base);
+        if available > width {
+            free.insert(base.checked_add(width)?, available - width);
         }
         return Some(base);
     }
@@ -61,20 +50,18 @@ fn allocate(free: &mut Vec<Range>, extent: &mut usize, width: usize) -> Option<u
     Some(base)
 }
 
-/// Return a range and merge adjacent free ranges in address order.
-fn release(free: &mut Vec<Range>, range: Range) -> Option<()> {
-    free.push(range);
-    free.sort_by_key(|range| range.base);
-    let mut merged = Vec::<Range>::with_capacity(free.len());
-    for range in free.drain(..) {
-        if let Some(previous) = merged.last_mut()
-            && previous.base.checked_add(previous.width)? == range.base
-        {
-            previous.width = previous.width.checked_add(range.width)?;
-        } else {
-            merged.push(range);
-        }
+/// Return a range and merge its adjacent free neighbors.
+fn release(free: &mut BTreeMap<usize, usize>, mut base: usize, mut width: usize) -> Option<()> {
+    if let Some((&previous, &available)) = free.range(..base).next_back()
+        && previous.checked_add(available)? == base
+    {
+        free.remove(&previous);
+        base = previous;
+        width = width.checked_add(available)?;
     }
-    *free = merged;
+    if let Some(available) = free.remove(&base.checked_add(width)?) {
+        width = width.checked_add(available)?;
+    }
+    free.insert(base, width);
     Some(())
 }

@@ -18,6 +18,8 @@ pub(super) struct HostWorkspace {
 /// temporaries remain ordinary host locals.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(super) struct HostFrame {
+    /// The child slice starts where this invocation’s storage ends.
+    #[serde(rename = "child_offset")]
     pub(super) bytes: usize,
     slots: Vec<Option<usize>>,
     registers: Vec<Option<usize>>,

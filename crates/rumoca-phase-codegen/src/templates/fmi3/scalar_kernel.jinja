@@ -225,7 +225,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
             memcpy(key+offset,call_in[k],widths[k]*sizeof(double));
             offset+=widths[k];
         }
-        status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+        status={{ callee }}(call_in, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
         if (!status) {
             memcpy(result,&r[{{ op.dst }}],{{ reuse.results }}*sizeof(double));
             m->pure_{{ op.owner }}_ready=true;
@@ -237,13 +237,13 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 #else
     const double* call_in[]={ {{ scalar_call_arguments(op) }} };
 #endif
-    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
 {%- elif device %}
     {#- C++ takes no address of a compound literal: the inputs are a named array. #}
     const double* call_in[]={ {{ scalar_call_arguments(op) }} };
-    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
 {%- else %}
-    int status={{ callee }}((const double*[]){ {{ scalar_call_arguments(op) }} }, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}((const double*[]){ {{ scalar_call_arguments(op) }} }, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
 {%- endif %}
 {% if observation_mode == 2 %}
     warnings.notices=context.notices;
