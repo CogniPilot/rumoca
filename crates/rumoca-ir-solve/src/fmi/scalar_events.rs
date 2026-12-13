@@ -284,10 +284,12 @@ fn scalar_event_profile_inner(
         .any(|lane| lane.column == "p" && pre_destinations.contains(&lane.source));
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let guarded_targets = guarded_targets(discrete)?;
+    let initial_seeds = initial_seeds(problem, &parameter_copies)?;
     let workspace = workspace::EventWorkspace::new(
         discrete_targets.len(),
         guarded_targets.len(),
         iteration_lanes.len(),
+        initial_seeds.seed_history_count,
         discrete,
     )?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
@@ -298,7 +300,7 @@ fn scalar_event_profile_inner(
             .row_roles
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
-        initial_seeds: initial_seeds(problem, &parameter_copies)?,
+        initial_seeds,
         seeded_clock_literals,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,

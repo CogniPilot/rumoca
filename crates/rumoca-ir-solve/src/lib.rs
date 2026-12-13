@@ -505,6 +505,16 @@ impl ScalarProgramBlock {
         self.data.program_register_counts.get(index).copied()
     }
 
+    /// Capacity of one register buffer reused across the block's programs.
+    pub fn max_register_count(&self) -> usize {
+        self.data
+            .program_register_counts
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn output_indices(&self) -> &[usize] {
         if let ScalarOutputPlacementView::Explicit(indices) = self.output_placements() {
             return indices;

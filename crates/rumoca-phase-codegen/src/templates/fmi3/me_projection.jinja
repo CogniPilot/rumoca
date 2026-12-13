@@ -67,9 +67,14 @@
     Past rmc_inline_program_max_ops operations it stays out of line
     (RMC_NOINLINE); a smaller one is left to the compiler, which may inline
     it into its case. -#}
-{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none) %}{%- set q = device_qualifier(device) %}
+{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none, tangent_workspace=false) %}{%- set q = device_qualifier(device) %}
 {{ q }} {% if dispatched and program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int {{ name }}({{ signature }}) {
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r; (void)m; (void)o;{% if seed %} (void)seed;{% endif %}{% if args %} (void)a;{% endif %}
+{% if tangent_workspace %}#ifdef RMC_TANGENT_WORKSPACE_OFFSET
+    double* r = (double*)(m->rmc_workspace + RMC_TANGENT_WORKSPACE_OFFSET);
+#else
+{% endif %}    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}];
+{% if tangent_workspace %}#endif
+{% endif %}    (void)r; (void)m; (void)o;{% if seed %} (void)seed;{% endif %}{% if args %} (void)a;{% endif %}
 {%- for op in program.ops %}
 {{ scalar_op(op, "o", "-1", device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}

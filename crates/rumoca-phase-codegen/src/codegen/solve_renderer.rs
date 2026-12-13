@@ -208,7 +208,7 @@ impl SolveTemplateRenderer {
             .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
         let me_refresh = super::me_projection::me_refresh_value(&component)?;
-        let fmi_tangents = super::fmi_tangents::value(&component)?;
+        let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
         let fixed_booleans = component.immutable_boolean_parameters().collect();
         let pure_calls = super::pure_call_families::PureCallFamilies::for_model_with_booleans(
@@ -236,7 +236,7 @@ impl SolveTemplateRenderer {
         let (constant_parameters, constant_parameter_index) =
             super::fmi_constant_parameters::view(&component);
         let workspace = component
-            .workspace()
+            .workspace(tangent_registers)
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
         let fmi_workspace = Value::from_serialize(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());

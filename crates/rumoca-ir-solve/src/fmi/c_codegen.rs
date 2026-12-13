@@ -101,22 +101,29 @@ struct FmiWorkspace {
     bytes: usize,
     typed_offset: usize,
     typed_bytes: usize,
+    tangent_offset: usize,
 }
 
 impl FmiCCodegenView {
     /// Address ranges for the instance-owned C workspace. Event snapshots
     /// and a typed call may be live simultaneously.
-    pub fn workspace(&self) -> Result<impl Serialize, Option<rumoca_core::Span>> {
+    pub fn workspace(
+        &self,
+        tangent_registers: usize,
+    ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
         let event_bytes = match &self.profile {
             Profile::ScalarEvents(_, events) => events.workspace_bytes().ok_or(None)?,
             _ => 0,
         };
         let typed_bytes = self.pure_calls().host_workspace_bytes().map_err(Some)?;
-        let bytes = event_bytes.checked_add(typed_bytes).ok_or(None)?;
+        let tangent_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
+        let tangent_bytes = tangent_registers.checked_mul(8).ok_or(None)?;
+        let bytes = tangent_offset.checked_add(tangent_bytes).ok_or(None)?;
         Ok(FmiWorkspace {
             bytes,
             typed_offset: event_bytes,
             typed_bytes,
+            tangent_offset,
         })
     }
 

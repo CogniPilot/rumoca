@@ -12,6 +12,7 @@ pub(super) struct EventWorkspace {
     history: usize,
     registers: usize,
     conditional: usize,
+    seed_history: usize,
 }
 
 impl EventWorkspace {
@@ -23,10 +24,10 @@ impl EventWorkspace {
         discrete: usize,
         guarded: usize,
         history: usize,
+        seed_history: usize,
         system: &DiscreteSolveSystem,
     ) -> Result<Self, &'static str> {
-        let registers = (0..system.rhs.programs().len())
-            .filter_map(|index| system.rhs.program_register_count(index))
+        let registers = std::iter::once(system.rhs.max_register_count())
             .chain(
                 system
                     .guarded_assignments
@@ -43,7 +44,14 @@ impl EventWorkspace {
             .map(|workspace| workspace.extent())
             .max()
             .unwrap_or(0);
-        Self::place(discrete, guarded, history, registers, conditional)
+        Self::place(
+            discrete,
+            guarded,
+            history,
+            registers,
+            conditional,
+            seed_history,
+        )
     }
 
     fn place(
@@ -52,9 +60,11 @@ impl EventWorkspace {
         history: usize,
         registers: usize,
         conditional: usize,
+        seed_history: usize,
     ) -> Result<Self, &'static str> {
         // Both snapshots and the active call stay live during discrete
         // evaluation. The history snapshot is taken in a separate call.
+        // Initialization seed history survives all event passes until commit.
         let lifetimes = [
             WorkspaceLifetime {
                 width: discrete,
@@ -81,6 +91,11 @@ impl EventWorkspace {
                 first: 0,
                 last: 0,
             },
+            WorkspaceLifetime {
+                width: seed_history,
+                first: 0,
+                last: 1,
+            },
         ];
         let (offsets, extent) = place_workspace_ranges(&lifetimes)
             .ok_or("the scalar event workspace exceeds addressable storage")?;
@@ -91,6 +106,7 @@ impl EventWorkspace {
             history: offsets[2],
             registers: offsets[3],
             conditional: offsets[4],
+            seed_history: offsets[5],
         })
     }
 }
@@ -101,7 +117,7 @@ mod tests {
 
     #[test]
     fn simultaneous_output_snapshots_are_disjoint_and_history_reuses_them() {
-        let workspace = EventWorkspace::place(3, 5, 6, 7, 9).unwrap();
+        let workspace = EventWorkspace::place(3, 5, 6, 7, 9, 257).unwrap();
         assert_eq!(
             (
                 workspace.discrete,
@@ -109,9 +125,10 @@ mod tests {
                 workspace.history,
                 workspace.registers,
                 workspace.conditional,
+                workspace.seed_history,
                 workspace.extent,
             ),
-            (0, 3, 0, 8, 15, 24),
+            (0, 3, 0, 8, 15, 24, 281),
         );
     }
 }
