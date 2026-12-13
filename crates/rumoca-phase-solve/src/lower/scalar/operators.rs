@@ -370,6 +370,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if count <= 1 || per_scalar(lhs) || per_scalar(rhs) {
             return Ok(None);
         }
+        // A compiler bound to one point of a structured family reads one lane
+        // of each operand. Packing the whole operation would materialize every
+        // lane for every point (the family's compilers share no cache), which
+        // is quadratic in the family's extent.
+        if !self.domain_points.is_empty() {
+            return Ok(None);
+        }
         let scaled = matches!(operator, dae::BinaryOperator::Multiply);
         let op = match operator {
             dae::BinaryOperator::Add | dae::BinaryOperator::ElementwiseAdd => solve::BinaryOp::Add,
