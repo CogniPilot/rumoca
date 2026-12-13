@@ -160,6 +160,10 @@ pub(super) fn catalog_value(discrete: &solve::DiscreteSolveSystem) -> Value {
     )))
 }
 
+pub(super) fn inline_conditional_layout() -> Value {
+    minijinja::context! { result => (), registers => (), child => () }
+}
+
 #[cfg(test)]
 mod tests {
     use minijinja::Value;
@@ -185,8 +189,4 @@ mod tests {
                 .is_undefined()
         );
     }
-}
-
-pub(super) fn inline_conditional_layout() -> Value {
-    minijinja::context! { result => (), registers => (), child => () }
 }
