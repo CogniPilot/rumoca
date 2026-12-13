@@ -1,0 +1,54 @@
+{#- The function definitions of a Flat model, shared by the Modelica-source
+    targets (base-modelica, flat-modelica): each function the model calls is
+    rendered once, here, so every target that writes a standalone Modelica
+    class defines exactly the functions its equations call. -#}
+{#- A flattened hierarchical name as a quoted Modelica identifier -#}
+{%- macro qname(name) -%}{{ ("'" ~ name ~ "'") if ("." in name or "$" in name) else name }}{%- endmacro -%}
+{#- Inside a function the names are those of its own components, not of model variables -#}
+{%- set function_cfg = {
+  "power": "^",
+  "and_op": "and",
+  "or_op": "or",
+  "not_op": "not ",
+  "true_val": "true",
+  "false_val": "false",
+  "array_start": "{",
+  "array_end": "}",
+  "if_style": "modelica",
+  "sanitize_dots": false,
+  "quote_dotted": true,
+  "quote_function_names": true,
+  "one_based_index": true,
+  "modelica_builtins": true
+} -%}
+{#- One component of a function, with its sizes and its default or start value -#}
+{%- macro function_param(param) -%}
+{{ param.type_name }} {{ param.name }}
+{%- if param.shape_expr | length > 0 -%}
+[{%- for sub in param.shape_expr -%}
+{%- if sub is mapping and "Index" in sub -%}{{ sub.Index.value }}
+{%- elif sub is mapping and "Expr" in sub -%}{{ render_expr(sub.Expr.expr, function_cfg) }}
+{%- else -%}:
+{%- endif -%}{{ ", " if not loop.last }}
+{%- endfor -%}]
+{%- endif -%}
+{%- if param.default is not none %} = {{ render_expr(param.default, function_cfg) }}{% endif -%}
+{%- endmacro -%}
+{#- Every function of `flat`, each as a complete Modelica function class -#}
+{%- macro functions(flat) -%}
+{%- for fname, func in flat.functions | items %}
+function {{ qname(fname) }}
+{%- for param in func.inputs %}
+  input {{ function_param(param) }};
+{%- endfor %}
+{%- for param in func.outputs %}
+  output {{ function_param(param) }};
+{%- endfor %}
+{%- for param in func.locals %}
+  {{ function_param(param) }};
+{%- endfor %}
+algorithm
+{{ render_statements(func.body, function_cfg, "  ") }}
+end {{ qname(fname) }};
+{% endfor %}
+{%- endmacro -%}

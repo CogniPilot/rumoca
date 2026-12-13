@@ -17,3 +17,9 @@ algorithms = false
 [[files]]
 path = "{{ model_name }}_base.mo"
 template = "base_modelica.mo.jinja"
+
+# The function definitions, shared with flat-modelica (one rendering of the
+# Flat function inventory for every Modelica-source target).
+[[partials]]
+template = "functions.jinja"
+name = "modelica-flat-functions.jinja"

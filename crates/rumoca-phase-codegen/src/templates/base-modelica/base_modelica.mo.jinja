@@ -9,6 +9,7 @@
     - No `protected` section, and `fill` in place of `each` (MCP-0031 grammar, B22 and B25)
     - Function bodies are included where available
 -#}
+{%- from "modelica-flat-functions.jinja" import qname, functions -%}
 {%- set cfg = {
   "power": "^",
   "and_op": "and",
@@ -27,23 +28,6 @@
   "modelica_builtins": true
 } %}
 
-{#- Inside a function the names are those of its own components, not of model variables -#}
-{%- set function_cfg = {
-  "power": "^",
-  "and_op": "and",
-  "or_op": "or",
-  "not_op": "not ",
-  "true_val": "true",
-  "false_val": "false",
-  "array_start": "{",
-  "array_end": "}",
-  "if_style": "modelica",
-  "sanitize_dots": false,
-  "quote_dotted": true,
-  "quote_function_names": true,
-  "one_based_index": true,
-  "modelica_builtins": true
-} %}
 
 {#- ── Macros (shared with flat_modelica) ─────────────────────────────────────#}
 {#- Macro: a flattened hierarchical name as a quoted Modelica identifier -#}
@@ -65,7 +49,6 @@
 {%- endif %}
 {%- endfor %}
 {%- endmacro -%}
-{%- macro qname(name) -%}{{ ("'" ~ name ~ "'") if ("." in name or "$" in name) else name }}{%- endmacro -%}
 {#- Macro: one attribute modifier. Base Modelica has no `each`, so one value for
     every element of an array variable is written as `fill(value, dims)`. -#}
 {%- macro attribute_mod(var, key, value, each) -%}{{ key ~ " = " ~ (("fill(" ~ value ~ ", " ~ (var.dims | join(", ")) ~ ")") if each and var.dims | length > 0 else value) }}{%- endmacro -%}
@@ -126,18 +109,6 @@
 {%- endmacro %}
 
 {#- Macro: one component of a function, with its sizes and its default or start value -#}
-{%- macro function_param(param) -%}
-{{ param.type_name }} {{ param.name }}
-{%- if param.shape_expr | length > 0 -%}
-[{%- for sub in param.shape_expr -%}
-{%- if sub is mapping and "Index" in sub -%}{{ sub.Index.value }}
-{%- elif sub is mapping and "Expr" in sub -%}{{ render_expr(sub.Expr.expr, function_cfg) }}
-{%- else -%}:
-{%- endif -%}{{ ", " if not loop.last }}
-{%- endfor -%}]
-{%- endif -%}
-{%- if param.default is not none %} = {{ render_expr(param.default, function_cfg) }}{% endif -%}
-{%- endmacro %}
 
 {%- macro render_assert_eq(a) -%}
 assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% if a.level is not none %}, {{ render_expr(a.level, cfg) }}{% endif %})
@@ -154,21 +125,7 @@ assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% 
 //! base 0.1.0
 package '{{ model_name }}'
 {#- The functions the model calls come first: the model is the last class of the package -#}
-{%- for fname, func in flat.functions | items %}
-function {{ qname(fname) }}
-{%- for param in func.inputs %}
-  input {{ function_param(param) }};
-{%- endfor %}
-{%- for param in func.outputs %}
-  output {{ function_param(param) }};
-{%- endfor %}
-{%- for param in func.locals %}
-  {{ function_param(param) }};
-{%- endfor %}
-algorithm
-{{ render_statements(func.body, function_cfg, "  ") }}
-end {{ qname(fname) }};
-{% endfor %}
+{{ functions(flat) }}
 {{ class_kw }} '{{ model_name }}'{% if flat.model_description %} "{{ flat.model_description }}"{% endif %}
 
   // --- variable declarations ---

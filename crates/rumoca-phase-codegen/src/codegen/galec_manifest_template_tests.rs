@@ -831,6 +831,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
     assert_eq!(
         partials,
         vec![
+            "base-modelica/functions.jinja".to_string(),
             "cuda-ode/typed_functions.jinja".to_string(),
             "embedded-c-galec/solve_c.jinja".to_string(),
             "embedded-c-galec/symbols.jinja".to_string(),

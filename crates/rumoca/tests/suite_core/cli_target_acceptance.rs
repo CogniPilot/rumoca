@@ -336,3 +336,65 @@ end M;
         assert!(files[0].content.contains(expected), "{}", files[0].content);
     }
 }
+
+/// A flat-modelica class must compile on its own: it defines every function
+/// its equations call (#1006). The output is recompiled alone, in a directory
+/// holding nothing but that file, so no source next to it can supply a
+/// missing definition.
+#[test]
+fn flat_modelica_output_defines_the_functions_it_calls_and_recompiles_alone() {
+    let source = "function Square
+  input Real x;
+  output Real y;
+algorithm
+  y := x*x;
+end Square;
+
+model M
+  Real x;
+equation
+  x = Square(time);
+end M;
+";
+    let dir = tempdir().expect("tempdir");
+    let input = dir.path().join("input");
+    fs::create_dir(&input).expect("input dir");
+    let model_file = input.join("M.mo");
+    fs::write(&model_file, source).expect("write model fixture");
+    let generated = dir.path().join("generated");
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .arg("compile")
+        .arg(&model_file)
+        .arg("--target")
+        .arg("flat-modelica")
+        .arg("--output")
+        .arg(&generated)
+        .output()
+        .expect("run rumoca compile --target flat-modelica");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "flat-modelica must render:\n{stderr}"
+    );
+    let flat = fs::read_to_string(generated.join("M_flat.mo")).expect("M_flat.mo");
+    assert!(
+        flat.contains("function Square") && flat.contains("end Square;"),
+        "the class must define the function it calls:\n{flat}"
+    );
+    let alone = dir.path().join("alone");
+    fs::create_dir(&alone).expect("alone dir");
+    fs::write(alone.join("M_flat.mo"), &flat).expect("copy M_flat.mo");
+    let recompiled = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .arg("compile")
+        .arg(alone.join("M_flat.mo"))
+        .arg("--emit")
+        .arg("dae-json")
+        .output()
+        .expect("recompile M_flat.mo");
+    let stderr = String::from_utf8_lossy(&recompiled.stderr);
+    assert!(
+        recompiled.status.success(),
+        "M_flat.mo must recompile on its own (status {:?}):\n{stderr}\n{flat}",
+        recompiled.status.code()
+    );
+}
