@@ -6,8 +6,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { ARTIFACT_NAME, testedMainSha, findMainArtifact, resolveMainArtifact, readFullSnapshot,
   recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate, readReviewedStageDrops,
-  STAGE_DROPS_FILE, renderMainComparison,
-  writeBaselineFailure, resolveTestedMainBaseline } from './msl-main-baseline.mjs';
+  STAGE_DROPS_FILE, renderMainComparison, writeBaselineFailure } from './msl-main-baseline.mjs';
 
 const MAIN = '1'.repeat(40), MERGE = '2'.repeat(40), HEAD = '3'.repeat(40);
 const repo = { owner: 'owner', repo: 'project' };
@@ -109,15 +108,11 @@ test('only a completed main without a usable snapshot resolves to unavailable; e
   await assert.rejects(resolveMainArtifact({ github: api(() => [], () => []), repo, sha: MAIN, timeoutMs: 0 }), /baseline pending/);
 });
 
-test('a main run a newer main push cancelled resolves to unavailable, not pending or failed', async () => {
-  // ci.yml cancels a superseded main run; a PR based on that main then reads it
-  // as "not compared, rebase", exactly as a main that produced no snapshot.
+test('a cancelled main run still requires its own snapshot', async () => {
   const superseded = run({ conclusion: 'cancelled' });
-  assert.deepEqual(await resolveMainArtifact({ github: api(() => [superseded], () => []), repo, sha: MAIN }),
-    { unavailable: 'main baseline unavailable for ' + MAIN + ': main CI produced no MSL snapshot; rebase onto main' });
-  // A cancelled run that already uploaded its snapshot still supplies it.
-  assert.deepEqual(await resolveMainArtifact({ github: api(() => [superseded], () => [artifact()]), repo, sha: MAIN }),
-    { artifact: binding });
+  await assert.rejects(findMainArtifact({ github: api(() => [superseded], () => []), repo, sha: MAIN }),
+    new RegExp(MAIN + '.*main CI produced no MSL snapshot'));
+  assert.deepEqual(await findMainArtifact({ github: api(() => [superseded], () => [artifact()]), repo, sha: MAIN }), binding);
 });
 
 test('re-measurement on a PR resolves tested main without failing on a main that has no snapshot', () => {
@@ -140,13 +135,12 @@ test('re-measurement on a PR resolves tested main without failing on a main that
   assert.match(upload, /if: \$\{\{ always\(\) \}\}/);
 });
 
-test('the PR-vs-main step reports a main without a snapshot as not compared, and fails on anything else', () => {
+test('the PR-vs-main download and validation depend on a successful required lookup', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const merge = ci.slice(ci.indexOf('- name: Resolve tested main baseline'),
     ci.indexOf('- name: Download tested main MSL snapshot'));
-  assert.match(merge, /helper\.resolveTestedMainBaseline\(/);
-  assert.doesNotMatch(merge, /findMainArtifact|continue-on-error/);
-  assert.match(merge, /core\.setOutput\('available', 'false'\)/);
+  assert.match(merge, /helper\.findMainArtifact\(/);
+  assert.doesNotMatch(merge, /continue-on-error|core\.notice\(/);
   assert.match(merge, /helper\.writeBaselineFailure\(/);
   assert.match(merge, /core\.setFailed\(error\.message\)/);
   const download = ci.slice(ci.indexOf('- name: Download tested main MSL snapshot'),
@@ -154,32 +148,50 @@ test('the PR-vs-main step reports a main without a snapshot as not compared, and
   const validate = ci.slice(ci.indexOf('- name: Validate tested main MSL snapshot'),
     ci.indexOf('- name: Generate MSL PR summary comment'));
   for (const step of [download, validate]) {
-    assert.match(step, /steps\.main-baseline\.outputs\.available == 'true'/);
+    assert.match(step, /steps\.main-baseline\.outcome == 'success'/);
   }
 });
 
-test('tested main without a snapshot resolves to not compared with a note; other failures write nothing', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-main-not-compared-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const comment = path.join(dir, 'msl_pr_comment.md');
-  const missing = await resolveTestedMainBaseline({ github: api(() => [run()], () => []), repo, sha: MAIN, resultsDir: dir });
-  assert.equal(missing.available, false);
-  assert.match(missing.reason, /no MSL snapshot/);
-  const note = fs.readFileSync(comment, 'utf8');
+test('executed PR lookup fails with a comment when the exact main snapshot is missing', t => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const step = ci.split('      - name: Resolve tested main baseline')[1]
+    .split('      - name: Download tested main MSL snapshot')[0];
+  const script = step.split('          script: |\n')[1].split('\n').map(line => line.slice(12)).join('\n');
+  const root = directory(t, snapshot());
+  const helper = path.join(root, '.github/scripts/msl-main-baseline.mjs');
+  fs.mkdirSync(path.dirname(helper), { recursive: true });
+  fs.copyFileSync(new URL('./msl-main-baseline.mjs', import.meta.url), helper);
+  const execute = artifacts => spawnSync(process.execPath, ['--input-type=commonjs', '-e', `
+    const run = Object.getPrototypeOf(async function () {}).constructor;
+    const outputs = {};
+    const core = {
+      info() {}, setOutput(key, value) { outputs[key] = value; },
+      setFailed(error) { process.stderr.write(error); process.exitCode = 1; },
+    };
+    const github = {
+      rest: { actions: { listWorkflowRuns: 'runs', listWorkflowRunArtifacts: 'artifacts' } },
+      async paginate(method) { return method === 'runs' ? ${JSON.stringify([run()])} : ${JSON.stringify(artifacts)}; },
+    };
+    const workflowRequire = name => name === 'child_process' ? {
+      execFileSync() { return ${JSON.stringify([MERGE, MAIN, HEAD].join(' '))}; },
+    } : require(name);
+    run('require', 'core', 'github', 'context', ${JSON.stringify(script)})(
+      workflowRequire, core, github, { repo: ${JSON.stringify(repo)} },
+    ).then(() => console.log(JSON.stringify(outputs)));
+  `], { cwd: root, encoding: 'utf8', env: { ...process.env, CI_SOURCE_SHA: MERGE } });
+
+  const missing = execute([]);
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.match(missing.stderr, new RegExp(MAIN + '.*no MSL snapshot'));
+  assert.deepEqual(JSON.parse(missing.stdout), { sha: MAIN });
+  const note = fs.readFileSync(path.join(root, 'target/msl/results/msl_pr_comment.md'), 'utf8');
   assert.ok(note.startsWith(marker), note);
-  assert.match(note, /not compared/);
+  assert.match(note, /🔴 No PR-vs-main deltas/);
   assert.match(note, new RegExp(MAIN));
-  assert.doesNotMatch(note, /🔴/);
-  fs.rmSync(comment);
-  assert.deepEqual(await resolveTestedMainBaseline({ github: api(() => [run()], () => [artifact()]), repo, sha: MAIN,
-    resultsDir: dir }), { available: true, binding });
-  await assert.rejects(resolveTestedMainBaseline({ github: api(() => [run({ status: 'queued' })], () => []), repo,
-    sha: MAIN, timeoutMs: 0, resultsDir: dir }), /baseline pending/);
-  await assert.rejects(resolveTestedMainBaseline({ github: api(() => { throw Error('403'); }, () => []), repo,
-    sha: MAIN, resultsDir: dir }), /403/);
-  await assert.rejects(resolveTestedMainBaseline({ github: api(() => [run()],
-    () => [artifact({ workflow_run: { head_sha: HEAD } })]), repo, sha: MAIN, resultsDir: dir }), /differs/);
-  assert.equal(fs.existsSync(comment), false, 'a failure must not write a not-compared note');
+
+  const present = execute([artifact()]);
+  assert.equal(present.status, 0, present.stderr);
+  assert.deepEqual(JSON.parse(present.stdout), { sha: MAIN, 'run-id': 7, 'artifact-id': 9 });
 });
 
 test('rerun artifact lookup does not confuse an expired attempt with the available exact run', async () => {
@@ -437,14 +449,37 @@ test('executed Actions comparison step fails red on loss and passes equal result
   }
 });
 
-test('CI removes checked-in report fallback, cancels superseded main runs and keeps failure comments', () => {
+test('rapid main pushes keep separate measurement groups and deployment remains serialized', () => {
+  const workflow = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const concurrency = workflow.split('\nconcurrency:\n')[1].split('\npermissions:')[0];
+  const groupExpression = concurrency.match(/^  group: \$\{\{ github\.workflow \}\}-\$\{\{ (.+) \}\}$/m)[1];
+  const cancelExpression = concurrency.match(/^  cancel-in-progress: \$\{\{ (.+) \}\}$/m)[1];
+  const format = (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[index]);
+  const group = new Function('github', 'format', 'return ' + groupExpression);
+  const cancel = new Function('github', 'return ' + cancelExpression);
+  const first = { event_name: 'push', ref: 'refs/heads/main', ref_name: 'main', sha: MAIN };
+  const second = { ...first, sha: HEAD };
+  assert.equal(group(first, format), 'main-' + MAIN);
+  assert.equal(group(second, format), 'main-' + HEAD);
+  assert.equal(cancel(first), false);
+  assert.equal(cancel(second), false);
+
+  const fork = { ...second, event_name: 'pull_request', event: { pull_request: { number: 42 } } };
+  assert.equal(group(fork, format), 'pr-42');
+  assert.equal(group({ ...fork, sha: MERGE }, format), 'pr-42');
+  assert.equal(cancel(fork), true);
+
+  const deploy = workflow.split('\n  deploy-pages:\n')[1].split('\n  deploy-assets:\n')[0];
+  assert.match(deploy, /concurrency:\n      group: deploy-pages\n      cancel-in-progress: false/);
+  assert.match(deploy, /Check whether the main build is still current[\s\S]*if: steps\.main-head\.outputs\.superseded != 'true'/);
+});
+
+test('CI publishes every complete measured main snapshot and retains PR failure comments', () => {
   const workflow = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const summary = workflow.split('- name: Generate MSL PR summary comment')[1].split('- name: Check PR model losses')[0];
   assert.match(summary, /--baseline target\/msl\/pr-main-baseline\/msl_quality_current.json/);
   assert.doesNotMatch(summary, /crates\/rumoca-test-msl|target\/msl\/baselines|if \[\[/);
   assert.match(workflow, /Record full main MSL snapshot\n\s+if:.*always\(\)/);
-  assert.match(workflow, /format\('pr-\{0\}', github.event.pull_request.number\) \|\| \(github.event_name == 'push' && github.ref == 'refs\/heads\/main' && 'main'\) \|\| format\('\{0\}-\{1\}', github.ref_name, github.sha\)/);
-  assert.match(workflow, /cancel-in-progress:.*github.event_name != 'push' \|\| github.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /retention-days:.*90 \|\| 7/);
   assert.match(workflow, /const body = report.startsWith\(marker\)/);
 });
