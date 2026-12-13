@@ -21,6 +21,7 @@
 
 use super::*;
 use crate::tangent_lanes::operands::{destination, visit_operands};
+use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
 
 /// `program` with its registers packed, or `None` when packing would not
 /// narrow it or the program holds an operation whose register fields this
@@ -146,40 +147,33 @@ impl Chunks {
                 last[chunk] = last[chunk].max(index);
             }
         }
-        let mut order = (0..count).collect::<Vec<_>>();
-        order.sort_by_key(|&chunk| (first[chunk], chunk));
         let size = |chunk: usize| self.ends[chunk] - self.starts[chunk];
+        let singles = (0..count)
+            .filter(|&chunk| size(chunk) == 1)
+            .collect::<Vec<_>>();
+        let lifetimes = singles
+            .iter()
+            .map(|&chunk| WorkspaceLifetime {
+                width: 1,
+                first: first[chunk],
+                last: last[chunk],
+            })
+            .collect::<Vec<_>>();
+        let (offsets, mut next) = place_workspace_ranges(&lifetimes)?;
         let mut bases = vec![0usize; count];
-        // Live single registers as (base, end, last use), ascending by base.
-        let mut live: Vec<(usize, usize, usize)> = Vec::new();
-        let mut next = 0usize;
-        for &chunk in order.iter().filter(|&&chunk| size(chunk) == 1) {
-            live.retain(|&(_, _, until)| until >= first[chunk]);
-            let base = first_fit(&live, 1)?;
-            bases[chunk] = base;
-            next = next.max(base + 1);
-            let at = live.partition_point(|&(start, _, _)| start < base);
-            live.insert(at, (base, base + 1, last[chunk]));
+        for (chunk, offset) in singles.into_iter().zip(offsets) {
+            bases[chunk] = offset;
         }
-        for &chunk in order.iter().filter(|&&chunk| size(chunk) > 1) {
+        let mut wide = (0..count)
+            .filter(|&chunk| size(chunk) > 1)
+            .collect::<Vec<_>>();
+        wide.sort_unstable_by_key(|&chunk| (first[chunk], chunk));
+        for chunk in wide {
             bases[chunk] = next;
             next = next.checked_add(size(chunk))?;
         }
         Some(bases)
     }
-}
-
-/// The lowest base where `size` registers meet none of `live`, ascending
-/// by base, or `None` on overflow.
-fn first_fit(live: &[(usize, usize, usize)], size: usize) -> Option<usize> {
-    let mut base = 0usize;
-    for &(start, end, _) in live {
-        if base.checked_add(size)? <= start {
-            break;
-        }
-        base = base.max(end);
-    }
-    Some(base)
 }
 
 #[cfg(test)]

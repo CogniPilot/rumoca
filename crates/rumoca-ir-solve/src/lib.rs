@@ -71,6 +71,7 @@ mod typed_program;
 mod variable_bounds;
 mod visible;
 pub mod visitor;
+mod workspace_ranges;
 
 use rumoca_core::{
     ExternalTableData, ProvenanceSpan, SourceId, Span, StructuredIndexDomain,
