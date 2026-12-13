@@ -12,7 +12,7 @@ pub(super) struct ConditionalOccurrence(pub Arc<solve::FunctionConditionalProgra
 impl Object for ConditionalOccurrence {}
 
 #[derive(Debug)]
-struct ConditionalBody(solve::LinearOp, Option<solve::ConditionalWorkspace>);
+struct ConditionalBody(solve::LinearOp);
 
 impl Object for ConditionalBody {
     fn repr(self: &Arc<Self>) -> ObjectRepr {
@@ -20,9 +20,34 @@ impl Object for ConditionalBody {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        super::scalar_program_plan::op_field(&self.0, None, key.as_str()?)
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(super::scalar_program_plan::op_keys(&self.0))
+    }
+}
+
+fn conditional_op(program: &Arc<solve::FunctionConditionalProgram>) -> solve::LinearOp {
+    solve::LinearOp::FunctionConditional {
+        dst_start: 0,
+        capture_start: 0,
+        program: Arc::clone(program),
+    }
+}
+
+#[derive(Debug)]
+struct PlacedConditionalBody(solve::LinearOp, solve::ConditionalWorkspace);
+
+impl Object for PlacedConditionalBody {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        ObjectRepr::Map
+    }
+
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let field = key.as_str()?;
         if field == "workspace" {
-            return self.1.map(Value::from_serialize);
+            return Some(Value::from_serialize(self.1));
         }
         super::scalar_program_plan::op_field(&self.0, None, field)
     }
@@ -42,6 +67,7 @@ impl EventRegions {
     pub(super) fn new(discrete: &solve::DiscreteSolveSystem) -> Option<Self> {
         let catalog = solve::ConditionalRegionCatalog::derive(discrete);
         let workspaces = rumoca_pass_workspace::conditional_workspaces(&catalog)?;
+        debug_assert_eq!(catalog.bodies().len(), workspaces.len());
         Some(Self {
             catalog,
             workspaces,
@@ -68,16 +94,9 @@ impl Object for EventRegions {
                 .catalog
                 .bodies()
                 .iter()
-                .enumerate()
-                .map(|(index, program)| {
-                    Value::from_object(ConditionalBody(
-                        solve::LinearOp::FunctionConditional {
-                            dst_start: 0,
-                            capture_start: 0,
-                            program: Arc::clone(program),
-                        },
-                        self.workspaces.get(index).copied(),
-                    ))
+                .zip(self.workspaces.iter().copied())
+                .map(|(program, workspace)| {
+                    Value::from_object(PlacedConditionalBody(conditional_op(program), workspace))
                 })
                 .collect();
             return Some(Value::from(bodies));
@@ -91,11 +110,37 @@ impl Object for EventRegions {
     }
 }
 
+#[derive(Debug)]
+struct EventCatalog(solve::ConditionalRegionCatalog);
+
+impl Object for EventCatalog {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        ObjectRepr::Map
+    }
+
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        if key.as_str() == Some("bodies") {
+            let bodies: Vec<_> = self
+                .0
+                .bodies()
+                .iter()
+                .map(|program| Value::from_object(ConditionalBody(conditional_op(program))))
+                .collect();
+            return Some(Value::from(bodies));
+        }
+        let key = key.downcast_object_ref::<ConditionalOccurrence>()?;
+        self.0.region_id(&key.0).map(Value::from)
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(&["bodies"])
+    }
+}
+
 pub(super) fn catalog_value(discrete: &solve::DiscreteSolveSystem) -> Value {
-    Value::from_object(EventRegions {
-        catalog: solve::ConditionalRegionCatalog::derive(discrete),
-        workspaces: Vec::new(),
-    })
+    Value::from_object(EventCatalog(solve::ConditionalRegionCatalog::derive(
+        discrete,
+    )))
 }
 
 #[cfg(test)]
@@ -108,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_conditional_body_is_a_map_of_its_op_fields() {
-        let body = Value::from_object(ConditionalBody(solve::LinearOp::LoadTime { dst: 3 }, None));
+        let body = Value::from_object(ConditionalBody(solve::LinearOp::LoadTime { dst: 3 }));
         assert_eq!(body.kind(), ValueKind::Map);
         let keys: Vec<String> = body
             .try_iter()
