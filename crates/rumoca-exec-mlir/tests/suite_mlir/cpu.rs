@@ -6,4 +6,5 @@ mod implicit_euler;
 mod integrate;
 mod linsolve_mlir;
 mod multi_fn_mlir;
+mod native_family;
 mod options;

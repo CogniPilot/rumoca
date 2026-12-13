@@ -1610,16 +1610,24 @@ use solve_renderer::solve_render_context_value;
 /// themselves; Solve IR issued the constant as a binary32 value already, and a
 /// value that is not one is refused rather than rounded here.
 fn mlir_real_filter(value: Value, bits: u32) -> Result<Value, minijinja::Error> {
-    if bits == 64 {
-        return Ok(value);
-    }
     let real = f64::try_from(value.clone())
         .map_err(|_| render_err(format!("mlir_real expects a Real constant, found {value}")))?;
+    mlir_real_text(real, bits).map(Value::from)
+}
+
+/// The text of an MLIR float attribute for `real` in the issued format, for
+/// rows and native families alike. Binary64 is the shortest round-trip
+/// decimal with a `.` and no exponent (MLIR float literals need the `.`, so
+/// Rust's `1e-7` would not parse). Binary32 is the exact bit pattern.
+pub(crate) fn mlir_real_text(real: f64, bits: u32) -> Result<String, minijinja::Error> {
+    if bits == 64 {
+        return Ok(Value::from(real).to_string());
+    }
     let narrow = real as f32;
     if bits != 32 || !(real.is_nan() || f64::from(narrow).to_bits() == real.to_bits()) {
         return Err(render_err(format!(
             "unsupported-feature:mlir.real-constant: {real} is not a binary{bits} value"
         )));
     }
-    Ok(Value::from(format!("0x{:08X}", narrow.to_bits())))
+    Ok(format!("0x{:08X}", narrow.to_bits()))
 }

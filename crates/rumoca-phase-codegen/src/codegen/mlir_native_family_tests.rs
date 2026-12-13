@@ -210,6 +210,7 @@ fn every_native_family_operation_lowers_in_binary32() {
     for line in [
         "%drv_nf0_r0_base = arith.constant 0x3F000000 : f32",
         "%drv_nf0_r0_scale1 = arith.constant 0x3E800000 : f32",
+        "%drv_nf0_r1 = arith.truncf %t : f64 to f32",
         "memref.store %drv_nf0_r43, %out[%drv_nf0_output_index] : memref<?xf32>",
     ] {
         assert!(mlir.contains(line), "missing `{line}`:\n{mlir}");

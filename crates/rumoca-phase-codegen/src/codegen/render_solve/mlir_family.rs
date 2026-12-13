@@ -151,7 +151,7 @@ impl<'a> MlirFamilyRenderer<'a> {
         match op {
             solve::LinearOp::Const { dst, value } => self.emit_const(position, dst, value),
             solve::LinearOp::LoadTime { dst } => {
-                self.emit_move_from_value(dst, "%t".to_string());
+                self.emit_load_time(dst);
                 Ok(())
             }
             solve::LinearOp::LoadY { dst, index } => self.emit_load(position, dst, index, "y"),
@@ -560,6 +560,20 @@ impl<'a> MlirFamilyRenderer<'a> {
         ));
     }
 
+    /// Time is the host's binary64 `%t`; a binary32 family reads it in its
+    /// own format, as rows do.
+    fn emit_load_time(&mut self, dst: solve::Reg) {
+        if self.ty == "f64" {
+            self.emit_move_from_value(dst, "%t".to_string());
+        } else {
+            self.line(format!(
+                "      {} = arith.truncf %t : f64 to {}",
+                self.reg(dst),
+                self.ty
+            ));
+        }
+    }
+
     fn emit_move_from_value(&mut self, dst: solve::Reg, value: String) {
         let ty = self.ty;
         let one = format!("%{}_r{dst}_move_one", self.prefix);
@@ -589,16 +603,7 @@ impl<'a> MlirFamilyRenderer<'a> {
     /// binary32 prints the exact bit pattern of a value Solve IR issued as
     /// binary32, and refuses one that is not.
     fn literal(&self, value: f64) -> Result<String, minijinja::Error> {
-        if self.ty == "f64" {
-            return Ok(format!("{value:?}"));
-        }
-        let narrow = value as f32;
-        if value.is_nan() || f64::from(narrow).to_bits() == value.to_bits() {
-            return Ok(format!("0x{:08X}", narrow.to_bits()));
-        }
-        Err(render_err(format!(
-            "unsupported-feature:mlir.real-constant: native-family constant {value} is not a binary32 value"
-        )))
+        super::super::mlir_real_text(value, if self.ty == "f64" { 64 } else { 32 })
     }
 
     fn coordinate(&self, dimension: usize) -> Result<String, minijinja::Error> {
@@ -889,6 +894,10 @@ mod tests {
         let family = family();
         let binary64 = MlirFamilyRenderer::new(&family, "f".to_string(), "f64").unwrap();
         assert_eq!(binary64.literal(0.1).unwrap(), "0.1");
+        // MLIR float literals need a `.`; Rust's shortest text for these has none.
+        assert_eq!(binary64.literal(1e-7).unwrap(), "0.0000001");
+        assert_eq!(binary64.literal(1e20).unwrap(), "100000000000000000000.0");
+        assert_eq!(binary64.literal(2.0).unwrap(), "2.0");
         let binary32 = MlirFamilyRenderer::new(&family, "f".to_string(), "f32").unwrap();
         assert_eq!(binary32.literal(f64::from(0.1_f32)).unwrap(), "0x3DCCCCCD");
         assert_eq!(binary32.literal(-2.0).unwrap(), "0xC0000000");
@@ -899,7 +908,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("native-family constant 0.1 is not a binary32 value"),
+                .contains("mlir.real-constant: 0.1 is not a binary32 value"),
             "{error}"
         );
     }
