@@ -8,8 +8,10 @@ import test from 'node:test';
 const source = new URL('../../infra/modelica_models/', import.meta.url);
 
 // Runs the real check script in a scratch repository with a stub CLI that
-// fails, with the error E1, on every model whose name contains Broken.
-function check(checks, known) {
+// fails, with the error E1, on every model whose name contains Broken, and
+// never finishes on one whose name contains Slow, and is killed (as by the
+// out-of-memory killer) on one whose name contains Killed.
+function check(checks, known, env = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'modelica-checks-'));
   try {
     const dir = join(repo, 'infra/modelica_models');
@@ -18,8 +20,8 @@ function check(checks, known) {
     writeFileSync(join(dir, 'rumoca-checks.txt'), checks);
     writeFileSync(join(dir, 'rumoca-known-failures.txt'), known);
     const cli = join(repo, 'cli');
-    writeFileSync(cli, '#!/bin/sh\ncase "$*" in *Broken*) echo "error[E1]: broken"; exit 1 ;; esac\n', { mode: 0o755 });
-    const result = spawnSync('bash', [join(dir, 'check_with_rumoca.sh'), cli, repo], { encoding: 'utf8' });
+    writeFileSync(cli, '#!/bin/sh\ncase "$*" in *Broken*) echo "error[E1]: broken"; exit 1 ;; *Slow*) exec sleep 60 ;; *Killed*) kill -9 $$ ;; esac\n', { mode: 0o755 });
+    const result = spawnSync('bash', [join(dir, 'check_with_rumoca.sh'), cli, repo], { encoding: 'utf8', env: { ...process.env, ...env } });
     return { status: result.status, text: result.stdout + result.stderr };
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -61,4 +63,23 @@ test('every listed failure names a checked model and gives its reason', () => {
     assert.ok(checks.includes(`${kind} ${model} `), row);
     assert.ok(expected && reason, row);
   }
+});
+test('a check past the time cap fails by name', () => {
+  const started = Date.now();
+  const { status, text } = check('dae Slow -\ndae Good -\n', '', { RUMOCA_CHECK_SECONDS: '1' });
+  assert.equal(status, 1, text);
+  assert.match(text, /FAIL dae Slow timed out after 1 s/);
+  assert.match(text, /ok   dae Good/);
+  assert.ok(Date.now() - started < 20_000, 'the cap stopped the stuck check');
+});
+test('a listed check that times out is known by its timeout', () => {
+  const { status, text } = check('dae Slow -\n', 'dae|Slow|timed out after|never finishes (#1)\n', { RUMOCA_CHECK_SECONDS: '1' });
+  assert.equal(status, 0, text);
+  assert.match(text, /known dae Slow \(timed out after\)/);
+});
+test('a check killed before the cap is not called a timeout', () => {
+  const { status, text } = check('dae Killed -\n', 'dae|Killed|timed out after|never finishes (#1)\n', { RUMOCA_CHECK_SECONDS: '30' });
+  assert.equal(status, 1, text);
+  assert.match(text, /FAIL dae Killed\n/);
+  assert.doesNotMatch(text, /timed out/);
 });
