@@ -218,8 +218,8 @@ impl ScalarExecutionView<'_> {
         )))
     }
 
-    /// Apply the discrete equation rows whose values the initial parameters
-    /// and inputs fix, before any algebraic row reads them (MLS 3.7 §8.6).
+    /// Apply discrete equations and their initialization bindings before any
+    /// algebraic row reads their targets (MLS 3.7 §8.6).
     /// Each row reads only fixed slots or rows seeded before it, so one pass
     /// in the issued order settles them. The rows read no coordinate, but a
     /// compiled program checks its inputs against the issued layout, so `y`
@@ -231,8 +231,14 @@ impl ScalarExecutionView<'_> {
         t: f64,
     ) -> Result<(), RuntimeSolveError> {
         for seed in &self.scalar.initial_seed_rows {
+            let block = match seed.source {
+                solve::InitialSeedSource::InitializationUpdate => {
+                    &self.scalar.initialization_update_rhs
+                }
+                solve::InitialSeedSource::DiscreteEquation => &self.scalar.discrete_rhs,
+            };
             let value = self.eval_lifecycle_row_output(
-                &self.scalar.discrete_rhs,
+                block,
                 seed.program,
                 seed.output,
                 RowEvalPoint { y, p, t },
@@ -242,6 +248,13 @@ impl ScalarExecutionView<'_> {
                     "initial seed row targets a slot outside the parameters",
                 )
             })?;
+            if seed.source == solve::InitialSeedSource::InitializationUpdate
+                && slot.to_bits() != value.to_bits()
+                && let InstanceParameterAccess::WriteBindings(watch) =
+                    self.instance_parameter_access
+            {
+                watch.observe_parameter_commit(seed.target);
+            }
             *slot = value;
         }
         Ok(())

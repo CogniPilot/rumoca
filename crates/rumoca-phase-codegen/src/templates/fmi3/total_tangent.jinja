@@ -374,6 +374,9 @@ static {{ prefix }}Status rmc_tangent_request({{ instance_type }} instance,
     if (initializing) {
         /* Evaluate f_init on the private point, preserving Initialization Mode
            and every live value/history field. This is not ExitInitializationMode. */
+{%- if fmi.scalar_events %}
+        if (rmc_seed_initial_equations(point, NULL) != {{ prefix }}OK) goto cleanup;
+{%- endif %}
 {%- if me.init.rows > 0 %}
         if (rmc_initialize(point, point->tolerance) != {{ prefix }}OK) goto cleanup;
 {%- else %}

@@ -1,7 +1,10 @@
 //! Proof of clock refreshes whose value is fixed by an initialization equation.
 use std::collections::BTreeMap;
 
-use crate::{ScalarSlot, SolveProblem, SolveProblemShapeContractError, SolveVariableStorageRole};
+use crate::{
+    InitialSeedSource, ScalarSlot, SolveProblem, SolveProblemShapeContractError,
+    SolveVariableStorageRole,
+};
 
 /// An initialized discrete parameter slot with an exactly known clock value.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -28,8 +31,9 @@ impl SolveProblem {
             return Ok(None);
         };
         let seeds: BTreeMap<_, _> = self
-            .initial_seed_discrete_rows()
+            .initial_seed_rows()
             .into_iter()
+            .filter(|seed| seed.source == InitialSeedSource::DiscreteEquation)
             .map(|seed| (seed.target, seed.row))
             .collect();
         Ok(discrete

@@ -2,8 +2,9 @@
 //! initialization. MLS 3.7 §8.6: every equation holds at the initial instant,
 //! so the index equation must be settled before the algebraic row reads it.
 use rumoca::Compiler;
+use rumoca_ir_solve::{PreParamSource, ScalarSlot};
 use rumoca_sim::{SimOptions, eval_dae_at, simulate_dae_with_diagnostics};
-use rumoca_solver::SimExecutionPolicy;
+use rumoca_solver::{SimExecutionPolicy, SolveRuntime};
 
 const SOURCE: &str = r#"
 model Selected
@@ -138,6 +139,70 @@ fn solver_value(report: &rumoca_sim::EvalAtReport, name: &str) -> f64 {
         .value
 }
 
+#[test]
+fn eval_at_preserves_discrete_history_after_an_event() {
+    let source = r#"
+model InitialPre
+  discrete Integer d;
+  Integer k;
+  output Real y;
+initial algorithm
+  d := if time < 0.25 then 1 else 2;
+equation
+  when sample(0.5, 0.5) then
+    d = 3;
+  end when;
+  k = pre(d);
+  y = k;
+end InitialPre;
+"#;
+    let compiled = Compiler::new()
+        .model("InitialPre")
+        .compile_str(source, "InitialPre.mo")
+        .unwrap();
+    let opts = SimOptions {
+        t_end: 1.25,
+        dt: Some(0.25),
+        ..SimOptions::default()
+    };
+    let result = simulate_dae_with_diagnostics(&compiled.dae, &opts).unwrap();
+    assert_eq!(result.times.last(), Some(&1.25));
+    let final_value = |name| {
+        let index = result
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .unwrap();
+        *result.data[index].last().unwrap()
+    };
+    for name in ["d", "k", "y"] {
+        assert_eq!(final_value(name), 3.0, "{name} at t = 1.25");
+    }
+
+    let model = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &opts).unwrap();
+    let parameter = |name| match model.problem.layout.binding(name).unwrap() {
+        ScalarSlot::P { index, .. } => index,
+        slot => panic!("unexpected storage for {name}: {slot:?}"),
+    };
+    let d = parameter("d");
+    let history = model
+        .problem
+        .solve_layout
+        .pre_param_bindings
+        .iter()
+        .find(|binding| matches!(binding.source, PreParamSource::P { index } if index == d))
+        .unwrap();
+    let mut settled = model.parameters.to_vec();
+    settled[d] = final_value("d");
+    settled[parameter("k")] = final_value("k");
+    settled[history.dest_p_index] = final_value("d");
+
+    let runtime = SolveRuntime::new(&model).unwrap();
+    let report = runtime.eval_at(1.25, &[], &settled, 1e-10, 32);
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(solver_value(&report, "y"), final_value("y"));
+}
+
 fn initial_value(result: &rumoca_sim::SimResult, name: &str) -> f64 {
     let index = result
         .names
@@ -203,6 +268,43 @@ fn a_continuous_row_reads_a_discrete_integer_index_settled_at_initialization() {
 #[test]
 fn a_chain_of_discrete_index_equations_is_settled_in_dependency_order() {
     check(CHAINED, "Chained", &[(1.0, 2.0), (3.0, 4.0)]);
+}
+
+#[test]
+fn a_discrete_selector_reads_its_initialization_binding_before_state_projection() {
+    let source = r#"
+model InitialSwitch
+  block TimedSwitch
+    parameter Real switchTime = 0;
+    output Boolean enabled;
+  equation
+    enabled = time >= switchTime;
+  end TimedSwitch;
+  parameter Real switchDelay = 0.1;
+  TimedSwitch timedSwitch(switchTime = switchDelay);
+  Boolean off;
+  output Real x;
+initial equation
+  x = if off then 7 else -3;
+equation
+  off = not timedSwitch.enabled;
+  der(x) = 0;
+end InitialSwitch;
+"#;
+    let compiled = Compiler::new()
+        .model("InitialSwitch")
+        .compile_str(source, "InitialSwitch.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.01,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(initial_value(&result, "off"), 1.0);
+    assert_eq!(initial_value(&result, "x"), 7.0);
 }
 
 /// `x = pre(a)` at the initialization pass is the start of `a`, which the

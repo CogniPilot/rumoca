@@ -168,7 +168,7 @@ pub use visitor::{
     walk_typed_program,
 };
 
-pub use initial_seed_rows::InitialSeedRow;
+pub use initial_seed_rows::{InitialSeedRow, InitialSeedSource};
 pub use initialization::{
     InitializationAssignment, InitializationSolveSystem, InitializationSystemInput,
 };
