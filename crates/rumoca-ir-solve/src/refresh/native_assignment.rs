@@ -471,15 +471,15 @@ fn derive_family(
     if output_end > targets.len() {
         return refused("native output range exceeds target inventory");
     }
-    // This node has no admitted paired scalar-program run; its original
-    // explicit target relation retains the existing scalar checker boundary.
-    let selected = (output_map.start..output_end)
-        .map(|row| targets.get(row))
-        .collect::<Vec<_>>();
     let extents = domain
         .extents()
         .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
-    let target_map = targets::derive(&selected, domain, layout.y_scalars())?;
+    let target_map = targets::derive(
+        targets,
+        output_map.start..output_end,
+        domain,
+        layout.y_scalars(),
+    )?;
     let target_coverage = target_map.coverage.clone();
     let shape = derive_target_assignment_shape_for_output(operations, 0, target_map.first).ok_or(
         NativeRefreshAssignmentRefusal("native family has no exact target isolator"),
