@@ -479,7 +479,7 @@ fn derive_family(
     let extents = domain
         .extents()
         .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
-    let target_map = targets::derive(&selected, &extents, layout.y_scalars())?;
+    let target_map = targets::derive(&selected, domain, layout.y_scalars())?;
     let target_coverage = target_map.coverage.clone();
     let shape = derive_target_assignment_shape_for_output(operations, 0, target_map.first).ok_or(
         NativeRefreshAssignmentRefusal("native family has no exact target isolator"),

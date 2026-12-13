@@ -1,7 +1,7 @@
 //! Exact affine bijections from domain order to one owned Y progression.
 
 use super::*;
-use crate::{AffineStencilIndexStrideTerm, ScalarSlot};
+use crate::{AffineStencilIndexStrideTerm, ScalarSlot, StructuredIndexDomain};
 
 pub(super) struct TargetMap {
     pub(super) coverage: coverage::Coverage,
@@ -11,7 +11,7 @@ pub(super) struct TargetMap {
 
 pub(super) fn derive(
     selected: &[Option<ScalarSlot>],
-    extents: &[usize],
+    domain: &StructuredIndexDomain,
     capacity: usize,
 ) -> Checked<TargetMap> {
     let indices = selected
@@ -31,65 +31,43 @@ pub(super) fn derive(
     let first = *indices.first().ok_or(NativeRefreshAssignmentRefusal(
         "native assignment has no owned Y target",
     ))?;
-    let mut sorted = indices.clone();
-    sorted.sort_unstable();
-    // `first` proves the targets nonempty; folds seeded by it are total.
-    let start = indices.iter().copied().fold(first, usize::min);
-    let end = indices
-        .iter()
-        .copied()
-        .fold(first, usize::max)
-        .checked_add(1)
+    let extents = domain
+        .extents()
+        .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
+    let output = TensorOutputMap {
+        start: first,
+        strides: derive_strides(&indices, &extents)?,
+    };
+    let image = output
+        .checked_ordinal_image(domain)
+        .map_err(|_| NativeRefreshAssignmentRefusal("native target affine image overflows"))?
         .ok_or(NativeRefreshAssignmentRefusal(
-            "native target range overflows",
+            "native targets do not bijectively cover bounded periodic blocks",
         ))?;
-    let width = sorted
+    if !indices
         .iter()
         .enumerate()
-        .take_while(|(i, target)| start.checked_add(*i) == Some(**target))
-        .count();
-    let stride = sorted.get(width).map_or(width, |next| next - start);
-    if stride < width
-        || indices.len() % width != 0
-        || end > capacity
-        || sorted.iter().enumerate().any(|(i, target)| {
-            (i / width)
-                .checked_mul(stride)
-                .and_then(|offset| offset.checked_add(i % width))
-                .and_then(|offset| start.checked_add(offset))
-                != Some(*target)
-        })
+        .all(|(ordinal, &target)| image.output_at(ordinal) == Some(target))
     {
-        return refused("native targets do not bijectively cover bounded periodic blocks");
-    }
-    let (strides, domain_strides) = derive_strides(&indices, extents)?;
-    if !indices.iter().enumerate().all(|(ordinal, target)| {
-        let address = strides.iter().zip(&domain_strides).try_fold(
-            first as i128,
-            |address, (term, dense)| {
-                let coordinate = ordinal / dense % extents[term.dimension];
-                address.checked_add((coordinate as i128).checked_mul(term.stride as i128)?)
-            },
-        );
-        address == Some(*target as i128)
-    }) {
         return refused("native target permutation has no exact compact affine map");
     }
+
+    let bounds = output
+        .output_span(domain)
+        .map_err(|_| NativeRefreshAssignmentRefusal("native target range overflows"))?;
+    let coverage = coverage::reads(bounds.clone(), &output.strides, &extents)?;
+    // The read checker can return a conservative superset. Since the image is
+    // injective and contained in that footprint, equal cardinality proves
+    // that the footprint is exact and can own writes.
+    if coverage.count != indices.len() || bounds.end > capacity {
+        return refused("native targets do not bijectively cover bounded periodic blocks");
+    }
     Ok(TargetMap {
-        coverage: if width == indices.len() {
-            coverage::Coverage::dense(start..end)
-        } else {
-            coverage::Coverage {
-                span: start..end,
-                stride,
-                width,
-                count: indices.len(),
-            }
-        },
+        coverage,
         first,
         output: TensorOutputMap {
-            start: first - start,
-            strides,
+            start: first - bounds.start,
+            strides: output.strides,
         },
     })
 }
@@ -97,9 +75,8 @@ pub(super) fn derive(
 fn derive_strides(
     indices: &[usize],
     extents: &[usize],
-) -> Checked<(Vec<AffineStencilIndexStrideTerm>, Vec<usize>)> {
+) -> Checked<Vec<AffineStencilIndexStrideTerm>> {
     let mut strides = Vec::with_capacity(extents.len());
-    let mut domain_strides = Vec::with_capacity(extents.len());
     let mut dense = 1usize;
     for (dimension, extent) in extents.iter().enumerate().rev() {
         let stride = if *extent > 1 {
@@ -116,7 +93,6 @@ fn derive_strides(
             })?
         };
         strides.push(AffineStencilIndexStrideTerm { dimension, stride });
-        domain_strides.push(dense);
         dense = dense
             .checked_mul(*extent)
             .ok_or(NativeRefreshAssignmentRefusal(
@@ -127,6 +103,5 @@ fn derive_strides(
         return refused("native target domain differs from its structural inventory");
     }
     strides.reverse();
-    domain_strides.reverse();
-    Ok((strides, domain_strides))
+    Ok(strides)
 }

@@ -143,3 +143,55 @@ fn target_holes_aliases_non_affine_permutations_and_coupled_reads_are_refused() 
     base_ops[1] = LinearOp::LoadY { dst: 1, index: 0 };
     assert!(derive(&coupled, &targets, &layout).is_err());
 }
+
+#[test]
+fn split_strided_stages_keep_permuted_writes_and_reject_overlaps() {
+    let (mut source, _, _) = fixture(2, 2);
+    let ComputeNode::Map { load_strides, .. } = &mut source.nodes[0] else {
+        unreachable!()
+    };
+    load_strides[0].terms[1].stride = 3;
+    let layout = VarLayout::from_parts(Default::default(), 6, 6);
+    for (base, expected_valid) in [(2, true), (1, false)] {
+        let mut boundary = family(2, 4, base, LinearOp::LoadP { dst: 1, index: 4 });
+        let ComputeNode::Map { load_strides, .. } = &mut boundary else {
+            unreachable!()
+        };
+        load_strides[0].terms[0].stride = 3;
+        let source = ComputeBlock {
+            nodes: vec![source.nodes[0].clone(), boundary],
+        };
+        let indices = [0, 3, 1, 4, base, base + 3];
+        let targets = indices.map(|index| Some(scalar_slot_y(index)));
+        let result = derive(&source, &targets, &layout);
+        if !expected_valid {
+            assert_eq!(
+                result.unwrap_err().0,
+                "native stateless targets are overlapping or do not cover the complete work layout"
+            );
+            continue;
+        }
+        let result = result.unwrap();
+        let [interior, boundary] = result.stages() else {
+            panic!("the two regions must retain their own compact stages");
+        };
+        assert!(!interior.targets_overlap(boundary).unwrap());
+        assert_eq!(interior.target_span(), 0..5);
+        assert_eq!(boundary.target_span(), 2..6);
+        for (stage, expected) in [(interior, &indices[..4]), (boundary, &indices[4..])] {
+            let ComputeNode::Map {
+                domain, output_map, ..
+            } = &stage.value_kernel().nodes[0]
+            else {
+                panic!("the compact residual remains a compact assignment");
+            };
+            let writes: Vec<_> = output_map
+                .output_indices(domain)
+                .unwrap()
+                .into_iter()
+                .map(|lane| lane + stage.target_span().start)
+                .collect();
+            assert_eq!(writes, expected);
+        }
+    }
+}

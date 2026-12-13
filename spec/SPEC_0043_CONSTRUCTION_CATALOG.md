@@ -1590,6 +1590,13 @@ domain point and scalar view, and gaps may belong to other matched owners.
 The receipt stores one coordinate per varying axis, with no per-point source
 entries. This source-index proof does not admit a compact refresh stage.
 
+Native affine assignment construction compares each authored row target with
+the checked output image in domain order. A write footprint is issued only
+when the affine image is injective and has the same cardinality as the
+periodic block footprint that contains it. The complete schedule checks
+these exact write footprints for disjointness and coverage. A gap in a
+footprint's enclosing span is available to another owner.
+
 A full-declaration paired row-run certificate is issued only from that retained
 matching family and its checked declaration storage. It retains the actual DAE
 family/domain and proves one body, the exact source row range, zero declaration
