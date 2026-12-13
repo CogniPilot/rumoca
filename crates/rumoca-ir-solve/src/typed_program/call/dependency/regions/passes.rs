@@ -96,7 +96,7 @@ pub(super) fn follow(
     initial: &[SolveRegisterId],
     captures: &[SolveRegisterId],
     transition: &SolveProgramRegion,
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
     registers: &[Vec<SolveCallDependency>],
 ) -> Result<Option<Followed>, SolveProgramConstructionError> {
     let error = || SolveProgramConstructionError::InvalidCallInterface {

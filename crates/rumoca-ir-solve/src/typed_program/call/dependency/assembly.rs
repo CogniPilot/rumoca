@@ -7,7 +7,7 @@ type Accesses = Vec<(SolveRegisterId, Coordinates)>;
 pub(super) fn derive(
     body: &TypedProgram,
     operation: &SolveOperation,
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
     provenance: Span,
 ) -> Result<bool, SolveProgramConstructionError> {
@@ -83,7 +83,7 @@ fn assembly(
 fn known_coordinates(
     dimensions: &[u32],
     indices: &[SolveRegisterId],
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
 ) -> Option<Vec<i64>> {
     if dimensions.len() != indices.len() {
         return None;
@@ -106,7 +106,7 @@ fn element(
     body: &TypedProgram,
     aggregate: SolveRegisterId,
     indices: &[SolveRegisterId],
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
 ) -> Option<Accesses> {
     let dimensions = body.register_types()[aggregate.index()].dimensions();
     let coordinates = known_coordinates(dimensions, indices, integers)?;
@@ -122,7 +122,7 @@ fn update(
     aggregate: SolveRegisterId,
     value: SolveRegisterId,
     indices: &[SolveRegisterId],
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
 ) -> Option<Accesses> {
     let value_type = &body.register_types()[aggregate.index()];
     let dimensions = value_type.dimensions();

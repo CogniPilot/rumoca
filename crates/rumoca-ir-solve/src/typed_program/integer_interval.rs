@@ -9,9 +9,78 @@
 //! computes, so no consumer carries a second copy of the arithmetic.
 
 use super::{
-    SolveBinaryOperator, SolveCompareOperator, SolveIntegerDomain, SolveScalarType,
-    SolveUnaryOperator,
+    SolveBinaryOperator, SolveCompareOperator, SolveIntegerDomain, SolveOperation, SolveRegisterId,
+    SolveScalarType, SolveUnaryOperator, SolveValueType,
 };
+
+/// Apply the ordered Integer value transfer shared by checked fault flow and
+/// dependency analysis of a particular region execution.
+pub(super) fn transfer_integer_intervals(
+    operation: &SolveOperation,
+    register_types: &[SolveValueType],
+    registers: &mut [Option<SolveIntegerInterval>],
+    slots: &mut [Option<SolveIntegerInterval>],
+) {
+    use SolveOperation as O;
+    let register = |id: SolveRegisterId| registers[id.index()];
+    let domain = |id: SolveRegisterId| scalar_integer_domain(&register_types[id.index()]);
+    let (destination, interval) = match operation {
+        O::Store { slot, source } => {
+            slots[slot.index()] = register(*source);
+            return;
+        }
+        O::Load { destination, slot } => (*destination, slots[slot.index()]),
+        O::Constant { destination, value } => {
+            let interval = match value.kind() {
+                crate::SolveValueKind::Integer(value) => domain(*destination)
+                    .and_then(|domain| SolveIntegerInterval::point(domain, value)),
+                _ => None,
+            };
+            (*destination, interval)
+        }
+        O::Unary {
+            destination,
+            operator,
+            operand,
+        } => {
+            let interval = domain(*destination)
+                .zip(register(*operand))
+                .and_then(|(domain, operand)| operand.unary(*operator, domain));
+            (*destination, interval)
+        }
+        O::Binary {
+            destination,
+            operator,
+            lhs,
+            rhs,
+        } => {
+            let interval = domain(*destination)
+                .zip(register(*lhs).zip(register(*rhs)))
+                .and_then(|(domain, (lhs, rhs))| lhs.binary(*operator, rhs, domain));
+            (*destination, interval)
+        }
+        O::Select {
+            destination,
+            if_true,
+            if_false,
+            ..
+        } => {
+            let interval = domain(*destination)
+                .and(register(*if_true).zip(register(*if_false)))
+                .map(|(taken, other)| taken.hull(other));
+            (*destination, interval)
+        }
+        _ => return,
+    };
+    registers[destination.index()] = interval;
+}
+
+pub(super) fn scalar_integer_domain(value_type: &SolveValueType) -> Option<SolveIntegerDomain> {
+    match value_type.element_type() {
+        SolveScalarType::Integer(domain) if value_type.scalar_count() == 1 => Some(domain),
+        _ => None,
+    }
+}
 
 /// A closed range of Integer values that lies inside an Integer domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

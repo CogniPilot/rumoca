@@ -306,8 +306,8 @@ fn derive_execution(
     let mut registers = vec![Vec::new(); body.register_types().len()];
     let mut assigned = vec![Vec::new(); body.assigned_state_types().len()];
     let mut integers = map_access::IntegerValues::new(
-        body.register_types().len(),
-        body.slots().len(),
+        body.register_types(),
+        body.slots(),
         &known[..known.len().min(input_count)],
     );
     for (index, spanned) in body.operations().iter().enumerate() {
@@ -396,7 +396,7 @@ fn derive_execution(
 fn derive_map(
     context: regions::Context<'_>,
     operation: &SolveOperation,
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
 ) -> Result<(), SolveProgramConstructionError> {
     if let SolveOperation::Map {
@@ -420,7 +420,7 @@ fn derive_map(
 fn capture_dependencies(
     captures: &[SolveRegisterId],
     registers: &[Vec<SolveCallDependency>],
-    integers: &map_access::IntegerValues,
+    integers: &map_access::IntegerValues<'_>,
 ) -> Vec<(Vec<SolveCallDependency>, Option<i64>)> {
     captures
         .iter()
