@@ -1,5 +1,6 @@
 //! Conservative direct-read Cartesian partition issuance at the phase boundary.
 
+use rumoca_ir_solve::index_runs::PairRuns;
 use rumoca_ir_solve::{CartesianPairPlan, ContinuousSolveSystem, direct_state_derivative_reads};
 
 pub(super) fn issue(system: &ContinuousSolveSystem, states: usize) -> Option<CartesianPairPlan> {
@@ -7,15 +8,13 @@ pub(super) fn issue(system: &ContinuousSolveSystem, states: usize) -> Option<Car
         return None;
     }
     let reads = direct_state_derivative_reads(&system.derivative_rhs, states)?;
-    let pairs = reads
-        .iter()
-        .enumerate()
-        .filter_map(|(position, &velocity)| {
+    let pairs = PairRuns::from_entries(reads.iter().enumerate().filter_map(
+        |(position, &velocity)| {
             let velocity = velocity?;
             // A cycle/chain of direct reads has no unique second-order partition.
             (reads[velocity].is_none()).then_some([position, velocity])
-        })
-        .collect();
+        },
+    ));
     CartesianPairPlan::checked(states, pairs, &system.derivative_rhs).ok()
 }
 

@@ -95,7 +95,7 @@ fn root_assembly_requires_every_continuous_manifold_row_at_initialization() {
 #[test]
 fn a_given_initial_state_cannot_be_claimed_by_the_projection() {
     let mut parts = input();
-    parts.given_state_indices = vec![0];
+    parts.given_state_indices = crate::index_runs::IndexRuns::from_entries([[0]]);
     assert!(matches!(
         InitializationSolveSystem::construct(parts),
         Err(SolveProblemShapeContractError::InitializationOwnership { .. })

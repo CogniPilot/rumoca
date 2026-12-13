@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::index_runs::IndexRuns;
 use crate::{
     ComputeBlock, InitializationProjectionPlan, InitializationRowRole, LinearOp,
     ScalarProgramBlock, ScalarSlot, SolveProblemShapeContractError, projection_unknown_key,
@@ -23,7 +24,7 @@ pub struct InitializationSystemInput {
     pub update_rhs: ScalarProgramBlock,
     pub update_targets: Vec<ScalarSlot>,
     pub manifold_row_count: usize,
-    pub given_state_indices: Vec<usize>,
+    pub given_state_indices: IndexRuns,
 }
 
 /// One simultaneous MLS §8.6 solve. Derived row targets and unknown inventories
@@ -36,7 +37,7 @@ pub struct InitializationSolveSystem {
     update_rhs: ScalarProgramBlock,
     update_targets: Vec<ScalarSlot>,
     manifold_row_count: usize,
-    given_state_indices: Vec<usize>,
+    given_state_indices: IndexRuns,
     #[serde(skip)]
     row_targets: Vec<Option<ScalarSlot>>,
     #[serde(skip)]
@@ -52,7 +53,7 @@ struct InitializationSystemWire {
     update_rhs: ScalarProgramBlock,
     update_targets: Vec<ScalarSlot>,
     manifold_row_count: usize,
-    given_state_indices: Vec<usize>,
+    given_state_indices: IndexRuns,
 }
 
 impl<'de> Deserialize<'de> for InitializationSolveSystem {
@@ -128,12 +129,16 @@ impl InitializationSolveSystem {
                 return Err(invalid("initialization coordinate has more than one owner"));
             }
         }
-        let mut given = BTreeSet::new();
-        for &index in &input.given_state_indices {
-            let key = crate::ProjectionUnknownKey::Y(index);
-            if owned.contains(&key) || updated.contains(&key) || !given.insert(index) {
-                return Err(invalid("a given initial state cannot have another writer"));
-            }
+        // The runs are never expanded: uniqueness is checked over their
+        // intervals, and each other writer is looked up in them.
+        let given = input
+            .given_state_indices
+            .check_disjoint()
+            .map_err(|_| invalid("a given initial state cannot have another writer"))?;
+        if owned.iter().chain(&updated).any(
+            |key| matches!(key, crate::ProjectionUnknownKey::Y(index) if given.contains(*index)),
+        ) {
+            return Err(invalid("a given initial state cannot have another writer"));
         }
         Ok(Self {
             residual: input.residual,
@@ -193,8 +198,24 @@ impl InitializationSolveSystem {
     pub fn projection_unknowns(&self) -> &[ScalarSlot] {
         &self.projection_unknowns
     }
-    pub fn given_state_indices(&self) -> &[usize] {
+    pub fn given_state_indices(&self) -> &IndexRuns {
         &self.given_state_indices
+    }
+    /// Every given initial state is a state of the model's `state_count`.
+    pub fn check_given_states_within(
+        &self,
+        state_count: usize,
+    ) -> Result<(), SolveProblemShapeContractError> {
+        self.given_state_indices.check_within(state_count).map_err(
+            |crate::index_runs::OutOfBounds { index, bound }| {
+                SolveProblemShapeContractError::SolverIndexOutOfBounds {
+                    context: "initialization.given_state_indices",
+                    index,
+                    upper_bound: bound,
+                    span: None,
+                }
+            },
+        )
     }
     pub fn manifold_row_count(&self) -> usize {
         self.manifold_row_count

@@ -94,7 +94,12 @@ pub(super) fn lower_initialization<'dae>(
         solve::InitializationSystemInput {
             residual: rows.into_compute_block()?,
             manifold_row_count,
-            given_state_indices: transferred.given_state_indices,
+            given_state_indices: solve::index_runs::IndexRuns::from_entries(
+                transferred
+                    .given_state_indices
+                    .into_iter()
+                    .map(|index| [index]),
+            ),
             row_roles: plan.row_roles,
             projection_plan: plan.plan,
             update_rhs: updates.rows.into_scalar_block()?,

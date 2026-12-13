@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::index_runs::PairRuns;
 use crate::{ComputeBlock, ComputeNode, LinearOp};
 
 /// Complete, disjoint position/velocity pairs bound to their derivative rows.
@@ -10,7 +11,7 @@ use crate::{ComputeBlock, ComputeNode, LinearOp};
 #[serde(deny_unknown_fields)]
 pub struct CartesianPairPlan {
     state_count: usize,
-    pairs: Vec<[usize; 2]>,
+    pairs: PairRuns,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -22,35 +23,30 @@ impl CartesianPairPlan {
     /// program. Replay invokes this same check at the Solve root boundary.
     pub fn checked(
         state_count: usize,
-        pairs: Vec<[usize; 2]>,
+        pairs: PairRuns,
         derivative: &ComputeBlock,
     ) -> Result<Self, CartesianPairError> {
         let reads = direct_state_derivative_reads(derivative, state_count)
             .ok_or_else(|| CartesianPairError("unsupported derivative output form".into()))?;
+        // Extent, bounds and uniqueness are checked on the runs before any
+        // pair is walked; the runs are never expanded.
         if state_count == 0 || pairs.len().checked_mul(2) != Some(state_count) {
             return Err(CartesianPairError(
                 "partition does not cover all states".into(),
             ));
         }
-        let mut covered = vec![false; state_count];
-        for &[position, velocity] in &pairs {
-            if position >= state_count || velocity >= state_count || position == velocity {
-                return Err(CartesianPairError(
-                    "invalid position/velocity extent".into(),
-                ));
-            }
-            if covered[position] || covered[velocity] {
-                return Err(CartesianPairError(
-                    "overlapping position/velocity pairs".into(),
-                ));
-            }
+        pairs
+            .check_within(state_count)
+            .map_err(|_| CartesianPairError("invalid position/velocity extent".into()))?;
+        pairs
+            .check_disjoint()
+            .map_err(|_| CartesianPairError("overlapping position/velocity pairs".into()))?;
+        for [position, velocity] in pairs.iter() {
             if reads[position] != Some(velocity) || reads[velocity].is_some() {
                 return Err(CartesianPairError(
                     "position derivative is not its velocity".into(),
                 ));
             }
-            covered[position] = true;
-            covered[velocity] = true;
         }
         Ok(Self { state_count, pairs })
     }
@@ -59,7 +55,7 @@ impl CartesianPairPlan {
         self.state_count
     }
 
-    pub fn pairs(&self) -> &[[usize; 2]] {
+    pub fn pairs(&self) -> &PairRuns {
         &self.pairs
     }
 
@@ -186,7 +182,7 @@ mod tests {
     #[test]
     fn actual_direct_read_is_required_and_pairs_cover_exactly_once() {
         let rhs = oscillator();
-        assert!(CartesianPairPlan::checked(2, vec![[0, 1]], &rhs).is_ok());
+        assert!(CartesianPairPlan::checked(2, PairRuns::from_entries([[0, 1]]), &rhs).is_ok());
         for pairs in [
             vec![],
             vec![[1, 0]],
@@ -194,6 +190,7 @@ mod tests {
             vec![[0, 2]],
             vec![[0, 1], [0, 1]],
         ] {
+            let pairs = PairRuns::from_entries(pairs);
             assert!(CartesianPairPlan::checked(2, pairs, &rhs).is_err());
         }
     }
@@ -238,14 +235,15 @@ mod tests {
             )
             .unwrap(),
         );
-        let plan = CartesianPairPlan::checked(4, vec![[0, 2], [1, 3]], &rhs).unwrap();
-        assert_eq!(plan.pairs(), [[0, 2], [1, 3]]);
+        let plan =
+            CartesianPairPlan::checked(4, PairRuns::from_entries([[0, 2], [1, 3]]), &rhs).unwrap();
+        assert_eq!(plan.pairs().iter().collect::<Vec<_>>(), [[0, 2], [1, 3]]);
     }
 
     #[test]
     fn register_overwrites_invalidate_identity_and_wire_rebinds_to_source() {
         let good = oscillator();
-        let plan = CartesianPairPlan::checked(2, vec![[0, 1]], &good).unwrap();
+        let plan = CartesianPairPlan::checked(2, PairRuns::from_entries([[0, 1]]), &good).unwrap();
         let mut bad = good.clone();
         bad.nodes = derivative(vec![
             LinearOp::Const { dst: 0, value: 1.0 },
@@ -265,9 +263,8 @@ mod tests {
         assert!(replay.validate(&bad).is_err());
     }
 
-    #[test]
-    fn root_json_and_binary_replay_bind_the_partition_to_the_actual_rows() {
-        let rhs = oscillator();
+    /// An oscillator problem with its checked partition (q, v).
+    fn oscillator_problem() -> crate::SolveProblem {
         let layout = crate::VarLayout::from_parts(
             [
                 ("q".into(), crate::scalar_slot_y(0)),
@@ -277,11 +274,48 @@ mod tests {
             2,
             0,
         );
-        let mut problem = crate::SolveProblem::with_derivative_rhs(rhs, layout).unwrap();
-        problem.cartesian_pairs = Some(
-            CartesianPairPlan::checked(2, vec![[0, 1]], &problem.continuous.derivative_rhs)
-                .unwrap(),
+        let mut problem = crate::SolveProblem::with_derivative_rhs(oscillator(), layout).unwrap();
+        let pairs = PairRuns::from_entries([[0, 1]]);
+        problem.cartesian_pairs =
+            Some(CartesianPairPlan::checked(2, pairs, &problem.continuous.derivative_rhs).unwrap());
+        problem
+    }
+
+    /// Runs claiming more entries than the model holds are read without
+    /// expansion (a 2^62-entry list would not fit in memory) and refused by
+    /// the root's extent checks. On a 32-bit target the claim doesn't fit a
+    /// usize and is refused on read.
+    #[test]
+    fn run_claims_past_the_state_extent_are_refused_at_the_root_without_expansion() {
+        let wire = serde_json::to_value(oscillator_problem()).unwrap();
+        let claim: u64 = u64::MAX / 4;
+        let fits = usize::try_from(claim).is_ok();
+        let refused = |field: &str, path: [&str; 2], runs: serde_json::Value| {
+            let mut forged = wire.clone();
+            forged[path[0]][path[1]] = runs;
+            let error = serde_json::from_value::<crate::SolveProblem>(forged).unwrap_err();
+            let error = error.to_string();
+            assert!(!fits || error.contains(field), "{field}: {error}");
+        };
+        let pairs = ["cartesian_pairs", "pairs"];
+        refused(
+            "cover all states",
+            pairs,
+            serde_json::json!([[0, 1, claim]]),
         );
+        let given = ["initialization", "given_state_indices"];
+        refused(
+            "given_state_indices",
+            given,
+            serde_json::json!([[0, claim]]),
+        );
+        refused("given_state_indices", given, serde_json::json!([[1, 2]]));
+        refused("another writer", given, serde_json::json!([[0, 1], [0, 1]]));
+    }
+
+    #[test]
+    fn root_json_and_binary_replay_bind_the_partition_to_the_actual_rows() {
+        let problem = oscillator_problem();
         let wire = serde_json::to_value(&problem).unwrap();
         let replay: crate::SolveProblem = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(replay.cartesian_pairs, problem.cartesian_pairs);

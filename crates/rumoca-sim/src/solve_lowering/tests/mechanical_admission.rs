@@ -17,7 +17,10 @@ fn real_affine_map_and_coupled_source_issue_one_replay_checked_relation() {
         .mechanical_step
         .as_ref()
         .expect("actual source must issue a relation");
-    assert_eq!(plan.cartesian().pairs(), [[0, 2], [1, 3]]);
+    assert_eq!(
+        plan.cartesian().pairs().iter().collect::<Vec<_>>(),
+        [[0, 2], [1, 3]]
+    );
     assert_eq!(plan.dynamics_node(), 1);
     assert!(matches!(
         system.derivative_rhs.nodes[0],

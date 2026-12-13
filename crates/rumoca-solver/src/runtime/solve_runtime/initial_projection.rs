@@ -1684,7 +1684,7 @@ mod tests {
                             .expect("dependent parameter update should scalarize"),
                         update_targets: vec![solve::scalar_slot_p(1)],
                         manifold_row_count: 0,
-                        given_state_indices: Vec::new(),
+                        given_state_indices: Default::default(),
                     },
                 )
                 .expect("initialization fixture has one checked owner per coordinate"),
