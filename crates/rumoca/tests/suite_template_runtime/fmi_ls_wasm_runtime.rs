@@ -5,6 +5,8 @@
 //! validate it, and run it under Wasmtime, comparing its trace against the
 //! native linked runtime (`rumoca_sim`).
 
+mod issue_988;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};

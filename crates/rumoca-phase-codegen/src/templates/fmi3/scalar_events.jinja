@@ -516,6 +516,21 @@ static RMC_EVENT_FRAME {{ prefix }}Status rmc_guarded_rhs_{{ loop.index0 }}(Mode
 {%- endfor %}
 #undef RMC_EVENT_FRAME
 
+{%- if ev.parameter_copies.runs %}
+/* The checked source ranges stay unchanged throughout this pass. Publishing
+   each whole range reads the same values as staging it with the scalar rows. */
+static void rmc_copy_structured_parameters(ModelInstance* m, bool* changed, double* history) {
+    (void)history;
+{%- for run in ev.parameter_copies.runs %}
+{%- if run.pre is not none %}
+    if (history) memcpy(history + {{ run.history_offset }}, m->p + {{ run.target }}, {{ run.count }} * sizeof(double));
+{%- endif %}
+    if (changed) *changed |= memcmp(m->p + {{ run.target }}, m->p + {{ run.source }}, {{ run.count }} * sizeof(double)) != 0;
+    for (size_t lane = 0; lane < {{ run.count }}; ++lane) m->p[{{ run.target }} + lane] = m->p[{{ run.source }} + lane];
+{%- endfor %}
+}
+{%- endif %}
+
 /* discrete_rows.rs apply_discrete_rows_for_pre_snapshot: every row reads the
    pass's snapshot, a row writing an overridden relation memory keeps the
    located side, and a change is a change of bits. A settle pass writes the
@@ -556,6 +571,9 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     }
 {%- endfor %}
     }
+{%- endif %}
+{%- if ev.parameter_copies.runs %}
+    if (!memories_only) rmc_copy_structured_parameters(m, changed, NULL);
 {%- endif %}
 {%- if ndisc > 0 %}
     for (size_t k = 0; k < m->rmc_override_count; ++k) {
@@ -1039,13 +1057,16 @@ static {{ prefix }}Status rmc_event_iterate(ModelInstance* m, bool canonicalize)
     return status;
 }
 
-enum { RMC_INITIAL_SEED_HISTORY = {{ [ev.seed_rows|length, 1] | max }} };
+enum { RMC_INITIAL_SEED_HISTORY = {{ ev.seed_history_count }} };
 
 /* Evaluate fixed initialization dependencies before the first algebraic
    refresh (MLS 3.7 §8.6). Save starts for the initial discrete event pass. */
 static {{ prefix }}Status rmc_seed_initial_equations(ModelInstance* m, double* seed_before) {
     (void)seed_before;
     rmc_clear_clock_lanes(m);
+{%- if ev.parameter_copies.runs %}
+    rmc_copy_structured_parameters(m, NULL, seed_before);
+{%- endif %}
 {%- if ev.seed_rows|length > 0 %}
 {%- set binding_writes = (fmi.parameter_assertion_reuse|default({})).binding_writes|default([]) %}
 {%- set binding_seeds = ev.seed_rows | selectattr("source", "equalto", "initialization_update") | list %}
@@ -1063,7 +1084,7 @@ static {{ prefix }}Status rmc_seed_initial_equations(ModelInstance* m, double* s
 {%- endfor %}
         }
 {%- if seed.pre_slot is not none %}
-        if (seed_before) seed_before[{{ loop.index0 }}] = m->p[{{ seed.target }}];
+        if (seed_before) seed_before[{{ seed.history_index }}] = m->p[{{ seed.target }}];
 {%- endif %}
 {%- if binding %}
 {{- publish_binding_parameter(seed.target, "values[" ~ seed.row ~ "]", binding_writes) }}
@@ -1116,9 +1137,12 @@ static {{ prefix }}Status rmc_events_initialize(ModelInstance* m, const double* 
 {%- endif %}
     if (settle_values(m) != {{ prefix }}OK || rmc_relation_refresh(m, false, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {{- copy_history(fmi.history_runs, "m->p", "m->y", "m->p") }}
+{%- for run in ev.parameter_copies.runs if run.pre is not none %}
+    memcpy(m->p + {{ run.pre }}, seed_before + {{ run.history_offset }}, {{ run.count }} * sizeof(double));
+{%- endfor %}
 {%- for seed in ev.seed_rows %}
 {%- if seed.pre_slot is not none %}
-    m->p[{{ seed.pre_slot }}] = seed_before[{{ loop.index0 }}];
+    m->p[{{ seed.pre_slot }}] = seed_before[{{ seed.history_index }}];
 {%- endif %}
 {%- endfor %}
     if (rmc_discrete_owners(m, &changed, true, false) != {{ prefix }}OK) return {{ prefix }}Error;

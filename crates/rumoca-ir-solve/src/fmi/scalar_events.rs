@@ -9,12 +9,13 @@
 //! lanes of each iteration run. Runtime, post-commit, and unclocked guarded
 //! assignments run as their row blocks; a guarded assignment under a periodic
 //! clock runs on that clock's ticks. The static instants and the periodic
-//! clock schedules are the component's time events. Dynamic time events,
-//! delays, structured updates, and event transactions are refused here.
+//! clock schedules are the component's time events. The FMI C executor also
+//! admits structured equations that copy a checked parameter range.
 
 mod clock_assertions;
 mod entry;
 mod guarded_settle;
+mod parameter_copies;
 mod surface;
 #[cfg(test)]
 mod tests;
@@ -33,9 +34,8 @@ pub struct ScalarEventProfile {
     /// Per root output: whether and how it is evaluated in Event Mode.
     roots: Vec<ScalarEventRoot>,
     has_quotient_memory: bool,
-    /// Initialization updates and discrete equations before the first refresh, in
-    /// issued dependency order (initial_seed_rows.rs), with their P targets.
-    seed_rows: Vec<crate::InitialSeedRow>,
+    #[serde(flatten)]
+    initial_seeds: InitialSeeds,
     /// Literals to restore when a host can write the entire parameter vector.
     seeded_clock_literals: Vec<crate::SeededClockLiteral>,
     /// Destination and source of every pre binding, in binding order.
@@ -52,6 +52,7 @@ pub struct ScalarEventProfile {
     pre_commit_needs_snapshot: bool,
     /// Per discrete output: its parameter target.
     discrete_targets: Vec<usize>,
+    parameter_copies: parameter_copies::ParameterCopies,
     /// Per discrete output: whether it is a condition memory, the rows
     /// initialization seeds with `pre` following the current value.
     condition_memory_rows: Vec<bool>,
@@ -162,8 +163,26 @@ struct PreLane {
     source: usize,
 }
 
-fn seed_rows(problem: &SolveProblem) -> Result<Vec<crate::InitialSeedRow>, &'static str> {
-    let rows = problem.initial_seed_rows();
+#[derive(Debug, Serialize)]
+struct InitialSeeds {
+    /// Initial equations in the dependency order issued by Solve.
+    seed_rows: Vec<SeedRow>,
+    /// Scalar and structured declaration-start values saved before publication.
+    seed_history_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SeedRow {
+    #[serde(flatten)]
+    row: crate::InitialSeedRow,
+    history_index: usize,
+}
+
+fn initial_seeds(
+    problem: &SolveProblem,
+    copies: &parameter_copies::ParameterCopies,
+) -> Result<InitialSeeds, &'static str> {
+    let rows = problem.initial_seed_rows_after_copies(copies.target_slots());
     if rows.iter().any(|seed| {
         let targets = match seed.source {
             crate::InitialSeedSource::InitializationUpdate => {
@@ -176,7 +195,18 @@ fn seed_rows(problem: &SolveProblem) -> Result<Vec<crate::InitialSeedRow>, &'sta
     }) {
         return Err("an initial seed row must target a parameter slot");
     }
-    Ok(rows)
+    let first = copies.initial_history_count();
+    let end = first
+        .checked_add(rows.len())
+        .ok_or("initial event seed history exceeds the scalar layout")?;
+    Ok(InitialSeeds {
+        seed_rows: rows
+            .into_iter()
+            .zip(first..end)
+            .map(|(row, history_index)| SeedRow { row, history_index })
+            .collect(),
+        seed_history_count: end.max(1),
+    })
 }
 
 pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'static str> {
@@ -190,13 +220,14 @@ pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'stati
         return Err("the C profile executes only discrete rows whose pre follows the current pass");
     }
     // The FMI event initializer executes the issued seed rows before any tick.
-    scalar_event_profile_with_initial_seeds(&model.problem)
+    let parameter_copies = parameter_copies::ParameterCopies::derive(&model.problem)?;
+    scalar_event_profile_inner(&model.problem, true, parameter_copies)
 }
 
 /// Admit the scalar event profile of a lowered problem, or say why it needs
 /// more.
 pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile, &'static str> {
-    scalar_event_profile_inner(problem, false)
+    scalar_event_profile_inner(problem, false, parameter_copies::ParameterCopies::default())
 }
 
 /// The executor publishes the issued initial seeds before the first event and
@@ -204,14 +235,15 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
 pub fn scalar_event_profile_with_initial_seeds(
     problem: &SolveProblem,
 ) -> Result<ScalarEventProfile, &'static str> {
-    scalar_event_profile_inner(problem, true)
+    scalar_event_profile_inner(problem, true, parameter_copies::ParameterCopies::default())
 }
 
 fn scalar_event_profile_inner(
     problem: &SolveProblem,
     seeds_before_initial_event: bool,
+    parameter_copies: parameter_copies::ParameterCopies,
 ) -> Result<ScalarEventProfile, &'static str> {
-    refuse_unsupported_owners(problem)?;
+    refuse_unsupported_owners(problem, &parameter_copies)?;
     let seeded_clock_literals = admitted_clock_literals(problem, seeds_before_initial_event)?;
     let events = &problem.events;
     let discrete = &problem.discrete;
@@ -252,7 +284,7 @@ fn scalar_event_profile_inner(
             .row_roles
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
-        seed_rows: seed_rows(problem)?,
+        initial_seeds: initial_seeds(problem, &parameter_copies)?,
         seeded_clock_literals,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
@@ -275,6 +307,7 @@ fn scalar_event_profile_inner(
         pulse_rows,
         pulse_programs,
         discrete_targets,
+        parameter_copies,
         observation_rows: discrete.observation_refresh.clone(),
         observation_reads_y: discrete.observation_refresh_reads_y,
         runtime_targets: slots(&discrete.runtime_assignment_targets)?,
@@ -532,7 +565,10 @@ fn admitted_clock_literals(
         .ok_or(refusal)
 }
 
-fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str> {
+fn refuse_unsupported_owners(
+    problem: &SolveProblem,
+    parameter_copies: &parameter_copies::ParameterCopies,
+) -> Result<(), &'static str> {
     let events = &problem.events;
     let discrete = &problem.discrete;
     if crate::solve_has_runtime_events(problem) {
@@ -562,10 +598,10 @@ fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str>
     {
         return Err("the C profile cannot observe a guarded assignment through a refresh");
     }
-    if !discrete.structured_rhs.is_empty()
-        || !discrete.structured_updates.is_empty()
-        || !discrete.event_transactions.is_empty()
-    {
+    let structured_without_view = (!discrete.structured_rhs.is_empty()
+        || !discrete.structured_updates.is_empty())
+        && parameter_copies.is_empty();
+    if structured_without_view || !discrete.event_transactions.is_empty() {
         return Err("the C profile cannot execute structured or transactional discrete updates");
     }
     if problem
