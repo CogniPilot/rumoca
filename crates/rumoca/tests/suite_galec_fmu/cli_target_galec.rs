@@ -563,7 +563,7 @@ fn foreign_directory_at_container_path_is_refused_with_remedy() {
     let stderr = strip_ansi(&raw_stderr);
     assert!(
         diagnostic_contains(&raw_stderr, "refusing to remove")
-            && diagnostic_contains(&raw_stderr, &foreign.display().to_string())
+            && diagnostic_contains(&raw_stderr, &format!("Output '{}'", foreign.display()))
             && diagnostic_contains(
                 &raw_stderr,
                 "Delete it or choose a different `--output` directory."

@@ -730,7 +730,10 @@ fn compile_manifest_target(
             None => publish(&out_dir)?,
         };
         for product in &products {
-            eprintln!("  wrote {}", product.path.display());
+            eprintln!(
+                "  wrote {}",
+                compile_products::display_product_path(&product.path)
+            );
         }
         products
     };

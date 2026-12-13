@@ -116,8 +116,14 @@ fn fresh_packaged_target_reports_only_its_published_fmu_products() {
     let destination = work.path().join("output");
     let published = rumoca::compile_packaged_target(&result, MODEL, "fmi3", destination.clone())
         .expect("publish into the fresh output directory");
-    let package_root = destination.join(MODEL);
-    let archive = destination.join(format!("{MODEL}.fmu"));
+    let [package_root, archive] = [
+        destination.join(MODEL),
+        destination.join(format!("{MODEL}.fmu")),
+    ]
+    .map(|path| {
+        path.canonicalize()
+            .expect("resolve the published FMU product")
+    });
     assert_eq!(
         published.paths().collect::<Vec<_>>(),
         [package_root.as_path(), archive.as_path()],
