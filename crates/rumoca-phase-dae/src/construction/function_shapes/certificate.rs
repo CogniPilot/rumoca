@@ -141,7 +141,7 @@ fn record_binding_result(
     analysis: &FunctionShapeAnalysis,
     value: &rumoca_core::FunctionParam,
     values: &ShapeEnvironment,
-) -> Result<Option<HashMap<VarName, ValueShape>>, CertificateError> {
+) -> Result<Option<HashMap<VarName, FunctionValueShape>>, CertificateError> {
     let Some(Expression::FunctionCall {
         name,
         args,
@@ -186,12 +186,20 @@ fn record_binding_result(
         }
         let source_path = rebase_record_path(&path, &value.name, &output.name);
         let source_parent = rebase_record_path(&parent, &value.name, &output.name);
+        if let Some(axes) = source_path
+            .as_ref()
+            .and_then(|source| certificate.values.runtime_axes(source))
+        {
+            returned.insert(path, FunctionValueShape::Runtime(axes.into()));
+            continue;
+        }
         let shape = source_path
-            .and_then(|source| certificate.values.get(&source))
+            .as_ref()
+            .and_then(|source| certificate.values.get(source))
             .zip(source_parent.and_then(|source| certificate.values.get(&source)))
             .and_then(|(field, parent)| field.get(parent.len()..))
             .ok_or_else(|| shape_error(field, "the call has no proven extent for this field"))?;
-        returned.insert(path, shape.to_vec());
+        returned.insert(path, FunctionValueShape::Fixed(shape.to_vec()));
     }
     Ok(Some(returned))
 }

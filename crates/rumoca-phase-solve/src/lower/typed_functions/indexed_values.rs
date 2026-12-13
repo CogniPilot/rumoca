@@ -46,7 +46,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            return Ok(LoweredValue { value_type, leaves });
+            return Ok(LoweredValue::fixed(value_type, leaves));
         }
         if subscripts.iter().any(|subscript| {
             matches!(
@@ -103,7 +103,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             )?;
             leaves.push(result);
         }
-        Ok(LoweredValue { value_type, leaves })
+        Ok(LoweredValue::fixed(value_type, leaves))
     }
 
     pub(super) fn project_indexed_leaf(

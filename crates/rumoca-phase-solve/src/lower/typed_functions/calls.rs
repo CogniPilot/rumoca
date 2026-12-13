@@ -21,6 +21,12 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let Some(range) = call.result_layout.ranges.get(output as usize).cloned() else {
             return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at });
         };
+        let runtime_range = call
+            .result_layout
+            .runtime_ranges
+            .get(output as usize)
+            .cloned()
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at })?;
         let values = self.issue_call(owner, expression, arguments, &call, at)?;
         // A carried leaf has no value result: the DAE admits it only where a
         // call argument forwards it (`PassAssigned`), so a plain read of one
@@ -37,7 +43,17 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .expression(expression)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
             .value_type_id();
-        Ok(LoweredValue { value_type, leaves })
+        let runtime_tensors = self
+            .call_runtime_tensors
+            .get(&owner)
+            .and_then(|tensors| tensors.get(runtime_range))
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at })?
+            .to_vec();
+        Ok(LoweredValue {
+            value_type,
+            leaves,
+            runtime_tensors,
+        })
     }
 
     /// Issue the call `owner` once per scope: its value results, then its
@@ -67,6 +83,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         )?;
         if issued.registers().len() != value_count + call.assertion_slots.len()
             || issued.states().len() != call.carried.outputs.len()
+            || issued.runtime_tensors().len() != call.result_layout.runtime_count()
         {
             return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at });
         }
@@ -88,6 +105,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             }
         }
         let states = issued.states().to_vec();
+        let runtime_tensors = issued.runtime_tensors().to_vec();
         let values = issued.into_registers();
         for (slot, predicate) in predicate_range.zip(values[value_count..].iter().copied()) {
             let destination = self.predicate_values.get_mut(slot).ok_or(
@@ -103,6 +121,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             *destination = Some(predicate);
         }
         self.call_values.insert(owner, values.clone());
+        self.call_runtime_tensors.insert(owner, runtime_tensors);
         self.call_states.insert(owner, states);
         Ok(values)
     }
@@ -340,7 +359,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at })?;
-        Ok(Some(LoweredValue { value_type, leaves }))
+        Ok(Some(LoweredValue::fixed(value_type, leaves)))
     }
 }
 

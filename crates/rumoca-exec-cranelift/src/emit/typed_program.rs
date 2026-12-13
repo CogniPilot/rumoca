@@ -29,6 +29,7 @@ mod native;
 mod observation;
 mod operators;
 mod placement;
+mod runtime_tensor;
 pub(super) use native::rumoca_host_native;
 #[cfg(test)]
 mod local_store_tests;
@@ -195,13 +196,21 @@ impl CompiledPureCallTable {
     /// Whether the native adapter owns the form `site` invokes, as admitted
     /// when the table was built.
     pub(crate) fn executes(&self, site: rumoca_eval_solve::PureCallInvocation<'_>) -> bool {
-        self.owner_support(site.owner())
-            .is_some_and(|support| match site {
-                rumoca_eval_solve::PureCallInvocation::Primal(_) => support.primal_is_native(),
-                rumoca_eval_solve::PureCallInvocation::Directional(_) => {
-                    support.directional_is_native()
-                }
-            })
+        self.scalar_result_supported(site.owner())
+            && self
+                .owner_support(site.owner())
+                .is_some_and(|support| match site {
+                    rumoca_eval_solve::PureCallInvocation::Primal(_) => support.primal_is_native(),
+                    rumoca_eval_solve::PureCallInvocation::Directional(_) => {
+                        support.directional_is_native()
+                    }
+                })
+    }
+
+    fn scalar_result_supported(&self, owner: solve::SolvePureCallOwnerId) -> bool {
+        self._source
+            .owner(owner)
+            .is_some_and(|owner| owner.body().runtime_tensor_results().is_empty())
     }
 
     pub(super) fn register_symbols(&self, builder: &mut JITBuilder) {
@@ -227,6 +236,9 @@ impl CompiledPureCallTable {
         module: &mut JITModule,
         owner: solve::SolvePureCallOwnerId,
     ) -> Result<Option<PureCallImport>, CompileError> {
+        if !self.scalar_result_supported(owner) {
+            return Ok(None);
+        }
         let Some(symbol) = self
             .symbols
             .get(owner.index() as usize)
@@ -268,6 +280,11 @@ impl CompiledPureCallTable {
         input: &[u64],
         output: &mut [u64],
     ) -> Result<(), CompileError> {
+        if !self.scalar_result_supported(site.owner()) {
+            return Err(CompileError::Input(
+                "runtime tensor results require a typed caller".into(),
+            ));
+        }
         let symbol = match site {
             rumoca_eval_solve::PureCallInvocation::Primal(_) => self
                 .symbols
@@ -1169,6 +1186,7 @@ impl ProgramLowerer<'_, '_> {
                 operands,
                 destinations,
             } => self.lower_native(*body, operands, destinations),
+            solve::SolveOperation::RuntimeTensor { tensor } => self.lower_runtime_tensor(tensor),
             solve::SolveOperation::Scale {
                 destination,
                 aggregate,
@@ -1269,7 +1287,17 @@ impl ProgramLowerer<'_, '_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_destinations,
             } => {
+                if !runtime_destinations.is_empty() {
+                    return self.lower_runtime_tensor_call(
+                        *owner,
+                        arguments,
+                        destinations,
+                        runtime_destinations,
+                        assertion_forwarding,
+                    );
+                }
                 // A call carrying assigned states (#686) packs them beside its
                 // values; it is never inlined, so no state is dropped.
                 if state_arguments.is_empty() && state_destinations.is_empty() {

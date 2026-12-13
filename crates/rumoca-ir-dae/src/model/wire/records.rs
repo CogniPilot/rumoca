@@ -13,6 +13,8 @@ use super::*;
 pub(super) struct ValueTypeWire {
     pub(super) scalar: ScalarType,
     pub(super) dimensions: Box<[u32]>,
+    #[serde(default)]
+    pub(super) runtime_axes: Option<Box<[rumoca_core::ExtentConstraint]>>,
     pub(super) record_name: Option<rumoca_core::VarName>,
     pub(super) record_fields: Box<[RecordFieldTypeWire]>,
 }
@@ -34,7 +36,19 @@ impl ValueTypeWire {
                 column: "value_types",
             });
         }
-        Ok(ValueType::array(self.scalar, self.dimensions.clone()))
+        match &self.runtime_axes {
+            None => Ok(ValueType::array(self.scalar, self.dimensions.clone())),
+            Some(axes) if self.dimensions.is_empty() => {
+                ValueType::runtime_tensor(self.scalar, axes.clone()).ok_or(
+                    DaeConstructionError::MalformedWire {
+                        column: "value_types.runtime_axes",
+                    },
+                )
+            }
+            Some(_) => Err(DaeConstructionError::MalformedWire {
+                column: "value_types.runtime_axes",
+            }),
+        }
     }
 }
 

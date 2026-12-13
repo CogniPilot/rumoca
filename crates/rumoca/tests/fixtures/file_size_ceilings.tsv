@@ -14,7 +14,7 @@
 4398	crates/rumoca-ir-solve/src/structural_pattern.rs
 2810	crates/rumoca-ir-solve/src/tests.rs
 2317	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
-2551	crates/rumoca-phase-dae/src/construction/function_shapes/mod.rs
+2396	crates/rumoca-phase-dae/src/construction/function_shapes/mod.rs
 2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
 2424	crates/rumoca-phase-galec/src/lower/user_functions.rs
 2876	crates/rumoca-phase-solve/src/lower.rs

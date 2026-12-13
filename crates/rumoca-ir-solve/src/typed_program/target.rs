@@ -47,6 +47,7 @@ struct UnsupportedFiniteCheck {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnsupportedKind {
     CheckFinite,
+    RuntimeTensor,
     /// A call that hands assigned record-field states across (#686): these
     /// targets have no state calling convention, so the call is refused
     /// rather than run without its states.
@@ -81,6 +82,7 @@ impl SolveFunctionTargetRefusal {
     pub const fn opcode(&self) -> &'static str {
         match self.location.kind {
             UnsupportedKind::CheckFinite => "check_finite",
+            UnsupportedKind::RuntimeTensor => "runtime_tensor",
             UnsupportedKind::AssignedStateCall => "call_assigned_states",
         }
     }
@@ -93,6 +95,12 @@ impl SolveFunctionTargetRefusal {
             }
             (UnsupportedKind::CheckFinite, SolveFunctionTarget::Wasm) => {
                 "CheckFinite is not supported by the Wasm execution profile"
+            }
+            (UnsupportedKind::RuntimeTensor, SolveFunctionTarget::CFmi) => {
+                "Runtime tensor shapes are not supported by the C FMI execution profile"
+            }
+            (UnsupportedKind::RuntimeTensor, SolveFunctionTarget::Wasm) => {
+                "Runtime tensor shapes are not supported by the Wasm execution profile"
             }
             (UnsupportedKind::AssignedStateCall, SolveFunctionTarget::CFmi) => {
                 "a record field checked where it is read (#686) is not supported by the C FMI \
@@ -127,6 +135,14 @@ impl SolveFunctionTarget {
 }
 
 impl SolvePureCallTable {
+    /// The first runtime tensor that requires frame-local descriptor storage.
+    #[must_use]
+    pub fn first_runtime_tensor(&self) -> Option<Span> {
+        self.owners()
+            .iter()
+            .find_map(|owner| first_runtime_tensor(owner.body()))
+    }
+
     /// The first call in any owner, its directional body or a nested region
     /// that hands assigned record-field states across (#686). Generated code
     /// has no calling convention for them, so a text target refuses the table.
@@ -140,6 +156,20 @@ impl SolvePureCallTable {
             })
         })
     }
+}
+
+fn first_runtime_tensor(program: &TypedProgram) -> Option<Span> {
+    program.operations().iter().find_map(|spanned| {
+        if matches!(spanned.operation(), SolveOperation::RuntimeTensor { .. })
+            || matches!(spanned.operation(), SolveOperation::Call { runtime_destinations, .. } if !runtime_destinations.is_empty())
+        {
+            return Some(spanned.provenance());
+        }
+        regions(spanned.operation())
+            .into_iter()
+            .flatten()
+            .find_map(first_runtime_tensor)
+    })
 }
 
 fn carries_states(operation: &SolveOperation) -> bool {
@@ -169,6 +199,11 @@ fn first_finite_check(
     for (index, spanned) in program.operations().iter().enumerate() {
         let kind = match spanned.operation() {
             SolveOperation::CheckFinite { .. } => Some(UnsupportedKind::CheckFinite),
+            SolveOperation::RuntimeTensor { .. } => Some(UnsupportedKind::RuntimeTensor),
+            SolveOperation::Call {
+                runtime_destinations,
+                ..
+            } if !runtime_destinations.is_empty() => Some(UnsupportedKind::RuntimeTensor),
             operation if carries_states(operation) => Some(UnsupportedKind::AssignedStateCall),
             _ => None,
         };
@@ -249,6 +284,7 @@ pub(crate) fn regions(operation: &SolveOperation) -> [Option<&TypedProgram>; 2] 
         | SolveOperation::UpdateView { .. }
         | SolveOperation::Call { .. }
         | SolveOperation::LinearSolve { .. }
+        | SolveOperation::RuntimeTensor { .. }
         | SolveOperation::Native { .. }
         | SolveOperation::CheckAssertion {
             message: SolveAssertionMessage::NoCaptures,

@@ -1121,3 +1121,114 @@ fn an_element_copy_after_a_whole_record_copy_reads_the_copied_element() {
     assert_eq!(value(&report, "s.edges[1].w[2]"), 22.0);
     assert_eq!(value(&report, "s.edges[2].u"), 7.0);
 }
+const RUNTIME_SIZED_RECORD: &str = r#"
+model RuntimeSizedRecord
+  record Sample
+    Real points[:, 3];
+    Integer offsets[:];
+  end Sample;
+
+  function makeSample
+    input Integer n;
+    output Sample sample;
+  algorithm
+    sample := Sample(fill(2.0, n, 3), fill(1, n + 1));
+  end makeSample;
+
+  function readSample
+    input Integer n;
+    output Real result;
+  protected
+    Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);
+  end readSample;
+
+  output Real observed;
+equation
+  observed = readSample(if time < 0.05 then 2 else 3);
+end RuntimeSizedRecord;
+"#;
+
+fn assert_runtime_record_results(source: &str) {
+    let compiled = Compiler::new()
+        .model("RuntimeSizedRecord")
+        .compile_str(source, "RuntimeSizedRecord.mo")
+        .expect("the factory returns both runtime-sized fields");
+    let wire = serde_json::to_string(&compiled.dae).expect("serialize runtime record types");
+    let decoded: rumoca_ir_dae::Dae =
+        serde_json::from_str(&wire).expect("replay runtime record types");
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), wire);
+    for (dae, execution_policy) in [
+        (&decoded, rumoca_sim::SimExecutionPolicy::Interpreter),
+        (
+            &compiled.dae,
+            rumoca_sim::SimExecutionPolicy::NativeRequired,
+        ),
+    ] {
+        let result = rumoca_sim::simulate_dae_with_diagnostics(
+            dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{execution_policy:?}: {error}"));
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        let values = &result.data[observed];
+        assert_eq!(values.first(), Some(&15.0), "{execution_policy:?}");
+        assert_eq!(values.last(), Some(&22.0), "{execution_policy:?}");
+    }
+}
+
+#[test]
+fn runtime_record_results_keep_the_extents_of_each_invocation() {
+    assert_runtime_record_results(RUNTIME_SIZED_RECORD);
+
+    let compiler = Compiler::new().model("RuntimeSizedRecord");
+    let wrong_extent = RUNTIME_SIZED_RECORD.replace("fill(2.0, n, 3)", "fill(2.0, n, 4)");
+    let error = compiler
+        .compile_str(&wrong_extent, "RuntimeSizedRecord.mo")
+        .expect_err("the second field axis is declared as 3");
+    assert!(format!("{error:?}").contains("axis 2 requires extent 3"));
+}
+
+#[test]
+fn runtime_record_fields_accept_more_general_axis_declarations() {
+    let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[:, :]");
+    assert_runtime_record_results(&source);
+}
+
+#[test]
+fn runtime_record_fields_check_declared_axes_against_concrete_extents() {
+    let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[3, :]");
+    let compiled = Compiler::new()
+        .model("RuntimeSizedRecord")
+        .compile_str(&source, "RuntimeSizedRecord.mo")
+        .expect("the first extent is known only at execution time");
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let error = rumoca_sim::simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .expect_err("the first invocation produces two rows for the three-row field");
+        assert!(
+            error
+                .to_string()
+                .contains("axis 1 requires extent 3 but the value has 2"),
+            "{execution_policy:?}: {error}"
+        );
+    }
+}

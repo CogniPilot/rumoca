@@ -12,6 +12,8 @@ pub(super) struct ProgramLayout {
     pub(super) assigned_outputs: Box<[assigned_state::AssignedLocation]>,
     pub(super) assigned_payloads_built_in_place: Box<[bool]>,
     pub(super) tape_cells: u32,
+    pub(super) runtime_tensors: std::ops::Range<u32>,
+    pub(super) runtime_results: std::ops::Range<u32>,
     /// The operation each fused register defers (see [`solve::SolveFusionPlan`]); such a
     /// register is never stored.
     pub(super) fused: Box<[Option<solve::SolveOperation>]>,
@@ -90,6 +92,9 @@ impl ProgramLayout {
             StorageBase::Output,
             &mut output_cell,
         )?;
+        let runtime_tensors = descriptor_cells(tape_cell, program.runtime_tensor_count())?;
+        let runtime_results =
+            descriptor_cells(output_cell, program.runtime_tensor_results().len())?;
         Ok(Self {
             slots: slots.into_boxed_slice(),
             registers: registers.into_boxed_slice(),
@@ -98,11 +103,19 @@ impl ProgramLayout {
             assigned_payloads_built_in_place: vec![false; assigned_outputs.len()]
                 .into_boxed_slice(),
             assigned_outputs,
-            tape_cells: tape_cell,
+            tape_cells: runtime_tensors.end,
+            runtime_tensors,
+            runtime_results,
             fused: fused.into_boxed_slice(),
             last_uses: fusion.last_reads().into(),
         })
     }
+}
+
+fn descriptor_cells(start: u32, count: usize) -> Result<std::ops::Range<u32>, CompileError> {
+    let count = u32::try_from(count)
+        .map_err(|_| CompileError::Backend("runtime tensor descriptor count overflows".into()))?;
+    Ok(start..checked_cells(start, count, "runtime tensor descriptor layout")?)
 }
 
 /// The register homes and frame cells one body is laid out under: the

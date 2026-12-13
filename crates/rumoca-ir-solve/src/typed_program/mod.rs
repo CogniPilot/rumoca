@@ -8,6 +8,7 @@ mod entry;
 mod integer_interval;
 mod pass_independence;
 mod program;
+mod runtime_tensor;
 mod target;
 mod target_specialization;
 mod types;
@@ -52,16 +53,16 @@ pub use program::parameter_stage::{
 pub use program::print_plan::{SolveElementAxis, SolveTensorKernel, SolveTensorPart};
 pub use program::{
     MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, ProgramAssertion, ProgramAssignedState,
-    ProgramCall, ProgramRegister, ProgramSlot, ProgramTensorViewAxis, SOLVE_STATIC_MATRIX_WORK,
-    SolveAggregateBinaryDirectionalSource, SolveAggregateDirectionalColumns,
-    SolveAggregateUnaryDirectionalSource, SolveAliasPlan, SolveAssertionForwarding,
-    SolveAssertionMessage, SolveAssignedConditional, SolveAssignedStateId,
-    SolveAssignedStateOperation, SolveBinaryDirectionalSource, SolveBinaryOperator,
-    SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveCheckedToken, SolveCompareOperator,
-    SolveConversionOperator, SolveConversionToken, SolveDomainCheck, SolveElementOperand,
-    SolveElementToken, SolveFiniteCheck, SolveFrameCells, SolveFrameItem, SolveFusedRegister,
-    SolveFusionPlan, SolveIntegerIntervals, SolveIntegerLiteral, SolveKernel, SolveLiteral,
-    SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintPlan,
+    ProgramCall, ProgramRegister, ProgramRuntimeTensor, ProgramSlot, ProgramTensorViewAxis,
+    SOLVE_STATIC_MATRIX_WORK, SolveAggregateBinaryDirectionalSource,
+    SolveAggregateDirectionalColumns, SolveAggregateUnaryDirectionalSource, SolveAliasPlan,
+    SolveAssertionForwarding, SolveAssertionMessage, SolveAssignedConditional,
+    SolveAssignedStateId, SolveAssignedStateOperation, SolveBinaryDirectionalSource,
+    SolveBinaryOperator, SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveCheckedToken,
+    SolveCompareOperator, SolveConversionOperator, SolveConversionToken, SolveDomainCheck,
+    SolveElementOperand, SolveElementToken, SolveFiniteCheck, SolveFrameCells, SolveFrameItem,
+    SolveFusedRegister, SolveFusionPlan, SolveIntegerIntervals, SolveIntegerLiteral, SolveKernel,
+    SolveLiteral, SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintPlan,
     SolveProgramConstructionError, SolveProgramRegion, SolveReductionOperator, SolveRegisterFrame,
     SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement, SolveScalarLifetime, SolveSlot,
     SolveSlotAccess, SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass,
@@ -73,6 +74,9 @@ pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,
     SolveFramePool, SolveHostFrameRequest, SolveHostWorkspaceRequest, SolvePooledProgram,
     SolveRegionField, SolveRegionStep,
+};
+pub use runtime_tensor::{
+    SolveRuntimeTensorId, SolveRuntimeTensorOperation, SolveRuntimeTensorType,
 };
 pub use types::{
     SolveArithmeticProfile, SolveConstantOverflow, SolveIntegerDomain, SolveRealFormat,

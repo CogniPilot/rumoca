@@ -263,13 +263,35 @@ impl<'dae> ExpressionAt<'_, 'dae> {
             self.provenance,
         )?;
         let function_facts = node_function_facts(self.storage, node, self.provenance)?;
+        let runtime_fill = matches!(
+            node,
+            ExprNode::Builtin {
+                builtin: PureBuiltin::Fill,
+                ..
+            }
+        ) && self
+            .storage
+            .value_type_at(ty.index(), self.provenance)?
+            .runtime_axes()
+            .is_some();
+        if runtime_fill && function_facts.scope.is_none() {
+            return Err(DaeConstructionError::InvalidArrayExtent {
+                span: self.provenance.span(),
+            });
+        }
         assigned_carry::check_carried_operands(self.storage, node, self.provenance)?;
+        let accepts_runtime_tensor = matches!(
+            node,
+            ExprNode::Record { .. }
+                | ExprNode::Builtin {
+                    builtin: PureBuiltin::Size | PureBuiltin::Sum,
+                    ..
+                }
+        );
         let mut visible = Ok(());
         node.for_each_child(&self.storage.expressions, |child| {
             if visible.is_ok() {
-                visible = self
-                    .storage
-                    .expect_model_arm_visible(child, self.provenance);
+                visible = self.validate_expression_child(child, accepts_runtime_tensor);
             }
         });
         visible?;
@@ -299,6 +321,24 @@ impl<'dae> ExpressionAt<'_, 'dae> {
                 model_conditional_owner: self.storage.closing_model_conditional,
             },
         ))
+    }
+
+    fn validate_expression_child(
+        &self,
+        child: u32,
+        accepts_runtime_tensor: bool,
+    ) -> Result<(), DaeConstructionError> {
+        self.storage
+            .expect_model_arm_visible(child, self.provenance)?;
+        let value_type = self
+            .storage
+            .expr_type(ExprId::from_raw(child), self.provenance)?;
+        if !accepts_runtime_tensor && value_type.runtime_axes().is_some() {
+            return Err(DaeConstructionError::ShapeMismatch {
+                span: self.provenance.span(),
+            });
+        }
+        Ok(())
     }
 
     fn commit_insertion(

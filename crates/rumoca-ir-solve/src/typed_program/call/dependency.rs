@@ -304,6 +304,7 @@ fn derive_execution(
     let mut execution = super::execution_reads::ExecutionReadBuilder::default();
     let mut slots = input_dependencies(body, input_count);
     let mut registers = vec![Vec::new(); body.register_types().len()];
+    let mut runtime_tensors = Vec::with_capacity(body.runtime_tensor_count());
     let mut assigned = vec![Vec::new(); body.assigned_state_types().len()];
     let mut integers = map_access::IntegerValues::new(
         body.register_types(),
@@ -333,6 +334,12 @@ fn derive_execution(
             continue;
         }
         match operation {
+            SolveOperation::RuntimeTensor { tensor } => operations::derive_runtime_tensor(
+                tensor,
+                &mut registers,
+                &mut runtime_tensors,
+                spanned.provenance(),
+            )?,
             SolveOperation::AssignedState { operation } => {
                 derive_assigned_dependencies(
                     body,
@@ -359,9 +366,11 @@ fn derive_execution(
                     registers[source.index()].clone()
                 };
             }
-            SolveOperation::Call { .. } => {
-                derive_call(operation, (&mut registers, &mut assigned), context)?
-            }
+            SolveOperation::Call { .. } => derive_call(
+                operation,
+                (&mut registers, &mut assigned, &mut runtime_tensors),
+                context,
+            )?,
             SolveOperation::Fold {
                 state_captures,
                 destinations,
@@ -693,9 +702,10 @@ fn derive_conditional_dependencies(
 /// then widened over any assigned states it carries.
 fn derive_call(
     operation: &SolveOperation,
-    (registers, assigned): (
+    (registers, assigned, runtime_tensors): (
         &mut [Vec<SolveCallDependency>],
         &mut [Vec<SolveCallDependency>],
+        &mut Vec<operations::RuntimeTensorDependencies>,
     ),
     context: regions::Context<'_>,
 ) -> Result<(), SolveProgramConstructionError> {
@@ -705,11 +715,13 @@ fn derive_call(
         destinations,
         state_arguments,
         state_destinations,
+        runtime_destinations,
         ..
     } = operation
     else {
         return Ok(());
     };
+    operations::derive_runtime_call(arguments, runtime_destinations, registers, runtime_tensors);
     substitute_call(*owner, arguments, destinations, registers, context)?;
     widen_call_states(
         (arguments, state_arguments),

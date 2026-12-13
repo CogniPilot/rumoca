@@ -913,9 +913,10 @@ impl Inliner<'_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_destinations,
             } => {
                 // A forwarded assertion is observed through the typed call.
-                if !assertion_forwarding.is_empty() {
+                if !assertion_forwarding.is_empty() || !runtime_destinations.is_empty() {
                     return None;
                 }
                 let arguments = frame.reads(arguments)?;
@@ -941,9 +942,9 @@ impl Inliner<'_> {
             // predicate to its output like any other value, so the check
             // itself emits nothing.
             SolveOperation::CheckAssertion { .. } => Some(()),
-            // A linear solve and a native body have no scalar expansion.
             SolveOperation::CheckFinite { .. }
             | SolveOperation::LinearSolve { .. }
+            | SolveOperation::RuntimeTensor { .. }
             | SolveOperation::Native { .. } => None,
         }
     }

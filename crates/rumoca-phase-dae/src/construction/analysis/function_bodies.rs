@@ -98,7 +98,7 @@ fn validate_function_declaration(
         return Err(ToDaeError::unsupported_flat(
             "function lifecycle",
             format!(
-                "`{}` declares an impure Modelica body, which MLS §12.3 does not permit",
+                "`{}` declares an impure Modelica body, which this runtime does not support",
                 function.name
             ),
             function.span,

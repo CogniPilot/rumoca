@@ -36,7 +36,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         let value_type = function_value_type(self.view, value, provenance)?;
         self.function_values
-            .insert(definition.id(), LoweredValue { value_type, leaves });
+            .insert(definition.id(), LoweredValue::fixed(value_type, leaves));
         self.next_direct_assertion += 1;
         Ok(())
     }
@@ -158,6 +158,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         if settled.replace(condition).is_some() {
             return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
         }
-        Ok(LoweredValue { value_type, leaves })
+        Ok(LoweredValue::fixed(value_type, leaves))
     }
 }

@@ -341,27 +341,55 @@ impl EvalFrame<'_, '_> {
         provenance: Span,
     ) -> Result<(), TypedProgramEvalError> {
         let operand = self.read(operand, provenance)?;
-        let binary = match operator {
-            SolveReductionOperator::Sum => SolveBinaryOperator::Add,
-            SolveReductionOperator::Product => SolveBinaryOperator::Multiply,
-            SolveReductionOperator::Minimum => SolveBinaryOperator::Min,
-            SolveReductionOperator::Maximum => SolveBinaryOperator::Max,
-            SolveReductionOperator::All => SolveBinaryOperator::And,
-        };
         let scalar = operand.value_type.element_type();
-        let mut elements = operand.elements.iter().copied();
-        let mut value = elements
-            .next()
-            .ok_or(invalid_error("reduce tensor", provenance))?;
-        for element in elements {
-            value = eval_binary_element(binary, value, element, scalar, provenance)?;
-        }
+        let value = reduce_elements(operator, scalar, &operand.elements, provenance)?;
         let value = TypedValue::checked(
             self.destination_type(destination, provenance)?.clone(),
             vec![value],
             provenance,
         )?;
         self.write(destination, value, provenance)
+    }
+}
+
+pub(super) fn reduce_elements(
+    operator: SolveReductionOperator,
+    scalar: SolveScalarType,
+    elements: &[SolveValueKind],
+    provenance: Span,
+) -> Result<SolveValueKind, TypedProgramEvalError> {
+    let binary = match operator {
+        SolveReductionOperator::Sum => SolveBinaryOperator::Add,
+        SolveReductionOperator::Product => SolveBinaryOperator::Multiply,
+        SolveReductionOperator::Minimum => SolveBinaryOperator::Min,
+        SolveReductionOperator::Maximum => SolveBinaryOperator::Max,
+        SolveReductionOperator::All => SolveBinaryOperator::And,
+    };
+    let Some((&first, rest)) = elements.split_first() else {
+        return empty_reduction(operator, scalar, provenance);
+    };
+    rest.iter().copied().try_fold(first, |value, element| {
+        eval_binary_element(binary, value, element, scalar, provenance)
+    })
+}
+
+fn empty_reduction(
+    operator: SolveReductionOperator,
+    scalar: SolveScalarType,
+    provenance: Span,
+) -> Result<SolveValueKind, TypedProgramEvalError> {
+    if operator != SolveReductionOperator::Sum {
+        return invalid("reduce empty tensor", provenance);
+    }
+    match scalar {
+        SolveScalarType::Real {
+            format: SolveRealFormat::Binary32,
+        } => Ok(SolveValueKind::Real32(0)),
+        SolveScalarType::Real {
+            format: SolveRealFormat::Binary64,
+        } => Ok(SolveValueKind::Real64(0)),
+        SolveScalarType::Integer(domain) if domain.contains(0) => Ok(SolveValueKind::Integer(0)),
+        _ => invalid("sum empty tensor", provenance),
     }
 }
 

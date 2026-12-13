@@ -133,5 +133,6 @@ fn operation_kind(operation: &solve::SolveOperation) -> &'static str {
         solve::SolveOperation::Call { .. } => "Call",
         solve::SolveOperation::LinearSolve { .. } => "LinearSolve",
         solve::SolveOperation::Native { .. } => "Native",
+        solve::SolveOperation::RuntimeTensor { .. } => "RuntimeTensor",
     }
 }

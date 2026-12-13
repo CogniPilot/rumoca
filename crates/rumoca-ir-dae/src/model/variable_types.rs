@@ -78,6 +78,9 @@ fn expected_coordinate_type(
 }
 
 fn coordinate_type_matches(ty: &ValueType, expected: CoordinateTypeClass) -> bool {
+    if ty.runtime_axes().is_some() {
+        return false;
+    }
     match expected {
         CoordinateTypeClass::Primitive => !ty.is_record(),
         CoordinateTypeClass::Real => ty.scalar_type() == ScalarType::Real,

@@ -1702,9 +1702,8 @@ fn lower_record_constructor<'dae>(
     let mut fields = Vec::with_capacity(arguments.len());
     let mut values = Vec::with_capacity(arguments.len());
     for ((parameter, shape), argument) in constructor.inputs.iter().zip(shapes).zip(arguments) {
-        fields.push((
-            VarName::new(&parameter.name),
-            function_value_type(
+        let field_type = match shape {
+            super::function_shapes::FunctionValueShape::Fixed(shape) => function_value_type(
                 construction,
                 symbols.functions.flat,
                 parameter,
@@ -1712,7 +1711,16 @@ fn lower_record_constructor<'dae>(
                 &mut active_records,
                 None,
             )?,
-        ));
+            super::function_shapes::FunctionValueShape::Runtime(axes) => {
+                super::function_construction::runtime_function_value_type(
+                    construction,
+                    symbols.functions.flat,
+                    parameter,
+                    axes,
+                )?
+            }
+        };
+        fields.push((VarName::new(&parameter.name), field_type));
         values.push(lower_expression_scoped(
             construction,
             symbols,

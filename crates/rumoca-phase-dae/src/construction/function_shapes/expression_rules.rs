@@ -581,7 +581,7 @@ fn basic_builtin_shape(
 ) -> Option<Result<ValueShape, ToDaeError>> {
     let result = match function {
         BuiltinFunction::Size if arguments.len() == 1 => {
-            let rank = expression_shape(&arguments[0], values, function_result).map(|s| s.len());
+            let rank = operand_rank(&arguments[0], values, function_result);
             rank.and_then(|rank| {
                 u32::try_from(rank).map(|rank| vec![rank]).map_err(|_| {
                     ToDaeError::unsupported_flat(
@@ -592,12 +592,16 @@ fn basic_builtin_shape(
                 })
             })
         }
-        BuiltinFunction::Size if arguments.len() == 2 => arguments
-            .iter()
-            .try_for_each(|argument| {
-                expression_shape(argument, values, function_result).map(|_| ())
-            })
-            .map(|()| Vec::new()),
+        BuiltinFunction::Size if arguments.len() == 2 => {
+            operand_rank(&arguments[0], values, function_result)
+                .and_then(|_| expression_shape(&arguments[1], values, function_result))
+                .map(|_| Vec::new())
+        }
+        BuiltinFunction::Sum
+            if arguments.len() == 1 && values.runtime_operand_axes(&arguments[0]).is_some() =>
+        {
+            Ok(Vec::new())
+        }
         BuiltinFunction::Sum | BuiltinFunction::Product if arguments.len() == 1 => {
             reduction_operand_shape(&arguments[0], values, function_result, span)
                 .map(|_| Vec::new())
@@ -619,6 +623,17 @@ fn basic_builtin_shape(
         _ => return None,
     };
     Some(result)
+}
+
+fn operand_rank(
+    operand: &Expression,
+    values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_>,
+) -> Result<usize, ToDaeError> {
+    if let Some(axes) = values.runtime_operand_axes(operand) {
+        return Ok(axes.len());
+    }
+    expression_shape(operand, values, function_result).map(|shape| shape.len())
 }
 
 /// A scalar reduction does not expose its operand's leading comprehension

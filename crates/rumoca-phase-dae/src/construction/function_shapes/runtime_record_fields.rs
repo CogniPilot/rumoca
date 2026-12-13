@@ -1,0 +1,151 @@
+//! Runtime extents of primitive leaves of scalar function records.
+
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(in crate::construction) enum FunctionValueShape {
+    Fixed(ValueShape),
+    Runtime(Box<[ExtentConstraint]>),
+}
+
+impl ShapeEnvironment {
+    pub(in crate::construction) fn runtime_expression_axes(
+        &self,
+        expression: &Expression,
+    ) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
+        if !self.is_specialization() {
+            return Ok(None);
+        }
+        if let Some(axes) = self.runtime_operand_axes(expression) {
+            return Ok(Some(axes.into()));
+        }
+        Ok(fill_axes(expression, self)?.filter(|axes| axes.contains(&ExtentConstraint::Flexible)))
+    }
+
+    pub(super) fn runtime_operand_axes(
+        &self,
+        expression: &Expression,
+    ) -> Option<&[ExtentConstraint]> {
+        let Expression::VarRef {
+            name, subscripts, ..
+        } = expression
+        else {
+            return None;
+        };
+        if !subscripts.is_empty() || name.parts().iter().any(|part| !part.subs.is_empty()) {
+            return None;
+        }
+        self.runtime_axes(name.var_name())
+    }
+
+    pub(in crate::construction) fn runtime_axes(
+        &self,
+        name: &VarName,
+    ) -> Option<&[ExtentConstraint]> {
+        match self.shapes.get(name)? {
+            FunctionValueShape::Runtime(axes) => Some(axes),
+            FunctionValueShape::Fixed(_) => None,
+        }
+    }
+
+    pub(super) fn bind_runtime_axes(&mut self, name: VarName, axes: Box<[ExtentConstraint]>) {
+        self.slice_binders.remove(&name);
+        self.slice_constants.remove(&name);
+        self.values.remove_parameter(name.as_str());
+        self.integer_bounds.remove(&name);
+        self.dimension_extents.remove(&name);
+        self.shapes.insert(name, FunctionValueShape::Runtime(axes));
+    }
+}
+
+pub(super) fn field_axes(
+    field: &rumoca_core::FunctionParam,
+    values: &ShapeEnvironment,
+) -> Result<Box<[ExtentConstraint]>, ToDaeError> {
+    field
+        .dimensions()
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(axis, extent)| declared_axis(field, axis, extent, values))
+        .collect()
+}
+
+/// Keep the declared constraints for one direct scalar-element `fill` value.
+/// A settled length gives an exact axis. All other lengths retain their
+/// evaluation in the function, where the tensor operation checks them.
+pub(super) fn fill_axes(
+    operand: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
+    let Expression::BuiltinCall {
+        function: BuiltinFunction::Fill,
+        args,
+        ..
+    } = operand
+    else {
+        return Ok(None);
+    };
+    let [element, extents @ ..] = args.as_slice() else {
+        return Ok(None);
+    };
+    if extents.is_empty() || binding_expression_shape(element, values).as_deref() != Some(&[]) {
+        return Ok(None);
+    }
+    extents
+        .iter()
+        .map(|extent| fill_axis(extent, values))
+        .collect::<Result<Box<[_]>, _>>()
+        .map(Some)
+}
+
+fn fill_axis(
+    expression: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<ExtentConstraint, ToDaeError> {
+    let span = expression_span(expression)?;
+    let Ok(extent) = evaluate_shape_integer(expression, values) else {
+        return Ok(ExtentConstraint::Flexible);
+    };
+    u32::try_from(extent)
+        .map(ExtentConstraint::Fixed)
+        .map_err(|_| {
+            ToDaeError::unsupported_flat(
+                "function shape proof",
+                format!("fill extent `{extent}` is invalid"),
+                span,
+            )
+        })
+}
+
+pub(super) fn check_field_axes(
+    field: &rumoca_core::FunctionParam,
+    declared: &[ExtentConstraint],
+    actual: &[ExtentConstraint],
+) -> Result<(), ToDaeError> {
+    if declared.len() != actual.len() {
+        return Err(shape_error(
+            field,
+            format!(
+                "declared rank {} does not match value rank {}",
+                declared.len(),
+                actual.len()
+            ),
+        ));
+    }
+    for (axis, (&declared, &actual)) in declared.iter().zip(actual).enumerate() {
+        if let (ExtentConstraint::Fixed(expected), ExtentConstraint::Fixed(actual)) =
+            (declared, actual)
+            && expected != actual
+        {
+            return Err(shape_error(
+                field,
+                format!(
+                    "axis {} requires extent {expected} but the value proves {actual}",
+                    axis + 1
+                ),
+            ));
+        }
+    }
+    Ok(())
+}

@@ -143,6 +143,7 @@ impl PendingOwner {
             // A recursive group's owners carry no assigned state (#686 1b).
             state_inputs: &[],
             state_outputs: &[],
+            runtime_tensor_results: &[],
             dependencies: &self.dependencies,
             execution_reads: &self.execution_reads,
             projections: None,
@@ -232,6 +233,11 @@ pub(super) fn construct_group(
         .iter()
         .zip(&members)
         .map(|(body, member)| {
+            if !body.runtime_tensor_results().is_empty() {
+                return Err(SolveProgramConstructionError::InvalidCallInterface {
+                    provenance: member.provenance,
+                });
+            }
             validate_owner_body(body, &member.inputs, &member.outputs, member.provenance)
         })
         .collect::<Result<Vec<_>, _>>()?;

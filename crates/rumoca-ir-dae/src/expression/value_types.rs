@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_core::ExtentConstraint;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +46,7 @@ impl ScalarType {
 pub struct ValueType {
     scalar: ScalarType,
     dimensions: Box<[u32]>,
+    runtime_axes: Option<Box<[ExtentConstraint]>>,
     record_name: Option<rumoca_core::VarName>,
     record_fields: Box<[RecordFieldType]>,
 }
@@ -61,6 +63,7 @@ impl ValueType {
         Self {
             scalar,
             dimensions: Box::new([]),
+            runtime_axes: None,
             record_name: None,
             record_fields: Box::new([]),
         }
@@ -70,9 +73,30 @@ impl ValueType {
         Self {
             scalar,
             dimensions: dimensions.into(),
+            runtime_axes: None,
             record_name: None,
             record_fields: Box::new([]),
         }
+    }
+
+    /// A primitive tensor whose concrete extents are checked when evaluated.
+    pub fn runtime_tensor(
+        scalar: ScalarType,
+        axes: impl Into<Box<[ExtentConstraint]>>,
+    ) -> Option<Self> {
+        let axes = axes.into();
+        if axes.is_empty()
+            || !matches!(
+                scalar,
+                ScalarType::Real | ScalarType::Integer | ScalarType::Boolean
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            runtime_axes: Some(axes),
+            ..Self::scalar(scalar)
+        })
     }
 
     pub(crate) fn record_array(
@@ -83,6 +107,7 @@ impl ValueType {
         Self {
             scalar: ScalarType::Record,
             dimensions: dimensions.into(),
+            runtime_axes: None,
             record_name: Some(name),
             record_fields: fields.into(),
         }
@@ -92,6 +117,7 @@ impl ValueType {
         Self {
             scalar: self.scalar,
             dimensions: dimensions.into(),
+            runtime_axes: None,
             record_name: self.record_name.clone(),
             record_fields: self.record_fields.clone(),
         }
@@ -112,29 +138,45 @@ impl ValueType {
         &self.dimensions
     }
 
+    pub fn runtime_axes(&self) -> Option<&[ExtentConstraint]> {
+        self.runtime_axes.as_deref()
+    }
+
+    pub fn rank(&self) -> usize {
+        self.runtime_axes()
+            .map_or(self.dimensions.len(), <[ExtentConstraint]>::len)
+    }
+
     /// MLS §10.6.13 permits shape-preserving Integer-to-Real assignment.
     pub fn accepts_value_type(&self, source: &Self) -> bool {
-        self == source
-            || (self.dimensions() == source.dimensions()
-                && self.scalar_type() == ScalarType::Real
-                && source.scalar_type() == ScalarType::Integer)
+        match (self.runtime_axes(), source.runtime_axes()) {
+            (Some(target), Some(source_axes)) => {
+                self.scalar_type() == source.scalar_type()
+                    && rumoca_core::compatible_extent_constraints(target, source_axes)
+            }
+            (None, None) => {
+                self == source
+                    || (self.dimensions() == source.dimensions()
+                        && self.scalar_type() == ScalarType::Real
+                        && source.scalar_type() == ScalarType::Integer)
+            }
+            _ => false,
+        }
     }
 
     pub fn is_scalar(&self) -> bool {
-        self.scalar != ScalarType::Record && self.dimensions.is_empty()
+        self.scalar != ScalarType::Record && self.rank() == 0
     }
 
     pub fn scalar_count(&self) -> Option<usize> {
-        if self.scalar == ScalarType::Record {
+        if self.scalar == ScalarType::Record || self.runtime_axes.is_some() {
             return None;
         }
-        self.dimensions
-            .iter()
-            .try_fold(1usize, |count, extent| count.checked_mul(*extent as usize))
+        rumoca_core::checked_extent_count(&self.dimensions).ok()
     }
 
     pub fn scalar_subscripts(&self, flat_index: usize) -> Option<Vec<u32>> {
-        if self.scalar == ScalarType::Record {
+        if self.scalar == ScalarType::Record || self.runtime_axes.is_some() {
             return None;
         }
         let mut coordinates = rumoca_core::row_major_coordinates(&self.dimensions, flat_index)?;

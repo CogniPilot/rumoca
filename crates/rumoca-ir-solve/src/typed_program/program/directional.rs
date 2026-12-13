@@ -227,15 +227,21 @@ fn program_supports_directional(
             SolveOperation::Reduce {
                 operator: SolveReductionOperator::Product,
                 ..
-            } => false,
-            SolveOperation::Call { owner, .. } => {
-                available.get(owner.index() as usize).is_some_and(|callee| {
-                    checks_allowed
-                        || callee
-                            .outputs
-                            .iter()
-                            .all(|output| output.assertion_level().is_none())
-                })
+            }
+            | SolveOperation::RuntimeTensor { .. } => false,
+            SolveOperation::Call {
+                owner,
+                runtime_destinations,
+                ..
+            } => {
+                runtime_destinations.is_empty()
+                    && available.get(owner.index() as usize).is_some_and(|callee| {
+                        checks_allowed
+                            || callee
+                                .outputs
+                                .iter()
+                                .all(|output| output.assertion_level().is_none())
+                    })
             }
             SolveOperation::Native { .. } => true,
             SolveOperation::Conditional {
@@ -881,7 +887,8 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
-            } => self.derive_call(
+                runtime_destinations,
+            } if runtime_destinations.is_empty() => self.derive_call(
                 *owner,
                 (arguments, state_arguments),
                 (destinations, state_destinations),
@@ -893,6 +900,9 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 operands,
                 destinations,
             } => self.derive_native(*body, operands, destinations, provenance),
+            SolveOperation::RuntimeTensor { .. } | SolveOperation::Call { .. } => {
+                Err(SolveProgramConstructionError::UnavailableDirectionalCall { provenance })
+            }
         }
     }
 

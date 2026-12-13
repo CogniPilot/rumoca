@@ -534,6 +534,22 @@ fn refuse_assigned_state_calls(
     }
 }
 
+fn refuse_runtime_tensor_calls(
+    handle: &super::solve_lazy::SolveRenderHandle,
+) -> Result<(), CodegenError> {
+    let runtime = [handle.inlined_pure_calls(), handle.pure_calls()]
+        .into_iter()
+        .flatten()
+        .find_map(solve::SolvePureCallTable::first_runtime_tensor);
+    match runtime {
+        Some(span) => Err(CodegenError::dae_preparation_failed(
+            "unsupported-feature:runtime_tensor: generated code requires fixed tensor shapes",
+            Some(span),
+        )),
+        None => Ok(()),
+    }
+}
+
 fn solve_render_context_value_with_handles(
     handle: super::solve_lazy::SolveRenderHandle,
     model_name: Option<&str>,
@@ -544,6 +560,7 @@ fn solve_render_context_value_with_handles(
     // ~150k-op model costs O(one program) here instead of ~5 GB of eager `Value`
     // materialization (`from_serialize(solve_problem)` alone was ~4.7 GB).
     refuse_assigned_state_calls(&handle)?;
+    refuse_runtime_tensor_calls(&handle)?;
     let fmi_entry = handle.fmi_value()?;
     let solve_problem = handle.problem();
     if solve_problem

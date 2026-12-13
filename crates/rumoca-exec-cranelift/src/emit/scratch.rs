@@ -36,6 +36,9 @@ pub(crate) struct NativeScratch {
     /// first fault of an invocation is kept. A struct field, never a frame
     /// cell, so no frame reuse discards it.
     trial_fault: u64,
+    /// Runtime descriptors in this invocation, keyed by their native tape
+    /// cell addresses. Reusing a cell replaces its former descriptor.
+    pub(super) runtime_tensors: HashMap<usize, rumoca_eval_solve::RuntimeTensorValue>,
 }
 
 /// Offsets of `top` and `end` in [`NativeScratch`], read by generated code.
@@ -69,6 +72,7 @@ impl NativeScratch {
             first_chunk_cells: cells.max(1),
             grown: 0,
             trial_fault: 0,
+            runtime_tensors: HashMap::new(),
         }
     }
 
@@ -141,6 +145,7 @@ impl ScratchOwner {
         };
         lease.scratch.rewind();
         let result = call(&mut *lease.scratch);
+        lease.scratch.runtime_tensors.clear();
         if lease.scratch.trial_fault != 0 {
             forward_trial_fault(&mut lease.scratch);
         }
@@ -218,7 +223,7 @@ pub(super) fn parameter(builder: &FunctionBuilder<'_>) -> Value {
         .expect("native function has its scratch parameter")
 }
 
-fn host_call(
+pub(super) fn host_call(
     builder: &mut FunctionBuilder<'_>,
     address: usize,
     arguments: &[Value],

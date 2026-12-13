@@ -34,11 +34,18 @@ pub(super) fn lower_value_type_leaves<'dae>(
     id: dae::ValueTypeId<'dae>,
     arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<Vec<solve::SolveValueType>, solve::SolveProgramConstructionError> {
-    Ok(lower_value_type_layout(view, id, arithmetic, false)?.leaves)
+    let layout = lower_value_type_layout(view, id, arithmetic, false)?;
+    if !layout.runtime_tensors.is_empty() {
+        return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+            provenance: value_type_provenance(view, id),
+        });
+    }
+    Ok(layout.leaves)
 }
 
-struct ValueTypeLayout {
-    leaves: Vec<solve::SolveValueType>,
+pub(super) struct ValueTypeLayout {
+    pub(super) leaves: Vec<solve::SolveValueType>,
+    pub(super) runtime_tensors: Vec<solve::SolveRuntimeTensorType>,
     projection: Projection,
 }
 
@@ -91,7 +98,7 @@ impl Projection {
     }
 }
 
-fn lower_value_type_layout<'dae>(
+pub(super) fn lower_value_type_layout<'dae>(
     view: dae::DaeView<'dae>,
     id: dae::ValueTypeId<'dae>,
     arithmetic: solve::SolveArithmeticProfile,
@@ -103,12 +110,25 @@ fn lower_value_type_layout<'dae>(
     if is_zero_size(value_type) || is_text_value(value_type) {
         return Ok(ValueTypeLayout {
             leaves: Vec::new(),
+            runtime_tensors: Vec::new(),
             projection: Projection::Leaf,
         });
     }
     if !value_type.is_record() {
+        let (leaves, runtime_tensors) = if let Some(axes) = value_type.runtime_axes() {
+            let at = value_type_provenance(view, id);
+            let tensor_type =
+                lower_runtime_tensor_type(value_type.scalar_type(), axes, arithmetic, at)?;
+            (Vec::new(), vec![tensor_type])
+        } else {
+            (
+                vec![lower_primitive_type(view, id, arithmetic)?],
+                Vec::new(),
+            )
+        };
         return Ok(ValueTypeLayout {
-            leaves: vec![lower_primitive_type(view, id, arithmetic)?],
+            leaves,
+            runtime_tensors,
             projection: Projection::Leaf,
         });
     }
@@ -120,6 +140,7 @@ fn lower_value_type_layout<'dae>(
         });
     }
     let mut leaves = Vec::new();
+    let mut runtime_tensors = Vec::new();
     let mut fields = Vec::with_capacity(if project {
         value_type.record_field_count()
     } else {
@@ -132,6 +153,12 @@ fn lower_value_type_layout<'dae>(
             },
         )?;
         let child = lower_value_type_layout(view, field_type, arithmetic, project)?;
+        if !child.runtime_tensors.is_empty() && !value_type.dimensions().is_empty() {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                provenance: value_type_provenance(view, id),
+            });
+        }
+        runtime_tensors.extend(child.runtime_tensors);
         let start = leaves.len();
         for field_leaf in child.leaves {
             if value_type.dimensions().is_empty() {
@@ -158,6 +185,7 @@ fn lower_value_type_layout<'dae>(
     }
     Ok(ValueTypeLayout {
         leaves,
+        runtime_tensors,
         projection: Projection::Record(fields),
     })
 }
@@ -170,12 +198,18 @@ pub(crate) struct FunctionResultsLayout<'dae> {
     pub(super) signature: Vec<dae::ValueTypeId<'dae>>,
     pub(super) leaves: Vec<solve::SolveValueType>,
     pub(super) ranges: Vec<Range<usize>>,
+    pub(super) runtime_ranges: Vec<Range<usize>>,
+    pub(super) runtime_results: Vec<solve::SolveRuntimeTensorType>,
     projections: Vec<Projection>,
     scalar_offsets: Vec<usize>,
     scalar_records: Vec<bool>,
 }
 
 impl<'dae> FunctionResultsLayout<'dae> {
+    pub(super) fn runtime_count(&self) -> usize {
+        self.runtime_results.len()
+    }
+
     pub(super) fn lower(
         view: dae::DaeView<'dae>,
         function: dae::FunctionView<'dae>,
@@ -184,6 +218,8 @@ impl<'dae> FunctionResultsLayout<'dae> {
         let signature = function.result_types().iter().collect::<Vec<_>>();
         let mut leaves = Vec::new();
         let mut ranges = Vec::with_capacity(signature.len());
+        let mut runtime_ranges = Vec::with_capacity(signature.len());
+        let mut runtime_results = Vec::new();
         let mut projections = Vec::with_capacity(signature.len());
         let mut scalar_records = Vec::with_capacity(signature.len());
         for &id in &signature {
@@ -191,6 +227,9 @@ impl<'dae> FunctionResultsLayout<'dae> {
             let start = leaves.len();
             leaves.extend(layout.leaves);
             ranges.push(start..leaves.len());
+            let start = runtime_results.len();
+            runtime_results.extend(layout.runtime_tensors);
+            runtime_ranges.push(start..runtime_results.len());
             projections.push(layout.projection);
             let value_type = view
                 .value_type(id)
@@ -213,6 +252,8 @@ impl<'dae> FunctionResultsLayout<'dae> {
             signature,
             leaves,
             ranges,
+            runtime_ranges,
+            runtime_results,
             projections,
             scalar_offsets,
             scalar_records,
@@ -230,6 +271,8 @@ impl<'dae> FunctionResultsLayout<'dae> {
             signature: vec![id],
             leaves: vec![leaf],
             ranges: std::iter::once(0..1).collect(),
+            runtime_ranges: std::iter::once(0..0).collect(),
+            runtime_results: Vec::new(),
             projections: vec![Projection::Leaf],
             scalar_offsets: vec![0, scalars],
             scalar_records: vec![false],
@@ -237,6 +280,9 @@ impl<'dae> FunctionResultsLayout<'dae> {
     }
 
     pub(crate) fn scalar_range(&self, output: usize) -> Option<Range<usize>> {
+        if !self.runtime_ranges.get(output)?.is_empty() {
+            return None;
+        }
         let range = self.ranges.get(output)?;
         Some(*self.scalar_offsets.get(range.start)?..*self.scalar_offsets.get(range.end)?)
     }
@@ -248,7 +294,10 @@ impl<'dae> FunctionResultsLayout<'dae> {
         field: usize,
         scalar: usize,
     ) -> Option<usize> {
-        if Some(function) != self.function || !*self.scalar_records.get(output)? {
+        if Some(function) != self.function
+            || !*self.scalar_records.get(output)?
+            || !self.runtime_ranges.get(output)?.is_empty()
+        {
             return None;
         }
         let range = self.ranges.get(output)?;
@@ -276,6 +325,21 @@ pub(super) fn record_field_leaf_range<'dae>(
     field: usize,
     arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<Range<usize>, solve::SolveProgramConstructionError> {
+    let (leaves, tensors) = record_field_value_ranges(view, record, field, arithmetic)?;
+    if !tensors.is_empty() {
+        return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+            provenance: value_type_provenance(view, record),
+        });
+    }
+    Ok(leaves)
+}
+
+pub(super) fn record_field_value_ranges<'dae>(
+    view: dae::DaeView<'dae>,
+    record: dae::ValueTypeId<'dae>,
+    field: usize,
+    arithmetic: solve::SolveArithmeticProfile,
+) -> Result<(Range<usize>, Range<usize>), solve::SolveProgramConstructionError> {
     let value_type = view
         .value_type(record)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
@@ -284,27 +348,44 @@ pub(super) fn record_field_leaf_range<'dae>(
             provenance: value_type_provenance(view, record),
         });
     }
-    let mut start = 0usize;
+    let mut leaf_start = 0usize;
+    let mut tensor_start = 0usize;
+    let overflow = || solve::SolveProgramConstructionError::IdentityOverflow {
+        provenance: value_type_provenance(view, record),
+    };
     for ordinal in 0..value_type.record_field_count() {
         let (_, field_type) = view.record_field(record, ordinal).ok_or(
             solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: value_type_provenance(view, record),
             },
         )?;
-        let width = lower_value_type_leaves(view, field_type, arithmetic)?.len();
-        let end = start.checked_add(width).ok_or(
-            solve::SolveProgramConstructionError::IdentityOverflow {
-                provenance: value_type_provenance(view, record),
-            },
-        )?;
+        let layout = lower_value_type_layout(view, field_type, arithmetic, false)?;
+        let leaf_end = leaf_start
+            .checked_add(layout.leaves.len())
+            .ok_or_else(overflow)?;
+        let tensor_end = tensor_start
+            .checked_add(layout.runtime_tensors.len())
+            .ok_or_else(overflow)?;
         if ordinal == field {
-            return Ok(start..end);
+            return Ok((leaf_start..leaf_end, tensor_start..tensor_end));
         }
-        start = end;
+        leaf_start = leaf_end;
+        tensor_start = tensor_end;
     }
     Err(solve::SolveProgramConstructionError::InvalidCallInterface {
         provenance: value_type_provenance(view, record),
     })
+}
+
+pub(super) fn lower_runtime_tensor_type(
+    scalar: dae::ScalarType,
+    axes: &[rumoca_core::ExtentConstraint],
+    arithmetic: solve::SolveArithmeticProfile,
+    provenance: rumoca_core::Span,
+) -> Result<solve::SolveRuntimeTensorType, solve::SolveProgramConstructionError> {
+    let invalid = || solve::SolveProgramConstructionError::InvalidTensorAlgebra { provenance };
+    let element_type = lower_scalar_type(scalar, arithmetic).ok_or_else(invalid)?;
+    solve::SolveRuntimeTensorType::construct(element_type, axes.into()).map_err(|_| invalid())
 }
 
 pub(super) fn lower_primitive_type<'dae>(
@@ -315,18 +396,16 @@ pub(super) fn lower_primitive_type<'dae>(
     let value_type = view
         .value_type(id)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-    let scalar = match value_type.scalar_type() {
-        dae::ScalarType::Real => solve::SolveScalarType::real(arithmetic),
-        dae::ScalarType::Integer | dae::ScalarType::Enumeration => {
-            solve::SolveScalarType::integer(arithmetic)
+    if value_type.runtime_axes().is_some() {
+        return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+            provenance: value_type_provenance(view, id),
+        });
+    }
+    let scalar = lower_scalar_type(value_type.scalar_type(), arithmetic).ok_or_else(|| {
+        solve::SolveProgramConstructionError::InvalidCallInterface {
+            provenance: value_type_provenance(view, id),
         }
-        dae::ScalarType::Boolean => solve::SolveScalarType::Boolean,
-        dae::ScalarType::String | dae::ScalarType::Record => {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: value_type_provenance(view, id),
-            });
-        }
-    };
+    })?;
     if value_type.dimensions().is_empty() {
         Ok(solve::SolveValueType::scalar(scalar))
     } else {
@@ -336,6 +415,20 @@ pub(super) fn lower_primitive_type<'dae>(
             }
         })
     }
+}
+
+pub(super) fn lower_scalar_type(
+    scalar: dae::ScalarType,
+    arithmetic: solve::SolveArithmeticProfile,
+) -> Option<solve::SolveScalarType> {
+    Some(match scalar {
+        dae::ScalarType::Real => solve::SolveScalarType::real(arithmetic),
+        dae::ScalarType::Integer | dae::ScalarType::Enumeration => {
+            solve::SolveScalarType::integer(arithmetic)
+        }
+        dae::ScalarType::Boolean => solve::SolveScalarType::Boolean,
+        dae::ScalarType::String | dae::ScalarType::Record => return None,
+    })
 }
 
 #[cfg(test)]

@@ -731,7 +731,7 @@ fn an_unassigned_local_declaration_value_proves_a_later_local_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    assert_eq!(certificate.values[&VarName::new("phi")], vec![3]);
+    assert_eq!(certificate.values.get(&VarName::new("phi")).unwrap(), &[3]);
 }
 
 /// REJECTED: a local the body assigns has no single entry value, so its
@@ -1219,7 +1219,11 @@ fn analysis_of_self_extent_call(rows: usize, columns: usize) -> Result<usize, St
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    Ok(certificate.values[&VarName::new("A")].iter().sum::<u32>() as usize)
+    let shape = certificate
+        .values
+        .get(&VarName::new("A"))
+        .ok_or("missing exact input shape")?;
+    Ok(shape.iter().sum::<u32>() as usize)
 }
 
 /// MLS §12.2: a later dimension of a formal may read an earlier axis of the

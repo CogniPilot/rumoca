@@ -1,5 +1,6 @@
 //! Field extent proofs for function record declarations.
 
+use super::runtime_record_fields::{check_field_axes, field_axes, fill_axes};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -23,7 +24,7 @@ pub(super) fn bind_record_fields(
     flat: &flat::Model,
     value: &rumoca_core::FunctionParam,
     sources: Option<RecordFieldSources<'_>>,
-    returned_fields: Option<&HashMap<VarName, ValueShape>>,
+    returned_fields: Option<&HashMap<VarName, FunctionValueShape>>,
     values: &mut ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
     let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
@@ -69,23 +70,41 @@ pub(super) fn bind_record_fields(
         };
         // Prove colon axes from the matching operands in the caller's scope,
         // then check every declared axis in the record's own scope.
-        let actual = if !has_colon(field) {
-            None
-        } else if let Some(fields) = returned_fields {
-            fields.get(&path).cloned()
-        } else if parent != record {
-            None
-        } else if let Some(argument) = argument {
-            binding_expression_shape(argument, values)
-        } else {
-            assigned_field_shape(
-                assignment_operands.as_deref(),
-                field_ordinal - 1,
-                field,
-                values,
-            )?
-        };
         let scope = record_scopes.get(&parent).unwrap_or(&*values);
+        let actual = field_actual(
+            field,
+            &path,
+            returned_fields,
+            (parent == record).then_some((argument, assignment_operands.as_deref(), field_ordinal)),
+            values,
+        )?;
+        let actual = match actual {
+            Some(FunctionValueShape::Runtime(actual)) => {
+                if !shape.is_empty() {
+                    return Err(shape_error(
+                        field,
+                        "a runtime-sized record field needs a scalar record",
+                    ));
+                }
+                if !matches!(
+                    effective_function_scalar_type(flat, field),
+                    Some(
+                        dae::ScalarType::Real | dae::ScalarType::Integer | dae::ScalarType::Boolean
+                    )
+                ) {
+                    return Err(shape_error(
+                        field,
+                        "runtime tensor fields need a primitive numeric or Boolean element type",
+                    ));
+                }
+                let declared = field_axes(field, scope)?;
+                check_field_axes(field, &declared, &actual)?;
+                values.bind_runtime_axes(path, declared);
+                continue;
+            }
+            Some(FunctionValueShape::Fixed(shape)) => Some(shape),
+            None => None,
+        };
         let field_shape = resolve_declared_shape(field, actual.as_ref(), None, scope)?;
         shape.extend(field_shape);
         let settled = argument
@@ -104,6 +123,59 @@ pub(super) fn bind_record_fields(
         }
     }
     Ok(())
+}
+
+type ConstructorFieldSources<'a> = (
+    Option<&'a Expression>,
+    Option<&'a [&'a [Expression]]>,
+    usize,
+);
+
+fn field_actual(
+    field: &rumoca_core::FunctionParam,
+    path: &VarName,
+    returned_fields: Option<&HashMap<VarName, FunctionValueShape>>,
+    constructor: Option<ConstructorFieldSources<'_>>,
+    values: &ShapeEnvironment,
+) -> Result<Option<FunctionValueShape>, ToDaeError> {
+    if !has_colon(field) {
+        return Ok(None);
+    }
+    if let Some(fields) = returned_fields {
+        return Ok(fields.get(path).cloned());
+    }
+    let Some((argument, assignments, ordinal)) = constructor else {
+        return Ok(None);
+    };
+    if let Some(argument) = argument {
+        return actual_operand_shape(argument, values);
+    }
+    let ordinal = ordinal - 1;
+    let shape = assigned_field_shape(assignments, ordinal, field, values)?;
+    if let Some(shape) = shape {
+        return Ok(Some(FunctionValueShape::Fixed(shape)));
+    }
+    // The runtime admission starts with a single whole-value producer. The
+    // checked fixed-shape path above retains its policy for multiple writes.
+    let Some([arguments]) = assignments else {
+        return Ok(None);
+    };
+    arguments
+        .get(ordinal)
+        .map_or(Ok(None), |argument| actual_operand_shape(argument, values))
+}
+
+fn actual_operand_shape(
+    argument: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<Option<FunctionValueShape>, ToDaeError> {
+    if let Some(shape) = binding_expression_shape(argument, values) {
+        return Ok(Some(FunctionValueShape::Fixed(shape)));
+    }
+    if let Some(axes) = values.runtime_operand_axes(argument) {
+        return Ok(Some(FunctionValueShape::Runtime(axes.into())));
+    }
+    Ok(fill_axes(argument, values)?.map(FunctionValueShape::Runtime))
 }
 
 pub(super) fn has_colon(field: &rumoca_core::FunctionParam) -> bool {

@@ -21,6 +21,7 @@ mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
 mod register_uses;
+mod runtime_tensor;
 mod storage_class;
 mod storage_plan;
 mod tensor;
@@ -84,6 +85,7 @@ use super::call::{SolvePureCallOutput, SolvePureCallOwnerId, SolvePureCallTableV
 use super::demand::{SolveLiveness, SolveOutputDemand};
 use super::pass_independence::{IndependentPasses, LaneExactness, SolveIndexForm};
 use super::types::{SolveArithmeticProfile, SolveScalarType, SolveValue, SolveValueType};
+use super::{SolveRuntimeTensorId, SolveRuntimeTensorOperation, SolveRuntimeTensorType};
 use crate::fault::FaultClass;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -115,6 +117,12 @@ pub struct ProgramSlot<'program> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProgramRegister<'program> {
     id: SolveRegisterId,
+    marker: PhantomData<&'program mut &'program ()>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProgramRuntimeTensor<'program> {
+    id: SolveRuntimeTensorId,
     marker: PhantomData<&'program mut &'program ()>,
 }
 
@@ -328,6 +336,9 @@ pub enum SolveFiniteCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum SolveOperation {
+    RuntimeTensor {
+        tensor: SolveRuntimeTensorOperation,
+    },
     /// A compact, ordered Real-domain guard; it has no result or public slot.
     CheckFinite {
         operand: SolveRegisterId,
@@ -462,7 +473,9 @@ pub enum SolveOperation {
         operand: SolveRegisterId,
     },
     /// One square Real identity tensor; shape is owned by the destination type.
-    Identity { destination: SolveRegisterId },
+    Identity {
+        destination: SolveRegisterId,
+    },
     /// One vector-to-square-matrix diagonal construction.
     Diagonal {
         destination: SolveRegisterId,
@@ -550,6 +563,8 @@ pub enum SolveOperation {
         state_arguments: Box<[SolveAssignedStateId]>,
         /// Assigned states the owner returns, in its state-output order.
         state_destinations: Box<[SolveAssignedStateId]>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        runtime_destinations: Box<[SolveRuntimeTensorId]>,
     },
     /// A square Binary64 system over whole matrix/vector registers.
     LinearSolve {
@@ -633,6 +648,8 @@ pub struct TypedProgram {
     arithmetic: SolveArithmeticProfile,
     slots: Box<[SolveSlot]>,
     register_types: Box<[SolveValueType]>,
+    runtime_tensor_count: usize,
+    runtime_tensor_results: Box<[SolveRuntimeTensorType]>,
     operations: Box<[SolveSpannedOperation]>,
     assigned_states: AssignedStateLayout,
     storage: SolveStoragePlan,
@@ -652,6 +669,7 @@ impl TypedProgram {
         arithmetic: SolveArithmeticProfile,
         slots: Vec<SolveSlot>,
         register_types: Vec<SolveValueType>,
+        (runtime_tensor_count, runtime_tensor_results): (usize, Vec<SolveRuntimeTensorType>),
         operations: Vec<SolveSpannedOperation>,
         assigned_states: AssignedStateLayout,
     ) -> Self {
@@ -671,6 +689,8 @@ impl TypedProgram {
             arithmetic,
             slots: slots.into_boxed_slice(),
             register_types: register_types.into_boxed_slice(),
+            runtime_tensor_count,
+            runtime_tensor_results: runtime_tensor_results.into_boxed_slice(),
             operations: operations.into_boxed_slice(),
             assigned_states,
             storage,
@@ -821,6 +841,14 @@ impl TypedProgram {
         &self.register_types
     }
 
+    pub fn runtime_tensor_count(&self) -> usize {
+        self.runtime_tensor_count
+    }
+
+    pub fn runtime_tensor_results(&self) -> &[SolveRuntimeTensorType] {
+        &self.runtime_tensor_results
+    }
+
     #[must_use]
     pub fn operations(&self) -> &[SolveSpannedOperation] {
         &self.operations
@@ -849,6 +877,8 @@ pub struct TypedProgramBuilder<'program> {
     slot_initialized: Vec<bool>,
     entry_interface: entry_interface::EntryConstruction,
     register_types: Vec<SolveValueType>,
+    runtime_tensors: Vec<SolveRuntimeTensorType>,
+    runtime_tensor_results: Vec<SolveRuntimeTensorType>,
     operations: Vec<SolveSpannedOperation>,
     numbering: std::collections::HashMap<ValueKey, SolveRegisterId>,
     arithmetic_facts: arithmetic::ArithmeticFacts,

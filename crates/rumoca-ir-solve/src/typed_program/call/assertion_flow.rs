@@ -389,6 +389,7 @@ fn unobserved_operation(operation: &SolveOperation) -> bool {
         | SolveOperation::UpdateSlice { .. }
         | SolveOperation::UpdateView { .. }
         | SolveOperation::LinearSolve { .. }
+        | SolveOperation::RuntimeTensor { .. }
         | SolveOperation::Native { .. } => true,
     }
 }

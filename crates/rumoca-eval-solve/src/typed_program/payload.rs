@@ -3,7 +3,33 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
-use rumoca_ir_solve::SolveValueKind;
+use rumoca_core::Span;
+use rumoca_ir_solve::{SolveScalarType, SolveValueKind};
+
+use super::{TypedProgramEvalError, element_matches_type, invalid};
+
+pub(super) fn fill(
+    element_type: SolveScalarType,
+    count: usize,
+    element: SolveValueKind,
+    provenance: Span,
+) -> Result<Payload, TypedProgramEvalError> {
+    if !element_matches_type(element, element_type) {
+        return invalid("fill tensor element", provenance);
+    }
+    if count == 1 {
+        return Ok(Payload::Scalar(element));
+    }
+    let mut elements = Vec::new();
+    elements
+        .try_reserve_exact(count)
+        .map_err(|_| TypedProgramEvalError::TensorAllocation {
+            elements: count,
+            provenance,
+        })?;
+    elements.resize(count, element);
+    Ok(Payload::of(elements))
+}
 
 /// The elements of a [`super::TypedValue`]: one scalar held inline, so an
 /// operation on scalars allocates nothing, or a shared immutable aggregate.

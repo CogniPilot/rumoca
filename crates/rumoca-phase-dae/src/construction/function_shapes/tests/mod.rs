@@ -1,6 +1,7 @@
 mod local_binding_shapes;
 mod missing_provenance;
 mod record_container_shapes;
+mod runtime_record_fields;
 mod value_proven_shapes;
 
 use rumoca_core::{
@@ -473,7 +474,10 @@ fn root_structural_constructor_keeps_its_aggregate_shape_proof() {
                 analysis.model_values(),
             )
             .expect("constructor discovery retains exact field shapes"),
-        [Vec::<u32>::new(), Vec::<u32>::new()]
+        [
+            FunctionValueShape::Fixed(vec![]),
+            FunctionValueShape::Fixed(vec![])
+        ]
     );
 }
 

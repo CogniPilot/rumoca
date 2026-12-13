@@ -161,8 +161,12 @@ impl Proof<'_> {
                 destinations,
                 state_arguments,
                 state_destinations,
+                runtime_destinations,
                 ..
-            } if state_arguments.is_empty() && state_destinations.is_empty() => {
+            } if state_arguments.is_empty()
+                && state_destinations.is_empty()
+                && runtime_destinations.is_empty() =>
+            {
                 let values = self.owner(*owner, &frame.read_all(arguments))?;
                 frame.write_all(destinations, values);
                 Some(true)

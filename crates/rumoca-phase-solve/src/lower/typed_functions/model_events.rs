@@ -468,10 +468,7 @@ fn activated_assignment_group<'program, 'dae>(
     Ok(value_types
         .into_iter()
         .zip(output_ranges)
-        .map(|(value_type, range)| LoweredValue {
-            value_type,
-            leaves: destinations[range].to_vec(),
-        })
+        .map(|(value_type, range)| LoweredValue::fixed(value_type, destinations[range].to_vec()))
         .collect())
 }
 
