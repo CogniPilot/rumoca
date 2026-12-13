@@ -264,6 +264,7 @@ fn casadi_simulate(
         .collect();
 
     Ok(SimTrace {
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times,
         names,
@@ -275,6 +276,7 @@ fn casadi_simulate(
 
 fn sim_result_to_trace(sim: &SimResult, model_name: &str) -> SimTrace {
     SimTrace {
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times: sim.times.clone(),
         names: sim.names.clone(),

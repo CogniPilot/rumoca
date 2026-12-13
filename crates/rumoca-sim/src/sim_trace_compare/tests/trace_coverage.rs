@@ -100,3 +100,24 @@ fn a_reference_that_stops_early_is_a_named_reference_defect() {
         }]
     );
 }
+
+#[test]
+fn a_candidate_that_starts_late_fails_instead_of_agreeing() {
+    // It agrees everywhere it ran (from t = 2, after the rise), which would
+    // score strict-high on the overlap alone.
+    let candidate = trace(
+        "M",
+        vec![2.0, 3.0],
+        vec!["x", "y"],
+        vec![vec![1.0; 2], vec![1.0; 2]],
+    );
+    let metric = compare_model_traces("M", &candidate, &reference(), None).expect("compare");
+    assert_eq!(
+        metric.candidate_coverage_gaps,
+        vec![CoverageGap::LateStart {
+            first_time: 2.0,
+            expected_start: 0.0,
+        }]
+    );
+    assert_eq!(band(&metric), AgreementBand::Deviation);
+}

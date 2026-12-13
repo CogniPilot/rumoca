@@ -309,6 +309,8 @@ struct SimTraceArtifact<'a> {
     data: &'a [Vec<f64>],
     #[serde(skip_serializing_if = "Option::is_none")]
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
+    /// The time range the run was asked to cover (#1002).
+    experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
 }
 
 fn panic_message(panic_info: Box<dyn std::any::Any + Send>) -> String {
@@ -507,6 +509,7 @@ fn write_artifact_json<T: serde::Serialize>(
 fn write_sim_trace_artifact(
     request: &ModelWorkerRequest,
     result: &SimResult,
+    opts: &SimOptions,
 ) -> Result<String, String> {
     let trace_path = artifact_path(request, "sim-trace.json");
     if let Some(parent) = trace_path.parent() {
@@ -530,6 +533,10 @@ fn write_sim_trace_artifact(
                 .map(rumoca_sim::sim_trace_compare::SimTraceVariableMeta::of)
                 .collect()
         }),
+        experiment: rumoca_sim::sim_trace_compare::TraceExperiment {
+            start_time: opts.t_start,
+            stop_time: opts.t_end,
+        },
     };
     let file = File::create(&trace_path).map_err(|error| {
         format!(
@@ -1365,7 +1372,7 @@ fn run_and_classify_simulation(
             settings.execution = run.execution;
             row.sim_settings = Some(settings);
             if row.sim_status.as_deref() == Some("sim_ok") && !request.timing_only {
-                match write_sim_trace_artifact(request, &run.sim_result) {
+                match write_sim_trace_artifact(request, &run.sim_result, opts) {
                     Ok(path) => row.sim_trace_file = Some(path),
                     Err(error) => {
                         row.sim_trace_error = Some(error);

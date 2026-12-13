@@ -38,6 +38,7 @@ fn ramp_series(len: usize, f: impl Fn(f64) -> f64) -> (Vec<f64>, Vec<Option<f64>
 
 fn trace(model_name: &str, times: Vec<f64>, names: Vec<&str>, data: Vec<Vec<f64>>) -> SimTrace {
     SimTrace {
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times,
         names: names.into_iter().map(ToOwned::to_owned).collect(),
@@ -730,6 +731,7 @@ fn discrete_channel_uses_step_hold_interpolation() {
 #[test]
 fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
     let rumoca = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 1.0],
         names: vec!["y".to_string()],
@@ -746,6 +748,7 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
         certification_profile: None,
     };
     let omc = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
         names: vec!["y".to_string()],
@@ -765,6 +768,7 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
 #[test]
 fn discrete_only_model_traces_contribute_to_metrics() {
     let rumoca = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 1.0],
         names: vec!["q".to_string()],
@@ -781,6 +785,7 @@ fn discrete_only_model_traces_contribute_to_metrics() {
         certification_profile: None,
     };
     let omc = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
         names: vec!["q".to_string()],
@@ -1554,6 +1559,7 @@ fn discrete_array_elements_ignore_the_group_floor() {
     };
     let names = vec!["q[1]".to_string(), "q[2]".to_string()];
     let omc = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times: times.clone(),
         names: names.clone(),
@@ -1565,6 +1571,7 @@ fn discrete_array_elements_ignore_the_group_floor() {
         certification_profile: None,
     };
     let rumoca = SimTrace {
+        experiment: None,
         model_name: Some("M".to_string()),
         times,
         names,

@@ -134,6 +134,8 @@ struct SimTraceArtifact<'a> {
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification_profile: Option<TraceCertificationProfile>,
+    /// The time range the run was asked to cover (#1002).
+    experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
 }
 
 fn panic_message(panic_info: Box<dyn std::any::Any + Send>) -> String {
@@ -423,6 +425,7 @@ fn write_trace_json(
     model_name: &str,
     result: &SimResult,
     certification_profile: Option<TraceCertificationProfile>,
+    opts: &SimOptions,
 ) -> Result<(), String> {
     if let Some(parent) = trace_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -451,6 +454,10 @@ fn write_trace_json(
             )
         },
         certification_profile,
+        experiment: rumoca_sim::sim_trace_compare::TraceExperiment {
+            start_time: opts.t_start,
+            stop_time: opts.t_end,
+        },
     };
 
     let file = File::create(trace_path).map_err(|e| {
@@ -876,8 +883,13 @@ fn classify_run_outcome(args: &Args, outcome: WorkerRunOutcome, elapsed: f64) ->
             if worker_result.status == "sim_ok"
                 && let Some(trace_path) = args.trace_json.as_deref()
             {
-                match write_trace_json(trace_path, &args.model_name, &result, certification_profile)
-                {
+                match write_trace_json(
+                    trace_path,
+                    &args.model_name,
+                    &result,
+                    certification_profile,
+                    &sim_options_from_args(args),
+                ) {
                     Ok(()) => {
                         worker_result.trace_file = Some(trace_path.to_string_lossy().to_string());
                     }

@@ -402,6 +402,7 @@ mod tests {
             })
             .collect();
         SimTrace {
+            experiment: None,
             model_name: None,
             times,
             names: vec!["u".to_string()],

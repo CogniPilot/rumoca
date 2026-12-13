@@ -7,10 +7,17 @@
 //! last samples are null, is scored only where it agrees. So each side is
 //! checked first:
 //!
-//! - **Truncated:** a trace ends before the other one does (by more than a
+//! - **Truncated:** a trace ends before the expected end (by more than a
 //!   roundoff tolerance of the end time).
+//! - **Late start:** a trace starts after the expected start, by the same
+//!   tolerance.
 //! - **Null tail:** a common channel has no value after some time, while its
 //!   trace runs on.
+//!
+//! The expected start and end are the experiment's, when either trace
+//! carries it ([`TraceExperiment`]), so a reference
+//! that runs past the stop time never marks Rumoca truncated; otherwise each
+//! trace is held to the other's range.
 //!
 //! A gap on Rumoca's side is Rumoca's failure: it fails the model, and is
 //! never excused. A gap on the reference side is a named
@@ -30,18 +37,40 @@ pub enum TraceSide {
     Reference,
 }
 
+/// The time range a simulation run was asked to cover. When either trace
+/// carries it, the coverage check takes both edges from it, and falls back to
+/// the other trace's range only when neither does.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct TraceExperiment {
+    pub start_time: f64,
+    pub stop_time: f64,
+}
+
 /// Part of the compared range that one trace does not cover.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "gap", rename_all = "snake_case")]
 pub enum CoverageGap {
     /// The trace ends at `last_time`, before the other trace's `expected_end`.
     Truncated { last_time: f64, expected_end: f64 },
+    /// The trace starts at `first_time`, after the other trace's
+    /// `expected_start`.
+    LateStart {
+        first_time: f64,
+        expected_start: f64,
+    },
     /// `channel` has no value after `last_value_time`, though its trace runs
     /// to `trace_end`.
     NullTail {
         channel: String,
         last_value_time: f64,
         trace_end: f64,
+    },
+    /// Both traces name the experiment they ran, and the two differ: they are
+    /// runs of different experiments, so neither range is compared. Recorded
+    /// on Rumoca's side, so the model cannot pass on it.
+    ExperimentMismatch {
+        rumoca: TraceExperiment,
+        reference: TraceExperiment,
     },
 }
 
@@ -50,33 +79,65 @@ fn end_tolerance(end: f64) -> f64 {
     1e-6 * end.abs().max(1.0)
 }
 
-/// The truncation gaps of two traces: each one that ends before the other.
-pub(super) fn truncation_gaps(
-    rumoca: &SimTrace,
-    reference: &SimTrace,
-) -> Vec<(TraceSide, CoverageGap)> {
-    let (Some(&rumoca_end), Some(&reference_end)) = (rumoca.times.last(), reference.times.last())
-    else {
+/// Whether two experiments are the same run request, up to roundoff.
+fn same_experiment(a: TraceExperiment, b: TraceExperiment) -> bool {
+    let close = |x: f64, y: f64| (x - y).abs() <= end_tolerance(x.abs().max(y.abs()));
+    close(a.start_time, b.start_time) && close(a.stop_time, b.stop_time)
+}
+
+/// The time-range gaps of two traces: two experiments that differ, or each
+/// trace that starts after the expected start or ends before the expected end.
+pub(super) fn range_gaps(rumoca: &SimTrace, reference: &SimTrace) -> Vec<(TraceSide, CoverageGap)> {
+    let ((Some(&rumoca_start), Some(&rumoca_end)), (Some(&reference_start), Some(&reference_end))) = (
+        (rumoca.times.first(), rumoca.times.last()),
+        (reference.times.first(), reference.times.last()),
+    ) else {
         return Vec::new();
     };
-    let expected_end = rumoca_end.max(reference_end);
-    let tolerance = end_tolerance(expected_end);
-    [
-        (TraceSide::Rumoca, rumoca_end),
-        (TraceSide::Reference, reference_end),
-    ]
-    .into_iter()
-    .filter(|(_, last_time)| *last_time < expected_end - tolerance)
-    .map(|(side, last_time)| {
-        (
-            side,
-            CoverageGap::Truncated {
-                last_time,
-                expected_end,
-            },
-        )
-    })
-    .collect()
+    // Both edges come from the experiment the run was asked to cover; only a
+    // pair of traces that carries none is held to each other's range. Two
+    // different experiments are named, never resolved by picking one.
+    let experiment = match (rumoca.experiment, reference.experiment) {
+        (Some(rumoca), Some(reference)) if !same_experiment(rumoca, reference) => {
+            return vec![(
+                TraceSide::Rumoca,
+                CoverageGap::ExperimentMismatch { rumoca, reference },
+            )];
+        }
+        (rumoca, reference) => rumoca.or(reference),
+    };
+    let (expected_start, expected_end) = match experiment {
+        Some(experiment) => (experiment.start_time, experiment.stop_time),
+        None => (
+            rumoca_start.min(reference_start),
+            rumoca_end.max(reference_end),
+        ),
+    };
+    let mut gaps = Vec::new();
+    for (side, first_time, last_time) in [
+        (TraceSide::Rumoca, rumoca_start, rumoca_end),
+        (TraceSide::Reference, reference_start, reference_end),
+    ] {
+        if first_time > expected_start + end_tolerance(expected_start) {
+            gaps.push((
+                side,
+                CoverageGap::LateStart {
+                    first_time,
+                    expected_start,
+                },
+            ));
+        }
+        if last_time < expected_end - end_tolerance(expected_end) {
+            gaps.push((
+                side,
+                CoverageGap::Truncated {
+                    last_time,
+                    expected_end,
+                },
+            ));
+        }
+    }
+    gaps
 }
 
 /// `channel`'s null tail in one trace (`times`, `values`), if it has one: no
@@ -109,6 +170,7 @@ mod tests {
 
     fn trace(times: &[f64]) -> SimTrace {
         SimTrace {
+            experiment: None,
             model_name: None,
             times: times.to_vec(),
             names: Vec::new(),
@@ -123,7 +185,7 @@ mod tests {
         let full = trace(&[0.0, 1.0, 2.0, 3.0]);
         let short = trace(&[0.0, 1.0]);
         assert_eq!(
-            truncation_gaps(&short, &full),
+            range_gaps(&short, &full),
             vec![(
                 TraceSide::Rumoca,
                 CoverageGap::Truncated {
@@ -132,9 +194,101 @@ mod tests {
                 }
             )]
         );
-        assert_eq!(truncation_gaps(&full, &short)[0].0, TraceSide::Reference);
+        assert_eq!(range_gaps(&full, &short)[0].0, TraceSide::Reference);
         // Ends that differ only by roundoff are not truncated.
-        assert!(truncation_gaps(&full, &trace(&[0.0, 1.5, 3.0 - 1e-9])).is_empty());
+        assert!(range_gaps(&full, &trace(&[0.0, 1.5, 3.0 - 1e-9])).is_empty());
+    }
+
+    /// `trace(times)` run under an experiment from `start_time` to `stop_time`.
+    fn run(times: &[f64], start_time: f64, stop_time: f64) -> SimTrace {
+        SimTrace {
+            experiment: Some(crate::sim_trace_compare::TraceExperiment {
+                start_time,
+                stop_time,
+            }),
+            ..trace(times)
+        }
+    }
+
+    #[test]
+    fn both_edges_come_from_the_experiment_when_a_trace_carries_it() {
+        // A reference written past the stop time does not mark a candidate
+        // that reached it truncated, and is no gap itself.
+        let candidate = run(&[0.0, 1.0, 2.0], 0.0, 2.0);
+        assert!(range_gaps(&candidate, &trace(&[0.0, 1.0, 2.0, 3.0])).is_empty());
+        // Two traces that both stop before the stop time are both truncated,
+        // though they agree with each other.
+        let short = run(&[0.0, 1.0], 0.0, 2.0);
+        assert_eq!(
+            range_gaps(&short, &trace(&[0.0, 1.0])),
+            vec![
+                (
+                    TraceSide::Rumoca,
+                    CoverageGap::Truncated {
+                        last_time: 1.0,
+                        expected_end: 2.0,
+                    }
+                ),
+                (
+                    TraceSide::Reference,
+                    CoverageGap::Truncated {
+                        last_time: 1.0,
+                        expected_end: 2.0,
+                    }
+                ),
+            ]
+        );
+        // The start time is the experiment's too.
+        assert_eq!(
+            range_gaps(&run(&[0.5, 2.0], 0.5, 2.0), &trace(&[0.0, 1.0, 2.0])),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn two_different_experiments_are_named_not_resolved() {
+        let candidate = run(&[0.0, 1.0, 2.0], 0.0, 2.0);
+        let reference = run(&[0.0, 1.0, 2.0, 3.0], 0.0, 3.0);
+        assert_eq!(
+            range_gaps(&candidate, &reference),
+            vec![(
+                TraceSide::Rumoca,
+                CoverageGap::ExperimentMismatch {
+                    rumoca: crate::sim_trace_compare::TraceExperiment {
+                        start_time: 0.0,
+                        stop_time: 2.0,
+                    },
+                    reference: crate::sim_trace_compare::TraceExperiment {
+                        start_time: 0.0,
+                        stop_time: 3.0,
+                    },
+                },
+            )]
+        );
+        // The same request up to roundoff is one experiment.
+        let same = run(&[0.0, 1.0, 2.0], 0.0, 2.0 + 1e-9);
+        assert!(range_gaps(&candidate, &same).is_empty());
+    }
+
+    #[test]
+    fn the_trace_that_starts_late_has_a_late_start() {
+        let full = trace(&[0.0, 1.0, 2.0, 3.0]);
+        let late = trace(&[1.0, 2.0, 3.0]);
+        assert_eq!(
+            range_gaps(&late, &full),
+            vec![(
+                TraceSide::Rumoca,
+                CoverageGap::LateStart {
+                    first_time: 1.0,
+                    expected_start: 0.0,
+                }
+            )]
+        );
+        assert_eq!(range_gaps(&full, &late)[0].0, TraceSide::Reference);
+        // Starts that differ only by roundoff are not late.
+        assert!(range_gaps(&full, &trace(&[1e-9, 1.5, 3.0])).is_empty());
+        // A trace that starts late and stops early has both gaps.
+        assert_eq!(range_gaps(&trace(&[1.0, 2.0]), &full).len(), 2);
     }
 
     #[test]
