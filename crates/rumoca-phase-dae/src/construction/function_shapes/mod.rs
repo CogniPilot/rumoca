@@ -2147,19 +2147,7 @@ fn assigned_target_shape(
     scope: &ShapeEnvironment,
 ) -> Result<Option<ValueShape>, ToDaeError> {
     let mut proven: Option<ValueShape> = None;
-    for statement in statements {
-        let rumoca_core::Statement::Assignment {
-            comp, value: rhs, ..
-        } = statement
-        else {
-            continue;
-        };
-        let [part] = comp.parts() else {
-            continue;
-        };
-        if part.ident != value.name || !part.subs.is_empty() {
-            continue;
-        }
+    for rhs in expression_rules::whole_array_assignments(statements, &value.name) {
         let Some(shape) = binding_expression_shape(rhs, scope) else {
             continue;
         };

@@ -75,8 +75,14 @@ pub(super) fn resolve_certificate(
     // later locals whose extents read it — but only when the body never assigns
     // it, because a reassigned local has no single entry value to read.
     for local in &function.locals {
-        let shape = resolve_declared_shape(local, None, Some(&function.body), &values)?;
         let name = VarName::new(&local.name);
+        if let Some(axes) =
+            runtime_record_fields::runtime_local_axes(local, &function.body, &values)?
+        {
+            values.bind_runtime_axes(name, axes);
+            continue;
+        }
+        let shape = resolve_declared_shape(local, None, Some(&function.body), &values)?;
         match local.default.as_ref() {
             Some(default) if shape.is_empty() && !assigned.contains(&local.name) => {
                 // A declaration equation this scope cannot settle simply leaves

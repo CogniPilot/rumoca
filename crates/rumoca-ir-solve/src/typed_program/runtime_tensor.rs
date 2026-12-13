@@ -85,6 +85,17 @@ pub enum SolveRuntimeTensorOperation {
         destination: SolveRegisterId,
         tensor: SolveRuntimeTensorId,
     },
+    Index {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+    },
+    UpdateElement {
+        destination: SolveRuntimeTensorId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+        element: SolveRegisterId,
+    },
     Publish {
         output: usize,
         tensor: SolveRuntimeTensorId,

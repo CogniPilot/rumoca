@@ -318,6 +318,17 @@ enum RuntimeTensorWire {
         destination: SolveRegisterId,
         tensor: SolveRuntimeTensorId,
     },
+    Index {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+    },
+    UpdateElement {
+        destination: SolveRuntimeTensorId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+        element: SolveRegisterId,
+    },
     Publish {
         output: usize,
         tensor: SolveRuntimeTensorId,
@@ -1075,6 +1086,17 @@ fn replay_runtime_tensor<'program>(
         id,
         marker: PhantomData,
     };
+    let operands = |ids: &[SolveRegisterId]| {
+        ids.iter()
+            .map(|id| register_at(registers, *id))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let tensor_produced = |expected, actual: ProgramRuntimeTensor<'program>| {
+        if expected != actual.id {
+            return Err(SolveProgramConstructionError::WireMismatch);
+        }
+        Ok(Vec::new())
+    };
     let (expected, result) = match tensor {
         RuntimeTensorWire::Fill {
             destination,
@@ -1082,20 +1104,14 @@ fn replay_runtime_tensor<'program>(
             element,
             lengths,
         } => {
-            let lengths = lengths
-                .iter()
-                .map(|length| register_at(registers, *length))
-                .collect::<Result<Vec<_>, _>>()?;
+            let lengths = operands(lengths)?;
             let issued = builder.runtime_fill(
                 tensor_type.clone(),
                 register_at(registers, *element)?,
                 &lengths,
                 provenance,
             )?;
-            if issued.id != *destination {
-                return Err(SolveProgramConstructionError::WireMismatch);
-            }
-            return Ok(Vec::new());
+            return tensor_produced(*destination, issued);
         }
         RuntimeTensorWire::Constrain {
             destination,
@@ -1104,10 +1120,7 @@ fn replay_runtime_tensor<'program>(
         } => {
             let issued =
                 builder.runtime_constrain(prior(*tensor), tensor_type.clone(), provenance)?;
-            if issued.id != *destination {
-                return Err(SolveProgramConstructionError::WireMismatch);
-            }
-            return Ok(Vec::new());
+            return tensor_produced(*destination, issued);
         }
         RuntimeTensorWire::Size {
             destination,
@@ -1124,6 +1137,32 @@ fn replay_runtime_tensor<'program>(
             *destination,
             builder.runtime_sum(prior(*tensor), provenance)?,
         ),
+        RuntimeTensorWire::Index {
+            destination,
+            tensor,
+            indices,
+        } => {
+            let indices = operands(indices)?;
+            (
+                *destination,
+                builder.runtime_index(prior(*tensor), &indices, provenance)?,
+            )
+        }
+        RuntimeTensorWire::UpdateElement {
+            destination,
+            tensor,
+            indices,
+            element,
+        } => {
+            let indices = operands(indices)?;
+            let result = builder.runtime_update_element(
+                prior(*tensor),
+                &indices,
+                register_at(registers, *element)?,
+                provenance,
+            )?;
+            return tensor_produced(*destination, result);
+        }
         RuntimeTensorWire::Publish { output, tensor } => {
             if builder.publish_runtime_tensor(prior(*tensor), provenance)? != *output {
                 return Err(SolveProgramConstructionError::WireMismatch);

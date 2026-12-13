@@ -353,7 +353,9 @@ impl Analysis<'_> {
                 | SolveRuntimeTensorOperation::Constrain { .. } => {
                     FaultClass::MayFault(FaultKind::TensorExtent)
                 }
-                SolveRuntimeTensorOperation::Size { .. } => {
+                SolveRuntimeTensorOperation::Size { .. }
+                | SolveRuntimeTensorOperation::Index { .. }
+                | SolveRuntimeTensorOperation::UpdateElement { .. } => {
                     FaultClass::MayFault(FaultKind::IndexBounds)
                 }
                 SolveRuntimeTensorOperation::Sum { .. } => self.numeric(operation),

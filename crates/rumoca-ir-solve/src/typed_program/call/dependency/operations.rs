@@ -75,7 +75,7 @@ pub(super) fn derive_runtime_tensor(
     tensors: &mut Vec<RuntimeTensorDependencies>,
     provenance: Span,
 ) -> Result<(), SolveProgramConstructionError> {
-    let (destination, tensor, other) = match operation {
+    let (destination, tensor, indices, reads_values): (_, _, &[_], _) = match operation {
         SolveRuntimeTensorOperation::Fill {
             element, lengths, ..
         } => {
@@ -95,20 +95,57 @@ pub(super) fn derive_runtime_tensor(
             destination,
             tensor,
             axis,
-        } => (*destination, *tensor, Some(*axis)),
+        } => (*destination, *tensor, std::slice::from_ref(axis), false),
         SolveRuntimeTensorOperation::Sum {
             destination,
             tensor,
-        } => (*destination, *tensor, None),
+        } => (*destination, *tensor, &[], true),
+        SolveRuntimeTensorOperation::Index {
+            destination,
+            tensor,
+            indices,
+        } => (*destination, *tensor, indices, true),
+        SolveRuntimeTensorOperation::UpdateElement {
+            tensor,
+            indices,
+            element,
+            ..
+        } => {
+            let source = tensors
+                .get(tensor.index())
+                .ok_or(SolveProgramConstructionError::UnknownRegister { provenance })?;
+            let coordinates = indices.iter().flat_map(|index| &registers[index.index()]);
+            let element = whole_dependencies(
+                source
+                    .element
+                    .iter()
+                    .chain(coordinates)
+                    .chain(&registers[element.index()]),
+            );
+            tensors.push(RuntimeTensorDependencies {
+                shape: source.shape.clone(),
+                element,
+            });
+            return Ok(());
+        }
         SolveRuntimeTensorOperation::Publish { .. } => return Ok(()),
     };
     let dependencies = tensors
         .get(tensor.index())
         .ok_or(SolveProgramConstructionError::UnknownRegister { provenance })?;
-    let other = other.map_or(dependencies.element.as_slice(), |axis| {
-        &registers[axis.index()]
-    });
-    registers[destination.index()] = whole_dependencies(dependencies.shape.iter().chain(other));
+    let selected_values = if reads_values {
+        dependencies.element.as_slice()
+    } else {
+        &[]
+    };
+    let indices = indices.iter().flat_map(|index| &registers[index.index()]);
+    registers[destination.index()] = whole_dependencies(
+        dependencies
+            .shape
+            .iter()
+            .chain(selected_values)
+            .chain(indices),
+    );
     Ok(())
 }
 

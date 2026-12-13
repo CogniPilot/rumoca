@@ -94,6 +94,53 @@ impl<'program> TypedProgramBuilder<'program> {
         Ok(destination)
     }
 
+    pub fn runtime_index(
+        &mut self,
+        tensor: ProgramRuntimeTensor<'program>,
+        indices: &[ProgramRegister<'program>],
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        require_provenance(provenance)?;
+        let tensor_type = self.runtime_tensor_type(tensor, provenance)?;
+        let element = tensor_type.element_type();
+        self.require_runtime_subscripts(tensor_type.axes().len(), indices, provenance)?;
+        let destination = self.issue_register(SolveValueType::scalar(element), provenance)?;
+        let tensor = SolveRuntimeTensorOperation::Index {
+            destination: destination.id,
+            tensor: tensor.id,
+            indices: indices.iter().map(|index| index.id).collect(),
+        };
+        self.push(SolveOperation::RuntimeTensor { tensor }, provenance);
+        Ok(destination)
+    }
+
+    pub fn runtime_update_element(
+        &mut self,
+        tensor: ProgramRuntimeTensor<'program>,
+        indices: &[ProgramRegister<'program>],
+        element: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<ProgramRuntimeTensor<'program>, SolveProgramConstructionError> {
+        require_provenance(provenance)?;
+        let tensor_type = self.runtime_tensor_type(tensor, provenance)?.clone();
+        self.require_runtime_subscripts(tensor_type.axes().len(), indices, provenance)?;
+        let element_type = self.register_type(element, provenance)?;
+        if !element_type.dimensions().is_empty()
+            || element_type.element_type() != tensor_type.element_type()
+        {
+            return Err(SolveProgramConstructionError::TypeMismatch { provenance });
+        }
+        let destination = self.issue_runtime_tensor(tensor_type, provenance)?;
+        let tensor = SolveRuntimeTensorOperation::UpdateElement {
+            destination: destination.id,
+            tensor: tensor.id,
+            indices: indices.iter().map(|index| index.id).collect(),
+            element: element.id,
+        };
+        self.push(SolveOperation::RuntimeTensor { tensor }, provenance);
+        Ok(destination)
+    }
+
     /// Publish the next function-local tensor result in semantic field order.
     pub fn publish_runtime_tensor(
         &mut self,
@@ -133,6 +180,21 @@ impl<'program> TypedProgramBuilder<'program> {
         let value_type = self.register_type(register, provenance)?;
         if value_type != &SolveValueType::scalar(SolveScalarType::integer(self.arithmetic)) {
             return Err(SolveProgramConstructionError::InvalidTensorAlgebra { provenance });
+        }
+        Ok(())
+    }
+
+    fn require_runtime_subscripts(
+        &self,
+        rank: usize,
+        indices: &[ProgramRegister<'program>],
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        if indices.len() != rank {
+            return Err(SolveProgramConstructionError::InvalidProjection { provenance });
+        }
+        for &index in indices {
+            self.require_runtime_integer(index, provenance)?;
         }
         Ok(())
     }

@@ -116,6 +116,19 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         Ok(Some(LoweredValue::scalar(value_type, result)))
     }
 
+    pub(super) fn runtime_projection_indices(
+        &mut self,
+        subscripts: dae::SubscriptsView<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
+        let indices = super::indexed_values::scalar_index_expressions(subscripts)
+            .ok_or(solve::SolveProgramConstructionError::InvalidProjection { provenance })?;
+        indices
+            .into_iter()
+            .map(|index| self.expression(index)?.only_register(provenance))
+            .collect()
+    }
+
     fn runtime_tensor_extents(
         &mut self,
         tensor: solve::ProgramRuntimeTensor<'program>,

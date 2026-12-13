@@ -5,8 +5,9 @@ use rumoca_ir_solve::{
 };
 
 use super::{
-    EvalFrame, Payload, TypedProgramEvalError, TypedValue, invalid, invalid_error, payload,
-    scalar_element, scalar_integer, tensor::reduce_elements,
+    EvalFrame, Payload, TypedProgramEvalError, TypedValue, element_matches_type,
+    elements::modelica_element_offset, invalid, invalid_error, payload, scalar_element,
+    scalar_integer, tensor::reduce_elements,
 };
 
 /// A tensor with concrete function-local extents and a checked payload.
@@ -18,6 +19,36 @@ pub struct RuntimeTensorValue {
 }
 
 impl RuntimeTensorValue {
+    pub const fn element_type(&self) -> SolveScalarType {
+        self.element_type
+    }
+
+    /// Bind a dense row-major payload for bounds and copy tests.
+    #[cfg(test)]
+    fn from_elements(
+        tensor_type: &SolveRuntimeTensorType,
+        lengths: &[i64],
+        elements: Vec<SolveValueKind>,
+        provenance: Span,
+    ) -> Result<Self, TypedProgramEvalError> {
+        let shape = tensor_type
+            .bind(lengths)
+            .map_err(|error| TypedProgramEvalError::TensorExtents { error, provenance })?;
+        let element_type = tensor_type.element_type();
+        if elements.len() != shape.element_count()
+            || elements
+                .iter()
+                .any(|&element| !element_matches_type(element, element_type))
+        {
+            return invalid("construct runtime tensor payload", provenance);
+        }
+        Ok(Self {
+            shape,
+            element_type,
+            elements: Payload::of(elements),
+        })
+    }
+
     pub fn fill(
         tensor_type: &SolveRuntimeTensorType,
         lengths: &[i64],
@@ -76,6 +107,48 @@ impl RuntimeTensorValue {
             provenance,
         )
     }
+
+    pub fn element(
+        &self,
+        indices: &[i64],
+        provenance: Span,
+    ) -> Result<SolveValueKind, TypedProgramEvalError> {
+        let offset = modelica_element_offset(
+            self.shape.dimensions(),
+            indices,
+            "project runtime tensor element",
+            provenance,
+        )?;
+        self.elements
+            .get(offset)
+            .copied()
+            .ok_or(invalid_error("project runtime tensor element", provenance))
+    }
+
+    /// Update one element while preserving the shape and every shared value.
+    pub fn update_element(
+        mut self,
+        indices: &[i64],
+        element: SolveValueKind,
+        provenance: Span,
+    ) -> Result<Self, TypedProgramEvalError> {
+        let offset = modelica_element_offset(
+            self.shape.dimensions(),
+            indices,
+            "update runtime tensor element",
+            provenance,
+        )?;
+        if !element_matches_type(element, self.element_type) {
+            return invalid("update runtime tensor element", provenance);
+        }
+        let destination = self
+            .elements
+            .make_mut()
+            .get_mut(offset)
+            .ok_or_else(|| invalid_error("update runtime tensor element", provenance))?;
+        *destination = element;
+        Ok(self)
+    }
 }
 
 impl EvalFrame<'_, '_> {
@@ -129,6 +202,31 @@ impl EvalFrame<'_, '_> {
                     .sum(provenance)?;
                 (*destination, value)
             }
+            SolveRuntimeTensorOperation::Index {
+                destination,
+                tensor,
+                indices,
+            } => {
+                let indices = self.runtime_subscripts(indices, provenance)?;
+                let element = self
+                    .read_runtime_tensor(*tensor, provenance)?
+                    .element(&indices, provenance)?;
+                (*destination, element)
+            }
+            SolveRuntimeTensorOperation::UpdateElement {
+                destination,
+                tensor,
+                indices,
+                element,
+            } => {
+                let indices = self.runtime_subscripts(indices, provenance)?;
+                let element = scalar_element(self.read(*element, provenance)?, provenance)?;
+                let value = self
+                    .read_runtime_tensor(*tensor, provenance)?
+                    .clone()
+                    .update_element(&indices, element, provenance)?;
+                return self.write_runtime_tensor(*destination, value, provenance);
+            }
             SolveRuntimeTensorOperation::Publish { output, tensor } => {
                 let value = self.read_runtime_tensor(*tensor, provenance)?.clone();
                 let slot = self
@@ -171,6 +269,17 @@ impl EvalFrame<'_, '_> {
             .and_then(Option::as_ref)
             .ok_or_else(|| invalid_error("read runtime tensor", provenance))
     }
+
+    fn runtime_subscripts(
+        &self,
+        indices: &[rumoca_ir_solve::SolveRegisterId],
+        provenance: Span,
+    ) -> Result<Vec<i64>, TypedProgramEvalError> {
+        indices
+            .iter()
+            .map(|index| scalar_integer(self.read(*index, provenance)?, provenance))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -190,6 +299,30 @@ mod tests {
             Box::new([ExtentConstraint::Flexible, ExtentConstraint::Fixed(3)]),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn dense_runtime_coordinates_use_modelica_indices_and_preserve_shared_values() {
+        let real = |value: f64| SolveValueKind::Real64(value.to_bits());
+        let values = (1..=6).map(|value| real(f64::from(value))).collect();
+        let points =
+            RuntimeTensorValue::from_elements(&points_type(), &[2, 3], values, span()).unwrap();
+        assert_eq!(points.element(&[2, 2], span()).unwrap(), real(5.0));
+        let updated = points
+            .clone()
+            .update_element(&[2, 2], real(8.0), span())
+            .unwrap();
+        assert_eq!(updated.element(&[2, 2], span()).unwrap(), real(8.0));
+        assert_eq!(points.element(&[2, 2], span()).unwrap(), real(5.0));
+        assert!(matches!(
+            points.element(&[1, 0], span()),
+            Err(TypedProgramEvalError::TensorIndexOutOfBounds {
+                axis: 2,
+                index: 0,
+                extent: 3,
+                ..
+            })
+        ));
     }
 
     #[test]

@@ -122,10 +122,12 @@ fn pack_subscripts(
     provenance: DaeProvenance,
 ) -> Result<PackedSelection, DaeConstructionError> {
     let base_type = storage.expr_type(base, provenance)?.clone();
-    if subscripts.len() > base_type.dimensions().len() {
-        return Err(DaeConstructionError::InvalidSubscript {
-            span: provenance.span(),
-        });
+    let runtime = base_type.runtime_axes().is_some();
+    let invalid = || DaeConstructionError::InvalidSubscript {
+        span: provenance.span(),
+    };
+    if subscripts.len() > base_type.rank() || (runtime && subscripts.len() != base_type.rank()) {
+        return Err(invalid());
     }
     let start = storage.expressions.subscripts.len();
     let mut dimensions = Vec::new();
@@ -133,10 +135,12 @@ fn pack_subscripts(
     let mut binder_domain = storage.expr_binder_domain(base, provenance)?;
     for (axis, subscript) in subscripts.into_iter().enumerate() {
         crate::model::check_provenance(source_map, subscript.provenance())?;
-        let axis_extent = base_type.dimensions()[axis];
         let kind = match subscript {
             Subscript::Value { expression, .. } => {
                 let ty = storage.expr_type(expression, provenance)?.clone();
+                if runtime && !ty.is_scalar() {
+                    return Err(invalid());
+                }
                 validate_subscript(storage, expression, ty.is_scalar(), provenance)?;
                 variability = variability.max(storage.expr_variability(expression, provenance)?);
                 binder_domain = merge_binder_domain(
@@ -159,10 +163,14 @@ fn pack_subscripts(
                 PackedSubscriptKind::Index(expression.index())
             }
             Subscript::Whole { .. } => {
-                dimensions.push(axis_extent);
+                let extent = base_type.dimensions().get(axis).ok_or_else(invalid)?;
+                dimensions.push(*extent);
                 PackedSubscriptKind::Whole
             }
             Subscript::Slice { expression, .. } => {
+                if runtime {
+                    return Err(invalid());
+                }
                 validate_subscript(storage, expression, false, provenance)?;
                 dimensions
                     .extend_from_slice(storage.expr_type(expression, provenance)?.dimensions());
@@ -186,7 +194,9 @@ fn pack_subscripts(
         storage.expressions.subscripts.len() - start,
         provenance,
     )?;
-    dimensions.extend_from_slice(&base_type.dimensions()[range.len as usize..]);
+    if !runtime {
+        dimensions.extend_from_slice(&base_type.dimensions()[range.len as usize..]);
+    }
     Ok(PackedSelection {
         value_type: base_type.with_dimensions(dimensions),
         range,

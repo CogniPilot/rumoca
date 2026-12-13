@@ -388,6 +388,29 @@ pub(super) fn runtime_function_value_type<'dae>(
     construction.types(|types| types.derived(value_type, provenance))
 }
 
+fn function_local_type<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    flat: &flat::Model,
+    local: &rumoca_core::FunctionParam,
+    values: &ShapeEnvironment,
+) -> Result<dae::ValueTypeId<'dae>, dae::DaeConstructionError> {
+    let name = VarName::new(&local.name);
+    if let Some(axes) = values.runtime_axes(&name) {
+        return runtime_function_value_type(construction, flat, local, axes);
+    }
+    let shape = values
+        .get(&name)
+        .ok_or(dae::DaeConstructionError::ShapeMismatch { span: local.span })?;
+    function_value_type(
+        construction,
+        flat,
+        local,
+        shape,
+        &mut HashSet::new(),
+        Some((values, &local.name)),
+    )
+}
+
 fn define_function<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     global_coordinates: &HashMap<VarName, Coordinate<'dae>>,
@@ -417,18 +440,8 @@ fn define_function<'dae>(
     }
     for local in &function.locals {
         let provenance = dae::DaeProvenance::source(local.span)?;
-        let shape = certificate
-            .values
-            .get(&VarName::new(&local.name))
-            .ok_or(dae::DaeConstructionError::ShapeMismatch { span: local.span })?;
-        let value_type = function_value_type(
-            construction,
-            functions.flat,
-            local,
-            shape,
-            &mut HashSet::new(),
-            Some((&certificate.values, &local.name)),
-        )?;
+        let value_type =
+            function_local_type(construction, functions.flat, local, &certificate.values)?;
         let value = construction.functions(|functions| {
             functions.local(
                 &reservation,

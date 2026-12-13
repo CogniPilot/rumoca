@@ -948,7 +948,7 @@ fn validate_function_assignment_target(
             ));
         }
     };
-    if context.shapes.get(&target).is_none() {
+    if context.shapes.get(&target).is_none() && context.shapes.runtime_axes(&target).is_none() {
         return Err(ToDaeError::unsupported_flat(
             "function assignment target",
             format!(

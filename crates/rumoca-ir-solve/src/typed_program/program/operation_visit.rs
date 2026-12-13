@@ -112,8 +112,10 @@ impl SolveOperation {
             Self::RuntimeTensor { tensor } => match tensor {
                 SolveRuntimeTensorOperation::Fill { .. }
                 | SolveRuntimeTensorOperation::Constrain { .. }
+                | SolveRuntimeTensorOperation::UpdateElement { .. }
                 | SolveRuntimeTensorOperation::Publish { .. } => {}
                 SolveRuntimeTensorOperation::Size { destination, .. }
+                | SolveRuntimeTensorOperation::Index { destination, .. }
                 | SolveRuntimeTensorOperation::Sum { destination, .. } => visit(*destination),
             },
             Self::AssignedConditional { program } => {
@@ -177,10 +179,18 @@ fn visit_runtime_tensor_inputs(
         } => {
             visit_register_then_list(*element, lengths, visit);
         }
+        SolveRuntimeTensorOperation::UpdateElement {
+            element, indices, ..
+        } => {
+            visit_register_then_list(*element, indices, visit);
+        }
         SolveRuntimeTensorOperation::Size { axis, .. } => visit(*axis),
         SolveRuntimeTensorOperation::Constrain { .. }
         | SolveRuntimeTensorOperation::Sum { .. }
         | SolveRuntimeTensorOperation::Publish { .. } => {}
+        SolveRuntimeTensorOperation::Index { indices, .. } => {
+            indices.iter().copied().for_each(visit)
+        }
     }
 }
 

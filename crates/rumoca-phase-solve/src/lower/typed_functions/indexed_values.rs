@@ -2,6 +2,18 @@
 
 use super::*;
 
+pub(super) fn scalar_index_expressions<'dae>(
+    subscripts: dae::SubscriptsView<'dae>,
+) -> Option<Vec<dae::ExprId<'dae>>> {
+    subscripts
+        .iter()
+        .map(|subscript| match subscript {
+            dae::SubscriptView::Index { expression, .. } => Some(expression),
+            _ => None,
+        })
+        .collect()
+}
+
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     pub(super) fn index(
         &mut self,
@@ -10,6 +22,17 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         subscripts: dae::SubscriptsView<'dae>,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        let base_type = self
+            .view
+            .expression(base)
+            .and_then(|expression| self.view.value_type(expression.value_type_id()))
+            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+        if base_type.runtime_axes().is_some() {
+            let base = self.expression(base)?.only_runtime_tensor(at)?;
+            let indices = self.runtime_projection_indices(subscripts, at)?;
+            let result = self.builder.runtime_index(base, &indices, at)?;
+            return Ok(LoweredValue::scalar(value_type, result));
+        }
         if self.needs_indexed_slice(subscripts) {
             return self.indexed_slice(value_type, base, subscripts, at);
         }
@@ -63,17 +86,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let result = self.builder.project_view(base.leaves[0], &axes, at)?;
             return Ok(LoweredValue::scalar(value_type, result));
         }
-        let index_expressions = subscripts
-            .iter()
-            .map(|subscript| {
-                let dae::SubscriptView::Index { expression, .. } = subscript else {
-                    return Err(solve::SolveProgramConstructionError::InvalidProjection {
-                        provenance: at,
-                    });
-                };
-                Ok(expression)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let index_expressions = scalar_index_expressions(subscripts)
+            .ok_or(solve::SolveProgramConstructionError::InvalidProjection { provenance: at })?;
         let static_indices = self.literal_indices(&index_expressions);
         // A literal subscript of a leaf with more axes than subscripts (one
         // field column of an array of records) selects a view, whose index axes
@@ -147,17 +161,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         subscripts: dae::SubscriptsView<'dae>,
         at: rumoca_core::Span,
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
-        let index_expressions = subscripts
-            .iter()
-            .map(|subscript| match subscript {
-                dae::SubscriptView::Index { expression, .. } => Ok(expression),
-                dae::SubscriptView::Whole { .. } | dae::SubscriptView::Slice { .. } => {
-                    Err(solve::SolveProgramConstructionError::InvalidTensorAlgebra {
-                        provenance: at,
-                    })
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let index_expressions = scalar_index_expressions(subscripts)
+            .ok_or(solve::SolveProgramConstructionError::InvalidTensorAlgebra { provenance: at })?;
         if let Some(indices) = self
             .literal_indices(&index_expressions)
             .filter(|indices| self.builder.element_in_bounds(base, indices))

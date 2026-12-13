@@ -20,17 +20,7 @@ impl ProgramLowerer<'_, '_> {
             } => {
                 let output = self.runtime_tensor_cell(*destination)?;
                 let lengths = self.packed_tape(lengths, "runtime tensor lengths")?;
-                let element = self.register(*element)?.clone();
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let value = self.load_scalar(&element, zero)?;
-                let bits = match scalar_cranelift_type(element.value_type.element_type()) {
-                    types::F32 => {
-                        let bits = self.builder.ins().bitcast(types::I32, self.flags, value);
-                        self.builder.ins().uextend(types::I64, bits)
-                    }
-                    types::F64 => self.builder.ins().bitcast(types::I64, self.flags, value),
-                    _ => value,
-                };
+                let bits = self.runtime_element_bits(*element)?;
                 (
                     fill_native as *const () as usize,
                     vec![arena, source, output, bits, lengths],
@@ -56,14 +46,40 @@ impl ProgramLowerer<'_, '_> {
                 let axis = self.register(*axis)?.clone();
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let axis = self.load_scalar(&axis, zero)?;
-                return self.read_runtime_tensor(*destination, *tensor, axis);
+                let unused = self.builder.ins().iconst(self.pointer_type, 0);
+                return self.read_runtime_tensor(*destination, *tensor, axis, unused);
             }
             Op::Sum {
                 destination,
                 tensor,
             } => {
-                let unused = self.builder.ins().iconst(types::I64, 0);
-                return self.read_runtime_tensor(*destination, *tensor, unused);
+                let axis = self.builder.ins().iconst(types::I64, 0);
+                let indices = self.builder.ins().iconst(self.pointer_type, 0);
+                return self.read_runtime_tensor(*destination, *tensor, axis, indices);
+            }
+            Op::Index {
+                destination,
+                tensor,
+                indices,
+            } => {
+                let indices = self.packed_tape(indices, "runtime tensor indices")?;
+                let axis = self.builder.ins().iconst(types::I64, 0);
+                return self.read_runtime_tensor(*destination, *tensor, axis, indices);
+            }
+            Op::UpdateElement {
+                destination,
+                tensor,
+                indices,
+                element,
+            } => {
+                let input = self.runtime_tensor_cell(*tensor)?;
+                let output = self.runtime_tensor_cell(*destination)?;
+                let indices = self.packed_tape(indices, "runtime tensor update indices")?;
+                let bits = self.runtime_element_bits(*element)?;
+                (
+                    update_native as *const () as usize,
+                    vec![arena, source, input, output, indices, bits],
+                )
             }
             Op::Publish { output, tensor } => {
                 let cell = self
@@ -88,6 +104,7 @@ impl ProgramLowerer<'_, '_> {
         destination: solve::SolveRegisterId,
         tensor: SolveRuntimeTensorId,
         axis: Value,
+        indices: Value,
     ) -> Result<(), CompileError> {
         let input = self.runtime_tensor_cell(tensor)?;
         let result = create_tape(self.builder, self.pointer_type, 1)?;
@@ -98,7 +115,7 @@ impl ProgramLowerer<'_, '_> {
             .iconst(self.pointer_type, self.operation as i64);
         self.emit_runtime_tensor_primitive(
             read_native as *const () as usize,
-            &[arena, source, input, axis, result],
+            &[arena, source, input, axis, indices, result],
         );
         let destination = self.register(destination)?.clone();
         let kind = scalar_cranelift_type(destination.value_type.element_type());
@@ -141,6 +158,25 @@ impl ProgramLowerer<'_, '_> {
             .nth(tensor.index())
             .ok_or_else(layout_error)?;
         cell_pointer(self.builder, self.tape, cell, "runtime tensor register")
+    }
+
+    fn runtime_element_bits(
+        &mut self,
+        register: solve::SolveRegisterId,
+    ) -> Result<Value, CompileError> {
+        let element = self.register(register)?.clone();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let value = self.load_scalar(&element, zero)?;
+        Ok(
+            match scalar_cranelift_type(element.value_type.element_type()) {
+                types::F32 => {
+                    let bits = self.builder.ins().bitcast(types::I32, self.flags, value);
+                    self.builder.ins().uextend(types::I64, bits)
+                }
+                types::F64 => self.builder.ins().bitcast(types::I64, self.flags, value),
+                _ => value,
+            },
+        )
     }
 
     fn copy_runtime_tensor(&mut self, source: Value, output: Value) {
@@ -188,7 +224,21 @@ unsafe extern "C" fn fill_native(
     };
     // SAFETY: the emitted typed fill packs exactly these Integer registers.
     let extents = unsafe { std::slice::from_raw_parts(extents, lengths.len()) };
-    let element = match tensor_type.element_type() {
+    let element = element_from_bits(tensor_type.element_type(), bits);
+    let span = operation.provenance();
+    match RuntimeTensorValue::fill(tensor_type, extents, element, span) {
+        Ok(tensor) => {
+            // SAFETY: the arena is exclusively leased for this call. Borrow
+            // only the descriptor map, disjoint from the packed extent tape.
+            unsafe { &mut (*scratch).runtime_tensors }.insert(output, tensor);
+            0
+        }
+        Err(error) => super::super::native_fault::runtime_tensor(error, span),
+    }
+}
+
+fn element_from_bits(element: solve::SolveScalarType, bits: u64) -> SolveValueKind {
+    match element {
         solve::SolveScalarType::Real {
             format: solve::SolveRealFormat::Binary32,
         } => SolveValueKind::Real32(bits as u32),
@@ -197,13 +247,42 @@ unsafe extern "C" fn fill_native(
         } => SolveValueKind::Real64(bits),
         solve::SolveScalarType::Integer(_) => SolveValueKind::Integer(bits as i64),
         solve::SolveScalarType::Boolean => SolveValueKind::Boolean(bits != 0),
+    }
+}
+
+unsafe extern "C" fn update_native(
+    scratch: *mut scratch::NativeScratch,
+    operation: *const solve::SolveSpannedOperation,
+    input: usize,
+    output: usize,
+    coordinates: *const i64,
+    bits: u64,
+) -> u8 {
+    if scratch.is_null() {
+        return status::NATIVE_BODY_FAILURE;
+    }
+    // SAFETY: the emitted call uses the originating pinned operation.
+    let Some(operation) = (unsafe { operation.as_ref() }) else {
+        return status::NATIVE_BODY_FAILURE;
+    };
+    let solve::SolveOperation::RuntimeTensor {
+        tensor: Op::UpdateElement { indices, .. },
+    } = operation.operation()
+    else {
+        return status::NATIVE_BODY_FAILURE;
+    };
+    // SAFETY: the previously packed Integer coordinates are disjoint from
+    // the descriptor map owned by this live scratch invocation.
+    let indices = unsafe { std::slice::from_raw_parts(coordinates, indices.len()) };
+    let tensors = unsafe { &mut (*scratch).runtime_tensors };
+    let Some(tensor) = tensors.get(&input).cloned() else {
+        return status::NATIVE_BODY_FAILURE;
     };
     let span = operation.provenance();
-    match RuntimeTensorValue::fill(tensor_type, extents, element, span) {
+    let element = element_from_bits(tensor.element_type(), bits);
+    match tensor.update_element(indices, element, span) {
         Ok(tensor) => {
-            // SAFETY: the arena is exclusively leased for this call. Borrow
-            // only the descriptor map, disjoint from the packed extent tape.
-            unsafe { &mut (*scratch).runtime_tensors }.insert(output, tensor);
+            tensors.insert(output, tensor);
             0
         }
         Err(error) => super::super::native_fault::runtime_tensor(error, span),
@@ -246,6 +325,7 @@ unsafe extern "C" fn read_native(
     operation: *const solve::SolveSpannedOperation,
     input: usize,
     axis: i64,
+    coordinates: *const i64,
     output: *mut u64,
 ) -> u8 {
     if scratch.is_null() {
@@ -269,6 +349,13 @@ unsafe extern "C" fn read_native(
         solve::SolveOperation::RuntimeTensor {
             tensor: Op::Sum { .. },
         } => tensor.sum(span),
+        solve::SolveOperation::RuntimeTensor {
+            tensor: Op::Index { indices, .. },
+        } => {
+            // SAFETY: the emitted index reads its exact packed Integer operands.
+            let coordinates = unsafe { std::slice::from_raw_parts(coordinates, indices.len()) };
+            tensor.element(coordinates, span)
+        }
         _ => return status::NATIVE_BODY_FAILURE,
     };
     match result {
@@ -286,7 +373,12 @@ unsafe extern "C" fn read_native(
             *output = value as u64;
             0
         }
-        Ok(SolveValueKind::Boolean(_)) => status::NATIVE_BODY_FAILURE,
+        Ok(SolveValueKind::Boolean(value)) => {
+            let mut bytes = [0; 8];
+            bytes[0] = u8::from(value);
+            *output = u64::from_ne_bytes(bytes);
+            0
+        }
         Err(error) => super::super::native_fault::runtime_tensor(error, span),
     }
 }

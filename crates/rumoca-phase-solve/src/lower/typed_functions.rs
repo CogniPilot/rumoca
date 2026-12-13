@@ -291,6 +291,16 @@ impl<'program, 'dae> LoweredValue<'program, 'dae> {
         Self::fixed(value_type, vec![register])
     }
 
+    fn only_runtime_tensor(
+        &self,
+        provenance: rumoca_core::Span,
+    ) -> Result<solve::ProgramRuntimeTensor<'program>, solve::SolveProgramConstructionError> {
+        let ([], [tensor]) = (self.leaves.as_slice(), self.runtime_tensors.as_slice()) else {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface { provenance });
+        };
+        Ok(*tensor)
+    }
+
     fn only_register(
         &self,
         provenance: rumoca_core::Span,
@@ -1607,7 +1617,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let base_value = self.expression(base)?;
-        let base = base_value.only_register(at)?;
         let mut value_register = value.only_register(at)?;
         let base_scalar = self
             .view
@@ -1631,6 +1640,19 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 at,
             )?;
         }
+        if !base_value.runtime_tensors.is_empty() {
+            let base = base_value.only_runtime_tensor(at)?;
+            let indices = self.runtime_projection_indices(subscripts, at)?;
+            let tensor = self
+                .builder
+                .runtime_update_element(base, &indices, value_register, at)?;
+            return Ok(LoweredValue {
+                value_type,
+                leaves: Vec::new(),
+                runtime_tensors: vec![tensor],
+            });
+        }
+        let base = base_value.only_register(at)?;
         let result = if self.needs_indexed_slice(subscripts) {
             let dimensions = self
                 .view

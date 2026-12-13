@@ -1012,6 +1012,7 @@ pub(super) fn validate_subscript<'dae>(
         ty.scalar_type(),
         ScalarType::Integer | ScalarType::Enumeration
     ) && scalar_matches
+        && ty.runtime_axes().is_none()
     {
         return Ok(());
     }

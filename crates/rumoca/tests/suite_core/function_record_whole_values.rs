@@ -1150,7 +1150,7 @@ equation
 end RuntimeSizedRecord;
 "#;
 
-fn assert_runtime_record_results(source: &str) {
+fn assert_runtime_record_results(source: &str, expected: [f64; 2]) {
     let compiled = Compiler::new()
         .model("RuntimeSizedRecord")
         .compile_str(source, "RuntimeSizedRecord.mo")
@@ -1181,14 +1181,14 @@ fn assert_runtime_record_results(source: &str) {
             .position(|name| name == "observed")
             .unwrap();
         let values = &result.data[observed];
-        assert_eq!(values.first(), Some(&15.0), "{execution_policy:?}");
-        assert_eq!(values.last(), Some(&22.0), "{execution_policy:?}");
+        assert_eq!(values.first(), Some(&expected[0]), "{execution_policy:?}");
+        assert_eq!(values.last(), Some(&expected[1]), "{execution_policy:?}");
     }
 }
 
 #[test]
 fn runtime_record_results_keep_the_extents_of_each_invocation() {
-    assert_runtime_record_results(RUNTIME_SIZED_RECORD);
+    assert_runtime_record_results(RUNTIME_SIZED_RECORD, [15.0, 22.0]);
 
     let compiler = Compiler::new().model("RuntimeSizedRecord");
     let wrong_extent = RUNTIME_SIZED_RECORD.replace("fill(2.0, n, 3)", "fill(2.0, n, 4)");
@@ -1201,7 +1201,7 @@ fn runtime_record_results_keep_the_extents_of_each_invocation() {
 #[test]
 fn runtime_record_fields_accept_more_general_axis_declarations() {
     let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[:, :]");
-    assert_runtime_record_results(&source);
+    assert_runtime_record_results(&source, [15.0, 22.0]);
 }
 
 #[test]
@@ -1231,4 +1231,19 @@ fn runtime_record_fields_check_declared_axes_against_concrete_extents() {
             "{execution_policy:?}: {error}"
         );
     }
+}
+
+#[test]
+fn runtime_record_field_copies_preserve_the_original_after_indexed_updates() {
+    let source = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n, 3] := 4.0;
+    result := sample.points[n, 3] + points[n, 3] * n * 3 + size(sample.offsets, 1);",
+    );
+    assert_runtime_record_results(&source, [29.0, 42.0]);
 }

@@ -58,6 +58,40 @@ impl ShapeEnvironment {
     }
 }
 
+/// A colon-sized local whose whole-value sources all use the runtime
+/// descriptor representation. Element writes preserve this declaration.
+pub(super) fn runtime_local_axes(
+    local: &rumoca_core::FunctionParam,
+    statements: &[rumoca_core::Statement],
+    values: &ShapeEnvironment,
+) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
+    if !super::record_fields::has_colon(local) {
+        return Ok(None);
+    }
+    let mut sources = local
+        .default
+        .iter()
+        .chain(expression_rules::whole_array_assignments(
+            statements,
+            &local.name,
+        ));
+    let Some(first) = sources.next() else {
+        return Ok(None);
+    };
+    let Some(actual) = values.runtime_expression_axes(first)? else {
+        return Ok(None);
+    };
+    let declared = field_axes(local, values)?;
+    check_field_axes(local, &declared, &actual)?;
+    for source in sources {
+        let Some(actual) = values.runtime_expression_axes(source)? else {
+            return Ok(None);
+        };
+        check_field_axes(local, &declared, &actual)?;
+    }
+    Ok(Some(declared))
+}
+
 pub(super) fn field_axes(
     field: &rumoca_core::FunctionParam,
     values: &ShapeEnvironment,

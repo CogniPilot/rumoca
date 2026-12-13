@@ -22,6 +22,21 @@ pub(in crate::construction) fn call_free_expression_shape(
     expression_shape(expression, values, &mut reject_shape_call).ok()
 }
 
+pub(super) fn whole_array_assignments<'body>(
+    statements: &'body [rumoca_core::Statement],
+    name: &'body str,
+) -> impl Iterator<Item = &'body Expression> {
+    statements.iter().filter_map(move |statement| {
+        let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
+            return None;
+        };
+        let [part] = comp.parts() else {
+            return None;
+        };
+        (part.ident == name && part.subs.is_empty()).then_some(value)
+    })
+}
+
 /// The shape this scope proves for one assignment target, after its subscripts.
 ///
 /// MLS §11.2.1 writes the left-hand side as a component reference with
@@ -52,22 +67,28 @@ pub(super) type FunctionResultShape<'scope> = dyn FnMut(
 
 fn reference_shape(
     name: &rumoca_core::Reference,
+    subscripts: &[Subscript],
     values: &ShapeEnvironment,
     span: Span,
 ) -> Result<ValueShape, ToDaeError> {
-    if values.is_source_comprehension_binder(name) {
-        return Ok(Vec::new());
+    if let Some(axes) = values.runtime_axes(name.var_name()) {
+        return runtime_element_shape(axes.len(), subscripts, values, span);
     }
-    if values.is_enumeration_literal_name(name.var_name()) {
-        return values
+    let unresolved = || ToDaeError::unresolved_reference(name.as_str(), span);
+    let shape = if values.is_source_comprehension_binder(name) {
+        Vec::new()
+    } else if values.is_enumeration_literal_name(name.var_name()) {
+        values
             .is_enumeration_literal(name)
             .then(Vec::new)
-            .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span));
-    }
-    values
-        .get(name.var_name())
-        .cloned()
-        .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span))
+            .ok_or_else(unresolved)?
+    } else {
+        values
+            .get(name.var_name())
+            .cloned()
+            .ok_or_else(unresolved)?
+    };
+    apply_subscripts(shape, subscripts, values)
 }
 
 pub(super) fn expression_shape(
@@ -80,13 +101,13 @@ pub(super) fn expression_shape(
         Expression::Literal { .. } => Ok(Vec::new()),
         Expression::VarRef {
             name, subscripts, ..
-        } => {
-            let shape = reference_shape(name, values, span)?;
-            apply_subscripts(shape, subscripts, values)
-        }
+        } => reference_shape(name, subscripts, values, span),
         Expression::Index {
             base, subscripts, ..
         } => {
+            if let Some(axes) = values.runtime_expression_axes(base)? {
+                return runtime_element_shape(axes.len(), subscripts, values, span);
+            }
             let shape = expression_shape(base, values, function_result)?;
             apply_subscripts(shape, subscripts, values)
         }
@@ -1038,6 +1059,33 @@ fn binary_shape(
             Ok(lhs)
         }
     }
+}
+
+fn runtime_element_shape(
+    rank: usize,
+    subscripts: &[Subscript],
+    values: &ShapeEnvironment,
+    span: Span,
+) -> Result<ValueShape, ToDaeError> {
+    let unsupported = || {
+        ToDaeError::unsupported_flat(
+            "function shape proof",
+            "runtime tensor element access requires one scalar subscript per axis",
+            span,
+        )
+    };
+    if subscripts.len() != rank {
+        return Err(unsupported());
+    }
+    for subscript in subscripts {
+        match subscript {
+            Subscript::Index { .. } => {}
+            Subscript::Expr { expr, .. }
+                if expression_shape(expr, values, &mut reject_shape_call)?.is_empty() => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(Vec::new())
 }
 
 fn apply_subscripts(

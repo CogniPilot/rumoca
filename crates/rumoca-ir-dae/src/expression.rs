@@ -283,6 +283,8 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         let accepts_runtime_tensor = matches!(
             node,
             ExprNode::Record { .. }
+                | ExprNode::Index { .. }
+                | ExprNode::ArrayUpdate { .. }
                 | ExprNode::Builtin {
                     builtin: PureBuiltin::Size | PureBuiltin::Sum,
                     ..
