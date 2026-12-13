@@ -388,6 +388,7 @@ mod record_array_value_equations;
 mod record_constructor_final_fields;
 mod recursive_functions;
 mod redeclare_value_scope_selection;
+mod redeclared_modifier_layers;
 mod redeclared_package_constants;
 mod reduced_state_charts;
 mod refresh_execution_order;

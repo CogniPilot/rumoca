@@ -521,6 +521,7 @@ fn process_single_component(
         source_modification_final_flags: Vec::new(),
         source_modification_redeclare_flags: Vec::new(),
         constraining_modifications: Vec::new(),
+        applied_constraint: None,
         modifications: IndexMap::default(),
         location: comp_location,
         condition,

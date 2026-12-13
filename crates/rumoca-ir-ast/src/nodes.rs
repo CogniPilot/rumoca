@@ -162,6 +162,12 @@ pub struct Component {
     /// when the component is instantiated (MLS §7.3.2).
     #[serde(default)]
     pub constraining_modifications: Vec<ExtendModification>,
+    /// The constraining clause's inputs as they stood when it was applied
+    /// (MLS §7.3.2), each argument whole. A redeclaration discards what both
+    /// the replaced declaration and the clause wrote, and applies these again
+    /// through the same step as the first time (#1001).
+    #[serde(default)]
+    pub applied_constraint: Option<AppliedConstraint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +264,7 @@ impl Component {
             has_unapplied_redeclare: false,
             constrainedby: None,
             constraining_modifications: Vec::new(),
+            applied_constraint: None,
             is_structural: false,
         }
     }
@@ -624,6 +631,24 @@ pub struct Extend {
     pub is_protected: bool,
     /// Optional annotation clause.
     pub annotation: Vec<Expression>,
+}
+
+/// A constraining clause as it was applied to a component (MLS §7.3.2).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AppliedConstraint {
+    /// Its value arguments, by target, each with its `each` and `final`.
+    pub arguments: Vec<ConstraintArgument>,
+    /// Its source arguments, nested modifications and redeclarations included.
+    pub sources: Vec<ExtendModification>,
+}
+
+/// One value argument of a constraining clause.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstraintArgument {
+    pub target: String,
+    pub value: Expression,
+    pub each: bool,
+    pub final_: bool,
 }
 
 /// A modification item in an extends clause.

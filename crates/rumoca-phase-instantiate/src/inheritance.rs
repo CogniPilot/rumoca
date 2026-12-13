@@ -1607,7 +1607,9 @@ fn merge_class_content(
                 tree.name_map.get(short_name).copied()
             });
 
-            // MLS §7.3.2: the replacement keeps the constraining-clause modifiers.
+            // MLS §7.3.2: the replacement keeps the constraining-clause modifiers,
+            // not the replaced declaration's own (#1001).
+            crate::component_redeclarations::drop_replaced_declaration_modifiers(comp);
             activate_constrainedby_defaults(tree, comp)?;
         }
     }
@@ -1739,12 +1741,27 @@ pub(super) fn activate_constrainedby_defaults(
     let mut inserts: Vec<(String, ast::Expression)> = Vec::new();
     let mut prefixed_keys: Vec<String> = Vec::new();
 
+    let mut arguments = Vec::new();
     for (key, value) in &comp.modifications {
         let Some(target_name) = key.strip_prefix(rumoca_core::CONSTRAINEDBY_MOD_PREFIX) else {
             continue;
         };
         prefixed_keys.push(key.clone());
         inserts.push((target_name.to_string(), value.clone()));
+        arguments.push(ast::ConstraintArgument {
+            target: target_name.to_string(),
+            value: value.clone(),
+            each: comp.each_modifications.contains(key),
+            final_: comp.final_attributes.contains(key),
+        });
+    }
+    // Kept whole, so a redeclaration can apply the clause again through this
+    // same step (#1001).
+    if !arguments.is_empty() || !comp.constraining_modifications.is_empty() {
+        comp.applied_constraint = Some(ast::AppliedConstraint {
+            arguments,
+            sources: comp.constraining_modifications.clone(),
+        });
     }
 
     for modification in std::mem::take(&mut comp.constraining_modifications) {
