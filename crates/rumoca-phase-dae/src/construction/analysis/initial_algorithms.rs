@@ -28,7 +28,10 @@
 //!   of the value it holds when initialization finishes. MLS §8.6 lets an
 //!   initial section determine a discrete-time variable, and the equation
 //!   section keeps its own owner for every later instant, so the two are
-//!   different partitions rather than two owners of one coordinate.
+//!   different partitions rather than two owners of one coordinate;
+//! * a scalar state with a free initial value contributes an initialization
+//!   residual equating that coordinate to its replayed expression. The value
+//!   must be safe to evaluate each time the initialization system needs it.
 //!
 //! A zero-output call statement to a collected function is replayed the same
 //! way once its body is proven to have no effect other than raising
@@ -37,9 +40,8 @@
 //! states that acceptance contract and rejects every call outside it by name.
 //!
 //! Every other written coordinate keeps a typed rejection: the initialization
-//! system has no checked owner that solves for a state, algebraic, output, or
-//! input coordinate from an algorithm, and inventing one would replace a
-//! missing capability with an unproven guess.
+//! system has no checked owner that solves for an algebraic, output, or input
+//! coordinate from an algorithm.
 mod checking_calls;
 mod element_definitions;
 mod loops;
@@ -60,6 +62,8 @@ pub(super) struct InitialAlgorithmAnalysis {
     /// Initialization-instant value of each discrete-time coordinate the
     /// section assigns, with every earlier assignment already substituted.
     pub(super) discrete_values: HashMap<VarName, InitialDiscreteValue>,
+    /// Residual-defined initial state values after replay of their assignments.
+    pub(super) state_values: HashMap<VarName, ReplayedValue>,
     pub(super) assertions: Vec<flat::AssertEquation>,
 }
 
@@ -338,6 +342,8 @@ enum InitialTarget {
     Parameter(Expression),
     /// MLS §8.6 discrete-time initial value; the initialization system owns it.
     Discrete(InitialDiscreteValue),
+    /// MLS §8.6 initial state value; an initialization residual determines it.
+    State(ReplayedValue),
 }
 
 /// Prove the statement grammar of every initial algorithm section.
@@ -463,6 +469,7 @@ pub(super) fn analyze_initial_algorithms(
     let mut analysis = InitialAlgorithmAnalysis {
         parameters: HashMap::new(),
         discrete_values: HashMap::new(),
+        state_values: HashMap::new(),
         assertions: Vec::new(),
     };
     for algorithm in &flat.initial_algorithms {
@@ -488,6 +495,10 @@ pub(super) fn analyze_initial_algorithms(
                 }
                 InitialTarget::Discrete(value) => analysis
                     .discrete_values
+                    .insert(target.clone(), value)
+                    .is_some(),
+                InitialTarget::State(value) => analysis
+                    .state_values
                     .insert(target.clone(), value)
                     .is_some(),
             };
@@ -577,16 +588,47 @@ fn plan_initial_target(
             plan_initial_discrete_value(flat, roles, states, target, value)
                 .map(InitialTarget::Discrete)
         }
+        PlannedRole::State => {
+            plan_initial_state_value(flat, roles, states, target, value).map(InitialTarget::State)
+        }
         role => Err(unsupported(
             format!(
                 "initial algorithm target `{target}` has role {role:?}; the initialization \
                  system owns an algorithm-determined coordinate only as a `parameter` declared \
-                 `fixed = false` or as a discrete-time coordinate, because a state, algebraic, \
-                 output, or input coordinate is solved from residual rows rather than assigned"
+                 `fixed = false`, a discrete-time coordinate, or a scalar state with a free \
+                 initial value. An algebraic, output, or input coordinate is solved from \
+                 residual rows rather than assigned"
             ),
             value.span,
         )),
     }
+}
+
+fn plan_initial_state_value(
+    flat: &flat::Model,
+    roles: &HashMap<VarName, PlannedRole>,
+    states: &HashSet<VarName>,
+    target: &VarName,
+    value: ReplayedValue,
+) -> Result<ReplayedValue, ToDaeError> {
+    let variable = &flat.variables[target];
+    if !variable.dims.is_empty() {
+        return Err(unsupported(
+            format!(
+                "state `{target}` is an array; an initial algorithm needs a scalar state target"
+            ),
+            value.span,
+        ));
+    }
+    if variable.fixed_uniform() == Some(true) || variable.binding.is_some() {
+        return Err(unsupported(
+            format!("state `{target}` already has a fixed start or declaration binding"),
+            value.span,
+        ));
+    }
+    reject_unsettled_reads(flat, &value.expression, target, roles)?;
+    validate_expression(&value.expression, roles, states)?;
+    Ok(value)
 }
 
 /// Prove that one replayed discrete target is a coordinate the initialization
@@ -708,8 +750,7 @@ fn reject_unsettled_reads(
         return Err(unsupported(
             format!(
                 "`{target}` is determined by a call to the impure function `{}`; the \
-                 initialization system applies an algorithm-determined discrete value \
-                 until it stops changing, which an impure call never does",
+                 initialization system may evaluate the replayed value more than once",
                 function.name
             ),
             *span,
@@ -730,7 +771,7 @@ fn reject_unsettled_reads(
             return Err(unsupported(
                 format!(
                     "`{target}` is determined from `{referenced}`, which has no proven value at \
-                     the initialization instant; an algorithm-determined discrete coordinate \
+                     the initialization instant; an algorithm-determined initial value \
                      reads only `time`, parameters, and constants"
                 ),
                 *span,
@@ -783,9 +824,9 @@ fn reject_runtime_reads(
 
 /// One replayed coordinate value and the statement that last wrote it.
 #[derive(Clone)]
-struct ReplayedValue {
-    expression: Expression,
-    span: Span,
+pub(in crate::construction) struct ReplayedValue {
+    pub(in crate::construction) expression: Expression,
+    pub(in crate::construction) span: Span,
 }
 
 type ReplayValues = HashMap<VarName, ReplayedValue>;
