@@ -158,17 +158,10 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
-    families
+    let specialized_frames = families
         .link_demands(&table, [], Default::default())
         .unwrap();
-    let specialized_frames = families.specialized_host_frames();
-    assert!(specialized_frames[0] > 0);
-    assert!(
-        table
-            .host_workspace_bytes_with_specializations(&specialized_frames)
-            .unwrap()
-            >= table.host_workspace_bytes().unwrap()
-    );
+    assert!(table.host_workspace_bytes(&specialized_frames).unwrap() > 0);
     for symbol in ["0_reads_0_b2_0", "0_reads_0_b2_1"] {
         let owner = families
             .owners()

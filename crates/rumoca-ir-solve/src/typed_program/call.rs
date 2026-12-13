@@ -38,7 +38,9 @@ use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
 use execution_reads::ExecutionReads;
 pub(super) use recursion::visit_calls;
-pub use recursion::{SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember};
+pub use recursion::{
+    SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
+};
 pub use sites::SolveCallSiteCount;
 pub(super) use view::SolvePureCallTableView;
 

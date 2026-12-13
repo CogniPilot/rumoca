@@ -33,6 +33,7 @@ pub use call::{
     SolvePureCallWireError, SolvePureCallWireScope, SolveRecursionProfile, SolveRecursiveGroup,
     SolveRecursiveMember, SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing,
     SolveScalarInput, SolveScalarOutput, SolveTrialFaultClear, SolveTrialFaultCode,
+    SpecializedFrames,
 };
 pub use demand::{SolveLiveness, SolveOutputDemand, visit_demanded_calls, visit_demanded_reads};
 pub use entry::{

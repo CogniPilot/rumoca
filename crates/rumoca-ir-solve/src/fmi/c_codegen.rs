@@ -128,7 +128,7 @@ impl FmiCCodegenView {
     pub fn workspace(
         &self,
         scalar_registers: usize,
-        specialized_frames: &[u64],
+        specialized_frames: &crate::SpecializedFrames<'_>,
         events: Option<&super::EventWorkspace>,
     ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
         let event_bytes = match events {
@@ -137,7 +137,7 @@ impl FmiCCodegenView {
         };
         let typed_bytes = self
             .pure_calls()
-            .host_workspace_bytes_with_specializations(specialized_frames)
+            .host_workspace_bytes(specialized_frames)
             .map_err(Some)?;
         let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
         let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;

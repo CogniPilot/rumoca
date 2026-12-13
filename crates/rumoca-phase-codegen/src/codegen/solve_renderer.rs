@@ -222,12 +222,13 @@ impl SolveTemplateRenderer {
         let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
         let fixed_booleans = component.immutable_boolean_parameters().collect();
-        let pure_calls = super::pure_call_families::PureCallFamilies::for_model_with_booleans(
-            component.pure_calls(),
-            component.problem(),
-            component.artifacts(),
-            &fixed_booleans,
-        )?;
+        let (pure_calls, specialized_frames) =
+            super::pure_call_families::PureCallFamilies::for_model_with_booleans(
+                component.pure_calls(),
+                component.problem(),
+                component.artifacts(),
+                &fixed_booleans,
+            )?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -268,7 +269,7 @@ impl SolveTemplateRenderer {
         let workspace = component
             .workspace(
                 assignment_registers.max(tangent_registers).max(1),
-                &pure_calls.specialized_host_frames(),
+                &specialized_frames,
                 event_workspace.as_ref(),
             )
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;

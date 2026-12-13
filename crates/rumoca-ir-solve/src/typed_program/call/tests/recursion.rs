@@ -410,5 +410,13 @@ fn host_workspace_reserves_the_larger_directional_frame() {
         .host_frame_bytes()
         .unwrap();
     assert!(directional > primal);
-    assert_eq!(table.host_workspace_bytes(), Ok(directional as usize));
+    assert!(crate::SpecializedFrames::from_linked_owners(&table, vec![]).is_none());
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![0]).unwrap();
+    assert_eq!(
+        table.host_workspace_bytes(&frames),
+        Ok(directional as usize)
+    );
+    let larger = directional + 8;
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger]).unwrap();
+    assert_eq!(table.host_workspace_bytes(&frames), Ok(larger as usize));
 }

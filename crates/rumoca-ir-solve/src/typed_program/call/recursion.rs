@@ -430,6 +430,24 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
     }
 }
 
+/// The linked per-owner frame maxima for one pure-call table.
+pub struct SpecializedFrames<'a> {
+    table: &'a crate::SolvePureCallTable,
+    frames: Box<[u64]>,
+}
+
+impl<'a> SpecializedFrames<'a> {
+    pub fn from_linked_owners(
+        table: &'a crate::SolvePureCallTable,
+        frames: Vec<u64>,
+    ) -> Option<Self> {
+        (frames.len() == table.owners().len()).then_some(Self {
+            table,
+            frames: frames.into_boxed_slice(),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum FrameUnits<'a> {
     Cells,
@@ -491,22 +509,17 @@ impl crate::SolvePureCallTable {
     /// Maximum typed host workspace for either primal or directional calls.
     /// On failure the returned span names the owner whose workspace could
     /// not be bounded.
-    pub fn host_workspace_bytes(&self) -> Result<usize, rumoca_core::Span> {
-        self.host_workspace_bytes_with_specializations(&[])
-    }
-
-    /// Include the largest prepared specialization per owner in each call edge.
-    pub fn host_workspace_bytes_with_specializations(
-        &self,
-        specialized_frames: &[u64],
-    ) -> Result<usize, rumoca_core::Span> {
+    pub fn host_workspace_bytes(&self, specialized: &SpecializedFrames<'_>) -> Result<usize, Span> {
+        if !std::ptr::eq(self, specialized.table) {
+            return Err(Span::DUMMY);
+        }
         let mut memo = vec![None; self.owners().len()];
         self.owners().iter().try_fold(0, |largest, owner| {
             let span = owner.provenance();
             let bytes = self
                 .reservation(
                     owner.id(),
-                    FrameUnits::HostBytes(specialized_frames),
+                    FrameUnits::HostBytes(&specialized.frames),
                     &mut memo,
                 )
                 .and_then(|length| usize::try_from(length).ok())
@@ -570,10 +583,7 @@ impl crate::SolvePureCallTable {
                 let directional = owner
                     .directional()
                     .map_or(Some(0), |owner| owner.body().host_workspace_bytes())?;
-                let specialized = specialized_frames
-                    .get(id.index() as usize)
-                    .copied()
-                    .unwrap_or(0);
+                let specialized = *specialized_frames.get(id.index() as usize)?;
                 Some(primal.max(directional).max(specialized))
             }
         }

@@ -105,14 +105,15 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
     ) -> Result<Self, CodegenError> {
         Self::for_model_with_booleans(table, problem, artifacts, &BTreeMap::new())
+            .map(|(families, _)| families)
     }
 
-    pub(in crate::codegen) fn for_model_with_booleans(
-        table: &solve::SolvePureCallTable,
+    pub(in crate::codegen) fn for_model_with_booleans<'table>(
+        table: &'table solve::SolvePureCallTable,
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
         fixed: &BTreeMap<usize, bool>,
-    ) -> Result<Self, CodegenError> {
+    ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let mut families = Self::new(table)?;
         let mut demands = ScalarDemands {
             values: BTreeSet::new(),
@@ -123,16 +124,16 @@ impl PureCallFamilies {
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
         let ScalarDemands { values, bound, .. } = demands;
-        families.link_demands(table, values, bound)?;
-        Ok(families)
+        let specialized = families.link_demands(table, values, bound)?;
+        Ok((families, specialized))
     }
 
-    pub(super) fn link_demands(
+    pub(super) fn link_demands<'table>(
         &mut self,
-        table: &solve::SolvePureCallTable,
+        table: &'table solve::SolvePureCallTable,
         scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
         bound: BTreeSet<(Demand, bool)>,
-    ) -> Result<(), CodegenError> {
+    ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
         let linker = program::Linker {
             table,
             symbols: &self.symbols,
@@ -172,6 +173,7 @@ impl PureCallFamilies {
             &mut pending,
         )?;
         let mut emitted = BTreeSet::new();
+        let mut family_frames = vec![0; self.symbols.len()];
         while let Some(demand) = pending.pop_first() {
             if !emitted.insert(demand.clone()) {
                 continue;
@@ -180,7 +182,7 @@ impl PureCallFamilies {
             let observation = observations.contains(&demand);
             let (json, specialized_bytes) =
                 linker.specialized(&demand, scalar_entry, observation, &mut pending)?;
-            let frame = &mut self.specialized_frames[demand.family];
+            let frame = &mut family_frames[demand.family];
             *frame = (*frame).max(specialized_bytes);
             let target = if demand.directional {
                 &mut self.directional
@@ -195,7 +197,15 @@ impl PureCallFamilies {
                 self.variants.insert(demand.scalar_symbol(true));
             }
         }
-        Ok(())
+        // Reservations follow original owner edges, while C calls route by family.
+        let owner_frames = self
+            .symbols
+            .iter()
+            .map(|&family| family_frames[family as usize])
+            .collect();
+        solve::SpecializedFrames::from_linked_owners(table, owner_frames).ok_or_else(|| {
+            CodegenError::template("specialized frames do not cover the pure-call table")
+        })
     }
 
     pub(in crate::codegen) fn bound_scalar_callees(
