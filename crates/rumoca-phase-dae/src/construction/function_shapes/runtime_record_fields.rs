@@ -26,16 +26,7 @@ impl ShapeEnvironment {
         &self,
         expression: &Expression,
     ) -> Option<&[ExtentConstraint]> {
-        let Expression::VarRef {
-            name, subscripts, ..
-        } = expression
-        else {
-            return None;
-        };
-        if !subscripts.is_empty() || name.parts().iter().any(|part| !part.subs.is_empty()) {
-            return None;
-        }
-        self.runtime_axes(name.var_name())
+        self.runtime_axes(whole_value_reference(expression)?.var_name())
     }
 
     pub(in crate::construction) fn runtime_axes(
@@ -56,6 +47,16 @@ impl ShapeEnvironment {
         self.dimension_extents.remove(&name);
         self.shapes.insert(name, FunctionValueShape::Runtime(axes));
     }
+}
+
+pub(super) fn whole_value_reference(expression: &Expression) -> Option<&rumoca_core::Reference> {
+    let Expression::VarRef {
+        name, subscripts, ..
+    } = expression
+    else {
+        return None;
+    };
+    (subscripts.is_empty() && name.parts().iter().all(|part| part.subs.is_empty())).then_some(name)
 }
 
 /// A colon-sized local whose whole-value sources all use the runtime

@@ -1,12 +1,20 @@
 //! Field extent proofs for function record declarations.
 
-use super::runtime_record_fields::{check_field_axes, field_axes, fill_axes};
+use super::runtime_record_fields::{
+    check_field_axes, field_axes, fill_axes, whole_value_reference,
+};
 use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct RecordFieldSources<'a> {
     pub(super) assigned: &'a HashSet<String>,
     pub(super) body: &'a [rumoca_core::Statement],
+    pub(super) pending_locals: Option<&'a HashSet<rumoca_core::DefId>>,
+}
+
+pub(super) enum RecordFieldResolution {
+    Complete,
+    AfterLocals,
 }
 
 /// MLS §12.2: a record value's declared fields are readable through the
@@ -26,7 +34,7 @@ pub(super) fn bind_record_fields(
     sources: Option<RecordFieldSources<'_>>,
     returned_fields: Option<&HashMap<VarName, FunctionValueShape>>,
     values: &mut ShapeEnvironment,
-) -> Result<(), ToDaeError> {
+) -> Result<RecordFieldResolution, ToDaeError> {
     let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
     let projections = record_field_projections(value, flat);
     let record = VarName::new(&value.name);
@@ -45,13 +53,12 @@ pub(super) fn bind_record_fields(
         }
         _ => None,
     };
+    let assigned_colon_field = !declaration_value
+        && projections
+            .iter()
+            .any(|(_, parent, field)| parent == &record && has_colon(field));
     let assignment_operands = sources
-        .filter(|_| !declaration_value)
-        .filter(|_| {
-            projections
-                .iter()
-                .any(|(_, parent, field)| parent == &record && has_colon(field))
-        })
+        .filter(|_| assigned_colon_field)
         .and_then(|source| whole_record_operands(flat, value, source.body));
     let mut field_ordinal = 0;
     for (path, parent, field) in projections {
@@ -71,13 +78,12 @@ pub(super) fn bind_record_fields(
         // Prove colon axes from the matching operands in the caller's scope,
         // then check every declared axis in the record's own scope.
         let scope = record_scopes.get(&parent).unwrap_or(&*values);
-        let actual = field_actual(
-            field,
-            &path,
-            returned_fields,
-            (parent == record).then_some((argument, assignment_operands.as_deref(), field_ordinal)),
-            values,
-        )?;
+        let constructor =
+            (parent == record).then_some((argument, assignment_operands.as_deref(), field_ordinal));
+        if field_waits_for_local(field, constructor, sources) {
+            return Ok(RecordFieldResolution::AfterLocals);
+        }
+        let actual = field_actual(field, &path, returned_fields, constructor, values)?;
         let actual = match actual {
             Some(FunctionValueShape::Runtime(actual)) => {
                 if !shape.is_empty() {
@@ -122,7 +128,7 @@ pub(super) fn bind_record_fields(
             None => values.insert(path, shape),
         }
     }
-    Ok(())
+    Ok(RecordFieldResolution::Complete)
 }
 
 type ConstructorFieldSources<'a> = (
@@ -130,6 +136,27 @@ type ConstructorFieldSources<'a> = (
     Option<&'a [&'a [Expression]]>,
     usize,
 );
+
+/// A whole constructor operand can take its extent from a local declaration.
+/// Check that dependency before inspecting the declaration shape environment.
+fn field_waits_for_local(
+    field: &rumoca_core::FunctionParam,
+    constructor: Option<ConstructorFieldSources<'_>>,
+    sources: Option<RecordFieldSources<'_>>,
+) -> bool {
+    let Some((_, Some(assignments), ordinal)) = constructor.filter(|_| has_colon(field)) else {
+        return false;
+    };
+    let Some(pending) = sources.and_then(|source| source.pending_locals) else {
+        return false;
+    };
+    assignments
+        .iter()
+        .filter_map(|arguments| arguments.get(ordinal - 1))
+        .filter_map(whole_value_reference)
+        .filter_map(rumoca_core::Reference::root_def_id)
+        .any(|id| pending.contains(&id))
+}
 
 fn field_actual(
     field: &rumoca_core::FunctionParam,

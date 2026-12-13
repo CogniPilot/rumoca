@@ -1,6 +1,8 @@
 //! Bind the declared values of a function specialization before discovering its body.
 
-use super::record_fields::{RecordFieldSources, bind_record_fields, has_colon};
+use super::record_fields::{
+    RecordFieldResolution, RecordFieldSources, bind_record_fields, has_colon,
+};
 use super::*;
 
 pub(super) enum CertificateError {
@@ -59,60 +61,34 @@ pub(super) fn resolve_certificate(
     let record_sources = RecordFieldSources {
         assigned: &assigned,
         body: &function.body,
+        pending_locals: None,
+    };
+    let pending_locals = function
+        .locals
+        .iter()
+        .filter_map(|local| local.def_id)
+        .collect();
+    let output_sources = RecordFieldSources {
+        pending_locals: Some(&pending_locals),
+        ..record_sources
     };
     let mut results = Vec::with_capacity(function.outputs.len());
+    let mut deferred_records = Vec::new();
     for result in &function.outputs {
         let shape = resolve_declared_shape(result, None, Some(&function.body), &values)?;
         values.insert(VarName::new(&result.name), shape.clone());
-        bind_record_value(flat, analysis, result, record_sources, &mut values)?;
+        if let RecordFieldResolution::AfterLocals =
+            bind_record_value(flat, analysis, result, output_sources, &mut values)?
+        {
+            deferred_records.push(result);
+        }
         results.push(shape);
     }
-    // MLS §12.2 admits a declared dimension "given by the input formal
-    // parameters ... or by constant or parameter expressions", and MLS §12.4.4
-    // makes a protected declaration equation the value that holds on function
-    // entry. `Integer m = size(x, 1); Real phi[m];` is that rule read
-    // literally, so a local's settled declaration value is bound before the
-    // later locals whose extents read it — but only when the body never assigns
-    // it, because a reassigned local has no single entry value to read.
     for local in &function.locals {
-        let name = VarName::new(&local.name);
-        if let Some(axes) =
-            runtime_record_fields::runtime_local_axes(local, &function.body, &values)?
-        {
-            values.bind_runtime_axes(name, axes);
-            continue;
-        }
-        let shape = resolve_declared_shape(local, None, Some(&function.body), &values)?;
-        match local.default.as_ref() {
-            Some(default) if shape.is_empty() && !assigned.contains(&local.name) => {
-                // A declaration equation this scope cannot settle simply leaves
-                // the local without a value. That is not an error here: the
-                // local is still a well-shaped scalar, and any *extent* written
-                // over it is rejected by name where it is read.
-                let folded = if is_dimension_typed_scalar(flat, local) {
-                    // MLS §4.4.2 admits this local's value in a dimension, so it
-                    // is folded through the extent evaluator that also honours
-                    // `size(...)` and the checked constant-index bounds.
-                    evaluate_shape_integer(default, &values)
-                        .ok()
-                        .map(EvalValue::Integer)
-                } else {
-                    // A Real (or other scalar) local is not itself an extent,
-                    // but MLS §12.4.4 fixes its declaration value for the whole
-                    // call, so a later local's colon axis sized from a range or
-                    // comprehension over it (`Real d = 1/a; Real v[:] = 0+d:d:1`)
-                    // can read that value. Non-scalar and non-foldable values
-                    // simply leave the local without one.
-                    values.fold_value(default).filter(is_scalar_value)
-                };
-                match folded {
-                    Some(value) => values.bind_scalar_value(name, value),
-                    None => values.insert(name, shape),
-                }
-            }
-            _ => values.insert(name, shape),
-        }
-        bind_record_value(flat, analysis, local, record_sources, &mut values)?;
+        bind_local(flat, analysis, local, record_sources, &mut values)?;
+    }
+    for result in deferred_records {
+        bind_record_value(flat, analysis, result, record_sources, &mut values)?;
     }
     infer_function_integer_bounds(&function.body, &mut values);
     Ok(FunctionShapeCertificate {
@@ -123,20 +99,78 @@ pub(super) fn resolve_certificate(
     })
 }
 
+fn bind_local(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    local: &rumoca_core::FunctionParam,
+    sources: RecordFieldSources<'_>,
+    values: &mut ShapeEnvironment,
+) -> Result<(), CertificateError> {
+    let name = VarName::new(&local.name);
+    if let Some(axes) = runtime_record_fields::runtime_local_axes(local, sources.body, values)? {
+        values.bind_runtime_axes(name, axes);
+        return Ok(());
+    }
+    let shape = resolve_declared_shape(local, None, Some(sources.body), values)?;
+    // MLS §12.2 admits a declared dimension "given by the input formal
+    // parameters ... or by constant or parameter expressions", and MLS §12.4.4
+    // makes a protected declaration equation the value that holds on function
+    // entry. `Integer m = size(x, 1); Real phi[m];` is that rule read
+    // literally, so a local's settled declaration value is bound before the
+    // later locals whose extents read it — but only when the body never assigns
+    // it, because a reassigned local has no single entry value to read.
+    match local.default.as_ref() {
+        Some(default) if shape.is_empty() && !sources.assigned.contains(&local.name) => {
+            // A declaration equation this scope cannot settle simply leaves
+            // the local without a value. That is not an error here: the
+            // local is still a well-shaped scalar, and any *extent* written
+            // over it is rejected by name where it is read.
+            let folded = if is_dimension_typed_scalar(flat, local) {
+                // MLS §4.4.2 admits this local's value in a dimension, so it
+                // is folded through the extent evaluator that also honours
+                // `size(...)` and the checked constant-index bounds.
+                evaluate_shape_integer(default, values)
+                    .ok()
+                    .map(EvalValue::Integer)
+            } else {
+                // A Real (or other scalar) local is not itself an extent,
+                // but MLS §12.4.4 fixes its declaration value for the whole
+                // call, so a later local's colon axis sized from a range or
+                // comprehension over it (`Real d = 1/a; Real v[:] = 0+d:d:1`)
+                // can read that value. Non-scalar and non-foldable values
+                // simply leave the local without one.
+                values.fold_value(default).filter(is_scalar_value)
+            };
+            match folded {
+                Some(value) => values.bind_scalar_value(name, value),
+                None => values.insert(name, shape),
+            }
+        }
+        _ => values.insert(name, shape),
+    }
+    bind_record_value(flat, analysis, local, sources, values)?;
+    Ok(())
+}
+
 fn bind_record_value(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
     value: &rumoca_core::FunctionParam,
     sources: RecordFieldSources<'_>,
     values: &mut ShapeEnvironment,
-) -> Result<(), CertificateError> {
+) -> Result<RecordFieldResolution, CertificateError> {
     let returned_fields = if sources.assigned.contains(&value.name) {
         None
     } else {
         record_binding_result(flat, analysis, value, values)?
     };
-    bind_record_fields(flat, value, Some(sources), returned_fields.as_ref(), values)?;
-    Ok(())
+    Ok(bind_record_fields(
+        flat,
+        value,
+        Some(sources),
+        returned_fields.as_ref(),
+        values,
+    )?)
 }
 
 /// A default that calls an ordinary function can size colon fields only once

@@ -1247,3 +1247,24 @@ fn runtime_record_field_copies_preserve_the_original_after_indexed_updates() {
     );
     assert_runtime_record_results(&source, [29.0, 42.0]);
 }
+
+#[test]
+fn runtime_record_fields_take_the_shape_of_an_indexed_local() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace(
+            "output Sample sample;
+  algorithm
+    sample := Sample(fill(2.0, n, 3), fill(1, n + 1));",
+            "output Sample sample;
+  protected
+    Real points[:, 3] = fill(2.0, n, 3);
+  algorithm
+    points[n, 3] := 4.0;
+    sample := Sample(points, fill(1, n + 1));",
+        )
+        .replace(
+            "sum(sample.points) + size(sample.offsets, 1)",
+            "sample.points[1, 1] + sample.points[n, 3] * n * 3 + size(sample.offsets, 1)",
+        );
+    assert_runtime_record_results(&source, [29.0, 42.0]);
+}
