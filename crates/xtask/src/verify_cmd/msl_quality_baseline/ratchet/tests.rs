@@ -1062,3 +1062,67 @@ mod per_model_rule {
         error.contains(needle)
     }
 }
+
+#[test]
+fn a_reference_boundary_row_names_a_typed_kind_and_a_reference_defect_its_omc_bug() {
+    let bug = serde_json::json!({
+        "omc_version": "a96aa1a-cmake",
+        "symptom": "single-sample spike",
+        "where": "smee stator loss",
+    });
+    let row = |kind: &str, bug: Option<Value>| {
+        let mut row = serde_json::json!({ "model_name": "M", "kind": kind });
+        if let Some(bug) = bug {
+            row["omc_suspected_bug"] = bug;
+        }
+        row
+    };
+    validate_roster_addition(&serde_json::json!({ "model_name": "M" }))
+        .expect("no kind: as before");
+    validate_roster_addition(&row("reference_failure", None)).expect("a typed kind");
+    validate_roster_addition(&row("reference_defect", Some(bug.clone())))
+        .expect("a full bug record");
+    let unknown = validate_roster_addition(&row("reference_glitch", None)).unwrap_err();
+    assert!(
+        unknown
+            .to_string()
+            .contains("unknown kind `reference_glitch`"),
+        "{unknown}"
+    );
+    let bare = validate_roster_addition(&row("reference_defect", None)).unwrap_err();
+    assert!(
+        bare.to_string().contains("omc_suspected_bug.omc_version"),
+        "{bare}"
+    );
+    let mut partial = bug;
+    partial["where"] = Value::from(" ");
+    let missing_where =
+        validate_roster_addition(&row("reference_defect", Some(partial))).unwrap_err();
+    assert!(
+        missing_where
+            .to_string()
+            .contains("omc_suspected_bug.where"),
+        "{missing_where}"
+    );
+}
+
+#[test]
+fn every_committed_reference_boundary_row_is_valid() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../rumoca-test-msl/tests/msl_tests/msl_reference_boundaries.json");
+    let file: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("parse");
+    // The chain links each boundary to the one before it.
+    let mut rows = 0;
+    let mut link = file.get("chain");
+    while let Some(boundary) = link.filter(|link| link.is_object()) {
+        let additions = boundary.get("roster_additions").and_then(Value::as_array);
+        for addition in additions.into_iter().flatten() {
+            validate_roster_addition(addition)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            rows += 1;
+        }
+        link = boundary.get("previous");
+    }
+    assert!(rows > 0, "the file has roster rows");
+}

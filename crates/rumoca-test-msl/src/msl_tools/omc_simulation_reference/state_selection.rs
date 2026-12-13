@@ -392,6 +392,7 @@ mod tests {
             unbounded_channels: Vec::new(),
             excursion_channels: Vec::new(),
             reference_defects: Vec::new(),
+            candidate_coverage_gaps: Vec::new(),
         }
     }
 }

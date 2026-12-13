@@ -6,6 +6,7 @@ mod json_loading;
 mod json_roundtrip;
 mod phasor;
 mod reference_spikes;
+mod trace_coverage;
 
 use super::normalization::{
     CONTINUOUS_ABSOLUTE_SCALE_FLOOR, DISCRETE_SCALE_FLOOR, MAGNITUDE_SCALE_FRACTION,
@@ -868,10 +869,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.0,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -902,10 +900,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.0,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -936,10 +931,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.1,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -1108,10 +1100,7 @@ fn channel_distribution_metric(
         channel_violation_mass: deviation as f64,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     }
 }
 

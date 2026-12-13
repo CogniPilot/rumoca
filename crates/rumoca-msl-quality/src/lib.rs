@@ -165,6 +165,10 @@ pub enum TraceExceptionKind {
     /// The OMC reference does not resolve the model: it is not converged or
     /// not accurate enough for the observables compared.
     ReferenceFailure,
+    /// The OMC reference has a defect the comparator names (an isolated
+    /// single-sample spike, or a reference that does not cover the compared
+    /// range): not Rumoca's doing. The row cites its suspected-OMC-bug entry.
+    ReferenceDefect,
     /// A documented property of the model, such as chaos, a discontinuity
     /// wrapped in `noEvent` by design, or an observable the model leaves
     /// underdetermined, makes one trajectory non-identifying.
@@ -178,9 +182,10 @@ pub enum TraceExceptionKind {
 
 impl TraceExceptionKind {
     /// Every kind, with its wire name.
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::ImpureSource,
         Self::ReferenceFailure,
+        Self::ReferenceDefect,
         Self::ModelIssue,
         Self::Nonidentifiable,
         Self::ComparatorLimitation,
@@ -195,6 +200,7 @@ impl TraceExceptionKind {
         match self {
             Self::ImpureSource => "impure_source",
             Self::ReferenceFailure => "reference_failure",
+            Self::ReferenceDefect => "reference_defect",
             Self::ModelIssue => "model_issue",
             Self::Nonidentifiable => "nonidentifiable",
             Self::ComparatorLimitation => "comparator_limitation",

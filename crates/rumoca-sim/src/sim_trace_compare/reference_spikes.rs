@@ -31,6 +31,9 @@ pub(super) const SPIKE_RATIO: f64 = 1e3;
 pub enum ReferenceDefect {
     /// One reference sample far outside both its neighbours.
     IsolatedSpike { channel: String, time: f64 },
+    /// The reference does not cover part of the compared range (see the
+    /// `trace_coverage` module).
+    Coverage { gap: super::CoverageGap },
 }
 
 /// The indices of `values`' isolated spikes (see the module documentation).

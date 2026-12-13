@@ -694,6 +694,7 @@ fn parse_retired_by(
         (
             TraceExceptionKind::ImpureSource
             | TraceExceptionKind::ReferenceFailure
+            | TraceExceptionKind::ReferenceDefect
             | TraceExceptionKind::ModelIssue
             | TraceExceptionKind::Nonidentifiable,
             Some(_),
@@ -703,6 +704,7 @@ fn parse_retired_by(
         (
             TraceExceptionKind::ImpureSource
             | TraceExceptionKind::ReferenceFailure
+            | TraceExceptionKind::ReferenceDefect
             | TraceExceptionKind::ModelIssue
             | TraceExceptionKind::Nonidentifiable,
             None,

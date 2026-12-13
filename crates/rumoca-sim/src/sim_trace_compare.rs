@@ -6,6 +6,7 @@ mod phasor;
 mod reference_spikes;
 #[cfg(test)]
 mod tests;
+mod trace_coverage;
 
 use excursion::{channel_reference_scale, excursion_normalized_error};
 use normalization::{
@@ -25,6 +26,7 @@ pub use excursion::{
 };
 pub use phasor::PhasorChannelEvidence;
 pub use reference_spikes::ReferenceDefect;
+pub use trace_coverage::{CoverageGap, TraceSide};
 
 const GRID_DEDUP_EPS: f64 = 1.0e-12;
 const THRESHOLD_COMPARE_EPS: f64 = 1.0e-12;
@@ -370,7 +372,7 @@ impl TraceDeviationShape {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ModelDeviationMetric {
     pub model_name: String,
     pub compared_variables: usize,
@@ -423,6 +425,10 @@ pub struct ModelDeviationMetric {
     /// scored as Rumoca error (see the `reference_spikes` module).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_defects: Vec<ReferenceDefect>,
+    /// Coverage gaps on Rumoca's side: a failure that fails the model, never
+    /// excused (see the `trace_coverage` module).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidate_coverage_gaps: Vec<CoverageGap>,
 }
 
 /// The magnitude at and above which a sample stands for an unbounded value:
@@ -992,6 +998,9 @@ pub fn classify_trace_metric_channel_distribution(
     minor_min_high_plus_minor_channel_share: f64,
     minor_max_deviation_channel_share: f64,
 ) -> AgreementBand {
+    if !metric.candidate_coverage_gaps.is_empty() {
+        return AgreementBand::Deviation;
+    }
     let counted_total =
         metric.channel_high_count + metric.channel_minor_count + metric.channel_deviation_count;
     if counted_total > 0 {
