@@ -16,6 +16,7 @@ mod aliases;
 mod assigned_payloads;
 mod cells;
 mod fusion;
+mod host_workspace;
 mod scalar;
 
 use serde::Serialize;
@@ -92,6 +93,8 @@ pub struct SolveStoragePlan {
     fusion: SolveFusionPlan,
     aliases: SolveAliasPlan,
     cells: SolveFrameCells,
+    #[serde(skip_serializing_if = "host_workspace::HostWorkspace::needs_no_storage")]
+    host_workspace: Option<host_workspace::HostWorkspace>,
     #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
     assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
 }
@@ -155,6 +158,12 @@ impl SolveStoragePlan {
             fusion.last_reads(),
             aliases.registers(),
         );
+        let host_workspace = host_workspace::HostWorkspace::new(
+            &slot_placements,
+            register_types,
+            assigned_state_types,
+            &cells,
+        );
         let assigned_payloads = assigned_payloads::AssignedPayloadBorrows::of(
             register_types,
             assigned_state_types,
@@ -169,6 +178,7 @@ impl SolveStoragePlan {
             fusion,
             aliases,
             cells,
+            host_workspace,
         }
     }
 

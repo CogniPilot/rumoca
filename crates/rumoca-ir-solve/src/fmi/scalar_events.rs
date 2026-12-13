@@ -115,6 +115,10 @@ pub struct ScalarEventProfile {
 }
 
 impl ScalarEventProfile {
+    pub(super) fn workspace_bytes(&self) -> Option<usize> {
+        self.workspace.bytes()
+    }
+
     /// The exact rows recomputed by this profile's public getter.
     pub(super) fn public_observation_rows(&self) -> &[bool] {
         &self.observation_rows

@@ -281,6 +281,18 @@ size_t map_point=0;
 {% endif -%}
 {% endmacro %}
 
+{%- macro frame_declaration(name, ty, offset) -%}
+{% if offset is not none -%}
+{{ "\n" }}#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ offset }})))
+#else
+{{ declaration(name, ty) -}}
+{{ "\n" }}#endif{{ "\n" }}
+{% else -%}
+{{ declaration(name, ty) -}}
+{% endif -%}
+{%- endmacro %}
+
 {%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false) -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
@@ -317,6 +329,11 @@ size_t map_point=0;
 {% set row_kernels = products.kernels|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
+{% set layout = program.storage.host_workspace|default({}) -%}
+{% set frame = (layout.isolated if carries else layout.shared)|default({}) -%}
+{% set slot_offsets = frame.slots|default([]) -%}
+{% set register_offsets = frame.registers|default([]) -%}
+{% set payload_offsets = frame.payloads|default([]) -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
 {% for issued in program.operations -%}
@@ -344,6 +361,16 @@ size_t map_point=0;
 {% endfor -%}
 {{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
+{% if frame.bytes|default(0) > 0 -%}
+#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+if (!observer || !observer->workspace || observer->remaining < {{ frame.bytes }}) return 1;
+unsigned char* rmc_frame_workspace = observer->workspace; (void)rmc_frame_workspace;
+RmcAssertionObserver rmc_frame_observer = *observer;
+rmc_frame_observer.workspace += {{ frame.bytes }};
+rmc_frame_observer.remaining -= {{ frame.bytes }};
+observer = &rmc_frame_observer; (void)observer;
+#endif
+{% endif -%}
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
 {% set stored = namespace(value=false) -%}
@@ -351,7 +378,7 @@ size_t map_point=0;
 {% if slot.id in edited_slots %}{# The caller owns this fold carry. #}
 {% elif slot.omitted|default(false) %}
 {% elif slot.unused_input|default(false) %}
-{% if stored.value %}{{ declaration("s" ~ slot.id, slot.value_type) }}{% endif %}
+{% if stored.value %}{{ frame_declaration("s" ~ slot.id, slot.value_type, slot_offsets[slot.id]|default(none)) }}{% endif %}
 {% set input.index = input.index + 1 -%}
 {% elif slot.storage == "input" and not stored.value and slot.value_type.scalar_count > 0 -%}
 {#- An input slot the body never writes reads the caller's array. -#}
@@ -359,7 +386,7 @@ const {{ ctype(slot.value_type) }}* s{{ slot.id }} = {% if device %}(const {{ ct
 {% set input.index = input.index + 1 -%}
 {% set input.pointers = input.pointers + [slot.id] -%}
 {% else -%}
-{{ declaration("s" ~ slot.id, slot.value_type) }}
+{{ frame_declaration("s" ~ slot.id, slot.value_type, slot_offsets[slot.id]|default(none)) }}
 {% if slot.storage == "input" -%}
 memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% set input.index = input.index + 1 -%}
@@ -381,7 +408,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% for ty in program.assigned_states.types|default([]) -%}
 bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if loop.index0 in state_borrows %}const {{ ctype(ty) }}* v{{ loop.index0 }}=NULL; (void)v{{ loop.index0 }};
-{% else %}{{ declaration("v" ~ loop.index0, ty) }}{% endif -%}
+{% else %}{{ frame_declaration("v" ~ loop.index0, ty, payload_offsets[loop.index0]|default(none)) }}{% endif -%}
 {% endfor -%}
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
@@ -401,7 +428,7 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ declaration("r" ~ id, ty) }}
+{{ frame_declaration("r" ~ id, ty, register_offsets[id]|default(none)) }}
 {% if id in row_registers %}
 #endif
 {% endif -%}
@@ -445,6 +472,22 @@ if (out[{{ publication.output }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ publication.ou
 {% endif -%}
 {% endfor -%}
 return 0;
+{% if frame.bytes|default(0) > 0 -%}
+#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+{% for offset in frame.slots -%}
+{% if offset is not none %}#undef s{{ loop.index0 }}
+{% endif -%}
+{% endfor -%}
+{% for offset in frame.registers -%}
+{% if offset is not none %}#undef r{{ loop.index0 }}
+{% endif -%}
+{% endfor -%}
+{% for offset in frame.payloads -%}
+{% if offset is not none %}#undef v{{ loop.index0 }}
+{% endif -%}
+{% endfor -%}
+#endif
+{% endif -%}
 {% for home in homes %}{% if register_root(homes, loop.index0) != loop.index0|string %}#undef r{{ loop.index0 }}
 {% endif %}{% endfor -%}
 }
@@ -545,6 +588,17 @@ typedef struct { void* context; bool forwarded; } RmcAssertionObserver;
 #define RMC_MODEL_OBSERVER(context) { (context), false }
 {% if table.forwards_assertions -%}
 #define RMC_FORWARDED_OBSERVER(context) { (context), true }
+{% endif -%}
+#elif defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+typedef struct {
+    void* context;
+    int (*observe)(void*, size_t, const void* const[], size_t);
+    unsigned char* workspace;
+    size_t remaining;
+} RmcAssertionObserver;
+#define RMC_MODEL_OBSERVER(context) { (context), rmc_model_assertion, (context)->instance->rmc_workspace + RMC_TYPED_WORKSPACE_OFFSET, RMC_TYPED_WORKSPACE_BYTES }
+{% if table.forwards_assertions -%}
+#define RMC_FORWARDED_OBSERVER(context) { (context), rmc_forward_assertion, (context)->parent ? (context)->parent->workspace : NULL, (context)->parent ? (context)->parent->remaining : 0 }
 {% endif -%}
 #else
 typedef struct { void* context; int (*observe)(void*, size_t, const void* const[], size_t); } RmcAssertionObserver;

@@ -96,7 +96,30 @@ impl FmiCodegenView {
     }
 }
 
+#[derive(Serialize)]
+struct FmiWorkspace {
+    bytes: usize,
+    typed_offset: usize,
+    typed_bytes: usize,
+}
+
 impl FmiCCodegenView {
+    /// Address ranges for the instance-owned C workspace. Event snapshots
+    /// and a typed call may be live simultaneously.
+    pub fn workspace(&self) -> Result<impl Serialize, Option<rumoca_core::Span>> {
+        let event_bytes = match &self.profile {
+            Profile::ScalarEvents(_, events) => events.workspace_bytes().ok_or(None)?,
+            _ => 0,
+        };
+        let typed_bytes = self.pure_calls().host_workspace_bytes().map_err(Some)?;
+        let bytes = event_bytes.checked_add(typed_bytes).ok_or(None)?;
+        Ok(FmiWorkspace {
+            bytes,
+            typed_offset: event_bytes,
+            typed_bytes,
+        })
+    }
+
     /// Reuse plans for repeated value-only calls with complete buffers.
     pub fn reusable_pure_calls(&self) -> impl Serialize {
         reusable_pure_calls::derive(self.model())

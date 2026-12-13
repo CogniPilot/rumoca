@@ -382,3 +382,22 @@ fn a_program_frame_bound_counts_registers_written_ranges_and_argument_tapes() {
         0
     );
 }
+
+#[test]
+fn host_workspace_reserves_the_larger_directional_frame() {
+    let table = SolvePureCallTable::construct(profile(), |table| {
+        add_passthrough_owner(table, identity(7), &vector_type(), span(7))?;
+        Ok(())
+    })
+    .unwrap();
+    let owner = &table.owners()[0];
+    let primal = owner.body().host_frame_bytes().unwrap();
+    let directional = owner
+        .directional()
+        .unwrap()
+        .body()
+        .host_frame_bytes()
+        .unwrap();
+    assert!(directional > primal);
+    assert_eq!(table.host_workspace_bytes(), Ok(directional as usize));
+}

@@ -94,6 +94,10 @@ pub enum CodegenError {
         reason: String,
         span: Option<rumoca_core::Span>,
     },
+    /// The generated instance would need an unbounded typed call workspace.
+    #[error("the FMI workspace cannot be bounded at {span:?}")]
+    #[diagnostic(code(rumoca::codegen::EC009))]
+    UnboundedFmiWorkspace { span: Option<rumoca_core::Span> },
 }
 
 impl CodegenError {

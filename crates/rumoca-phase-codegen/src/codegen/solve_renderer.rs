@@ -235,6 +235,10 @@ impl SolveTemplateRenderer {
         };
         let (constant_parameters, constant_parameter_index) =
             super::fmi_constant_parameters::view(&component);
+        let workspace = component
+            .workspace()
+            .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
+        let fmi_workspace = Value::from_serialize(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
@@ -251,6 +255,7 @@ impl SolveTemplateRenderer {
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),
             reusable_pure_calls => reusable_pure_calls,
+            fmi_workspace => fmi_workspace,
             fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,

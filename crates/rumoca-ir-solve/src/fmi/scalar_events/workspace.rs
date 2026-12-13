@@ -12,6 +12,10 @@ pub(super) struct EventWorkspace {
 }
 
 impl EventWorkspace {
+    pub(super) fn bytes(&self) -> Option<usize> {
+        self.extent.checked_mul(8)
+    }
+
     pub(super) fn new(
         discrete: usize,
         guarded: usize,
