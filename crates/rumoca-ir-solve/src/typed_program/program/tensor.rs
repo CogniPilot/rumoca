@@ -2,6 +2,15 @@
 
 use super::*;
 
+impl SolveTensorViewAxis {
+    pub const fn index_register(self) -> Option<SolveRegisterId> {
+        match self {
+            Self::Index(register) => Some(register),
+            Self::Span { .. } => None,
+        }
+    }
+}
+
 impl<'program> TypedProgramBuilder<'program> {
     pub fn broadcast_binary(
         &mut self,

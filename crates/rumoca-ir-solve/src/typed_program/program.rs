@@ -141,15 +141,6 @@ pub enum SolveTensorViewAxis {
     Span { origin: u32, extent: u32 },
 }
 
-impl SolveTensorViewAxis {
-    pub const fn index_register(self) -> Option<SolveRegisterId> {
-        match self {
-            Self::Index(register) => Some(register),
-            Self::Span { .. } => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveStorageClass {
