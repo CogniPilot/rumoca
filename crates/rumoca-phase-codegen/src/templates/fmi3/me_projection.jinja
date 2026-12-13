@@ -194,6 +194,14 @@
 {#- The lengths of an instance's solver vector, parameter vector and states;
     an empty one keeps one element. The FMI headers and the device instance
     size their storage from this one rule, which the kernel indexes by. -#}
+{%- macro workspace_defines(fmi_workspace) %}
+#define RMC_WORKSPACE_BYTES {{ fmi_workspace.bytes }}
+#define RMC_TYPED_WORKSPACE_OFFSET {{ fmi_workspace.typed_offset }}
+#define RMC_TYPED_WORKSPACE_BYTES {{ fmi_workspace.typed_bytes }}
+#define RMC_SCALAR_WORKSPACE_OFFSET {{ fmi_workspace.scalar_offset }}
+#define RMC_REFRESH_WORKSPACE_OFFSET {{ fmi_workspace.refresh_offset }}
+#define RMC_STEP_WORKSPACE_OFFSET {{ fmi_workspace.step_offset }}
+{% endmacro %}
 {%- macro storage_lengths(solve) -%}
 #define Y_LEN {{ solve.layout.y_scalars if solve.layout.y_scalars > 0 else 1 }}
 #define P_LEN {{ solve.layout.p_scalars if solve.layout.p_scalars > 0 else 1 }}

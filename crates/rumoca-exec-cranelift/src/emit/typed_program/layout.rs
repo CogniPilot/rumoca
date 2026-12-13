@@ -31,7 +31,10 @@ impl ProgramLayout {
                 slot_counts,
                 IssuedHomes {
                     aliases: &owner.observation_aliases(),
-                    cells: &owner.observation_cells(),
+                    cells: owner
+                        .observation_cell_request()
+                        .as_ref()
+                        .and_then(rumoca_pass_workspace::frame_cells),
                 },
             ),
             None => Self::new(program, slot_counts, IssuedHomes::of(program)),
@@ -59,7 +62,7 @@ impl ProgramLayout {
         let registers = issued.locations(program, &slots, register_base)?;
         let mut tape_cell = checked_cells(
             register_base,
-            issued.cells.extent(),
+            issued.cells()?.extent(),
             "typed register layout",
         )?;
         let fusion = program.storage_plan().fusion();
@@ -104,10 +107,9 @@ impl ProgramLayout {
 
 /// The register homes and frame cells one body is laid out under: the
 /// program's own issued plan, or its owner's observation-entry plan.
-#[derive(Clone, Copy)]
 pub(super) struct IssuedHomes<'p> {
     pub(super) aliases: &'p solve::SolveAliasPlan,
-    pub(super) cells: &'p solve::SolveFrameCells,
+    cells: Option<solve::SolveFrameCells>,
 }
 
 impl<'p> IssuedHomes<'p> {
@@ -115,20 +117,28 @@ impl<'p> IssuedHomes<'p> {
         let plan = program.storage_plan();
         Self {
             aliases: plan.aliases(),
-            cells: plan.cells(),
+            cells: plan
+                .frame_cell_request()
+                .and_then(rumoca_pass_workspace::frame_cells),
         }
+    }
+
+    fn cells(&self) -> Result<&solve::SolveFrameCells, CompileError> {
+        self.cells.as_ref().ok_or_else(|| {
+            CompileError::Backend("typed register frame exceeds addressable storage".into())
+        })
     }
 
     /// Each register's location: the slot its home names, or the frame cells
     /// its class was issued, after `register_base` tape cells of slots.
     fn locations(
-        self,
+        &self,
         program: &solve::TypedProgram,
         slots: &[ValueLocation],
         register_base: u32,
     ) -> Result<Vec<ValueLocation>, CompileError> {
         let homes = self.aliases.registers();
-        let offsets = self.cells.offsets();
+        let offsets = self.cells()?.offsets();
         let types = program.register_types();
         if homes.len() != types.len() || offsets.len() != types.len() {
             return Err(CompileError::Backend(

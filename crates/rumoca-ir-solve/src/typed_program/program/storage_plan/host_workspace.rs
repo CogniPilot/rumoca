@@ -1,121 +1,152 @@
-//! Byte ranges for an instance-owned typed-program frame.
+//! Requirements and checked offsets for an instance-owned typed frame.
 
-use serde::Serialize;
+use std::sync::OnceLock;
 
-use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
+use serde::{Serialize, Serializer};
 
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
+
+use super::super::TypedProgram;
 use super::{SolveFrameCells, SolveSlotPlacement, SolveValueType};
 
 const CELL_BYTES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct HostWorkspace {
-    pub(super) shared: HostFrame,
-    pub(super) isolated: HostFrame,
+struct HostWorkspace {
+    shared: HostFrame,
+    isolated: HostFrame,
 }
 
-/// Arrays use aligned positions in an untyped, caller-owned workspace. Scalar
-/// temporaries remain ordinary host locals.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(super) struct HostFrame {
-    /// The child slice starts where this invocation’s storage ends.
-    #[serde(rename = "child_offset")]
-    pub(super) bytes: usize,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct HostFrame {
+    /// The child slice starts where this invocation's storage ends.
+    child_offset: usize,
     slots: Vec<Option<usize>>,
     registers: Vec<Option<usize>>,
     payloads: Vec<Option<usize>>,
 }
 
-impl HostWorkspace {
-    pub(super) fn needs_no_storage(layout: &Option<Self>) -> bool {
-        layout
-            .as_ref()
-            .is_some_and(|layout| layout.isolated.bytes == 0)
-    }
+/// Placement is derived, so whether it has been prepared never changes the
+/// identity of a program or the typed operations recorded on the wire.
+#[derive(Debug, Clone, Default)]
+pub(super) struct HostWorkspaceCell(OnceLock<HostWorkspace>);
 
-    pub(super) fn new(
-        slots: &[SolveSlotPlacement],
-        registers: &[SolveValueType],
-        assigned: &[SolveValueType],
-        cells: &SolveFrameCells,
-    ) -> Option<Self> {
-        let has_array = slots
-            .iter()
-            .any(|slot| matches!(slot, SolveSlotPlacement::Frame { extent, .. } if *extent > 1))
-            || registers
-                .iter()
-                .chain(assigned)
-                .any(|ty| ty.scalar_count() > 1);
-        if !has_array {
-            return Some(Self {
-                shared: HostFrame::default(),
-                isolated: HostFrame::default(),
-            });
-        }
-        Some(Self {
-            shared: HostFrame::new(slots, registers, assigned, Some(cells))?,
-            // A region with caller-owned edits retains distinct registers
-            // because its specialized writes do not use the normal aliases.
-            isolated: HostFrame::new(slots, registers, assigned, None)?,
-        })
+impl HostWorkspaceCell {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.get().is_none()
     }
 }
 
-impl HostFrame {
+impl PartialEq for HostWorkspaceCell {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for HostWorkspaceCell {}
+
+impl Serialize for HostWorkspaceCell {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.get().serialize(serializer)
+    }
+}
+
+/// A request for both frame variants of a particular typed program.
+pub struct SolveHostWorkspaceRequest<'a> {
+    program: &'a TypedProgram,
+    shared: SolveHostFrameRequest,
+    isolated: SolveHostFrameRequest,
+}
+
+impl SolveHostWorkspaceRequest<'_> {
+    pub fn frames(&self) -> [&SolveHostFrameRequest; 2] {
+        [&self.shared, &self.isolated]
+    }
+
+    pub fn check(self, proposed: [(&[usize], usize); 2]) -> Option<()> {
+        let [shared, isolated] = proposed;
+        let layout = HostWorkspace {
+            shared: self.shared.check(shared)?,
+            isolated: self.isolated.check(isolated)?,
+        };
+        let cache = &self.program.storage_plan().host_workspace.0;
+        (cache.get_or_init(|| layout.clone()) == &layout).then_some(())
+    }
+}
+
+/// Values that overlap by construction stay pinned until the call returns.
+pub struct SolveHostFrameRequest {
+    lifetimes: Vec<WorkspaceLifetime>,
+    shared: Vec<Option<usize>>,
+    slots: usize,
+}
+
+impl SolveHostFrameRequest {
     fn new(
         slots: &[SolveSlotPlacement],
         registers: &[SolveValueType],
         assigned: &[SolveValueType],
         cells: Option<&SolveFrameCells>,
     ) -> Option<Self> {
-        let registers_width = registers
+        let register_widths = registers
             .iter()
             .map(|ty| array_width(ty.scalar_count()))
             .collect::<Vec<_>>();
         let shared = (0..registers.len())
             .map(|index| {
-                Some(cells?.offsets()[index]? as usize).filter(|_| registers_width[index] > 0)
+                Some(cells?.offsets()[index]? as usize).filter(|_| register_widths[index] != 0)
             })
             .collect::<Vec<_>>();
-        let prefix = shared_extent(&shared, &registers_width)?;
-        let widths = std::iter::once(prefix)
+        let prefix = shared_extent(&shared, &register_widths)?;
+        let lifetimes = std::iter::once(prefix)
             .chain(slots.iter().map(|slot| match slot {
                 SolveSlotPlacement::Argument { .. } => 0,
                 SolveSlotPlacement::Frame { extent, .. } => array_width(*extent),
             }))
             .chain(
-                registers_width
+                register_widths
                     .iter()
                     .zip(&shared)
                     .map(|(&width, offset)| if offset.is_some() { 0 } else { width }),
             )
             .chain(assigned.iter().map(|ty| array_width(ty.scalar_count())))
-            .collect::<Vec<_>>();
-        let pinned = widths
-            .iter()
-            .map(|&width| WorkspaceLifetime {
+            .map(|width| WorkspaceLifetime {
                 width,
                 first: 0,
                 last: 0,
             })
-            .collect::<Vec<_>>();
-        let (offsets, extent) = place_workspace_ranges(&pinned)?;
-        let bytes = extent.checked_mul(CELL_BYTES)?;
-        let mut placements = offsets
-            .into_iter()
-            .zip(widths)
-            .skip(1)
-            .map(|(offset, width)| (width > 0).then_some(offset * CELL_BYTES));
-        let slot_offsets = placements.by_ref().take(slots.len()).collect();
-        let register_offsets = shared
-            .into_iter()
-            .zip(placements.by_ref().take(registers.len()))
-            .map(|(shared, pinned)| shared.map(|offset| offset * CELL_BYTES).or(pinned))
             .collect();
         Some(Self {
-            bytes,
-            slots: slot_offsets,
-            registers: register_offsets,
+            lifetimes,
+            shared,
+            slots: slots.len(),
+        })
+    }
+
+    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+        &self.lifetimes
+    }
+
+    fn check(&self, (offsets, extent): (&[usize], usize)) -> Option<HostFrame> {
+        check_ranges(&self.lifetimes, offsets, extent)?;
+        let child_offset = extent.checked_mul(CELL_BYTES)?;
+        let base = *offsets.first()?;
+        let mut placements = offsets
+            .iter()
+            .zip(&self.lifetimes)
+            .skip(1)
+            .map(|(&offset, lifetime)| (lifetime.width > 0).then_some(offset * CELL_BYTES));
+        let slots = placements.by_ref().take(self.slots).collect();
+        let registers = self
+            .shared
+            .iter()
+            .zip(placements.by_ref().take(self.shared.len()))
+            .map(|(&shared, pinned)| shared.map(|offset| (base + offset) * CELL_BYTES).or(pinned))
+            .collect();
+        Some(HostFrame {
+            child_offset,
+            slots,
+            registers,
             payloads: placements.collect(),
         })
     }
@@ -135,10 +166,37 @@ fn shared_extent(offsets: &[Option<usize>], widths: &[usize]) -> Option<usize> {
         })
 }
 
-impl super::super::TypedProgram {
-    /// Maximum bytes the body may reserve for one invocation.
+impl TypedProgram {
+    /// Construct host frame requests from the same checked native cell groups.
+    pub fn host_workspace_request(
+        &self,
+        cell_offsets: &[usize],
+        cell_extent: usize,
+    ) -> Option<SolveHostWorkspaceRequest<'_>> {
+        let storage = self.storage_plan();
+        let cells = storage
+            .frame_cell_request()?
+            .check(cell_offsets, cell_extent)?;
+        let slots = storage.slots();
+        let registers = self.register_types();
+        let assigned = self.assigned_state_types();
+        Some(SolveHostWorkspaceRequest {
+            program: self,
+            shared: SolveHostFrameRequest::new(slots, registers, assigned, Some(&cells))?,
+            // Editing a caller's fold carry uses distinct registers because
+            // these specialized writes do not follow the ordinary aliases.
+            isolated: SolveHostFrameRequest::new(slots, registers, assigned, None)?,
+        })
+    }
+
     pub(crate) fn host_frame_bytes(&self) -> Option<u64> {
-        let workspace = self.storage_plan().host_workspace.as_ref()?;
-        u64::try_from(workspace.shared.bytes.max(workspace.isolated.bytes)).ok()
+        let workspace = self.storage_plan().host_workspace.0.get()?;
+        u64::try_from(
+            workspace
+                .shared
+                .child_offset
+                .max(workspace.isolated.child_offset),
+        )
+        .ok()
     }
 }

@@ -69,7 +69,8 @@ pub use program::{
     promoted_concatenate_dimensions,
 };
 pub use program::{
-    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
+    SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,
+    SolveFramePool, SolveHostFrameRequest, SolveHostWorkspaceRequest, SolvePooledProgram,
     SolveRegionField, SolveRegionStep,
 };
 pub use types::{

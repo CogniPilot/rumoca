@@ -7,5 +7,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[dependencies]
+rumoca-ir-solve = { workspace = true }
+
 [lints]
 workspace = true

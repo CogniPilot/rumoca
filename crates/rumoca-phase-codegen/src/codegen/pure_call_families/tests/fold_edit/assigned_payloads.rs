@@ -80,7 +80,7 @@ fn borrowed_assigned_payloads_preserve_snapshots_and_the_first_failed_read() {
         .unwrap();
     assert!(source.contains("v0=(const double*)in["));
     assert!(source.contains("memcpy(v0, r"));
-    assert!(source.contains("_true(call_in,call_out,observer)"));
+    assert!(source.contains("_true(call_in,call_out,observer RMC_TYPED_CHILD)"));
     assert!(source.contains("_false(call_in,call_out,observer)"));
     assert!(
         source

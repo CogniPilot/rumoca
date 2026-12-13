@@ -949,6 +949,7 @@ fn configure_environment(env: &mut Environment<'static>) {
 /// Filters, and the helpers for target-local emitted symbols.
 fn register_filters_and_symbols(env: &mut Environment<'static>) {
     register_template_filters(env);
+    env.add_function("fmi_typed_frame", pure_call_families::fmi_typed_frame);
     env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,

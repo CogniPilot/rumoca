@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 
 use super::super::{SolveSpannedOperation, SolveValueType};
 use super::SolveRegisterHome;
@@ -28,19 +28,16 @@ pub struct SolveFrameCells {
 }
 
 impl SolveFrameCells {
-    /// `last_reads` are the fusion-extended last reads and `homes` the
-    /// resolved alias homes. A layout whose extent would not fit a `u32` is
-    /// not compacted: no register is given an offset.
+    #[cfg(test)]
     pub(in crate::typed_program) fn of(
         register_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         last_reads: &[Option<usize>],
         homes: &[SolveRegisterHome],
     ) -> Self {
-        compact(register_types, operations, last_reads, homes).unwrap_or_else(|| Self {
-            offsets: vec![None; register_types.len()].into_boxed_slice(),
-            extent: 0,
-        })
+        frame_cell_request(register_types, operations, last_reads, homes)
+            .expect("valid test frame request")
+            .fixture()
     }
 
     /// The frame offset of each register, `None` for one that lives in a
@@ -65,12 +62,12 @@ struct Group {
     registers: Vec<usize>,
 }
 
-fn compact(
+pub(in crate::typed_program) fn frame_cell_request(
     register_types: &[SolveValueType],
     operations: &[SolveSpannedOperation],
     last_reads: &[Option<usize>],
     homes: &[SolveRegisterHome],
-) -> Option<SolveFrameCells> {
+) -> Option<SolveFrameCellsRequest> {
     let definitions = definitions(register_types.len(), operations);
     let mut groups = BTreeMap::<usize, Group>::new();
     for (register, home) in homes.iter().enumerate() {
@@ -108,18 +105,48 @@ fn compact(
             last: group.last_read,
         })
         .collect::<Vec<_>>();
-    let (ranges, extent) = place_workspace_ranges(&lifetimes)?;
-    let mut offsets = vec![None; register_types.len()];
-    for (group, range) in groups.into_iter().zip(ranges) {
-        let offset = u32::try_from(range).ok()?;
-        for register in group.registers {
-            offsets[register] = Some(offset);
-        }
-    }
-    Some(SolveFrameCells {
-        offsets: offsets.into_boxed_slice(),
-        extent: u32::try_from(extent).ok()?,
+    Some(SolveFrameCellsRequest {
+        register_count: register_types.len(),
+        groups: groups.into_iter().map(|group| group.registers).collect(),
+        lifetimes,
     })
+}
+
+/// The proved lifetime of each frame-cell group and the registers it owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolveFrameCellsRequest {
+    register_count: usize,
+    groups: Vec<Vec<usize>>,
+    lifetimes: Vec<WorkspaceLifetime>,
+}
+
+impl SolveFrameCellsRequest {
+    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+        &self.lifetimes
+    }
+
+    #[cfg(test)]
+    pub(in crate::typed_program) fn fixture(&self) -> SolveFrameCells {
+        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(self.lifetimes());
+        self.check(&offsets, extent).expect("valid test frame")
+    }
+
+    /// Issue the frame cells only when the proposed ranges fit and their
+    /// simultaneously live groups are disjoint.
+    pub fn check(&self, ranges: &[usize], extent: usize) -> Option<SolveFrameCells> {
+        check_ranges(&self.lifetimes, ranges, extent)?;
+        let mut offsets = vec![None; self.register_count];
+        for (registers, &offset) in self.groups.iter().zip(ranges) {
+            let offset = u32::try_from(offset).ok()?;
+            for &register in registers {
+                offsets[register] = Some(offset);
+            }
+        }
+        Some(SolveFrameCells {
+            offsets: offsets.into_boxed_slice(),
+            extent: u32::try_from(extent).ok()?,
+        })
+    }
 }
 
 /// The operation defining each register.

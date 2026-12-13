@@ -107,15 +107,32 @@ struct FmiWorkspace {
 }
 
 impl FmiCCodegenView {
+    pub fn uses_scalar_events(&self) -> bool {
+        matches!(self.profile, Profile::ScalarEvents(..))
+    }
+
+    pub fn event_workspace_request(
+        &self,
+        outlined_extent: usize,
+    ) -> Option<super::EventWorkspaceRequest> {
+        match &self.profile {
+            Profile::ScalarEvents(_, events) => {
+                Some(events.workspace_request(self.problem(), outlined_extent))
+            }
+            _ => None,
+        }
+    }
+
     /// Address ranges for the instance-owned C workspace. Event snapshots
     /// and a typed call may be live simultaneously.
     pub fn workspace(
         &self,
         scalar_registers: usize,
+        events: Option<&super::EventWorkspace>,
     ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
-        let event_bytes = match &self.profile {
-            Profile::ScalarEvents(_, events) => events.workspace_bytes().ok_or(None)?,
-            _ => 0,
+        let event_bytes = match events {
+            Some(events) => events.bytes().ok_or(None)?,
+            None => 0,
         };
         let typed_bytes = self.pure_calls().host_workspace_bytes().map_err(Some)?;
         let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;

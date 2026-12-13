@@ -188,7 +188,8 @@ fn a_dead_addressable_value_can_share_cells_without_aliasing_scalar_values() {
         b.store(output, result, span(12))
     })
     .unwrap();
-    let offsets = p.storage_plan().cells().offsets();
+    let cells = p.storage_plan().cells();
+    let offsets = cells.offsets();
     assert!(offsets[1].is_some());
     assert_eq!(offsets[1], offsets[3]);
     assert!(matches!(

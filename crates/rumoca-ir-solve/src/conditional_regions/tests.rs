@@ -51,11 +51,13 @@ fn exact_nested_regions_share_bodies_but_distinguish_signed_zero() {
     assert_eq!(catalog.region_id(&negative_zero), Some(2));
     assert_eq!(catalog.region_id(&third), Some(3));
     assert_eq!(catalog.region_id(&region(literal(0.0))), None);
-    let workspaces = catalog
-        .workspaces()
-        .expect("bounded conditional workspaces");
-    let child = workspaces[0];
-    let parent = workspaces[1];
+    let child = catalog.check_workspace(0, &[], &[0, 1, 0], 2).unwrap();
+    let parent = catalog.check_workspace(1, &[child], &[0, 1, 2], 4).unwrap();
+    assert!(
+        catalog
+            .check_workspace(1, &[child], &[0, 1, 1], 4)
+            .is_none()
+    );
     assert_eq!((child.result, child.registers, child.extent), (0, 1, 2));
     assert_eq!(
         (parent.result, parent.registers, parent.child, parent.extent),

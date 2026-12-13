@@ -136,11 +136,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 
 {%- macro conditional_scratch(name, count, offset) %}
 {% if offset is not none %}
-#ifdef RMC_WORKSPACE_BYTES
         double* {{ name }} = fc_workspace + {{ offset }};
-#else
-        double {{ name }}[{{ count }}];
-#endif
 {% else %}
         double {{ name }}[{{ count }}];
 {% endif %}

@@ -734,19 +734,20 @@ impl SolvePureCallOwner {
         )
     }
 
-    /// The reused frame ranges of this owner's body under
-    /// [`observation_aliases`](Self::observation_aliases).
+    /// The frame-cell groups of this owner's observation entry, with the
+    /// alias rules for asserting outputs applied.
     #[must_use]
-    pub fn observation_cells(&self) -> super::program::SolveFrameCells {
-        let body = &self.body;
-        super::program::SolveFrameCells::of(
-            body.register_types(),
-            body.operations(),
-            body.storage_plan().fusion().last_reads(),
-            self.observation_aliases().registers(),
-        )
+    #[cfg(test)]
+    pub(in crate::typed_program) fn observation_cells(&self) -> super::program::SolveFrameCells {
+        self.observation_cell_request()
+            .expect("valid test observation request")
+            .fixture()
     }
 
+    pub fn observation_cell_request(&self) -> Option<super::program::SolveFrameCellsRequest> {
+        let body = &self.body;
+        body.frame_cell_request_for(&self.observation_aliases())
+    }
     #[must_use]
     pub const fn directional(&self) -> Option<&SolvePureCallDirectionalOwner> {
         self.directional.as_ref()

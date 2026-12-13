@@ -283,17 +283,13 @@ size_t map_point=0;
 
 {%- macro frame_declaration(name, ty, offset) -%}
 {% if offset is not none -%}
-{{ "\n" }}#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
-#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ offset }})))
-#else
-{{ declaration(name, ty) -}}
-{{ "\n" }}#endif{{ "\n" }}
+{{ "\n" }}#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ offset }})))
 {% else -%}
 {{ declaration(name, ty) -}}
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false) -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
@@ -329,11 +325,7 @@ size_t map_point=0;
 {% set row_kernels = products.kernels|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
-{% set layout = program.storage.host_workspace|default({}) -%}
-{% set frame = (layout.isolated if carries else layout.shared)|default({}) -%}
-{% set slot_offsets = frame.slots|default([]) -%}
-{% set register_offsets = frame.registers|default([]) -%}
-{% set payload_offsets = frame.payloads|default([]) -%}
+{% set frame = fmi_typed_frame(program.storage, carries) if workspace else none -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
 {% for issued in program.operations -%}
@@ -342,26 +334,26 @@ size_t map_point=0;
 {% set inlined = loop.index0|string in links and links[loop.index0|string].inline -%}
 {% if issued.omitted|default(false) -%}
 {% elif op.operation == "check_assertion" and op.message.kind == "captures" -%}
-{{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
+{{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation in ["conditional", "assigned_conditional"] -%}
 {% set conditional = op.program if op.operation == "assigned_conditional" else op -%}
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
 {% set private = op.operation == "assigned_conditional" and not direct -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined) -}}
-{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined) -}}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
+{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "map" -%}
-{{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
+{{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" -%}
-{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined) -}}
+{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace) -}}
 {% if op.continuation and loop.index0|string not in limits -%}
-{{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
+{{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% endif -%}
 {% endif -%}
 {% endfor -%}
 {{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
-RMC_TYPED_FRAME({{ frame.child_offset|default(0) }});
+RMC_TYPED_FRAME({{ frame.child_offset if frame else 0 }});
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
 {% set stored = namespace(value=false) -%}
@@ -369,7 +361,7 @@ RMC_TYPED_FRAME({{ frame.child_offset|default(0) }});
 {% if slot.id in edited_slots %}{# The caller owns this fold carry. #}
 {% elif slot.omitted|default(false) %}
 {% elif slot.unused_input|default(false) %}
-{% if stored.value %}{{ frame_declaration("s" ~ slot.id, slot.value_type, slot_offsets[slot.id]|default(none)) }}{% endif %}
+{% if stored.value %}{{ frame_declaration("s" ~ slot.id, slot.value_type, frame.slots[slot.id] if frame else none) }}{% endif %}
 {% set input.index = input.index + 1 -%}
 {% elif slot.storage == "input" and not stored.value and slot.value_type.scalar_count > 0 -%}
 {#- An input slot the body never writes reads the caller's array. -#}
@@ -377,7 +369,7 @@ const {{ ctype(slot.value_type) }}* s{{ slot.id }} = {% if device %}(const {{ ct
 {% set input.index = input.index + 1 -%}
 {% set input.pointers = input.pointers + [slot.id] -%}
 {% else -%}
-{{ frame_declaration("s" ~ slot.id, slot.value_type, slot_offsets[slot.id]|default(none)) }}
+{{ frame_declaration("s" ~ slot.id, slot.value_type, frame.slots[slot.id] if frame else none) }}
 {% if slot.storage == "input" -%}
 memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% set input.index = input.index + 1 -%}
@@ -399,7 +391,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% for ty in program.assigned_states.types|default([]) -%}
 bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if loop.index0 in state_borrows %}const {{ ctype(ty) }}* v{{ loop.index0 }}=NULL; (void)v{{ loop.index0 }};
-{% else %}{{ frame_declaration("v" ~ loop.index0, ty, payload_offsets[loop.index0]|default(none)) }}{% endif -%}
+{% else %}{{ frame_declaration("v" ~ loop.index0, ty, frame.payloads[loop.index0] if frame else none) }}{% endif -%}
 {% endfor -%}
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
@@ -419,7 +411,7 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ frame_declaration("r" ~ id, ty, register_offsets[id]|default(none)) }}
+{{ frame_declaration("r" ~ id, ty, frame.registers[id] if frame else none) }}
 {% if id in row_registers %}
 #endif
 {% endif -%}
@@ -463,8 +455,7 @@ if (out[{{ publication.output }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ publication.ou
 {% endif -%}
 {% endfor -%}
 return 0;
-{% if frame.child_offset|default(0) > 0 -%}
-#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+{% if frame and frame.child_offset > 0 -%}
 {% for offset in frame.slots -%}
 {% if offset is not none %}#undef s{{ loop.index0 }}
 {% endif -%}
@@ -477,7 +468,6 @@ return 0;
 {% if offset is not none %}#undef v{{ loop.index0 }}
 {% endif -%}
 {% endfor -%}
-#endif
 {% endif -%}
 {% for home in homes %}{% if register_root(homes, loop.index0) != loop.index0|string %}#undef r{{ loop.index0 }}
 {% endif %}{% endfor -%}
@@ -517,7 +507,7 @@ if (!out) return 1;
     unit's interface. -#}
 {%- macro workspace_abi() -%}
 #ifndef RMC_TYPED_FORMAL
-#if defined(RMC_TYPED_WORKSPACE_BYTES) && RMC_TYPED_WORKSPACE_BYTES > 0
+#ifdef RMC_TYPED_WORKSPACE_OFFSET
 #define RMC_TYPED_FORMAL , unsigned char* rmc_frame_workspace
 #define RMC_TYPED_ROOT(instance) , ((instance)->rmc_workspace + RMC_TYPED_WORKSPACE_OFFSET)
 #define RMC_TYPED_SAME , rmc_frame_workspace
@@ -549,16 +539,16 @@ if (!out) return 1;
 {{ device_qualifier(device) }} int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
 {%- endmacro %}
 
-{%- macro owner_definition(owner, kind, device) -%}
+{%- macro owner_definition(owner, kind, device, workspace) -%}
 {% set prefix = "rumoca_pure_" ~ kind -%}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true) -}}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace) -}}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}
 {% endif -%}
 {% if not kind and (owner.symbol is undefined or owner.observation_entry|default(false)) -%}{{ observation_wrapper(owner, device) -}}{% endif -%}
 {%- endmacro %}
 
-{%- macro functions(table, directional=[], device=false) -%}
+{%- macro functions(table, directional=[], device=false, workspace=false) -%}
 {{ workspace_abi() -}}
 {{ output_alignment() -}}
 {% if table.owners|length > 0 -%}
@@ -588,8 +578,8 @@ __attribute__((unused))
 {% endif -%}
 {% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
 {% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}
-{% for owner in table.owners %}{{ owner_definition(owner, "", device) -}}{% endfor %}
-{% for owner in directional %}{{ owner_definition(owner, "directional_", device) -}}{% endfor %}
+{% for owner in table.owners %}{{ owner_definition(owner, "", device, workspace) -}}{% endfor %}
+{% for owner in directional %}{{ owner_definition(owner, "directional_", device, workspace) -}}{% endfor %}
 #undef RMC_TYPED_OUTPUT
 {% endmacro %}
 

@@ -16,6 +16,8 @@ export function checkNumericInstance(ast) {
       // The generated entry checks both host callbacks for null before stepping.
       if ((name === 'ModelInstance.environment' && type === 'fmi3InstanceEnvironment') ||
           (name === 'ModelInstance.logger' && type === 'fmi3LogMessageCallback')) continue;
+      // The launch binds this private pointer to its device slice before evaluation.
+      if (name === 'ModelInstance.rmc_workspace' && type === 'unsigned char *') continue;
       const base = (field.type.desugaredQualType ?? type).replace(/(?:\[\d+\])+$/, '');
       if (numeric.test(aliases.get(base) ?? base) || /^enum \w+$/.test(base)) continue;
       const nested = struct.inner.find(node => node.kind === 'RecordDecl' &&

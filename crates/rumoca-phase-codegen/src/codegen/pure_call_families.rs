@@ -249,7 +249,29 @@ fn source_predicate_outputs(
 }
 
 fn to_json(view: &OwnerView<'_>) -> Result<Json, CodegenError> {
+    rumoca_pass_workspace::prepare_host_program(view.body).ok_or_else(|| {
+        CodegenError::UnboundedFmiWorkspace {
+            span: view
+                .body
+                .operations()
+                .first()
+                .map(|issued| issued.provenance()),
+        }
+    })?;
     serde_json::to_value(view).map_err(|error| CodegenError::template(error.to_string()))
+}
+
+/// Select the issued frame that matches the region's checked edit contract.
+pub(super) fn fmi_typed_frame(
+    storage: Value,
+    carries: Vec<Value>,
+) -> Result<Value, minijinja::Error> {
+    let variant = if carries.is_empty() {
+        "shared"
+    } else {
+        "isolated"
+    };
+    storage.get_attr("host_workspace")?.get_attr(variant)
 }
 
 /// Template scalar literal from the canonical inactive diagnostic-cell owner.

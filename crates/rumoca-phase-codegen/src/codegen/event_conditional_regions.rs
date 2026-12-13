@@ -33,7 +33,29 @@ impl Object for ConditionalBody {
 }
 
 #[derive(Debug)]
-struct EventRegions(solve::ConditionalRegionCatalog);
+pub(super) struct EventRegions {
+    catalog: solve::ConditionalRegionCatalog,
+    workspaces: Vec<solve::ConditionalWorkspace>,
+}
+
+impl EventRegions {
+    pub(super) fn new(discrete: &solve::DiscreteSolveSystem) -> Option<Self> {
+        let catalog = solve::ConditionalRegionCatalog::derive(discrete);
+        let workspaces = rumoca_pass_workspace::conditional_workspaces(&catalog)?;
+        Some(Self {
+            catalog,
+            workspaces,
+        })
+    }
+
+    pub(super) fn extent(&self) -> usize {
+        self.workspaces
+            .iter()
+            .map(solve::ConditionalWorkspace::extent)
+            .max()
+            .unwrap_or(0)
+    }
+}
 
 impl Object for EventRegions {
     fn repr(self: &Arc<Self>) -> ObjectRepr {
@@ -42,12 +64,11 @@ impl Object for EventRegions {
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         if key.as_str() == Some("bodies") {
-            let workspaces = self.0.workspaces()?;
             let bodies: Vec<_> = self
-                .0
+                .catalog
                 .bodies()
                 .iter()
-                .zip(workspaces)
+                .zip(self.workspaces.iter().copied())
                 .map(|(program, workspace)| {
                     Value::from_object(ConditionalBody(
                         solve::LinearOp::FunctionConditional {
@@ -62,7 +83,7 @@ impl Object for EventRegions {
             return Some(Value::from(bodies));
         }
         let key = key.downcast_object_ref::<ConditionalOccurrence>()?;
-        self.0.region_id(&key.0).map(Value::from)
+        self.catalog.region_id(&key.0).map(Value::from)
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
@@ -71,9 +92,9 @@ impl Object for EventRegions {
 }
 
 pub(super) fn catalog_value(discrete: &solve::DiscreteSolveSystem) -> Value {
-    Value::from_object(EventRegions(solve::ConditionalRegionCatalog::derive(
-        discrete,
-    )))
+    EventRegions::new(discrete)
+        .map(Value::from_object)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

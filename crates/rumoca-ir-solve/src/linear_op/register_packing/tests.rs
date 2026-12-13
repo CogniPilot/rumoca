@@ -1,6 +1,12 @@
 use super::super::random_programs::{Stream, random_defined_program, run};
 use super::*;
 
+fn pack_registers(program: &[LinearOp]) -> Option<Vec<LinearOp>> {
+    let request = RegisterPackingRequest::new(program)?;
+    let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
+    request.check(&offsets, extent)
+}
+
 fn width(program: &[LinearOp]) -> usize {
     ScalarProgramRegisterFlow::derive(program)
         .expect("a generated program reads only written registers")

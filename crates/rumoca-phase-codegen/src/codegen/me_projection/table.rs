@@ -221,7 +221,7 @@ fn load_slots(program: &[solve::LinearOp], slot_of: &[Option<usize>]) -> Vec<Opt
 /// (`rumoca_ir_solve::pack_registers`), so its C register array holds the
 /// values live at one time rather than one register per value.
 pub(super) fn emitted(program: Vec<solve::LinearOp>) -> Vec<solve::LinearOp> {
-    solve::pack_registers(&program).unwrap_or(program)
+    rumoca_pass_workspace::pack_registers(&program).unwrap_or(program)
 }
 
 /// Colored Jacobian lane programs (tangent-lane programs), emitted with their

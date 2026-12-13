@@ -71,6 +71,7 @@ mod native_deployment;
 mod parameter_updates;
 mod root_location;
 mod scalar_events;
+pub use scalar_events::workspace::{EventWorkspace, EventWorkspaceRequest};
 mod state_event_access;
 mod static_assertions;
 #[cfg(test)]

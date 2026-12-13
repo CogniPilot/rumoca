@@ -4609,6 +4609,7 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-solve",
  "rumoca-ir-solve",
+ "rumoca-pass-workspace",
  "tracing",
  "tracing-subscriber",
 ]
@@ -4736,7 +4737,6 @@ dependencies = [
  "blake3",
  "indexmap 2.14.0",
  "rumoca-core",
- "rumoca-pass-workspace",
  "self_cell",
  "serde",
  "serde_json",
@@ -4773,6 +4773,9 @@ dependencies = [
 [[package]]
 name = "rumoca-pass-workspace"
 version = "0.11.1"
+dependencies = [
+ "rumoca-ir-solve",
+]
 
 [[package]]
 name = "rumoca-phase-autodiff"
@@ -4799,6 +4802,7 @@ dependencies = [
  "rumoca-ir-flat",
  "rumoca-ir-galec",
  "rumoca-ir-solve",
+ "rumoca-pass-workspace",
  "rumoca-phase-solve",
  "serde",
  "serde_json",

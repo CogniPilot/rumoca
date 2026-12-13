@@ -9,7 +9,7 @@ use std::{
 use serde::Serialize;
 
 use crate::linear_op::OperationIdentity;
-use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 use crate::{DiscreteSolveSystem, FunctionConditionalProgram, LinearOp, Reg};
 
 /// A retained occurrence. The body content is interned separately, so a deeply
@@ -59,46 +59,64 @@ impl ConditionalWorkspace {
 impl ConditionalRegionCatalog {
     /// A caller keeps its result and active arm register file live while a
     /// nested outlined conditional runs in its own slice.
-    pub fn workspaces(&self) -> Option<Vec<ConditionalWorkspace>> {
-        let mut layouts = Vec::<ConditionalWorkspace>::with_capacity(self.bodies.len());
-        for program in &self.bodies {
-            let mut regions = program
-                .arms
-                .iter()
-                .flat_map(|arm| {
-                    [
-                        (arm.condition_register_count, arm.condition.as_slice()),
-                        (arm.result_register_count, arm.result.as_slice()),
-                    ]
-                })
-                .chain(std::iter::once((
-                    program.fallback_register_count,
-                    program.fallback.as_slice(),
-                )));
-            let (registers, child) = regions.try_fold(
-                (1usize, 0usize),
-                |(registers, child), (count, operations)| {
-                    Some((
-                        registers.max(count),
-                        child.max(self.child_extent(&layouts, operations)?),
-                    ))
-                },
-            )?;
-            let lifetimes =
-                [program.result_count.max(1), registers, child].map(|width| WorkspaceLifetime {
-                    width,
-                    first: 0,
-                    last: 0,
-                });
-            let (offsets, extent) = place_workspace_ranges(&lifetimes)?;
-            layouts.push(ConditionalWorkspace {
-                result: offsets[0],
-                registers: offsets[1],
-                child: offsets[2],
-                extent,
-            });
+    pub fn workspace_request(
+        &self,
+        index: usize,
+        children: &[ConditionalWorkspace],
+    ) -> Option<[WorkspaceLifetime; 3]> {
+        if children.len() != index {
+            return None;
         }
-        Some(layouts)
+        let program = self.bodies.get(index)?;
+        let mut regions = program
+            .arms
+            .iter()
+            .flat_map(|arm| {
+                [
+                    (arm.condition_register_count, arm.condition.as_slice()),
+                    (arm.result_register_count, arm.result.as_slice()),
+                ]
+            })
+            .chain(std::iter::once((
+                program.fallback_register_count,
+                program.fallback.as_slice(),
+            )));
+        let (registers, child) = regions.try_fold(
+            (1usize, 0usize),
+            |(registers, child), (count, operations)| {
+                Some((
+                    registers.max(count),
+                    child.max(self.child_extent(children, operations)?),
+                ))
+            },
+        )?;
+        Some(
+            [program.result_count.max(1), registers, child].map(|width| WorkspaceLifetime {
+                width,
+                first: 0,
+                last: 0,
+            }),
+        )
+    }
+
+    pub fn check_workspace(
+        &self,
+        index: usize,
+        children: &[ConditionalWorkspace],
+        offsets: &[usize],
+        extent: usize,
+    ) -> Option<ConditionalWorkspace> {
+        let lifetimes = self.workspace_request(index, children)?;
+        check_ranges(&lifetimes, offsets, extent)?;
+        let &[result, registers, child] = offsets else {
+            return None;
+        };
+        Some(ConditionalWorkspace {
+            result,
+            registers,
+            child,
+            extent,
+        })
     }
 
     fn child_extent(

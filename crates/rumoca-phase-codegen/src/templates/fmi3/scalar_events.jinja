@@ -74,12 +74,8 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
 {%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass; double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
 {%- endmacro %}
 
-{%- macro event_scratch(name, count, offset) %}
-#ifdef RMC_WORKSPACE_BYTES
+{%- macro event_scratch(name, offset) %}
     double* {{ name }} = (double*)m->rmc_workspace + {{ offset }};
-#else
-    double {{ name }}[{{ count }}];
-#endif
 {% endmacro %}
 
 {%- macro entry_transfer(runs, destination) %}
@@ -152,7 +148,7 @@ static {{ prefix }}Status {{ name }}(ModelInstance* m, bool* changed) {
 {%- macro discrete_row_values(solve, prefix, outline, workspace) %}
 {%- for program in solve.discrete.rhs_plan.programs %}
     {
-{{- event_scratch("r", program.temporary_count if program.temporary_count > 0 else 1, workspace.registers) }}
+{{- event_scratch("r", workspace.registers) }}
     (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "values", prefix ~ "Error", outline=outline) }}
@@ -194,7 +190,7 @@ static bool rmc_discrete_inputs_changed(const ModelInstance* m) {
 
 {%- macro scalar_events(solve, fmi, prefix) %}
 {%- set ev = fmi.scalar_events %}
-{%- set outline = solve.discrete.event_conditional_regions %}
+{%- set outline = fmi_event_regions %}
 {%- set nroots = ev.roots|length %}
 {%- set nind = fmi.event_indicator_roots|length %}
 {%- set ndisc = ev.discrete_targets|length %}
@@ -488,7 +484,7 @@ static {{ prefix }}Status rmc_relation_refresh(ModelInstance* m, bool algebraic_
    report a change beyond the instance tolerance. */
 static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) {
     if (*changed) return refresh_algebraics(m);
-{{ event_scratch("before", "Y_LEN", ev.workspace.projection) }}
+{{ event_scratch("before", fmi_event_workspace.projection) }}
     memcpy(before, m->y, sizeof(m->y));
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
     for (size_t k = 0; k < Y_LEN; ++k) if (rmc_value_changed(before[k], m->y[k], m->tolerance)) { *changed = true; break; }
@@ -505,12 +501,7 @@ static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) 
 #endif
 {%- if outline.bodies|length > 0 %}
 static inline double* rmc_outline_workspace(ModelInstance* m) {
-#ifdef RMC_WORKSPACE_BYTES
-    return (double*)m->rmc_workspace + {{ ev.workspace.conditional }};
-#else
-    (void)m;
-    return NULL;
-#endif
+    return (double*)m->rmc_workspace + {{ fmi_event_workspace.conditional }};
 }
 {%- endif %}
 {%- for body in outline.bodies %}
@@ -525,7 +516,7 @@ static RMC_EVENT_FRAME {{ prefix }}Status rmc_event_conditional_{{ loop.index0 }
 {%- if program.temporary_count >= 256 %}
 static RMC_EVENT_FRAME {{ prefix }}Status rmc_guarded_rhs_{{ loop.index0 }}(ModelInstance* m, double* gvalues) {
     (void)m;
-{{- event_scratch("r", program.temporary_count, ev.workspace.registers) }}
+{{- event_scratch("r", fmi_event_workspace.registers) }}
     (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
@@ -562,7 +553,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- if ndisc > 0 %}
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool memory_row[{{ ndisc }}] = { {% for row in ev.condition_memory_rows %}{{ "true" if row else "false" }},{% endfor %} };
-{{- event_scratch("values", ndisc, ev.workspace.discrete) }}
+{{- event_scratch("values", fmi_event_workspace.discrete) }}
 {{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
 {%- endif %}
 {%- if nguard > 0 %}
@@ -575,7 +566,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t run_begin[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ begin }}, {% endfor %}{{ nguard }} };
     const bool run_on[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ guarded_clock_gate(clocks) }}, {% endfor %} };
     static const bool gin_y[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ "true" if slot.column == "y" else "false" }},{% endfor %} };
-{{- event_scratch("gvalues", nguard, ev.workspace.guarded) }}
+{{- event_scratch("gvalues", fmi_event_workspace.guarded) }}
     if (!memories_only) {
 {%- for program in guarded_programs %}
 {%- set clocks = ev.guarded_clocks[program.output_indices[0]] %}
@@ -583,7 +574,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- if program.temporary_count >= 256 %}
         if (rmc_guarded_rhs_{{ loop.index0 }}(m, gvalues) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
-{{- event_scratch("r", program.temporary_count if program.temporary_count > 0 else 1, ev.workspace.registers) }}
+{{- event_scratch("r", fmi_event_workspace.registers) }}
     (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
@@ -666,7 +657,7 @@ static {{ prefix }}Status rmc_release_condition_pulses(ModelInstance* m) {
 static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) {
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool observed[{{ ndisc }}] = { {% for row in ev.observation_rows %}{{ "true" if row else "false" }},{% endfor %} };
-{{- event_scratch("values", ndisc, ev.workspace.discrete) }}
+{{- event_scratch("values", fmi_event_workspace.discrete) }}
 {{- discrete_row_values(solve, prefix, outline, ev.workspace) }}
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (!observed[d]) continue;
@@ -727,7 +718,7 @@ static const size_t rmc_iteration_lane_count = {{ ev.iteration_lanes|length }};
 static bool rmc_advance_lanes(ModelInstance* m) {
     bool changed = false;
 {%- if ev.iteration_lanes|length > 0 %}
-{{- event_scratch("current", ev.iteration_lanes|length, ev.workspace.history) }}
+{{- event_scratch("current", fmi_event_workspace.history) }}
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) current[k] = rmc_pre_source(m->y, m->p, rmc_iteration_lanes[k]);
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) {
         double* pre = &m->p[rmc_pre_dest[rmc_iteration_lanes[k]]];
@@ -1026,7 +1017,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     /* solve_events.rs event_action_params: actions read each condition memory
        at its event-entry value. */
     static const size_t memories[{{ ev.condition_memories|length }}] = { {% for index in ev.condition_memories %}{{ index }},{% endfor %} };
-{{ event_scratch("held", ev.condition_memories|length, ev.workspace.held) }}
+{{ event_scratch("held", fmi_event_workspace.held) }}
 {%- if not ev.entry.full_parameters %}
     static const size_t captured[{{ ev.condition_memories|length }}] = { {% for index in ev.entry.condition_sources %}{{ index }},{% endfor %} };
 {%- endif %}
@@ -1047,7 +1038,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     /* pre_params.rs commit_pre_params_after_event_at. */
     bool history = false;
 {%- if ev.pre_commit_needs_snapshot %}
-{{ event_scratch("committed_p", "P_LEN", ev.workspace.committed) }}
+{{ event_scratch("committed_p", fmi_event_workspace.committed) }}
     memcpy(committed_p, m->p, sizeof(m->p));
 {%- endif %}
 {{- copy_history(fmi.history_runs, "m->p", "m->y",
@@ -1333,7 +1324,7 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
     the component's RootLocationPlan; `integrate` is the selected
     substep integrator over one interval. -#}
 {%- macro cs_events(fmi, integrate, prefix) %}
-{%- set scratch = fmi.scalar_events.workspace %}
+{%- set scratch = fmi_event_workspace %}
 {%- set plan = fmi.root_location %}
 {%- set skip_history = fmi.reuse_interval_history %}
 {%- set reuse_history = skip_history or fmi.live_interval_history_runs|default(none) is not none %}
@@ -1439,7 +1430,7 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
    joins the time event's iteration, as it does in the simulation, whose
    integration reaches the instant. */
 static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, bool ends_at_time_event, double* advanced{% if reuse_history %}, bool* history_ready{% endif %}{% if fmi.accepted_assertions %}, bool* endpoint_settled{% endif %}) {
-{{ event_scratch("y0", "Y_LEN", scratch.interval) }}
+{{ event_scratch("y0", scratch.interval) }}
     /* Every indicator buffer is defined on every path: rmc_domains_changed
        leaves its output untouched while no domain is armed, and the
        refinement copies whole buffers. */
@@ -1454,7 +1445,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     bool slide_changed[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
-{{ event_scratch("probe_coordinate", "Y_LEN", scratch.probe) }}
+{{ event_scratch("probe_coordinate", scratch.probe) }}
     double extended_end = ends_at_time_event ? t + (h + rmc_location_tolerance(t, h)) : t;
     RmcHeunProbe probe = { probe_coordinate, t, extended_end, 0 };
     /* A ready history lets both trajectories read identical parameters.
@@ -1488,7 +1479,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         double* settled = resume ? y0 : probe_coordinate;
         const double* entry = resume ? probe_coordinate : y0;
 #else
-{{ event_scratch("settled", "Y_LEN", scratch.probe) }}
+{{ event_scratch("settled", scratch.probe) }}
         const double* entry = y0;
 #endif
         memcpy(settled, m->y, sizeof(m->y));

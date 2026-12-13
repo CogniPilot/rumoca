@@ -19,7 +19,7 @@ mod parameter_copies;
 mod surface;
 #[cfg(test)]
 mod tests;
-mod workspace;
+pub(super) mod workspace;
 
 use serde::Serialize;
 
@@ -48,8 +48,6 @@ pub struct ScalarEventProfile {
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
-    /// Reused scratch of the discrete snapshot and history advance.
-    workspace: workspace::EventWorkspace,
     /// Parameter-backed pre reads that alias a destination require the
     /// pre-commit snapshot to preserve simultaneous history assignment.
     pre_commit_needs_snapshot: bool,
@@ -115,8 +113,20 @@ pub struct ScalarEventProfile {
 }
 
 impl ScalarEventProfile {
-    pub(super) fn workspace_bytes(&self) -> Option<usize> {
-        self.workspace.bytes()
+    pub(super) fn workspace_request(
+        &self,
+        problem: &SolveProblem,
+        outlined_extent: usize,
+    ) -> workspace::EventWorkspaceRequest {
+        workspace::EventWorkspaceRequest::new(
+            self.discrete_targets.len(),
+            self.guarded_targets.len(),
+            self.iteration_lanes.len(),
+            self.initial_seeds.seed_history_count,
+            problem,
+            self.pre_commit_needs_snapshot,
+            outlined_extent,
+        )
     }
 
     /// The exact rows recomputed by this profile's public getter.
@@ -285,14 +295,6 @@ fn scalar_event_profile_inner(
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let guarded_targets = guarded_targets(discrete)?;
     let initial_seeds = initial_seeds(problem, &parameter_copies)?;
-    let workspace = workspace::EventWorkspace::new(
-        discrete_targets.len(),
-        guarded_targets.len(),
-        iteration_lanes.len(),
-        initial_seeds.seed_history_count,
-        problem,
-        pre_commit_needs_snapshot,
-    )?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
     let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
@@ -313,7 +315,6 @@ fn scalar_event_profile_inner(
         pre_bindings,
         pre_commit_needs_snapshot,
         iteration_lanes,
-        workspace,
         entry_pre_rows: (0..discrete.row_roles.len())
             .map(|row| discrete.pre_modes.get(row) == Some(&DiscreteEventPreMode::EventEntry))
             .collect(),

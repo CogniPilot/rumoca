@@ -36,7 +36,7 @@ pub use dead_operations::{prune_unread_pure_operations, prune_unread_pure_operat
 pub use integer_power::{IntegerPower, IntegerPowerStep, IntegerPowerSteps};
 pub use load_index_classes::{LoadIndexClass, load_index_classes};
 pub use output_slice::{slice_to_output, slice_to_outputs};
-pub use register_packing::pack_registers;
+pub use register_packing::RegisterPackingRequest;
 pub use shared_values::{
     AssignmentProgram, CappedValue, SHARED_VALUE_REGISTER_CAP, SharedValueError,
     SharedValueSegment, SharedValueSegments, share_program_values, shared_value_proof_failures,

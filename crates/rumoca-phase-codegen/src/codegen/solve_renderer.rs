@@ -207,6 +207,17 @@ impl SolveTemplateRenderer {
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
+        for owner in component.pure_calls().owners() {
+            let bodies = std::iter::once(owner.body())
+                .chain(owner.directional().map(|directional| directional.body()));
+            for body in bodies {
+                rumoca_pass_workspace::prepare_host_program(body).ok_or(
+                    CodegenError::UnboundedFmiWorkspace {
+                        span: Some(owner.provenance()),
+                    },
+                )?;
+            }
+        }
         let me_refresh = super::me_projection::me_refresh_value(&component)?;
         let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
@@ -242,8 +253,23 @@ impl SolveTemplateRenderer {
             .ok_or_else(|| {
                 CodegenError::template("missing checked FMI assignment register capacity")
             })?;
+        let (event_regions, event_workspace) = if component.uses_scalar_events() {
+            let regions =
+                super::event_conditional_regions::EventRegions::new(&component.problem().discrete)
+                    .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
+            let workspace = component
+                .event_workspace_request(regions.extent())
+                .and_then(|request| rumoca_pass_workspace::event_workspace(&request))
+                .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
+            (Value::from_object(regions), Some(workspace))
+        } else {
+            (Value::default(), None)
+        };
         let workspace = component
-            .workspace(assignment_registers.max(tangent_registers).max(1))
+            .workspace(
+                assignment_registers.max(tangent_registers).max(1),
+                event_workspace.as_ref(),
+            )
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
         let fmi_workspace = Value::from_serialize(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
@@ -263,6 +289,8 @@ impl SolveTemplateRenderer {
             pure_call_variants => pure_calls.variants_value(),
             reusable_pure_calls => reusable_pure_calls,
             fmi_workspace => fmi_workspace,
+            fmi_event_regions => event_regions,
+            fmi_event_workspace => Value::from_serialize(event_workspace),
             fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,

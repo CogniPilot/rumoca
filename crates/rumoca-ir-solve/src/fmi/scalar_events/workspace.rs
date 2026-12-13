@@ -1,11 +1,11 @@
 use serde::Serialize;
 
-use crate::workspace_ranges::{WorkspaceLifetime, place_workspace_ranges};
-use crate::{ConditionalRegionCatalog, SolveProblem};
+use crate::SolveProblem;
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 
 /// Offsets in double cells in the model instance's event workspace.
 #[derive(Debug, Serialize)]
-pub(super) struct EventWorkspace {
+pub struct EventWorkspace {
     extent: usize,
     discrete: usize,
     guarded: usize,
@@ -28,10 +28,16 @@ struct SnapshotWidths {
 }
 
 impl EventWorkspace {
-    pub(super) fn bytes(&self) -> Option<usize> {
+    pub fn bytes(&self) -> Option<usize> {
         self.extent.checked_mul(8)
     }
+}
 
+pub struct EventWorkspaceRequest {
+    lifetimes: [WorkspaceLifetime; 11],
+}
+
+impl EventWorkspaceRequest {
     pub(super) fn new(
         discrete: usize,
         guarded: usize,
@@ -39,7 +45,8 @@ impl EventWorkspace {
         seed_history: usize,
         problem: &SolveProblem,
         snapshot_commit: bool,
-    ) -> Result<Self, &'static str> {
+        conditional: usize,
+    ) -> Self {
         let system = &problem.discrete;
         let registers = std::iter::once(system.rhs.max_register_count())
             .chain(
@@ -51,14 +58,7 @@ impl EventWorkspace {
             .map(|count| count.max(1))
             .max()
             .unwrap_or(0);
-        let conditional = ConditionalRegionCatalog::derive(system)
-            .workspaces()
-            .ok_or("an outlined conditional's workspace exceeds addressable storage")?
-            .iter()
-            .map(|workspace| workspace.extent())
-            .max()
-            .unwrap_or(0);
-        Self::place(
+        Self::from_widths(
             discrete,
             guarded,
             history,
@@ -77,7 +77,7 @@ impl EventWorkspace {
         )
     }
 
-    fn place(
+    fn from_widths(
         discrete: usize,
         guarded: usize,
         history: usize,
@@ -85,7 +85,7 @@ impl EventWorkspace {
         conditional: usize,
         seed_history: usize,
         snapshots: SnapshotWidths,
-    ) -> Result<Self, &'static str> {
+    ) -> Self {
         // Both snapshots and the active call stay live during discrete
         // evaluation. The history snapshot is taken in a separate call.
         // Initialization seed history and the co-simulation coordinate
@@ -147,9 +147,16 @@ impl EventWorkspace {
                 last: 4,
             },
         ];
-        let (offsets, extent) = place_workspace_ranges(&lifetimes)
-            .ok_or("the scalar event workspace exceeds addressable storage")?;
-        Ok(Self {
+        Self { lifetimes }
+    }
+
+    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+        &self.lifetimes
+    }
+
+    pub fn check(&self, offsets: &[usize], extent: usize) -> Option<EventWorkspace> {
+        check_ranges(&self.lifetimes, offsets, extent)?;
+        Some(EventWorkspace {
             extent,
             discrete: offsets[0],
             guarded: offsets[1],
@@ -172,8 +179,11 @@ mod tests {
 
     #[test]
     fn simultaneous_output_snapshots_are_disjoint_and_history_reuses_them() {
-        let workspace =
-            EventWorkspace::place(3, 5, 6, 7, 9, 257, SnapshotWidths::default()).unwrap();
+        let request =
+            EventWorkspaceRequest::from_widths(3, 5, 6, 7, 9, 257, SnapshotWidths::default());
+        let workspace = request
+            .check(&[0, 3, 0, 8, 15, 24, 0, 0, 0, 0, 0], 281)
+            .unwrap();
         assert_eq!(
             (
                 workspace.discrete,

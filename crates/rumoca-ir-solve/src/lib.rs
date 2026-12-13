@@ -71,8 +71,7 @@ mod typed_program;
 mod variable_bounds;
 mod visible;
 pub mod visitor;
-mod workspace_ranges;
-
+pub mod workspace_ranges;
 use rumoca_core::{
     ExternalTableData, ProvenanceSpan, SourceId, Span, StructuredIndexDomain,
     StructuredIndexDomainError,
@@ -132,11 +131,12 @@ pub use linear_op::{
     FunctionConditionalArmProgram, FunctionConditionalOwnerId, FunctionConditionalProgram,
     FunctionFoldProgram, IntegerPower, IntegerPowerStep, IntegerPowerSteps, LinearOp,
     LoadIndexClass, MAX_TENSOR_LANES, MatrixProductShape, PassedCallInput, PassedCallInputSource,
-    RandomGenerator, Reg, ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand,
-    TargetAssignmentShape, TensorConcatenateSource, TensorIndex, TensorInputKind,
-    TensorUpdateSubscript, UnaryOp, load_index_classes, pack_registers, passed_pure_call_inputs,
-    prune_dead_constants, prune_unread_pure_operations, prune_unread_pure_operations_publishing,
-    resolve_indexed_slot, slice_to_output, slice_to_outputs,
+    RandomGenerator, Reg, RegisterPackingRequest, ScalarProgramRegisterError,
+    ScalarProgramRegisterFlow, StridedOperand, TargetAssignmentShape, TensorConcatenateSource,
+    TensorIndex, TensorInputKind, TensorUpdateSubscript, UnaryOp, load_index_classes,
+    passed_pure_call_inputs, prune_dead_constants, prune_unread_pure_operations,
+    prune_unread_pure_operations_publishing, resolve_indexed_slot, slice_to_output,
+    slice_to_outputs,
 };
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};

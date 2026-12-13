@@ -3,19 +3,21 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
-pub(crate) use rumoca_pass_workspace::WorkspaceLifetime;
-
-/// Place and check one homogeneous workspace plane. Plane selection fixes the
-/// element type and alignment before placement, so offsets are in scalar cells.
-pub(crate) fn place_workspace_ranges(
-    lifetimes: &[WorkspaceLifetime],
-) -> Option<(Vec<usize>, usize)> {
-    let (offsets, extent) = rumoca_pass_workspace::place_workspace_ranges(lifetimes)?;
-    check_ranges(lifetimes, &offsets, extent)?;
-    Some((offsets, extent))
+/// A contiguous value's extent and inclusive lifetime, in element cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceLifetime {
+    pub width: usize,
+    pub first: usize,
+    pub last: usize,
 }
 
-fn check_ranges(lifetimes: &[WorkspaceLifetime], offsets: &[usize], extent: usize) -> Option<()> {
+/// Check a placement from a workspace pass. Plane selection fixes the element
+/// type and alignment before placement, so the offsets are in scalar cells.
+pub(crate) fn check_ranges(
+    lifetimes: &[WorkspaceLifetime],
+    offsets: &[usize],
+    extent: usize,
+) -> Option<()> {
     if lifetimes.len() != offsets.len() {
         return None;
     }
@@ -71,6 +73,34 @@ impl crate::ScalarProgramBlock {
             .max()
             .unwrap_or(0)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_first_fit(lifetimes: &[WorkspaceLifetime]) -> (Vec<usize>, usize) {
+    let mut offsets = vec![0; lifetimes.len()];
+    let mut issued: Vec<usize> = Vec::new();
+    let mut order: Vec<_> = (0..lifetimes.len()).collect();
+    order.sort_by_key(|&index| lifetimes[index].first);
+    let mut extent = 0;
+    for index in order {
+        let current = lifetimes[index];
+        if current.width == 0 {
+            continue;
+        }
+        let mut offset = 0;
+        while issued.iter().any(|&other| {
+            let previous = lifetimes[other];
+            previous.last >= current.first
+                && offsets[other] < offset + current.width
+                && offset < offsets[other] + previous.width
+        }) {
+            offset += 1;
+        }
+        offsets[index] = offset;
+        extent = extent.max(offset + current.width);
+        issued.push(index);
+    }
+    (offsets, extent)
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
    These diagnostics-only callbacks must be null on the device. */
 #include "model.c"
 /* Only the guarded solver thread in each lane can reserve arena storage. */
-__attribute__((noinline)) static void rmc_advance_lane(void* instances, double current, double dt, int* statuses, unsigned lane) {
+__attribute__((noinline)) static void rmc_advance_lane(void* instances, double current, double dt, int* statuses, unsigned lane, unsigned count) {
     ModelInstance* instance = (ModelInstance*)instances + lane;
     bool event = false, terminate = false, early = false;
     double last = current;
@@ -11,13 +11,18 @@ __attribute__((noinline)) static void rmc_advance_lane(void* instances, double c
         statuses[lane] = fmi3Error;
         return;
     }
+    /* The launch allocation places each lane's checked scratch after the
+       contiguous transferable instance headers. */
+    unsigned char* scratch = (unsigned char*)((ModelInstance*)instances + count);
+    instance->rmc_workspace = scratch + (size_t)lane * RMC_WORKSPACE_BYTES;
     fmi3Status status = fmi3DoStep(instance, current, dt, true, &event, &terminate, &early, &last);
+    instance->rmc_workspace = NULL;
     statuses[lane] = (event || terminate || early) ? fmi3Error : status;
 }
 
 static void rmc_step_lane(void* instances, double current, double dt, int* statuses, int count, unsigned lane) {
     if (count <= 0 || lane >= (unsigned)count) return;
-    rmc_advance_lane(instances, current, dt, statuses, lane);
+    rmc_advance_lane(instances, current, dt, statuses, lane, (unsigned)count);
 }
 
 #ifdef RMC_CUDA_BLOCK_COPIES
@@ -50,3 +55,4 @@ void rmc_fmi3_step(void* instances, double current, double dt, int* statuses, in
 /* Host/device instance copies require matching ABI and instantiation token. */
 __attribute__((address_space(1),used)) const char rmc_fmi3_token[] = "{{ artifact.identities.fmu }}";
 __attribute__((address_space(1),used)) const unsigned long long rmc_fmi3_instance_bytes = sizeof(ModelInstance);
+__attribute__((address_space(1),used)) const unsigned long long rmc_fmi3_workspace_bytes = RMC_WORKSPACE_BYTES;

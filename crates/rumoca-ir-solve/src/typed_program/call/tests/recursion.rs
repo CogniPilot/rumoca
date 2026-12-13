@@ -391,6 +391,17 @@ fn host_workspace_reserves_the_larger_directional_frame() {
     })
     .unwrap();
     let owner = &table.owners()[0];
+    for body in [owner.body(), owner.directional().unwrap().body()] {
+        let request = body.storage_plan().frame_cell_request().unwrap();
+        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
+        let request = body.host_workspace_request(&offsets, extent).unwrap();
+        let [shared, isolated] = request
+            .frames()
+            .map(|frame| crate::workspace_ranges::fixture_first_fit(frame.lifetimes()));
+        request
+            .check([(&shared.0, shared.1), (&isolated.0, isolated.1)])
+            .unwrap();
+    }
     let primal = owner.body().host_frame_bytes().unwrap();
     let directional = owner
         .directional()

@@ -86,7 +86,7 @@ writeFileSync(intermediates[0], marked);
 
 run(join(LLVM_BIN, 'llvm-link'), ...intermediates, CUDA_LIBDEVICE, '-o', artifact('linked.bc'));
 run(join(LLVM_BIN, 'opt'), '-passes=internalize,globaldce,default<O2>',
-    '-internalize-public-api-list=' + kernel + ',rmc_fmi3_token,rmc_fmi3_instance_bytes',
+    '-internalize-public-api-list=' + kernel + ',rmc_fmi3_token,rmc_fmi3_instance_bytes,rmc_fmi3_workspace_bytes',
     artifact('linked.bc'), '-o', artifact('optimized.bc'));
 run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimized.ll'));
 const optimized = readFileSync(artifact('optimized.ll'), 'utf8');

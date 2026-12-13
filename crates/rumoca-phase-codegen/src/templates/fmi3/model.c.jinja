@@ -339,7 +339,7 @@ FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) {
     ModelInstance* m = i;
     if (!m || m->state != MODEL_INITIALIZATION) return fmi3Error;
 {%- if fmi.scalar_events %}
-{{ event_scratch("seed_before", "RMC_INITIAL_SEED_HISTORY", fmi.scalar_events.workspace.seed_history) }}
+{{ event_scratch("seed_before", fmi_event_workspace.seed_history) }}
     if (rmc_seed_initial_equations(m, seed_before) != fmi3OK) return fmi3Error;
 {%- endif %}
 {%- if me_refresh.init.rows > 0 and dae %}
