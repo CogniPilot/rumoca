@@ -304,7 +304,7 @@ fn build_trace_report_payload(
 ) -> Value {
     let (total_rumoca_wall, total_rumoca_build, total_rumoca_sim, total_omc_sim, speedup_ratio) =
         trace_runtime_totals(metrics);
-    let shape_counts = trace_shape_counts(metrics);
+    let shape_counts = trace_shape_counts(metrics.iter().map(|metric| &metric.metric));
     json!({
         "generated_at_unix_seconds": unix_timestamp_seconds(),
         // Binary provenance: which commit produced these numbers, and whether
@@ -367,19 +367,6 @@ fn build_trace_report_payload(
         "trace_nonidentifiable": quantification.trace_nonidentifiable,
         "models": quantification.models,
     })
-}
-
-fn trace_shape_counts(metrics: &[TraceModelMetric]) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for channel in metrics
-        .iter()
-        .flat_map(|metric| metric.metric.worst_variables.iter())
-    {
-        *counts
-            .entry(channel.shape.as_str().to_string())
-            .or_default() += 1;
-    }
-    counts
 }
 
 /// The commit an artifact was written at, and whether the tree matched it.

@@ -10,8 +10,15 @@
 //! concatenating the shard files.
 
 use super::*;
+use rumoca_sim::sim_trace_compare::ModelDeviationMetric;
+use rumoca_test_msl::msl_tools::band_table::{TraceExitKind, TraceExitRecord};
+use rumoca_test_msl::msl_tools::omc_simulation_reference::{
+    is_trace_candidate, trace_shape_counts,
+};
 use rumoca_test_msl::msl_tools::runtime_ratio::{RuntimeSeconds, model_runtime_ratio};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -925,65 +932,123 @@ fn worst_trace_models(models: &Map<String, Value>) -> Vec<Value> {
     values
 }
 
+fn validate_trace_candidate_outcomes<'a>(
+    omc_models: &Map<String, Value>,
+    outcome_names: impl IntoIterator<Item = &'a String>,
+) -> Result<usize, String> {
+    let candidates: BTreeSet<_> = omc_models
+        .iter()
+        .filter(|(_, model)| is_trace_candidate(model.get("rumoca_status").and_then(Value::as_str)))
+        .map(|(name, _)| name)
+        .collect();
+    let mut outcomes = BTreeSet::new();
+    for name in outcome_names {
+        if !candidates.contains(name) {
+            return Err(format!(
+                "merge-shards: trace outcome for non-candidate '{name}'"
+            ));
+        }
+        if !outcomes.insert(name) {
+            return Err(format!(
+                "merge-shards: multiple trace outcomes for '{name}'"
+            ));
+        }
+    }
+    if let Some(name) = candidates.difference(&outcomes).next() {
+        return Err(format!(
+            "merge-shards: trace candidate '{name}' has no outcome"
+        ));
+    }
+    Ok(candidates.len())
+}
+
 fn merge_trace_comparison_payloads(
     trace_payloads: &[Value],
     trace_models: Map<String, Value>,
+    omc_models: &Map<String, Value>,
     summary: &Value,
 ) -> Result<Value, String> {
     let missing_trace =
         merge_optional_object_maps(trace_payloads, &["missing_trace"], "missing_trace")?;
     let skipped = merge_optional_object_maps(trace_payloads, &["skipped"], "skipped")?;
-    let mut payload = trace_payloads
+    let trace_nonidentifiable = merge_optional_object_maps(
+        trace_payloads,
+        &["trace_nonidentifiable"],
+        "trace_nonidentifiable",
+    )?;
+    let models_candidate = validate_trace_candidate_outcomes(
+        omc_models,
+        trace_models
+            .keys()
+            .chain(missing_trace.keys())
+            .chain(skipped.keys())
+            .chain(trace_nonidentifiable.keys()),
+    )?;
+    let policy_excluded = skipped.iter().try_fold(0, |count, (name, record)| {
+        let exit = TraceExitRecord::deserialize(record)
+            .map_err(|error| format!("merge-shards: invalid skipped trace '{name}': {error}"))?;
+        Ok::<_, String>(count + usize::from(exit.kind == TraceExitKind::PolicyExcluded))
+    })?;
+    for (field, count) in [
+        ("models_compared", trace_models.len()),
+        ("missing_trace_models", missing_trace.len()),
+        ("skipped_models", skipped.len()),
+        ("policy_excluded_models", policy_excluded),
+        ("trace_nonidentifiable_models", trace_nonidentifiable.len()),
+    ] {
+        if json_usize(summary, &[field]) != Some(count) {
+            return Err(format!(
+                "merge-shards: {field} disagrees with the merged trace outcomes"
+            ));
+        }
+    }
+    let metrics = trace_models
+        .iter()
+        .map(|(name, model)| {
+            ModelDeviationMetric::deserialize(model)
+                .map_err(|error| format!("merge-shards: invalid trace model '{name}': {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let shape_counts = trace_shape_counts(&metrics);
+    let worst_models = worst_trace_models(&trace_models);
+    let provenance = trace_payloads
         .first()
-        .cloned()
         .ok_or_else(|| "merge-shards: no trace comparison payloads".to_string())?;
-    let Some(root) = payload.as_object_mut() else {
-        return Err("merge-shards: trace comparison payload must be an object".to_string());
-    };
-    root.insert("models".to_string(), Value::Object(trace_models.clone()));
-    root.insert("missing_trace".to_string(), Value::Object(missing_trace));
-    root.insert("skipped".to_string(), Value::Object(skipped));
-    root.insert(
-        "models_compared".to_string(),
-        json!(trace_summary_usize(summary, "models_compared")),
-    );
-    root.insert(
-        "missing_trace_models".to_string(),
-        json!(trace_summary_usize(summary, "missing_trace_models")),
-    );
-    root.insert(
-        "skipped_models".to_string(),
-        json!(trace_summary_usize(summary, "skipped_models")),
-    );
-    root.insert(
-        "policy_excluded_models".to_string(),
-        json!(trace_summary_usize(summary, "policy_excluded_models")),
-    );
-    root.insert(
-        "trace_nonidentifiable_models".to_string(),
-        json!(trace_summary_usize(summary, "trace_nonidentifiable_models")),
-    );
-    root.insert(
-        "agreement_bands".to_string(),
-        json!({
+    let mut payload = json!({
+        "models_candidate": models_candidate,
+        "models_compared": trace_models.len(),
+        "missing_trace_models": missing_trace.len(),
+        "skipped_models": skipped.len(),
+        "policy_excluded_models": policy_excluded,
+        "trace_nonidentifiable_models": trace_nonidentifiable.len(),
+        "agreement_bands": {
             "high_agreement": trace_summary_usize(summary, "agreement_high"),
             "minor_agreement": trace_summary_usize(summary, "agreement_minor"),
             "deviation": trace_summary_usize(summary, "agreement_deviation"),
-        }),
-    );
-    root.insert(
-        "agreement_bands_percent".to_string(),
-        json!({
+        },
+        "agreement_bands_percent": {
             "high_agreement": trace_summary_f64(summary, "agreement_high_percent"),
             "minor_agreement": trace_summary_f64(summary, "agreement_minor_percent"),
             "deviation": trace_summary_f64(summary, "agreement_deviation_percent"),
-        }),
-    );
-    root.insert("summary".to_string(), build_trace_report_summary(summary));
-    root.insert(
-        "worst_models".to_string(),
-        json!(worst_trace_models(&trace_models)),
-    );
+        },
+        "summary": build_trace_report_summary(summary),
+        "worst_models": worst_models,
+        "shape_counts": shape_counts,
+        "models": trace_models,
+        "missing_trace": missing_trace,
+        "skipped": skipped,
+        "trace_nonidentifiable": trace_nonidentifiable,
+    });
+    // Preserve existing provenance fields without copying a shard's measurements.
+    for field in [
+        "generated_at_unix_seconds",
+        "git_commit",
+        "git_worktree_dirty",
+    ] {
+        if let Some(value) = provenance.get(field) {
+            payload[field] = value.clone();
+        }
+    }
     Ok(payload)
 }
 
@@ -1208,8 +1273,12 @@ fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), St
     let omc_models = merge_required_object_maps(&omc_payloads, &["models"], "OMC model")?;
     let trace_models = merge_required_object_maps(&trace_payloads, &["models"], "trace model")?;
     let trace_summary = build_flat_trace_summary(&omc_payloads, &trace_models)?;
-    let merged_trace =
-        merge_trace_comparison_payloads(&trace_payloads, trace_models, &trace_summary)?;
+    let merged_trace = merge_trace_comparison_payloads(
+        &trace_payloads,
+        trace_models,
+        &omc_models,
+        &trace_summary,
+    )?;
     let mut merged_omc = merge_omc_reference_payloads(&omc_payloads, omc_models, &trace_summary)?;
     let result_payloads = load_shard_json_payloads(&shard_dirs, "msl_results.json")?;
     let mut shards = Vec::with_capacity(shard_dirs.len());
@@ -1513,6 +1582,8 @@ fn shard_omc_reference_fixture(model: &str) -> Value {
 }
 
 fn shard_trace_model_fixture(model: &str) -> Value {
+    use rumoca_sim::sim_trace_compare::InitialConditionStats;
+
     json!({
         "model_name": model,
         "compared_variables": 2,
@@ -1529,17 +1600,24 @@ fn shard_trace_model_fixture(model: &str) -> Value {
         "channel_deviation_percent": 0.0,
         "channel_severe_percent": 0.0,
         "channel_violation_mass": 0.0,
-        "initial_condition": {
-            "channels_compared": 1,
-            "high_count": 1,
-            "minor_count": 0,
-            "deviation_count": 0,
-            "severe_count": 0,
-            "violation_mass_total": 0.0,
-            "mean_channel_bounded_normalized_error": 0.0,
-            "max_channel_bounded_normalized_error": 0.0
+        "initial_condition": InitialConditionStats {
+            channels_compared: 1,
+            high_count: 1,
+            high_percent: 100.0,
+            ..InitialConditionStats::default()
         },
-        "worst_variables": [],
+        "worst_variables": [{
+            "name": "x",
+            "shape": "within_tolerance",
+            "samples": 10,
+            "integral_duration": 1.0,
+            "integral_abs_error": 0.0,
+            "mean_abs_error": 0.0,
+            "normalization_scale": 1.0,
+            "normalized_l1_error": 0.0,
+            "bounded_normalized_l1_error": 0.0,
+            "normalized_max_abs_error": 0.0
+        }],
         "rumoca_sim_wall_seconds": 1.5,
         "rumoca_sim_seconds": 1.0,
         "rumoca_sim_build_seconds": 0.5,
@@ -1552,9 +1630,12 @@ fn shard_trace_model_fixture(model: &str) -> Value {
 
 fn shard_trace_comparison_fixture(model: &str) -> Value {
     json!({
+        "models_candidate": 1,
+        "shape_counts": { "within_tolerance": 1 },
         "models": { model: shard_trace_model_fixture(model) },
         "missing_trace": {},
-        "skipped": {}
+        "skipped": {},
+        "trace_nonidentifiable": {}
     })
 }
 
@@ -1577,18 +1658,35 @@ fn write_shard_fixture(dir: &Path, shard: usize, model: &str) {
 
 #[test]
 fn merge_shard_parity_artifacts_writes_full_omc_and_trace_inputs() {
+    use rumoca_sim::sim_trace_compare::{TraceCertificationProfile, TraceRandomOpKind};
+
     let temp = tempdir().expect("tempdir");
     let shard_root = temp.path().join("shards");
     let results_dir = temp.path().join("results");
     write_shard_fixture(&shard_root, 1, "Modelica.Blocks.Examples.A");
     write_shard_fixture(&shard_root, 2, "Modelica.Blocks.Examples.B");
+    let second = shard_root.join("shard-2");
+    let nonidentifiable = "Modelica.Blocks.Examples.C";
+    let exit = TraceExitRecord::trace_nonidentifiable(TraceCertificationProfile::stochastic(vec![
+        TraceRandomOpKind::ImpureRandom,
+    ]));
+    let mut second_omc = read_shard_json(&second, SHARD_OMC_REFERENCE_FILE).unwrap();
+    second_omc["total_models"] = json!(2);
+    second_omc["models"][nonidentifiable] = shard_omc_model_fixture();
+    second_omc["trace_comparison"]["trace_nonidentifiable_models"] = json!(1);
+    write_json_fixture(&second.join(SHARD_OMC_REFERENCE_FILE), &second_omc);
+    let mut second_trace = read_shard_json(&second, SHARD_TRACE_COMPARISON_FILE).unwrap();
+    second_trace["models_candidate"] = json!(2);
+    second_trace["trace_nonidentifiable_models"] = json!(1);
+    second_trace["trace_nonidentifiable"][nonidentifiable] = json!(exit);
+    write_json_fixture(&second.join(SHARD_TRACE_COMPARISON_FILE), &second_trace);
 
     merge_shard_parity_artifacts(&shard_root, &results_dir).expect("merge parity artifacts");
 
     let omc = read_shard_json(&results_dir, SHARD_OMC_REFERENCE_FILE).expect("read merged OMC");
     let trace =
         read_shard_json(&results_dir, SHARD_TRACE_COMPARISON_FILE).expect("read merged trace");
-    assert_eq!(json_usize(&omc, &["total_models"]), Some(2));
+    assert_eq!(json_usize(&omc, &["total_models"]), Some(3));
     assert_eq!(
         omc.get("omc_version").and_then(Value::as_str),
         Some("OpenModelica 1.26.1")
@@ -1603,22 +1701,31 @@ fn merge_shard_parity_artifacts_writes_full_omc_and_trace_inputs() {
                 "sample_count"
             ]
         ),
-        Some(2)
+        Some(3)
     );
     assert_eq!(
         json_usize(&omc, &["trace_comparison", "models_compared"]),
         Some(2)
     );
     assert_eq!(json_usize(&trace, &["models_compared"]), Some(2));
-    for field in ["policy_excluded_models", "trace_nonidentifiable_models"] {
+    assert_eq!(trace["models_candidate"], json!(3));
+    assert_eq!(trace["shape_counts"], json!({ "within_tolerance": 2 }));
+    assert_eq!(
+        TraceExitRecord::deserialize(&trace["trace_nonidentifiable"][nonidentifiable]).unwrap(),
+        exit
+    );
+    for (field, count) in [
+        ("policy_excluded_models", 0),
+        ("trace_nonidentifiable_models", 1),
+    ] {
         assert_eq!(
             json_usize(&omc, &["trace_comparison", field]),
-            Some(0),
+            Some(count),
             "merged OMC summary must retain typed trace boundary `{field}`"
         );
         assert_eq!(
             json_usize(&trace, &[field]),
-            Some(0),
+            Some(count),
             "merged trace report must retain typed trace boundary `{field}`"
         );
     }
@@ -1626,6 +1733,30 @@ fn merge_shard_parity_artifacts_writes_full_omc_and_trace_inputs() {
         trace.get("models").and_then(Value::as_object).map(Map::len),
         Some(2)
     );
+}
+
+#[test]
+fn trace_candidate_validation_refuses_duplicate_missing_and_unexpected_outcomes() {
+    let first = "A".to_string();
+    let second = "B".to_string();
+    let other = "C".to_string();
+    let omc_models = Map::from_iter([
+        (first.clone(), shard_omc_model_fixture()),
+        (second.clone(), shard_omc_model_fixture()),
+        (other.clone(), json!({ "rumoca_status": "sim_failed" })),
+    ]);
+    assert_eq!(
+        validate_trace_candidate_outcomes(&omc_models, [&first, &second]),
+        Ok(2)
+    );
+    for (names, error) in [
+        (vec![&first, &first], "multiple trace outcomes for 'A'"),
+        (vec![&first], "trace candidate 'B' has no outcome"),
+        (vec![&first, &other], "trace outcome for non-candidate 'C'"),
+    ] {
+        let problem = validate_trace_candidate_outcomes(&omc_models, names).unwrap_err();
+        assert!(problem.ends_with(error), "{problem}");
+    }
 }
 
 /// Each shard ran its own OMC pool and its own rumoca simulation pool, so the
