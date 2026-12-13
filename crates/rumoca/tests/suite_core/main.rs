@@ -43,6 +43,7 @@ mod negated_package_constants;
 mod nested_class_redeclare;
 mod nested_function_receiver;
 mod nested_package_redeclare_levels;
+mod non_array_modifier_on_component_array;
 mod parameter_vector_subscripts;
 mod periodic_clock_session;
 mod record_constructor_scoped_defaults;
