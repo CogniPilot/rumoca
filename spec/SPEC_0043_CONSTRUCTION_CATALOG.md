@@ -1549,6 +1549,15 @@ proof. This proves only the structural incidence and matching relation. Solve
 construction must separately bind its output placement and declaration storage
 to the actual Solve layout before issuing projection or target coverage.
 
+A family with external dependencies uses the exact matched graph. Construction
+checks the affine target for every authored row, preserves its DAE family and
+domain identities, and admits a family vertex only when it has no internal
+dependency between distinct rows and lies outside every cycle of the contracted
+graph. Dependencies to other vertices remain in the graph and determine the
+emission order. For a cyclic component of that graph, construction analyzes
+the original row edges. This preserves both real coupled components and
+acyclic element recurrences that become cycles only when rows are grouped.
+
 A declaration-run certificate for that family retains its actual checked DAE
 family and domain identities and one declaration base per body. The existing
 matching check must establish, for every selected scalar candidate, the same
