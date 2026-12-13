@@ -1,4 +1,4 @@
-//! Runtime extents of primitive leaves of scalar function records.
+//! Runtime extents of primitive tensors in function specializations.
 
 use super::*;
 
@@ -6,6 +6,62 @@ use super::*;
 pub(in crate::construction) enum FunctionValueShape {
     Fixed(ValueShape),
     Runtime(Box<[ExtentConstraint]>),
+}
+
+impl FunctionValueShape {
+    pub(in crate::construction) fn fixed(&self) -> Option<&ValueShape> {
+        match self {
+            Self::Fixed(shape) => Some(shape),
+            Self::Runtime(_) => None,
+        }
+    }
+
+    pub(super) fn into_fixed(self, span: Span) -> Result<ValueShape, ToDaeError> {
+        match self {
+            Self::Fixed(shape) => Ok(shape),
+            Self::Runtime(_) => Err(ToDaeError::unsupported_flat(
+                "function result shape",
+                "this expression requires fixed extents but the call returns a runtime tensor",
+                span,
+            )),
+        }
+    }
+
+    pub(super) fn rank(&self) -> usize {
+        match self {
+            Self::Fixed(shape) => shape.len(),
+            Self::Runtime(axes) => axes.len(),
+        }
+    }
+}
+
+pub(super) fn call_result_shape(
+    result: Option<&FunctionValueShape>,
+    prefix: &[u32],
+    name: &rumoca_core::Reference,
+    span: Span,
+) -> Result<FunctionValueShape, ToDaeError> {
+    match result {
+        Some(FunctionValueShape::Fixed(shape)) => Ok(FunctionValueShape::Fixed(
+            prefix.iter().chain(shape).copied().collect(),
+        )),
+        Some(FunctionValueShape::Runtime(axes)) if prefix.is_empty() => {
+            Ok(FunctionValueShape::Runtime(axes.clone()))
+        }
+        Some(FunctionValueShape::Runtime(_)) => Err(ToDaeError::unsupported_flat(
+            "function result shape",
+            format!(
+                "`{}` has a runtime tensor result in a vectorized call",
+                name.as_str()
+            ),
+            span,
+        )),
+        None => Err(ToDaeError::unsupported_flat(
+            "function result shape",
+            format!("`{}` has no first result", name.as_str()),
+            span,
+        )),
+    }
 }
 
 impl ShapeEnvironment {
@@ -59,22 +115,22 @@ pub(super) fn whole_value_reference(expression: &Expression) -> Option<&rumoca_c
     (subscripts.is_empty() && name.parts().iter().all(|part| part.subs.is_empty())).then_some(name)
 }
 
-/// A colon-sized local whose whole-value sources all use the runtime
+/// A colon-sized value whose whole-value sources all use the runtime
 /// descriptor representation. Element writes preserve this declaration.
-pub(super) fn runtime_local_axes(
-    local: &rumoca_core::FunctionParam,
+pub(super) fn runtime_value_axes(
+    value: &rumoca_core::FunctionParam,
     statements: &[rumoca_core::Statement],
     values: &ShapeEnvironment,
 ) -> Result<Option<Box<[ExtentConstraint]>>, ToDaeError> {
-    if !super::record_fields::has_colon(local) {
+    if !super::record_fields::has_colon(value) {
         return Ok(None);
     }
-    let mut sources = local
+    let mut sources = value
         .default
         .iter()
         .chain(expression_rules::whole_array_assignments(
             statements,
-            &local.name,
+            &value.name,
         ));
     let Some(first) = sources.next() else {
         return Ok(None);
@@ -82,13 +138,13 @@ pub(super) fn runtime_local_axes(
     let Some(actual) = values.runtime_expression_axes(first)? else {
         return Ok(None);
     };
-    let declared = field_axes(local, values)?;
-    check_field_axes(local, &declared, &actual)?;
+    let declared = field_axes(value, values)?;
+    check_field_axes(value, &declared, &actual)?;
     for source in sources {
         let Some(actual) = values.runtime_expression_axes(source)? else {
             return Ok(None);
         };
-        check_field_axes(local, &declared, &actual)?;
+        check_field_axes(value, &declared, &actual)?;
     }
     Ok(Some(declared))
 }

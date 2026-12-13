@@ -21,7 +21,7 @@ use derivatives::FunctionDerivativeCertificate;
 pub(in crate::construction) use expression_rules::{
     call_free_expression_shape, call_free_target_shape,
 };
-use expression_rules::{expression_shape, reject_shape_call};
+use expression_rules::{expression_shape, expression_value_shape, reject_shape_call};
 pub(in crate::construction) use integer_bounds::{
     IntegerInterval, exact_range_distance, infer_finite_for_counter_bounds,
     infer_function_integer_bounds,
@@ -29,6 +29,7 @@ pub(in crate::construction) use integer_bounds::{
 use rumoca_core::{DefId, ExtentConstraint, FunctionInstanceId, InstanceId};
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment};
 pub(super) use runtime_record_fields::FunctionValueShape;
+use runtime_record_fields::call_result_shape;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{function_expressions, statement_expression_roots};
@@ -733,7 +734,7 @@ pub(super) struct FunctionSpecializationKey {
 pub(super) struct FunctionShapeCertificate {
     pub(super) key: FunctionSpecializationKey,
     pub(super) parameters: Vec<ValueShape>,
-    pub(super) results: Vec<ValueShape>,
+    pub(super) results: Vec<FunctionValueShape>,
     pub(super) values: ShapeEnvironment,
 }
 
@@ -1027,7 +1028,9 @@ impl FunctionShapeAnalysis {
                            values: &ShapeEnvironment,
                            span: Span| {
             if is_constructor {
-                return self.constructor_expression_shape(name, span);
+                return self
+                    .constructor_expression_shape(name, span)
+                    .map(FunctionValueShape::Fixed);
             }
             reject_function_partial_application(
                 self.declared_input_counts.get(name.var_name()).copied(),
@@ -1036,22 +1039,13 @@ impl FunctionShapeAnalysis {
                 span,
             )?;
             let call = self.call_certificate(name, arguments, values, span)?;
-            self.certificate(&call.specialization)
-                .and_then(|certificate| certificate.results.first())
-                .map(|result| {
-                    call.prefix
-                        .iter()
-                        .copied()
-                        .chain(result.iter().copied())
-                        .collect()
-                })
-                .ok_or_else(|| {
-                    ToDaeError::unsupported_flat(
-                        "function result shape",
-                        format!("`{}` has no first result", name.as_str()),
-                        span,
-                    )
-                })
+            call_result_shape(
+                self.certificate(&call.specialization)
+                    .and_then(|certificate| certificate.results.first()),
+                &call.prefix,
+                name,
+                span,
+            )
         };
         expression_shape(expression, values, &mut resolve)
     }
@@ -1173,7 +1167,7 @@ impl ShapeAnalyzer<'_> {
         values: &ShapeEnvironment,
     ) -> Result<(), ToDaeError> {
         if matches!(expression, Expression::FunctionCall { .. }) {
-            self.discover_expression(expression, values)?;
+            self.discover_value_shape(expression, values)?;
             return Ok(());
         }
         // MLS §11.5 evaluates only the selected arm of a conditional. When this
@@ -1284,6 +1278,15 @@ impl ShapeAnalyzer<'_> {
         expression: &Expression,
         values: &ShapeEnvironment,
     ) -> Result<ValueShape, ToDaeError> {
+        self.discover_value_shape(expression, values)?
+            .into_fixed(expression_span(expression)?)
+    }
+
+    fn discover_value_shape(
+        &mut self,
+        expression: &Expression,
+        values: &ShapeEnvironment,
+    ) -> Result<FunctionValueShape, ToDaeError> {
         if let Expression::FunctionCall {
             name,
             args,
@@ -1292,7 +1295,9 @@ impl ShapeAnalyzer<'_> {
         } = expression
             && !name.as_str().starts_with("__rumoca_named_arg__.")
         {
-            return self.discover_constructor(name, args, *span, values);
+            return self
+                .discover_constructor(name, args, *span, values)
+                .map(FunctionValueShape::Fixed);
         }
         if let Expression::FunctionCall {
             name, args, span, ..
@@ -1301,7 +1306,7 @@ impl ShapeAnalyzer<'_> {
         {
             // MLS §4.9.5.2: the conversion yields one enumeration value, and its
             // Integer ordinal is already proven constant by the recognizer.
-            return Ok(Vec::new());
+            return Ok(FunctionValueShape::Fixed(Vec::new()));
         }
         let mut resolve = |name: &rumoca_core::Reference,
                            arguments: &[Expression],
@@ -1309,7 +1314,9 @@ impl ShapeAnalyzer<'_> {
                            values: &ShapeEnvironment,
                            span: Span| {
             if is_constructor {
-                return self.discover_constructor(name, arguments, span, values);
+                return self
+                    .discover_constructor(name, arguments, span, values)
+                    .map(FunctionValueShape::Fixed);
             }
             reject_function_partial_application(
                 self.flat
@@ -1328,25 +1335,14 @@ impl ShapeAnalyzer<'_> {
             let input_values = self.keyed_input_values(&function, arguments, values, span);
             let (index, prefix) =
                 self.certify_regular_call(name, function, inputs, input_values, span)?;
-            self.analysis.certificates[index]
-                .results
-                .first()
-                .map(|result| {
-                    prefix
-                        .iter()
-                        .copied()
-                        .chain(result.iter().copied())
-                        .collect()
-                })
-                .ok_or_else(|| {
-                    ToDaeError::unsupported_flat(
-                        "function result shape",
-                        format!("`{}` has no first result", name.as_str()),
-                        span,
-                    )
-                })
+            call_result_shape(
+                self.analysis.certificates[index].results.first(),
+                &prefix,
+                name,
+                span,
+            )
         };
-        expression_shape(expression, values, &mut resolve)
+        expression_value_shape(expression, values, &mut resolve)
     }
 
     fn certify_regular_call(

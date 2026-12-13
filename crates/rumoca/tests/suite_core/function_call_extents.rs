@@ -30,6 +30,55 @@ end Extents;
 "#;
 
 #[test]
+fn ordinary_function_calls_return_runtime_sized_tensors() {
+    let source = r#"
+model RuntimeMatrixResult
+  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0,n,3);
+  end makePoints;
+
+  function readPoints
+    input Integer n;
+    output Real result;
+  algorithm
+    result := sum(makePoints(n));
+  end readPoints;
+
+  output Real observed = readPoints(if time < 0.05 then 2 else 3);
+end RuntimeMatrixResult;
+"#;
+    let compiled = Compiler::new()
+        .model("RuntimeMatrixResult")
+        .compile_str(source, "RuntimeMatrixResult.mo")
+        .expect("the result keeps its runtime row extent");
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap();
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        let values = &result.data[observed];
+        assert_eq!(values.first(), Some(&12.0), "{execution_policy:?}");
+        assert_eq!(values.last(), Some(&18.0), "{execution_policy:?}");
+    }
+}
+
+#[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()
         .model("Extents.M")

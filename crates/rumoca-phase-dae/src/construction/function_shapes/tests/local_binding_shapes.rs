@@ -396,7 +396,7 @@ fn colon_local_is_sized_from_its_comprehension_binding() {
     );
     assert_eq!(local_shape(certificate, "v1"), &vec![4]);
     // The scalar output keeps the empty shape it is declared with.
-    assert_eq!(certificate.results, vec![Vec::<u32>::new()]);
+    assert_eq!(certificate.fixed_results(), vec![Vec::<u32>::new()]);
 }
 
 /// ACCEPTED: the four jet colon locals for `jet(64)` each prove their expected
@@ -430,7 +430,7 @@ fn jet_style_colon_locals_prove_their_lengths() {
     // Comprehension over the Integer local c = integer(floor(a/2)) = 8.
     assert_eq!(local_shape(certificate, "v4"), &vec![8]);
     // The output extent reads the keyed input value directly.
-    assert_eq!(certificate.results, vec![vec![64, 3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![64, 3]]);
 }
 
 /// REJECTED: a colon local with neither a binding nor a body assignment has no

@@ -512,7 +512,7 @@ fn validate_multi_output_equation(
     let mut records = Vec::new();
     let mut selected_sizes = HashMap::new();
     let mut claimed = HashSet::new();
-    let receiver_context = ReceiverValidation {
+    let context = ReceiverValidation {
         flat,
         shapes,
         roles,
@@ -527,34 +527,26 @@ fn validate_multi_output_equation(
         .zip(&certificate.results)
         .enumerate()
     {
+        let Some(result_shape) = result_shape.fixed() else {
+            if matches!(receiver, Expression::Empty { .. }) {
+                outputs.push(None);
+                continue;
+            }
+            return Err(ToDaeError::unsupported_flat(
+                "multi-output equation",
+                format!("result {} requires a runtime tensor receiver", ordinal + 1),
+                source.span,
+            ));
+        };
         if let Some(record) = record_receiver(flat, receiver) {
-            let plan = validate_record_receiver(
-                receiver_context,
-                record,
-                (result_shape, ordinal),
-                &mut claimed,
-            )?;
+            let plan =
+                validate_record_receiver(context, record, (result_shape, ordinal), &mut claimed)?;
             records.push(MultiOutputRecord { ordinal, plan });
             outputs.push(None);
             continue;
         }
-        let target = validate_receiver(
-            receiver_context,
-            receiver,
-            result_shape,
-            ordinal,
-            &mut claimed,
-        )?;
-        if let Some(target) = &target
-            && matches!(receiver, Expression::VarRef { subscripts, .. } if !subscripts.is_empty())
-        {
-            let shape = shapes.expression_shape(receiver, shapes.model_values())?;
-            let count = shape
-                .into_iter()
-                .try_fold(1usize, |n, size| n.checked_mul(size as usize))
-                .ok_or_else(|| invalid_receiver(receiver, source.span, "has too many elements"))?;
-            selected_sizes.insert(target.clone(), count);
-        }
+        let target = validate_receiver(context, receiver, result_shape, ordinal, &mut claimed)?;
+        record_selected_size(context, receiver, target.as_ref(), &mut selected_sizes)?;
         outputs.push(target);
     }
     if outputs.iter().all(Option::is_none) && records.is_empty() {
@@ -579,6 +571,30 @@ fn validate_multi_output_equation(
         selected_sizes,
         packed: Vec::new(),
     })
+}
+
+fn record_selected_size(
+    context: ReceiverValidation<'_>,
+    receiver: &Expression,
+    target: Option<&VarName>,
+    sizes: &mut HashMap<VarName, usize>,
+) -> Result<(), ToDaeError> {
+    let (Some(target), Expression::VarRef { subscripts, .. }) = (target, receiver) else {
+        return Ok(());
+    };
+    if subscripts.is_empty() {
+        return Ok(());
+    }
+    let size = context
+        .shapes
+        .expression_shape(receiver, context.shapes.model_values())?
+        .into_iter()
+        .try_fold(1usize, |n, size| n.checked_mul(size as usize))
+        .ok_or_else(|| {
+            invalid_receiver(receiver, context.equation_span, "has too many elements")
+        })?;
+    sizes.insert(target.clone(), size);
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

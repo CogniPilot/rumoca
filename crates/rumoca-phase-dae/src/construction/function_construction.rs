@@ -1,4 +1,4 @@
-use super::function_shapes::FunctionCallShapeCertificate;
+use super::function_shapes::{FunctionCallShapeCertificate, FunctionValueShape};
 use super::*;
 
 pub(super) struct FunctionRegistry<'shape, 'dae> {
@@ -264,15 +264,18 @@ fn function_signature<'dae>(
         .outputs
         .iter()
         .zip(&certificate.results)
-        .map(|(result, shape)| {
-            function_value_type(
+        .map(|(result, shape)| match shape {
+            FunctionValueShape::Fixed(shape) => function_value_type(
                 construction,
                 flat,
                 result,
                 shape,
                 &mut HashSet::new(),
                 Some((&certificate.values, &result.name)),
-            )
+            ),
+            FunctionValueShape::Runtime(axes) => {
+                runtime_function_value_type(construction, flat, result, axes)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(

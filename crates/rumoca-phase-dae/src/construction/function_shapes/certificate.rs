@@ -75,6 +75,13 @@ pub(super) fn resolve_certificate(
     let mut results = Vec::with_capacity(function.outputs.len());
     let mut deferred_records = Vec::new();
     for result in &function.outputs {
+        if let Some(axes) =
+            runtime_record_fields::runtime_value_axes(result, &function.body, &values)?
+        {
+            values.bind_runtime_axes(VarName::new(&result.name), axes.clone());
+            results.push(FunctionValueShape::Runtime(axes));
+            continue;
+        }
         let shape = resolve_declared_shape(result, None, Some(&function.body), &values)?;
         values.insert(VarName::new(&result.name), shape.clone());
         if let RecordFieldResolution::AfterLocals =
@@ -82,7 +89,7 @@ pub(super) fn resolve_certificate(
         {
             deferred_records.push(result);
         }
-        results.push(shape);
+        results.push(FunctionValueShape::Fixed(shape));
     }
     for local in &function.locals {
         bind_local(flat, analysis, local, record_sources, &mut values)?;
@@ -107,7 +114,7 @@ fn bind_local(
     values: &mut ShapeEnvironment,
 ) -> Result<(), CertificateError> {
     let name = VarName::new(&local.name);
-    if let Some(axes) = runtime_record_fields::runtime_local_axes(local, sources.body, values)? {
+    if let Some(axes) = runtime_record_fields::runtime_value_axes(local, sources.body, values)? {
         values.bind_runtime_axes(name, axes);
         return Ok(());
     }

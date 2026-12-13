@@ -11,6 +11,20 @@ use rumoca_core::{
 
 use super::*;
 
+impl FunctionShapeCertificate {
+    fn fixed_results(&self) -> Vec<ValueShape> {
+        self.results
+            .iter()
+            .map(|result| {
+                result
+                    .fixed()
+                    .expect("the test expects a fixed result")
+                    .clone()
+            })
+            .collect()
+    }
+}
+
 fn literal(value: f64, span: Span) -> Expression {
     Expression::Literal {
         value: Literal::Real(value),
@@ -526,7 +540,7 @@ fn nested_structural_constructor_proves_a_field_inside_a_regular_call() {
     };
     assert_eq!(read.key.function, VarName::new("read"));
     assert_eq!(read.parameters, vec![Vec::<u32>::new()]);
-    assert_eq!(read.results, vec![Vec::<u32>::new()]);
+    assert_eq!(read.fixed_results(), vec![Vec::<u32>::new()]);
 }
 
 #[test]
@@ -671,9 +685,9 @@ fn reachable_calls_receive_distinct_concrete_shape_certificates() {
     let certificates = analysis.certificates();
     assert_eq!(certificates.len(), 2);
     assert_eq!(certificates[0].parameters, vec![vec![2]]);
-    assert_eq!(certificates[0].results, vec![vec![2]]);
+    assert_eq!(certificates[0].fixed_results(), vec![vec![2]]);
     assert_eq!(certificates[1].parameters, vec![vec![3]]);
-    assert_eq!(certificates[1].results, vec![vec![3]]);
+    assert_eq!(certificates[1].fixed_results(), vec![vec![3]]);
 }
 
 #[test]
@@ -690,7 +704,7 @@ fn empty_array_call_has_a_zero_extent_shape_certificate() {
         panic!("empty array call should have one shape certificate");
     };
     assert_eq!(certificate.parameters, vec![vec![0]]);
-    assert_eq!(certificate.results, vec![vec![0]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![0]]);
 }
 
 #[test]
@@ -780,7 +794,7 @@ fn scalar_function_vectorization_keeps_one_scalar_specialization() {
         panic!("one vectorized call reuses one scalar specialization")
     };
     assert_eq!(certificate.parameters, vec![Vec::<u32>::new()]);
-    assert_eq!(certificate.results, vec![Vec::<u32>::new()]);
+    assert_eq!(certificate.fixed_results(), vec![Vec::<u32>::new()]);
     assert_eq!(
         analysis
             .expression_shape(&model.equations[0].residual, analysis.model_values())

@@ -62,8 +62,35 @@ pub(super) type FunctionResultShape<'scope> = dyn FnMut(
         bool,
         &ShapeEnvironment,
         Span,
-    ) -> Result<ValueShape, ToDaeError>
+    ) -> Result<FunctionValueShape, ToDaeError>
     + 'scope;
+
+pub(super) fn expression_value_shape(
+    expression: &Expression,
+    values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_>,
+) -> Result<FunctionValueShape, ToDaeError> {
+    if let Some(axes) = values.runtime_operand_axes(expression) {
+        return Ok(FunctionValueShape::Runtime(axes.into()));
+    }
+    if let Expression::FunctionCall {
+        name,
+        args,
+        is_constructor,
+        ..
+    } = expression
+        && !(*is_constructor && name.as_str().starts_with("__rumoca_named_arg__."))
+    {
+        return function_result(
+            name,
+            args,
+            *is_constructor,
+            values,
+            expression_span(expression)?,
+        );
+    }
+    expression_shape(expression, values, function_result).map(FunctionValueShape::Fixed)
+}
 
 fn reference_shape(
     name: &rumoca_core::Reference,
@@ -143,7 +170,7 @@ pub(super) fn expression_shape(
             args,
             is_constructor,
             ..
-        } => function_result(name, args, *is_constructor, values, span),
+        } => function_result(name, args, *is_constructor, values, span)?.into_fixed(span),
         Expression::If {
             branches,
             else_branch,
@@ -458,7 +485,7 @@ pub(super) fn reject_shape_call(
     _is_constructor: bool,
     _scope: &ShapeEnvironment,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<FunctionValueShape, ToDaeError> {
     Err(ToDaeError::unsupported_flat(
         "function shape proof",
         format!(
@@ -618,13 +645,13 @@ fn basic_builtin_shape(
                 .and_then(|_| expression_shape(&arguments[1], values, function_result))
                 .map(|_| Vec::new())
         }
-        BuiltinFunction::Sum
-            if arguments.len() == 1 && values.runtime_operand_axes(&arguments[0]).is_some() =>
-        {
-            Ok(Vec::new())
-        }
-        BuiltinFunction::Sum | BuiltinFunction::Product if arguments.len() == 1 => {
+        BuiltinFunction::Sum if arguments.len() == 1 => {
             reduction_operand_shape(&arguments[0], values, function_result, span)
+                .map(|_| Vec::new())
+        }
+        BuiltinFunction::Product if arguments.len() == 1 => {
+            reduction_operand_shape(&arguments[0], values, function_result, span)
+                .and_then(|shape| shape.into_fixed(span))
                 .map(|_| Vec::new())
         }
         BuiltinFunction::Size | BuiltinFunction::Sum | BuiltinFunction::Product => {
@@ -651,10 +678,7 @@ fn operand_rank(
     values: &ShapeEnvironment,
     function_result: &mut FunctionResultShape<'_>,
 ) -> Result<usize, ToDaeError> {
-    if let Some(axes) = values.runtime_operand_axes(operand) {
-        return Ok(axes.len());
-    }
-    expression_shape(operand, values, function_result).map(|shape| shape.len())
+    expression_value_shape(operand, values, function_result).map(|shape| shape.rank())
 }
 
 /// A scalar reduction does not expose its operand's leading comprehension
@@ -666,7 +690,7 @@ fn reduction_operand_shape(
     values: &ShapeEnvironment,
     function_result: &mut FunctionResultShape<'_>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<FunctionValueShape, ToDaeError> {
     let Expression::ArrayComprehension {
         expr,
         indices,
@@ -674,7 +698,7 @@ fn reduction_operand_shape(
         ..
     } = argument
     else {
-        return expression_shape(argument, values, function_result);
+        return expression_value_shape(argument, values, function_result);
     };
     let mut scoped = values.clone();
     for index in indices.iter().rev() {
@@ -699,7 +723,7 @@ fn reduction_operand_shape(
     if let Some(filter) = filter {
         expression_shape(filter, &scoped, function_result)?;
     }
-    expression_shape(expr, &scoped, function_result)
+    expression_shape(expr, &scoped, function_result).map(FunctionValueShape::Fixed)
 }
 
 fn checked_builtin_extent(

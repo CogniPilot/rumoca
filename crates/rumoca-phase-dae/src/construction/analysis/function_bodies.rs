@@ -1197,7 +1197,11 @@ fn plan_record_multi_output_assembly(
                     span,
                 )
             })?;
-        let Some(result) = certificate.results.get(ordinal) else {
+        let Some(result) = certificate
+            .results
+            .get(ordinal)
+            .and_then(|result| result.fixed())
+        else {
             return Ok(None);
         };
         if *result != expected {
@@ -1250,13 +1254,17 @@ fn plan_multi_output_receiver(
             span,
         ));
     };
-    let result = certificate.results.get(ordinal).ok_or_else(|| {
-        ToDaeError::unsupported_flat(
-            "function call statement",
-            format!("`{callee_name}` proves no result shape for ordinal {ordinal}"),
-            span,
-        )
-    })?;
+    let result = certificate
+        .results
+        .get(ordinal)
+        .and_then(|result| result.fixed())
+        .ok_or_else(|| {
+            ToDaeError::unsupported_flat(
+                "function call statement",
+                format!("`{callee_name}` proves no fixed result shape for ordinal {ordinal}"),
+                span,
+            )
+        })?;
     if &declared != result {
         return Err(ToDaeError::unsupported_flat(
             "function call statement",
