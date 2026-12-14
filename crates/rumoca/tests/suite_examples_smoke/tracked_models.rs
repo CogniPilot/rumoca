@@ -16,6 +16,7 @@ enum DemoLibrary {
 // are exercised by Circuit.Test; they are not standalone connected circuits.
 const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("ACA01.mo", "ACA01", Some(DemoLibrary::Rumoca)),
+    ("ACA01Guide.mo", "ACA01Guide", None),
     ("ACA02.mo", "ACA02", Some(DemoLibrary::Rumoca)),
     ("ACA05.mo", "ACA05", None),
     ("Ball.mo", "Ball", None),
@@ -109,8 +110,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 17);
-    assert_eq!(EXAMPLES.len(), 19);
+    assert_eq!(expected.len(), 18);
+    assert_eq!(EXAMPLES.len(), 20);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {

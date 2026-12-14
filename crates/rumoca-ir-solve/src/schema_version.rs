@@ -24,7 +24,7 @@
 /// 100 writes the given initial states and the Cartesian position/velocity
 /// pairs as runs of consecutive indices, so a population's lists don't grow
 /// the serialized model with its size.
-/// 101 carries affine projection runs with checked row-to-target maps, and
-/// runtime tensor input types and arguments on pure calls. Replay checks the
-/// projection bindings and the receiving owner's typed call interface.
+/// 101 carries affine projection runs with checked row-to-target maps, runtime
+/// tensor inputs and arguments on pure calls, and typed conditional guard,
+/// rebind, and body regions. Replay checks those bindings and call interfaces.
 pub const SOLVE_SCHEMA_VERSION: u16 = 101;
