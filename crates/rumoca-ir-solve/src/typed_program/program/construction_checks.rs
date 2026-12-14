@@ -65,6 +65,7 @@ pub(in crate::typed_program) fn construct_region(
 ) -> Result<SolveProgramRegion, SolveProgramConstructionError> {
     if provenance.is_dummy()
         || !body.runtime_tensor_results().is_empty()
+        || !body.runtime_tensor_inputs().is_empty()
         || inputs
             .iter()
             .chain(&outputs)

@@ -712,7 +712,8 @@ fn function_specialization_reads_symbolic_record_member_projection_shape() {
     let [certificate] = shapes.certificates() else {
         panic!("one call must own one specialization certificate");
     };
-    assert_eq!(certificate.parameters, vec![vec![2]]);
+    let expected = crate::construction::function_shapes::FunctionValueShape::Fixed(vec![2]);
+    assert_eq!(certificate.parameters, [expected]);
 }
 
 /// Ordinary structural field access uses the field declaration's retained
@@ -821,7 +822,8 @@ fn function_specialization_reads_declared_shape_of_structural_record_field() {
     let [certificate] = shapes.certificates() else {
         panic!("one call must own one specialization certificate");
     };
-    assert_eq!(certificate.parameters, vec![vec![3]]);
+    let expected = crate::construction::function_shapes::FunctionValueShape::Fixed(vec![3]);
+    assert_eq!(certificate.parameters, [expected]);
 }
 
 #[test]

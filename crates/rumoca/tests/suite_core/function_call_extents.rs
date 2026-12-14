@@ -153,6 +153,280 @@ end RuntimeResultLocals;
     }
 }
 
+const RUNTIME_TENSOR_ARGUMENT: &str = r#"
+model RuntimeDescriptorArgument
+  function makePoints
+    input Integer n;
+    output Real points[:,:];
+  algorithm
+    points := fill(2.0, n, if n == 2 then 3 else 4);
+  end makePoints;
+
+  function reducePoints
+    input Real points[:,3];
+    output Real result;
+  algorithm
+    result := sum(points) + size(points, 1);
+  end reducePoints;
+
+  function advance
+    input Integer n;
+    output Real result;
+  protected
+    Real points[:,:] = makePoints(n);
+  algorithm
+    result := reducePoints(points);
+  end advance;
+
+  output Real observed = advance(if time < 0.05 then 2 else 3);
+end RuntimeDescriptorArgument;
+"#;
+
+#[test]
+fn ordinary_runtime_tensor_arguments_keep_the_formal_axes_in_dae() {
+    let compiled = Compiler::new()
+        .model("RuntimeDescriptorArgument")
+        .compile_str_dae(RUNTIME_TENSOR_ARGUMENT, "RuntimeDescriptorArgument.mo")
+        .expect("the call receives a descriptor and preserves the declared width");
+    let serialized = serde_json::to_string(&compiled.dae).unwrap();
+    let replayed: rumoca_ir_dae::Dae = serde_json::from_str(&serialized).unwrap();
+    replayed.inspect(|view| {
+        let receiver = (0..view.function_count())
+            .filter_map(|index| view.function_id(index))
+            .filter_map(|id| view.function(id))
+            .find(|function| function.name().as_str().ends_with(".reducePoints"))
+            .expect("the receiving function is declared");
+        let parameter = receiver.parameter_types().iter().next().unwrap();
+        assert_eq!(
+            view.value_type(parameter).unwrap().runtime_axes(),
+            Some(
+                [
+                    rumoca_core::ExtentConstraint::Flexible,
+                    rumoca_core::ExtentConstraint::Fixed(3),
+                ]
+                .as_slice()
+            )
+        );
+    });
+}
+
+#[test]
+fn ordinary_runtime_tensor_arguments_bind_both_execution_policies() {
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDescriptorArgument")
+            .compile_str_dae(source, "RuntimeDescriptorArgument.mo")
+            .expect("both controls have compatible declared tensor axes")
+    };
+    let matching_source = RUNTIME_TENSOR_ARGUMENT.replace("else 4", "else 3");
+    let matching = compile(&matching_source);
+    let mismatched = compile(RUNTIME_TENSOR_ARGUMENT);
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&matching.dae, &options)
+            .expect("the runtime formal receives each concrete row count");
+        let index = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[index].first(),
+            Some(&14.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[index].last(),
+            Some(&21.0),
+            "{execution_policy:?}"
+        );
+        let error = simulate_dae_with_diagnostics(&mismatched.dae, &options)
+            .expect_err("a later matrix must satisfy the formal's fixed width");
+        assert!(
+            error
+                .to_string()
+                .contains("axis 2 requires extent 3 but the value has 4"),
+            "{execution_policy:?}: {error}"
+        );
+    }
+}
+
+const RUNTIME_DEPENDENT_ARGUMENT: &str = r#"
+model RuntimeDependentArgument
+  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0, n, 3);
+  end makePoints;
+
+  function reducePair
+    input Real first[:,3];
+    input Real second[size(first, 1),3];
+    input Real padded[size(first, 1) + 1,3];
+    output Real result;
+  protected
+    Real total = sum(second);
+  algorithm
+    result := sum(first) + total + sum(padded);
+  end reducePair;
+
+  function advance
+    input Integer n;
+    output Real result;
+  protected
+    Real points[:,3] = makePoints(n);
+  algorithm
+    result := reducePair(points, points, makePoints(n + 1));
+  end advance;
+
+  output Real observed = advance(if time < 0.05 then 2 else 3);
+end RuntimeDependentArgument;
+"#;
+
+#[test]
+fn a_dependent_runtime_formal_checks_the_prior_descriptor_on_entry() {
+    let compiled = Compiler::new()
+        .model("RuntimeDependentArgument")
+        .compile_str_dae(RUNTIME_DEPENDENT_ARGUMENT, "RuntimeDependentArgument.mo")
+        .expect("the dependent extent is checked on entry");
+    compiled.dae.inspect(|view| {
+        let receiver = (0..view.function_count())
+            .filter_map(|index| view.function_id(index))
+            .filter_map(|id| view.function(id))
+            .find(|function| function.name().as_str().ends_with(".reducePair"))
+            .unwrap();
+        let mut statements = receiver.statements();
+        for _ in 0..2 {
+            assert!(matches!(
+                statements.next(),
+                Some(rumoca_ir_dae::FunctionStatementView::Assertion { .. })
+            ));
+        }
+    });
+}
+
+#[test]
+fn dependent_runtime_arguments_check_each_invocation_in_both_policies() {
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDependentArgument")
+            .compile_str_dae(source, "RuntimeDependentArgument.mo")
+            .expect("all controls have compatible declared widths")
+    };
+    let bad_second = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        "reducePair(points, points, makePoints(n + 1))",
+        "reducePair(points, makePoints(if n < 3 then n else n + 1), makePoints(n + 1))",
+    );
+    let bad_padded = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        "makePoints(n + 1)",
+        "makePoints(if n < 3 then n + 1 else n + 2)",
+    );
+    let good = compile(RUNTIME_DEPENDENT_ARGUMENT);
+    let bad_controls = [
+        ("second", compile(&bad_second)),
+        ("padded", compile(&bad_padded)),
+    ];
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&good.dae, &options)
+            .expect("all dependent extents match on both sides of the change");
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[observed].first(),
+            Some(&42.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[observed].last(),
+            Some(&60.0),
+            "{execution_policy:?}"
+        );
+        for (formal, control) in &bad_controls {
+            let error = simulate_dae_with_diagnostics(&control.dae, &options)
+                .expect_err("the later call violates the dependent extent");
+            let expected =
+                format!("Function parameter {formal} has an unexpected extent on axis 1");
+            assert!(
+                error.to_string().contains(&expected),
+                "{execution_policy:?}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_argument_can_satisfy_a_descriptor_dependent_formal() {
+    let original = "reducePair(points, points, makePoints(n + 1))";
+    let fixed_call = "reducePair(points, fill(1.0, 2, 3), makePoints(n + 1))";
+    let guarded_source = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        original,
+        "if n == 2 then reducePair(makePoints(n), fill(1.0, 2, 3), makePoints(n + 1)) else 18.0",
+    );
+    let unguarded_source = RUNTIME_DEPENDENT_ARGUMENT.replace(original, fixed_call);
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDependentArgument")
+            .compile_str_dae(source, "RuntimeDependentArgument.mo")
+            .expect("a fixed actual has a checked call-entry extent")
+    };
+    let guarded = compile(&guarded_source);
+    let unguarded = compile(&unguarded_source);
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&guarded.dae, &options)
+            .expect("the guarded invocation always satisfies the formal");
+        let index = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[index].first(),
+            Some(&36.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[index].last(),
+            Some(&18.0),
+            "{execution_policy:?}"
+        );
+        let error = simulate_dae_with_diagnostics(&unguarded.dae, &options)
+            .expect_err("the later invocation requires more rows than the fixed actual");
+        assert!(
+            error
+                .to_string()
+                .contains("Function parameter second has an unexpected extent on axis 1"),
+            "{execution_policy:?}: {error}"
+        );
+    }
+}
+
 #[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()

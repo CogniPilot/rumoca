@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::{
-    ComputeOutputImage, IndexIntervals, ScalarOutputSegment, ScalarProgramOutputPlacement,
-    SolveProblem,
+    AlgebraicProjectionPlan, ComputeOutputImage, IndexIntervals, ScalarOutputSegment,
+    ScalarProgramOutputPlacement, SolveProblem, validate_indices, validate_projection_block_shape,
+    validate_unique_indices,
 };
 use std::ops::ControlFlow;
 
@@ -31,21 +32,10 @@ pub(crate) fn compact_source_rows(
                 ComputeOutputImage::Affine {
                     domain, output_map, ..
                 } => {
-                    let Ok(dense) =
-                        crate::TensorOutputMap::dense_contiguous(output_map.start, domain)
-                    else {
+                    let Ok(Some(range)) = output_map.dense_ordered_range(domain) else {
                         return ControlFlow::Break(());
                     };
-                    if dense != **output_map {
-                        return ControlFlow::Break(());
-                    }
-                    let Ok(count) = domain.scalar_count() else {
-                        return ControlFlow::Break(());
-                    };
-                    let Some(end) = output_map.start.checked_add(count) else {
-                        return ControlFlow::Break(());
-                    };
-                    IndexIntervals::range(output_map.start, end)
+                    IndexIntervals::range(range.start, range.end)
                 }
             };
             rows = rows.union(&image);
@@ -186,5 +176,124 @@ fn checked_stage_inventory(
                 IndexIntervals::range(index, target_end),
             )
         }
+        ProjectionStage::SingletonAffineRun {
+            first_row,
+            declaration,
+            target,
+        } => {
+            if !shared {
+                return Err(stage_error(
+                    "affine targets do not share their projection owner",
+                ));
+            }
+            let range = target.range();
+            let row_end = first_row
+                .checked_add(target.row_count())
+                .ok_or_else(stage_overflow)?;
+            let storage = problem
+                .solve_layout
+                .variable_storage_runs
+                .get(*declaration)
+                .ok_or_else(|| stage_error("affine projection declaration is absent"))?;
+            let ScalarSlot::Y { index, byte_offset } = storage.base else {
+                return Err(stage_error("affine projection storage is not Y"));
+            };
+            let end = index
+                .checked_add(storage.scalar_count)
+                .ok_or_else(stage_overflow)?;
+            if index.checked_mul(8) != Some(byte_offset) || range.start < index || range.end > end {
+                return Err(stage_error(
+                    "affine projection does not match its source and declaration",
+                ));
+            }
+            stage.bind_affine_source(&system.residual, &problem.layout)?;
+            (
+                IndexIntervals::range(*first_row, row_end),
+                target.target_indices(),
+            )
+        }
     })
+}
+
+pub(crate) fn validate_projection_plan(
+    context: &'static str,
+    plan: &AlgebraicProjectionPlan,
+    row_upper_bound: usize,
+    y_upper_bound: usize,
+) -> Result<(), SolveProblemShapeContractError> {
+    let mut rows_seen = IndexIntervals::default();
+    let mut unknowns_seen = IndexIntervals::default();
+    for stage in plan.blocks.stages() {
+        let (rows, unknowns) = match stage {
+            ProjectionStage::Explicit(block) => {
+                validate_projection_block_shape(context, block.rows.len(), block.y_indices.len())?;
+                validate_indices(context, &block.rows, row_upper_bound)?;
+                validate_indices(context, &block.y_indices, y_upper_bound)?;
+                validate_unique_indices(context, &block.rows)?;
+                validate_unique_indices(context, &block.y_indices)?;
+                (
+                    IndexIntervals::of(block.rows.iter().copied()),
+                    IndexIntervals::of(block.y_indices.iter().copied()),
+                )
+            }
+            ProjectionStage::SingletonDeclarationRun {
+                first_row, storage, ..
+            } => {
+                let ScalarSlot::Y { index, .. } = storage.base else {
+                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
+                        detail: "projection run requires Y storage".into(),
+                    });
+                };
+                let row_end = first_row.checked_add(storage.scalar_count);
+                let target_end = index.checked_add(storage.scalar_count);
+                let (Some(row_end), Some(target_end)) = (row_end, target_end) else {
+                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
+                        detail: "projection run overflows host range".into(),
+                    });
+                };
+                if storage.scalar_count == 0 {
+                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
+                        detail: "projection run is empty".into(),
+                    });
+                }
+                validate_indices(context, &[row_end - 1], row_upper_bound)?;
+                validate_indices(context, &[target_end - 1], y_upper_bound)?;
+                (
+                    IndexIntervals::range(*first_row, row_end),
+                    IndexIntervals::range(index, target_end),
+                )
+            }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                let targets = target.range();
+                let row_end = first_row.checked_add(target.row_count()).ok_or_else(|| {
+                    SolveProblemShapeContractError::ContinuousRefreshOwner {
+                        detail: "affine projection run overflows host range".into(),
+                    }
+                })?;
+                validate_indices(context, &[row_end - 1], row_upper_bound)?;
+                validate_indices(context, &[targets.end - 1], y_upper_bound)?;
+                (
+                    IndexIntervals::range(*first_row, row_end),
+                    target.target_indices(),
+                )
+            }
+        };
+        for overlap in [
+            rows_seen.intersection(&rows),
+            unknowns_seen.intersection(&unknowns),
+        ] {
+            if let Some(index) = overlap.iter().next() {
+                return Err(SolveProblemShapeContractError::DuplicateIndex {
+                    context,
+                    index,
+                    span: None,
+                });
+            }
+        }
+        rows_seen = rows_seen.union(&rows);
+        unknowns_seen = unknowns_seen.union(&unknowns);
+    }
+    Ok(())
 }

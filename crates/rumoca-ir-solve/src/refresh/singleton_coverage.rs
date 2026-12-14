@@ -47,7 +47,9 @@ pub(super) fn exact_singleton_row_owners(
     }
     let rows = SingletonRows::new(&plan.rows)?;
     let mut owners = BTreeSet::new();
-    for block in plan.simultaneous_plan.blocks.explicit_blocks() {
+    let blocks = &plan.simultaneous_plan.blocks;
+    for index in 0..blocks.len() {
+        let block = blocks.scalar_block_at(index)?;
         let ([equation], [target]) = (block.rows.as_slice(), block.y_indices.as_slice()) else {
             return None;
         };

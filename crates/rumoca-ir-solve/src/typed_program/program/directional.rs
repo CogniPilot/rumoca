@@ -55,7 +55,9 @@ impl TypedProgram {
         available: SolvePureCallTableView<'_>,
         provenance: Span,
     ) -> Result<Option<SolvePureCallDirectionalOwner>, SolveProgramConstructionError> {
-        if !program_supports_directional(self, available, true) {
+        if !self.runtime_tensor_inputs().is_empty()
+            || !program_supports_directional(self, available, true)
+        {
             return Ok(None);
         }
         let directional_inputs = expand_types(inputs);
@@ -231,10 +233,12 @@ fn program_supports_directional(
             | SolveOperation::RuntimeTensor { .. } => false,
             SolveOperation::Call {
                 owner,
+                runtime_arguments,
                 runtime_destinations,
                 ..
             } => {
-                runtime_destinations.is_empty()
+                runtime_arguments.is_empty()
+                    && runtime_destinations.is_empty()
                     && available.get(owner.index() as usize).is_some_and(|callee| {
                         checks_allowed
                             || callee
@@ -887,14 +891,16 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
-            } if runtime_destinations.is_empty() => self.derive_call(
-                *owner,
-                (arguments, state_arguments),
-                (destinations, state_destinations),
-                assertion_forwarding,
-                provenance,
-            ),
+            } if runtime_arguments.is_empty() && runtime_destinations.is_empty() => self
+                .derive_call(
+                    *owner,
+                    (arguments, state_arguments),
+                    (destinations, state_destinations),
+                    assertion_forwarding,
+                    provenance,
+                ),
             SolveOperation::Native {
                 body,
                 operands,
@@ -1603,9 +1609,12 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         }
         let arguments = self.expanded_registers(arguments, provenance)?;
         let state_arguments = self.expanded_states(state_arguments, provenance)?;
-        let call =
-            self.builder
-                .emit_call_with_states(owner, &arguments, &state_arguments, provenance)?;
+        let call = self.builder.emit_call_with_arguments(
+            owner,
+            &arguments,
+            (&state_arguments, &[]),
+            provenance,
+        )?;
         self.bind_expanded_states(state_destinations, call.states(), provenance)?;
         let child = self
             .available

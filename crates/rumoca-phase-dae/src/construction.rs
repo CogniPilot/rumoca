@@ -14,6 +14,7 @@ mod function_array_assembly;
 mod function_body;
 mod function_construction;
 mod function_external;
+mod function_formal_extents;
 mod function_record_assembly;
 mod function_seeds;
 mod function_shapes;

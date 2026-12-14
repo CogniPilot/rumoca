@@ -141,7 +141,9 @@ pub use linear_op::{
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};
 pub use parameter_reads::{ParameterSlots, read_continuous_parameter_slots, read_parameter_slots};
-pub use projection_stages::{ImplicitRowTargets, ProjectionBlocks, ProjectionStage};
+pub use projection_stages::{
+    AffineProjectionTarget, ImplicitRowTargets, ProjectionBlocks, ProjectionStage,
+};
 pub use refresh::*;
 pub use root_search::{RootSearchPlan, RootSearchRole, TimeRootSign, root_neighborhoods};
 pub use scalar_names::{SolveScalarNameRun, SolveScalarNames, SolveScalarNamesOverflow};
@@ -948,10 +950,10 @@ mod solver_views;
 mod tensor;
 use tensor::output_index_overflow;
 pub use tensor::{
-    AdjointMatrixProduct, AffineStencilConstStride, AffineStencilConstStrideTerm,
-    AffineStencilIndexStrideTerm, AffineStencilLoadStride, ComputeBlock, ComputeNode,
-    ComputeNodeCounts, ComputeOutputImage, ComputeOutputPlacement, ComputeSourceView,
-    DirectMatrixPullback, DispatchBounds, MatrixInputView, MatrixPullbackLayout,
+    AdjointMatrixProduct, AffineOutputOrdinalImage, AffineStencilConstStride,
+    AffineStencilConstStrideTerm, AffineStencilIndexStrideTerm, AffineStencilLoadStride,
+    ComputeBlock, ComputeNode, ComputeNodeCounts, ComputeOutputImage, ComputeOutputPlacement,
+    ComputeSourceView, DirectMatrixPullback, DispatchBounds, MatrixInputView, MatrixPullbackLayout,
     NativeDispatchEntry, NativeDispatchError, NativeDispatchFamily, NativeDispatchGeometry,
     ScalarFallback, TensorElementType, TensorLayout, TensorNodeMetadata, TensorOutputMap,
     TensorOutputMapError, TensorSource,
@@ -2407,7 +2409,7 @@ fn validate_continuous_system_shape(
         implicit_count,
         system.implicit_row_targets.len(),
     )?;
-    validate_projection_plan(
+    projection_stages::validate_projection_plan(
         "continuous.algebraic_projection_plan",
         &system.algebraic_projection_plan,
         implicit_count,
@@ -3061,73 +3063,6 @@ fn validate_scheduled_root_conditions(
             root_index: root.root_index,
             span: None,
         });
-    }
-    Ok(())
-}
-
-fn validate_projection_plan(
-    context: &'static str,
-    plan: &AlgebraicProjectionPlan,
-    row_upper_bound: usize,
-    y_upper_bound: usize,
-) -> Result<(), SolveProblemShapeContractError> {
-    let mut rows_seen = IndexIntervals::default();
-    let mut unknowns_seen = IndexIntervals::default();
-    for stage in plan.blocks.stages() {
-        let (rows, unknowns) = match stage {
-            ProjectionStage::Explicit(block) => {
-                validate_projection_block_shape(context, block.rows.len(), block.y_indices.len())?;
-                validate_indices(context, &block.rows, row_upper_bound)?;
-                validate_indices(context, &block.y_indices, y_upper_bound)?;
-                validate_unique_indices(context, &block.rows)?;
-                validate_unique_indices(context, &block.y_indices)?;
-                (
-                    IndexIntervals::of(block.rows.iter().copied()),
-                    IndexIntervals::of(block.y_indices.iter().copied()),
-                )
-            }
-            ProjectionStage::SingletonDeclarationRun {
-                first_row, storage, ..
-            } => {
-                let ScalarSlot::Y { index, .. } = storage.base else {
-                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
-                        detail: "projection run requires Y storage".into(),
-                    });
-                };
-                let row_end = first_row.checked_add(storage.scalar_count);
-                let target_end = index.checked_add(storage.scalar_count);
-                let (Some(row_end), Some(target_end)) = (row_end, target_end) else {
-                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
-                        detail: "projection run overflows host range".into(),
-                    });
-                };
-                if storage.scalar_count == 0 {
-                    return Err(SolveProblemShapeContractError::ContinuousRefreshOwner {
-                        detail: "projection run is empty".into(),
-                    });
-                }
-                validate_indices(context, &[row_end - 1], row_upper_bound)?;
-                validate_indices(context, &[target_end - 1], y_upper_bound)?;
-                (
-                    IndexIntervals::range(*first_row, row_end),
-                    IndexIntervals::range(index, target_end),
-                )
-            }
-        };
-        for overlap in [
-            rows_seen.intersection(&rows),
-            unknowns_seen.intersection(&unknowns),
-        ] {
-            if let Some(index) = overlap.iter().next() {
-                return Err(SolveProblemShapeContractError::DuplicateIndex {
-                    context,
-                    index,
-                    span: None,
-                });
-            }
-        }
-        rows_seen = rows_seen.union(&rows);
-        unknowns_seen = unknowns_seen.union(&unknowns);
     }
     Ok(())
 }

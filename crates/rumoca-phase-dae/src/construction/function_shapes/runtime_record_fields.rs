@@ -232,6 +232,26 @@ fn matches_all_fill_lengths(
         })
 }
 
+pub(super) fn fixed_size(
+    axes: &[ExtentConstraint],
+    axis: usize,
+    span: Span,
+) -> Result<i64, ToDaeError> {
+    match axes.get(axis) {
+        Some(ExtentConstraint::Fixed(extent)) => Ok(i64::from(*extent)),
+        Some(ExtentConstraint::Flexible) => Err(ToDaeError::unsupported_flat(
+            "function shape proof",
+            format!("size reads runtime extent on axis {}", axis + 1),
+            span,
+        )),
+        None => Err(ToDaeError::unsupported_flat(
+            "function shape proof",
+            format!("size axis {} exceeds rank {}", axis + 1, axes.len()),
+            span,
+        )),
+    }
+}
+
 /// Keep the declared constraints for one direct scalar-element `fill` value.
 /// A settled length gives an exact axis. All other lengths retain their
 /// evaluation in the function, where the tensor operation checks them.

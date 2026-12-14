@@ -397,14 +397,23 @@ fn eval_owner_in_scope<'model>(
     chain: RecursionChain,
     block: Option<&'model SolveAlgorithmBlock>,
 ) -> Result<InvocationCompletion<'model, Vec<TypedValue>>, TypedProgramEvalError> {
-    if !owner.body().runtime_tensor_results().is_empty() {
+    if !owner.body().runtime_tensor_inputs().is_empty()
+        || !owner.body().runtime_tensor_results().is_empty()
+    {
         return invalid(
-            "return runtime tensor through a scalar call",
+            "transfer runtime tensor through a scalar call",
             owner.provenance(),
         );
     }
     Ok(
-        match eval_owner_with_states(table, owner, (arguments, Vec::new()), mode, chain, block)? {
+        match eval_owner_with_states(
+            table,
+            owner,
+            (arguments, Vec::new(), Vec::new()),
+            mode,
+            chain,
+            block,
+        )? {
             InvocationCompletion::Complete {
                 values: (values, _, _),
                 observations,
@@ -439,7 +448,11 @@ type OwnerResults = (
 fn eval_owner_with_states<'model>(
     table: &'model SolvePureCallTable,
     owner: &'model SolvePureCallOwner,
-    (arguments, state_arguments): (&[TypedValue], Vec<Option<TypedValue>>),
+    (arguments, state_arguments, runtime_arguments): (
+        &[TypedValue],
+        Vec<Option<TypedValue>>,
+        Vec<RuntimeTensorValue>,
+    ),
     mode: EvaluationMode<'model>,
     chain: RecursionChain,
     block: Option<&'model SolveAlgorithmBlock>,
@@ -473,6 +486,7 @@ fn eval_owner_with_states<'model>(
         });
     }
     frame.storage.assigned_inputs = state_arguments;
+    frame.bind_runtime_arguments(runtime_arguments, owner.provenance())?;
     for (slot, value) in frame.storage.slots.iter_mut().zip(arguments) {
         *slot = Some(value.clone());
     }
@@ -1095,11 +1109,12 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 destinations,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
                 ..
             } => self.eval_call(
                 *owner,
-                (arguments, state_arguments),
+                (arguments, state_arguments, runtime_arguments),
                 (destinations, state_destinations, runtime_destinations),
                 provenance,
             ),
@@ -1607,9 +1622,10 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
     fn eval_call(
         &mut self,
         owner: SolvePureCallOwnerId,
-        (arguments, state_arguments): (
+        (arguments, state_arguments, runtime_arguments): (
             &[SolveRegisterId],
             &[rumoca_ir_solve::SolveAssignedStateId],
+            &[SolveRuntimeTensorId],
         ),
         (destinations, state_destinations, runtime_destinations): (
             &[SolveRegisterId],
@@ -1626,6 +1642,10 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let state_arguments = state_arguments
             .iter()
             .map(|state| self.read_assigned(*state, provenance).cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime_arguments = runtime_arguments
+            .iter()
+            .map(|&tensor| self.read_runtime_tensor(tensor, provenance).cloned())
             .collect::<Result<Vec<_>, _>>()?;
         let (called, mode) = match self.mode.entry_plan {
             Some(plan) => shared_entry::resolve_entry_call(
@@ -1650,7 +1670,7 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let completed = eval_owner_with_states(
             self.table,
             called,
-            (&arguments, state_arguments),
+            (&arguments, state_arguments, runtime_arguments),
             mode,
             chain,
             block,

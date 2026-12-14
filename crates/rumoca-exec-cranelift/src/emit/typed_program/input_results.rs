@@ -24,7 +24,16 @@ impl InputResults {
     pub(super) fn for_program(
         coordinate: solve::SolvePureCallInputCoordinate,
         program: &solve::TypedProgram,
-    ) -> Result<Self, CompileError> {
+        observes_assertions: bool,
+    ) -> Result<Option<Self>, CompileError> {
+        // Observation must record each invocation. Runtime descriptors live
+        // in caller scratch, outside the cache's input and output cells.
+        if observes_assertions
+            || !program.runtime_tensor_inputs().is_empty()
+            || !program.runtime_tensor_results().is_empty()
+        {
+            return Ok(None);
+        }
         Self::new(
             coordinate,
             (
@@ -32,6 +41,7 @@ impl InputResults {
                 super::assigned_state::interface_cells(program.assigned_state_outputs())?,
             ),
         )
+        .map(Some)
     }
 
     /// The memo of one owner's last call. `state_cells` are the assigned-state

@@ -153,6 +153,7 @@ pub(in crate::runtime::solve_runtime) enum DerivativeDirectional {
         requirements: solve_eval::RowInputRequirements,
         code: Rc<dyn CompiledSolveJacobianExpression>,
     },
+    Interpreted(Box<PreparedComputeBlock>),
     Scalar(Box<EvaluationDirectional>),
 }
 
@@ -163,6 +164,11 @@ impl DerivativeDirectional {
         primary: Option<&Self>,
     ) -> Result<Self, EvalSolveError> {
         const LABEL: &str = "derivative_jacobian_v";
+        if let (Some(block), None) = (&artifacts.compact_full_jacobian_v, backend) {
+            return PreparedComputeBlock::new_with_label(block, LABEL)
+                .map(Box::new)
+                .map(Self::Interpreted);
+        }
         if let (Some(block), Some(backend)) = (&artifacts.compact_full_jacobian_v, backend) {
             let compiled = backend.compile_compute_jacobian_expression(block);
             let spans = block
@@ -202,6 +208,7 @@ impl DerivativeDirectional {
     ) -> solve_eval::RowInputRequirements {
         match self {
             Self::Compact { requirements, .. } => *requirements,
+            Self::Interpreted(source) => source.requirements(),
             Self::Scalar(owner) => owner.source().requirements(),
         }
     }
@@ -221,6 +228,18 @@ impl DerivativeDirectional {
                 context.external_tables.unwrap_or(&[]),
                 out,
             ),
+            Self::Interpreted(source) => source
+                .eval_with_context(
+                    inputs.y,
+                    inputs.p,
+                    inputs.t,
+                    RowEvalContext {
+                        seed: Some(inputs.seed),
+                        ..context
+                    },
+                    out,
+                )
+                .map_err(Into::into),
             Self::Scalar(owner) => owner.eval(inputs, context, out),
         }
     }

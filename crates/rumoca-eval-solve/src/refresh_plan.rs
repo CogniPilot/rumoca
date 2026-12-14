@@ -115,6 +115,7 @@ pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshP
         .map(|stage| match stage {
             solve::ProjectionStage::Explicit(block) => block.y_indices.len(),
             solve::ProjectionStage::SingletonDeclarationRun { storage, .. } => storage.scalar_count,
+            solve::ProjectionStage::SingletonAffineRun { target, .. } => target.row_count(),
         })
         .sum::<usize>();
     let coupled_blocks = plan
@@ -130,7 +131,7 @@ pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshP
         .iter()
         .map(|stage| match stage {
             solve::ProjectionStage::Explicit(block) => block.y_indices.len(),
-            solve::ProjectionStage::SingletonDeclarationRun { .. } => 1,
+            _ => 1,
         })
         .max()
         .unwrap_or(0);

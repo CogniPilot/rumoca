@@ -9,6 +9,7 @@ pub(in crate::typed_program) struct TypedProgramWire {
     pub(super) arithmetic: SolveArithmeticProfile,
     pub(super) slots: Vec<SolveSlotWire>,
     pub(super) register_types: Vec<SolveValueType>,
+    runtime_tensor_inputs: Box<[SolveRuntimeTensorType]>,
     pub(super) operations: Vec<SolveSpannedOperationWire>,
     assigned_states: AssignedStateLayoutWire,
 }
@@ -280,6 +281,7 @@ enum SolveOperationWire {
         destinations: Box<[SolveRegisterId]>,
         state_arguments: Box<[SolveAssignedStateId]>,
         state_destinations: Box<[SolveAssignedStateId]>,
+        runtime_arguments: Box<[SolveRuntimeTensorId]>,
         #[serde(default)]
         runtime_destinations: Box<[SolveRuntimeTensorId]>,
     },
@@ -399,16 +401,21 @@ fn replay_program_interface(
     map_body: bool,
 ) -> Result<TypedProgram, SolveProgramConstructionError> {
     if region_provenance.is_none()
-        && (!wire.assigned_states.inputs.is_empty() || !wire.assigned_states.outputs.is_empty())
+        && (!wire.assigned_states.inputs.is_empty()
+            || !wire.assigned_states.outputs.is_empty()
+            || !wire.runtime_tensor_inputs.is_empty())
     {
         return Err(SolveProgramConstructionError::WireMismatch);
     }
-    let program = TypedProgram::construct_with_assigned_interface(
+    let program = TypedProgram::construct_with_typed_interface(
         wire.arithmetic,
         available_calls,
         assertion_outputs,
-        wire.assigned_states.inputs.clone(),
-        wire.assigned_states.outputs.clone(),
+        (
+            wire.assigned_states.inputs.clone(),
+            wire.assigned_states.outputs.clone(),
+        ),
+        wire.runtime_tensor_inputs.clone(),
         region_provenance,
         |builder| {
             // A wire names every register it issued, so replay issues each
@@ -1029,6 +1036,7 @@ fn replay_operation<'program>(
             destinations,
             state_arguments,
             state_destinations,
+            runtime_arguments,
             runtime_destinations,
         } => {
             let arguments = arguments
@@ -1039,7 +1047,19 @@ fn replay_operation<'program>(
                 .iter()
                 .map(|state| assigned_at(builder, *state, at))
                 .collect::<Result<Vec<_>, _>>()?;
-            let call = builder.emit_call_with_states(*owner, &arguments, &state_arguments, at)?;
+            let runtime_arguments = runtime_arguments
+                .iter()
+                .map(|&id| ProgramRuntimeTensor {
+                    id,
+                    marker: PhantomData,
+                })
+                .collect::<Vec<_>>();
+            let call = builder.emit_call_with_arguments(
+                *owner,
+                &arguments,
+                (&state_arguments, &runtime_arguments),
+                at,
+            )?;
             require_destinations(call.registers(), destinations, registers, wire)?;
             if call.states().len() != state_destinations.len() {
                 return Err(SolveProgramConstructionError::WireMismatch);

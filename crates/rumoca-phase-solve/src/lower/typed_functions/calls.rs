@@ -4,6 +4,12 @@
 
 use super::*;
 
+struct CallArguments<'program> {
+    values: Vec<solve::ProgramRegister<'program>>,
+    states: Vec<solve::ProgramAssignedState<'program>>,
+    tensors: Vec<solve::ProgramRuntimeTensor<'program>>,
+}
+
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     pub(super) fn call(
         &mut self,
@@ -73,12 +79,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         // `result_leaf_count` counts the owner's value results: for an owner
         // that carries record fields, the result leaves that are not carried.
         let value_count = call.result_leaf_count;
-        let (lowered_arguments, state_arguments) =
-            self.call_arguments(expression, arguments, &call.carried, at)?;
-        let issued = self.builder.emit_call_with_states(
+        let arguments = self.call_arguments(expression, arguments, &call.carried, at)?;
+        let issued = self.builder.emit_call_with_arguments(
             call.owner,
-            &lowered_arguments,
-            &state_arguments,
+            &arguments.values,
+            (&arguments.states, &arguments.tensors),
             at,
         )?;
         if issued.registers().len() != value_count + call.assertion_slots.len()
@@ -129,19 +134,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     /// The value arguments of a call, and the assigned states it hands to the
     /// parameters its owner declares may arrive absent (#686). Such a
     /// parameter takes no value leaf, only states.
-    pub(super) fn call_arguments(
+    fn call_arguments(
         &mut self,
         expression: dae::ExprId<'dae>,
         arguments: dae::ExpressionOperands<'dae>,
         carried: &carried_states::CarriedStates<'dae>,
         at: rumoca_core::Span,
-    ) -> Result<
-        (
-            Vec<solve::ProgramRegister<'program>>,
-            Vec<solve::ProgramAssignedState<'program>>,
-        ),
-        solve::SolveProgramConstructionError,
-    > {
+    ) -> Result<CallArguments<'program>, solve::SolveProgramConstructionError> {
         let node = self
             .view
             .expression(expression)
@@ -163,6 +162,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         let mut lowered = Vec::new();
         let mut states = Vec::new();
+        let mut runtime_tensors = Vec::new();
         for (ordinal, (argument, target)) in
             arguments.iter().zip(parameter_types.iter()).enumerate()
         {
@@ -188,14 +188,20 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 continue;
             }
             let value = self.expression(argument)?;
-            lowered.extend(self.coerce_value(value, target, at)?.leaves);
+            let value = self.coerce_value(value, target, at)?;
+            lowered.extend(value.leaves);
+            runtime_tensors.extend(value.runtime_tensors);
         }
         if states.len() != carried.inputs.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,
             });
         }
-        Ok((lowered, states))
+        Ok(CallArguments {
+            values: lowered,
+            states,
+            tensors: runtime_tensors,
+        })
     }
 
     /// The assigned states one argument hands to a parameter that may arrive

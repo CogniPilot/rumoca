@@ -406,24 +406,43 @@ impl<'dae> IncidenceBuilder<'_, 'dae> {
         let equations_per_point = family.bodies().len();
         if let Some(descriptor) = derive_structured_matching(
             owner_index,
-            &self.rows,
             first_row,
             equations_per_point,
             domain.extents(),
             family.provenance().span(),
+            |row| singleton_builder_row(&self.rows, row),
         ) {
             self.structured_matching.push(descriptor);
         }
     }
 }
 
+/// Issue the same affine matching product for an authored family after exact
+/// matching has resolved rows that reference more than one unknown.
+pub(crate) fn matched_structured_family<'dae>(
+    view: dae::DaeView<'dae>,
+    owner_index: usize,
+    family: dae::StructuredFamilyView<'dae>,
+    first_row: usize,
+    matching: &[Option<usize>],
+) -> Option<StructuredMatchingFamily> {
+    derive_structured_matching(
+        owner_index,
+        first_row,
+        family.bodies().len(),
+        view.domain(family.domain())?.extents(),
+        family.provenance().span(),
+        |row| matching.get(row).copied().flatten(),
+    )
+}
+
 fn derive_structured_matching(
     owner_index: usize,
-    rows: &IncidenceRowsBuilder,
     first: usize,
     per_point: usize,
     extents: &[u32],
     span: rumoca_core::Span,
+    matched_unknown: impl Fn(usize) -> Option<usize>,
 ) -> Option<StructuredMatchingFamily> {
     if per_point == 0 || extents.contains(&0) {
         return None;
@@ -433,7 +452,7 @@ fn derive_structured_matching(
         .try_fold(1usize, |count, extent| count.checked_mul(*extent as usize))?;
     let cell_strides = row_major_strides(extents)?;
     let base_unknowns = (0..per_point)
-        .map(|position| singleton_builder_row(rows, first + position))
+        .map(|position| matched_unknown(first.checked_add(position)?))
         .collect::<Option<Vec<_>>>()?;
     let mut unknown_steps = vec![vec![0i64; extents.len()]; per_point];
     for position in 0..per_point {
@@ -444,7 +463,7 @@ fn derive_structured_matching(
             let row = first
                 .checked_add(stride.checked_mul(per_point)?)?
                 .checked_add(position)?;
-            let corner = singleton_builder_row(rows, row)?;
+            let corner = matched_unknown(row)?;
             unknown_steps[position][dimension] = i64::try_from(corner)
                 .ok()?
                 .checked_sub(i64::try_from(base_unknowns[position]).ok()?)?;
@@ -464,7 +483,7 @@ fn derive_structured_matching(
     for point in 0..point_count {
         for position in 0..per_point {
             let (row, predicted) = descriptor.candidate(point, position)?;
-            if singleton_builder_row(rows, row)? != predicted {
+            if matched_unknown(row)? != predicted {
                 return None;
             }
         }

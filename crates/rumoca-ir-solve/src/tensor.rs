@@ -3,6 +3,8 @@ mod matrix_inputs;
 pub use matrix_inputs::MatrixInputView;
 mod matrix_pullback;
 pub use matrix_pullback::{AdjointMatrixProduct, DirectMatrixPullback, MatrixPullbackLayout};
+mod ordinal_image;
+pub use ordinal_image::AffineOutputOrdinalImage;
 mod source_view;
 
 pub use dispatch_geometry::{
@@ -94,6 +96,24 @@ impl TensorOutputMap {
             start,
             strides: dense_domain_output_strides(domain)?,
         })
+    }
+
+    /// The consecutive output rows in domain order for a canonical dense map.
+    pub fn dense_ordered_range(
+        &self,
+        domain: &StructuredIndexDomain,
+    ) -> Result<Option<std::ops::Range<usize>>, TensorOutputMapError> {
+        if *self != Self::dense_contiguous(self.start, domain)? {
+            return Ok(None);
+        }
+        let count = domain
+            .scalar_count()
+            .map_err(|error| TensorOutputMapError::StructuredIndexDomain { error })?;
+        let end = self
+            .start
+            .checked_add(count)
+            .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
+        Ok(Some(self.start..end))
     }
 
     /// The affine map whose row-major enumeration of `domain` writes exactly

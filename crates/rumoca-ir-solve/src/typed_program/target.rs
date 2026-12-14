@@ -138,9 +138,13 @@ impl SolvePureCallTable {
     /// The first runtime tensor that requires frame-local descriptor storage.
     #[must_use]
     pub fn first_runtime_tensor(&self) -> Option<Span> {
-        self.owners()
-            .iter()
-            .find_map(|owner| first_runtime_tensor(owner.body()))
+        self.owners().iter().find_map(|owner| {
+            if owner.body().runtime_tensor_inputs().is_empty() {
+                first_runtime_tensor(owner.body())
+            } else {
+                Some(owner.provenance())
+            }
+        })
     }
 
     /// The first call in any owner, its directional body or a nested region
@@ -161,7 +165,7 @@ impl SolvePureCallTable {
 fn first_runtime_tensor(program: &TypedProgram) -> Option<Span> {
     program.operations().iter().find_map(|spanned| {
         if matches!(spanned.operation(), SolveOperation::RuntimeTensor { .. })
-            || matches!(spanned.operation(), SolveOperation::Call { runtime_destinations, .. } if !runtime_destinations.is_empty())
+            || matches!(spanned.operation(), SolveOperation::Call { runtime_arguments, runtime_destinations, .. } if !runtime_arguments.is_empty() || !runtime_destinations.is_empty())
         {
             return Some(spanned.provenance());
         }
@@ -201,9 +205,12 @@ fn first_finite_check(
             SolveOperation::CheckFinite { .. } => Some(UnsupportedKind::CheckFinite),
             SolveOperation::RuntimeTensor { .. } => Some(UnsupportedKind::RuntimeTensor),
             SolveOperation::Call {
+                runtime_arguments,
                 runtime_destinations,
                 ..
-            } if !runtime_destinations.is_empty() => Some(UnsupportedKind::RuntimeTensor),
+            } if !runtime_arguments.is_empty() || !runtime_destinations.is_empty() => {
+                Some(UnsupportedKind::RuntimeTensor)
+            }
             operation if carries_states(operation) => Some(UnsupportedKind::AssignedStateCall),
             _ => None,
         };

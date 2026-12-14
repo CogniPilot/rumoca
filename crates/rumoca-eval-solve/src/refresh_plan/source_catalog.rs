@@ -153,31 +153,23 @@ fn append_compact_output_range(
     output_map: &solve::TensorOutputMap,
     span: rumoca_core::Span,
 ) -> Result<usize, EvalSolveError> {
-    let dense =
-        solve::TensorOutputMap::dense_contiguous(output_map.start, domain).map_err(|error| {
+    let range = output_map
+        .dense_ordered_range(domain)
+        .map_err(|error| {
             source_error(
                 format!("compact tensor output map is invalid: {error:?}"),
                 Some(span),
             )
+        })?
+        .ok_or_else(|| {
+            source_error(
+                "continuous refresh ownership requires a dense compact tensor output projection",
+                Some(span),
+            )
         })?;
-    if dense != *output_map {
-        return Err(source_error(
-            "continuous refresh ownership requires a dense compact tensor output projection",
-            Some(span),
-        ));
-    }
-    let count = domain.scalar_count().map_err(|error| {
-        source_error(
-            format!("compact tensor domain is invalid: {error:?}"),
-            Some(span),
-        )
-    })?;
-    let end = output_map
-        .start
-        .checked_add(count)
-        .ok_or_else(|| source_error("compact tensor output range overflows", Some(span)))?;
-    push_output_range(output_ranges, output_map.start..end);
-    Ok(output_cursor.max(end))
+    let next = output_cursor.max(range.end);
+    push_output_range(output_ranges, range);
+    Ok(next)
 }
 
 fn append_scalar_programs<'a>(

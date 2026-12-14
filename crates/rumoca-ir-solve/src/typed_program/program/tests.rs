@@ -892,3 +892,24 @@ fn a_view_update_of_an_aggregate_by_itself_is_the_identity_view() {
     })
     .expect("the identity view constructs");
 }
+
+#[test]
+fn standalone_program_requires_an_explicit_runtime_tensor_interface() {
+    let program = TypedProgram::construct(SolveArithmeticProfile::BINARY64, |_| Ok(())).unwrap();
+    let mut wire = serde_json::to_value(&program).unwrap();
+    assert_eq!(wire["runtime_tensor_inputs"], serde_json::json!([]));
+    assert_eq!(
+        serde_json::from_value::<TypedProgram>(wire.clone()).unwrap(),
+        program
+    );
+    wire.as_object_mut()
+        .unwrap()
+        .remove("runtime_tensor_inputs");
+    let error = serde_json::from_value::<TypedProgram>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing field `runtime_tensor_inputs`"),
+        "{error}"
+    );
+}

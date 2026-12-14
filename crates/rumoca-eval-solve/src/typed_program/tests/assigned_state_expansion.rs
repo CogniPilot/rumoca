@@ -84,7 +84,8 @@ fn states_table(branch: Branch) -> SolvePureCallTable {
                 let absent = builder.absent_assigned_state(real.clone(), span(1513))?;
                 let is_present = builder.assigned_state_is_present(present, span(1514))?;
                 let all = builder.assigned_states_all_present(&[present, absent], span(1515))?;
-                let call = builder.emit_call_with_states(callee, &[], &[absent], span(1516))?;
+                let call =
+                    builder.emit_call_with_arguments(callee, &[], (&[absent], &[]), span(1516))?;
                 let returned = builder.assigned_state_is_present(call.states()[0], span(1517))?;
                 let condition = match branch {
                     Branch::KnownTrue => is_present,

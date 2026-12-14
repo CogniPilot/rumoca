@@ -225,12 +225,63 @@ fn require_the_same_rows_node_for_node(
             // Scalar rows are pushed to both forms by the same call.
             continue;
         }
+        if same_dense_map_rows(compact, source) {
+            continue;
+        }
         let (compact, source) = (rows(compact), rows(source));
         if !matches!((&compact, &source), (Ok(compact), Ok(source)) if compact == source) {
             return Err(disagreement(format!("node {index} holds different rows")));
         }
     }
     Ok(())
+}
+
+/// A dense retained Map and an ordered scalar source agree by placement.
+/// Check the point plan and base program once, without replaying each lane.
+fn same_dense_map_rows(compact: &solve::ComputeNode, source: &solve::ComputeNode) -> bool {
+    let solve::ComputeNode::Map {
+        domain,
+        output_map,
+        base_ops,
+        load_strides,
+        const_strides,
+        span,
+        ..
+    } = compact
+    else {
+        return false;
+    };
+    let solve::ComputeNode::ScalarPrograms(programs) = source else {
+        return false;
+    };
+    let Ok(Some(rows)) = output_map.dense_ordered_range(domain) else {
+        return false;
+    };
+    if rows.len() != programs.stored_output_count()
+        || solve::ScalarProgramBlock::checked_program_output_count(base_ops) != Some(1)
+    {
+        return false;
+    }
+    let scalar_end = (0..programs.programs().len()).try_fold(rows.start, |start, program| {
+        let rows = programs.program_contiguous_output_range(program)?;
+        (rows.start == start).then_some(rows.end)
+    });
+    scalar_end == Some(rows.end)
+        && compact
+            .validate_shape_contract("continuous residual Map", 0)
+            .is_ok()
+        && rumoca_eval_solve::AffineKernelPlan::new(rumoca_eval_solve::AffineKernelNode {
+            domain,
+            output_map: Some(output_map),
+            base_ops,
+            load_strides,
+            const_strides,
+            kind: "Map",
+            span: *span,
+        })
+        .is_ok()
+        && solve::ScalarProgramBlock::with_program_spans(vec![base_ops.clone()], vec![*span])
+            .is_ok()
 }
 
 #[cfg(test)]
@@ -303,6 +354,10 @@ mod tests {
         assert_eq!(residual.nodes.len(), 3);
         assert_eq!(refresh_source.nodes.len(), 3);
         assert!(matches!(residual.nodes[1], solve::ComputeNode::Map { .. }));
+        assert!(same_dense_map_rows(
+            &residual.nodes[1],
+            &refresh_source.nodes[1]
+        ));
         assert!(
             refresh_source
                 .nodes
@@ -329,6 +384,18 @@ mod tests {
     #[test]
     fn a_kept_family_whose_scalar_rows_differ_is_refused() {
         let mut rows = rows_around_a_family(1..2);
+        rows.end_source_node(span()).unwrap();
+        let error = rows.into_compute_blocks().map(|_| ()).unwrap_err();
+        assert!(
+            error.to_string().contains("node 1 holds different rows"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_kept_family_with_the_right_count_and_a_repeated_row_is_refused() {
+        let mut rows = rows_around_a_family(1..2);
+        rows.push_outputs(scalar_row(1), span(), [1]);
         rows.end_source_node(span()).unwrap();
         let error = rows.into_compute_blocks().map(|_| ()).unwrap_err();
         assert!(

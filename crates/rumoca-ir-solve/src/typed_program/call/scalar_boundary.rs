@@ -59,6 +59,8 @@ pub struct SolveScalarBoundary {
 /// Why an owner interface has no binary64 scalar boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolveScalarBoundaryError {
+    /// Frame-local tensor inputs require their typed call transport.
+    RuntimeTensorInputs,
     /// Frame-local tensor results require their typed call transport.
     RuntimeTensorResults,
     /// Input `argument` has an element type no boundary converts.
@@ -72,6 +74,9 @@ pub enum SolveScalarBoundaryError {
 impl std::fmt::Display for SolveScalarBoundaryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::RuntimeTensorInputs => {
+                f.write_str("runtime tensor inputs have no binary64 scalar crossing")
+            }
             Self::RuntimeTensorResults => {
                 f.write_str("runtime tensor results have no binary64 scalar crossing")
             }

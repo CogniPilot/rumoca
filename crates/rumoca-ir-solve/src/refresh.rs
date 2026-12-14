@@ -54,6 +54,7 @@ pub use materialization::{
     ExactAssignmentProgramBuilder, IsolatedDivisor, IsolatedTerm, IsolatedTerms, IsolatedValue,
     isolated_parts, materialize_target_assignment,
 };
+pub(crate) use native_assignment::check_affine_projection_source;
 pub(crate) use native_assignment::derive_projection_run;
 pub(crate) use native_assignment::projection_run_source;
 pub use native_assignment::{

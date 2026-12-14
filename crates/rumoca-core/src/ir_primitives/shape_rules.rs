@@ -195,6 +195,93 @@ pub fn multiplication_dimensions<T: Copy + PartialEq>(lhs: &[T], rhs: &[T]) -> O
     }
 }
 
+/// The rank an operator that pairs entries produces.
+///
+/// A rank-zero operand is spread over the other, and two operands of equal
+/// rank pair entry by entry; anything else is a shape this rule does not
+/// state.
+pub fn paired_rank(left: usize, right: usize) -> Option<usize> {
+    match (left, right) {
+        (0, other) | (other, 0) => Some(other),
+        (left, right) if left == right => Some(left),
+        _ => None,
+    }
+}
+
+/// The rank an arithmetic operator produces at two operand ranks, or [`None`]
+/// where Modelica does not define the operator at that pair of shapes.
+///
+/// `+` and `-` pair equal dimensions and only those (MLS 10.6.3); their
+/// elementwise forms, and `.*` and `./`, also spread a rank-0 operand over the
+/// other (MLS 10.6.5); `*` is the matrix, matrix-vector and scalar product;
+/// `/` divides by a rank-0 value (MLS 10.6.7). Every other spelling, the
+/// relational and logical operators among them, carries no rule here.
+pub fn arithmetic_rank(op: &crate::OpBinary, left: usize, right: usize) -> Option<usize> {
+    use crate::OpBinary as Op;
+    match op {
+        Op::Add | Op::Sub => (left == right).then_some(left),
+        Op::AddElem | Op::SubElem | Op::MulElem | Op::DivElem => paired_rank(left, right),
+        // Unit markers represent axes. Their extents are checked separately.
+        Op::Mul => {
+            multiplication_dimensions(&vec![(); left], &vec![(); right]).map(|axes| axes.len())
+        }
+        Op::Div => (right == 0).then_some(left),
+        _ => None,
+    }
+}
+impl crate::ArrayConstructor {
+    /// Rank before extents are known. Brackets promote every operand to
+    /// at least two dimensions, while braces introduce one outer dimension.
+    pub fn checked_rank(self, ranks: impl IntoIterator<Item = usize>) -> Option<usize> {
+        let mut ranks = ranks.into_iter();
+        if self.concatenation_axis().is_some() {
+            return Some(ranks.max()?.max(2));
+        }
+        let Some(first) = ranks.next() else {
+            return Some(1);
+        };
+        ranks.all(|rank| rank == first).then_some(first + 1)
+    }
+}
+
+/// Rank of the numeric builtins shared by expression shape inference and
+/// tangent propagation. The caller owns name resolution and argument types.
+pub fn numeric_builtin_rank<T>(
+    name: &str,
+    args: &[T],
+    rank: &dyn Fn(&T) -> Option<usize>,
+) -> Option<usize> {
+    match name {
+        "sin" | "cos" | "tan" | "exp" | "log" | "log10" | "sqrt" | "asin" | "acos" | "atan"
+        | "sinh" | "cosh" | "tanh" | "abs" => rank(args.first()?),
+        "atan2" => paired_rank(rank(args.first()?)?, rank(args.get(1)?)?),
+        "sum" => (rank(args.first()?)? >= 1).then_some(0),
+        "transpose" => {
+            let held = rank(args.first()?)?;
+            (held >= 2).then_some(held)
+        }
+        "diagonal" => (rank(args.first()?)? == 1).then_some(2),
+        "outerProduct" => vector_pair(args, rank).then_some(2),
+        "cross" => vector_pair(args, rank).then_some(1),
+        "identity" => Some(2),
+        "zeros" | "ones" => Some(args.len()),
+        "fill" => Some(rank(args.first()?)? + args.len().checked_sub(1)?),
+        "cat" => {
+            let held = rank(args.get(1)?)?;
+            (held >= 1 && args[1..].iter().all(|value| rank(value) == Some(held))).then_some(held)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a two-argument call was given two rank-1 operands.
+fn vector_pair<T>(args: &[T], rank: &dyn Fn(&T) -> Option<usize>) -> bool {
+    let [left, right] = args else {
+        return false;
+    };
+    rank(left) == Some(1) && rank(right) == Some(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

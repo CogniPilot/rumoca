@@ -331,7 +331,26 @@ impl EvalFrame<'_, '_> {
         Ok(())
     }
 
-    fn read_runtime_tensor(
+    pub(super) fn bind_runtime_arguments(
+        &mut self,
+        arguments: Vec<RuntimeTensorValue>,
+        provenance: Span,
+    ) -> Result<(), TypedProgramEvalError> {
+        let inputs = self.program.runtime_tensor_inputs();
+        if inputs.len() != arguments.len() {
+            return invalid("bind runtime tensor arguments", provenance);
+        }
+        for ((argument, expected), slot) in arguments
+            .into_iter()
+            .zip(inputs)
+            .zip(&mut self.storage.runtime_tensors)
+        {
+            *slot = Some(argument.constrain(expected, provenance)?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_runtime_tensor(
         &self,
         tensor: SolveRuntimeTensorId,
         provenance: Span,
