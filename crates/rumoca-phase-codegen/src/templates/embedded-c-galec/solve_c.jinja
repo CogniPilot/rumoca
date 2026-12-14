@@ -26,13 +26,15 @@
     lead to its program (`x<operation>_` and the region's letter), then the
     member itself. These are the names the method bodies dereference. -#}
 {%- macro member_name(member, M) -%}
-{{ M }}{%- for step in member.path -%}x{{ step.operation }}_{{ {"if_true": "t", "if_false": "f", "continuation": "c", "transition": "s"}[step.region] }}{%- endfor -%}
+{%- set letters = {"if_true": "t", "otherwise": "f", "continuation": "c", "transition": "s"} -%}
+{{ M }}{%- for step in member.path -%}x{{ step.operation }}_{{ letters[step.region] if step.region in letters else step.region }}{%- endfor -%}
 {%- if member.kind == "register" -%}r{{ member.register }}
 {%- elif member.kind == "slot" -%}s{{ member.slot }}
 {%- elif member.kind == "fold_staged" -%}x{{ member.operation }}_n{{ member.position }}
 {%- elif member.kind == "fold_done" -%}x{{ member.operation }}_done
 {%- elif member.kind == "fold_binder" -%}x{{ member.operation }}_b{{ member.position }}
 {%- elif member.kind == "fold_more" -%}x{{ member.operation }}_more
+{%- elif member.kind == "conditional_guard" -%}x{{ member.operation }}_g{{ member.arm }}_{{ member.output }}
 {%- else -%}{{ fail("unsupported-feature:embedded-c-solve:frame-member") }}{%- endif -%}
 {%- endmacro -%}
 

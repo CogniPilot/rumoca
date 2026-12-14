@@ -23,6 +23,11 @@
 { const void* ci[]={ {% for input in inputs %}r{{ input }},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in outputs %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ name }}(ci, co, {{ obs }}); if (status) return status; }
 {% endmacro %}
 
+{#- `call` on named storage: the pointers are the names themselves. -#}
+{%- macro named_call(name, inputs, outputs, obs="obs") -%}
+{ const void* ci[]={ {% for n in inputs %}{{ n }},{% else %}NULL{% endfor %} }; void* co[]={ {% for n in outputs %}{{ n }},{% else %}NULL{% endfor %} }; int status={{ name }}(ci, co, {{ obs }}); if (status) return status; }
+{% endmacro %}
+
 {%- macro operation(op, program, region_name, prefix, assertion_outputs) -%}
 {% if op.operation == "check_assertion" -%}
 {% for destination in op.destinations -%}
@@ -38,6 +43,27 @@ if (!r{{ op.condition }}[0]) { if (obs) obs[{{ op.predicate_output }}]=0.0;{% if
 {{ copy("s" ~ op.slot, "r" ~ op.source) -}}
 {% elif op.operation == "select" -%}
 {{ copy("r" ~ op.destination, "(r" ~ op.condition ~ "[0] ? r" ~ op.if_true ~ " : r" ~ op.if_false ~ ")") -}}
+{% elif op.operation == "conditional" and op.else_ifs|length > 0 -%}
+{#- An `if`/`elseif` chain, as in `fmi-typed-functions.jinja`. -#}
+{% set chain = namespace(read=[], targets=[]) -%}
+{% for capture in op.captures %}{% set chain.read = chain.read + ["r" ~ capture] %}{% endfor -%}
+{% for destination in op.destinations %}{% set chain.targets = chain.targets + ["r" ~ destination] %}{% endfor -%}
+if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations)|trim }} }
+else {
+{% for arm in op.else_ifs -%}
+{% set k = loop.index0 -%}
+{% set returned = namespace(names=[]) -%}
+{% for ty in arm.guard.outputs -%}
+{% set returned.names = returned.names + [region_name ~ "_g" ~ k ~ "_" ~ loop.index0] -%}
+{{ declaration(region_name ~ "_g" ~ k ~ "_" ~ loop.index0, ty) }}
+{% endfor -%}
+{{ named_call(region_name ~ "_guard" ~ k, chain.read, returned.names)|trim }}
+if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.names[1:], chain.targets)|trim }} }
+else {
+{% set chain.read = returned.names[1:] -%}
+{% endfor -%}
+{{ named_call(region_name ~ "_false", chain.read, chain.targets)|trim }}
+{% for _ in range(op.else_ifs|length + 1) %}}{% endfor %}
 {% elif op.operation == "conditional" -%}
 if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations)|trim }} }
 else { {{ call(region_name ~ "_false", op.captures, op.destinations)|trim }} }
@@ -93,7 +119,11 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set child = name ~ "_region_" ~ loop.index0 -%}
 {% if op.operation == "conditional" -%}
 {{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs) -}}
-{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs) -}}
+{% for arm in op.else_ifs -%}
+{{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs) -}}
+{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs) -}}
+{% endfor -%}
+{{ definition(op.otherwise.body, child ~ "_false", prefix, assertion_outputs) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs) -}}
 {% elif op.operation == "fold" -%}

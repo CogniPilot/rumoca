@@ -38,6 +38,14 @@ pub enum SolveFrameMemberKind {
     FoldBinder { operation: usize, position: usize },
     /// The answer of the continuation of the fold at `operation`.
     FoldMore { operation: usize },
+    /// Output `output` of the guard of `elseif` arm `arm` of the conditional
+    /// at `operation`: its Boolean (0), then the tuple the regions after it
+    /// read.
+    ConditionalGuard {
+        operation: usize,
+        arm: usize,
+        output: usize,
+    },
 }
 
 /// One member of an owner's frame.
@@ -141,6 +149,19 @@ impl Walk<'_> {
                     otherwise,
                     ..
                 } => {
+                    for (arm, branch) in else_ifs.iter().enumerate() {
+                        for (output, value_type) in branch.guard().outputs().iter().enumerate() {
+                            self.push(
+                                SolveFrameMemberKind::ConditionalGuard {
+                                    operation,
+                                    arm,
+                                    output,
+                                },
+                                SolveElementToken::of(value_type),
+                                Some(extent(value_type)),
+                            );
+                        }
+                    }
                     self.region(operation, SolveRegionField::IfTrue, if_true.body())?;
                     for (arm, branch) in (0u32..).zip(else_ifs.iter()) {
                         let guard = SolveRegionField::ElseIfGuard(arm);

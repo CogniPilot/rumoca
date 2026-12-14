@@ -55,7 +55,13 @@ fn program_pass_through(
     let operations = program.get("operations")?.as_array()?;
     for (index, issued) in operations.iter().enumerate() {
         let operation = &issued["operation"];
-        if operation["operation"] != "conditional" {
+        // Only a two-way conditional's arms both read the captures; in a
+        // chain the regions after a guard read the guard's tuple.
+        if operation["operation"] != "conditional"
+            || operation["else_ifs"]
+                .as_array()
+                .is_some_and(|arms| !arms.is_empty())
+        {
             continue;
         }
         let (Some(captures), Some(destinations)) = (
@@ -66,7 +72,7 @@ fn program_pass_through(
         };
         let arms = [
             arm_pass_through(&operation["if_true"]["body"], destinations.len()),
-            arm_pass_through(&operation["if_false"]["body"], destinations.len()),
+            arm_pass_through(&operation["otherwise"]["body"], destinations.len()),
         ];
         for (k, destination) in destinations.iter().copied().enumerate() {
             let (Some((j, true_store)), Some((other, false_store))) = (arms[0][k], arms[1][k])
@@ -87,7 +93,7 @@ fn program_pass_through(
                 let root = pass[capture].as_u64().unwrap_or(capture as u64);
                 pass[destination] = serde_json::Value::from(root);
                 flagged.push((index, "if_true", true_store));
-                flagged.push((index, "if_false", false_store));
+                flagged.push((index, "otherwise", false_store));
             }
         }
     }
