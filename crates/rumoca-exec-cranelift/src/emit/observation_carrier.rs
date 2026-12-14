@@ -379,9 +379,7 @@ fn program_bound(
                     for arm in else_ifs.iter() {
                         tested = tested
                             .checked_add(program_bound(table, arm.guard().body(), chain)?)
-                            .ok_or_else(|| {
-                                CompileError::Backend("observation bound overflows".into())
-                            })?;
+                            .ok_or_else(|| error("observation bound overflows"))?;
                         let body = program_bound(table, arm.body().body(), chain)?;
                         most = most.max(tested.saturating_add(body));
                     }

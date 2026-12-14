@@ -28,6 +28,20 @@ type FoldRegions<'a> = (
     &'a [(usize, Vec<usize>)],
 );
 
+fn conditional_guard_cells(
+    capture_cells: &[(u32, u32)],
+    rebinds: &[usize],
+) -> Result<u32, CompileError> {
+    let mut guard_cells = 1u32;
+    for &position in rebinds {
+        let &(_, cells) = capture_cells.get(position).ok_or_else(|| {
+            CompileError::Backend("typed conditional rebinds an absent capture".into())
+        })?;
+        guard_cells = checked_cells(guard_cells, cells, "typed conditional guard results")?;
+    }
+    Ok(guard_cells)
+}
+
 impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_conditional(
         &mut self,
@@ -140,13 +154,7 @@ impl ProgramLowerer<'_, '_> {
             let Some(arm) = else_ifs.get(position) else {
                 break;
             };
-            let mut guard_cells = 1u32;
-            for &position in arm.rebinds() {
-                let &(_, cells) = capture_cells.get(position).ok_or_else(|| {
-                    CompileError::Backend("typed conditional rebinds an absent capture".into())
-                })?;
-                guard_cells = checked_cells(guard_cells, cells, "typed conditional guard results")?;
-            }
+            let guard_cells = conditional_guard_cells(&capture_cells, arm.rebinds())?;
             let returned = create_tape(self.builder, self.pointer_type, guard_cells)?;
             self.lower_region(arm.guard(), input, returned)?;
             let boolean = ValueLocation {
