@@ -411,3 +411,38 @@ fn partitioned_permuted_sources_share_a_declaration_without_scalar_storage() {
         assert_eq!(order, [0, 3, 1, 4, 2, 5]);
     });
 }
+
+#[test]
+fn partitioned_permuted_residual_maps_preserve_the_refresh_row_pairs() {
+    let problem = crate::lower_solve_problem(&partitioned_array()).unwrap();
+    let continuous = &problem.continuous;
+    let [
+        solve::ComputeNode::Map { .. },
+        solve::ComputeNode::Map { .. },
+    ] = continuous.residual.nodes.as_slice()
+    else {
+        panic!("the face and the permuted interior each retain one residual Map");
+    };
+    let [
+        solve::ComputeNode::ScalarPrograms(_),
+        solve::ComputeNode::ScalarPrograms(_),
+    ] = continuous.implicit_rhs.nodes.as_slice()
+    else {
+        panic!("both Maps retain their paired refresh source");
+    };
+    let y = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let order = [0, 3, 1, 4, 2, 5];
+    for (row, target) in order.into_iter().enumerate() {
+        assert_eq!(
+            continuous.implicit_row_targets.target_at(row),
+            Some(solve::scalar_slot_y(target))
+        );
+    }
+    for source in [&continuous.residual, &continuous.implicit_rhs] {
+        let rows = rumoca_eval_solve::to_scalar_program_block(source).unwrap();
+        let mut actual = [f64::NAN; 6];
+        rumoca_eval_solve::eval_scalar_program_block(&rows, &y, &[], 0.0, None, &mut actual)
+            .unwrap();
+        assert_eq!(actual, order.map(|target| y[target]));
+    }
+}

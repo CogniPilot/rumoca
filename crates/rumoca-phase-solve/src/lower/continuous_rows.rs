@@ -21,6 +21,7 @@ pub(super) struct ContinuousRowIndex<'dae> {
 }
 
 struct CompactFamilyDefinition<'dae> {
+    source: dae::ContinuousFamilyId<'dae>,
     variable: dae::AlgebraicId<'dae>,
     family: dae::StructuredFamilyView<'dae>,
     domain: dae::DomainView<'dae>,
@@ -46,6 +47,15 @@ impl<'dae> CompactFamilyDefinition<'dae> {
 }
 
 impl<'dae> ContinuousRowIndex<'dae> {
+    pub(super) fn has_affine_algebraic_source(
+        &self,
+        source: dae::ContinuousFamilyId<'dae>,
+    ) -> bool {
+        self.compact_families
+            .iter()
+            .any(|family| family.source == source)
+    }
+
     pub(super) fn derivative_sources(
         &self,
     ) -> impl Iterator<Item = rumoca_phase_structural::MatchedDerivativeSource<'dae>> + '_ {
@@ -232,6 +242,7 @@ fn compact_family_definition<'dae>(
             matched.paired_declaration_image(view, layout, source, *variable, &rows)?
         {
             return Ok(Some(CompactFamilyDefinition {
+                source,
                 variable: *variable,
                 family,
                 domain: view

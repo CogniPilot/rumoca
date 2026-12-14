@@ -15,6 +15,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
     context: ContinuousContext<'_, 'dae>,
     output: &mut ContinuousOutput,
     first_row: usize,
+    source: dae::ContinuousFamilyId<'dae>,
     family: dae::StructuredFamilyView<'dae>,
 ) -> Result<bool, LowerError> {
     if family.bodies().len() != 1 {
@@ -27,13 +28,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
         )
     })?;
     let domain = checked_domain.structured();
-    let points = domain.index_tuples().map_err(|error| {
-        LowerError::contract(
-            format!("structured algebraic domain is invalid: {error}"),
-            family.provenance().span(),
-        )
-    })?;
-    if points.len() < 2 {
+    if checked_domain.scalar_count() < 2 {
         // One domain point is one scalar equation, not a loop to keep
         // compact: it stays a scalar row.
         return Ok(false);
@@ -53,12 +48,21 @@ pub(super) fn lower_algebraic_family_map<'dae>(
             }
         );
     });
-    if !has_sum_reduction {
-        // Ordinary structured algebraic families retain their synthesized
-        // call owner (SOLVE-C70). A source sum identifies the contraction
-        // families whose authored loops must remain compact for GPU codegen.
+    if !has_sum_reduction
+        && (family.scalar_view() != ComprehensionScalarView::BinderSubstitution
+            || !context.derivatives.has_affine_algebraic_source(source)
+            || AlgebraicFamilyForm::admit(context.view, family).is_some())
+    {
+        // A split or permuted source can use the checked singleton image
+        // even when it cannot issue the synthesized call (SOLVE-C70).
         return Ok(false);
     }
+    let points = domain.index_tuples().map_err(|error| {
+        LowerError::contract(
+            format!("structured algebraic domain is invalid: {error}"),
+            span,
+        )
+    })?;
     let mut programs = Vec::with_capacity(points.len());
     for (point, values) in points.iter().enumerate() {
         let row = checked_ordinal_add(first_row, point, "continuous row ordinal overflow", span)?;

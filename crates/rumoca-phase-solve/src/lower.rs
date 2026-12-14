@@ -666,6 +666,7 @@ fn lower_continuous<'dae>(
                     context,
                     &mut output,
                     row,
+                    id,
                     family,
                 )?;
                 let called = algebraic_family::lower_algebraic_family_call(
