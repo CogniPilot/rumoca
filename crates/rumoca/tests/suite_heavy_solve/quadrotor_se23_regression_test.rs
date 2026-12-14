@@ -64,21 +64,21 @@ fn typed_index_operation_counts(program: &rumoca_ir_solve::TypedProgram) -> (usi
         .operations()
         .iter()
         .fold((0, 0), |(selects, projections), operation| {
-            use rumoca_ir_solve::SolveOperation;
+            use rumoca_ir_solve::{SolveOperation, conditional_regions};
 
             let (local_selects, local_projections) = match operation.operation() {
                 SolveOperation::Select { .. } => (1, 0),
                 SolveOperation::ProjectElementDynamic { .. } => (0, 1),
                 SolveOperation::Conditional {
-                    if_true, if_false, ..
-                } => {
-                    let true_counts = typed_index_operation_counts(if_true.body());
-                    let false_counts = typed_index_operation_counts(if_false.body());
-                    (
-                        true_counts.0 + false_counts.0,
-                        true_counts.1 + false_counts.1,
-                    )
-                }
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => conditional_regions(if_true, else_ifs, otherwise)
+                    .map(|region| typed_index_operation_counts(region.body()))
+                    .fold((0, 0), |(selects, projections), (s, p)| {
+                        (selects + s, projections + p)
+                    }),
                 SolveOperation::Map { body, .. } => typed_index_operation_counts(body.body()),
                 SolveOperation::Fold { transition, .. } => {
                     typed_index_operation_counts(transition.body())
