@@ -1,5 +1,6 @@
 version = 1
 ir = "fmi"
+reads = ["solve"]
 name = "fmi-ls-wasm"
 description = "Experimental FMI 3 Co-Simulation WebAssembly component wrapping the shared FMI 3 C kernel behind the pinned FMI-LS-Wasm WIT draft"
 execution_mode = "compiled"

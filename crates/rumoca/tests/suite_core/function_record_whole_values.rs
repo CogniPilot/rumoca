@@ -1121,3 +1121,224 @@ fn an_element_copy_after_a_whole_record_copy_reads_the_copied_element() {
     assert_eq!(value(&report, "s.edges[1].w[2]"), 22.0);
     assert_eq!(value(&report, "s.edges[2].u"), 7.0);
 }
+const RUNTIME_SIZED_RECORD: &str = r#"
+model RuntimeSizedRecord
+  record Sample
+    Real points[:, 3];
+    Integer offsets[:];
+  end Sample;
+
+  function makeSample
+    input Integer n;
+    output Sample sample;
+  algorithm
+    sample := Sample(fill(2.0, n, 3), fill(1, n + 1));
+  end makeSample;
+
+  function readSample
+    input Integer n;
+    output Real result;
+  protected
+    Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);
+  end readSample;
+
+  output Real observed;
+equation
+  observed = readSample(if time < 0.05 then 2 else 3);
+end RuntimeSizedRecord;
+"#;
+
+fn assert_runtime_record_results(source: &str, expected: [f64; 2]) {
+    let compiled = Compiler::new()
+        .model("RuntimeSizedRecord")
+        .compile_str(source, "RuntimeSizedRecord.mo")
+        .expect("the factory returns both runtime-sized fields");
+    let wire = serde_json::to_string(&compiled.dae).expect("serialize runtime record types");
+    let decoded: rumoca_ir_dae::Dae =
+        serde_json::from_str(&wire).expect("replay runtime record types");
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), wire);
+    for (dae, execution_policy) in [
+        (&decoded, rumoca_sim::SimExecutionPolicy::Interpreter),
+        (
+            &compiled.dae,
+            rumoca_sim::SimExecutionPolicy::NativeRequired,
+        ),
+    ] {
+        let result = rumoca_sim::simulate_dae_with_diagnostics(
+            dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{execution_policy:?}: {error}"));
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        let values = &result.data[observed];
+        assert_eq!(values.first(), Some(&expected[0]), "{execution_policy:?}");
+        assert_eq!(values.last(), Some(&expected[1]), "{execution_policy:?}");
+    }
+}
+
+#[test]
+fn runtime_record_results_keep_the_extents_of_each_invocation() {
+    assert_runtime_record_results(RUNTIME_SIZED_RECORD, [15.0, 22.0]);
+
+    let compiler = Compiler::new().model("RuntimeSizedRecord");
+    let wrong_extent = RUNTIME_SIZED_RECORD.replace("fill(2.0, n, 3)", "fill(2.0, n, 4)");
+    let error = compiler
+        .compile_str(&wrong_extent, "RuntimeSizedRecord.mo")
+        .expect_err("the second field axis is declared as 3");
+    assert!(format!("{error:?}").contains("axis 2 requires extent 3"));
+}
+
+#[test]
+fn runtime_record_fields_accept_more_general_axis_declarations() {
+    let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[:, :]");
+    assert_runtime_record_results(&source, [15.0, 22.0]);
+}
+
+#[test]
+fn runtime_record_fields_check_declared_axes_against_concrete_extents() {
+    let source = RUNTIME_SIZED_RECORD.replace("points[:, 3]", "points[3, :]");
+    assert_runtime_record_fault(&source, "axis 1 requires extent 3 but the value has 2");
+}
+
+fn assert_runtime_record_fault(source: &str, expected: &str) {
+    let compiled = Compiler::new()
+        .model("RuntimeSizedRecord")
+        .compile_str(source, "RuntimeSizedRecord.mo")
+        .expect("the shape or coordinate fault is known only at execution time");
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let error = rumoca_sim::simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 0.125,
+                execution_policy,
+                ..SimOptions::default()
+            },
+        )
+        .expect_err("the first invocation violates a runtime tensor constraint");
+        assert!(
+            error.to_string().contains(expected),
+            "{execution_policy:?}: expected {expected:?}, got {error}"
+        );
+    }
+}
+
+#[test]
+fn runtime_record_elements_refuse_out_of_bounds_reads_and_writes() {
+    let bad_read = RUNTIME_SIZED_RECORD.replace(
+        "sum(sample.points) + size(sample.offsets, 1)",
+        "sample.points[n+1, 3] + size(sample.offsets, 1)",
+    );
+    assert_runtime_record_fault(&bad_read, "tensor index 3");
+
+    let bad_write = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points)",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n+1, 3] := 4.0;
+    result := sum(points)",
+    );
+    assert_runtime_record_fault(&bad_write, "tensor index 3");
+}
+
+#[test]
+fn runtime_record_boolean_elements_read_as_canonical_true() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace("Real points[:, 3]", "Boolean points[:, 3]")
+        .replace("fill(2.0, n, 3)", "fill(true, n, 3)")
+        .replace(
+            "sum(sample.points) + size(sample.offsets, 1)",
+            "(if sample.points[n, 3] then 10.0 else 0.0) + size(sample.offsets, 1)",
+        );
+    assert_runtime_record_results(&source, [13.0, 14.0]);
+}
+
+#[test]
+fn runtime_record_field_copies_preserve_the_original_after_indexed_updates() {
+    let source = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n, 3] := 4.0;
+    result := sample.points[n, 3] + points[n, 3] * n * 3 + size(sample.offsets, 1);",
+    );
+    assert_runtime_record_results(&source, [29.0, 42.0]);
+}
+
+#[test]
+fn runtime_record_fields_take_the_shape_of_an_indexed_local() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace(
+            "output Sample sample;
+  algorithm
+    sample := Sample(fill(2.0, n, 3), fill(1, n + 1));",
+            "output Sample sample;
+  protected
+    Real points[:, 3] = fill(2.0, n, 3);
+  algorithm
+    points[n, 3] := 4.0;
+    sample := Sample(points, fill(1, n + 1));",
+        )
+        .replace(
+            "sum(sample.points) + size(sample.offsets, 1)",
+            "sample.points[1, 1] + sample.points[n, 3] * n * 3 + size(sample.offsets, 1)",
+        );
+    assert_runtime_record_results(&source, [29.0, 42.0]);
+}
+
+#[test]
+fn runtime_record_fields_project_fixed_width_rows() {
+    let source = RUNTIME_SIZED_RECORD.replace(
+        "Sample sample = makeSample(n);
+  algorithm
+    result := sum(sample.points) + size(sample.offsets, 1);",
+        "Sample sample = makeSample(n);
+    Real points[:, 3] = sample.points;
+  algorithm
+    points[n, 3] := 4.0;
+    result := points[n,:] * {1.0, 2.0, 4.0} + size(sample.offsets, 1);",
+    );
+    assert_runtime_record_results(&source, [25.0, 26.0]);
+
+    let bad_row = source.replace("points[n,:]", "points[n+1,:]");
+    assert_runtime_record_fault(&bad_row, "tensor index 3");
+}
+
+#[test]
+fn runtime_record_fields_take_a_primitive_runtime_result() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace(
+            "  function makeSample",
+            "  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0, n, 3);
+  end makePoints;
+
+  function makeSample",
+        )
+        .replace(
+            "Sample(fill(2.0, n, 3), fill(1, n + 1))",
+            "Sample(makePoints(n), fill(1, n + 1))",
+        );
+    assert_runtime_record_results(&source, [15.0, 22.0]);
+}

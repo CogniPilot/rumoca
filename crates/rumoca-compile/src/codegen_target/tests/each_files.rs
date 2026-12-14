@@ -12,6 +12,7 @@ fn manifest_with_each_file(ir: &str) -> anyhow::Result<TargetManifest> {
         r#"
 version = 1
 ir = "{ir}"
+reads = ["{ir_stage}"]
 
 [capabilities]
 
@@ -19,7 +20,8 @@ ir = "{ir}"
 path = "fn/{{{{ function.name }}}}.out"
 template = "fn.out.jinja"
 each = "function"
-"#
+"#,
+        ir_stage = stage_of(ir)
     ))
 }
 
@@ -95,7 +97,7 @@ fn each_output_pattern_names_a_directory_and_a_fixed_suffix() {
 #[test]
 fn each_file_without_a_directory_is_rejected() {
     let error = parse_target_manifest(
-        "version = 1\nir = \"dae\"\n\n[capabilities]\n\n[[files]]\n\
+        "version = 1\nir = \"dae\"\nreads = [\"dae\"]\n\n[capabilities]\n\n[[files]]\n\
          path = \"{{ function.name }}.out\"\ntemplate = \"fn.out.jinja\"\neach = \"function\"\n",
     )
     .expect_err("an each path needs a directory");
@@ -103,4 +105,15 @@ fn each_file_without_a_directory_is_rejected() {
         format!("{error:#}").contains("names no directory"),
         "{error:#}"
     );
+}
+
+/// The compiler stage a target view is built from, for manifests a test
+/// builds with a variable `ir`.
+fn stage_of(ir: &str) -> &'static str {
+    match ir {
+        "flat" => "flat",
+        "dae" => "dae",
+        "ast" => "ast",
+        _ => "solve",
+    }
 }

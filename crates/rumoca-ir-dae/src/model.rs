@@ -205,7 +205,9 @@ pub(crate) use construction_checks::{
 /// 59 records how confident each variable's `start` is as a guess (MLS §8.6.2),
 /// which decides the states an under-determined initialization leaves at their
 /// start; a dump without it would initialize differently.
-pub const DAE_SCHEMA_VERSION: u16 = 59;
+/// 60 adds the positional `runtime_axes` column to value types. Fixed shapes
+/// encode `None`. Runtime descriptors carry their declared axis constraints.
+pub const DAE_SCHEMA_VERSION: u16 = 60;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;

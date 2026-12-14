@@ -66,6 +66,7 @@ function algorithmManifest(path, events = true) {
   return `version = 1
 name = "browser-source-preview"
 ir = "algorithm-code"
+reads = ["solve"]
 [[files]]
 path = "${path}"
 template = "source.jinja"
@@ -140,6 +141,7 @@ async function run() {
   const manifest = `version = 1
 name = "workspace-flat"
 ir = "flat"
+reads = ["flat"]
 [[files]]
 path = "{{ model_name }}.txt"
 template = "source.jinja"

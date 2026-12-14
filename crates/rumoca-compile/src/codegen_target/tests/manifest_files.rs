@@ -9,6 +9,7 @@ fn checksum_web_accepts_a_wellformed_declaration() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "checksum-web"
 [[files]]
 path = "a.txt"
@@ -40,6 +41,7 @@ fn checksum_web_rejects_duplicate_file_ids() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "dup-id"
 [[files]]
 path = "a.txt"
@@ -60,6 +62,7 @@ fn checksum_web_rejects_dangling_of() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "dangling"
 [[files]]
 path = "b.txt"
@@ -79,6 +82,7 @@ fn checksum_web_rejects_self_hash() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "self-hash"
 [[files]]
 path = "a.txt"
@@ -99,6 +103,7 @@ fn checksum_web_rejects_empty_as_key() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "empty-as"
 [[files]]
 path = "a.txt"
@@ -122,6 +127,7 @@ fn checksum_web_rejects_duplicate_as_key_on_one_file() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "dup-as"
 [[files]]
 path = "a.txt"
@@ -153,6 +159,7 @@ fn asset_tree_rejects_empty_source_and_dest() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "empty-bundle"
 [[files]]
 path = "a.txt"
@@ -167,6 +174,7 @@ dest = "schemas/"
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "empty-dest"
 [[files]]
 path = "a.txt"

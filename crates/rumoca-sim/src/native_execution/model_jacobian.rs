@@ -82,12 +82,19 @@ fn profile_from_target(source: &str) -> Result<rumoca_ir_solve::SolveTargetProfi
     struct Target {
         version: u32,
         ir: String,
+        reads: Vec<String>,
         name: String,
         specialization: rumoca_ir_solve::SolveTargetProfile,
     }
     let target: Target = toml::from_str(source)
         .map_err(|error| format!("invalid in-process target specialization: {error}"))?;
-    if target.version != 1 || target.ir != "solve" || target.name != target.specialization.name() {
+    // The in-process target is executed from Solve alone, so it reads Solve
+    // and nothing else.
+    if target.version != 1
+        || target.ir != "solve"
+        || target.reads != ["solve"]
+        || target.name != target.specialization.name()
+    {
         return Err("invalid in-process target specialization identity".into());
     }
     Ok(target.specialization)

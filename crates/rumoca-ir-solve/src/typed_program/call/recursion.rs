@@ -143,6 +143,7 @@ impl PendingOwner {
             // A recursive group's owners carry no assigned state (#686 1b).
             state_inputs: &[],
             state_outputs: &[],
+            runtime_tensor_results: &[],
             dependencies: &self.dependencies,
             execution_reads: &self.execution_reads,
             projections: None,
@@ -232,6 +233,11 @@ pub(super) fn construct_group(
         .iter()
         .zip(&members)
         .map(|(body, member)| {
+            if !body.runtime_tensor_results().is_empty() {
+                return Err(SolveProgramConstructionError::InvalidCallInterface {
+                    provenance: member.provenance,
+                });
+            }
             validate_owner_body(body, &member.inputs, &member.outputs, member.provenance)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -430,6 +436,45 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
     }
 }
 
+/// The linked per-owner frame maxima for one pure-call table.
+pub struct SpecializedFrames<'a> {
+    table: &'a crate::SolvePureCallTable,
+    frames: Box<[u64]>,
+}
+
+impl<'a> SpecializedFrames<'a> {
+    pub fn from_linked_owners(
+        table: &'a crate::SolvePureCallTable,
+        frames: Vec<u64>,
+    ) -> Option<Self> {
+        (frames.len() == table.owners().len()).then_some(Self {
+            table,
+            frames: frames.into_boxed_slice(),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FrameUnits<'a> {
+    Cells,
+    HostBytes(&'a [u64]),
+}
+
+impl TypedProgram {
+    /// The prepared host frame and its largest nested region, in bytes.
+    pub fn host_workspace_bytes(&self) -> Option<u64> {
+        let mut nested = Some(0);
+        for operation in self.operations() {
+            visit_regions(operation.operation(), &mut |region| {
+                nested = nested
+                    .zip(region.host_workspace_bytes())
+                    .map(|(a, b)| a.max(b));
+            });
+        }
+        self.host_frame_bytes()?.checked_add(nested?)
+    }
+}
+
 /// Typed scalar cells one invocation of `program` holds: its slots and
 /// registers plus every nested region's.
 impl crate::SolvePureCallTable {
@@ -452,7 +497,7 @@ impl crate::SolvePureCallTable {
     #[must_use]
     pub fn frame_reservation(&self, owner: SolvePureCallOwnerId) -> Option<u64> {
         let mut memo = vec![None; self.owners().len()];
-        self.reservation(owner, &mut memo)
+        self.reservation(owner, FrameUnits::Cells, &mut memo)
     }
 
     /// The largest [`Self::frame_reservation`] of any owner: the initial
@@ -462,33 +507,95 @@ impl crate::SolvePureCallTable {
         let mut memo = vec![None; self.owners().len()];
         self.owners()
             .iter()
-            .filter_map(|owner| self.reservation(owner.id(), &mut memo))
+            .filter_map(|owner| self.reservation(owner.id(), FrameUnits::Cells, &mut memo))
             .max()
             .unwrap_or(0)
     }
 
-    fn reservation(&self, owner: SolvePureCallOwnerId, memo: &mut [Option<u64>]) -> Option<u64> {
+    /// Maximum typed host workspace for either primal or directional calls.
+    /// On failure the returned span names the owner whose workspace could
+    /// not be bounded.
+    pub fn host_workspace_bytes(
+        &self,
+        specialized: &SpecializedFrames<'_>,
+    ) -> Result<usize, Option<Span>> {
+        if !std::ptr::eq(self, specialized.table) {
+            return Err(None);
+        }
+        let mut memo = vec![None; self.owners().len()];
+        self.owners().iter().try_fold(0, |largest, owner| {
+            let span = owner.provenance();
+            let bytes = self
+                .reservation(
+                    owner.id(),
+                    FrameUnits::HostBytes(&specialized.frames),
+                    &mut memo,
+                )
+                .and_then(|length| usize::try_from(length).ok())
+                .ok_or(Some(span))?;
+            Ok(largest.max(bytes))
+        })
+    }
+
+    fn reservation(
+        &self,
+        owner: SolvePureCallOwnerId,
+        units: FrameUnits<'_>,
+        memo: &mut [Option<Option<u64>>],
+    ) -> Option<u64> {
         let index = owner.index() as usize;
         if let Some(cells) = *memo.get(index)? {
-            return Some(cells);
+            return cells;
         }
+        // Outside an admitted recursive group a back edge has no finite bound.
+        memo[index] = Some(None);
         let cells = match self.recursive_group(owner).copied() {
             Some(group) => {
-                let outside = self.outside_reservation(&group, memo)?;
+                let frame = match units {
+                    FrameUnits::Cells => group.frame_cells(),
+                    FrameUnits::HostBytes(_) => self.max_host_member_frame(&group, units)?,
+                };
+                let outside = self.outside_reservation(&group, units, memo)?;
                 u64::from(group.depth_limit())
-                    .checked_mul(group.frame_cells())?
+                    .checked_mul(frame)?
                     .checked_add(outside)?
             }
             None => {
                 let mut callees = 0u64;
-                for callee in self.callees(owner)? {
-                    callees = callees.max(self.reservation(callee, memo)?);
+                for callee in self.reservation_callees(owner, units)? {
+                    callees = callees.max(self.reservation(callee, units, memo)?);
                 }
-                program_cells(self.owner(owner)?.body()).checked_add(callees)?
+                self.owner_frame(owner, units)?.checked_add(callees)?
             }
         };
-        memo[index] = Some(cells);
+        memo[index] = Some(Some(cells));
         Some(cells)
+    }
+
+    fn max_host_member_frame(
+        &self,
+        group: &SolveRecursiveGroup,
+        units: FrameUnits<'_>,
+    ) -> Option<u64> {
+        (group.start()..group.end()).try_fold(0, |largest, index| {
+            let owner = SolvePureCallOwnerId::from_index(index);
+            Some(largest.max(self.owner_frame(owner, units)?))
+        })
+    }
+
+    fn owner_frame(&self, id: SolvePureCallOwnerId, units: FrameUnits<'_>) -> Option<u64> {
+        let owner = self.owner(id)?;
+        match units {
+            FrameUnits::Cells => Some(program_cells(owner.body())),
+            FrameUnits::HostBytes(specialized_frames) => {
+                let primal = owner.body().host_workspace_bytes()?;
+                let directional = owner
+                    .directional()
+                    .map_or(Some(0), |owner| owner.body().host_workspace_bytes())?;
+                let specialized = *specialized_frames.get(id.index() as usize)?;
+                Some(primal.max(directional).max(specialized))
+            }
+        }
     }
 
     /// The largest reservation among the owners outside `group` that its
@@ -496,19 +603,34 @@ impl crate::SolvePureCallTable {
     fn outside_reservation(
         &self,
         group: &SolveRecursiveGroup,
-        memo: &mut [Option<u64>],
+        units: FrameUnits<'_>,
+        memo: &mut [Option<Option<u64>>],
     ) -> Option<u64> {
         let mut outside = 0u64;
         for member in (group.start()..group.end()).map(SolvePureCallOwnerId::from_index) {
-            let callees = self.callees(member)?;
+            let callees = self.reservation_callees(member, units)?;
             for callee in callees
                 .into_iter()
                 .filter(|callee| !group.contains(*callee))
             {
-                outside = outside.max(self.reservation(callee, memo)?);
+                outside = outside.max(self.reservation(callee, units, memo)?);
             }
         }
         Some(outside)
+    }
+
+    fn reservation_callees(
+        &self,
+        id: SolvePureCallOwnerId,
+        units: FrameUnits<'_>,
+    ) -> Option<Vec<SolvePureCallOwnerId>> {
+        let mut callees = self.callees(id)?;
+        if matches!(units, FrameUnits::HostBytes(_))
+            && let Some(owner) = self.owner(id)?.directional()
+        {
+            visit_calls(owner.body(), &mut |callee| callees.push(callee));
+        }
+        Some(callees)
     }
 
     /// The owners `owner`'s body calls, nested regions included.

@@ -93,7 +93,8 @@ pub(crate) fn nested_typed_programs(operation: &SolveOperation) -> [Option<&Type
         | SolveOperation::UpdateView { .. }
         | SolveOperation::Call { .. }
         | SolveOperation::LinearSolve { .. }
-        | SolveOperation::Native { .. } => [None, None],
+        | SolveOperation::Native { .. }
+        | SolveOperation::RuntimeTensor { .. } => [None, None],
     }
 }
 

@@ -1,5 +1,6 @@
 version = 1
 ir = "flat"
+reads = ["flat"]
 name = "flat-modelica"
 description = "Modelica source reconstructed from flat IR"
 readiness_level = 1

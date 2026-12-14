@@ -26,6 +26,7 @@ impl SolveOperation {
             Self::CheckFinite { .. } => Err("CheckFinite"),
             // A compiler-defined foreign body.
             Self::Native { .. } => Err("Native"),
+            Self::RuntimeTensor { .. } => Err("RuntimeTensor"),
             Self::CheckAssertion { .. }
             | Self::Constant { .. }
             | Self::Load { .. }

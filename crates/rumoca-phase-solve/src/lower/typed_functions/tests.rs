@@ -19,6 +19,7 @@ mod dae_faults;
 mod equal_value_types;
 mod fixtures;
 mod linear_solve;
+mod runtime_tensors;
 mod selected_updates;
 mod shared_context;
 mod shared_nested_calls;

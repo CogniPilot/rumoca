@@ -2,12 +2,6 @@
 //! `-fstack-usage`, for a function whose array temporaries have a given
 //! length. A WebAssembly guest gives the kernel a fixed stack, so a frame that
 //! grows with the model's array lengths eventually traps there (#992).
-//!
-//! Today every array temporary of a function body stays live in its frame, so
-//! the frame grows with the array length; the bounds below record that, so a
-//! regression shows. When temporaries are reused by liveness and large ones
-//! move off the frame (#993), the frame stops growing with the
-//! length and these bounds tighten to one that does not depend on it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -45,7 +39,7 @@ fn headers() -> PathBuf {
 
 /// The largest frame, in bytes, over every function of the rendered C, with
 /// the function that has it.
-fn largest_frame(work: &Path, len: usize) -> (usize, String) {
+fn largest_frame(work: &Path, len: usize, layout: &[&str]) -> (usize, String) {
     let compiled = rumoca::Compiler::new()
         .model("Frames")
         .compile_str(&source(len), "Frames.mo")
@@ -70,6 +64,7 @@ fn largest_frame(work: &Path, len: usize) -> (usize, String) {
         let object = path.with_extension("o");
         let output = Command::new("cc")
             .args(["-std=c11", "-O1", "-w", "-fstack-usage", "-c"])
+            .args(layout)
             .arg(format!("-I{}", dir.join("sources").display()))
             .arg(format!("-I{}", headers().display()))
             .arg(&path)
@@ -104,26 +99,31 @@ fn largest_frame(work: &Path, len: usize) -> (usize, String) {
 #[test]
 fn the_largest_generated_frame_is_reported_and_bounded() {
     let work = tempfile::tempdir().expect("a work directory");
-    let (short, short_at) = largest_frame(work.path(), 256);
-    let (long, long_at) = largest_frame(work.path(), 4096);
+    let (short, short_at) = largest_frame(work.path(), 256, &[]);
+    let (long, long_at) = largest_frame(work.path(), 4096, &[]);
     eprintln!(
         "largest frame: {short} B at length 256 ({short_at}), {long} B at length 4096 ({long_at})"
     );
-    // Recorded bounds (#992): the measured frames plus about a tenth, for
-    // unrelated template changes. Each array temporary of the body is a frame
-    // array, so the long frame is sixteen times the short one.
-    assert!(
-        short <= SHORT_BOUND,
-        "the frame at length 256 grew: {short} B ({short_at})"
-    );
-    assert!(
-        long <= LONG_BOUND,
-        "the frame at length 4096 grew: {long} B ({long_at})"
-    );
+    for (len, bytes, function) in [(256, short, short_at), (4096, long, long_at)] {
+        assert!(
+            bytes <= FRAME_BOUND,
+            "the frame at length {len} exceeds {FRAME_BOUND} B: {bytes} B ({function})"
+        );
+    }
 }
 
-// Measured with GCC -O1 on x86-64 Linux: 30,848 B at length 256 and
-// 491,648 B at length 4096, both in the function body's directional
-// derivative. The ratio is the length ratio: the frame is linear in it.
-const SHORT_BOUND: usize = 34_000;
-const LONG_BOUND: usize = 540_000;
+#[test]
+fn the_cuda_lane_configuration_uses_the_same_frame_bound() {
+    let work = tempfile::tempdir().expect("a work directory");
+    for len in [256, 4096] {
+        let (bytes, function) = largest_frame(work.path(), len, &["-DRMC_CUDA_NUMERIC_LANE"]);
+        eprintln!("largest CUDA-lane frame at length {len}: {bytes} B ({function})");
+        assert!(
+            bytes <= FRAME_BOUND,
+            "the CUDA-lane frame at length {len} exceeds {FRAME_BOUND} B: {bytes} B ({function})"
+        );
+    }
+}
+
+// A shared bound for both widths catches arrays returning to automatic storage.
+const FRAME_BOUND: usize = 4 * 1024;

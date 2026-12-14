@@ -10,6 +10,7 @@ homepage.workspace = true
 [dependencies]
 rumoca-core = { workspace = true }
 rumoca-ir-solve = { workspace = true }
+rumoca-pass-workspace = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 cranelift-codegen = { version = "0.125", features = ["incremental-cache"] }
 cranelift-frontend = "0.125"

@@ -336,7 +336,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         .select(*condition, *then, *otherwise, provenance)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            selected = LoweredValue { value_type, leaves };
+            selected = LoweredValue::fixed(value_type, leaves);
         }
         Ok(selected)
     }

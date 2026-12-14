@@ -138,7 +138,7 @@ fn user_guide_target_manifest_excerpts_parse_as_a_dae_target() {
             "{location}: a [[files]] entry"
         );
         let manifest = parse_target_manifest(&format!(
-            "version = 1\nir = \"dae\"\n\n[capabilities]\n\n{}",
+            "version = 1\nir = \"dae\"\nreads = [\"dae\"]\n\n[capabilities]\n\n{}",
             fence.source
         ))
         .unwrap_or_else(|error| panic!("{location}: {error:#}"));

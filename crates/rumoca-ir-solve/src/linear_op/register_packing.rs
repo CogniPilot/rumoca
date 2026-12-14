@@ -21,48 +21,59 @@
 
 use super::*;
 use crate::tangent_lanes::operands::{destination, visit_operands};
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 
-/// `program` with its registers packed, or `None` when packing would not
-/// narrow it or the program holds an operation whose register fields this
-/// pass does not enumerate (nested programs, folds, random streams). Every
-/// operation keeps its kind, order, and fields other than registers, so each
-/// value is computed from the same operands bit for bit.
-#[must_use]
-pub fn pack_registers(program: &[LinearOp]) -> Option<Vec<LinearOp>> {
-    let touches = program
-        .iter()
-        .map(register_spans)
-        .collect::<Option<Vec<_>>>()?;
-    let chunks = Chunks::merge(touches.iter().flatten().copied());
-    let width = chunks.ends.last().copied()?;
-    let bases = chunks.allocate(&touches)?;
-    let packed_width = chunks
-        .starts
-        .iter()
-        .zip(&chunks.ends)
-        .zip(&bases)
-        .map(|((start, end), base)| base + (end - start))
-        .max()?;
-    if packed_width >= width {
-        return None;
+/// The checked lifetimes of contiguous scalar-program register chunks.
+pub struct RegisterPackingRequest<'a> {
+    program: &'a [LinearOp],
+    chunks: Chunks,
+    lifetimes: Vec<WorkspaceLifetime>,
+}
+
+impl<'a> RegisterPackingRequest<'a> {
+    /// A stream with nested programs, folds or random streams is outside the
+    /// register operand inventory this request can relocate.
+    pub fn new(program: &'a [LinearOp]) -> Option<Self> {
+        let touches = program
+            .iter()
+            .map(register_spans)
+            .collect::<Option<Vec<_>>>()?;
+        let chunks = Chunks::merge(touches.iter().flatten().copied());
+        let lifetimes = chunks.lifetimes(&touches)?;
+        Some(Self {
+            program,
+            chunks,
+            lifetimes,
+        })
     }
-    // Every packed register is below `packed_width < width`, and `width - 1`
-    // is a register, so each relocation fits.
-    let relocate = |register: &mut Reg| {
-        let chunk = chunks.of(*register as usize);
-        let packed = bases[chunk] + (*register as usize - chunks.starts[chunk]);
-        if let Ok(packed) = Reg::try_from(packed) {
-            *register = packed;
-        }
-    };
-    let mut packed = program.to_vec();
-    for op in &mut packed {
-        visit_operands(op, &mut |register, _| relocate(register));
-        if let Some(register) = destination(op) {
-            relocate(register);
-        }
+
+    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+        &self.lifetimes
     }
-    Some(packed)
+
+    /// Relocate only a complete placement which fits and narrows the program.
+    /// Every other operation field and the execution order stay the same.
+    pub fn check(&self, bases: &[usize], extent: usize) -> Option<Vec<LinearOp>> {
+        check_ranges(&self.lifetimes, bases, extent)?;
+        if extent >= *self.chunks.ends.last()? {
+            return None;
+        }
+        let relocate = |register: &mut Reg| {
+            let chunk = self.chunks.of(*register as usize);
+            let packed = bases[chunk] + (*register as usize - self.chunks.starts[chunk]);
+            if let Ok(packed) = Reg::try_from(packed) {
+                *register = packed;
+            }
+        };
+        let mut packed = self.program.to_vec();
+        for op in &mut packed {
+            visit_operands(op, &mut |register, _| relocate(register));
+            if let Some(register) = destination(op) {
+                relocate(register);
+            }
+        }
+        Some(packed)
+    }
 }
 
 /// The register ranges `[start, end)` `op` reads and writes, or `None` when
@@ -131,11 +142,9 @@ impl Chunks {
         self.starts.partition_point(|&start| start <= register) - 1
     }
 
-    /// The packed base register of every chunk. Single-register chunks, in
-    /// order of first use, take the lowest registers no single-register chunk
-    /// live at the same time holds; every wider chunk then takes registers of
-    /// its own above them.
-    fn allocate(&self, touches: &[Vec<(usize, usize)>]) -> Option<Vec<usize>> {
+    /// Wide ranges stay live across the full stream, so a compiler can keep
+    /// scalar and array storage independent. Scalars retain exact last uses.
+    fn lifetimes(&self, touches: &[Vec<(usize, usize)>]) -> Option<Vec<WorkspaceLifetime>> {
         let count = self.starts.len();
         let mut first = vec![usize::MAX; count];
         let mut last = vec![0usize; count];
@@ -146,40 +155,18 @@ impl Chunks {
                 last[chunk] = last[chunk].max(index);
             }
         }
-        let mut order = (0..count).collect::<Vec<_>>();
-        order.sort_by_key(|&chunk| (first[chunk], chunk));
-        let size = |chunk: usize| self.ends[chunk] - self.starts[chunk];
-        let mut bases = vec![0usize; count];
-        // Live single registers as (base, end, last use), ascending by base.
-        let mut live: Vec<(usize, usize, usize)> = Vec::new();
-        let mut next = 0usize;
-        for &chunk in order.iter().filter(|&&chunk| size(chunk) == 1) {
-            live.retain(|&(_, _, until)| until >= first[chunk]);
-            let base = first_fit(&live, 1)?;
-            bases[chunk] = base;
-            next = next.max(base + 1);
-            let at = live.partition_point(|&(start, _, _)| start < base);
-            live.insert(at, (base, base + 1, last[chunk]));
-        }
-        for &chunk in order.iter().filter(|&&chunk| size(chunk) > 1) {
-            bases[chunk] = next;
-            next = next.checked_add(size(chunk))?;
-        }
-        Some(bases)
+        (0..count)
+            .map(|chunk| {
+                let width = self.ends[chunk] - self.starts[chunk];
+                let (first, last) = if width == 1 {
+                    (first[chunk].checked_add(1)?, last[chunk].checked_add(1)?)
+                } else {
+                    (0, touches.len())
+                };
+                Some(WorkspaceLifetime { width, first, last })
+            })
+            .collect()
     }
-}
-
-/// The lowest base where `size` registers meet none of `live`, ascending
-/// by base, or `None` on overflow.
-fn first_fit(live: &[(usize, usize, usize)], size: usize) -> Option<usize> {
-    let mut base = 0usize;
-    for &(start, end, _) in live {
-        if base.checked_add(size)? <= start {
-            break;
-        }
-        base = base.max(end);
-    }
-    Some(base)
 }
 
 #[cfg(test)]

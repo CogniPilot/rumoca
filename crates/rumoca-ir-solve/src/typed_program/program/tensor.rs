@@ -2,6 +2,15 @@
 
 use super::*;
 
+impl SolveTensorViewAxis {
+    pub const fn index_register(self) -> Option<SolveRegisterId> {
+        match self {
+            Self::Index(register) => Some(register),
+            Self::Span { .. } => None,
+        }
+    }
+}
+
 impl<'program> TypedProgramBuilder<'program> {
     pub fn broadcast_binary(
         &mut self,
@@ -130,7 +139,7 @@ impl<'program> TypedProgramBuilder<'program> {
     }
 
     /// Requires that a view index axis addresses one scalar integer register.
-    fn require_scalar_view_index(
+    pub(super) fn require_scalar_view_index(
         &self,
         index: ProgramRegister<'program>,
         provenance: Span,
@@ -406,7 +415,7 @@ impl<'program> TypedProgramBuilder<'program> {
     }
 }
 
-fn encode_view_axes(axes: &[ProgramTensorViewAxis<'_>]) -> Box<[SolveTensorViewAxis]> {
+pub(super) fn encode_view_axes(axes: &[ProgramTensorViewAxis<'_>]) -> Box<[SolveTensorViewAxis]> {
     axes.iter()
         .map(|axis| match *axis {
             ProgramTensorViewAxis::Index(index) => SolveTensorViewAxis::Index(index.id),

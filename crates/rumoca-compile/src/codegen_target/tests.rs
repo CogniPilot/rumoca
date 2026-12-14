@@ -4,7 +4,7 @@ mod manifest_files;
 mod projection_refusals;
 
 use super::{
-    TargetFeatureSupport, TargetManifest, TargetTemplateIr, TensorCapability,
+    TargetFeatureSupport, TargetManifest, TargetStage, TargetTemplateIr, TensorCapability,
     TensorLayoutCapability, builtin_target_compatibility_matrix, parse_target_manifest,
     safe_target_join, templates, validate_dae_target_capabilities,
     validate_solve_target_capabilities, validate_target_manifest,
@@ -152,6 +152,7 @@ fn manifest_with_capabilities(capabilities: &str) -> TargetManifest {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "custom"
 readiness_level = 3
 
@@ -170,6 +171,7 @@ fn parse_manifest_with_ir_capabilities(ir: &str, capabilities: &str) -> TargetMa
         r#"
 version = 1
 ir = "{ir}"
+reads = ["{ir_stage}"]
 name = "custom"
 readiness_level = 1
 
@@ -178,7 +180,8 @@ readiness_level = 1
 [[files]]
 path = "model.out"
 template = "model.out.jinja"
-"#
+"#,
+        ir_stage = stage_of(ir)
     ))
     .expect("parse and validate target manifest")
 }
@@ -192,6 +195,7 @@ fn fmi_call_precision_requires_an_fmi_target_and_matching_dtype() {
             r#"
 version = 1
 ir = "{ir}"
+reads = ["{ir_stage}"]
 fmi_call_precision = "f32"
 
 [capabilities.tensor]
@@ -200,7 +204,8 @@ dtypes = {dtypes}
 [[files]]
 path = "model.c"
 template = "model.c.jinja"
-"#
+"#,
+            ir_stage = stage_of(ir)
         )
     };
     let manifest = parse_target_manifest(&source("fmi", r#"["f32", "f64"]"#)).unwrap();
@@ -233,6 +238,7 @@ fn fmi_fixed_step_requires_an_fmi_target_and_a_positive_finite_duration() {
             r#"
 version = 1
 ir = "{ir}"
+reads = ["{ir_stage}"]
 fmi_fixed_step = {step}
 
 [capabilities]
@@ -240,7 +246,8 @@ fmi_fixed_step = {step}
 [[files]]
 path = "model.c"
 template = "model.c.jinja"
-"#
+"#,
+            ir_stage = stage_of(ir)
         )
     };
     assert!(
@@ -264,6 +271,7 @@ fn fmi_accuracy_requires_positive_finite_values_and_an_fmi_target() {
             r#"
 version = 1
 ir = "{ir}"
+reads = ["{ir_stage}"]
 
 [capabilities]
 
@@ -273,7 +281,8 @@ ir = "{ir}"
 [[files]]
 path = "model.c"
 template = "model.c.jinja"
-"#
+"#,
+            ir_stage = stage_of(ir)
         )
     };
     for field in [
@@ -852,6 +861,7 @@ fn dae_target_rejects_exact_algebraic_assignment_capability() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "invalid-dae-capability"
 readiness_level = 1
 
@@ -1098,6 +1108,7 @@ fn removed_file_render_context_is_rejected() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "removed-context"
 
 [[files]]
@@ -1575,6 +1586,7 @@ fn target_manifest_rejects_tensor_capabilities_for_non_solve_ir() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "custom"
 
 [capabilities.tensor]
@@ -1614,6 +1626,7 @@ linsolve = "native"
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "custom"
 
 [capabilities]
@@ -1638,6 +1651,7 @@ fn target_manifest_rejects_invalid_readiness_level() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "invalid"
 readiness_level = 6
 
@@ -1657,6 +1671,7 @@ fn target_manifest_rejects_manifest_only_readiness_zero() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "future-target"
 readiness_level = 0
 "#,
@@ -1672,6 +1687,7 @@ fn target_manifest_rejects_missing_files_after_readiness_zero() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "unfinished"
 readiness_level = 1
 "#,
@@ -1687,6 +1703,7 @@ fn target_manifest_rejects_empty_tensor_dtype() {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "invalid-dtypes"
 
 [capabilities.tensor]
@@ -1796,4 +1813,37 @@ pub(super) fn named_y_layout(layout: VarLayout, names: Vec<String>) -> VarLayout
         layout.p_scalars(),
     )
     .expect("authored fixture labels preserve the original checked layout")
+}
+
+/// The compiler stage a target view is built from, for manifests a test
+/// builds with a variable `ir`.
+fn stage_of(ir: &str) -> &'static str {
+    match ir {
+        "flat" => "flat",
+        "dae" => "dae",
+        "ast" => "ast",
+        _ => "solve",
+    }
+}
+
+#[test]
+fn a_manifest_declares_the_stages_it_reads_including_its_views_own() {
+    let manifest = |reads: &str| {
+        super::parse_target_manifest(&format!(
+            "version = 1\nir = \"flat\"\n{reads}\n[[files]]\npath = \"x\"\ntemplate = \"x.jinja\"\n"
+        ))
+    };
+    let flat = manifest("reads = [\"flat\"]").expect("Flat view reading Flat");
+    assert_eq!(flat.latest_stage(), TargetStage::Flat);
+    let both = manifest("reads = [\"flat\", \"dae\"]").expect("Flat view also reading the DAE");
+    assert_eq!(both.latest_stage(), TargetStage::Dae);
+    assert!(both.reads(TargetStage::Dae));
+    for refused in [
+        "",
+        "reads = [\"dae\"]",
+        "reads = [\"flat\", \"flat\"]",
+        "reads = []",
+    ] {
+        assert!(manifest(refused).is_err(), "refused: {refused:?}");
+    }
 }

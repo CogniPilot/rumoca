@@ -26,6 +26,14 @@ struct Conditional {
 }
 
 impl Trace {
+    pub(super) fn arms(&self, operation: usize) -> Option<[&FoldEdit; 2]> {
+        let conditional = self
+            .conditionals
+            .iter()
+            .find(|c| c.operation == operation)?;
+        Some([&conditional.yes, &conditional.no])
+    }
+
     /// The traced registers, from the output store's source back to the
     /// last one before the carried input: each keeps the carry's storage.
     pub(super) fn registers(&self) -> &[usize] {

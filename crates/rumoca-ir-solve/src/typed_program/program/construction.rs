@@ -81,6 +81,9 @@ impl TypedProgram {
             |builder| {
                 builder.entry_interface.enable();
                 build(builder)?;
+                if !builder.runtime_tensor_results.is_empty() {
+                    return Err(SolveProgramConstructionError::WireMismatch);
+                }
                 std::mem::take(&mut builder.entry_interface).finish()
             },
         )
@@ -110,6 +113,8 @@ impl TypedProgram {
             slot_initialized: Vec::new(),
             entry_interface: entry_interface::EntryConstruction::default(),
             register_types: Vec::new(),
+            runtime_tensors: Vec::new(),
+            runtime_tensor_results: Vec::new(),
             operations: Vec::new(),
             numbering: std::collections::HashMap::new(),
             numbered_values: true,
@@ -132,6 +137,10 @@ impl TypedProgram {
             arithmetic,
             builder.slots,
             builder.register_types,
+            (
+                builder.runtime_tensors.len(),
+                builder.runtime_tensor_results,
+            ),
             builder.operations,
             builder.assigned_states.layout,
         );

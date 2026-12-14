@@ -153,9 +153,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         self.publish_inactive_fold_assertions(&assertions, provenance)?;
         let values = carried_layout
             .iter()
-            .map(|(_, value_type, range)| LoweredValue {
-                value_type: *value_type,
-                leaves: destinations[range.clone()].to_vec(),
+            .map(|(_, value_type, range)| {
+                LoweredValue::fixed(*value_type, destinations[range.clone()].to_vec())
             })
             .collect::<Vec<_>>();
         self.fold_values.insert(fold, values.clone());
@@ -427,10 +426,7 @@ impl<'dae> FoldIteration<'_, 'dae> {
             loaded.push(lowerer.builder.load(*slot, self.provenance)?);
         }
         for (ordinal, value_type, range) in self.carried_layout {
-            let value = LoweredValue {
-                value_type: *value_type,
-                leaves: loaded[range.clone()].to_vec(),
-            };
+            let value = LoweredValue::fixed(*value_type, loaded[range.clone()].to_vec());
             lowerer
                 .fold_parameters
                 .insert((self.fold, *ordinal), value.clone());

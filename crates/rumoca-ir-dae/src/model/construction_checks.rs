@@ -26,7 +26,7 @@ pub(crate) fn check_type_capacity(
     ty: &ValueType,
     at: DaeProvenance,
 ) -> Result<(), DaeConstructionError> {
-    if ty.is_record() || ty.scalar_count().is_some() {
+    if ty.is_record() || ty.runtime_axes().is_some() || ty.scalar_count().is_some() {
         return Ok(());
     }
     Err(DaeConstructionError::CapacityExceeded {

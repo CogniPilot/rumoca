@@ -11,6 +11,7 @@ pub struct ProgramCall<'program> {
     registers: Vec<ProgramRegister<'program>>,
     /// The assigned states the owner returned (#686), in its state-output order.
     states: Vec<ProgramAssignedState<'program>>,
+    runtime_tensors: Vec<ProgramRuntimeTensor<'program>>,
     marker: PhantomData<&'program mut &'program ()>,
 }
 
@@ -28,6 +29,11 @@ impl<'program> ProgramCall<'program> {
     #[must_use]
     pub fn states(&self) -> &[ProgramAssignedState<'program>] {
         &self.states
+    }
+
+    #[must_use]
+    pub fn runtime_tensors(&self) -> &[ProgramRuntimeTensor<'program>] {
+        &self.runtime_tensors
     }
 }
 
@@ -57,8 +63,18 @@ impl<'program> TypedProgramBuilder<'program> {
         arguments: &[ProgramRegister<'program>],
         provenance: Span,
     ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
-        self.emit_call(owner, arguments, provenance)
-            .map(ProgramCall::into_registers)
+        require_provenance(provenance)?;
+        let interface = self
+            .available_calls
+            .get(owner.index() as usize)
+            .filter(|interface| interface.id == owner)
+            .ok_or(SolveProgramConstructionError::UnknownCallOwner { provenance })?;
+        if !interface.runtime_tensor_results.is_empty() {
+            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+        }
+        Ok(self
+            .emit_call(owner, arguments, provenance)?
+            .into_registers())
     }
 
     pub fn emit_call(
@@ -104,6 +120,7 @@ impl<'program> TypedProgramBuilder<'program> {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
         let state_output_types = interface.state_outputs.to_vec();
+        let runtime_result_types = interface.runtime_tensor_results.to_vec();
         let output_types = interface
             .outputs
             .iter()
@@ -125,6 +142,10 @@ impl<'program> TypedProgramBuilder<'program> {
             .into_iter()
             .map(|value_type| self.issue_assigned_state(value_type, provenance))
             .collect::<Result<Vec<_>, _>>()?;
+        let runtime_tensors = runtime_result_types
+            .into_iter()
+            .map(|value_type| self.issue_runtime_tensor(value_type, provenance))
+            .collect::<Result<Vec<_>, _>>()?;
         let operation = self.operations.len();
         self.push(
             SolveOperation::Call {
@@ -142,6 +163,7 @@ impl<'program> TypedProgramBuilder<'program> {
                     .into_boxed_slice(),
                 state_arguments: state_arguments.iter().map(|state| state.id).collect(),
                 state_destinations: state_destinations.iter().map(|state| state.id).collect(),
+                runtime_destinations: runtime_tensors.iter().map(|tensor| tensor.id).collect(),
             },
             provenance,
         );
@@ -150,6 +172,7 @@ impl<'program> TypedProgramBuilder<'program> {
             owner,
             registers: destinations,
             states: state_destinations,
+            runtime_tensors,
             marker: PhantomData,
         })
     }

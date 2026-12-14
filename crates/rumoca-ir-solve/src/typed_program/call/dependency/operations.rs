@@ -1,4 +1,5 @@
 use super::*;
+use crate::SolveRuntimeTensorOperation;
 use rumoca_core::AffineForm;
 
 pub(super) fn derive(
@@ -60,6 +61,137 @@ fn input_accesses(
         inputs.push((input, access(body, operation, output, input)));
     });
     inputs
+}
+
+#[derive(Clone)]
+pub(super) struct RuntimeTensorDependencies {
+    shape: Vec<SolveCallDependency>,
+    element: Vec<SolveCallDependency>,
+}
+
+pub(super) fn derive_runtime_tensor(
+    operation: &SolveRuntimeTensorOperation,
+    registers: &mut [Vec<SolveCallDependency>],
+    tensors: &mut Vec<RuntimeTensorDependencies>,
+    provenance: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    let projected_indices;
+    let (destination, tensor, indices, reads_values): (_, _, &[_], _) = match operation {
+        SolveRuntimeTensorOperation::Fill {
+            element, lengths, ..
+        } => {
+            let shape = whole_dependencies(lengths.iter().flat_map(|r| &registers[r.index()]));
+            let element = whole_dependencies(&registers[element.index()]);
+            tensors.push(RuntimeTensorDependencies { shape, element });
+            return Ok(());
+        }
+        SolveRuntimeTensorOperation::Constrain { tensor, .. } => {
+            let dependencies = tensors
+                .get(tensor.index())
+                .ok_or(SolveProgramConstructionError::UnknownRegister { provenance })?;
+            tensors.push(dependencies.clone());
+            return Ok(());
+        }
+        SolveRuntimeTensorOperation::Size {
+            destination,
+            tensor,
+            axis,
+        } => (*destination, *tensor, std::slice::from_ref(axis), false),
+        SolveRuntimeTensorOperation::Sum {
+            destination,
+            tensor,
+        } => (*destination, *tensor, &[], true),
+        SolveRuntimeTensorOperation::Index {
+            destination,
+            tensor,
+            indices,
+        } => (*destination, *tensor, indices, true),
+        SolveRuntimeTensorOperation::ProjectView {
+            destination,
+            tensor,
+            axes,
+            ..
+        } => {
+            projected_indices = axes
+                .iter()
+                .filter_map(|axis| axis.index_register())
+                .collect::<Vec<_>>();
+            (*destination, *tensor, &projected_indices, true)
+        }
+        SolveRuntimeTensorOperation::UpdateElement {
+            tensor,
+            indices,
+            element,
+            ..
+        } => {
+            let source = tensors
+                .get(tensor.index())
+                .ok_or(SolveProgramConstructionError::UnknownRegister { provenance })?;
+            let coordinates = indices.iter().flat_map(|index| &registers[index.index()]);
+            let element = whole_dependencies(
+                source
+                    .element
+                    .iter()
+                    .chain(coordinates)
+                    .chain(&registers[element.index()]),
+            );
+            tensors.push(RuntimeTensorDependencies {
+                shape: source.shape.clone(),
+                element,
+            });
+            return Ok(());
+        }
+        SolveRuntimeTensorOperation::Publish { .. } => return Ok(()),
+    };
+    let dependencies = tensors
+        .get(tensor.index())
+        .ok_or(SolveProgramConstructionError::UnknownRegister { provenance })?;
+    let selected_values = if reads_values {
+        dependencies.element.as_slice()
+    } else {
+        &[]
+    };
+    let indices = indices.iter().flat_map(|index| &registers[index.index()]);
+    registers[destination.index()] = whole_dependencies(
+        dependencies
+            .shape
+            .iter()
+            .chain(selected_values)
+            .chain(indices),
+    );
+    Ok(())
+}
+
+/// A runtime result can read any scalar argument of the called owner. The
+/// fixed scalar-output summaries still use their existing per-output proof.
+pub(super) fn derive_runtime_call(
+    arguments: &[SolveRegisterId],
+    runtime_destinations: &[crate::SolveRuntimeTensorId],
+    registers: &[Vec<SolveCallDependency>],
+    tensors: &mut Vec<RuntimeTensorDependencies>,
+) {
+    if runtime_destinations.is_empty() {
+        return;
+    }
+    let arguments = whole_dependencies(arguments.iter().flat_map(|arg| &registers[arg.index()]));
+    tensors.extend(
+        runtime_destinations
+            .iter()
+            .map(|_| RuntimeTensorDependencies {
+                shape: arguments.clone(),
+                element: Vec::new(),
+            }),
+    );
+}
+
+fn whole_dependencies<'a>(
+    dependencies: impl IntoIterator<Item = &'a SolveCallDependency>,
+) -> Vec<SolveCallDependency> {
+    let mut whole = Dependencies::default();
+    for dependency in dependencies {
+        whole.insert(dependency.widened());
+    }
+    whole.finish()
 }
 
 /// One access policy supplies both per-output coordinate projection and the

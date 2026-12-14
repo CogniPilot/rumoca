@@ -247,6 +247,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
     assert_eq!(
         coverage.support_partials,
         vec![
+            "base-modelica:functions.jinja".to_string(),
             "cuda-ode:typed_functions.jinja".to_string(),
             "embedded-c-galec:solve_c.jinja".to_string(),
             "embedded-c-galec:symbols.jinja".to_string(),
@@ -859,6 +860,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "galec-model.c.jinja <- embedded-c-galec/model.c.jinja".to_string(),
             "galec-model.h.jinja <- embedded-c-galec/model.h.jinja".to_string(),
             "galec-solve-c.jinja <- embedded-c-galec/solve_c.jinja".to_string(),
+            "modelica-flat-functions.jinja <- base-modelica/functions.jinja".to_string(),
             "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
         ],
         "the shared render-environment inventory changed"

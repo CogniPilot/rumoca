@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["dae", "solve"]
 name = "casadi-ode"
 description = "CasADi explicit ODE rhs(t, x, u, p) from the solve IR"
 readiness_level = 1

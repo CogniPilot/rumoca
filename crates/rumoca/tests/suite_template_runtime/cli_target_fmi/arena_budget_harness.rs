@@ -34,9 +34,8 @@ static int chain(const ModelInstance* m, const char* name, fmi3Status status, fm
 }
 #define CHAIN(name, call, expected) do { if (!chain(m, name, (call), (expected))) goto done; } while (0)
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) return 1;
-    initialize_values(m);
     m->logger = capture;
     CHAIN("settle", settle_values(m), fmi3OK);
     CHAIN("refresh", refresh_algebraics(m), fmi3OK);
@@ -61,7 +60,7 @@ int main(void) {
     printf("complete\n");
 done:
     printf("arena %d\n", RMC_DWORK);
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;

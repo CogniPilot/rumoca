@@ -35,6 +35,7 @@ end Coupled;
         target.join("target.toml"),
         r#"version = 1
 ir = "solve"
+reads = ["solve"]
 name = "lane-probe"
 description = "Solve target that declares initialization"
 

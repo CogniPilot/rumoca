@@ -10,11 +10,7 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         if builtin == PureBuiltin::Fill
             && let [value, extents @ ..] = arguments.as_slice()
             && !extents.is_empty()
-            && !self
-                .storage
-                .expr_type(*value, self.provenance)?
-                .dimensions()
-                .is_empty()
+            && self.storage.expr_type(*value, self.provenance)?.rank() != 0
         {
             return self.repeated_array(*value, extents);
         }
@@ -109,7 +105,13 @@ impl<'dae> ExpressionAt<'_, 'dae> {
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
         // `size(a, k)` reads only the shape of `a`, which MLS §10.1 fixes at
         // translation, so its variability is the dimension index's alone.
-        let read = if builtin == PureBuiltin::Size {
+        let read = if builtin == PureBuiltin::Size
+            && self
+                .storage
+                .expr_type(arguments[0], self.provenance)?
+                .runtime_axes()
+                .is_none()
+        {
             &arguments[1.min(arguments.len())..]
         } else {
             &arguments[..]

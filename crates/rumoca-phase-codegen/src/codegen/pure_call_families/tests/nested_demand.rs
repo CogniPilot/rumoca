@@ -158,9 +158,21 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
-    families
+    let specialized_frames = families
         .link_demands(&table, [], Default::default())
         .unwrap();
+    assert!(table.host_workspace_bytes(&specialized_frames).unwrap() > 0);
+    for symbol in ["0_reads_0_b2_0", "0_reads_0_b2_1"] {
+        let owner = families
+            .owners()
+            .iter()
+            .find(|owner| owner["symbol"].as_str() == Some(symbol))
+            .unwrap();
+        let body = &owner["body"];
+        assert!(body["storage"]["host_workspace"]["child_offset"].is_u64());
+        let branch = &operation(owner, "conditional")["operation"]["if_false"]["body"];
+        assert!(branch["storage"]["host_workspace"]["child_offset"].is_u64());
+    }
     let mut environment = super::super::super::create_environment();
     let (header, _) = CONTROL.split_once("int main(void)").unwrap();
     environment

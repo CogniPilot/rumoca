@@ -502,7 +502,7 @@ fn reconstruct_types<'dae>(
         .enumerate()
     {
         let id = if ty.scalar == ScalarType::Record {
-            if flat_type.is_some() {
+            if flat_type.is_some() || ty.runtime_axes.is_some() {
                 return Err(DaeConstructionError::MalformedWire {
                     column: "value_types",
                 });

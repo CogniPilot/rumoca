@@ -69,7 +69,7 @@ fn json_roundtrip_does_not_manufacture_a_continuous_event_ramp() {
     let reference_times = [0.0, event, event + 1.1e-10, event + 1.1e-10, 1.0];
     let reference_values = [Some(70.0), Some(70.0), Some(70.0), Some(0.0), Some(0.0)];
     let compare = |candidate: &SimTrace| {
-        compare_channel(
+        compare_lone_channel(
             "voltage",
             ChannelSeries::new(&candidate.times, &candidate.data[0]),
             ChannelSeries::new(&reference_times, &reference_values),

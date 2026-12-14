@@ -16,6 +16,7 @@ use super::{
     SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
     SolveValueType,
 };
+use crate::SolveRuntimeTensorOperation;
 use crate::fault::{FaultClass, FaultKind};
 use crate::typed_program::integer_interval::{SolveIntegerInterval, transfer_integer_intervals};
 use rumoca_core::StructuredIndexBinder;
@@ -347,6 +348,20 @@ impl Analysis<'_> {
         );
         match operation {
             O::CheckFinite { .. } => FaultClass::MayFault(FaultKind::RealDomain),
+            O::RuntimeTensor { tensor } => match tensor {
+                SolveRuntimeTensorOperation::Fill { .. }
+                | SolveRuntimeTensorOperation::Constrain { .. } => {
+                    FaultClass::MayFault(FaultKind::TensorExtent)
+                }
+                SolveRuntimeTensorOperation::Size { .. }
+                | SolveRuntimeTensorOperation::Index { .. }
+                | SolveRuntimeTensorOperation::ProjectView { .. }
+                | SolveRuntimeTensorOperation::UpdateElement { .. } => {
+                    FaultClass::MayFault(FaultKind::IndexBounds)
+                }
+                SolveRuntimeTensorOperation::Sum { .. } => self.numeric(operation),
+                SolveRuntimeTensorOperation::Publish { .. } => FaultClass::HasEffect,
+            },
             O::Unary { destination, .. } | O::Binary { destination, .. } => {
                 self.integer_scalar(operation, *destination)
             }

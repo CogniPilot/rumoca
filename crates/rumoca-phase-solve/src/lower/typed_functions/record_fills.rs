@@ -35,7 +35,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         for (leaf, leaf_type) in body.leaves.iter().zip(leaf_types) {
             leaves.push(self.repeat_leaf(*leaf, leaf_type, (domain, &dimensions), at)?);
         }
-        Ok(LoweredValue { value_type, leaves })
+        Ok(LoweredValue::fixed(value_type, leaves))
     }
 
     /// One field leaf repeated over the comprehension: a scalar is filled over

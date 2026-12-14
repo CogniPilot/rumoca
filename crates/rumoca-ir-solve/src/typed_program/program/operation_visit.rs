@@ -11,6 +11,7 @@ impl SolveOperation {
     /// operands here.
     pub fn visit_input_registers(&self, mut visit: impl FnMut(SolveRegisterId)) {
         match self {
+            Self::RuntimeTensor { tensor } => visit_runtime_tensor_inputs(tensor, &mut visit),
             Self::AssignedConditional { program } => {
                 visit_register_then_list(program.condition(), program.captures(), &mut visit)
             }
@@ -26,10 +27,10 @@ impl SolveOperation {
             Self::Binary { lhs, rhs, .. }
             | Self::Compare { lhs, rhs, .. }
             | Self::MatrixMultiply { lhs, rhs, .. }
-            | Self::Cross { lhs, rhs, .. } => visit_register_pair(*lhs, *rhs, &mut visit),
-            Self::LinearSolve { matrix, rhs, .. } => {
-                visit_register_pair(*matrix, *rhs, &mut visit);
+            | Self::LinearSolve {
+                matrix: lhs, rhs, ..
             }
+            | Self::Cross { lhs, rhs, .. } => visit_register_pair(*lhs, *rhs, &mut visit),
             Self::Select {
                 condition,
                 if_true,
@@ -72,10 +73,7 @@ impl SolveOperation {
             } => visit_register_then_list(*aggregate, indices, &mut visit),
             Self::ProjectView {
                 aggregate, axes, ..
-            } => {
-                visit(*aggregate);
-                visit_view_axis_registers(axes, &mut visit);
-            }
+            } => visit_view_axis_registers(&[*aggregate], axes, &mut visit),
             Self::SelectElement {
                 aggregate,
                 indices,
@@ -99,11 +97,7 @@ impl SolveOperation {
                 value,
                 axes,
                 ..
-            } => {
-                visit(*aggregate);
-                visit(*value);
-                visit_view_axis_registers(axes, &mut visit);
-            }
+            } => visit_view_axis_registers(&[*aggregate, *value], axes, &mut visit),
             Self::Call { arguments, .. }
             | Self::Native {
                 operands: arguments,
@@ -115,6 +109,16 @@ impl SolveOperation {
     /// Visits every register defined by this operation in result-tuple order.
     pub fn visit_output_registers(&self, mut visit: impl FnMut(SolveRegisterId)) {
         match self {
+            Self::RuntimeTensor { tensor } => match tensor {
+                SolveRuntimeTensorOperation::Fill { .. }
+                | SolveRuntimeTensorOperation::Constrain { .. }
+                | SolveRuntimeTensorOperation::UpdateElement { .. }
+                | SolveRuntimeTensorOperation::Publish { .. } => {}
+                SolveRuntimeTensorOperation::Size { destination, .. }
+                | SolveRuntimeTensorOperation::Index { destination, .. }
+                | SolveRuntimeTensorOperation::ProjectView { destination, .. }
+                | SolveRuntimeTensorOperation::Sum { destination, .. } => visit(*destination),
+            },
             Self::AssignedConditional { program } => {
                 program.destinations().iter().copied().for_each(&mut visit)
             }
@@ -166,10 +170,40 @@ impl SolveOperation {
     }
 }
 
+fn visit_runtime_tensor_inputs(
+    operation: &SolveRuntimeTensorOperation,
+    visit: &mut impl FnMut(SolveRegisterId),
+) {
+    match operation {
+        SolveRuntimeTensorOperation::Fill {
+            element, lengths, ..
+        } => {
+            visit_register_then_list(*element, lengths, visit);
+        }
+        SolveRuntimeTensorOperation::UpdateElement {
+            element, indices, ..
+        } => {
+            visit_register_then_list(*element, indices, visit);
+        }
+        SolveRuntimeTensorOperation::Size { axis, .. } => visit(*axis),
+        SolveRuntimeTensorOperation::Constrain { .. }
+        | SolveRuntimeTensorOperation::Sum { .. }
+        | SolveRuntimeTensorOperation::Publish { .. } => {}
+        SolveRuntimeTensorOperation::Index { indices, .. } => {
+            indices.iter().copied().for_each(visit)
+        }
+        SolveRuntimeTensorOperation::ProjectView { axes, .. } => {
+            visit_view_axis_registers(&[], axes, visit)
+        }
+    }
+}
+
 fn visit_view_axis_registers(
+    operands: &[SolveRegisterId],
     axes: &[SolveTensorViewAxis],
     visit: &mut impl FnMut(SolveRegisterId),
 ) {
+    operands.iter().copied().for_each(&mut *visit);
     for axis in axes {
         if let SolveTensorViewAxis::Index(register) = axis {
             visit(*register);

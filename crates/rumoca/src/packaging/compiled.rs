@@ -221,6 +221,7 @@ mod tests {
             r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 [capabilities]
 [package]
 root = "Product"

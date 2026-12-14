@@ -228,6 +228,7 @@ pub(super) fn load_region_lowerer<'builder, 'program, 'dae>(
         predicate_ranges: context.predicate_ranges.clone(),
         cache,
         call_values: HashMap::new(),
+        call_runtime_tensors: HashMap::new(),
         call_states: HashMap::new(),
         predicate_values: vec![None; context.assertion_slots.len()],
         assertion_slots: context.assertion_slots.clone(),
@@ -256,10 +257,7 @@ fn loaded_value<'program, 'dae>(
     value_type: dae::ValueTypeId<'dae>,
     range: std::ops::Range<usize>,
 ) -> LoweredValue<'program, 'dae> {
-    LoweredValue {
-        value_type,
-        leaves: loaded[range].to_vec(),
-    }
+    LoweredValue::fixed(value_type, loaded[range].to_vec())
 }
 
 pub(super) fn lower_region_conditional<'program, 'dae>(

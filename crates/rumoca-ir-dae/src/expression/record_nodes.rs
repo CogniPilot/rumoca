@@ -55,10 +55,16 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         let field_type = record.record_field_type(field).ok_or_else(|| {
             invalid_arity(record.record_field_count(), field + 1, self.provenance)
         })?;
-        let field_type = self
-            .storage
-            .value_type_at(field_type, self.provenance)?
-            .with_prefixed_dimensions(record.dimensions());
+        let field_type = self.storage.value_type_at(field_type, self.provenance)?;
+        let field_type = if record.dimensions().is_empty() {
+            field_type.clone()
+        } else if field_type.runtime_axes().is_some() {
+            return Err(DaeConstructionError::ShapeMismatch {
+                span: self.provenance.span(),
+            });
+        } else {
+            field_type.with_prefixed_dimensions(record.dimensions())
+        };
         let field_type = self.storage.intern_type(field_type, self.provenance)?;
         let variability = self.storage.expr_variability(base, self.provenance)?;
         let binder_domain = self.storage.expr_binder_domain(base, self.provenance)?;

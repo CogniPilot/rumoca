@@ -8,6 +8,41 @@
 
 use super::*;
 
+impl FunctionShapeAnalysis {
+    pub(super) fn value_shape(
+        &self,
+        expression: &Expression,
+        values: &ShapeEnvironment,
+    ) -> Result<FunctionValueShape, ToDaeError> {
+        let mut resolve = |name: &rumoca_core::Reference,
+                           arguments: &[Expression],
+                           is_constructor: bool,
+                           values: &ShapeEnvironment,
+                           span: Span| {
+            if is_constructor {
+                return self
+                    .constructor_expression_shape(name, span)
+                    .map(FunctionValueShape::Fixed);
+            }
+            reject_function_partial_application(
+                self.declared_input_counts.get(name.var_name()).copied(),
+                name,
+                arguments,
+                span,
+            )?;
+            let call = self.call_certificate(name, arguments, values, span)?;
+            call_result_shape(
+                self.certificate(&call.specialization)
+                    .and_then(|certificate| certificate.results.first()),
+                &call.prefix,
+                name,
+                span,
+            )
+        };
+        expression_value_shape(expression, values, &mut resolve)
+    }
+}
+
 /// The shape this scope proves for `expression` without minting anything.
 ///
 /// `None` means "not proven here", which is a valid answer rather than an
@@ -20,6 +55,21 @@ pub(in crate::construction) fn call_free_expression_shape(
     values: &ShapeEnvironment,
 ) -> Option<ValueShape> {
     expression_shape(expression, values, &mut reject_shape_call).ok()
+}
+
+pub(super) fn whole_array_assignments<'body>(
+    statements: &'body [rumoca_core::Statement],
+    name: &'body str,
+) -> impl Iterator<Item = &'body Expression> {
+    statements.iter().filter_map(move |statement| {
+        let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
+            return None;
+        };
+        let [part] = comp.parts() else {
+            return None;
+        };
+        (part.ident == name && part.subs.is_empty()).then_some(value)
+    })
 }
 
 /// The shape this scope proves for one assignment target, after its subscripts.
@@ -47,27 +97,60 @@ pub(super) type FunctionResultShape<'scope> = dyn FnMut(
         bool,
         &ShapeEnvironment,
         Span,
-    ) -> Result<ValueShape, ToDaeError>
+    ) -> Result<FunctionValueShape, ToDaeError>
     + 'scope;
+
+pub(super) fn expression_value_shape(
+    expression: &Expression,
+    values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_>,
+) -> Result<FunctionValueShape, ToDaeError> {
+    if let Some(axes) = values.runtime_operand_axes(expression) {
+        return Ok(FunctionValueShape::Runtime(axes.into()));
+    }
+    if let Expression::FunctionCall {
+        name,
+        args,
+        is_constructor,
+        ..
+    } = expression
+        && !(*is_constructor && name.as_str().starts_with("__rumoca_named_arg__."))
+    {
+        return function_result(
+            name,
+            args,
+            *is_constructor,
+            values,
+            expression_span(expression)?,
+        );
+    }
+    expression_shape(expression, values, function_result).map(FunctionValueShape::Fixed)
+}
 
 fn reference_shape(
     name: &rumoca_core::Reference,
+    subscripts: &[Subscript],
     values: &ShapeEnvironment,
     span: Span,
 ) -> Result<ValueShape, ToDaeError> {
-    if values.is_source_comprehension_binder(name) {
-        return Ok(Vec::new());
+    if let Some(axes) = values.runtime_axes(name.var_name()) {
+        return runtime_selection_shape(axes, subscripts, values, span);
     }
-    if values.is_enumeration_literal_name(name.var_name()) {
-        return values
+    let unresolved = || ToDaeError::unresolved_reference(name.as_str(), span);
+    let shape = if values.is_source_comprehension_binder(name) {
+        Vec::new()
+    } else if values.is_enumeration_literal_name(name.var_name()) {
+        values
             .is_enumeration_literal(name)
             .then(Vec::new)
-            .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span));
-    }
-    values
-        .get(name.var_name())
-        .cloned()
-        .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span))
+            .ok_or_else(unresolved)?
+    } else {
+        values
+            .get(name.var_name())
+            .cloned()
+            .ok_or_else(unresolved)?
+    };
+    apply_subscripts(shape, subscripts, values)
 }
 
 pub(super) fn expression_shape(
@@ -80,13 +163,13 @@ pub(super) fn expression_shape(
         Expression::Literal { .. } => Ok(Vec::new()),
         Expression::VarRef {
             name, subscripts, ..
-        } => {
-            let shape = reference_shape(name, values, span)?;
-            apply_subscripts(shape, subscripts, values)
-        }
+        } => reference_shape(name, subscripts, values, span),
         Expression::Index {
             base, subscripts, ..
         } => {
+            if let Some(axes) = values.runtime_expression_axes(base)? {
+                return runtime_selection_shape(&axes, subscripts, values, span);
+            }
             let shape = expression_shape(base, values, function_result)?;
             apply_subscripts(shape, subscripts, values)
         }
@@ -122,7 +205,7 @@ pub(super) fn expression_shape(
             args,
             is_constructor,
             ..
-        } => function_result(name, args, *is_constructor, values, span),
+        } => function_result(name, args, *is_constructor, values, span)?.into_fixed(span),
         Expression::If {
             branches,
             else_branch,
@@ -437,7 +520,7 @@ pub(super) fn reject_shape_call(
     _is_constructor: bool,
     _scope: &ShapeEnvironment,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<FunctionValueShape, ToDaeError> {
     Err(ToDaeError::unsupported_flat(
         "function shape proof",
         format!(
@@ -581,7 +664,7 @@ fn basic_builtin_shape(
 ) -> Option<Result<ValueShape, ToDaeError>> {
     let result = match function {
         BuiltinFunction::Size if arguments.len() == 1 => {
-            let rank = expression_shape(&arguments[0], values, function_result).map(|s| s.len());
+            let rank = operand_rank(&arguments[0], values, function_result);
             rank.and_then(|rank| {
                 u32::try_from(rank).map(|rank| vec![rank]).map_err(|_| {
                     ToDaeError::unsupported_flat(
@@ -592,14 +675,18 @@ fn basic_builtin_shape(
                 })
             })
         }
-        BuiltinFunction::Size if arguments.len() == 2 => arguments
-            .iter()
-            .try_for_each(|argument| {
-                expression_shape(argument, values, function_result).map(|_| ())
-            })
-            .map(|()| Vec::new()),
-        BuiltinFunction::Sum | BuiltinFunction::Product if arguments.len() == 1 => {
+        BuiltinFunction::Size if arguments.len() == 2 => {
+            operand_rank(&arguments[0], values, function_result)
+                .and_then(|_| expression_shape(&arguments[1], values, function_result))
+                .map(|_| Vec::new())
+        }
+        BuiltinFunction::Sum if arguments.len() == 1 => {
             reduction_operand_shape(&arguments[0], values, function_result, span)
+                .map(|_| Vec::new())
+        }
+        BuiltinFunction::Product if arguments.len() == 1 => {
+            reduction_operand_shape(&arguments[0], values, function_result, span)
+                .and_then(|shape| shape.into_fixed(span))
                 .map(|_| Vec::new())
         }
         BuiltinFunction::Size | BuiltinFunction::Sum | BuiltinFunction::Product => {
@@ -621,6 +708,14 @@ fn basic_builtin_shape(
     Some(result)
 }
 
+fn operand_rank(
+    operand: &Expression,
+    values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_>,
+) -> Result<usize, ToDaeError> {
+    expression_value_shape(operand, values, function_result).map(|shape| shape.rank())
+}
+
 /// A scalar reduction does not expose its operand's leading comprehension
 /// extent. Validate the iterator expressions and body in lexical scope without
 /// demanding a translation-time length here; function-loop normalization must
@@ -630,7 +725,7 @@ fn reduction_operand_shape(
     values: &ShapeEnvironment,
     function_result: &mut FunctionResultShape<'_>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<FunctionValueShape, ToDaeError> {
     let Expression::ArrayComprehension {
         expr,
         indices,
@@ -638,7 +733,7 @@ fn reduction_operand_shape(
         ..
     } = argument
     else {
-        return expression_shape(argument, values, function_result);
+        return expression_value_shape(argument, values, function_result);
     };
     let mut scoped = values.clone();
     for index in indices.iter().rev() {
@@ -663,7 +758,7 @@ fn reduction_operand_shape(
     if let Some(filter) = filter {
         expression_shape(filter, &scoped, function_result)?;
     }
-    expression_shape(expr, &scoped, function_result)
+    expression_shape(expr, &scoped, function_result).map(FunctionValueShape::Fixed)
 }
 
 fn checked_builtin_extent(
@@ -1023,6 +1118,35 @@ fn binary_shape(
             Ok(lhs)
         }
     }
+}
+
+fn runtime_selection_shape(
+    axes: &[ExtentConstraint],
+    subscripts: &[Subscript],
+    values: &ShapeEnvironment,
+    span: Span,
+) -> Result<ValueShape, ToDaeError> {
+    let unsupported = || {
+        ToDaeError::unsupported_flat(
+            "function shape proof",
+            "runtime tensor selection requires scalar subscripts or whole fixed axes",
+            span,
+        )
+    };
+    if subscripts.len() != axes.len() {
+        return Err(unsupported());
+    }
+    let mut dimensions = Vec::new();
+    for (subscript, axis) in subscripts.iter().zip(axes) {
+        match (subscript, axis) {
+            (Subscript::Index { .. }, _) => {}
+            (Subscript::Expr { expr, .. }, _)
+                if expression_shape(expr, values, &mut reject_shape_call)?.is_empty() => {}
+            (Subscript::Colon { .. }, ExtentConstraint::Fixed(extent)) => dimensions.push(*extent),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(dimensions)
 }
 
 fn apply_subscripts(

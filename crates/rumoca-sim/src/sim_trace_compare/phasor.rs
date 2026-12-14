@@ -35,8 +35,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgreementBand, ChannelDeviationMetric, ChannelSeries, HIGH_AGREEMENT_CHANNEL_THRESHOLD,
-    MINOR_AGREEMENT_CHANNEL_THRESHOLD, SimTrace, TracePair, classify_channel_error, interp_channel,
-    interp_linear_by,
+    MINOR_AGREEMENT_CHANNEL_THRESHOLD, SimTrace, TracePair, classify_channel_error,
+    grid::{Bracket, Interp, Probe, eval},
 };
 
 /// How one channel was compared as a function of a phasor.
@@ -91,26 +91,19 @@ impl<'a> PhasorRule<'a> {
     }
 
     /// True when the phasor is zero at the comparator's resolution in both
-    /// traces at `t` and its components agree.
-    pub(super) fn undefined_at(&self, t: f64) -> bool {
-        self.zero.as_ref().is_some_and(|zero| zero.is_zero_at(t))
+    /// traces at the probe's time and its components agree.
+    pub(super) fn undefined_at(&self, probe: Probe) -> bool {
+        self.zero
+            .as_ref()
+            .is_some_and(|zero| zero.is_zero_at(probe))
     }
 
-    /// One trace's channel value at `t`: an angle interpolates along the
-    /// shortest arc.
-    pub(super) fn interp(
-        &self,
-        series: ChannelSeries<'_>,
-        t: f64,
-        use_step_hold: bool,
-    ) -> Option<f64> {
+    /// How the channel is read between samples: an angle along the shortest
+    /// arc, anything else by the channel's own rule.
+    pub(super) fn interp(&self, use_step_hold: bool) -> Interp {
         match self.phasor.function {
-            SolvePhasorFunction::Angle if !use_step_hold => {
-                interp_linear_by(series.times, series.values, t, |v0, v1| {
-                    shortest_arc(v1 - v0)
-                })
-            }
-            _ => interp_channel(series.times, series.values, t, use_step_hold),
+            SolvePhasorFunction::Angle if !use_step_hold => Interp::Arc,
+            _ => Interp::of(use_step_hold),
         }
     }
 
@@ -164,17 +157,28 @@ impl<'a> ZeroPhasor<'a> {
         })
     }
 
-    fn is_zero_at(&self, t: f64) -> bool {
-        [self.rumoca, self.omc].iter().all(|series| {
-            self.magnitude(series, t)
-                .is_some_and(|magnitude| magnitude <= self.resolution)
-        })
+    /// Each component is read at the probe's bracket in its own trace, by
+    /// its own rule: the bracket is where the time falls, whatever the rule.
+    fn is_zero_at(&self, probe: Probe) -> bool {
+        [(&self.rumoca, probe.rumoca), (&self.omc, probe.omc)]
+            .into_iter()
+            .all(|(series, at)| {
+                self.magnitude(series, probe.t, at)
+                    .is_some_and(|magnitude| magnitude <= self.resolution)
+            })
     }
 
-    /// One trace's phasor magnitude at `t`.
-    fn magnitude(&self, series: &[ChannelSeries<'_>; 2], t: f64) -> Option<f64> {
-        let component =
-            |k: usize| interp_channel(series[k].times, series[k].values, t, self.use_step_hold[k]);
+    /// One trace's phasor magnitude at `t`, which falls at `at` in its times.
+    fn magnitude(&self, series: &[ChannelSeries<'_>; 2], t: f64, at: Bracket) -> Option<f64> {
+        let component = |k: usize| {
+            eval(
+                series[k].times,
+                series[k].values,
+                t,
+                at,
+                Interp::of(self.use_step_hold[k]),
+            )
+        };
         Some(component(0)?.hypot(component(1)?))
     }
 }
@@ -194,6 +198,6 @@ fn high_agreement_normalized_error() -> f64 {
 }
 
 /// `difference` moved by a whole number of turns into `[-pi, pi]`.
-fn shortest_arc(difference: f64) -> f64 {
+pub(super) fn shortest_arc(difference: f64) -> f64 {
     difference - std::f64::consts::TAU * (difference / std::f64::consts::TAU).round()
 }

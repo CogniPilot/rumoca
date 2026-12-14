@@ -499,13 +499,17 @@ fn the_refresh_source_names_who_orders_its_evaluations() {
     let model = model_with_binding_chain(1);
     let admitted = super::me_projection::AdmittedSolveModel::new(&model)
         .expect("the binding chain is admitted to the kernel");
-    let lanes = super::me_projection::me_refresh_value(&admitted).expect("the lane view builds");
+    let lanes = super::me_projection::me_refresh_view(&admitted)
+        .expect("the lane view builds")
+        .value;
     assert_eq!(seed_rule(lanes), "IntegratorWarmStart");
     let view = chain_component(model_with_binding_chain(1), 1)
         .into_codegen_view()
         .try_c()
         .expect("the binding chain is a C component");
-    let component = super::me_projection::me_refresh_value(&view).expect("the FMI view builds");
+    let component = super::me_projection::me_refresh_view(&view)
+        .expect("the FMI view builds")
+        .value;
     assert_eq!(seed_rule(component), "CommittedAcceptedPoint");
 }
 
@@ -564,3 +568,75 @@ fn a_binding_chain_the_runtime_cannot_settle_is_refused() {
 }
 
 mod binding_execution;
+
+#[test]
+fn fmi_scalar_workspace_covers_assignments_and_all_tangent_modes() {
+    let view = component(false).into_codegen_view().try_c().unwrap();
+    let frames = solve::SpecializedFrames::from_linked_owners(view.pure_calls(), vec![]).unwrap();
+    let workspace = |assignments, tangents| {
+        view.workspace(
+            assignments,
+            tangents,
+            &frames,
+            rumoca_pass_workspace::place_workspace_ranges,
+        )
+    };
+    for (assignments, tangents, cells) in [
+        (0, [0; 3], 1u64),
+        (9, [2, 4, 3], 9),
+        (3, [2, 7, 5], 7),
+        (1, [4, 2, 6], 6),
+        (3, [8, 2, 1], 8),
+    ] {
+        let plan = serde_json::to_value(workspace(assignments, tangents).unwrap()).unwrap();
+        assert_eq!(
+            plan["step_offset"].as_u64().unwrap() - plan["scalar_offset"].as_u64().unwrap(),
+            8 * cells
+        );
+    }
+    assert!(workspace(usize::MAX, [0; 3]).is_err());
+}
+
+#[test]
+fn scalar_event_workspace_keeps_the_discrete_snapshot_live_during_evaluation() {
+    let mut model = model_with_one_state_run(false);
+    model.problem.events.condition_memory_parameter_indices = vec![0];
+    let discrete = &mut model.problem.discrete;
+    discrete.rhs = one_row_block();
+    discrete.update_targets = vec![solve::ScalarSlot::P {
+        index: 0,
+        byte_offset: 0,
+    }];
+    discrete.row_roles = vec![solve::DiscreteRowRole::PulseConditionMemory];
+    discrete.pre_modes = vec![solve::DiscreteEventPreMode::default()];
+    discrete.observation_refresh = vec![false];
+    discrete.integrator_history_effects = vec![solve::IntegratorHistoryEffect::default()];
+    discrete.clock_owners = vec![None];
+
+    let view = solve::fmi::FmiComponent::construct(model, vec![state_input()])
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .unwrap();
+    let frames = solve::SpecializedFrames::from_linked_owners(view.pure_calls(), vec![]).unwrap();
+    let plan = view
+        .workspace(
+            0,
+            [0; 3],
+            &frames,
+            rumoca_pass_workspace::place_workspace_ranges,
+        )
+        .unwrap();
+    let layout = serde_json::to_value(&plan).unwrap();
+    let (_, events) = plan.into_events().expect("scalar event placement");
+    assert_eq!(layout["typed_offset"], events.bytes().unwrap());
+    let offsets = serde_json::to_value(events).unwrap();
+    assert_ne!(offsets["discrete"], offsets["registers"]);
+
+    // Preserve the extent but force simultaneous values to share the same base.
+    let overlap = view.workspace(0, [0; 3], &frames, |ranges| {
+        let (_, extent) = rumoca_pass_workspace::place_workspace_ranges(ranges)?;
+        Some((vec![0; ranges.len()], extent))
+    });
+    assert!(overlap.is_err());
+}

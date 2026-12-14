@@ -19,9 +19,8 @@ use crate::me_projection_device::{POINTS, device_unit, lane_harness, models, sol
 const FMI_DRIVER: &str = r#"
 #include <stdio.h>
 static ModelInstance* fresh(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) exit(1);
-    initialize_values(m);
     if (refresh_parameters(m) != fmi3OK) { printf("parameters failed\n"); exit(1); }
     return m;
 }
@@ -30,7 +29,7 @@ int main(void) {
     printf("Y"); for (size_t i = 0; i < Y_LEN; ++i) printf(" %a", m->y[i]); printf("\n");
     printf("P"); for (size_t i = 0; i < P_LEN; ++i) printf(" %a", m->p[i]); printf("\n");
     double start[Y_LEN]; memcpy(start, m->y, sizeof start);
-    free(m);
+    rmc_instance_delete(m);
     for (int k = 1; k <= RMC_POINTS; ++k) {
         m = fresh();
         for (size_t i = 0; i < RMC_STATES; ++i) m->y[i] = start[i] * (1.0 + 0.05 * k) + 0.01 * (double)(i + 1) + (RMC_CHARTS && i == 0 ? 0.196 * k : 0.0);
@@ -46,7 +45,7 @@ int main(void) {
 #endif
         code |= (int)m->assertion_failed << 6;
         printf("%d", code); for (size_t i = 0; i < Y_LEN; ++i) printf(" %a", m->y[i]); printf("\n");
-        free(m);
+        rmc_instance_delete(m);
     }
     return 0;
 }
@@ -398,7 +397,7 @@ fn a_lowered_model_the_c_kernel_refuses_renders_no_device_unit() {
         .expect("a shorter initial vector");
     let refused = rumoca_phase_codegen::SolveTemplateRenderer::new_owned_model_with_me_projection(
         std::sync::Arc::new(model),
-        &compiled.dae,
+        Some(&compiled.dae),
     );
     let Err(error) = refused else {
         panic!("the short initial vector is refused");

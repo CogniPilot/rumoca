@@ -70,7 +70,7 @@ fn render(table: &solve::SolvePureCallTable) -> String {
     environment
         .add_template(
             "constant_tables",
-            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table) }}"#,
+            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table, workspace=true) }}"#,
         )
         .unwrap();
     environment
@@ -112,4 +112,14 @@ fn a_table_consumed_by_an_update_keeps_owned_storage() {
 fn a_table_with_one_non_literal_element_keeps_owned_storage() {
     let source = render(&lookup_table(false, true));
     assert!(!source.contains("static const double"), "{source}");
+}
+
+#[test]
+fn workspace_render_is_byte_identical_after_solve_replay() {
+    let table = lookup_table(true, false);
+    let wire = serde_json::to_vec(&table).unwrap();
+    let prepared = render(&table);
+    assert!(prepared.contains("rmc_frame_workspace +"));
+    let replayed = serde_json::from_slice::<solve::SolvePureCallTable>(&wire).unwrap();
+    assert_eq!(render(&replayed), prepared);
 }

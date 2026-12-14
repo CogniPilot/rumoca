@@ -1,4 +1,5 @@
 {# Flat Modelica output template — renders Model for OMC comparison. #}
+{%- from "modelica-flat-functions.jinja" import qname, functions -%}
 {%- set cfg = {
   "power": "^",
   "and_op": "and",
@@ -11,12 +12,12 @@
   "if_style": "modelica",
   "sanitize_dots": false,
   "quote_dotted": true,
+  "quote_function_names": true,
   "quote_names": flat.variables,
   "one_based_index": true,
   "modelica_builtins": true
 } -%}
 {#- Macro: a flattened hierarchical name as a quoted Modelica identifier -#}
-{%- macro qname(name) -%}{{ ("'" ~ name ~ "'") if ("." in name or "$" in name) else name }}{%- endmacro -%}
 {#- Macro: one scalar attribute modifier; `each` on an array variable unless
     the value is itself an array literal (MLS 7.2.5) -#}
 {#- Whether `expr` is an unsubscripted reference to an array variable, an
@@ -117,6 +118,8 @@
 assert({{ render_expr(assert_eq.condition, cfg) }}, {{ render_expr(assert_eq.message, cfg) }}{% if assert_eq.level is not none %}, {{ render_expr(assert_eq.level, cfg) }}{% endif %})
 {%- endmacro -%}
 class {{ model_name }}{% if flat.model_description %} "{{ flat.model_description }}"{% endif %}
+{#- The functions the equations call, nested so the class compiles on its own -#}
+{{ functions(flat) | indent(2) }}
 {%- for name, var in flat.variables | items %}
 {%- if not var.is_protected %}
   {{ var_prefix(flat, name, var) }}{{ var_type(flat, name) }}{{ dims(var) }} {{ qname(name) }}{{ var_attrs(var) }}{{ binding(var) }}{{ var_desc(var) }};

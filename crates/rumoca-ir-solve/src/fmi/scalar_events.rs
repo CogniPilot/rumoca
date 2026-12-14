@@ -19,6 +19,7 @@ mod parameter_copies;
 mod surface;
 #[cfg(test)]
 mod tests;
+pub(super) mod workspace;
 
 use serde::Serialize;
 
@@ -112,6 +113,22 @@ pub struct ScalarEventProfile {
 }
 
 impl ScalarEventProfile {
+    pub(super) fn workspace_request(
+        &self,
+        problem: &SolveProblem,
+        outlined_extent: usize,
+    ) -> workspace::EventWorkspaceRequest {
+        workspace::EventWorkspaceRequest::new(
+            self.discrete_targets.len(),
+            self.guarded_targets.len(),
+            self.iteration_lanes.len(),
+            self.initial_seeds.seed_history_count,
+            problem,
+            self.pre_commit_needs_snapshot,
+            outlined_extent,
+        )
+    }
+
     /// The exact rows recomputed by this profile's public getter.
     pub(super) fn public_observation_rows(&self) -> &[bool] {
         &self.observation_rows
@@ -276,6 +293,8 @@ fn scalar_event_profile_inner(
         .iter()
         .any(|lane| lane.column == "p" && pre_destinations.contains(&lane.source));
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
+    let guarded_targets = guarded_targets(discrete)?;
+    let initial_seeds = initial_seeds(problem, &parameter_copies)?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
     let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
@@ -284,7 +303,7 @@ fn scalar_event_profile_inner(
             .row_roles
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
-        initial_seeds: initial_seeds(problem, &parameter_copies)?,
+        initial_seeds,
         seeded_clock_literals,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
@@ -311,7 +330,7 @@ fn scalar_event_profile_inner(
         observation_rows: discrete.observation_refresh.clone(),
         observation_reads_y: discrete.observation_refresh_reads_y,
         runtime_targets: slots(&discrete.runtime_assignment_targets)?,
-        guarded_targets: guarded_targets(discrete)?,
+        guarded_targets,
         guarded_clock_runs: guarded_clocks
             .iter()
             .enumerate()

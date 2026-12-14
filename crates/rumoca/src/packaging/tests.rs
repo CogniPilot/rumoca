@@ -12,6 +12,7 @@ fn fixture_manifest() -> rumoca_compile::codegen::targets::TargetManifest {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "package-fixture"
 readiness_level = 2
 
@@ -137,6 +138,7 @@ fn topo_sort_orders_producers_before_consumers() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "web"
 readiness_level = 2
 
@@ -220,6 +222,7 @@ fn topo_sort_rejects_a_cycle() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "cycle"
 readiness_level = 2
 
@@ -256,6 +259,7 @@ fn self_hash_edge_is_rejected_at_parse() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "self"
 readiness_level = 2
 
@@ -282,6 +286,7 @@ fn dangling_checksum_of_is_rejected_at_parse() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "dangling"
 readiness_level = 2
 
@@ -311,6 +316,7 @@ fn render_and_package_threads_real_producer_hashes() {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "e2e"
 readiness_level = 2
 
@@ -368,6 +374,7 @@ template = "root-template"
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "e2e"
 readiness_level = 2
 

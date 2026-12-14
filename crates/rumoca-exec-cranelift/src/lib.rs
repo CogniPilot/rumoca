@@ -58,6 +58,7 @@ pub enum NativeSourceFault {
     IntegerArithmetic,
     IntegerConversion,
     ExternalTable,
+    RuntimeTensor,
 }
 
 impl std::fmt::Display for CompileError {

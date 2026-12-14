@@ -95,6 +95,9 @@ impl Storage {
         ty: ValueType,
         at: DaeProvenance,
     ) -> Result<ValueTypeId<'dae>, DaeConstructionError> {
+        if ty.runtime_axes().is_some() {
+            return Err(DaeConstructionError::ShapeMismatch { span: at.span() });
+        }
         if flat_type.is_unknown() {
             return Err(DaeConstructionError::InvalidEffectiveTypeId {
                 type_id: flat_type,

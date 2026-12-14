@@ -94,6 +94,10 @@ pub enum CodegenError {
         reason: String,
         span: Option<rumoca_core::Span>,
     },
+    /// The generated instance would need an unbounded typed call workspace.
+    #[error("the FMI workspace cannot be bounded at {span:?}")]
+    #[diagnostic(code(rumoca::codegen::EC009))]
+    UnboundedFmiWorkspace { span: Option<rumoca_core::Span> },
 }
 
 impl CodegenError {
@@ -257,31 +261,7 @@ mod tests {
             CodegenError::TemplateError { .. } => {
                 // Also acceptable if debug feature doesn't expose source
             }
-            CodegenError::SerializationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never serialization errors"
-                );
-            }
-            CodegenError::SolveScalarizationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never scalarization errors"
-                );
-            }
-            CodegenError::DaePreparationFailed { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never DAE preparation errors"
-                );
-            }
-            CodegenError::NonMaterializedStructuredFamily { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never structured-family errors"
-                );
-            }
-            CodegenError::InvalidStructuredFamilyOwnership { .. } => {
-                unreachable!(
-                    "From<minijinja::Error> only constructs template errors, never structured-family ownership errors"
-                );
-            }
+            unexpected => panic!("unexpected template diagnostic: {unexpected:?}"),
         }
 
         use miette::Diagnostic;

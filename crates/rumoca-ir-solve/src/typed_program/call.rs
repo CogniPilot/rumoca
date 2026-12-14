@@ -20,6 +20,7 @@ pub use assertion_flow::{
 };
 mod observation_records;
 mod trial_fault;
+pub(super) use bound_body::BindingKey;
 pub use bound_body::{BoundSolvePureCallBody, SolveCallValueRole};
 pub use scalar_boundary::{
     SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,
@@ -38,7 +39,9 @@ use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
 use execution_reads::ExecutionReads;
 pub(super) use recursion::visit_calls;
-pub use recursion::{SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember};
+pub use recursion::{
+    SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
+};
 pub use sites::SolveCallSiteCount;
 pub(super) use view::SolvePureCallTableView;
 
@@ -280,6 +283,7 @@ pub(super) struct SolvePureCallInterface<'owner> {
     /// call. Empty for every owner that carries none.
     pub(super) state_inputs: &'owner [SolveValueType],
     pub(super) state_outputs: &'owner [SolveValueType],
+    pub(super) runtime_tensor_results: &'owner [super::SolveRuntimeTensorType],
     pub(super) dependencies: &'owner [Box<[SolveCallDependency]>],
     pub(super) execution_reads: &'owner ExecutionReads,
     pub(super) projections: Option<&'owner ValueProjections>,
@@ -611,6 +615,7 @@ impl SolvePureCallDirectionalOwner {
             outputs: &self.outputs,
             state_inputs: self.body.assigned_state_inputs(),
             state_outputs: self.body.assigned_state_outputs(),
+            runtime_tensor_results: self.body.runtime_tensor_results(),
         }
     }
 
@@ -662,6 +667,9 @@ impl SolvePureCallOwner {
     /// How this owner's inputs and outputs cross its flat binary64 scalar
     /// boundary.
     pub fn scalar_boundary(&self) -> Result<SolveScalarBoundary, SolveScalarBoundaryError> {
+        if !self.body.runtime_tensor_results().is_empty() {
+            return Err(SolveScalarBoundaryError::RuntimeTensorResults);
+        }
         SolveScalarBoundary::of(&self.inputs, &self.outputs)
     }
 
@@ -734,19 +742,20 @@ impl SolvePureCallOwner {
         )
     }
 
-    /// The reused frame ranges of this owner's body under
-    /// [`observation_aliases`](Self::observation_aliases).
+    /// The frame-cell groups of this owner's observation entry, with the
+    /// alias rules for asserting outputs applied.
     #[must_use]
-    pub fn observation_cells(&self) -> super::program::SolveFrameCells {
-        let body = &self.body;
-        super::program::SolveFrameCells::of(
-            body.register_types(),
-            body.operations(),
-            body.storage_plan().fusion().last_reads(),
-            self.observation_aliases().registers(),
-        )
+    #[cfg(test)]
+    pub(in crate::typed_program) fn observation_cells(&self) -> super::program::SolveFrameCells {
+        self.observation_cell_request()
+            .expect("valid test observation request")
+            .fixture()
     }
 
+    pub fn observation_cell_request(&self) -> Option<super::program::SolveFrameCellsRequest> {
+        let body = &self.body;
+        body.frame_cell_request_for(&self.observation_aliases())
+    }
     #[must_use]
     pub const fn directional(&self) -> Option<&SolvePureCallDirectionalOwner> {
         self.directional.as_ref()
@@ -765,6 +774,7 @@ impl SolvePureCallOwner {
             outputs: &self.outputs,
             state_inputs: self.body.assigned_state_inputs(),
             state_outputs: self.body.assigned_state_outputs(),
+            runtime_tensor_results: self.body.runtime_tensor_results(),
             dependencies: &self.dependencies,
             execution_reads: &self.execution_reads,
             projections: self.projections.as_deref(),
@@ -956,6 +966,13 @@ pub struct SolvePureCallTableBuilder {
     owners: Vec<SolvePureCallOwner>,
 }
 
+#[derive(Default)]
+struct AuxiliaryOwnerInterface<'result> {
+    state_inputs: Vec<SolveValueType>,
+    state_outputs: Vec<SolveValueType>,
+    runtime_results: &'result [super::SolveRuntimeTensorType],
+}
+
 impl SolvePureCallTableBuilder {
     #[must_use]
     pub const fn arithmetic(&self) -> SolveArithmeticProfile {
@@ -1060,10 +1077,68 @@ impl SolvePureCallTableBuilder {
             &[ProgramAssignedState<'program>],
         ) -> Result<(), SolveProgramConstructionError>,
     ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
+        self.add_owner_with_interface(
+            identity,
+            inputs,
+            outputs,
+            AuxiliaryOwnerInterface {
+                state_inputs,
+                state_outputs,
+                ..AuxiliaryOwnerInterface::default()
+            },
+            provenance,
+            build,
+        )
+    }
+
+    /// Declare the tensor results of an owner before lowering its body.
+    pub fn add_owner_with_runtime_results(
+        &mut self,
+        identity: SolvePureCallIdentity,
+        inputs: Vec<SolveValueType>,
+        outputs: Vec<SolvePureCallOutput>,
+        runtime_results: &[super::SolveRuntimeTensorType],
+        provenance: Span,
+        build: impl for<'program> FnOnce(
+            &mut TypedProgramBuilder<'program>,
+            &[ProgramSlot<'program>],
+            &[ProgramSlot<'program>],
+        ) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
+        self.add_owner_with_interface(
+            identity,
+            inputs,
+            outputs,
+            AuxiliaryOwnerInterface {
+                runtime_results,
+                ..AuxiliaryOwnerInterface::default()
+            },
+            provenance,
+            |builder, inputs, outputs, _| build(builder, inputs, outputs),
+        )
+    }
+
+    fn add_owner_with_interface(
+        &mut self,
+        identity: SolvePureCallIdentity,
+        inputs: Vec<SolveValueType>,
+        outputs: Vec<SolvePureCallOutput>,
+        interface: AuxiliaryOwnerInterface<'_>,
+        provenance: Span,
+        build: impl for<'program> FnOnce(
+            &mut TypedProgramBuilder<'program>,
+            &[ProgramSlot<'program>],
+            &[ProgramSlot<'program>],
+            &[ProgramAssignedState<'program>],
+        ) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
+        let AuxiliaryOwnerInterface {
+            state_inputs,
+            state_outputs,
+            runtime_results,
+        } = interface;
         require_owner_interface(self.arithmetic, &inputs, &outputs, provenance)?;
-        // An owner whose every result leaf is a carried record field (#686)
-        // returns only assigned states; an owner returns something.
-        if outputs.is_empty() && state_outputs.is_empty() {
+        if outputs.is_empty() && state_outputs.is_empty() && runtime_results.is_empty() {
             return Err(SolveProgramConstructionError::EmptyCallOutput { provenance });
         }
         if self.owners.iter().any(|owner| owner.identity == identity) {
@@ -1088,6 +1163,9 @@ impl SolvePureCallTableBuilder {
                 build(builder, &input_slots, &output_slots, &states)
             },
         )?;
+        if body.runtime_tensor_results() != runtime_results {
+            return Err(SolveProgramConstructionError::InvalidCallOutput { provenance });
+        }
         let input_coordinate = validate_owner_body(&body, &inputs, &outputs, provenance)?;
         let directional_interfaces = SolvePureCallTableView::directional(&self.owners);
         let directional =
@@ -1259,6 +1337,17 @@ fn validate_owner_body(
 ) -> Result<SolvePureCallInputCoordinate, SolveProgramConstructionError> {
     let input_count = inputs.len();
     let output_count = outputs.len();
+    if outputs.is_empty()
+        && body.assigned_state_outputs().is_empty()
+        && body.runtime_tensor_results().is_empty()
+    {
+        return Err(SolveProgramConstructionError::EmptyCallOutput { provenance });
+    }
+    if !body.runtime_tensor_results().is_empty()
+        && (!body.assigned_state_inputs().is_empty() || !body.assigned_state_outputs().is_empty())
+    {
+        return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+    }
     let interface_count = input_count
         .checked_add(output_count)
         .ok_or(SolveProgramConstructionError::IdentityOverflow { provenance })?;
@@ -1385,11 +1474,6 @@ fn replay_single_owner(
         &owner.outputs,
         Some(owner.provenance),
     )?;
-    if owner.outputs.is_empty() && body.assigned_state_outputs().is_empty() {
-        return Err(SolveProgramConstructionError::EmptyCallOutput {
-            provenance: owner.provenance,
-        });
-    }
     let input_coordinate =
         validate_owner_body(&body, &owner.inputs, &owner.outputs, owner.provenance)?;
     let directional_interfaces = SolvePureCallTableView::directional(prior);

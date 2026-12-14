@@ -1,4 +1,6 @@
-use super::codegen_test_support::{builtin_template, derivative_problem};
+use super::codegen_test_support::{
+    builtin_template, derivative_problem, render_solve_template_with_empty_dae,
+};
 use super::*;
 use rumoca_ir_solve as solve;
 
@@ -78,7 +80,7 @@ fn multi_output_program_emits_every_store_and_computes_shared_register_once() {
         solve::LinearOp::StoreOutput { src: 3 },
     ]);
     let artifacts = solve::SolveArtifacts::default();
-    let c = render_solve_template_with_name(
+    let c = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("c-ode", "model_ode.c.jinja"),
@@ -90,7 +92,7 @@ fn multi_output_program_emits_every_store_and_computes_shared_register_once() {
     assert!(c.contains("__out[0] = __r2;"));
     assert!(c.contains("__out[1] = __r3;"));
 
-    let rust = render_solve_template_with_name(
+    let rust = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("rust-ode", "model_ode.rs.jinja"),
@@ -125,7 +127,7 @@ fn compact_output_range_expands_only_in_final_textual_rendering() {
     .expect("checked compact output range should reach the target-neutral plan");
     assert!(plan.contains("0:2:2:0,1,"));
 
-    let c = render_solve_template_with_name(
+    let c = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("c-ode", "model_ode.c.jinja"),
@@ -135,7 +137,7 @@ fn compact_output_range_expands_only_in_final_textual_rendering() {
     assert!(c.contains("__out[0] = __r0;"));
     assert!(c.contains("__out[1] = __r2;"));
 
-    let rust = render_solve_template_with_name(
+    let rust = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("rust-ode", "model_ode.rs.jinja"),
@@ -177,7 +179,7 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
         },
         solve::LinearOp::StoreOutput { src: 1 },
     ]);
-    let error = render_solve_template_with_name(
+    let error = render_solve_template_with_empty_dae(
         &problem,
         &solve::SolveArtifacts::default(),
         builtin_template("c-ode", "model_ode.c.jinja"),
@@ -222,7 +224,7 @@ fn linear_solve_targets_expose_explicit_failure_abis() {
         solve::LinearOp::StoreOutput { src: 2 },
     ]);
     let artifacts = solve::SolveArtifacts::default();
-    let c = render_solve_template_with_name(
+    let c = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("c-ode", "model_ode.c.jinja"),
@@ -235,7 +237,7 @@ fn linear_solve_targets_expose_explicit_failure_abis() {
     assert!(c.contains("out[i] = __out[i];"));
     assert!(!c.contains("return 0.0;"));
 
-    let rust = render_solve_template_with_name(
+    let rust = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("rust-ode", "model_ode.rs.jinja"),
@@ -258,7 +260,7 @@ fn compile_and_run_c_failure_abi(
     source: &str,
     directory: &std::path::Path,
 ) {
-    let header = render_solve_template_with_name(
+    let header = render_solve_template_with_empty_dae(
         problem,
         artifacts,
         builtin_template("c-ode", "model_ode.h.jinja"),
@@ -417,7 +419,7 @@ op:{{ op is mapping }}:{% for key in op %}{{ key }}={{ op[key] is defined }},{% 
         [
             "plan:true:programs,output_count,stored_output_count,uses_linear_solve_component",
             "programs:true:1",
-            "program:true:ops,span,output_count,output_indices,temporary_count",
+            "program:true:ops,span,output_count,output_indices,temporary_count,temporary_extent",
             "ops:true:6",
         ],
         "{rendered}"

@@ -16,6 +16,7 @@ mod aliases;
 mod assigned_payloads;
 mod cells;
 mod fusion;
+mod host_workspace;
 mod scalar;
 
 use serde::Serialize;
@@ -23,7 +24,7 @@ use serde::Serialize;
 #[cfg(test)]
 pub(in crate::typed_program) use aliases::observation_cascades;
 pub use aliases::{SolveAliasPlan, SolveRegisterHome};
-pub use cells::SolveFrameCells;
+pub use cells::{SolveFrameCells, SolveFrameCellsRequest};
 pub use fusion::{SOLVE_STATIC_MATRIX_WORK, SolveFusedRegister, SolveFusionPlan};
 pub use scalar::SolveScalarLifetime;
 
@@ -91,7 +92,10 @@ pub struct SolveStoragePlan {
     element_offsets: Box<[Option<u32>]>,
     fusion: SolveFusionPlan,
     aliases: SolveAliasPlan,
-    cells: SolveFrameCells,
+    #[serde(skip)]
+    cells: Option<SolveFrameCellsRequest>,
+    #[serde(skip_serializing_if = "host_workspace::HostWorkspaceCell::is_empty")]
+    host_workspace: host_workspace::HostWorkspaceCell,
     #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
     assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
 }
@@ -149,7 +153,7 @@ impl SolveStoragePlan {
         }
         let fusion = SolveFusionPlan::of(register_types, operations, last_reads);
         let aliases = SolveAliasPlan::of(slots, register_types, operations, &fusion, &[]);
-        let cells = SolveFrameCells::of(
+        let cells = cells::frame_cell_request(
             register_types,
             operations,
             fusion.last_reads(),
@@ -169,6 +173,7 @@ impl SolveStoragePlan {
             fusion,
             aliases,
             cells,
+            host_workspace: Default::default(),
         }
     }
 
@@ -212,11 +217,17 @@ impl SolveStoragePlan {
         self.assigned_payloads.publications()
     }
 
-    /// The reused frame range of each register homed in the body's own
-    /// cells under [`aliases`](Self::aliases).
+    /// The lifetimes of the groups homed in the body's own frame cells.
     #[must_use]
-    pub fn cells(&self) -> &SolveFrameCells {
-        &self.cells
+    #[cfg(test)]
+    pub(in crate::typed_program) fn cells(&self) -> SolveFrameCells {
+        self.frame_cell_request()
+            .expect("valid test frame request")
+            .fixture()
+    }
+
+    pub fn frame_cell_request(&self) -> Option<&SolveFrameCellsRequest> {
+        self.cells.as_ref()
     }
 }
 
@@ -307,4 +318,19 @@ fn static_offset(
                 .then(|| offset.checked_mul(extent)?.checked_add(value - 1))
                 .flatten()
         })
+}
+
+impl super::TypedProgram {
+    /// Request frame cells under already-issued homes for another entry.
+    pub(in crate::typed_program) fn frame_cell_request_for(
+        &self,
+        aliases: &SolveAliasPlan,
+    ) -> Option<SolveFrameCellsRequest> {
+        cells::frame_cell_request(
+            self.register_types(),
+            self.operations(),
+            self.storage_plan().fusion().last_reads(),
+            aliases.registers(),
+        )
+    }
 }

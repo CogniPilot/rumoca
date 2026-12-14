@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use rumoca_compile::codegen::targets::TargetBundle;
+use rumoca_compile::codegen::targets::TargetStage;
 #[cfg(feature = "fmi")]
 use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
 use rumoca_compile::codegen::targets::{
@@ -30,7 +31,7 @@ pub(super) struct ValidatedTarget {
 }
 
 pub(super) fn validate_target_bundle_requirements(
-    result: &CompilationResult,
+    source: super::TargetSource<'_>,
     manifest: &TargetManifest,
     bundle: &TargetBundle,
 ) -> Result<ValidatedTarget> {
@@ -38,7 +39,7 @@ pub(super) fn validate_target_bundle_requirements(
         TargetBundle::Builtin { target } => Some(target.name),
         TargetBundle::Directory { .. } => None,
     };
-    validate_requirements(result, manifest, builtin_name)
+    validate_requirements(source, manifest, builtin_name)
 }
 
 #[cfg(any(feature = "scheduled-sim", test))]
@@ -46,23 +47,28 @@ pub(super) fn validate_target_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
 ) -> Result<ValidatedTarget> {
-    validate_requirements(result, manifest, None)
+    validate_requirements(super::TargetSource::Compiled(result), manifest, None)
 }
 
 fn validate_requirements(
-    result: &CompilationResult,
+    source: super::TargetSource<'_>,
     manifest: &TargetManifest,
     builtin_name: Option<&str>,
 ) -> Result<ValidatedTarget> {
     let mut validated = ValidatedTarget::default();
+    // Every view after Flat needs the full compile; the Flat view checks the
+    // Flat model it renders.
+    let compiled = source.compiled();
     match manifest.ir {
         TargetTemplateIr::Dae
         | TargetTemplateIr::AlgorithmCode
         | TargetTemplateIr::AlgorithmBlock => {
+            let result = compiled?;
             let capabilities = declared_capabilities(manifest)?;
             validate_dae_target_capabilities(&result.dae, manifest, capabilities)?;
         }
         TargetTemplateIr::Solve | TargetTemplateIr::Fmi => {
+            let result = compiled?;
             let capabilities = declared_capabilities(manifest)?;
             // Solve remains a projection of checked DAE semantics. Inspect the
             // source artifact as well so a partial kernel cannot erase tables,
@@ -112,7 +118,9 @@ fn validate_requirements(
                 };
                 let renderer = crate::compiler::solve_model::build_solve_model_template_renderer(
                     std::sync::Arc::new(model.clone()),
-                    lowered.prepared_dae(),
+                    manifest
+                        .reads(TargetStage::Dae)
+                        .then(|| lowered.prepared_dae()),
                 )?;
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     renderer.require_scalar_derivative_programs()?;
@@ -158,7 +166,7 @@ fn validate_requirements(
         // render context still proves its own structured-family contract
         // (`rumoca::codegen::EC007`). The AST is source structure with no
         // lowering claim a capability column could describe.
-        TargetTemplateIr::Flat => validate_flat_requirements(&result.flat, manifest)?,
+        TargetTemplateIr::Flat => validate_flat_requirements(source.flat(), manifest)?,
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
@@ -261,7 +269,9 @@ fn validate_host_c_projection(
     )?;
     let renderer = rumoca_phase_codegen::SolveTemplateRenderer::new_owned_model_with_me_projection(
         std::sync::Arc::new(model.clone()),
-        lowered.prepared_dae(),
+        manifest
+            .reads(TargetStage::Dae)
+            .then(|| lowered.prepared_dae()),
     )?;
     renderer.require_scalar_derivative_programs()?;
     renderer.admit_c_ode_host()?;

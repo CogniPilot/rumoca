@@ -1,8 +1,11 @@
 mod certificate;
+mod constructor;
+mod declared_axis;
 mod derivatives;
 mod expression_rules;
 mod integer_bounds;
 mod record_fields;
+mod runtime_record_fields;
 mod specialization_key;
 mod specialization_schedule;
 #[cfg(test)]
@@ -12,17 +15,21 @@ mod value_relevance;
 use super::expression::conditional_guards::retains_flat_guard;
 use super::*;
 use certificate::resolve_certificate;
+use constructor::ConstructorShapeKey;
+use declared_axis::declared_axis;
 use derivatives::FunctionDerivativeCertificate;
 pub(in crate::construction) use expression_rules::{
     call_free_expression_shape, call_free_target_shape,
 };
-use expression_rules::{expression_shape, reject_shape_call};
+use expression_rules::{expression_shape, expression_value_shape, reject_shape_call};
 pub(in crate::construction) use integer_bounds::{
     IntegerInterval, exact_range_distance, infer_finite_for_counter_bounds,
     infer_function_integer_bounds,
 };
-use rumoca_core::{DefId, FunctionInstanceId, InstanceId};
+use rumoca_core::{DefId, ExtentConstraint, FunctionInstanceId, InstanceId};
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment};
+pub(super) use runtime_record_fields::FunctionValueShape;
+use runtime_record_fields::call_result_shape;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{function_expressions, statement_expression_roots};
@@ -103,7 +110,7 @@ const SPECIALIZATION_DEPTH_LIMIT: usize = 256;
 /// **Evidence.** `function_shapes/tests/value_proven_shapes.rs`.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ShapeEnvironment {
-    shapes: HashMap<VarName, ValueShape>,
+    shapes: HashMap<VarName, FunctionValueShape>,
     source_comprehension_binders: HashSet<DefId>,
     /// Conservative finite bounds for scalar Integer values whose exact value
     /// is not fixed at translation time (most notably compact loop binders).
@@ -248,7 +255,10 @@ impl ShapeEnvironment {
     }
 
     pub(super) fn get(&self, name: &VarName) -> Option<&ValueShape> {
-        self.shapes.get(name)
+        match self.shapes.get(name)? {
+            FunctionValueShape::Fixed(shape) => Some(shape),
+            FunctionValueShape::Runtime(_) => None,
+        }
     }
 
     pub(super) fn is_enumeration_literal(&self, reference: &rumoca_core::Reference) -> bool {
@@ -310,7 +320,7 @@ impl ShapeEnvironment {
         self.values.remove_parameter(name.as_str());
         self.integer_bounds.remove(&name);
         self.record_dimension_extents(&name, &shape);
-        self.shapes.insert(name, shape);
+        self.shapes.insert(name, FunctionValueShape::Fixed(shape));
     }
 
     /// Bind a scalar coordinate whose translation-time value is proven.
@@ -323,7 +333,8 @@ impl ShapeEnvironment {
         self.slice_constants.remove(&name);
         self.integer_bounds.remove(&name);
         self.record_dimension_extents(&name, &[]);
-        self.shapes.insert(name.clone(), Vec::new());
+        self.shapes
+            .insert(name.clone(), FunctionValueShape::Fixed(Vec::new()));
         self.values.add_parameter(name.to_string(), value);
     }
 
@@ -334,7 +345,8 @@ impl ShapeEnvironment {
         self.slice_constants.remove(&name);
         self.values.remove_parameter(name.as_str());
         self.record_dimension_extents(&name, &[]);
-        self.shapes.insert(name.clone(), Vec::new());
+        self.shapes
+            .insert(name.clone(), FunctionValueShape::Fixed(Vec::new()));
         self.integer_bounds
             .insert(name, IntegerInterval::finite(lower, upper));
     }
@@ -701,14 +713,6 @@ impl EvalEnvironment for ShapeAwareValues<'_> {
     }
 }
 
-impl std::ops::Index<&VarName> for ShapeEnvironment {
-    type Output = ValueShape;
-
-    fn index(&self, name: &VarName) -> &ValueShape {
-        &self.shapes[name]
-    }
-}
-
 /// The exact identity of one function specialization.
 ///
 /// Two calls share a DAE function only when they agree on every input shape
@@ -730,7 +734,7 @@ pub(super) struct FunctionSpecializationKey {
 pub(super) struct FunctionShapeCertificate {
     pub(super) key: FunctionSpecializationKey,
     pub(super) parameters: Vec<ValueShape>,
-    pub(super) results: Vec<ValueShape>,
+    pub(super) results: Vec<FunctionValueShape>,
     pub(super) values: ShapeEnvironment,
 }
 
@@ -766,7 +770,7 @@ pub(super) struct FunctionShapeAnalysis {
     call_certificates: HashMap<FunctionSpecializationKey, FunctionCallShapeCertificate>,
     dependencies: Vec<Vec<usize>>,
     constructor_instances: HashSet<FunctionInstanceId>,
-    constructor_fields_by_key: HashMap<FunctionSpecializationKey, Vec<ValueShape>>,
+    constructor_fields_by_key: HashMap<ConstructorShapeKey, Vec<FunctionValueShape>>,
     /// Declared input count per callable, so the MLS §12.4.2.1 partial
     /// application check runs at every call-shape entry point and not only
     /// inside discovery, which is the only one that still holds `flat`.
@@ -940,28 +944,6 @@ impl FunctionShapeAnalysis {
             .expect("function shape dependencies reference known certificates")
     }
 
-    pub(super) fn constructor_field_shapes(
-        &self,
-        name: &rumoca_core::Reference,
-        arguments: &[Expression],
-        values: &ShapeEnvironment,
-    ) -> Option<&[ValueShape]> {
-        let inputs = arguments
-            .iter()
-            .map(|argument| self.expression_shape(argument, values))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        let function = name.var_name().clone();
-        let input_values = self.proven_input_values(&function, arguments, values);
-        self.constructor_fields_by_key
-            .get(&FunctionSpecializationKey {
-                function,
-                inputs,
-                input_values,
-            })
-            .map(Vec::as_slice)
-    }
-
     pub(super) fn certificate(
         &self,
         key: &FunctionSpecializationKey,
@@ -1040,39 +1022,8 @@ impl FunctionShapeAnalysis {
         expression: &Expression,
         values: &ShapeEnvironment,
     ) -> Result<ValueShape, ToDaeError> {
-        let mut resolve = |name: &rumoca_core::Reference,
-                           arguments: &[Expression],
-                           is_constructor: bool,
-                           values: &ShapeEnvironment,
-                           span: Span| {
-            if is_constructor {
-                return self.constructor_expression_shape(name, span);
-            }
-            reject_function_partial_application(
-                self.declared_input_counts.get(name.var_name()).copied(),
-                name,
-                arguments,
-                span,
-            )?;
-            let call = self.call_certificate(name, arguments, values, span)?;
-            self.certificate(&call.specialization)
-                .and_then(|certificate| certificate.results.first())
-                .map(|result| {
-                    call.prefix
-                        .iter()
-                        .copied()
-                        .chain(result.iter().copied())
-                        .collect()
-                })
-                .ok_or_else(|| {
-                    ToDaeError::unsupported_flat(
-                        "function result shape",
-                        format!("`{}` has no first result", name.as_str()),
-                        span,
-                    )
-                })
-        };
-        expression_shape(expression, values, &mut resolve)
+        self.value_shape(expression, values)?
+            .into_fixed(expression_span(expression)?)
     }
 
     fn constructor_expression_shape(
@@ -1109,7 +1060,7 @@ struct DiscoveryCheckpoint {
     certificates: usize,
     pending_bodies: usize,
     call_keys: HashSet<FunctionSpecializationKey>,
-    constructor_keys: HashSet<FunctionSpecializationKey>,
+    constructor_keys: HashSet<ConstructorShapeKey>,
     keyed_argument_reads: usize,
 }
 
@@ -1192,7 +1143,7 @@ impl ShapeAnalyzer<'_> {
         values: &ShapeEnvironment,
     ) -> Result<(), ToDaeError> {
         if matches!(expression, Expression::FunctionCall { .. }) {
-            self.discover_expression(expression, values)?;
+            self.discover_value_shape(expression, values)?;
             return Ok(());
         }
         // MLS §11.5 evaluates only the selected arm of a conditional. When this
@@ -1303,6 +1254,15 @@ impl ShapeAnalyzer<'_> {
         expression: &Expression,
         values: &ShapeEnvironment,
     ) -> Result<ValueShape, ToDaeError> {
+        self.discover_value_shape(expression, values)?
+            .into_fixed(expression_span(expression)?)
+    }
+
+    fn discover_value_shape(
+        &mut self,
+        expression: &Expression,
+        values: &ShapeEnvironment,
+    ) -> Result<FunctionValueShape, ToDaeError> {
         if let Expression::FunctionCall {
             name,
             args,
@@ -1311,7 +1271,9 @@ impl ShapeAnalyzer<'_> {
         } = expression
             && !name.as_str().starts_with("__rumoca_named_arg__.")
         {
-            return self.discover_constructor(name, args, *span, values);
+            return self
+                .discover_constructor(name, args, *span, values)
+                .map(FunctionValueShape::Fixed);
         }
         if let Expression::FunctionCall {
             name, args, span, ..
@@ -1320,7 +1282,7 @@ impl ShapeAnalyzer<'_> {
         {
             // MLS §4.9.5.2: the conversion yields one enumeration value, and its
             // Integer ordinal is already proven constant by the recognizer.
-            return Ok(Vec::new());
+            return Ok(FunctionValueShape::Fixed(Vec::new()));
         }
         let mut resolve = |name: &rumoca_core::Reference,
                            arguments: &[Expression],
@@ -1328,7 +1290,9 @@ impl ShapeAnalyzer<'_> {
                            values: &ShapeEnvironment,
                            span: Span| {
             if is_constructor {
-                return self.discover_constructor(name, arguments, span, values);
+                return self
+                    .discover_constructor(name, arguments, span, values)
+                    .map(FunctionValueShape::Fixed);
             }
             reject_function_partial_application(
                 self.flat
@@ -1347,25 +1311,14 @@ impl ShapeAnalyzer<'_> {
             let input_values = self.keyed_input_values(&function, arguments, values, span);
             let (index, prefix) =
                 self.certify_regular_call(name, function, inputs, input_values, span)?;
-            self.analysis.certificates[index]
-                .results
-                .first()
-                .map(|result| {
-                    prefix
-                        .iter()
-                        .copied()
-                        .chain(result.iter().copied())
-                        .collect()
-                })
-                .ok_or_else(|| {
-                    ToDaeError::unsupported_flat(
-                        "function result shape",
-                        format!("`{}` has no first result", name.as_str()),
-                        span,
-                    )
-                })
+            call_result_shape(
+                self.analysis.certificates[index].results.first(),
+                &prefix,
+                name,
+                span,
+            )
         };
-        expression_shape(expression, values, &mut resolve)
+        expression_value_shape(expression, values, &mut resolve)
     }
 
     fn certify_regular_call(
@@ -1420,117 +1373,6 @@ impl ShapeAnalyzer<'_> {
             }
         }
         Ok((index, prefix))
-    }
-
-    fn discover_constructor(
-        &mut self,
-        name: &rumoca_core::Reference,
-        arguments: &[Expression],
-        span: Span,
-        values: &ShapeEnvironment,
-    ) -> Result<ValueShape, ToDaeError> {
-        let constructor = self
-            .flat
-            .functions
-            .get(name.var_name())
-            .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span))?;
-        if !constructor.is_constructor {
-            return Err(ToDaeError::unsupported_flat(
-                "record constructor",
-                format!("`{}` is not constructor metadata", name.as_str()),
-                span,
-            ));
-        }
-        let expected = constructor.instance_id.ok_or_else(|| {
-            ToDaeError::unsupported_flat(
-                "record constructor",
-                format!(
-                    "`{}` constructor table entry has no exact function instance metadata",
-                    name.as_str()
-                ),
-                span,
-            )
-        })?;
-        let resolved = name.resolved_function().ok_or_else(|| {
-            ToDaeError::unsupported_flat(
-                "record constructor",
-                format!(
-                    "`{}` is marked as a constructor without exact resolved function metadata",
-                    name.as_str()
-                ),
-                span,
-            )
-        })?;
-        if resolved.instance_id != expected {
-            return Err(ToDaeError::unsupported_flat(
-                "record constructor",
-                format!(
-                    "`{}` resolves to function instance {}, which is not constructor metadata",
-                    name.as_str(),
-                    resolved.instance_id.index()
-                ),
-                span,
-            ));
-        }
-        if constructor.inputs.len() != arguments.len() {
-            return Err(ToDaeError::unsupported_flat(
-                "record constructor",
-                format!(
-                    "`{}` expects {} fields but receives {}",
-                    name.as_str(),
-                    constructor.inputs.len(),
-                    arguments.len()
-                ),
-                span,
-            ));
-        }
-        let mut inputs = Vec::with_capacity(arguments.len());
-        let mut fields = Vec::with_capacity(arguments.len());
-        // MLS §12.6 makes the fields the constructor's inputs, and MLS §12.2
-        // lets a later input's extent read an earlier one (`Integer nc;
-        // Real a[nc];`), so each settled scalar argument is bound by its
-        // field's name for the fields after it.
-        let mut scope: Option<ShapeEnvironment> = None;
-        for (parameter, argument) in constructor.inputs.iter().zip(arguments) {
-            let actual = self.discover_expression(argument, values)?;
-            inputs.push(actual.clone());
-            fields.push(resolve_declared_shape(
-                parameter,
-                Some(&actual),
-                None,
-                scope.as_ref().unwrap_or(values),
-            )?);
-            if let Some(value) = actual
-                .is_empty()
-                .then(|| values.fold_value(argument))
-                .flatten()
-                .filter(is_scalar_value)
-            {
-                scope
-                    .get_or_insert_with(|| values.clone())
-                    .bind_scalar_value(VarName::new(&parameter.name), value);
-            }
-        }
-        let function = name.var_name().clone();
-        let input_values = self.keyed_input_values(&function, arguments, values, span);
-        let key = FunctionSpecializationKey {
-            function,
-            inputs,
-            input_values,
-        };
-        if let Some(previous) = self
-            .analysis
-            .constructor_fields_by_key
-            .insert(key, fields.clone())
-            && previous != fields
-        {
-            return Err(ToDaeError::unsupported_flat(
-                "record constructor",
-                "one constructor specialization resolved to inconsistent field shapes",
-                span,
-            ));
-        }
-        Ok(Vec::new())
     }
 
     fn discover_parameter_defaults(
@@ -2161,35 +2003,10 @@ fn resolve_declared_shape(
     };
     let mut shape = Vec::with_capacity(value.dimensions().len());
     for (axis, declared) in value.dimensions().iter().copied().enumerate() {
-        let source = value.shape_expr.get(axis);
-        let resolved = if declared > 0 {
-            u32::try_from(declared).map_err(|_| {
-                shape_error(
-                    value,
-                    format!("extent `{declared}` exceeds the DAE shape domain"),
-                )
-            })?
-        } else {
-            match source {
-                Some(Subscript::Colon { .. }) => {
-                    colon_axis_extent(value, axis, actual, declared_value_shape.as_ref())?
-                }
-                Some(Subscript::Index { value: extent, .. }) => {
-                    concrete_extent(*extent, value, axis)?
-                }
-                Some(Subscript::Expr { expr, .. }) => {
-                    let extent = evaluate_shape_integer(expr, scope)?;
-                    concrete_extent(extent, value, axis)?
-                }
-                None => {
-                    return Err(shape_error(
-                        value,
-                        format!(
-                            "axis {} uses a dynamic sentinel without a symbolic declaration",
-                            axis + 1
-                        ),
-                    ));
-                }
+        let resolved = match declared_axis(value, axis, declared, scope)? {
+            ExtentConstraint::Fixed(extent) => extent,
+            ExtentConstraint::Flexible => {
+                colon_axis_extent(value, axis, actual, declared_value_shape.as_ref())?
             }
         };
         if let Some(actual) = actual
@@ -2302,19 +2119,7 @@ fn assigned_target_shape(
     scope: &ShapeEnvironment,
 ) -> Result<Option<ValueShape>, ToDaeError> {
     let mut proven: Option<ValueShape> = None;
-    for statement in statements {
-        let rumoca_core::Statement::Assignment {
-            comp, value: rhs, ..
-        } = statement
-        else {
-            continue;
-        };
-        let [part] = comp.parts() else {
-            continue;
-        };
-        if part.ident != value.name || !part.subs.is_empty() {
-            continue;
-        }
+    for rhs in expression_rules::whole_array_assignments(statements, &value.name) {
         let Some(shape) = binding_expression_shape(rhs, scope) else {
             continue;
         };

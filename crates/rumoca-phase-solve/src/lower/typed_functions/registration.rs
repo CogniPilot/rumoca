@@ -143,16 +143,7 @@ fn register_call_body<'dae>(
         layout,
         carried,
     };
-    let owner = table.add_owner_with_states(
-        identity,
-        body.carried.value_inputs.clone(),
-        body.outputs(),
-        (body.carried.inputs.clone(), body.carried.outputs.clone()),
-        provenance,
-        |builder, inputs, outputs, states| {
-            body.lower(view, builder, (inputs, states), outputs, provenance)
-        },
-    )?;
+    let owner = body.register(view, table, identity, provenance)?;
     let site = table
         .call_site(owner)
         .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
@@ -384,7 +375,7 @@ impl<'dae> OwnerBody<'_, 'dae> {
                 .iter()
                 .map(|input| builder.load(*input, provenance))
                 .collect::<Result<Vec<_>, _>>()?;
-            parameters.insert(parameter.id(), LoweredValue { value_type, leaves });
+            parameters.insert(parameter.id(), LoweredValue::fixed(value_type, leaves));
         }
         let assertion_slots = std::sync::Arc::<[AssertionSlot]>::from(self.layout.slots.clone());
         let mut lowerer = ExpressionLowerer {
@@ -414,36 +405,7 @@ impl<'dae> OwnerBody<'_, 'dae> {
             ..ExpressionLowerer::for_model_coordinates(view, builder, HashMap::new())
         };
         lowerer.statements(function.statements())?;
-        for (output, ((definition, value_type), range)) in function
-            .result_values()
-            .iter()
-            .zip(interface.result_layout.signature.iter().copied())
-            .zip(&interface.result_layout.ranges)
-            .enumerate()
-        {
-            if self.carried.deferred_outputs.contains(&output) {
-                self.store_deferred_result(view, &mut lowerer, definition, range.clone(), outputs)?;
-                continue;
-            }
-            let value = lowerer
-                .function_values
-                .get(&definition.id())
-                .cloned()
-                .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput {
-                    provenance: definition.provenance().span(),
-                })?;
-            if value.value_type != value_type || value.leaves.len() != range.len() {
-                return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
-                    provenance: definition.provenance().span(),
-                });
-            }
-            for (leaf, source) in range.clone().zip(value.leaves) {
-                let slot = self.value_slot(leaf, definition.provenance().span())?;
-                lowerer
-                    .builder
-                    .store(outputs[slot], source, definition.provenance().span())?;
-            }
-        }
+        self.store_value_results(&mut lowerer, outputs)?;
         for slot in 0..lowerer.predicate_values.len() {
             lowerer.predicate_values[slot] = Some(lowerer.published_slot(slot, provenance)?);
         }
@@ -455,6 +417,102 @@ impl<'dae> OwnerBody<'_, 'dae> {
             .zip(&outputs[result_leaf_count..])
         {
             lowerer.builder.store(*output, predicate, provenance)?;
+        }
+        Ok(())
+    }
+    fn register(
+        &self,
+        view: dae::DaeView<'dae>,
+        table: &mut solve::SolvePureCallTableBuilder,
+        identity: solve::SolvePureCallIdentity,
+        provenance: rumoca_core::Span,
+    ) -> Result<solve::SolvePureCallOwnerId, solve::SolveProgramConstructionError> {
+        let inputs = self.carried.value_inputs.clone();
+        let outputs = self.outputs();
+        let runtime_results = &self.interface.result_layout.runtime_results;
+        if runtime_results.is_empty() {
+            return table.add_owner_with_states(
+                identity,
+                inputs,
+                outputs,
+                (self.carried.inputs.clone(), self.carried.outputs.clone()),
+                provenance,
+                |builder, inputs, outputs, states| {
+                    self.lower(view, builder, (inputs, states), outputs, provenance)
+                },
+            );
+        }
+        if !self.carried.inputs.is_empty() || !self.carried.outputs.is_empty() {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface { provenance });
+        }
+        table.add_owner_with_runtime_results(
+            identity,
+            inputs,
+            outputs,
+            runtime_results,
+            provenance,
+            |builder, inputs, outputs| {
+                self.lower(view, builder, (inputs, &[]), outputs, provenance)
+            },
+        )
+    }
+
+    fn store_value_results<'program>(
+        &self,
+        lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
+        outputs: &[solve::ProgramSlot<'program>],
+    ) -> Result<(), solve::SolveProgramConstructionError> {
+        for (output, (((definition, value_type), range), runtime_range)) in self
+            .function
+            .result_values()
+            .iter()
+            .zip(self.interface.result_layout.signature.iter().copied())
+            .zip(&self.interface.result_layout.ranges)
+            .zip(&self.interface.result_layout.runtime_ranges)
+            .enumerate()
+        {
+            let at = definition.provenance().span();
+            let deferred = self.carried.deferred_outputs.contains(&output);
+            if deferred && !runtime_range.is_empty() {
+                return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                    provenance: at,
+                });
+            }
+            if deferred {
+                self.store_deferred_result(
+                    lowerer.view,
+                    lowerer,
+                    definition,
+                    range.clone(),
+                    outputs,
+                )?;
+                continue;
+            }
+            let value = lowerer
+                .function_values
+                .get(&definition.id())
+                .cloned()
+                .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput {
+                    provenance: at,
+                })?;
+            if value.value_type != value_type
+                || value.leaves.len() != range.len()
+                || value.runtime_tensors.len() != runtime_range.len()
+            {
+                return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
+                    provenance: at,
+                });
+            }
+            for (leaf, source) in range.clone().zip(value.leaves) {
+                let slot = self.value_slot(leaf, at)?;
+                lowerer.builder.store(outputs[slot], source, at)?;
+            }
+            for (ordinal, tensor) in runtime_range.clone().zip(value.runtime_tensors) {
+                let output = lowerer.builder.publish_runtime_tensor(tensor, at)?;
+                (output == ordinal).then_some(()).ok_or(
+                    solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at },
+                )?;
+            }
         }
         Ok(())
     }

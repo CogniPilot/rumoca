@@ -299,38 +299,66 @@ pub(super) fn array_element_base(name: &str) -> Option<&str> {
 }
 
 /// Robust p05/p95 pair of the finite reference samples.
+///
+/// Each percentile interpolates between two order statistics of the finite
+/// samples, as read from their stable ascending sort. The order statistics
+/// are found by selection, so the samples are never sorted.
 pub(super) fn robust_reference_percentiles(values: &[f64]) -> Option<(f64, f64)> {
-    let mut sorted = values
+    let finite = values
         .iter()
         .copied()
         .filter(|value| value.is_finite())
         .collect::<Vec<_>>();
-    if sorted.is_empty() {
+    if finite.is_empty() {
         return None;
     }
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut scratch = finite.clone();
     Some((
-        percentile_sorted(&sorted, RANGE_LOW_QUANTILE),
-        percentile_sorted(&sorted, RANGE_HIGH_QUANTILE),
+        percentile(&finite, &mut scratch, RANGE_LOW_QUANTILE),
+        percentile(&finite, &mut scratch, RANGE_HIGH_QUANTILE),
     ))
 }
 
-pub(super) fn percentile_sorted(sorted: &[f64], quantile: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    if sorted.len() == 1 {
-        return sorted[0];
+/// The `quantile` of the finite `samples`, interpolated linearly between the
+/// neighbouring order statistics; `scratch` is any permutation of them.
+fn percentile(samples: &[f64], scratch: &mut [f64], quantile: f64) -> f64 {
+    if samples.len() == 1 {
+        return samples[0];
     }
     let clamped = quantile.clamp(0.0, 1.0);
-    let position = clamped * (sorted.len() - 1) as f64;
+    let position = clamped * (samples.len() - 1) as f64;
     let lower_idx = position.floor() as usize;
     let upper_idx = position.ceil() as usize;
+    let lower = order_statistic(samples, scratch, lower_idx);
     if lower_idx == upper_idx {
-        return sorted[lower_idx];
+        return lower;
     }
+    let upper = order_statistic(samples, scratch, upper_idx);
     let weight = position - lower_idx as f64;
-    sorted[lower_idx] * (1.0 - weight) + sorted[upper_idx] * weight
+    lower * (1.0 - weight) + upper * weight
+}
+
+/// The element at `rank` in the stable ascending sort of the finite `samples`,
+/// found by selection in `scratch`, any permutation of them.
+///
+/// The order compares `-0.0` and `0.0` as equal, so where the rank falls among
+/// the zeros the stable sort places the zeros in their input order: the
+/// element is the zero at that position among them, with its own sign. Every
+/// other run of equal samples is one bit pattern.
+pub(super) fn order_statistic(samples: &[f64], scratch: &mut [f64], rank: usize) -> f64 {
+    let (_, &mut value, _) = scratch.select_nth_unstable_by(rank, |a, b| {
+        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if value != 0.0 {
+        return value;
+    }
+    let below = samples.iter().filter(|sample| **sample < 0.0).count();
+    samples
+        .iter()
+        .copied()
+        .filter(|sample| *sample == 0.0)
+        .nth(rank - below)
+        .expect("a zero order statistic is one of the zeros")
 }
 
 pub(super) fn sample_range(values: impl Iterator<Item = f64>) -> f64 {

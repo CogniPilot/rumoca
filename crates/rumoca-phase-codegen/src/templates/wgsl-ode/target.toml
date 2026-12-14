@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "wgsl-ode"
 description = "WGSL compute-shader explicit-ODE derivative kernels for WebGPU execution"
 execution_mode = "jit"

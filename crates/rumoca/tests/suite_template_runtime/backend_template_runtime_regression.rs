@@ -853,9 +853,10 @@ enum {{ fmi3False = 0, fmi3True = 1 }};
 {do_step}
 int main(void) {{
     ModelInstance model = {{0}};
-    initialize_values(&model);
+    if (!rmc_instance_init(&model)) return 91;
     if (initialize_assertions(&model) != fmi3OK) return 90;
 {body}
+    rmc_instance_release(&model);
     return 0;
 }}
 "#
@@ -912,6 +913,21 @@ fn execute_emitted_algebraic_refresh(model_c: &str, model_h: &str, assign_c: &st
             .expect("the header declares RMC_NO_SITE")
         + "#define RMC_NO_SITE ((size_t)-1)\n".len();
     let faults = &model_h[faults_start..faults_end];
+    // The instance workspace the generated assignment writes its scratch to,
+    // as the header sizes and places it.
+    let workspace_start = model_h
+        .find("#define RMC_WORKSPACE_BYTES ")
+        .expect("the header sizes the instance workspace");
+    let workspace_end = workspace_start
+        + model_h[workspace_start..]
+            .find("#define RMC_STEP_WORKSPACE_OFFSET ")
+            .expect("the header places the step workspace");
+    let workspace_end = workspace_end
+        + model_h[workspace_end..]
+            .find('\n')
+            .expect("the step workspace define ends its line")
+        + 1;
+    let workspace = &model_h[workspace_start..workspace_end];
     // A kernel for an adaptive integrator also owns its endpoint remainder:
     // the rows an accepted derivative left uncomputed. Its caller
     // (settle_assertion_event) lies past this slice, so the driver calls it
@@ -928,6 +944,7 @@ fn execute_emitted_algebraic_refresh(model_c: &str, model_h: &str, assign_c: &st
 #include <math.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #define Y_LEN 2
 typedef enum {{ {prefix}OK = 0, {prefix}Error = 3 }} {prefix}Status;
@@ -937,13 +954,15 @@ typedef enum {{ {prefix}OK = 0, {prefix}Error = 3 }} {prefix}Status;
 #define RMC_FATAL (-2)
 #define RMC_FAULTED(m) ((m)->rmc_fatal)
 #define RMC_LOG(m, message) ((void)(m), (void)(message))
-{faults}typedef struct {{ bool parameters_dirty; bool rmc_nonfinite; bool rmc_fatal; double time; double y[2]; double p[1]; }} ModelInstance;
+{faults}{workspace}typedef struct {{ bool parameters_dirty; bool rmc_nonfinite; bool rmc_fatal; double time; double y[2]; double p[1]; unsigned char* rmc_workspace; }} ModelInstance;
 int rmc_bad_program(ModelInstance* m, size_t program);
 {assign}
 {refresh}
 int main(void) {{
     ModelInstance model = {{0}};
     (void)update_assertion_memory;
+    model.rmc_workspace = calloc(1, RMC_WORKSPACE_BYTES);
+    if (!model.rmc_workspace) return 8;
     model.y[0] = 3.0;
     if (refresh_algebraics(&model) != {prefix}OK) return 1;
     if (fabs(model.y[1] - 6.0) > 1.0e-12) return 2;
@@ -952,6 +971,7 @@ int main(void) {{
     model.y[0] = NAN;
     if (refresh_algebraics(&model) != {prefix}Error) return 3;
     if (!model.rmc_nonfinite) return 6;
+    free(model.rmc_workspace);
     return 0;
 }}
 "#

@@ -38,6 +38,22 @@ pub(super) fn foreign(message: &'static str) {
     });
 }
 
+pub(super) fn runtime_tensor(
+    error: rumoca_eval_solve::TypedProgramEvalError,
+    span: rumoca_core::Span,
+) -> u8 {
+    let status = super::status::RUNTIME_TENSOR_FAILURE;
+    FAULT.with(|cell| {
+        *cell.borrow_mut() = Some(Fault {
+            status,
+            kind: NativeSourceFault::RuntimeTensor,
+            message: error.to_string(),
+            span: Some(span),
+        })
+    });
+    status
+}
+
 pub(super) fn take(status: u8) -> Option<CompileError> {
     if status == super::status::NON_FINITE_FAILURE {
         let (check, element, span) = FINITE_FAULT.with(|fault| fault.borrow_mut().take())?;

@@ -66,6 +66,56 @@ fn aggregate_copy_stays_one_typed_load_and_store() {
 }
 
 #[test]
+fn runtime_tensor_view_replays_its_checked_fixed_shape() {
+    use rumoca_core::ExtentConstraint;
+
+    let arithmetic = profile();
+    let scalar = SolveScalarType::real(arithmetic);
+    let source = SolveRuntimeTensorType::construct(
+        scalar,
+        Box::new([ExtentConstraint::Flexible, ExtentConstraint::Fixed(3)]),
+    )
+    .unwrap();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let element = builder.constant(SolveValue::real(arithmetic, 1.0), span(0))?;
+        let rows = builder.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(1))?;
+        let columns = builder.constant(SolveValue::integer(arithmetic, 3).unwrap(), span(2))?;
+        let tensor = builder.runtime_fill(source, element, &[rows, columns], span(3))?;
+        let row = builder.runtime_project_view(
+            tensor,
+            &[
+                ProgramTensorViewAxis::Index(rows),
+                ProgramTensorViewAxis::Span {
+                    origin: 0,
+                    extent: 3,
+                },
+            ],
+            span(4),
+        )?;
+        assert_eq!(builder.register_type(row, span(4))?.dimensions(), &[3]);
+        assert!(matches!(
+            builder.runtime_project_view(
+                tensor,
+                &[
+                    ProgramTensorViewAxis::Span {
+                        origin: 0,
+                        extent: 2
+                    },
+                    ProgramTensorViewAxis::Index(columns),
+                ],
+                span(5),
+            ),
+            Err(SolveProgramConstructionError::InvalidProjection { .. })
+        ));
+        Ok(())
+    })
+    .unwrap();
+    let replayed: TypedProgram = serde_json::from_str(&serde_json::to_string(&program).unwrap())
+        .expect("wire replay reconstructs the fixed view type");
+    assert_eq!(replayed, program);
+}
+
+#[test]
 fn profile_rounds_real_constants_at_construction() {
     let value = SolveValue::real(profile(), 1.0 + f64::from(f32::EPSILON) / 4.0);
     assert_eq!(value.kind(), SolveValueKind::Real32(1.0_f32.to_bits()));

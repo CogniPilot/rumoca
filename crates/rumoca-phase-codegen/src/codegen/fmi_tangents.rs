@@ -15,7 +15,7 @@ use rumoca_ir_solve::{ScalarProgramBlock, fmi::FmiCCodegenView};
 use super::scalar_program_plan::ScalarProgramPlan;
 use crate::errors::CodegenError;
 
-pub(super) fn value(component: &FmiCCodegenView) -> Result<Value, CodegenError> {
+pub(super) fn value(component: &FmiCCodegenView) -> Result<(Value, [usize; 3]), CodegenError> {
     let plans = match FmiDerivativePlans::derive(component) {
         Ok(plans) => plans,
         Err(
@@ -34,14 +34,21 @@ pub(super) fn value(component: &FmiCCodegenView) -> Result<Value, CodegenError> 
     let continuous = tangent_value(plans.continuous(), FmiTangentMode::ContinuousOrStep)?;
     let initialization = tangent_value(plans.initialization(), FmiTangentMode::Initialization)?;
     let post = tangent_value(plans.post_initialization(), FmiTangentMode::EventOrStep)?;
-    Ok(minijinja::context! {
+    let registers = [
+        plans.continuous(),
+        plans.initialization(),
+        plans.post_initialization(),
+    ]
+    .map(FmiTangentPlan::register_capacity);
+    let value = minijinja::context! {
         available => true,
         work_len => continuous.work_len.max(initialization.work_len).max(post.work_len),
         sizes_len => continuous.sizes_len.max(initialization.sizes_len).max(post.sizes_len),
         continuous => continuous.value,
         initialization => initialization.value,
         post => post.value,
-    })
+    };
+    Ok((value, registers))
 }
 
 struct ProjectedTangent {
@@ -194,6 +201,9 @@ fn tangent_value(
     })
 }
 
-fn unavailable(reason: &str) -> Value {
-    minijinja::context! { available => false, refusal => reason }
+fn unavailable(reason: &str) -> (Value, [usize; 3]) {
+    (
+        minijinja::context! { available => false, refusal => reason },
+        [0; 3],
+    )
 }

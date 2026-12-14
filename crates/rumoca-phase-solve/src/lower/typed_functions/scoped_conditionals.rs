@@ -135,7 +135,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?
                 .to_vec();
             self.function_values
-                .insert(definition.id(), LoweredValue { value_type, leaves });
+                .insert(definition.id(), LoweredValue::fixed(value_type, leaves));
             offset = end;
         }
         if destinations.len() != offset + plan.pending.len() {

@@ -1,5 +1,6 @@
 version = 1
 ir = "fmi"
+reads = ["solve"]
 name = "fmi2"
 description = "FMI 2.0.5 source-code ME+CS FMU over one checked tensor-native component"
 execution_mode = "packaged"

@@ -1,5 +1,6 @@
 version = 1
 ir = "algorithm-block"
+reads = ["solve"]
 name = "embedded-c-galec"
 # Conformance (SPEC_0034 GAL-024, two-track rule): this target is the
 # non-eFMI track — a GALEC-derived embedded C export that may exist

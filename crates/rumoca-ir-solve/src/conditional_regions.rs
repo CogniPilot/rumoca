@@ -6,7 +6,10 @@ use std::{
     sync::Arc,
 };
 
+use serde::Serialize;
+
 use crate::linear_op::OperationIdentity;
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 use crate::{DiscreteSolveSystem, FunctionConditionalProgram, LinearOp, Reg};
 
 /// A retained occurrence. The body content is interned separately, so a deeply
@@ -37,7 +40,147 @@ pub struct ConditionalRegionCatalog {
     bodies: Vec<Arc<FunctionConditionalProgram>>,
 }
 
+/// Offsets in double cells from the outlined invocation's scratch base.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ConditionalWorkspace {
+    result: usize,
+    registers: usize,
+    child: usize,
+    extent: usize,
+}
+
+impl ConditionalWorkspace {
+    #[must_use]
+    pub const fn extent(&self) -> usize {
+        self.extent
+    }
+}
+
+/// Each outlined call uses the same base. Its checked extent already
+/// includes any child that remains live alongside the caller.
+#[derive(Debug)]
+pub struct PlacedConditionalRegions {
+    catalog: ConditionalRegionCatalog,
+    workspaces: Vec<ConditionalWorkspace>,
+}
+
+impl PlacedConditionalRegions {
+    pub fn prepare(
+        discrete: &DiscreteSolveSystem,
+        place: impl Fn(&[WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+    ) -> Option<Self> {
+        let catalog = ConditionalRegionCatalog::derive(discrete);
+        let mut workspaces = Vec::with_capacity(catalog.bodies.len());
+        for index in 0..catalog.bodies.len() {
+            let lifetimes = catalog.workspace_request(index, &workspaces)?;
+            let (offsets, extent) = place(&lifetimes)?;
+            workspaces.push(catalog.check_workspace(index, &workspaces, &offsets, extent)?);
+        }
+        Some(Self {
+            catalog,
+            workspaces,
+        })
+    }
+
+    pub fn extent(&self) -> usize {
+        self.workspaces
+            .iter()
+            .map(ConditionalWorkspace::extent)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn bodies(
+        &self,
+    ) -> impl Iterator<Item = (&Arc<FunctionConditionalProgram>, ConditionalWorkspace)> {
+        self.catalog
+            .bodies()
+            .iter()
+            .zip(self.workspaces.iter().copied())
+    }
+
+    pub fn region_id(&self, program: &Arc<FunctionConditionalProgram>) -> Option<usize> {
+        self.catalog.region_id(program)
+    }
+}
+
 impl ConditionalRegionCatalog {
+    /// A caller keeps its result and active arm register file live while a
+    /// nested outlined conditional runs in its own slice.
+    fn workspace_request(
+        &self,
+        index: usize,
+        children: &[ConditionalWorkspace],
+    ) -> Option<[WorkspaceLifetime; 3]> {
+        if children.len() != index {
+            return None;
+        }
+        let program = self.bodies.get(index)?;
+        let mut regions = program
+            .arms
+            .iter()
+            .flat_map(|arm| {
+                [
+                    (arm.condition_register_count, arm.condition.as_slice()),
+                    (arm.result_register_count, arm.result.as_slice()),
+                ]
+            })
+            .chain(std::iter::once((
+                program.fallback_register_count,
+                program.fallback.as_slice(),
+            )));
+        let (registers, child) = regions.try_fold(
+            (1usize, 0usize),
+            |(registers, child), (count, operations)| {
+                Some((
+                    registers.max(count),
+                    child.max(self.child_extent(children, operations)?),
+                ))
+            },
+        )?;
+        Some(
+            [program.result_count.max(1), registers, child].map(|width| WorkspaceLifetime {
+                width,
+                first: 0,
+                last: 0,
+            }),
+        )
+    }
+
+    fn check_workspace(
+        &self,
+        index: usize,
+        children: &[ConditionalWorkspace],
+        offsets: &[usize],
+        extent: usize,
+    ) -> Option<ConditionalWorkspace> {
+        let lifetimes = self.workspace_request(index, children)?;
+        check_ranges(&lifetimes, offsets, extent)?;
+        let &[result, registers, child] = offsets else {
+            return None;
+        };
+        Some(ConditionalWorkspace {
+            result,
+            registers,
+            child,
+            extent,
+        })
+    }
+
+    fn child_extent(
+        &self,
+        layouts: &[ConditionalWorkspace],
+        operations: &[LinearOp],
+    ) -> Option<usize> {
+        operations.iter().try_fold(0, |largest, operation| {
+            if let LinearOp::FunctionConditional { program, .. } = operation {
+                Some(largest.max(layouts.get(self.region_id(program)?)?.extent))
+            } else {
+                Some(largest)
+            }
+        })
+    }
+
     pub fn derive(discrete: &DiscreteSolveSystem) -> Self {
         let programs = discrete.rhs.programs().iter().map(Vec::as_slice).chain(
             discrete

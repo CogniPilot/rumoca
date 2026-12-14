@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 
 use super::{EntryCallOccurrence, EntryCallOccurrences, SharedHelperProgramEntry};
+use crate::typed_program::call::BindingKey;
 use crate::{
     BoundSolvePureCallBody, SolveProgramConstructionError, SolveStoragePlan, TypedProgram,
 };
@@ -101,11 +102,11 @@ pub struct SharedEntryCallPlan<'entry> {
 }
 
 fn helper_partition<'entry>(
-    helpers: &mut HashMap<BoundSolvePureCallBody<'entry>, usize>,
+    helpers: &mut HashMap<BindingKey, usize>,
     partitions: &mut Vec<EntryCallPartition<'entry>>,
     helper: BoundSolvePureCallBody<'entry>,
 ) -> usize {
-    *helpers.entry(helper).or_insert_with(|| {
+    *helpers.entry(helper.binding_key()).or_insert_with(|| {
         let target = partitions.len();
         partitions.push(EntryCallPartition {
             source: Source::Helper(helper),

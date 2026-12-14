@@ -21,7 +21,7 @@ fn compared(
     step_hold: bool,
 ) -> ChannelDeviationMetric {
     let (times, _) = constant(0.0);
-    compare_channel(
+    compare_lone_channel(
         "p",
         ChannelSeries::new(&times, ours),
         ChannelSeries::new(&times, reference),

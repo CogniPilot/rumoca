@@ -580,6 +580,26 @@ impl FunctionDefinitions {
         context: FunctionValidationContext<'_>,
         span: Span,
     ) -> Result<Option<FunctionValueSeed>, ToDaeError> {
+        if context.shapes.runtime_axes(target).is_some() {
+            if self.is_total(target) {
+                return Ok(None);
+            }
+            return Err(ToDaeError::unsupported_flat(
+                "function element assignment",
+                format!("`{target}` needs a whole value before an indexed write"),
+                span,
+            ));
+        }
+        self.write_fixed_elements(target, subscripts, context, span)
+    }
+
+    fn write_fixed_elements(
+        &mut self,
+        target: &VarName,
+        subscripts: &[Subscript],
+        context: FunctionValidationContext<'_>,
+        span: Span,
+    ) -> Result<Option<FunctionValueSeed>, ToDaeError> {
         let dimensions = declared_dimensions(target, context, span)?;
         let extents = dimensions
             .iter()

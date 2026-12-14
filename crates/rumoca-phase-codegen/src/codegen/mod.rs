@@ -554,31 +554,30 @@ fn render_flat_context(
     model_name: Option<&str>,
 ) -> RenderResult {
     use crate::views::each_attributes;
-    let each_attributes = Value::from_serialize(
-        dae_model.map(|dae_model| each_attributes::context_value(flat_model, dae_model)),
-    );
     let flat_value = Value::from_serialize(flat_model);
-    let type_names = Value::from_serialize(qualified_enumeration_type_names(flat_model));
-    let equation_rows = Value::from_serialize(flat_family_loops::context_value(flat_model));
-    match model_name {
-        Some(name) => tmpl.render(minijinja::context! {
-            flat => flat_value.clone(),
-            ir => flat_value,
-            ir_kind => "flat",
-            flat_type_names => type_names,
-            flat_equation_rows => equation_rows,
-            flat_each_attributes => each_attributes,
-            model_name => name,
-        }),
-        None => tmpl.render(minijinja::context! {
-            flat => flat_value.clone(),
-            ir => flat_value,
-            ir_kind => "flat",
-            flat_type_names => type_names,
-            flat_equation_rows => equation_rows,
-            flat_each_attributes => each_attributes,
-        }),
+    let mut context = minijinja::context! {
+        flat => flat_value.clone(),
+        ir => flat_value,
+        ir_kind => "flat",
+        flat_type_names => Value::from_serialize(qualified_enumeration_type_names(flat_model)),
+        flat_equation_rows => Value::from_serialize(flat_family_loops::context_value(flat_model)),
+    };
+    if let Some(name) = model_name {
+        context = minijinja::context! { model_name => name, ..context };
     }
+    // The DAE-derived facts are in the context only when the DAE is: a template
+    // whose target does not declare it reads an undefined value, which the
+    // strict environment refuses, so a declaration cannot omit a stage the
+    // template uses.
+    if let Some(dae_model) = dae_model {
+        context = minijinja::context! {
+            flat_each_attributes => Value::from_serialize(
+                each_attributes::context_value(flat_model, dae_model),
+            ),
+            ..context
+        };
+    }
+    tmpl.render(context)
 }
 
 /// The fully qualified enumeration type of every enumeration-typed variable
@@ -949,6 +948,10 @@ fn configure_environment(env: &mut Environment<'static>) {
 /// Filters, and the helpers for target-local emitted symbols.
 fn register_filters_and_symbols(env: &mut Environment<'static>) {
     register_template_filters(env);
+    env.add_function(
+        "inline_conditional_layout",
+        event_conditional_regions::inline_conditional_layout,
+    );
     env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,

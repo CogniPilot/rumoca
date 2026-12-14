@@ -618,3 +618,26 @@ fn solve_ir_owns_no_target_capacity_policy() {
         "target capacity policy lives in rumoca-exec-wasm, not Tier-2 Solve IR: {offenders:?}"
     );
 }
+
+#[test]
+fn test_ir_crates_do_not_depend_on_optimization_passes() {
+    let offenders: Vec<_> = workspace_crate_dirs(&workspace_root())
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            if !name.starts_with("rumoca-ir-") {
+                return None;
+            }
+            let manifest = fs::read_to_string(path.join("Cargo.toml")).expect("read IR manifest");
+            let passes: Vec<_> = all_manifest_dependency_names(&manifest)
+                .into_iter()
+                .filter(|(_, dependency)| dependency.starts_with("rumoca-pass-"))
+                .collect();
+            (!passes.is_empty()).then(|| (name.to_owned(), passes))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "IR crates must not depend on optimization passes: {offenders:?}"
+    );
+}

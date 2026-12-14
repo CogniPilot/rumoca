@@ -22,6 +22,7 @@ members = [
     "crates/rumoca-reference",
     "crates/rumoca-ir-dae",
     "crates/rumoca-ir-solve",
+    "crates/rumoca-pass-workspace",
     "crates/rumoca-eval-ast",
     "crates/rumoca-eval-flat",
     "crates/rumoca-eval-dae",
@@ -105,6 +106,7 @@ rumoca-contracts = { path = "crates/rumoca-contracts" }
 rumoca-reference = { path = "crates/rumoca-reference" }
 rumoca-ir-dae = { path = "crates/rumoca-ir-dae" }
 rumoca-ir-solve = { path = "crates/rumoca-ir-solve" }
+rumoca-pass-workspace = { path = "crates/rumoca-pass-workspace" }
 rumoca-eval-ast = { path = "crates/rumoca-eval-ast" }
 rumoca-eval-flat = { path = "crates/rumoca-eval-flat" }
 rumoca-eval-dae = { path = "crates/rumoca-eval-dae" }

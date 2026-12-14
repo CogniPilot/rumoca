@@ -29,6 +29,7 @@ mod record_fills;
 mod recursive_groups;
 mod regions;
 mod registration;
+mod runtime_tensors;
 mod scalar_expansion;
 mod scoped_conditionals;
 mod tensor;
@@ -262,15 +263,24 @@ pub(crate) struct RegisteredAssertion<'dae> {
 struct LoweredValue<'program, 'dae> {
     value_type: dae::ValueTypeId<'dae>,
     leaves: Vec<solve::ProgramRegister<'program>>,
+    runtime_tensors: Vec<solve::ProgramRuntimeTensor<'program>>,
 }
 
 impl<'program, 'dae> LoweredValue<'program, 'dae> {
     /// A value with a zero extent: it holds no scalar, so it holds no leaf
     /// (the rule [`lower_value_type_leaves`] applies to interfaces).
     fn empty(value_type: dae::ValueTypeId<'dae>) -> Self {
+        Self::fixed(value_type, Vec::new())
+    }
+
+    fn fixed(
+        value_type: dae::ValueTypeId<'dae>,
+        leaves: Vec<solve::ProgramRegister<'program>>,
+    ) -> Self {
         Self {
             value_type,
-            leaves: Vec::new(),
+            leaves,
+            runtime_tensors: Vec::new(),
         }
     }
 
@@ -278,17 +288,24 @@ impl<'program, 'dae> LoweredValue<'program, 'dae> {
         value_type: dae::ValueTypeId<'dae>,
         register: solve::ProgramRegister<'program>,
     ) -> Self {
-        Self {
-            value_type,
-            leaves: vec![register],
-        }
+        Self::fixed(value_type, vec![register])
+    }
+
+    fn only_runtime_tensor(
+        &self,
+        provenance: rumoca_core::Span,
+    ) -> Result<solve::ProgramRuntimeTensor<'program>, solve::SolveProgramConstructionError> {
+        let ([], [tensor]) = (self.leaves.as_slice(), self.runtime_tensors.as_slice()) else {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface { provenance });
+        };
+        Ok(*tensor)
     }
 
     fn only_register(
         &self,
         provenance: rumoca_core::Span,
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
-        let [register] = self.leaves.as_slice() else {
+        let ([register], []) = (self.leaves.as_slice(), self.runtime_tensors.as_slice()) else {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface { provenance });
         };
         Ok(*register)
@@ -368,6 +385,7 @@ struct ExpressionLowerer<'builder, 'program, 'dae> {
     predicate_ranges: std::sync::Arc<HashMap<dae::ExprId<'dae>, Range<usize>>>,
     cache: HashMap<dae::ExprId<'dae>, LoweredValue<'program, 'dae>>,
     call_values: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramRegister<'program>>>,
+    call_runtime_tensors: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramRuntimeTensor<'program>>>,
     /// The assigned states each issued call returned (#686), in its owner's
     /// state-output order; empty for an owner that carries none.
     call_states: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramAssignedState<'program>>>,
@@ -434,6 +452,7 @@ impl<'builder, 'program, 'dae> ExpressionLowerer<'builder, 'program, 'dae> {
             predicate_ranges: Default::default(),
             cache: HashMap::new(),
             call_values: HashMap::new(),
+            call_runtime_tensors: HashMap::new(),
             call_states: HashMap::new(),
             predicate_values: Vec::new(),
             assertion_slots: std::sync::Arc::from([]),
@@ -670,10 +689,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
             }
         }
-        Ok(LoweredValue {
+        Ok(LoweredValue::fixed(
             value_type,
-            leaves: destinations[..value_leaf_count].to_vec(),
-        })
+            destinations[..value_leaf_count].to_vec(),
+        ))
     }
 
     fn coerce_value(
@@ -696,6 +715,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         if source_type == target_type {
             value.value_type = target;
             return Ok(value);
+        }
+        if source_type.runtime_axes().is_some() || target_type.runtime_axes().is_some() {
+            return self.constrain_runtime_tensor(value, target, target_type, provenance);
         }
         if !source_type.is_record()
             && !target_type.is_record()
@@ -1028,9 +1050,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         Ok(value_ranges
             .into_iter()
-            .map(|(value_type, range)| LoweredValue {
-                value_type,
-                leaves: destinations[range].to_vec(),
+            .map(|(value_type, range)| {
+                LoweredValue::fixed(value_type, destinations[range].to_vec())
             })
             .collect())
     }
@@ -1194,7 +1215,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         arguments: dae::ExpressionOperands<'dae>,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
-        let mut leaves = Vec::new();
+        let mut value = LoweredValue::empty(value_type);
         let record = self
             .view
             .value_type(value_type)
@@ -1217,15 +1238,12 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 continue;
             }
             let field = self.expression(argument)?;
-            leaves.extend(self.coerce_value(field, field_type, at)?.leaves);
+            let field = self.coerce_value(field, field_type, at)?;
+            value.leaves.extend(field.leaves);
+            value.runtime_tensors.extend(field.runtime_tensors);
         }
-        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
-        if leaves.len() != expected.len() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        }
-        Ok(LoweredValue { value_type, leaves })
+        self.check_value_leaf_counts(&value, at)?;
+        Ok(value)
     }
 
     fn array(
@@ -1245,10 +1263,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         // already types as empty; constructing an aggregate for it would demand
         // an element that does not exist.
         if dimensions.contains(&0) {
-            return Ok(LoweredValue {
-                value_type,
-                leaves: Vec::new(),
-            });
+            return Ok(LoweredValue::fixed(value_type, Vec::new()));
         }
         let elements = arguments
             .iter()
@@ -1298,7 +1313,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 at,
             )?);
         }
-        Ok(LoweredValue { value_type, leaves })
+        Ok(LoweredValue::fixed(value_type, leaves))
     }
 
     /// MLS 3.7 §10.4.3: `start : step : stop` is the Integer vector of its
@@ -1341,10 +1356,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let leaf =
             self.builder
                 .construct_aggregate(&elements, leaf_type.dimensions().to_vec(), at)?;
-        Ok(LoweredValue {
-            value_type,
-            leaves: vec![leaf],
-        })
+        Ok(LoweredValue::fixed(value_type, vec![leaf]))
     }
 
     fn field(
@@ -1358,7 +1370,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             return Ok(value);
         }
         let base_value = self.expression(base)?;
-        let range = record_field_leaf_range(
+        let (range, runtime_range) = value_types::record_field_value_ranges(
             self.view,
             base_value.value_type,
             field as usize,
@@ -1369,13 +1381,18 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .get(range)
             .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at })?
             .to_vec();
-        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
-        if leaves.len() != expected.len() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        }
-        Ok(LoweredValue { value_type, leaves })
+        let runtime_tensors = base_value
+            .runtime_tensors
+            .get(runtime_range)
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at })?
+            .to_vec();
+        let value = LoweredValue {
+            value_type,
+            leaves,
+            runtime_tensors,
+        };
+        self.check_value_leaf_counts(&value, at)?;
+        Ok(value)
     }
 
     fn comprehension(
@@ -1401,7 +1418,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .clone();
         if body_node.binder_domain().is_some() {
             let leaves = self.mapped_leaves(body, domain_id, domain, at)?;
-            return Ok(LoweredValue { value_type, leaves });
+            return Ok(LoweredValue::fixed(value_type, leaves));
         }
         let body_value = self.expression(body)?;
         if body_value.leaves.len() != 1 {
@@ -1600,7 +1617,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let base_value = self.expression(base)?;
-        let base = base_value.only_register(at)?;
         let mut value_register = value.only_register(at)?;
         let base_scalar = self
             .view
@@ -1624,6 +1640,19 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 at,
             )?;
         }
+        if !base_value.runtime_tensors.is_empty() {
+            let base = base_value.only_runtime_tensor(at)?;
+            let indices = self.runtime_projection_indices(subscripts, at)?;
+            let tensor = self
+                .builder
+                .runtime_update_element(base, &indices, value_register, at)?;
+            return Ok(LoweredValue {
+                value_type,
+                leaves: Vec::new(),
+                runtime_tensors: vec![tensor],
+            });
+        }
+        let base = base_value.only_register(at)?;
         let result = if self.needs_indexed_slice(subscripts) {
             let dimensions = self
                 .view

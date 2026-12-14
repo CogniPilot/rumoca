@@ -91,6 +91,9 @@ struct AssertionForwardingWire {
 #[derive(Clone, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 enum SolveOperationWire {
+    RuntimeTensor {
+        tensor: RuntimeTensorWire,
+    },
     CheckFinite {
         operand: SolveRegisterId,
         check: SolveFiniteCheck,
@@ -277,6 +280,8 @@ enum SolveOperationWire {
         destinations: Box<[SolveRegisterId]>,
         state_arguments: Box<[SolveAssignedStateId]>,
         state_destinations: Box<[SolveAssignedStateId]>,
+        #[serde(default)]
+        runtime_destinations: Box<[SolveRuntimeTensorId]>,
     },
     LinearSolve {
         destination: SolveRegisterId,
@@ -287,6 +292,51 @@ enum SolveOperationWire {
         body: NativeBody,
         operands: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
+    },
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "tensor_operation", rename_all = "snake_case")]
+enum RuntimeTensorWire {
+    Fill {
+        destination: SolveRuntimeTensorId,
+        tensor_type: SolveRuntimeTensorType,
+        element: SolveRegisterId,
+        lengths: Box<[SolveRegisterId]>,
+    },
+    Constrain {
+        destination: SolveRuntimeTensorId,
+        tensor: SolveRuntimeTensorId,
+        tensor_type: SolveRuntimeTensorType,
+    },
+    Size {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axis: SolveRegisterId,
+    },
+    Sum {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+    },
+    Index {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+    },
+    ProjectView {
+        destination: SolveRegisterId,
+        tensor: SolveRuntimeTensorId,
+        axes: Box<[SolveTensorViewAxis]>,
+    },
+    UpdateElement {
+        destination: SolveRuntimeTensorId,
+        tensor: SolveRuntimeTensorId,
+        indices: Box<[SolveRegisterId]>,
+        element: SolveRegisterId,
+    },
+    Publish {
+        output: usize,
+        tensor: SolveRuntimeTensorId,
     },
 }
 
@@ -421,6 +471,9 @@ fn replay_operation<'program>(
 ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
     let at = spanned.provenance;
     let result = match &spanned.operation {
+        SolveOperationWire::RuntimeTensor { tensor } => {
+            return replay_runtime_tensor(builder, registers, wire, tensor, at);
+        }
         SolveOperationWire::CheckFinite {
             operand,
             check,
@@ -976,6 +1029,7 @@ fn replay_operation<'program>(
             destinations,
             state_arguments,
             state_destinations,
+            runtime_destinations,
         } => {
             let arguments = arguments
                 .iter()
@@ -992,6 +1046,14 @@ fn replay_operation<'program>(
             }
             for (actual, expected) in call.states().iter().zip(state_destinations.iter()) {
                 require_assigned_destination(*actual, *expected)?;
+            }
+            if call
+                .runtime_tensors()
+                .iter()
+                .map(|value| value.id)
+                .ne(runtime_destinations.iter().copied())
+            {
+                return Err(SolveProgramConstructionError::WireMismatch);
             }
             for forwarding in assertion_forwarding {
                 let parent = builder.assertion_output(forwarding.parent_predicate, at)?;
@@ -1016,6 +1078,113 @@ fn replay_operation<'program>(
         }
     };
     Ok(vec![result])
+}
+
+fn replay_runtime_tensor<'program>(
+    builder: &mut TypedProgramBuilder<'program>,
+    registers: &[ProgramRegister<'program>],
+    wire: &TypedProgramWire,
+    tensor: &RuntimeTensorWire,
+    provenance: Span,
+) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
+    let prior = |id| ProgramRuntimeTensor {
+        id,
+        marker: PhantomData,
+    };
+    let operands = |ids: &[SolveRegisterId]| {
+        ids.iter()
+            .map(|id| register_at(registers, *id))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let tensor_produced = |expected, actual: ProgramRuntimeTensor<'program>| {
+        if expected != actual.id {
+            return Err(SolveProgramConstructionError::WireMismatch);
+        }
+        Ok(Vec::new())
+    };
+    let (expected, result) = match tensor {
+        RuntimeTensorWire::Fill {
+            destination,
+            tensor_type,
+            element,
+            lengths,
+        } => {
+            let lengths = operands(lengths)?;
+            let issued = builder.runtime_fill(
+                tensor_type.clone(),
+                register_at(registers, *element)?,
+                &lengths,
+                provenance,
+            )?;
+            return tensor_produced(*destination, issued);
+        }
+        RuntimeTensorWire::Constrain {
+            destination,
+            tensor,
+            tensor_type,
+        } => {
+            let issued =
+                builder.runtime_constrain(prior(*tensor), tensor_type.clone(), provenance)?;
+            return tensor_produced(*destination, issued);
+        }
+        RuntimeTensorWire::Size {
+            destination,
+            tensor,
+            axis,
+        } => (
+            *destination,
+            builder.runtime_size(prior(*tensor), register_at(registers, *axis)?, provenance)?,
+        ),
+        RuntimeTensorWire::Sum {
+            destination,
+            tensor,
+        } => (
+            *destination,
+            builder.runtime_sum(prior(*tensor), provenance)?,
+        ),
+        RuntimeTensorWire::Index {
+            destination,
+            tensor,
+            indices,
+        } => (
+            *destination,
+            builder.runtime_index(prior(*tensor), &operands(indices)?, provenance)?,
+        ),
+        RuntimeTensorWire::ProjectView {
+            destination,
+            tensor,
+            axes,
+        } => (
+            *destination,
+            builder.runtime_project_view(
+                prior(*tensor),
+                &replay_view_axes(registers, axes)?,
+                provenance,
+            )?,
+        ),
+        RuntimeTensorWire::UpdateElement {
+            destination,
+            tensor,
+            indices,
+            element,
+        } => {
+            let indices = operands(indices)?;
+            let result = builder.runtime_update_element(
+                prior(*tensor),
+                &indices,
+                register_at(registers, *element)?,
+                provenance,
+            )?;
+            return tensor_produced(*destination, result);
+        }
+        RuntimeTensorWire::Publish { output, tensor } => {
+            if builder.publish_runtime_tensor(prior(*tensor), provenance)? != *output {
+                return Err(SolveProgramConstructionError::WireMismatch);
+            }
+            return Ok(Vec::new());
+        }
+    };
+    Ok(vec![produced(expected, result, registers, wire)?])
 }
 
 fn produced<'program>(

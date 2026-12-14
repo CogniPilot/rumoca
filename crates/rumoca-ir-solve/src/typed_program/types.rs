@@ -1,3 +1,4 @@
+use rumoca_core::CheckedExtents;
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -259,17 +260,16 @@ impl SolveValueType {
         if dimensions.is_empty() {
             return Err(SolveTypeConstructionError::EmptyTensorRank);
         }
-        let scalar_count = dimensions.iter().copied().try_fold(1u32, |count, extent| {
-            if extent == 0 {
-                return Err(SolveTypeConstructionError::ZeroTensorExtent);
-            }
-            count
-                .checked_mul(extent)
-                .ok_or(SolveTypeConstructionError::TensorScalarCountOverflow)
-        })?;
+        if dimensions.contains(&0) {
+            return Err(SolveTypeConstructionError::ZeroTensorExtent);
+        }
+        let shape = CheckedExtents::new(dimensions.into_boxed_slice())
+            .map_err(|_| SolveTypeConstructionError::TensorScalarCountOverflow)?;
+        let scalar_count = u32::try_from(shape.element_count())
+            .map_err(|_| SolveTypeConstructionError::TensorScalarCountOverflow)?;
         Ok(Self {
             scalar,
-            dimensions: dimensions.into_boxed_slice(),
+            dimensions: shape.into_dimensions(),
             scalar_count,
         })
     }
@@ -478,6 +478,7 @@ pub enum SolveTypeConstructionError {
         maximum: i64,
     },
     EmptyTensorRank,
+    NoFlexibleTensorExtent,
     ZeroTensorExtent,
     TensorScalarCountOverflow,
     IntegerOutsideDomain {
@@ -494,6 +495,9 @@ impl std::fmt::Display for SolveTypeConstructionError {
                 write!(formatter, "empty Integer domain {minimum}..{maximum}")
             }
             Self::EmptyTensorRank => write!(formatter, "tensor type has no dimensions"),
+            Self::NoFlexibleTensorExtent => {
+                write!(formatter, "runtime tensor needs a flexible axis")
+            }
             Self::ZeroTensorExtent => write!(formatter, "tensor type has a zero extent"),
             Self::TensorScalarCountOverflow => {
                 write!(

@@ -249,6 +249,17 @@ int main(int argc, char **argv) {
     if (size_length != sizeof device_size) return 2;
     GPU(cuMemcpyDtoH(&device_size, size_address, sizeof device_size));
     if (device_size != sizeof(ModelInstance)) return 2;
+    size_t model_workspace_bytes = 0;
+#if defined(RMC_WORKSPACE_BYTES)
+    unsigned long long device_workspace_bytes;
+    GPU(cuModuleGetGlobal(&size_address, &size_length, module, "rmc_fmi3_workspace_bytes"));
+    if (size_length != sizeof device_workspace_bytes) return 2;
+    GPU(cuMemcpyDtoH(&device_workspace_bytes, size_address, sizeof device_workspace_bytes));
+    if (device_workspace_bytes != RMC_WORKSPACE_BYTES) return 2;
+    if (device_workspace_bytes > (SIZE_MAX - sizeof copy) / count) return 2;
+    model_workspace_bytes = (size_t)device_workspace_bytes;
+#endif
+
     GPU(cuModuleGetGlobal(&token_address, &token_length, module, "rmc_fmi3_token"));
     if (token_length != strlen(argv[2]) + 1) return 2;
     char *token = malloc(token_length);
@@ -280,7 +291,9 @@ int main(int argc, char **argv) {
         const uint64_t lanes = count;
         bind_global(module, "rmc_group_lanes", &lanes, sizeof lanes);
     }
-    GPU(cuMemAlloc(&instances, sizeof copy));
+    GPU(cuMemAlloc(&instances, sizeof copy + (size_t)count * model_workspace_bytes));
+    if (model_workspace_bytes)
+        GPU(cuMemsetD8(instances + sizeof copy, 0, (size_t)count * model_workspace_bytes));
     GPU(cuMemAlloc(&results, sizeof(int) * count));
     for (int lane = 0; lane < count; ++lane) {
         cpu[lane] = fmi3InstantiateCoSimulation("clock", argv[2], NULL, false,
@@ -291,6 +304,9 @@ int main(int argc, char **argv) {
         check_fmi(fmi3SetFloat64(cpu[lane], &rate_ref, 1, &rate, 1));
         check_fmi(fmi3ExitInitializationMode(cpu[lane]));
         copy[lane] = *cpu[lane];
+#if defined(RMC_WORKSPACE_BYTES)
+        copy[lane].rmc_workspace = NULL;
+#endif
         /* Start the GPU with no valid factor key. Its first step must build
            the factor locally; the CPU reference keeps its host cache. */
         memset(copy[lane].rmc_keep_s, 0, sizeof copy[lane].rmc_keep_s);

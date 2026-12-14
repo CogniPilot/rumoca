@@ -13,9 +13,8 @@ const HARNESS: &str = r#"#include "model.c"
 #include <inttypes.h>
 static uint64_t bits(double value) { uint64_t out; memcpy(&out, &value, sizeof out); return out; }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) return 1;
-    initialize_values(m);
     if (settle_values(m) != fmi3OK) { printf("settle failed\n"); return 1; }
     printf("t %" PRIu64 "\n", bits(m->time));
     printf("y"); for (size_t k = 0; k < Y_LEN; ++k) printf(" %" PRIu64, bits(m->y[k])); printf("\n");
@@ -28,7 +27,7 @@ int main(void) {
             printf("row %zu %zu %d %" PRIu64 "\n", RMC_BS(b, canonical), row, status, bits(value));
         }
     }
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;

@@ -168,3 +168,86 @@ fn checked_storage_keeps_same_operation_inputs_and_output_disjoint() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(cells.len(), 3);
 }
+
+#[test]
+fn runtime_tensor_lowering_refuses_a_missing_result_descriptor() {
+    let arithmetic = arithmetic();
+    let tensor_type = solve::SolveRuntimeTensorType::construct(
+        solve::SolveScalarType::real(arithmetic),
+        Box::new([rumoca_core::ExtentConstraint::Flexible]),
+    )
+    .unwrap();
+    let program = solve::TypedProgram::construct(arithmetic, |builder| {
+        let element = builder.constant(solve::SolveValue::real(arithmetic, 1.0), span(40))?;
+        let length =
+            builder.constant(solve::SolveValue::integer(arithmetic, 2).unwrap(), span(41))?;
+        let tensor = builder.runtime_fill(tensor_type, element, &[length], span(42))?;
+        builder.publish_runtime_tensor(tensor, span(43))?;
+        Ok(())
+    })
+    .unwrap();
+    let mut layout = ProgramLayout::new(&program, (0, 0), IssuedHomes::of(&program)).unwrap();
+    lower_with_layout(&program, &layout).unwrap();
+
+    // Damage only the backend layout. The checked Solve program still
+    // publishes its valid tensor at the first result ordinal.
+    layout.runtime_results.end = layout.runtime_results.start;
+    let error = lower_with_layout(&program, &layout).unwrap_err();
+    assert!(matches!(
+        error,
+        CompileError::Backend(message) if message == "native runtime tensor descriptor layout is invalid"
+    ));
+}
+
+fn lower_with_layout(
+    program: &solve::TypedProgram,
+    layout: &ProgramLayout,
+) -> Result<(), CompileError> {
+    let mut module = JITModule::new(host_jit_builder()?);
+    let pointer_type = module.target_config().pointer_type();
+    let mut context = module.make_context();
+    program_signature(&mut context.func.signature, pointer_type, false);
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    builder.seal_block(entry);
+    let [input, output, _] = builder.block_params(entry) else {
+        panic!("typed entry has input, output, and scratch parameters");
+    };
+    let (input, output) = (*input, *output);
+    let _frame = scratch::enter(&mut builder);
+    let tape = create_tape(&mut builder, pointer_type, layout.tape_cells)?;
+    ProgramLowerer {
+        scalar_values: vec![None; layout.registers.len()],
+        scalar_forwarding: None,
+        emission: Emission::Probe,
+        builder: &mut builder,
+        module: &mut module,
+        math: &mut MathImports::default(),
+        pointer_type,
+        input,
+        output,
+        tape,
+        layout,
+        outputs: &[],
+        functions: &[],
+        recursive_calls: None,
+        flags: MemFlags::new(),
+        observation: None,
+        operation: std::ptr::null(),
+        table: None,
+        trial_faults: &[],
+        observation_records: &[],
+        inline_depth: 0,
+        bound_bodies: &mut BoundBodies::new(),
+        input_placement: None,
+        output_placement: None,
+        issued_fold_carry: Vec::new(),
+    }
+    .lower(program)?;
+    status::succeed(&mut builder);
+    scratch::finalize(builder);
+    Ok(())
+}

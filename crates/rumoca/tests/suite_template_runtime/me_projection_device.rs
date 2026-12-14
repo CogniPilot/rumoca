@@ -52,7 +52,7 @@ fn render_device_unit(
 ) -> String {
     rumoca_phase_codegen::SolveTemplateRenderer::new_owned_model_with_me_projection(
         Arc::new(model),
-        &compiled.dae,
+        Some(&compiled.dae),
     )
     .expect("build the device renderer")
     .render(DEVICE_UNIT)

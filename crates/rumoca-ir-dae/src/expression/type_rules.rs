@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_core::ExtentConstraint;
 
 pub(super) fn validate_static_quotient(
     storage: &Storage,
@@ -613,13 +614,12 @@ fn size_result(
     at: DaeProvenance,
 ) -> Result<ValueType, DaeConstructionError> {
     if arguments.len() == 1 {
-        let rank = u32::try_from(array.dimensions().len()).map_err(|_| {
-            DaeConstructionError::CapacityExceeded {
+        let rank =
+            u32::try_from(array.rank()).map_err(|_| DaeConstructionError::CapacityExceeded {
                 arena: "value type rank",
-                attempted_index: array.dimensions().len(),
+                attempted_index: array.rank(),
                 span: at.span(),
-            }
-        })?;
+            })?;
         return Ok(ValueType::array(ScalarType::Integer, [rank]));
     }
     expect_arity(arguments, 2, at)?;
@@ -699,15 +699,38 @@ fn fill_result(
     if arguments.len() < 2 {
         return Err(invalid_arity(2, arguments.len(), at));
     }
-    if !first.dimensions().is_empty() {
+    if first.rank() != 0 {
         return Err(DaeConstructionError::ShapeMismatch { span: at.span() });
     }
-    let dimensions = arguments[1..]
+    let axes = arguments[1..]
         .iter()
         .copied()
-        .map(|expression| literal_array_extent(storage, expression, at))
+        .map(|expression| {
+            let value_type = storage.expr_type(expression, at)?;
+            if !value_type.is_scalar() || value_type.scalar_type() != ScalarType::Integer {
+                return Err(DaeConstructionError::InvalidArrayExtent { span: at.span() });
+            }
+            storage
+                .static_integer(expression)
+                .map_or(Ok(ExtentConstraint::Flexible), |extent| {
+                    u32::try_from(extent)
+                        .map(ExtentConstraint::Fixed)
+                        .map_err(|_| DaeConstructionError::InvalidArrayExtent { span: at.span() })
+                })
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(first.with_dimensions(dimensions))
+    if axes.contains(&ExtentConstraint::Flexible) {
+        return ValueType::runtime_tensor(first.scalar_type(), axes)
+            .ok_or(DaeConstructionError::InvalidArrayExtent { span: at.span() });
+    }
+    Ok(first.with_dimensions(
+        axes.into_iter()
+            .filter_map(|axis| match axis {
+                ExtentConstraint::Fixed(extent) => Some(extent),
+                ExtentConstraint::Flexible => None,
+            })
+            .collect::<Vec<_>>(),
+    ))
 }
 
 /// Construct the exact rank-one type MLS §10.3.2 gives `vector(A)`.
@@ -989,6 +1012,7 @@ pub(super) fn validate_subscript<'dae>(
         ty.scalar_type(),
         ScalarType::Integer | ScalarType::Enumeration
     ) && scalar_matches
+        && ty.runtime_axes().is_none()
     {
         return Ok(());
     }

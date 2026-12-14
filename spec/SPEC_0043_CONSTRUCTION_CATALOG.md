@@ -65,13 +65,21 @@ valid LOC reductions.
 |---|---|---|---|
 | `dae-core-loc` | 11,000 | 22,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership and initialization parameter identity; retire downstream recovery during Solve Algorithm Block cutover |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 28,750 | Both items above; total follows their sum |
+| `dae-total-loc` | 14,250 | 29,000 | Both items above; total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-13 runtime-record acknowledgment (#998):** the §1a measurement
+is 22,183 core + 6,630 wire = 28,813 production lines. Against the receiving
+tip `8b39107e` this adds 119 core and 14 wire lines. The core additions carry
+runtime axis constraints through value types, checked function expressions
+and record construction. The wire additions replay those declarations
+through the same type constructor. The §1b rounding gives a total ledger
+entry of 29,000.
 
 **2026-11-30 partial-root acknowledgment:** the §1a measurement is 22,010
 core + 6,602 wire = 28,612 production lines. The §1b rule derives ceilings of

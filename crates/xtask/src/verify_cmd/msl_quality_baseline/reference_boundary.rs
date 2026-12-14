@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn reference_boundary_migration_preserves_all_existing_ratchets() {
         let checked = checked_baseline();
-        for version in [4, 8, 9, 10, 11, 12, 13] {
+        for version in [4, 8, 9, 10, 11, 12, 13, 20] {
             preserves_ratchets_from(&checked, version);
         }
     }

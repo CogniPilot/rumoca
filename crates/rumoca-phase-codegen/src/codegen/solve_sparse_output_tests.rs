@@ -1,7 +1,7 @@
 use super::*;
 use rumoca_ir_solve as solve;
 
-use super::codegen_test_support::builtin_template;
+use super::codegen_test_support::{builtin_template, render_solve_template_with_empty_dae};
 
 fn fixture_span() -> rumoca_core::Span {
     rumoca_core::Span::from_offsets(
@@ -61,7 +61,7 @@ fn scalar_solve_targets_write_sparse_output_indices() {
     let problem = solve_problem_with_sparse_output_map_derivative();
     let artifacts = solve::SolveArtifacts::default();
 
-    let c = render_solve_template_with_name(
+    let c = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("c-ode", "model_ode.c.jinja"),
@@ -74,7 +74,7 @@ fn scalar_solve_targets_write_sparse_output_indices() {
     assert!(c.contains("__out[6] ="));
     assert!(!c.contains("__out[0] ="), "C ignored output_indices:\n{c}");
 
-    let rust = render_solve_template_with_name(
+    let rust = render_solve_template_with_empty_dae(
         &problem,
         &artifacts,
         builtin_template("rust-ode", "model_ode.rs.jinja"),

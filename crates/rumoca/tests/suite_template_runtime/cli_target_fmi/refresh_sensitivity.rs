@@ -44,9 +44,8 @@ end TornLoop;",
 const DRIVER: &str = r#"
 #include <stdio.h>
 static ModelInstance* fresh(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) exit(1);
-    initialize_values(m);
     if (refresh_parameters(m) != fmi3OK) { printf("parameters failed\n"); exit(1); }
     return m;
 }
@@ -62,7 +61,7 @@ int main(void) {
         double before[Y_LEN]; memcpy(before, m->y, sizeof before);
         at(m, 1.0 + steps[k]);
         printf("sensitivity"); for (size_t i = 1; i < Y_LEN; ++i) printf(" %.17g", (m->y[i] - before[i]) / steps[k]); printf("\n");
-        free(m);
+        rmc_instance_delete(m);
     }
     return 0;
 }

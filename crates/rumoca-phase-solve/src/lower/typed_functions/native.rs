@@ -43,7 +43,7 @@ pub(super) fn register_native_call<'dae>(
                     .iter()
                     .map(|input| builder.load(*input, provenance))
                     .collect::<Result<Vec<_>, _>>()?;
-                parameters.insert(parameter.id(), LoweredValue { value_type, leaves });
+                parameters.insert(parameter.id(), LoweredValue::fixed(value_type, leaves));
             }
             let mut lowerer = ExpressionLowerer {
                 view,
@@ -58,6 +58,7 @@ pub(super) fn register_native_call<'dae>(
                 predicate_ranges: Default::default(),
                 cache: HashMap::new(),
                 call_values: HashMap::new(),
+                call_runtime_tensors: HashMap::new(),
                 call_states: HashMap::new(),
                 predicate_values: Vec::new(),
                 assertion_slots: std::sync::Arc::from(Vec::new()),

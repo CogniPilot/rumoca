@@ -263,10 +263,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         self.function_values.insert(
             definition.id(),
-            LoweredValue {
-                value_type,
-                leaves: destinations[..value_leaf_count].to_vec(),
-            },
+            LoweredValue::fixed(value_type, destinations[..value_leaf_count].to_vec()),
         );
         Ok(())
     }

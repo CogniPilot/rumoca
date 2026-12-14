@@ -71,7 +71,7 @@ mod typed_program;
 mod variable_bounds;
 mod visible;
 pub mod visitor;
-
+pub mod workspace_ranges;
 use rumoca_core::{
     ExternalTableData, ProvenanceSpan, SourceId, Span, StructuredIndexDomain,
     StructuredIndexDomainError,
@@ -102,7 +102,7 @@ pub use certificate::{
 };
 pub use chart_delta::{ChartDeltaError, ChartPlanDelta};
 pub use compact_pattern::CompactPatternLayout;
-pub use conditional_regions::ConditionalRegionCatalog;
+pub use conditional_regions::{ConditionalRegionCatalog, ConditionalWorkspace};
 pub use deferred_stores::{DeferredStores, HeldItem, HeldStore};
 pub use event_writes::{EventWrites, event_writes};
 pub use exact_initial_values::{
@@ -131,11 +131,12 @@ pub use linear_op::{
     FunctionConditionalArmProgram, FunctionConditionalOwnerId, FunctionConditionalProgram,
     FunctionFoldProgram, IntegerPower, IntegerPowerStep, IntegerPowerSteps, LinearOp,
     LoadIndexClass, MAX_TENSOR_LANES, MatrixProductShape, PassedCallInput, PassedCallInputSource,
-    RandomGenerator, Reg, ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand,
-    TargetAssignmentShape, TensorConcatenateSource, TensorIndex, TensorInputKind,
-    TensorUpdateSubscript, UnaryOp, load_index_classes, pack_registers, passed_pure_call_inputs,
-    prune_dead_constants, prune_unread_pure_operations, prune_unread_pure_operations_publishing,
-    resolve_indexed_slot, slice_to_output, slice_to_outputs,
+    RandomGenerator, Reg, RegisterPackingRequest, ScalarProgramRegisterError,
+    ScalarProgramRegisterFlow, StridedOperand, TargetAssignmentShape, TensorConcatenateSource,
+    TensorIndex, TensorInputKind, TensorUpdateSubscript, UnaryOp, load_index_classes,
+    passed_pure_call_inputs, prune_dead_constants, prune_unread_pure_operations,
+    prune_unread_pure_operations_publishing, resolve_indexed_slot, slice_to_output,
+    slice_to_outputs,
 };
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};
@@ -492,16 +493,11 @@ impl ScalarProgramBlock {
         &self.data.program_spans
     }
 
-    /// Exact register capacity proved when this program entered the block.
     /// Whether both blocks are clones of one construction, sharing every
     /// program.
     #[must_use]
     pub fn shares_programs_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
-    }
-
-    pub fn program_register_count(&self, index: usize) -> Option<usize> {
-        self.data.program_register_counts.get(index).copied()
     }
 
     pub fn output_indices(&self) -> &[usize] {

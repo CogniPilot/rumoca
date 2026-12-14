@@ -64,6 +64,7 @@ use miette::{LabeledSpan, MietteDiagnostic, NamedSource, Report, Severity};
 pub use crate::fmt_cli::FmtArgs;
 pub use crate::sim_bench::SimBenchArgs;
 use crate::{CompilationResult, Compiler, CompilerError, DaeCompilationResult, TemplateIr};
+use rumoca_compile::codegen::targets::TargetStage;
 use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::{
     codegen::{CodegenError, render_flat_template_with_name},
@@ -1096,6 +1097,20 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         );
     }
 
+    let emission_policy = compile_selectors::resolve_emission_policy(
+        args.emission_policy,
+        args.inline_policy,
+        args.scalarize_policy,
+    );
+    if args.emit.is_none()
+        && args.inspect.is_none()
+        && let Some(target) = &args.target
+        && let Some(resolved) =
+            target_manifest::resolve_target(target, args.phase.map(TemplateIr::from))?
+    {
+        return compile_manifest_target(&args, &resolved, emission_policy, output_record.as_ref());
+    }
+
     let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
 
     // Structural / point inspection of the lowered model (shares the `sim
@@ -1114,11 +1129,6 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         });
     }
 
-    let emission_policy = compile_selectors::resolve_emission_policy(
-        args.emission_policy,
-        args.inline_policy,
-        args.scalarize_policy,
-    );
     match (args.emit, args.target) {
         // IR dump of one compiler stage (--emit conflicts with --target).
         (Some(emit), _) => run_ir_dump(
@@ -1129,6 +1139,7 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             args.output,
             output_record.as_ref(),
         ),
+        // A raw .jinja template: --phase picks its IR (default DAE).
         (None, Some(target)) => target_manifest::compile_target(
             &result,
             &model,
@@ -1154,6 +1165,48 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Compile a manifest `--target` only as far as the latest stage it reads, so a
+/// target that reads nothing after Flat is not stopped by a DAE refusal it never
+/// needed (#1007), then render it from exactly those stages.
+fn compile_manifest_target(
+    args: &CompileArgs,
+    target: &target_manifest::ResolvedTarget,
+    emission_policy: rumoca_ir_galec::package::EmissionPolicy,
+    record: Option<&OutputRecord>,
+) -> Result<()> {
+    let verbose = args.diagnostics.verbose;
+    if target.latest_stage() == TargetStage::Flat {
+        let EarlyIrArtifact::Flat { flat, model } =
+            compile_early_ir_with_inferred_model(&args.input, CompilePhase::Flat, verbose)?
+        else {
+            bail!("internal error: a Flat compile returned another stage");
+        };
+        let source = target_manifest::TargetSource::Flat(&flat);
+        let output = args.output.clone();
+        return target_manifest::compile_resolved_target(
+            source,
+            &model,
+            target,
+            output,
+            emission_policy,
+            record,
+        )
+        .map(|_| ());
+    }
+    let (result, model) = compile_with_inferred_model(&args.input, verbose)?;
+    let source = target_manifest::TargetSource::Compiled(&result);
+    let output = args.output.clone();
+    target_manifest::compile_resolved_target(
+        source,
+        &model,
+        target,
+        output,
+        emission_policy,
+        record,
+    )
+    .map(|_| ())
 }
 
 fn prepare_compile_output(args: &CompileArgs) -> Result<Option<OutputRecord>> {

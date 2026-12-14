@@ -132,9 +132,9 @@ const SEQUENCE: [u32; 8] = [1, 2, 2, 3, 1, 4, 5, 5];
 const SEQUENCE_DRIVER: &str = r#"
 #include <stdio.h>
 static ModelInstance* fresh(bool keep) {
-    ModelInstance* m = calloc(1, sizeof *m);
-    if (!m || (keep && !rmc_keep_allocate(m))) exit(1);
-    initialize_values(m);
+    ModelInstance* m = rmc_instance_new();
+    if (!m) exit(1);
+    if (!keep) rmc_keep_release(m);
     if (refresh_parameters(m) != fmi3OK) { printf("parameters failed\n"); exit(1); }
     return m;
 }
@@ -181,9 +181,9 @@ int main(void) {
         printf("%c\n", !shared ? 'X' : formed(m) ? 'F' : memcmp(kept, m->rmc_keep_d, sizeof kept) != 0 ? '?' : 'R');
     }
     fmi3FreeFMUState(m, &state);
-    rmc_keep_release(m); free(m);
+    rmc_instance_delete(m);
     printf("fresh\n");
-    for (size_t p = 0; p < POINTS; ++p) { m = fresh(false); point(m, start, sequence[p]); free(m); }
+    for (size_t p = 0; p < POINTS; ++p) { m = fresh(false); point(m, start, sequence[p]); rmc_instance_delete(m); }
     return 0;
 }
 "#;
@@ -321,20 +321,22 @@ static int read_point(ModelInstance* m, double shift) {
     return 0;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
-    if (!m || !rmc_keep_allocate(m)) return 1;
-    initialize_values(m);
+    ModelInstance* m = rmc_instance_new();
+    if (!m) return 1;
     if (refresh_parameters(m) != fmi3OK || read_point(m, .001)) return 2;
     fmi3FMUState snapshot = NULL;
     if (fmi3GetFMUState(m, &snapshot) != fmi3OK) return 3;
 #ifdef RMC_INLINE_KEEP
     _Static_assert(sizeof m->rmc_keep_d == RMC_KEEP_DOUBLES * sizeof(double), "double storage");
     _Static_assert(sizeof m->rmc_keep_s == RMC_KEEP_SIZES * sizeof(size_t), "index storage");
-    // Release the original address before further projection and snapshot restoration.
+    // Release the original address before further projection and snapshot
+    // restoration. The move carries every block the instance owns to its new
+    // address, so only the old address itself is released.
     ModelInstance* moved = malloc(sizeof *m);
     if (!moved) return 4;
     memcpy(moved, m, sizeof *m);
-    fmi3FreeInstance(m);
+    memset((void*)m, 0xA5, sizeof *m);
+    free(m);
     m = moved;
     if (m->rmc_keep_d == ((ModelInstance*)snapshot)->rmc_keep_d) return 5;
 #endif
@@ -395,9 +397,9 @@ fn fmi_ls_wasm_does_not_claim_serialization_with_retained_heap_factors() {
 const LINEARIZATION_DRIVER: &str = r#"
 #include <stdio.h>
 static ModelInstance* fresh(bool keep) {
-    ModelInstance* m = calloc(1, sizeof *m);
-    if (!m || (keep && !rmc_keep_allocate(m))) exit(1);
-    initialize_values(m);
+    ModelInstance* m = rmc_instance_new();
+    if (!m) exit(1);
+    if (!keep) rmc_keep_release(m);
     if (refresh_parameters(m) != fmi3OK) { printf("parameters failed\n"); exit(1); }
     return m;
 }
@@ -428,9 +430,9 @@ int main(void) {
         for (size_t b = 0; b < BLOCKS; ++b) if (rmc_block_desc[b].lin && *lin_flag(m, b) == 1) formed = true;
         printf("%c\n", formed ? 'F' : 'R');
     }
-    rmc_keep_release(m); free(m);
+    rmc_instance_delete(m);
     printf("fresh\n");
-    for (unsigned k = 1; k <= 5; ++k) { m = fresh(false); if (k >= 4) scale_parameter(m); point(m, start, k); free(m); }
+    for (unsigned k = 1; k <= 5; ++k) { m = fresh(false); if (k >= 4) scale_parameter(m); point(m, start, k); rmc_instance_delete(m); }
     return 0;
 }
 "#;

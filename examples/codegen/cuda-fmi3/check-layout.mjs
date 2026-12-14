@@ -40,3 +40,9 @@ test('aliased pointers and nested pointer arrays prevent transfer', () => {
   assert.throws(() => inspect('struct Values { HostPointer live; } values;'), /ModelInstance.values.live/);
   assert.throws(() => inspect('fmi3LogMessageCallback leaked;'), /ModelInstance.leaked/);
 });
+
+test('only the device-rebound workspace pointer is accepted', () => {
+  inspect('unsigned char *rmc_workspace;');
+  assert.throws(() => inspect('double *rmc_workspace;'), /ModelInstance.rmc_workspace/);
+  assert.throws(() => inspect('unsigned char *other_workspace;'), /ModelInstance.other_workspace/);
+});

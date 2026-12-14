@@ -208,7 +208,7 @@ fn integer_literal_argument_proves_a_value_dependent_result_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    assert_eq!(certificate.results, vec![vec![3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3]]);
     assert_eq!(
         certificate.key.input_values,
         vec![Some(ProvenValue::Integer(3))]
@@ -239,7 +239,7 @@ fn identity_body_proves_the_exact_square_result_shape() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.results, vec![vec![3, 3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn cross_body_proves_one_common_three_vector_shape() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.results, vec![vec![3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3]]);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn skew_body_proves_one_compact_three_by_three_matrix_shape() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.results, vec![vec![3, 3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn vector_body_proves_the_checked_product_as_one_extent() {
         panic!("one call has one specialization")
     };
     assert_eq!(certificate.parameters, vec![vec![1, 3, 1]]);
-    assert_eq!(certificate.results, vec![vec![3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3]]);
 }
 
 #[test]
@@ -366,7 +366,7 @@ fn msl_planar_rotation_outer_product_proves_a_compact_matrix_shape() {
         panic!("one call has one specialization")
     };
     assert_eq!(certificate.parameters, vec![vec![3]]);
-    assert_eq!(certificate.results, vec![vec![3, 3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
 #[test]
@@ -394,7 +394,7 @@ fn msl_inertia_diagonal_proves_a_compact_square_shape() {
         panic!("one call has one specialization")
     };
     assert_eq!(certificate.parameters, vec![vec![3]]);
-    assert_eq!(certificate.results, vec![vec![3, 3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn distinct_proven_values_own_distinct_specializations() {
     assert_eq!(certificates.len(), 2);
     let mut results: Vec<_> = certificates
         .iter()
-        .map(|certificate| certificate.results.clone())
+        .map(|certificate| certificate.fixed_results())
         .collect();
     results.sort();
     assert_eq!(results, vec![vec![vec![3]], vec![vec![5]]]);
@@ -548,7 +548,7 @@ fn settled_model_parameter_proves_a_value_dependent_result_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    assert_eq!(certificate.results, vec![vec![3]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![3]]);
 }
 
 /// ACCEPTED: exact Integer arithmetic over a proven value is still an extent.
@@ -573,7 +573,7 @@ fn integer_arithmetic_over_a_proven_value_is_an_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    assert_eq!(certificate.results, vec![vec![6]]);
+    assert_eq!(certificate.fixed_results(), vec![vec![6]]);
 }
 
 /// REJECTED: a continuous-time argument has no translation-time value, so the
@@ -731,7 +731,7 @@ fn an_unassigned_local_declaration_value_proves_a_later_local_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    assert_eq!(certificate.values[&VarName::new("phi")], vec![3]);
+    assert_eq!(certificate.values.get(&VarName::new("phi")).unwrap(), &[3]);
 }
 
 /// REJECTED: a local the body assigns has no single entry value, so its
@@ -952,7 +952,7 @@ fn converging_value_keyed_recursion_terminates() {
     let mut extents: Vec<_> = analysis
         .certificates()
         .iter()
-        .map(|certificate| certificate.results.clone())
+        .map(|certificate| certificate.fixed_results())
         .collect();
     extents.sort();
     assert_eq!(
@@ -1219,7 +1219,11 @@ fn analysis_of_self_extent_call(rows: usize, columns: usize) -> Result<usize, St
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization");
     };
-    Ok(certificate.values[&VarName::new("A")].iter().sum::<u32>() as usize)
+    let shape = certificate
+        .values
+        .get(&VarName::new("A"))
+        .ok_or("missing exact input shape")?;
+    Ok(shape.iter().sum::<u32>() as usize)
 }
 
 /// MLS §12.2: a later dimension of a formal may read an earlier axis of the

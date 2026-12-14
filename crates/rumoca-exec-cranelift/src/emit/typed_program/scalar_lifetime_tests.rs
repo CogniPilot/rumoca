@@ -68,7 +68,9 @@ fn scalar_homes_preserve_bits_in_direct_generic_and_inline_entries() {
             body.storage_plan().aliases().registers()[1],
             solve::SolveRegisterHome::Scalar { .. }
         ));
-        assert_eq!(body.storage_plan().cells().offsets()[1], None);
+        let request = body.storage_plan().frame_cell_request().unwrap();
+        let cells = rumoca_pass_workspace::frame_cells(request).unwrap();
+        assert_eq!(cells.offsets()[1], None);
         for bits in [
             0,
             (-0.0_f64).to_bits(),

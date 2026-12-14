@@ -14,6 +14,8 @@ pub enum FaultKind {
     IntegerConversion,
     /// A computed subscript that can leave the extent it indexes.
     IndexBounds,
+    /// A function-local tensor's run-time extent or allocation can fail.
+    TensorExtent,
     /// A numeric solve that can be singular.
     SingularSystem,
     /// A Real builtin evaluated off its domain (`sqrt`, `log`, `asin`, ...):

@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 59,
+    "schema_version": 60,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -17,12 +17,14 @@
         {
           "scalar": "integer",
           "dimensions": [],
+          "runtime_axes": null,
           "record_name": null,
           "record_fields": []
         },
         {
           "scalar": "boolean",
           "dimensions": [],
+          "runtime_axes": null,
           "record_name": null,
           "record_fields": []
         },
@@ -31,12 +33,14 @@
           "dimensions": [
             2
           ],
+          "runtime_axes": null,
           "record_name": null,
           "record_fields": []
         },
         {
           "scalar": "real",
           "dimensions": [],
+          "runtime_axes": null,
           "record_name": null,
           "record_fields": []
         }

@@ -96,7 +96,77 @@ impl FmiCodegenView {
     }
 }
 
+#[derive(Serialize)]
+pub struct FmiWorkspace {
+    #[serde(skip)]
+    events: Option<(super::PlacedConditionalRegions, super::EventWorkspace)>,
+    bytes: usize,
+    typed_offset: usize,
+    typed_bytes: usize,
+    scalar_offset: usize,
+    step_offset: usize,
+    refresh_offset: usize,
+}
+
+impl FmiWorkspace {
+    pub fn into_events(self) -> Option<(super::PlacedConditionalRegions, super::EventWorkspace)> {
+        self.events
+    }
+}
+
 impl FmiCCodegenView {
+    /// Address ranges for the instance-owned C workspace. Event snapshots
+    /// and a typed call may be live simultaneously.
+    pub fn workspace(
+        &self,
+        assignment_registers: usize,
+        tangent_registers: [usize; 3],
+        specialized_frames: &crate::SpecializedFrames<'_>,
+        place: impl Fn(&[crate::workspace_ranges::WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+    ) -> Result<FmiWorkspace, Option<rumoca_core::Span>> {
+        let events = if let Profile::ScalarEvents(_, events) = &self.profile {
+            let regions =
+                super::PlacedConditionalRegions::prepare(&self.problem().discrete, &place)
+                    .ok_or(None)?;
+            let request = events.workspace_request(self.problem(), regions.extent());
+            let (offsets, extent) = place(request.lifetimes()).ok_or(None)?;
+            Some((regions, request.check(&offsets, extent).ok_or(None)?))
+        } else {
+            None
+        };
+        let event_bytes = match &events {
+            Some((_, workspace)) => workspace.bytes().ok_or(None)?,
+            None => 0,
+        };
+        let scalar_registers = tangent_registers
+            .into_iter()
+            .fold(assignment_registers.max(1), usize::max);
+        let typed_bytes = self.pure_calls().host_workspace_bytes(specialized_frames)?;
+        let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
+        let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;
+        // A scalar program can run within a refresh whose rollback is live.
+        // A co-simulation step can in turn hold its entry across that refresh.
+        let step_offset = scalar_offset.checked_add(scalar_bytes).ok_or(None)?;
+        let step_bytes = self
+            .problem()
+            .layout
+            .y_scalars()
+            .max(1)
+            .checked_mul(8)
+            .ok_or(None)?;
+        let refresh_offset = step_offset.checked_add(step_bytes).ok_or(None)?;
+        let bytes = refresh_offset.checked_add(step_bytes).ok_or(None)?;
+        Ok(FmiWorkspace {
+            events,
+            bytes,
+            typed_offset: event_bytes,
+            typed_bytes,
+            scalar_offset,
+            step_offset,
+            refresh_offset,
+        })
+    }
+
     /// Reuse plans for repeated value-only calls with complete buffers.
     pub fn reusable_pure_calls(&self) -> impl Serialize {
         reusable_pure_calls::derive(self.model())

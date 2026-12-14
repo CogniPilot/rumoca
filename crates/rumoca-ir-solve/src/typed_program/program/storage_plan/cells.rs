@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
+
 use super::super::{SolveSpannedOperation, SolveValueType};
 use super::SolveRegisterHome;
 
@@ -26,19 +28,16 @@ pub struct SolveFrameCells {
 }
 
 impl SolveFrameCells {
-    /// `last_reads` are the fusion-extended last reads and `homes` the
-    /// resolved alias homes. A layout whose extent would not fit a `u32` is
-    /// not compacted: no register is given an offset.
+    #[cfg(test)]
     pub(in crate::typed_program) fn of(
         register_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         last_reads: &[Option<usize>],
         homes: &[SolveRegisterHome],
     ) -> Self {
-        compact(register_types, operations, last_reads, homes).unwrap_or_else(|| Self {
-            offsets: vec![None; register_types.len()].into_boxed_slice(),
-            extent: 0,
-        })
+        frame_cell_request(register_types, operations, last_reads, homes)
+            .expect("valid test frame request")
+            .fixture()
     }
 
     /// The frame offset of each register, `None` for one that lives in a
@@ -57,25 +56,18 @@ impl SolveFrameCells {
 
 /// One root's registers and the span they are live.
 struct Group {
-    root: usize,
     width: u32,
     first_definition: usize,
     last_read: usize,
     registers: Vec<usize>,
 }
 
-#[derive(Clone, Copy)]
-struct Range {
-    cell: u32,
-    width: u32,
-}
-
-fn compact(
+pub(in crate::typed_program) fn frame_cell_request(
     register_types: &[SolveValueType],
     operations: &[SolveSpannedOperation],
     last_reads: &[Option<usize>],
     homes: &[SolveRegisterHome],
-) -> Option<SolveFrameCells> {
+) -> Option<SolveFrameCellsRequest> {
     let definitions = definitions(register_types.len(), operations);
     let mut groups = BTreeMap::<usize, Group>::new();
     for (register, home) in homes.iter().enumerate() {
@@ -95,7 +87,6 @@ fn compact(
             .unwrap_or(definition);
         let width = register_types.get(root)?.scalar_count();
         let group = groups.entry(root).or_insert_with(|| Group {
-            root,
             width,
             first_definition: definition,
             last_read,
@@ -105,38 +96,57 @@ fn compact(
         group.last_read = group.last_read.max(last_read);
         group.registers.push(register);
     }
-    let mut groups = groups.into_values().collect::<Vec<_>>();
-    // Roots are laid out in register order before compaction, so the root
-    // breaks ties as the target's original cell did.
-    groups.sort_by_key(|group| (group.first_definition, group.root));
-    let mut offsets = vec![None; register_types.len()];
-    let mut active = Vec::<(usize, Range)>::new();
-    let mut free = Vec::<Range>::new();
-    let mut extent = 0u32;
-    for group in groups {
-        let (released, live): (Vec<_>, Vec<_>) = active
-            .into_iter()
-            .partition(|(last_read, _)| *last_read < group.first_definition);
-        active = live;
-        for (_, range) in released {
-            release(&mut free, range)?;
-        }
-        let cell = allocate(&mut free, &mut extent, group.width)?;
-        for register in group.registers {
-            offsets[register] = Some(cell);
-        }
-        active.push((
-            group.last_read,
-            Range {
-                cell,
-                width: group.width,
-            },
-        ));
-    }
-    Some(SolveFrameCells {
-        offsets: offsets.into_boxed_slice(),
-        extent,
+    let groups = groups.into_values().collect::<Vec<_>>();
+    let lifetimes = groups
+        .iter()
+        .map(|group| WorkspaceLifetime {
+            width: group.width as usize,
+            first: group.first_definition,
+            last: group.last_read,
+        })
+        .collect::<Vec<_>>();
+    Some(SolveFrameCellsRequest {
+        register_count: register_types.len(),
+        groups: groups.into_iter().map(|group| group.registers).collect(),
+        lifetimes,
     })
+}
+
+/// The proved lifetime of each frame-cell group and the registers it owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolveFrameCellsRequest {
+    register_count: usize,
+    groups: Vec<Vec<usize>>,
+    lifetimes: Vec<WorkspaceLifetime>,
+}
+
+impl SolveFrameCellsRequest {
+    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+        &self.lifetimes
+    }
+
+    #[cfg(test)]
+    pub(in crate::typed_program) fn fixture(&self) -> SolveFrameCells {
+        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(self.lifetimes());
+        self.check(&offsets, extent).expect("valid test frame")
+    }
+
+    /// Issue the frame cells only when the proposed ranges fit and their
+    /// simultaneously live groups are disjoint.
+    pub fn check(&self, ranges: &[usize], extent: usize) -> Option<SolveFrameCells> {
+        check_ranges(&self.lifetimes, ranges, extent)?;
+        let mut offsets = vec![None; self.register_count];
+        for (registers, &offset) in self.groups.iter().zip(ranges) {
+            let offset = u32::try_from(offset).ok()?;
+            for &register in registers {
+                offsets[register] = Some(offset);
+            }
+        }
+        Some(SolveFrameCells {
+            offsets: offsets.into_boxed_slice(),
+            extent: u32::try_from(extent).ok()?,
+        })
+    }
 }
 
 /// The operation defining each register.
@@ -150,41 +160,4 @@ fn definitions(registers: usize, operations: &[SolveSpannedOperation]) -> Vec<Op
         });
     }
     definitions
-}
-
-/// The lowest free range `width` fits, split from the front, or a new range
-/// at the end of the frame.
-fn allocate(free: &mut Vec<Range>, extent: &mut u32, width: u32) -> Option<u32> {
-    free.sort_by_key(|range| range.cell);
-    if let Some(index) = free.iter().position(|range| range.width >= width) {
-        let cell = free[index].cell;
-        if free[index].width == width {
-            free.remove(index);
-        } else {
-            free[index].cell = cell.checked_add(width)?;
-            free[index].width -= width;
-        }
-        return Some(cell);
-    }
-    let cell = *extent;
-    *extent = extent.checked_add(width)?;
-    Some(cell)
-}
-
-/// Return `range` to the free list, merging adjacent ranges.
-fn release(free: &mut Vec<Range>, range: Range) -> Option<()> {
-    free.push(range);
-    free.sort_by_key(|range| range.cell);
-    let mut merged = Vec::<Range>::with_capacity(free.len());
-    for range in free.drain(..) {
-        if let Some(previous) = merged.last_mut()
-            && previous.cell.checked_add(previous.width)? == range.cell
-        {
-            previous.width = previous.width.checked_add(range.width)?;
-        } else {
-            merged.push(range);
-        }
-    }
-    *free = merged;
-    Some(())
 }

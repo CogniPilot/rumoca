@@ -249,7 +249,16 @@ fn source_predicate_outputs(
 }
 
 fn to_json(view: &OwnerView<'_>) -> Result<Json, CodegenError> {
+    prepare_typed_body(view.body)?;
     serde_json::to_value(view).map_err(|error| CodegenError::template(error.to_string()))
+}
+
+fn prepare_typed_body(body: &solve::TypedProgram) -> Result<(), CodegenError> {
+    rumoca_pass_workspace::prepare_host_program(body).ok_or_else(|| {
+        CodegenError::UnboundedFmiWorkspace {
+            span: body.operations().first().map(|issued| issued.provenance()),
+        }
+    })
 }
 
 /// Template scalar literal from the canonical inactive diagnostic-cell owner.

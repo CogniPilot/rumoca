@@ -317,6 +317,19 @@ impl<'component> FmiTangentPlan<'component> {
         self.seed_len - 1
     }
 
+    /// Register capacity shared by this mode's sequential scalar programs.
+    pub fn register_capacity(&self) -> usize {
+        self.assignments
+            .iter()
+            .map(|segment| segment.program())
+            .chain(self.implicit.iter().map(|system| system.program()))
+            .chain(self.consistency.iter().map(|checks| checks.program()))
+            .chain(std::iter::once(self.rhs()))
+            .map(solve::ScalarProgramBlock::max_register_count)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Full seed storage is `[solver-Y | parameter | time]`.
     #[must_use]
     pub fn seed_len(&self) -> usize {

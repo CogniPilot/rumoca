@@ -382,3 +382,70 @@ fn a_program_frame_bound_counts_registers_written_ranges_and_argument_tapes() {
         0
     );
 }
+
+#[test]
+fn host_workspace_reserves_the_larger_directional_frame() {
+    let table = SolvePureCallTable::construct(profile(), |table| {
+        add_passthrough_owner(table, identity(7), &vector_type(), span(7))?;
+        Ok(())
+    })
+    .unwrap();
+    let owner = &table.owners()[0];
+    for body in [owner.body(), owner.directional().unwrap().body()] {
+        place_host_frames(body);
+    }
+    let primal = owner.body().host_frame_bytes().unwrap();
+    let directional = owner
+        .directional()
+        .unwrap()
+        .body()
+        .host_frame_bytes()
+        .unwrap();
+    assert!(directional > primal);
+    assert!(crate::SpecializedFrames::from_linked_owners(&table, vec![]).is_none());
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![0]).unwrap();
+    assert_eq!(
+        table.host_workspace_bytes(&frames),
+        Ok(directional as usize)
+    );
+    let foreign_table = SolvePureCallTable::construct(profile(), |_| Ok(())).unwrap();
+    assert_eq!(foreign_table.host_workspace_bytes(&frames), Err(None));
+    let larger = directional + 8;
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger]).unwrap();
+    assert_eq!(table.host_workspace_bytes(&frames), Ok(larger as usize));
+}
+
+#[test]
+fn recursive_host_workspace_reserves_the_largest_specialized_member_at_each_depth() {
+    let table = mutual_table();
+    let [group] = table.recursive_groups() else {
+        panic!("one recursive group");
+    };
+    let mut largest_ordinary = 0;
+    for owner in table.owners() {
+        place_host_frames(owner.body());
+        largest_ordinary = largest_ordinary.max(owner.body().host_workspace_bytes().unwrap());
+        if let Some(directional) = owner.directional() {
+            place_host_frames(directional.body());
+            largest_ordinary =
+                largest_ordinary.max(directional.body().host_workspace_bytes().unwrap());
+        }
+    }
+
+    let largest_specialized = largest_ordinary + 16;
+    let frames =
+        crate::SpecializedFrames::from_linked_owners(&table, vec![0, 0, largest_specialized])
+            .unwrap();
+    assert_eq!(
+        table.host_workspace_bytes(&frames),
+        Ok(group.depth_limit() as usize * largest_specialized as usize)
+    );
+}
+
+fn place_host_frames(program: &crate::TypedProgram) {
+    program
+        .prepare_host_workspace(|lifetimes| {
+            Some(crate::workspace_ranges::fixture_first_fit(lifetimes))
+        })
+        .unwrap();
+}

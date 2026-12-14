@@ -79,7 +79,7 @@ static void dense_solve(double a[4][4], double* x) {
 }
 
 static int run(const char* label, double a[4][4], size_t want_k) {
-    ModelInstance* m = calloc(1, sizeof(ModelInstance));
+    ModelInstance* m = rmc_instance_new();
     RmcBlockDesc d = rmc_block_desc[0];
     d.n = 4;
     d.row_ptr = 0;
@@ -122,7 +122,7 @@ static int run(const char* label, double a[4][4], size_t want_k) {
     }
     printf("%-28s prepared=%d solved=%d k=%zu (want %zu) promoted=[%zu %zu %zu] maxrel=%.2e\n",
         label, prepared, solved, e.k, want_k, e.promoted[0], e.promoted[1], e.promoted[2], error);
-    free(m);
+    rmc_instance_delete(m);
     return prepared == 1 && solved == 1 && e.k == want_k && error < 1e-12 ? 0 : 1;
 }
 

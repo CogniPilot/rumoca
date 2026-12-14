@@ -359,11 +359,21 @@ fn analyze_event_function_call(
             continue;
         };
         let result = &function.outputs[ordinal];
+        let result_shape = certificate.results[ordinal].fixed().ok_or_else(|| {
+            ToDaeError::unsupported_algorithm(
+                "model",
+                format!(
+                    "function result {} requires a runtime tensor receiver",
+                    ordinal + 1
+                ),
+                span,
+            )
+        })?;
         let shape = call
             .prefix
             .iter()
             .copied()
-            .chain(certificate.results[ordinal].iter().copied())
+            .chain(result_shape.iter().copied())
             .collect::<Vec<_>>();
         output_plans.push(Some(analyze_event_function_output(
             context, *output, result, &shape, span,

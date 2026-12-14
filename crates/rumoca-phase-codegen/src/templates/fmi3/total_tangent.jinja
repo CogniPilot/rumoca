@@ -15,7 +15,7 @@
 {%- from "fmi-me-projection.jinja" import program_function %}
 
 {%- macro program(name, body) %}
-{{ program_function(name, body, "ModelInstance* m, const double* seed, double* o", true) }}
+{{ program_function(name, body, "ModelInstance* m, const double* seed, double* o", true, scalar_workspace=true) }}
 {%- endmacro %}
 
 {%- macro functions(tangent, stem) %}

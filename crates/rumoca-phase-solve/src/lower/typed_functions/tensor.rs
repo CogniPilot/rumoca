@@ -323,6 +323,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         arguments: dae::ExpressionOperands<'dae>,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        if let Some(value) = self.runtime_tensor_builtin(value_type, builtin, arguments, at)? {
+            return Ok(value);
+        }
         if let Some(actual) = self.eager.homotopy.actual(builtin, arguments) {
             let value = self.expression(actual)?;
             return self.coerce_value(value, value_type, at);

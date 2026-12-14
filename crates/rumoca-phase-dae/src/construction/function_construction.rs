@@ -1,4 +1,4 @@
-use super::function_shapes::FunctionCallShapeCertificate;
+use super::function_shapes::{FunctionCallShapeCertificate, FunctionValueShape};
 use super::*;
 
 pub(super) struct FunctionRegistry<'shape, 'dae> {
@@ -264,15 +264,18 @@ fn function_signature<'dae>(
         .outputs
         .iter()
         .zip(&certificate.results)
-        .map(|(result, shape)| {
-            function_value_type(
+        .map(|(result, shape)| match shape {
+            FunctionValueShape::Fixed(shape) => function_value_type(
                 construction,
                 flat,
                 result,
                 shape,
                 &mut HashSet::new(),
                 Some((&certificate.values, &result.name)),
-            )
+            ),
+            FunctionValueShape::Runtime(axes) => {
+                runtime_function_value_type(construction, flat, result, axes)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(
@@ -291,6 +294,9 @@ pub(super) fn function_value_type<'dae>(
     proven: Option<(&ShapeEnvironment, &str)>,
 ) -> Result<dae::ValueTypeId<'dae>, dae::DaeConstructionError> {
     let provenance = dae::DaeProvenance::source(value.span)?;
+    if let Some(axes) = proven.and_then(|(values, path)| values.runtime_axes(&VarName::new(path))) {
+        return runtime_function_value_type(construction, flat, value, axes);
+    }
     if let Some(scalar) = effective_function_scalar_type(flat, value) {
         return construction.types(|types| {
             types.derived(
@@ -330,6 +336,14 @@ pub(super) fn function_value_type<'dae>(
         // A field sized by a sibling (`Real a[nc]`) declares no extent of its
         // own; the certificate proves it at the value's joined field path.
         let path = proven.map(|(values, path)| (values, format!("{path}.{}", field.name)));
+        if let Some(axes) = path
+            .as_ref()
+            .and_then(|(values, path)| values.runtime_axes(&VarName::new(path)))
+        {
+            let value_type = runtime_function_value_type(construction, flat, field, axes)?;
+            fields.push((VarName::new(&field.name), value_type));
+            continue;
+        }
         let shape = path
             .as_ref()
             .and_then(|(values, path)| values.get(&VarName::new(path)))
@@ -364,6 +378,42 @@ pub(super) fn function_value_type<'dae>(
         .types(|types| types.record_array(record_name, fields, dimensions.clone(), provenance))
 }
 
+pub(super) fn runtime_function_value_type<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    flat: &flat::Model,
+    value: &rumoca_core::FunctionParam,
+    axes: &[rumoca_core::ExtentConstraint],
+) -> Result<dae::ValueTypeId<'dae>, dae::DaeConstructionError> {
+    let provenance = dae::DaeProvenance::source(value.span)?;
+    let value_type = effective_function_scalar_type(flat, value)
+        .and_then(|scalar| dae::ValueType::runtime_tensor(scalar, axes))
+        .ok_or(dae::DaeConstructionError::ShapeMismatch { span: value.span })?;
+    construction.types(|types| types.derived(value_type, provenance))
+}
+
+fn function_local_type<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    flat: &flat::Model,
+    local: &rumoca_core::FunctionParam,
+    values: &ShapeEnvironment,
+) -> Result<dae::ValueTypeId<'dae>, dae::DaeConstructionError> {
+    let name = VarName::new(&local.name);
+    if let Some(axes) = values.runtime_axes(&name) {
+        return runtime_function_value_type(construction, flat, local, axes);
+    }
+    let shape = values
+        .get(&name)
+        .ok_or(dae::DaeConstructionError::ShapeMismatch { span: local.span })?;
+    function_value_type(
+        construction,
+        flat,
+        local,
+        shape,
+        &mut HashSet::new(),
+        Some((values, &local.name)),
+    )
+}
+
 fn define_function<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     global_coordinates: &HashMap<VarName, Coordinate<'dae>>,
@@ -393,15 +443,8 @@ fn define_function<'dae>(
     }
     for local in &function.locals {
         let provenance = dae::DaeProvenance::source(local.span)?;
-        let shape = &certificate.values[&VarName::new(&local.name)];
-        let value_type = function_value_type(
-            construction,
-            functions.flat,
-            local,
-            shape,
-            &mut HashSet::new(),
-            Some((&certificate.values, &local.name)),
-        )?;
+        let value_type =
+            function_local_type(construction, functions.flat, local, &certificate.values)?;
         let value = construction.functions(|functions| {
             functions.local(
                 &reservation,

@@ -230,7 +230,7 @@ fn public_fmi_header_and_typed_extremum_functions_compile_and_execute() {
         .unwrap();
         let mut source = render_builtin(&renderer, "rmc_functions.c.jinja");
         source.push_str(&format!(
-            "\nint main(void) {{ double result=0.0; return rumoca_scalar_pure_0(NULL, &result, NULL) || result != {expected}; }}\n"
+            "\nint main(void) {{ double result=0.0; unsigned char* workspace=calloc(1, RMC_WORKSPACE_BYTES); if (!workspace) return 1; int status=rumoca_scalar_pure_0(NULL, &result, NULL, workspace + RMC_TYPED_WORKSPACE_OFFSET); free(workspace); return status || result != {expected}; }}\n"
         ));
         let path = dir.path().join("functions.c");
         std::fs::write(&path, source).unwrap();

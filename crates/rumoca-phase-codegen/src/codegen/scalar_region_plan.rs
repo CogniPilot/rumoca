@@ -178,12 +178,13 @@ impl Object for PlanRegionWithTargets {
                 region: Arc::clone(self),
             })),
             "register_count" => Some(Value::from(self.region.register_count())),
+            "register_extent" => Some(Value::from(self.region.register_count().max(1))),
             _ => None,
         }
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
-        Enumerator::Str(&["ops", "register_count"])
+        Enumerator::Str(&["ops", "register_count", "register_extent"])
     }
 }
 
@@ -351,8 +352,8 @@ mod tests {
                  {% endfor %}{% endfor %}|{{ fallback.ops|length }}\
                  |{{ arms[0].result.ops[1].output_index }}|{{ arms[5] is undefined }}"
             ),
-            "1|condition,result|ops,register_count:3;true;true;true;true\
-             |ops,register_count:1;true;true|2|0|true"
+            "1|condition,result|ops,register_count,register_extent:3;true;true;true;true\
+             |ops,register_count,register_extent:1;true;true|2|0|true"
         );
     }
 

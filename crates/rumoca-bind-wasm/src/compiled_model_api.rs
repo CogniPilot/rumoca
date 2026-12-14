@@ -6,9 +6,9 @@ use crate::{
 };
 use rumoca_compile::codegen::SolveTemplateRenderer;
 use rumoca_compile::codegen::targets::{
-    RenderedTargetFile, TargetBundle, TargetManifest, TargetTemplateIr, TargetTemplateSource,
-    parse_target_manifest, render_dae_target_files, validate_dae_target_capabilities,
-    validate_solve_target_capabilities_with_calls,
+    RenderedTargetFile, TargetBundle, TargetManifest, TargetStage, TargetTemplateIr,
+    TargetTemplateSource, parse_target_manifest, render_dae_target_files,
+    validate_dae_target_capabilities, validate_solve_target_capabilities_with_calls,
 };
 use rumoca_compile::compile::{
     CompilationResult, compile_phase_timing_stats, reset_compile_phase_timing_stats,
@@ -37,8 +37,23 @@ fn default_representations() -> Vec<Representation> {
 
 struct RetainedSolve {
     model: std::sync::Arc<rumoca_ir_solve::SolveModel>,
+    /// The Solve context alone, for a target that does not read the DAE.
     renderer: SolveTemplateRenderer,
+    /// The same Solve context plus the prepared DAE and its derived keys,
+    /// for a target that declares it reads the DAE (#1007).
+    renderer_with_dae: SolveTemplateRenderer,
     json: String,
+}
+
+impl RetainedSolve {
+    /// The renderer whose context holds exactly the stages `manifest` reads.
+    fn renderer_for(&self, manifest: &TargetManifest) -> &SolveTemplateRenderer {
+        if manifest.reads(TargetStage::Dae) {
+            &self.renderer_with_dae
+        } else {
+            &self.renderer
+        }
+    }
 }
 
 /// Checked artifacts owned by this WASM instance; call `free()` when replaced.
@@ -93,14 +108,17 @@ fn prepare_solve(compiled: &CompilationResult) -> Result<RetainedSolve, String> 
         rumoca_sim::lower_correlated_for_simulation_with_overrides(&compiled.dae, &options)
             .map_err(|error| error.to_string())?;
     let model = std::sync::Arc::new(lowered.model().clone());
-    let renderer =
-        SolveTemplateRenderer::new_owned_model_with_dae(model.clone(), lowered.prepared_dae())
+    let renderer = SolveTemplateRenderer::new_owned_model(model.clone(), None)
+        .map_err(|error| error.to_string())?;
+    let renderer_with_dae =
+        SolveTemplateRenderer::new_owned_model(model.clone(), Some(lowered.prepared_dae()))
             .map_err(|error| error.to_string())?;
     let wire = rumoca_sim::solve_model_wire(lowered.model()).map_err(|error| error.to_string())?;
     let json = serde_json::to_string(&wire).map_err(|error| error.to_string())?;
     Ok(RetainedSolve {
         model,
         renderer,
+        renderer_with_dae,
         json,
     })
 }
@@ -217,6 +235,7 @@ impl WasmCompiledModel {
         source: &impl TargetTemplateSource,
     ) -> Result<Vec<RenderedTargetFile>, WasmError> {
         let retained = self.retained_solve()?;
+        let renderer = retained.renderer_for(manifest);
         let capabilities = manifest
             .capabilities
             .as_ref()
@@ -231,8 +250,7 @@ impl WasmCompiledModel {
         )
         .map_err(|error| WasmError::new(error.to_string()))?;
         if capabilities.scalar_fallback == Some(true) {
-            retained
-                .renderer
+            renderer
                 .require_scalar_derivative_programs()
                 .map_err(|error| WasmError::new(error.to_string()))?;
         }
@@ -243,12 +261,10 @@ impl WasmCompiledModel {
                 let template = source
                     .template_source(&file.template)
                     .map_err(|error| WasmError::new(error.to_string()))?;
-                let path = retained
-                    .renderer
+                let path = renderer
                     .render_with_name(&file.path, &self.model_name)
                     .map_err(|error| WasmError::new(error.to_string()))?;
-                let content = retained
-                    .renderer
+                let content = renderer
                     .render_with_name(template.as_ref(), &self.model_name)
                     .map_err(|error| WasmError::new(error.to_string()))?;
                 Ok(RenderedTargetFile { path, content })

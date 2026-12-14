@@ -595,3 +595,50 @@ fn legacy_ledger(operation: &SolveOperation) -> Option<&'static str> {
         _ => None,
     }
 }
+
+impl super::TypedProgram {
+    /// A transition that edits a caller's carry cannot use ordinary register
+    /// aliases. Only the conditional arms reached by those edits inherit them.
+    pub(super) fn visit_host_frames(
+        &self,
+        visit: &mut impl FnMut(&Self, bool) -> Option<()>,
+    ) -> Option<()> {
+        self.visit_edited_frames(&[], visit)
+    }
+
+    fn visit_edited_frames(
+        &self,
+        edits: &[&fold_edit::FoldEdit],
+        visit: &mut impl FnMut(&Self, bool) -> Option<()>,
+    ) -> Option<()> {
+        visit(self, !edits.is_empty())?;
+        for (index, issued) in self.operations().iter().enumerate() {
+            let children = crate::visitor::nested_typed_programs(issued.operation());
+            let inherited = self.print_plan().child_edits(index, edits);
+            for (child, carries) in children.into_iter().zip(inherited) {
+                child.map_or(Some(()), |body| body.visit_edited_frames(&carries, visit))?;
+            }
+        }
+        Some(())
+    }
+}
+
+impl SolvePrintPlan {
+    /// Use the structural walk's child order. A fold has a continuation
+    /// then a transition. A conditional has its true then false body.
+    fn child_edits<'a>(
+        &'a self,
+        operation: usize,
+        edits: &[&'a fold_edit::FoldEdit],
+    ) -> [Vec<&'a fold_edit::FoldEdit>; 2] {
+        if let Some(transition) = self.fold_edits.get(&operation) {
+            return [Vec::new(), transition.iter().collect()];
+        }
+        let mut children = [Vec::new(), Vec::new()];
+        for [yes, no] in edits.iter().filter_map(|edit| edit.arms(operation)) {
+            children[0].push(yes);
+            children[1].push(no);
+        }
+        children
+    }
+}

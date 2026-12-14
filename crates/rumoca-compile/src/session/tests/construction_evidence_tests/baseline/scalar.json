@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 59,
+    "schema_version": 60,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -17,6 +17,7 @@
         {
           "scalar": "real",
           "dimensions": [],
+          "runtime_axes": null,
           "record_name": null,
           "record_fields": []
         }
