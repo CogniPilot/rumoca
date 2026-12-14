@@ -128,6 +128,145 @@ fn same_primal_backend(
     }
 }
 
+/// The state derivative only has a whole-output execution entry.
+#[derive(Clone)]
+pub(in crate::runtime::solve_runtime) enum DerivativePrimal {
+    Compact(Rc<CompactDerivativePrimal>),
+    Scalar(Box<EvaluationPrimal>),
+}
+
+pub(in crate::runtime::solve_runtime) struct CompactDerivativePrimal {
+    code: Rc<dyn CompiledSolveExpression>,
+    output_count: usize,
+    spans: Box<[rumoca_core::Span]>,
+    scratch: RefCell<Vec<f64>>,
+}
+
+impl DerivativePrimal {
+    pub(in crate::runtime::solve_runtime) fn prepare(
+        continuous: &solve::ContinuousSolveSystem,
+        backend: Option<&Rc<dyn SolveExecutionBackend>>,
+        primary: Option<&Self>,
+    ) -> Result<Self, EvalSolveError> {
+        const LABEL: &str = "derivative_rhs";
+        let compute = &continuous.derivative_rhs;
+        let native = primary.is_none()
+            && continuous.reduced_chart_set.is_empty()
+            && affine_derivative_source(compute);
+        if let (true, Some(backend)) = (native, backend) {
+            let mut spans = Vec::new();
+            for node in &compute.nodes {
+                match node {
+                    solve::ComputeNode::ScalarPrograms(rows) => spans.extend(rows.program_spans()),
+                    _ => spans.extend(compute_node_span(node)),
+                }
+            }
+            let compiled = backend.compile_compute_expression(compute);
+            if let Some(code) = required_compiled(LABEL, &spans, compiled)? {
+                return Ok(Self::Compact(Rc::new(CompactDerivativePrimal {
+                    code,
+                    output_count: compute.len()?,
+                    spans: spans.into_boxed_slice(),
+                    scratch: RefCell::default(),
+                })));
+            }
+        }
+        let primary = match primary {
+            Some(Self::Scalar(owner)) => Some(owner.as_ref()),
+            _ => None,
+        };
+        let scalar = to_scalar_program_block(compute)?;
+        let attempt_compact = !native || backend.is_none();
+        EvaluationPrimal::prepare(
+            LABEL,
+            scalar,
+            attempt_compact.then_some(compute),
+            backend,
+            primary,
+        )
+        .map(Box::new)
+        .map(Self::Scalar)
+    }
+
+    pub(in crate::runtime::solve_runtime) fn scalar_source(
+        &self,
+    ) -> Option<&solve::ScalarProgramBlock> {
+        match self {
+            Self::Compact(_) => None,
+            Self::Scalar(owner) => Some(owner.source.block()),
+        }
+    }
+
+    pub(in crate::runtime::solve_runtime) fn eval(
+        &self,
+        point: RowEvalPoint<'_>,
+        context: RowEvalContext<'_>,
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        match self {
+            Self::Compact(owner) => selected_programs::call_whole_staged(
+                owner.output_count,
+                &owner.scratch,
+                out,
+                |staged| {
+                    owner
+                        .code
+                        .call(
+                            point.y,
+                            point.p,
+                            point.t,
+                            context.external_tables.unwrap_or(&[]),
+                            staged,
+                        )
+                        .map_err(|error| {
+                            admitted_compiled_error(
+                                "whole compiled expression",
+                                &owner.spans,
+                                error,
+                            )
+                        })
+                },
+            ),
+            Self::Scalar(owner) => owner.eval(point, context, out),
+        }
+    }
+
+    pub(in crate::runtime::solve_runtime) fn reference(&self) -> Option<ReferenceEvaluation<'_>> {
+        match self {
+            Self::Compact(_) => None,
+            Self::Scalar(owner) => owner.reference(),
+        }
+    }
+}
+
+// Scalar boundaries have their existing bodies. Dense nodes still use their
+// established gradient certificate and alternate charts still share row edits.
+fn affine_derivative_source(block: &solve::ComputeBlock) -> bool {
+    let mut any_affine = false;
+    for node in &block.nodes {
+        match node {
+            solve::ComputeNode::Map { .. } | solve::ComputeNode::AffineStencil { .. } => {
+                any_affine = true
+            }
+            solve::ComputeNode::ScalarPrograms(_) => {}
+            solve::ComputeNode::MatMul { .. } | solve::ComputeNode::LinSolve { .. } => {
+                return false;
+            }
+        }
+    }
+    any_affine
+}
+
+fn compute_node_span(node: &solve::ComputeNode) -> Option<rumoca_core::Span> {
+    match node {
+        solve::ComputeNode::ScalarPrograms(rows) => rows.first_source_span(),
+        solve::ComputeNode::Map { span, .. }
+        | solve::ComputeNode::AffineStencil { span, .. }
+        | solve::ComputeNode::MatMul { span, .. }
+        | solve::ComputeNode::LinSolve { span, .. } => Some(*span),
+    }
+}
+
 pub(in crate::runtime::solve_runtime) struct ReferenceEvaluation<'source> {
     source: &'source PreparedEvaluationBlock,
 }
@@ -174,13 +313,7 @@ impl DerivativeDirectional {
             let spans = block
                 .nodes
                 .iter()
-                .filter_map(|node| match node {
-                    solve::ComputeNode::ScalarPrograms(rows) => rows.first_source_span(),
-                    solve::ComputeNode::Map { span, .. }
-                    | solve::ComputeNode::AffineStencil { span, .. }
-                    | solve::ComputeNode::MatMul { span, .. }
-                    | solve::ComputeNode::LinSolve { span, .. } => Some(*span),
-                })
+                .filter_map(compute_node_span)
                 .collect::<Vec<_>>();
             if let Some(code) = support::required_compiled(LABEL, &spans, compiled)? {
                 let source = PreparedComputeBlock::new_with_label(block, LABEL)?;

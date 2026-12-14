@@ -89,7 +89,7 @@ impl ReferenceReverseExecution<'_> {
         let derivative = self
             .view
             .scalar
-            .derivative_scalar
+            .derivative_primal
             .reference()
             .ok_or_else(|| {
                 RuntimeSolveError::solve_ir(
@@ -250,7 +250,7 @@ impl ReferenceReverseExecution<'_> {
         let derivative = self
             .view
             .scalar
-            .derivative_scalar
+            .derivative_primal
             .reference()
             .ok_or_else(|| {
                 RuntimeSolveError::solve_ir(

@@ -1607,7 +1607,7 @@ impl ScalarExecutionView<'_> {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         validate_derivative_output_len(out, self.state_count)?;
-        self.scalar.derivative_scalar.eval(
+        self.scalar.derivative_primal.eval(
             RowEvalPoint {
                 y: solver_y,
                 p: params,
@@ -1637,7 +1637,7 @@ impl ScalarExecutionView<'_> {
         if let Some(result) = self.try_complete_kinematic(t, solver_y, params, rows, out) {
             return result;
         }
-        self.scalar.derivative_scalar.eval(
+        self.scalar.derivative_primal.eval(
             RowEvalPoint {
                 y: solver_y,
                 p: params,

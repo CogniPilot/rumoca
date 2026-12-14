@@ -4,7 +4,9 @@ mod analysis;
 mod evaluation;
 mod reference;
 pub(super) use analysis::ProgramAnalysis;
-pub(super) use evaluation::{DerivativeDirectional, EvaluationDirectional, EvaluationPrimal};
+#[cfg(test)]
+pub(super) use evaluation::EvaluationPrimal;
+pub(super) use evaluation::{DerivativeDirectional, DerivativePrimal, EvaluationDirectional};
 use selected_programs::{CompleteExpression, CompleteJacobian};
 
 #[derive(Clone)]
