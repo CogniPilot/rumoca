@@ -149,8 +149,14 @@ impl Walk<'_> {
                     otherwise,
                     ..
                 } => {
+                    // A scalar guard output, like a scalar register, is a
+                    // local of the program the chain is in; an array output
+                    // keeps a member.
                     for (arm, branch) in else_ifs.iter().enumerate() {
                         for (output, value_type) in branch.guard().outputs().iter().enumerate() {
+                            if extent(value_type) == 1 {
+                                continue;
+                            }
                             self.push(
                                 SolveFrameMemberKind::ConditionalGuard {
                                     operation,

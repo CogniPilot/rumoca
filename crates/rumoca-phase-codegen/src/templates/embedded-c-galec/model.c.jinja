@@ -239,23 +239,34 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
     form, and are joined inside out with the same trim and indent, so the C
     is identical to it. -#}
 {#- An `if`/`elseif` chain. Each guard runs in the `else` of every earlier
-    test and writes its Boolean and the captures it rebinds to the frame
-    members Solve issues for it (`conditional_guard`). Every region reads each
+    test and writes its Boolean and the captures it rebinds: an array to the
+    frame member Solve issues for it (`conditional_guard`), a scalar to a C
+    local declared ahead of the chain, as a scalar register is. Every region reads each
     capture position from the source Solve resolved for it (`guard_reads`,
     `body_reads`; the last arm's `body_reads` for `otherwise`): the chain's
     capture or a guard output. The chain is flat, so it renders in one loop,
     and the `else` blocks close together at the end. -#}
+{#- Output `output` of the guard of arm `arm`: a scalar is a C local, an
+    array the frame member Solve issued. -#}
+{%- macro guard_output(op, child, arm, output) -%}
+{{ (child | replace("ctx->", "") if count(op.else_ifs[arm].guard.outputs[output])|int == 1 else child) ~ "g" ~ arm ~ "_" ~ output }}
+{%- endmacro -%}
 {%- macro conditional_chain(op, prog, child, P, mode, inputs, outputs, fault, run) -%}
 {%- set names = namespace(captured=[], targets=[], reads=[]) -%}
 {%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
 {%- for destination in op.destinations -%}{%- set names.targets = names.targets + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- endfor -%}
+{%- for arm in op.else_ifs -%}{%- set k = loop.index0 -%}{%- for ty in arm.guard.outputs -%}
+{%- if count(ty)|int == 1 %}
+{{ ctype(ty) }} {{ guard_output(op, child, k, loop.index0) }}[1] = {0};
+{%- endif -%}
+{%- endfor -%}{%- endfor %}
 if ({{ rn(prog, P, op.condition, mode, inputs, outputs) }}[0]) {{ program(op.if_true.body, child ~ "t", "region", names.captured, names.targets, fault, run) | trim }} else {
 {%- for arm in op.else_ifs %}
 {%- set k = loop.index0 -%}
 {%- set returned = namespace(names=[], guard=[], body=[]) -%}
-{%- for _ in arm.guard.outputs -%}{%- set returned.names = returned.names + [child ~ "g" ~ k ~ "_" ~ loop.index0] -%}{%- endfor %}
-{%- for source in arm.guard_reads -%}{%- set returned.guard = returned.guard + [names.captured[loop.index0] if source == "capture" else child ~ "g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] -%}{%- endfor %}
-{%- for source in arm.body_reads -%}{%- set returned.body = returned.body + [names.captured[loop.index0] if source == "capture" else child ~ "g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] -%}{%- endfor %}
+{%- for _ in arm.guard.outputs -%}{%- set returned.names = returned.names + [guard_output(op, child, k, loop.index0)] -%}{%- endfor %}
+{%- for source in arm.guard_reads -%}{%- set returned.guard = returned.guard + [names.captured[loop.index0] if source == "capture" else guard_output(op, child, source.rebind.arm, source.rebind.output)] -%}{%- endfor %}
+{%- for source in arm.body_reads -%}{%- set returned.body = returned.body + [names.captured[loop.index0] if source == "capture" else guard_output(op, child, source.rebind.arm, source.rebind.output)] -%}{%- endfor %}
 {{ program(arm.guard.body, child ~ "g" ~ k, "region", returned.guard, returned.names, fault, run) | trim }}
 if ({{ returned.names[0] }}[0]) {{ program(arm.body.body, child ~ "b" ~ k, "region", returned.body, names.targets, fault, run) | trim }} else {
 {%- set names.reads = returned.body -%}
