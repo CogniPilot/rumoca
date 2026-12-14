@@ -11,7 +11,7 @@ pub(super) struct CanonicalScalarProgram<'a> {
     pub(super) span: rumoca_core::Span,
 }
 
-pub(super) struct CanonicalScalarProgramCatalog<'a> {
+pub(crate) struct CanonicalScalarProgramCatalog<'a> {
     programs: Vec<CanonicalScalarProgram<'a>>,
     positions: IndexMap<usize, OutputRowPosition>,
     output_ranges: Vec<Range<usize>>,
@@ -19,7 +19,7 @@ pub(super) struct CanonicalScalarProgramCatalog<'a> {
 }
 
 impl<'a> CanonicalScalarProgramCatalog<'a> {
-    pub(super) fn construct(block: &'a solve::ComputeBlock) -> Result<Self, EvalSolveError> {
+    pub(crate) fn construct(block: &'a solve::ComputeBlock) -> Result<Self, EvalSolveError> {
         let first_span = block.nodes.iter().find_map(compute_node_span);
         let mut programs = Vec::new();
         let mut positions = IndexMap::new();
@@ -59,6 +59,19 @@ impl<'a> CanonicalScalarProgramCatalog<'a> {
         &self.positions
     }
 
+    pub(crate) fn output_position(&self, output: usize) -> Option<(usize, usize)> {
+        let position = self.positions.get(&output)?;
+        Some((position.program_index, position.output_offset))
+    }
+
+    pub(crate) fn program_with_span(
+        &self,
+        index: usize,
+    ) -> (&[solve::LinearOp], rumoca_core::Span) {
+        let program = &self.programs[index];
+        (program.operations, program.span)
+    }
+
     pub(super) fn produces_output(&self, output: usize) -> bool {
         self.output_ranges
             .iter()
@@ -69,7 +82,7 @@ impl<'a> CanonicalScalarProgramCatalog<'a> {
         self.first_span
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.programs.len()
     }
 }

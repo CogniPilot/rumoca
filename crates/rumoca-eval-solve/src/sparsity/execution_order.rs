@@ -12,14 +12,18 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use rumoca_core::Span;
 use rumoca_ir_solve::{
-    AlgebraicProjectionBlock, ComputeNode, ImplicitRowTargets, IndexIntervals, ProjectionBlocks,
-    ProjectionStage, ScalarProgramBlock, ScalarSlot, SolveProblem, StructuralPattern,
+    AlgebraicProjectionBlock, ComputeBlock, ComputeNode, ImplicitRowTargets, IndexIntervals,
+    LinearOp, ProjectionBlocks, ProjectionStage, ScalarProgramBlock, ScalarSlot, SolveProblem,
+    StructuralPattern,
 };
 
+use crate::refresh_plan::CanonicalScalarProgramCatalog;
 use crate::{EvalSolveError, to_scalar_program_block};
 
 /// Reorder the algebraic projection blocks so the targets a block's execution
@@ -42,16 +46,8 @@ pub fn order_algebraic_projection_by_execution_reads(
     if stages.len() < 2 {
         return Ok(Vec::new());
     }
-    let rhs = &problem.continuous.implicit_rhs;
-    let scalarized;
-    let source = match rhs.nodes.as_slice() {
-        [ComputeNode::ScalarPrograms(programs)] => programs,
-        _ => {
-            scalarized = to_scalar_program_block(rhs)?;
-            &scalarized
-        }
-    };
-    let reads = program_reads(stages, source)?;
+    let source = ProjectionReadSource::new(&problem.continuous.implicit_rhs)?;
+    let reads = program_reads(stages, &source)?;
     let read = |row| {
         let (program, offset) = source.output_position(row)?;
         reads.get(program)?.at(offset)
@@ -87,6 +83,54 @@ pub fn order_algebraic_projection_by_execution_reads(
     Ok(coupled_rows)
 }
 
+/// Use canonical program placement for split scalar nodes. Only tensor
+/// sources need the scalar evaluator boundary.
+enum ProjectionReadSource<'a> {
+    Block(Cow<'a, ScalarProgramBlock>),
+    Catalog(CanonicalScalarProgramCatalog<'a>),
+}
+
+impl<'a> ProjectionReadSource<'a> {
+    fn new(rhs: &'a ComputeBlock) -> Result<Self, EvalSolveError> {
+        match rhs.nodes.as_slice() {
+            [ComputeNode::ScalarPrograms(programs)] => Ok(Self::Block(Cow::Borrowed(programs))),
+            nodes
+                if nodes
+                    .iter()
+                    .all(|node| matches!(node, ComputeNode::ScalarPrograms(_))) =>
+            {
+                rhs.validate_shape_contract("algebraic projection reads")?;
+                CanonicalScalarProgramCatalog::construct(rhs).map(Self::Catalog)
+            }
+            _ => Ok(Self::Block(Cow::Owned(to_scalar_program_block(rhs)?))),
+        }
+    }
+
+    fn output_position(&self, row: usize) -> Option<(usize, usize)> {
+        match self {
+            Self::Block(block) => block.output_position(row),
+            Self::Catalog(catalog) => catalog.output_position(row),
+        }
+    }
+
+    fn program_count(&self) -> usize {
+        match self {
+            Self::Block(block) => block.programs().len(),
+            Self::Catalog(catalog) => catalog.len(),
+        }
+    }
+
+    fn program_with_span(&self, index: usize) -> (&[LinearOp], Option<Span>) {
+        match self {
+            Self::Block(block) => (&block.programs()[index], block.program_span(index)),
+            Self::Catalog(catalog) => {
+                let (program, span) = catalog.program_with_span(index);
+                (program, Some(span))
+            }
+        }
+    }
+}
+
 /// A native store executes all lanes together. Explicit row assignments own
 /// one output's value dependencies and the obligations of its source program.
 enum ExecutionReads {
@@ -105,23 +149,22 @@ impl ExecutionReads {
 
 fn program_reads(
     stages: &[ProjectionStage],
-    source: &ScalarProgramBlock,
+    source: &ProjectionReadSource<'_>,
 ) -> Result<Vec<ExecutionReads>, EvalSolveError> {
     let ranged_programs = stages
         .iter()
         .filter_map(|stage| match stage {
             ProjectionStage::SingletonDeclarationRun {
                 first_row, storage, ..
-            } if storage.scalar_count > 0 => source.program_index_for_output(*first_row),
+            } if storage.scalar_count > 0 => source
+                .output_position(*first_row)
+                .map(|(program, _)| program),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
-    source
-        .programs()
-        .iter()
-        .enumerate()
-        .map(|(index, program)| {
-            let span = source.program_span(index);
+    (0..source.program_count())
+        .map(|index| {
+            let (program, span) = source.program_with_span(index);
             if ranged_programs.contains(&index) {
                 StructuralPattern::derive_execution_y_dependency_ranges(program, span)
                     .map(ExecutionReads::Whole)

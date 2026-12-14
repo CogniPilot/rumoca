@@ -60,7 +60,7 @@ use rumoca_ir_solve::{
     RefreshRowSelection, RefreshRows, RefreshStage,
 };
 use schedule::build_refresh_stages;
-use source_catalog::CanonicalScalarProgramCatalog;
+pub(crate) use source_catalog::CanonicalScalarProgramCatalog;
 use target_catalog::{ExactAssignmentAccess, TargetAssignmentCatalog};
 
 pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshPlan) {
