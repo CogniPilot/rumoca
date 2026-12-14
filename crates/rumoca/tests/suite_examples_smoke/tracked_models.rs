@@ -17,6 +17,7 @@ enum DemoLibrary {
 const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("ACA01.mo", "ACA01", Some(DemoLibrary::Rumoca)),
     ("ACA02.mo", "ACA02", Some(DemoLibrary::Rumoca)),
+    ("ACA05.mo", "ACA05", None),
     ("Ball.mo", "Ball", None),
     ("Circuit.mo", "Circuit.Test", None),
     ("FmiTensorDecay.mo", "FmiTensorDecay", None),
@@ -107,8 +108,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 15);
-    assert_eq!(EXAMPLES.len(), 17);
+    assert_eq!(expected.len(), 16);
+    assert_eq!(EXAMPLES.len(), 18);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {
