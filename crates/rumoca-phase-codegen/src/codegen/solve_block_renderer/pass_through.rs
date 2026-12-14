@@ -282,13 +282,13 @@ mod tests {
         json!({ "operation": "store", "slot": slot, "source": source })
     }
 
-    fn parent(if_true: Value, if_false: Value, types: Vec<Value>) -> Value {
+    fn parent(if_true: Value, otherwise: Value, types: Vec<Value>) -> Value {
         json!({
             "register_types": types,
             "operations": [op(json!({
                 "operation": "conditional", "condition": 4,
                 "captures": [0, 1], "destinations": [2, 3],
-                "if_true": { "body": if_true }, "if_false": { "body": if_false },
+                "if_true": { "body": if_true }, "otherwise": { "body": otherwise },
             }))],
         })
     }
@@ -334,7 +334,7 @@ mod tests {
             vec![false, true, false, false]
         );
         assert_eq!(
-            flagged(&program, "if_false"),
+            flagged(&program, "otherwise"),
             vec![false, true, false, false]
         );
     }
@@ -382,7 +382,7 @@ mod tests {
             op(json!({
                 "operation": "conditional", "condition": 9,
                 "captures": captures, "destinations": destinations,
-                "if_true": { "body": copy() }, "if_false": { "body": copy() },
+                "if_true": { "body": copy() }, "otherwise": { "body": copy() },
             }))
         };
         let mut program = json!({

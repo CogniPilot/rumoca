@@ -126,7 +126,7 @@ fn linked_typed_entries_prune_nested_results_and_keep_executed_faults() {
         conditional["operation"]["unused_captures"],
         serde_json::json!([false, false, false, true])
     );
-    let branch = &conditional["operation"]["if_false"]["body"];
+    let branch = &conditional["operation"]["otherwise"]["body"];
     assert!(
         branch["operations"]
             .as_array()
@@ -170,7 +170,7 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
             .unwrap();
         let body = &owner["body"];
         assert!(body["storage"]["host_workspace"]["child_offset"].is_u64());
-        let branch = &operation(owner, "conditional")["operation"]["if_false"]["body"];
+        let branch = &operation(owner, "conditional")["operation"]["otherwise"]["body"];
         assert!(branch["storage"]["host_workspace"]["child_offset"].is_u64());
     }
     let mut environment = super::super::super::create_environment();

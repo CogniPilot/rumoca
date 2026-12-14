@@ -27,7 +27,7 @@ pub use frame::{
 use storage::{StorageInputs, StorageLayout};
 
 /// Everything a C printer reads beside the program: the loads read in place,
-/// the else-if chains and the storage decisions specific to printing.
+/// the region links of nested conditionals and the storage decisions specific to printing.
 ///
 /// Solve IR issues it, from the program alone, but only a printer reads it,
 /// so it is built on first use rather than with every program: simulation,
@@ -35,7 +35,7 @@ use storage::{StorageInputs, StorageLayout};
 #[derive(Debug, Clone)]
 pub(super) struct PrintLayout {
     alias_of: Box<[Option<usize>]>,
-    else_chains: Box<[Option<SolveElseLink>]>,
+    region_links: Box<[Option<SolveRegionLink>]>,
     storage_layout: StorageLayout,
     constant_tables: ConstantTables,
 }
@@ -53,7 +53,7 @@ impl PrintLayout {
             &*program.operations,
         );
         let alias_of = aliased_loads(slots, register_types, operations);
-        let else_chains = else_chains(operations)?;
+        let region_links = region_links(operations)?;
         let storage_layout = serde_json::to_value(&program.assigned_states)
             .and_then(|assigned_states| {
                 StorageLayout::of(&StorageInputs {
@@ -68,7 +68,7 @@ impl PrintLayout {
             .map_err(|error| format!("print layout: {error}"))?;
         Ok(Self {
             alias_of,
-            else_chains,
+            region_links,
             storage_layout,
             constant_tables: ConstantTables::of(program),
         })
@@ -157,7 +157,7 @@ impl Serialize for TypedProgram {
             #[serde(serialize_with = "storage_plan::derived")]
             static_offsets: &'a [Option<u32>],
             #[serde(serialize_with = "storage_plan::derived")]
-            else_chains: PrintLayoutTable<'a, Box<[Option<SolveElseLink>]>>,
+            region_links: PrintLayoutTable<'a, Box<[Option<SolveRegionLink>]>>,
             #[serde(serialize_with = "storage_plan::derived")]
             storage_layout: PrintLayoutTable<'a, StorageLayout>,
             #[serde(serialize_with = "storage_plan::derived")]
@@ -173,7 +173,7 @@ impl Serialize for TypedProgram {
             print: &self.print,
             alias_of: PrintLayoutTable::new(self, |layout| &layout.alias_of),
             static_offsets: self.storage_plan().element_offsets(),
-            else_chains: PrintLayoutTable::new(self, |layout| &layout.else_chains),
+            region_links: PrintLayoutTable::new(self, |layout| &layout.region_links),
             storage_layout: PrintLayoutTable::new(self, |layout| &layout.storage_layout),
             constant_tables: PrintLayoutTable::new(self, |layout| &layout.constant_tables),
         }
@@ -219,26 +219,33 @@ pub(super) fn aliased_loads(
     aliases.into_boxed_slice()
 }
 
-/// The else-if chain a binary conditional starts: its `otherwise` body holds
-/// exactly one top-level conditional, at `link`, that is binary too, and
-/// `depth` counts the links of the chain. A conditional with `elseif` arms is
-/// never a link: a chain prints each link's two regions only. A printer prints the chain iteratively instead of nesting one call
-/// per link (#483: an entry-wise matrix built in a loop nests dozens).
+/// The chain of nested conditionals a conditional starts: of its regions, in
+/// [`conditional_regions`](super::conditional_regions) order, the one at
+/// `region`, and of that region's top-level conditionals the one at `link`,
+/// whose own chain is deepest, the last on a tie, so an else-if chain links
+/// through its `otherwise`; `depth` counts the links of the chain. Every
+/// other conditional prints in its region's text and starts its own chain. A printer prints the chain
+/// iteratively instead of nesting one call per link, wherever in the region
+/// tree the nesting sits: an entry-wise matrix built in a loop nests dozens of
+/// else tails (#483), and a condition that is itself an `elseif` chain nests
+/// one guard per level (#1011).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub(super) struct SolveElseLink {
+pub(super) struct SolveRegionLink {
+    region: usize,
     link: usize,
     depth: u64,
 }
 
-/// Per operation: the else-if chain a conditional starts, if any. A link's
+/// Per operation: the region link a conditional starts, if any. A link's
 /// depth reads the chain its target body issues.
-fn else_chains(
+fn region_links(
     operations: &[SolveSpannedOperation],
-) -> Result<Box<[Option<SolveElseLink>]>, PrintLayoutError> {
+) -> Result<Box<[Option<SolveRegionLink>]>, PrintLayoutError> {
     operations
         .iter()
         .map(|spanned| {
             let SolveOperation::Conditional {
+                if_true,
                 else_ifs,
                 otherwise,
                 ..
@@ -246,29 +253,27 @@ fn else_chains(
             else {
                 return Ok(None);
             };
-            if !else_ifs.is_empty() {
-                return Ok(None);
-            }
-            let body = otherwise.body();
-            let mut nested = body.operations().iter().enumerate().filter(|(_, issued)| {
-                matches!(issued.operation(), SolveOperation::Conditional { .. })
-            });
-            let Some((link, issued)) = nested.next() else {
-                return Ok(None);
-            };
-            if nested.next().is_some()
-                || matches!(
-                    issued.operation(),
-                    SolveOperation::Conditional { else_ifs, .. } if !else_ifs.is_empty()
-                )
+            let mut chosen: Option<SolveRegionLink> = None;
+            for (region, program) in super::conditional_regions(if_true, else_ifs, otherwise)
+                .map(|region| region.body())
+                .enumerate()
             {
-                return Ok(None);
+                let layout = program.print_layout()?;
+                for (link, issued) in program.operations().iter().enumerate() {
+                    if !matches!(issued.operation(), SolveOperation::Conditional { .. }) {
+                        continue;
+                    }
+                    let depth = layout.region_links[link].map_or(0, |inner| inner.depth) + 1;
+                    if chosen.is_none_or(|best| depth >= best.depth) {
+                        chosen = Some(SolveRegionLink {
+                            region,
+                            link,
+                            depth,
+                        });
+                    }
+                }
             }
-            let depth = body.print_layout()?.else_chains[link].map_or(0, |inner| inner.depth);
-            Ok(Some(SolveElseLink {
-                link,
-                depth: depth + 1,
-            }))
+            Ok(chosen)
         })
         .collect()
 }

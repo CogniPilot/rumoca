@@ -270,15 +270,18 @@ fn construction_holds_a_guard_to_its_declared_rebinds() {
 }
 
 /// A guard whose condition is itself an `elseif` chain whose guard is
-/// another, `depth` deep, counting every time a guard is built.
+/// another, `depth` deep, counting every time a guard is built and stopping
+/// at the first build past `limit`.
 fn nested_guard<'r>(
     region: &mut TypedProgramBuilder<'r>,
     inputs: &[ProgramSlot<'r>],
     outputs: &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
     depth: usize,
     built: &std::cell::Cell<usize>,
+    limit: usize,
 ) -> Result<(), SolveProgramConstructionError> {
     built.set(built.get() + 1);
+    assert!(built.get() <= limit, "guard built {} times", built.get());
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let c = region.load(inputs[0], span(120))?;
     let taken = if depth == 0 {
@@ -289,7 +292,9 @@ fn nested_guard<'r>(
             &[],
             vec![boolean.clone()],
             span(121),
-            |region, inputs, outputs| nested_guard(region, inputs, outputs, depth - 1, built),
+            |region, inputs, outputs| {
+                nested_guard(region, inputs, outputs, depth - 1, built, limit)
+            },
             pass,
         )?;
         region.conditional_chain(c, &[c], vec![arm], vec![boolean], span(121), pass, pass)?[0]
@@ -316,7 +321,9 @@ fn a_guard_nested_in_guards_is_built_once_per_level() {
                     &[],
                     vec![boolean.clone()],
                     span(121),
-                    |region, inputs, outputs| nested_guard(region, inputs, outputs, DEPTH, &built),
+                    |region, inputs, outputs| {
+                        nested_guard(region, inputs, outputs, DEPTH, &built, DEPTH + 1)
+                    },
                     pass,
                 )?;
                 let selected = builder.conditional_chain(
