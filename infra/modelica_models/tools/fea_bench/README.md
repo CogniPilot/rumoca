@@ -27,7 +27,7 @@ The benchmark covers planar linear static bending and these two tool workflows. 
 
 The historical native Rumoca executable has SHA-256 `386a685bf49cea789e15a95547ed72b17e6f1bd657c9f1a01ffcb3180e9b18e1`. The official x86-64 Julia archive has SHA-256 `0f2e18c8dea60a2c8711d089cd9612f7a8df394b89e5208096fe5867647e0908`. [Deck and Julia lockfile checksums](./openjfem-inputs.sha256)
 
-The interactive guide uses a persistent CPU WebAssembly session. After setup, 50 browser slider updates measured a median of **1.30 ms** from input dispatch through reading the solved nodal values and drawing the contour (0.80–4.80 ms). Waiting for two animation-frame callbacks to observe a completed browser frame took a median of **33.20 ms** (32.20–34.10 ms) in Chromium. These are browser measurements. The 0.637 ms value in the CPU benchmark is the native CLI round trip for three requested values.
+The interactive guide uses a persistent CPU WebAssembly session. After setup, 50 Chromium slider updates measured a median of **0.85 ms** for setting the input and reading the solved nodal values (0.50–1.30 ms). The complete input handler through drawing the contour took **1.10 ms** (0.80–1.70 ms). Observing the rendered update after two animation-frame callbacks took **33.10 ms** (32.80–33.40 ms). The visible compute-time readout measures the first interval. The 0.637 ms value in the paired table is the native CLI round trip for three requested values.
 
 ## Why the first Rumoca solve takes longer
 
