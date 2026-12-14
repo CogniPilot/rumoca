@@ -5,8 +5,8 @@ version = "1"
 task = "simulate"
 
 [model]
-file = "../models/ACA01Guide.mo"
-name = "ACA01Guide"
+file = "../models/ACA01.mo"
+name = "ACA01"
 
 [sim]
 solver = "rk-like"

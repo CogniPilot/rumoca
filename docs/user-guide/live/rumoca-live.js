@@ -1709,6 +1709,7 @@ self.onmessage = async (event) => {
         };
         return {
             overrides: initialOverrides,
+            staticInput: widget?.staticInputSession?.input,
             parameter(name, fallback = NaN) {
                 const liveOverrides = widget
                     ? { ...widget.structuralParams, ...widget.paramOverrides }
@@ -2058,6 +2059,7 @@ self.onmessage = async (event) => {
         const liveDirectives = parseLiveDirectives(originalSource);
         let sourceUrl = liveDirectives.source || '';
         const scenarioUrl = liveDirectives.scenario || '';
+        const staticInputName = liveDirectives['static-input'];
         let sourceLoading = Boolean(sourceUrl || scenarioUrl);
         let modelOverride = liveDirectives.model || '';
         const directiveSourceOnly = liveDirectives.mode === 'source';
@@ -2371,6 +2373,7 @@ self.onmessage = async (event) => {
             liveInputs: {},
             plotSeries: null,
             tunerInputs: [],
+            staticInputSession: null,
             languageServicesActive: false,
             diagnosticsTimer: null,
             diagnosticsSubscription: null,
@@ -2548,6 +2551,64 @@ self.onmessage = async (event) => {
             if (!widget.busy) {
                 stopBtn.disabled = true;
             }
+        }
+
+        function disposeStaticInputSession() {
+            const active = widget.staticInputSession;
+            if (active) {
+                widget.staticInputSession = null;
+                if (active.slider) active.slider.disabled = true;
+                active.session.free();
+            }
+        }
+
+        if (staticInputName) {
+            const invalidateStaticInput = () => {
+                disposeStaticInputSession();
+                widget.activeRun?.abort();
+            };
+            editor.onChange(invalidateStaticInput);
+            solverSelect.addEventListener('change', invalidateStaticInput);
+        }
+
+        async function renderStaticInput(wasm, source, model, solver, dt, signal) {
+            const started = performance.now();
+            const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
+            const options = JSON.stringify({
+                dt, solver, atol: scenarioConfig?.sim?.atol ?? 0,
+                rtol: scenarioConfig?.sim?.rtol ?? 0,
+                parameters: widget.scenarioParameterOverrides(),
+            });
+            const key = JSON.stringify([source, model, sourceRootCacheUrl, options]);
+            if (widget.staticInputSession?.key !== key) {
+                disposeStaticInputSession();
+                const runtime = await loadRuntimeDriver();
+                await runtime.ensureParsedSourceRootCache(wasm, sourceRootCacheUrl);
+                throwIfAborted(signal);
+                const session = wasm.WasmSimulationSession.withInteractiveConfiguration(source, model, options);
+                if (!JSON.parse(session.input_names()).includes(staticInputName)) {
+                    session.free();
+                    throw new Error(`The model has no input named ${staticInputName}.`);
+                }
+                const active = {key, session, slider: null};
+                active.input = {
+                    get: () => session.get(staticInputName),
+                    set: (value) => session.set_input(staticInputName, value),
+                    values: (names) => session.read_values(JSON.stringify(names)),
+                    register: (slider) => { active.slider = slider; },
+                };
+                widget.staticInputSession = active;
+            }
+            const session = widget.staticInputSession.session;
+            const snapshot = JSON.parse(session.state_json());
+            const names = Object.keys(snapshot.values);
+            await renderRunResult({
+                payload: {
+                    names,
+                    allData: [[snapshot.time], ...names.map(name => [snapshot.values[name]])],
+                },
+            });
+            widget.setStatus(`Static CPU session ready · ${(performance.now() - started).toFixed(0)} ms`);
         }
 
         function stopCurrentRun() {
@@ -2771,6 +2832,7 @@ self.onmessage = async (event) => {
         async function applyScenarioText(nextText, options = {}) {
             const rerenderSettings = options?.rerenderSettings !== false;
             const parsed = await parseScenarioTextWithWasm(nextText);
+            disposeStaticInputSession();
             scenarioText = nextText;
             scenarioConfig = parsed.config || {};
             scenarioDescriptor = parsed.descriptor || {};
@@ -3155,6 +3217,9 @@ self.onmessage = async (event) => {
             const solver = trimMaybeString(sim.solver).toLowerCase() || solverSelect.value || 'auto';
             const tEnd = Number.isFinite(sim.t_end) ? sim.t_end : 0;
             const dt = Number.isFinite(sim.dt) ? sim.dt : 0;
+            if (staticInputName) {
+                return renderStaticInput(wasm, source, model, solver, dt, signal);
+            }
             if (scenarioWantsInputRuntime(null)) {
                 setPhase('Loading 3D viewer and model libraries', null);
                 const [interactiveRuntime, THREE, scriptText, sourceRootCacheUrl] = await Promise.all([
@@ -3690,6 +3755,7 @@ self.onmessage = async (event) => {
                 return;
             }
             stopCurrentRun();
+            disposeStaticInputSession();
             editor.setValue(originalSource);
             if (widget.vizEditor) {
                 widget.vizEditor.reset();

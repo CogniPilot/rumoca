@@ -17,7 +17,7 @@ Each cell is the median with the minimum and maximum in parentheses. Both tools 
 | 16 | 10.49 (9.33–11.65) | 7.24 (7.21–7.26) | 0.438 (0.353–0.562) | 3.722 (2.622–129.820) |
 | 32 | 10.16 (8.32–11.52) | 7.28 (6.97–8.28) | 0.637 (0.606–1.326) | 6.526 (4.528–154.707) |
 
-Cold time measures launch to the first checked result over three new processes per mesh. It includes loading, model preparation and the first solve. Both runs reuse available on-disk caches. Installation and one-time Julia package precompilation happen beforehand.
+Cold time measures launch to the first checked result over three new processes per tool at 4, 8 and 32 elements, and two per tool at 16 elements. It includes loading, model preparation and the first solve. Both runs reuse available on-disk caches. Installation and one-time Julia package precompilation happen beforehand.
 
 Load-update time measures 50 requests after eight warm-ups in an existing process. Each request changes the tip force and verifies the response. Rumoca reevaluates the prepared Modelica session. OpenJFEM reuses the parsed deck and calls its general SOL 101 API, which assembles the sparse system, applies constraints, factors it and recovers fields. Both times include sending the request and reading the three values. At 32 elements the Rumoca session returned a changed-load result in 0.637 ms versus 6.526 ms for OpenJFEM. OpenJFEM reached the first result sooner at every mesh size.
 
@@ -26,6 +26,8 @@ In the 32-element warm run, OpenJFEM reported medians of 2.656 ms for sparse ass
 The benchmark covers planar linear static bending and these two tool workflows. Both projects' general-purpose capabilities extend beyond this small beam case.
 
 The historical native Rumoca executable has SHA-256 `386a685bf49cea789e15a95547ed72b17e6f1bd657c9f1a01ffcb3180e9b18e1`. The official x86-64 Julia archive has SHA-256 `0f2e18c8dea60a2c8711d089cd9612f7a8df394b89e5208096fe5867647e0908`. [Deck and Julia lockfile checksums](./openjfem-inputs.sha256)
+
+The interactive guide uses a persistent CPU WebAssembly session. After setup, 50 browser slider updates measured a median of **1.30 ms** from input dispatch through reading the solved nodal values and drawing the contour (0.80–4.80 ms). Waiting for two animation-frame callbacks to observe a completed browser frame took a median of **33.20 ms** (32.20–34.10 ms) in Chromium. These are browser measurements. The 0.637 ms value in the CPU benchmark is the native CLI round trip for three requested values.
 
 ## Why the first Rumoca solve takes longer
 
@@ -55,6 +57,10 @@ export RUMOCA_BIN="$(command -v rumoca)"
 nix-shell infra/modelica_models/tools/fea_bench/shell.nix --run '
   tools=infra/modelica_models/tools/fea_bench
   bash "$tools/prepare-openjfem.sh" "$FEA_BENCH_RUN"
+  RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 "$RUMOCA_BIN" sim \
+    --source-root modelica/Rumoca --cache-dir "$FEA_BENCH_RUN/rumoca-cache" \
+    examples/models/ACA01.mo --model ACA01 --t-end 0.001 --dt 0.001 \
+    -o "$FEA_BENCH_RUN/cache-prime.csv"
   python3 "$tools/compare.py" \
     --rumoca "$RUMOCA_BIN" --source-root modelica/Rumoca \
     --julia "$(command -v julia)" --depot "$FEA_BENCH_RUN/depot" \
