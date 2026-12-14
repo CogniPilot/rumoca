@@ -7,7 +7,7 @@
 //! not bounded by the native stack.
 
 use rumoca::Compiler;
-use rumoca_ir_solve::{SolveOperation, TypedProgram};
+use rumoca_ir_solve::{SolveOperation, TypedProgram, conditional_regions};
 use rumoca_sim::{SimOptions, eval_dae_at};
 
 /// Links in each chain.
@@ -31,8 +31,15 @@ fn conditional_count(program: &TypedProgram) -> usize {
                     + conditional_count(program.if_false().body())
             }
             SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => 1 + conditional_count(if_true.body()) + conditional_count(if_false.body()),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => {
+                1 + conditional_regions(if_true, else_ifs, otherwise)
+                    .map(|region| conditional_count(region.body()))
+                    .sum::<usize>()
+            }
             SolveOperation::Select { .. } => 1,
             _ => 0,
         })

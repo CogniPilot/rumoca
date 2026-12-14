@@ -325,11 +325,12 @@ fn contains_typed_region(body: &TypedProgram, predicate: fn(&SolveOperation) -> 
                     contains_typed_region(transition.body(), predicate)
                 }
                 SolveOperation::Conditional {
-                    if_true, if_false, ..
-                } => {
-                    contains_typed_region(if_true.body(), predicate)
-                        || contains_typed_region(if_false.body(), predicate)
-                }
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise)
+                    .any(|region| contains_typed_region(region.body(), predicate)),
                 SolveOperation::AssignedConditional { program } => {
                     contains_typed_region(program.if_true().body(), predicate)
                         || contains_typed_region(program.if_false().body(), predicate)
