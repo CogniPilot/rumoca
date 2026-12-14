@@ -327,3 +327,93 @@ fn host_frames_isolate_only_edited_transitions_and_their_branch_arms() {
     assert_eq!(frames(&ordinary), [false, false]);
     assert_eq!(frames(&edited), [false, true, true, true]);
 }
+
+/// A region storing its first input unchanged.
+fn pass_region<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let source = region.load(inputs[0], span(5))?;
+    region.store(outputs[0], source, span(5))
+}
+
+/// A transparent guard testing its second input.
+fn flag_guard<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let taken = region.load(inputs[1], span(5))?;
+    region.store(outputs[0], taken, span(5))?;
+    for (input, output) in inputs.iter().zip(&outputs[1..]) {
+        let value = region.load(*input, span(5))?;
+        region.store(*output, value, span(5))?;
+    }
+    Ok(())
+}
+
+/// Host frame placement reaches every region of a conditional with `elseif`
+/// arms: its true region, each arm's guard and body, and `otherwise`, none of
+/// them edited, after the program's own frame.
+#[test]
+fn host_frames_visit_every_region_of_an_arm_chain() {
+    let program = TypedProgram::construct(profile(), |builder| {
+        let input = slot(
+            builder,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            0,
+        )?;
+        let flag = builder.declare_slot(
+            SolveValueType::scalar(SolveScalarType::Boolean),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let output = slot(
+            builder,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            2,
+        )?;
+        let value = builder.load(input, span(3))?;
+        let test = builder.load(flag, span(4))?;
+        let arms = (0..2)
+            .map(|_| {
+                builder.conditional_arm(
+                    &[value, test],
+                    vec![vector(3)],
+                    span(5),
+                    flag_guard,
+                    pass_region,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = builder.conditional_chain(
+            test,
+            &[value, test],
+            arms,
+            vec![vector(3)],
+            span(5),
+            pass_region,
+            pass_region,
+        )?[0];
+        builder.store(output, result, span(6))
+    })
+    .unwrap();
+    program
+        .prepare_host_workspace(|ranges| Some(crate::workspace_ranges::fixture_first_fit(ranges)))
+        .unwrap();
+    let mut visited = Vec::new();
+    program
+        .visit_host_frames(&mut |body, edited| {
+            body.host_frame_bytes()?;
+            visited.push(edited);
+            Some(())
+        })
+        .unwrap();
+    // The program, then the true region, two guards and two bodies, and
+    // `otherwise`.
+    assert_eq!(visited, [false; 7]);
+}
