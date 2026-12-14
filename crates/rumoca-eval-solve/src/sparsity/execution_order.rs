@@ -162,6 +162,19 @@ fn producer_intervals(stages: &[ProjectionStage]) -> Option<StageIntervals> {
                     claim(&mut producers, target, target, owner)?;
                 }
             }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                claim(
+                    &mut rows,
+                    *first_row,
+                    first_row.checked_add(target.row_count() - 1)?,
+                    owner,
+                )?;
+                for interval in target.intervals() {
+                    claim(&mut producers, *interval.start(), *interval.end(), owner)?;
+                }
+            }
             ProjectionStage::SingletonDeclarationRun {
                 first_row, storage, ..
             } => {
@@ -225,6 +238,12 @@ fn stage_needs<'a>(
                 if storage.scalar_count != 0 {
                     include_row(*first_row)?;
                 }
+            }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                let end = first_row.checked_add(target.row_count())?;
+                (*first_row..end).try_for_each(include_row)?;
             }
         }
         needed.remove(&owner);
@@ -328,6 +347,7 @@ fn merge_execution_cycles<'a>(
     }
     let run_lanes = |index: usize| match &stages[index] {
         ProjectionStage::SingletonDeclarationRun { storage, .. } => Some(storage.scalar_count),
+        ProjectionStage::SingletonAffineRun { target, .. } => Some(target.row_count()),
         ProjectionStage::Explicit(_) => None,
     };
     // A cycle's runs are split only when their lanes together are few; a
@@ -362,7 +382,7 @@ fn merge_execution_cycles<'a>(
     let mergeable = |cycle: &BTreeSet<usize>| {
         cycle.iter().all(|&index| match &stages[index] {
             ProjectionStage::Explicit(block) => block.alternate_charts.is_empty(),
-            ProjectionStage::SingletonDeclarationRun { .. } => false,
+            _ => false,
         })
     };
     let cycles = cycles.into_iter().filter(mergeable).collect::<Vec<_>>();
@@ -496,23 +516,16 @@ impl<'a> CycleSearch<'a> {
 
 /// One singleton stage per row of a declaration run over `y` storage.
 fn split_run(stage: &ProjectionStage) -> Option<Vec<ProjectionStage>> {
-    let ProjectionStage::SingletonDeclarationRun {
-        first_row, storage, ..
-    } = stage
-    else {
-        return None;
+    let count = match stage {
+        ProjectionStage::SingletonDeclarationRun { storage, .. } => storage.scalar_count,
+        ProjectionStage::SingletonAffineRun { target, .. } => target.row_count(),
+        ProjectionStage::Explicit(_) => return None,
     };
-    let ScalarSlot::Y { index, .. } = storage.base else {
-        return None;
-    };
-    (0..storage.scalar_count)
+    (0..count)
         .map(|lane| {
-            Some(ProjectionStage::Explicit(AlgebraicProjectionBlock {
-                rows: vec![first_row.checked_add(lane)?],
-                y_indices: vec![index.checked_add(lane)?],
-                tearing: None,
-                alternate_charts: Vec::new(),
-            }))
+            stage
+                .singleton_block_at(lane)
+                .map(ProjectionStage::Explicit)
         })
         .collect()
 }

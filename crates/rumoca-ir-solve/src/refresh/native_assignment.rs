@@ -200,6 +200,18 @@ fn refused<T>(reason: &'static str) -> Checked<T> {
     Err(NativeRefreshAssignmentRefusal(reason))
 }
 
+pub(crate) fn check_affine_projection_source(
+    stage: &crate::ProjectionStage,
+    node: usize,
+    source: &ComputeNode,
+    layout: &VarLayout,
+) -> Checked<()> {
+    let blocks = crate::ProjectionBlocks::from_stages(vec![stage.clone()])
+        .map_err(|_| NativeRefreshAssignmentRefusal("invalid affine projection stage"))?;
+    let targets = crate::ImplicitRowTargets::from_projection(&blocks);
+    derive_family(node, source, TargetInventory::Projection(&targets), layout).map(|_| ())
+}
+
 struct Family {
     stage: NativeRefreshAssignmentStage,
     reads: Vec<coverage::Coverage>,

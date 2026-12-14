@@ -695,7 +695,7 @@ fn lower_continuous<'dae>(
     } = output;
     let (residual, implicit_rhs) = residual.into_compute_blocks()?;
     let (implicit_row_targets, algebraic_projection_plan) =
-        lower_algebraic_projection(view, layout, structural, &implicit_rhs)?;
+        lower_algebraic_projection(view, layout, structural, &implicit_rhs, &residual)?;
     let (manifold_residual, manifold_projection_plan) = lower_manifold(view, layout, manifold)?;
     Ok(solve::ContinuousSolveSystem {
         implicit_rhs,
@@ -1096,6 +1096,7 @@ fn lower_algebraic_projection<'dae>(
     layout: &LoweredLayout<'dae>,
     structural: &StructuralMatching<'dae>,
     source: &solve::ComputeBlock,
+    residual: &solve::ComputeBlock,
 ) -> Result<(solve::ImplicitRowTargets, solve::AlgebraicProjectionPlan), LowerError> {
     let mut covered = solve::IndexIntervals::default();
     let mut stages = Vec::new();
@@ -1125,6 +1126,14 @@ fn lower_algebraic_projection<'dae>(
                 stages.push(stage);
                 continue;
             }
+        }
+        if let MatchedProjection::Family(family) = matched
+            && let Some(stage) = family.affine_projection_run(view, layout, residual)?
+            && let solve::ProjectionStage::SingletonAffineRun { target, .. } = &stage
+        {
+            extend_projection_coverage(view, &mut covered, &target.target_indices())?;
+            stages.push(stage);
+            continue;
         }
         matched.visit_scalar_blocks(|block| {
             stages.push(solve::ProjectionStage::Explicit(

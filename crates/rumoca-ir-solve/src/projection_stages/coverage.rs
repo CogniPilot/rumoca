@@ -175,5 +175,41 @@ fn checked_stage_inventory(
                 IndexIntervals::range(index, target_end),
             )
         }
+        ProjectionStage::SingletonAffineRun {
+            first_row,
+            declaration,
+            target,
+        } => {
+            if !shared {
+                return Err(stage_error(
+                    "affine targets do not share their projection owner",
+                ));
+            }
+            let range = target.range();
+            let row_end = first_row
+                .checked_add(target.row_count())
+                .ok_or_else(stage_overflow)?;
+            let storage = problem
+                .solve_layout
+                .variable_storage_runs
+                .get(*declaration)
+                .ok_or_else(|| stage_error("affine projection declaration is absent"))?;
+            let ScalarSlot::Y { index, byte_offset } = storage.base else {
+                return Err(stage_error("affine projection storage is not Y"));
+            };
+            let end = index
+                .checked_add(storage.scalar_count)
+                .ok_or_else(stage_overflow)?;
+            if index.checked_mul(8) != Some(byte_offset) || range.start < index || range.end > end {
+                return Err(stage_error(
+                    "affine projection does not match its source and declaration",
+                ));
+            }
+            stage.bind_affine_source(&system.residual, &problem.layout)?;
+            (
+                IndexIntervals::range(*first_row, row_end),
+                target.target_indices(),
+            )
+        }
     })
 }

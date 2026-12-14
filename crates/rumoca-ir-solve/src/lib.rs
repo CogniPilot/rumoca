@@ -141,7 +141,9 @@ pub use linear_op::{
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};
 pub use parameter_reads::{ParameterSlots, read_continuous_parameter_slots, read_parameter_slots};
-pub use projection_stages::{ImplicitRowTargets, ProjectionBlocks, ProjectionStage};
+pub use projection_stages::{
+    AffineProjectionTarget, ImplicitRowTargets, ProjectionBlocks, ProjectionStage,
+};
 pub use refresh::*;
 pub use root_search::{RootSearchPlan, RootSearchRole, TimeRootSign, root_neighborhoods};
 pub use scalar_names::{SolveScalarNameRun, SolveScalarNames, SolveScalarNamesOverflow};
@@ -3111,6 +3113,22 @@ fn validate_projection_plan(
                 (
                     IndexIntervals::range(*first_row, row_end),
                     IndexIntervals::range(index, target_end),
+                )
+            }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                let targets = target.range();
+                let row_end = first_row.checked_add(target.row_count()).ok_or_else(|| {
+                    SolveProblemShapeContractError::ContinuousRefreshOwner {
+                        detail: "affine projection run overflows host range".into(),
+                    }
+                })?;
+                validate_indices(context, &[row_end - 1], row_upper_bound)?;
+                validate_indices(context, &[targets.end - 1], y_upper_bound)?;
+                (
+                    IndexIntervals::range(*first_row, row_end),
+                    target.target_indices(),
                 )
             }
         };

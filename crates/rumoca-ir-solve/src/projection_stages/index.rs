@@ -5,13 +5,19 @@ use crate::{ScalarSlot, scalar_slot_y};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-/// A maximal run of rows whose solver-Y targets are consecutive.
+/// A run of rows with one checked target map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowSegment {
     start: usize,
     len: usize,
-    /// Target of `start`; `None` when the owning block pairs no Y index.
-    y_start: Option<usize>,
+    targets: RowTargets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowTargets {
+    /// Target of the first row, if the owning block pairs it.
+    Linear(Option<usize>),
+    Affine(usize),
 }
 
 impl RowSegment {
@@ -43,7 +49,7 @@ impl StageIndex {
         let mut ordinal = 0usize;
         for (stage_index, stage) in stages.iter().enumerate() {
             let count = stage_block_count(stage);
-            for segment in stage_segments(stage) {
+            for segment in stage_segments(stage_index, stage) {
                 claim(&mut claimed, segment);
             }
             if count > 0 {
@@ -57,12 +63,21 @@ impl StageIndex {
         }
     }
 
-    pub(super) fn target_at(&self, row: usize) -> Option<ScalarSlot> {
+    pub(super) fn target_at(&self, stages: &[ProjectionStage], row: usize) -> Option<ScalarSlot> {
         let segment = self.segment_at(row)?;
-        segment
-            .y_start?
-            .checked_add(row - segment.start)
-            .map(scalar_slot_y)
+        let index = match segment.targets {
+            RowTargets::Linear(start) => start?.checked_add(row - segment.start)?,
+            RowTargets::Affine(stage) => {
+                let ProjectionStage::SingletonAffineRun {
+                    first_row, target, ..
+                } = &stages[stage]
+                else {
+                    unreachable!("affine segment points to its owning stage")
+                };
+                target.target_at(row - first_row)?
+            }
+        };
+        Some(scalar_slot_y(index))
     }
 
     /// An exact consecutive target range across resolved row claims.
@@ -71,8 +86,23 @@ impl StageIndex {
         if rows.is_empty() || rows.end > segment.end() {
             return None;
         }
-        let start = segment.y_start?.checked_add(rows.start - segment.start)?;
+        let RowTargets::Linear(Some(start)) = segment.targets else {
+            return None;
+        };
+        let start = start.checked_add(rows.start - segment.start)?;
         Some(start..start.checked_add(rows.len())?)
+    }
+
+    pub(super) fn affine_stage(&self, rows: Range<usize>) -> Option<usize> {
+        let segment = self.segment_at(rows.start)?;
+        match segment.targets {
+            RowTargets::Affine(stage)
+                if segment.start == rows.start && segment.end() == rows.end =>
+            {
+                Some(stage)
+            }
+            _ => None,
+        }
     }
 
     fn segment_at(&self, row: usize) -> Option<&RowSegment> {
@@ -100,12 +130,10 @@ fn merge_adjacent_targets(claimed: impl Iterator<Item = RowSegment>) -> Box<[Row
     let mut rows: Vec<RowSegment> = Vec::new();
     for segment in claimed {
         if let Some(previous) = rows.last_mut()
-            && let Some(target) = segment.y_start
+            && let RowTargets::Linear(Some(target)) = segment.targets
+            && let RowTargets::Linear(Some(start)) = previous.targets
             && previous.end() == segment.start
-            && previous
-                .y_start
-                .and_then(|start| start.checked_add(previous.len))
-                == Some(target)
+            && start.checked_add(previous.len) == Some(target)
         {
             previous.len = segment.end() - previous.start;
         } else {
@@ -119,11 +147,12 @@ fn stage_block_count(stage: &ProjectionStage) -> usize {
     match stage {
         ProjectionStage::Explicit(_) => 1,
         ProjectionStage::SingletonDeclarationRun { storage, .. } => storage.scalar_count,
+        ProjectionStage::SingletonAffineRun { target, .. } => target.row_count(),
     }
 }
 
 /// The row claims of one stage, in the stage's own position order.
-fn stage_segments(stage: &ProjectionStage) -> Vec<RowSegment> {
+fn stage_segments(index: usize, stage: &ProjectionStage) -> Vec<RowSegment> {
     match stage {
         ProjectionStage::Explicit(block) => block
             .rows
@@ -132,7 +161,7 @@ fn stage_segments(stage: &ProjectionStage) -> Vec<RowSegment> {
             .map(|(position, &row)| RowSegment {
                 start: row,
                 len: 1,
-                y_start: block.y_indices.get(position).copied(),
+                targets: RowTargets::Linear(block.y_indices.get(position).copied()),
             })
             .collect(),
         ProjectionStage::SingletonDeclarationRun {
@@ -144,9 +173,20 @@ fn stage_segments(stage: &ProjectionStage) -> Vec<RowSegment> {
             vec![RowSegment {
                 start: *first_row,
                 len: storage.scalar_count,
-                y_start: Some(index),
+                targets: RowTargets::Linear(Some(index)),
             }]
         }
+        ProjectionStage::SingletonAffineRun {
+            first_row, target, ..
+        } => vec![RowSegment {
+            start: *first_row,
+            len: target.row_count(),
+            targets: target
+                .ordered_range()
+                .map_or(RowTargets::Affine(index), |range| {
+                    RowTargets::Linear(Some(range.start))
+                }),
+        }],
     }
 }
 
@@ -177,9 +217,12 @@ fn claim(claimed: &mut BTreeMap<usize, RowSegment>, segment: RowSegment) {
             RowSegment {
                 start,
                 len: stop - start,
-                y_start: segment
-                    .y_start
-                    .and_then(|y| y.checked_add(start - segment.start)),
+                targets: match segment.targets {
+                    RowTargets::Linear(y) => {
+                        RowTargets::Linear(y.and_then(|y| y.checked_add(start - segment.start)))
+                    }
+                    targets => targets,
+                },
             },
         );
     }
@@ -211,6 +254,11 @@ mod tests {
                 };
                 Some(index.checked_add(offset).map(scalar_slot_y))
             }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => target
+                .target_at(row.checked_sub(*first_row)?)
+                .map(|y| Some(scalar_slot_y(y))),
         }
     }
 

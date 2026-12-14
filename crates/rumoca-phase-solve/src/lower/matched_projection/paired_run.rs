@@ -12,6 +12,48 @@ pub(in crate::lower) struct MatchedDeclarationRowRun<'view, 'dae> {
 }
 
 impl<'dae> MatchedFamily<'dae> {
+    pub(in crate::lower) fn affine_projection_run(
+        &self,
+        view: dae::DaeView<'dae>,
+        layout: &LoweredLayout<'dae>,
+        residual: &solve::ComputeBlock,
+    ) -> Result<Option<solve::ProjectionStage>, LowerError> {
+        let Some(context) = self.matching.context() else {
+            return Ok(None);
+        };
+        let Some([rumoca_phase_structural::UnknownId::Algebraic { variable, .. }]) =
+            context.declaration_bases()
+        else {
+            return Ok(None);
+        };
+        let rows = self.matching.row_range();
+        let Some((storage, domain)) =
+            self.paired_declaration_storage(view, layout, context.source(), *variable, &rows)?
+        else {
+            return Ok(None);
+        };
+        let mut map = storage.scalar_image;
+        map.start = storage
+            .y_bounds
+            .start
+            .checked_add(map.start)
+            .ok_or_else(|| {
+                LowerError::contract(
+                    "affine projection target overflows Y storage",
+                    self.matching.span(),
+                )
+            })?;
+        solve::ProjectionStage::singleton_affine_run(
+            rows.start,
+            variable.index() as usize,
+            domain.structured(),
+            map,
+            residual,
+            &layout.layout,
+        )
+        .map_err(|error| LowerError::contract(error.to_string(), self.matching.span()))
+    }
+
     pub(in crate::lower) fn full_declaration_row_run(
         &self,
         view: dae::DaeView<'dae>,

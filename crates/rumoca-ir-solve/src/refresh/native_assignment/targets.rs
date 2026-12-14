@@ -36,6 +36,27 @@ pub(super) fn derive(
             },
         });
     }
+    if let TargetInventory::Projection(inventory) = targets
+        && let Some(target) = inventory.affine_target(rows.clone())
+        && let Some(map) = target.map_for(domain)
+    {
+        let bounds = target.range();
+        if bounds.end > capacity {
+            return refused("native affine target range exceeds solver Y storage");
+        }
+        let coverage = coverage::reads(bounds.clone(), &map.strides, &extents)?;
+        if coverage.count != target.row_count() {
+            return refused("native affine targets do not exactly cover periodic blocks");
+        }
+        return Ok(TargetMap {
+            coverage,
+            first: map.start,
+            output: TensorOutputMap {
+                start: map.start - bounds.start,
+                strides: map.strides.clone(),
+            },
+        });
+    }
     let target_at = |ordinal: usize| match targets.get(rows.start + ordinal) {
         Some(ScalarSlot::Y { index, byte_offset })
             if index.checked_mul(8) == Some(byte_offset) && index < capacity =>

@@ -74,6 +74,34 @@ fn domain_error(error: rumoca_core::StructuredIndexDomainError) -> TensorOutputM
 }
 
 impl AffineOutputOrdinalImage {
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    pub(crate) fn intervals(&self) -> impl Iterator<Item = std::ops::RangeInclusive<usize>> + '_ {
+        let mut width = 1;
+        let dense_axes = self
+            .axes
+            .iter()
+            .take_while(|axis| {
+                if axis.output_stride != width {
+                    return false;
+                }
+                width *= axis.extent;
+                true
+            })
+            .count();
+        let sparse_axes = &self.axes[dense_axes..];
+        (0..self.count / width).map(move |mut ordinal| {
+            let mut start = self.minimum;
+            for axis in sparse_axes {
+                start += (ordinal % axis.extent) * axis.output_stride;
+                ordinal /= axis.extent;
+            }
+            start..=start + width - 1
+        })
+    }
+
     pub fn output_at(&self, ordinal: usize) -> Option<usize> {
         if ordinal >= self.count {
             return None;
@@ -183,6 +211,10 @@ mod tests {
             ],
         };
         let image = map.checked_ordinal_image(&domain).unwrap().unwrap();
+        assert_eq!(
+            image.intervals().collect::<Vec<_>>(),
+            [1..=3, 6..=8, 11..=13]
+        );
         for (point, output) in map.output_indices(&domain).unwrap().into_iter().enumerate() {
             assert_eq!(image.output_at(point), Some(output));
             assert_eq!(image.ordinal_of(output), Some(point));

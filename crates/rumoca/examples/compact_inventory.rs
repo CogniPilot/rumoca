@@ -27,6 +27,14 @@ fn projection_inventory(
                 "program": source.program(), "first_row": first_row,
                 "declaration": declaration, "scalar_count": storage.scalar_count,
             }),
+            ProjectionStage::SingletonAffineRun {
+                first_row,
+                declaration,
+                target,
+            } => json!({
+                "kind": "SingletonAffineRun", "first_row": first_row,
+                "declaration": declaration, "scalar_count": target.row_count(),
+            }),
         })
         .collect();
     Ok(json!({

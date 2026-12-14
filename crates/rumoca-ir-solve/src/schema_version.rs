@@ -24,4 +24,5 @@
 /// 100 writes the given initial states and the Cartesian position/velocity
 /// pairs as runs of consecutive indices, so a population's lists don't grow
 /// the serialized model with its size.
-pub const SOLVE_SCHEMA_VERSION: u16 = 100;
+/// 101 carries affine projection runs with their checked row-to-target maps.
+pub const SOLVE_SCHEMA_VERSION: u16 = 101;

@@ -86,9 +86,9 @@ fn retained_family_preserves_original_singleton_order_and_targets() {
             .map(|(row, unknown)| (row.0, *unknown))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+        let source = solve::ComputeBlock::default();
         let (targets, plan) =
-            lower_algebraic_projection(view, &layout, &structural, &solve::ComputeBlock::default())
-                .unwrap();
+            lower_algebraic_projection(view, &layout, &structural, &source, &source).unwrap();
         assert_eq!(plan.blocks.len(), 9);
         for (row, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             assert_eq!(block.rows, [row]);
@@ -430,6 +430,18 @@ fn partitioned_permuted_residual_maps_preserve_the_refresh_row_pairs() {
     else {
         panic!("both Maps retain their paired refresh source");
     };
+    assert_eq!(
+        continuous.algebraic_projection_plan.blocks.stages().len(),
+        2
+    );
+    assert!(
+        continuous
+            .algebraic_projection_plan
+            .blocks
+            .stages()
+            .iter()
+            .all(|stage| { matches!(stage, solve::ProjectionStage::SingletonAffineRun { .. }) })
+    );
     let y = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     let order = [0, 3, 1, 4, 2, 5];
     for (row, target) in order.into_iter().enumerate() {
