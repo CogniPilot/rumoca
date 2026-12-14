@@ -656,6 +656,44 @@ impl SolveConditionalArm {
     pub const fn body(&self) -> &SolveProgramRegion {
         &self.body
     }
+
+    /// Whether the guard returns the tuple it was entered with unchanged:
+    /// each threaded output stores exactly the value its input slot was
+    /// loaded as, and no input slot is written. A transparent guard only
+    /// decides; the next region reads what this guard read.
+    #[must_use]
+    pub fn guard_is_transparent(&self) -> bool {
+        let body = self.guard.body();
+        let threaded = self.guard.inputs().len();
+        let mut loaded = vec![None; body.register_types().len()];
+        let mut stored = vec![None; threaded.saturating_add(1)];
+        for spanned in body.operations() {
+            match spanned.operation() {
+                SolveOperation::Load { destination, slot } => {
+                    if let Some((SolveStorageClass::Input, ordinal)) = pass_flow::role(body, *slot)
+                    {
+                        loaded[destination.index()] = Some(ordinal);
+                    }
+                }
+                SolveOperation::Store { slot, source } => match pass_flow::role(body, *slot) {
+                    Some((SolveStorageClass::Input, _)) => return false,
+                    Some((SolveStorageClass::Output, ordinal)) => {
+                        let Some(entry) = stored.get_mut(ordinal) else {
+                            return false;
+                        };
+                        if entry.replace(*source).is_some() {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        stored.iter().skip(1).enumerate().all(|(input, source)| {
+            source.is_some_and(|source| loaded[source.index()] == Some(input))
+        })
+    }
 }
 
 /// A conditional's regions in source order: `if_true`, each arm's guard and

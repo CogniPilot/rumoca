@@ -424,7 +424,10 @@ fn determines_binders(key: &[SolveIndexForm], binders: usize) -> bool {
 
 /// The storage class and ordinal among its class of slot `slot`, for the
 /// Input and Output slots a region interface declares.
-fn role(program: &TypedProgram, slot: SolveSlotId) -> Option<(SolveStorageClass, usize)> {
+pub(super) fn role(
+    program: &TypedProgram,
+    slot: SolveSlotId,
+) -> Option<(SolveStorageClass, usize)> {
     let storage = program.slots().get(slot.index())?.storage();
     matches!(
         storage,
