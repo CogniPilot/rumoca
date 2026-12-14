@@ -1733,7 +1733,7 @@ fn checked_quality_baseline_has_versioned_oracle_policy_migration_and_tensor_kpi
             .map(|trace| trace.agreement_high),
         Some(baseline.certified_strict_high_models.len() + baseline.timing_margin_models.len())
     );
-    assert_eq!(baseline.timing_margin_models.len(), 2);
+    assert_eq!(baseline.timing_margin_models.len(), 3);
 
     let migration = baseline
         .metric_schema_migration
