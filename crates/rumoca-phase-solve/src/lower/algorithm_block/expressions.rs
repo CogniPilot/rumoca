@@ -277,15 +277,9 @@ pub(super) fn expression_type(
     }
 }
 
-/// What one lazily lowered arm computes.
-enum LazyArm<'a> {
-    Value(&'a Expression),
-    Rest(&'a [(Expression, Expression)], &'a Expression),
-}
-
 /// `if c then v elseif ... else w` with only the selected arm evaluated:
-/// each step is a `conditional` whose regions carry the result and the six
-/// signal status bits, so an unselected arm neither faults nor raises.
+/// one `conditional` whose regions carry the result and the six signal
+/// status bits, so an unselected arm neither faults nor raises.
 fn lower_lazy_arms<'p>(
     builder: &mut TypedProgramBuilder<'p>,
     scope: &MethodScope<'_>,
@@ -304,7 +298,10 @@ fn lower_lazy_arms<'p>(
 }
 
 /// `if condition then value elseif ... else else_value` for an evaluated
-/// `condition`, each arm a region carrying the result and the status bits.
+/// `condition`, as one `conditional`: each value a region carrying the
+/// result and the status bits, and each `elseif` condition the guard of its
+/// arm, evaluated only when every earlier test failed and threading the
+/// status bits its comparisons write to the regions after it.
 // SPEC_0021: Exception - one lazy-select chain threads the builder, scope, env, arms and status channels together.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_lazy_select<'p>(
@@ -346,27 +343,40 @@ pub(super) fn lower_lazy_select<'p>(
             .iter()
             .map(|_| SolveValueType::scalar(SolveScalarType::Boolean)),
     );
-    let results = builder.conditional(
+    let rebinds = status_positions(scope, &captures);
+    let arms = rest
+        .iter()
+        .map(|(test, value)| {
+            builder.conditional_arm(
+                &capture_values,
+                &rebinds,
+                output_types.clone(),
+                span,
+                |region, inputs, outputs| {
+                    lower_guard(region, scope, &captures, inputs, outputs, test, span)
+                },
+                |region, inputs, outputs| {
+                    lower_lazy_arm(
+                        region, scope, &captures, &status, inputs, outputs, value, span,
+                    )
+                },
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let results = builder.conditional_chain(
         condition,
         &capture_values,
+        arms,
         output_types,
         span,
         |region, inputs, outputs| {
             lower_lazy_arm(
-                region,
-                scope,
-                &captures,
-                &status,
-                inputs,
-                outputs,
-                &LazyArm::Value(value),
-                span,
+                region, scope, &captures, &status, inputs, outputs, value, span,
             )
         },
         |region, inputs, outputs| {
-            let arm = LazyArm::Rest(rest, else_value);
             lower_lazy_arm(
-                region, scope, &captures, &status, inputs, outputs, &arm, span,
+                region, scope, &captures, &status, inputs, outputs, else_value, span,
             )
         },
     )?;
@@ -385,7 +395,7 @@ fn lower_lazy_arm<'r>(
     status: &[VarId],
     inputs: &[ProgramSlot<'r>],
     outputs: &[ProgramSlot<'r>],
-    arm: &LazyArm<'_>,
+    value: &Expression,
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
     let mut env = Env {
@@ -396,12 +406,7 @@ fn lower_lazy_arm<'r>(
     for (&id, &input) in captures.iter().zip(inputs) {
         env.values.insert(id, region.load(input, span)?);
     }
-    let value = match arm {
-        LazyArm::Value(value) => lower_expression(region, scope, &mut env, value, span)?,
-        LazyArm::Rest(rest, else_value) => {
-            lower_lazy_arms(region, scope, &mut env, rest, else_value, span)?
-        }
-    };
+    let value = lower_expression(region, scope, &mut env, value, span)?;
     region.store(outputs[0], value, span)?;
     for (&id, &output) in status.iter().zip(&outputs[1..]) {
         let value = env

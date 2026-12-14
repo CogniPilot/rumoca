@@ -48,7 +48,7 @@ fn zero_result_conditional_retains_both_region_bodies_and_checked_replay() {
     let SolveOperation::Conditional {
         destinations,
         if_true,
-        if_false,
+        otherwise: if_false,
         ..
     } = program.operations()[1].operation()
     else {

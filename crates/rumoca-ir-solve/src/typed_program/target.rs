@@ -3,7 +3,10 @@
 #[cfg(test)]
 mod tests;
 
-use super::{SolveAssertionMessage, SolveOperation, SolvePureCallTable, TypedProgram};
+use super::{
+    SolveAssertionMessage, SolveOperation, SolveProgramRegion, SolvePureCallTable, TypedProgram,
+    conditional_regions,
+};
 use rumoca_core::Span;
 
 /// Typed-function targets whose finite-domain operation support is checked here.
@@ -171,7 +174,6 @@ fn first_runtime_tensor(program: &TypedProgram) -> Option<Span> {
         }
         regions(spanned.operation())
             .into_iter()
-            .flatten()
             .find_map(first_runtime_tensor)
     })
 }
@@ -191,7 +193,6 @@ fn first_state_call(program: &TypedProgram) -> Option<Span> {
         }
         regions(spanned.operation())
             .into_iter()
-            .flatten()
             .find_map(first_state_call)
     })
 }
@@ -222,11 +223,7 @@ fn first_finite_check(
                 kind,
             });
         }
-        for (arm, child) in regions(spanned.operation())
-            .into_iter()
-            .enumerate()
-            .filter_map(|(arm, child)| child.map(|program| (arm, program)))
-        {
+        for (arm, child) in regions(spanned.operation()).into_iter().enumerate() {
             path.push((index, arm));
             let found = first_finite_check(child, path);
             path.pop();
@@ -238,28 +235,31 @@ fn first_finite_check(
     None
 }
 
-pub(crate) fn regions(operation: &SolveOperation) -> [Option<&TypedProgram>; 2] {
+pub(crate) fn regions(operation: &SolveOperation) -> Vec<&TypedProgram> {
     match operation {
-        SolveOperation::AssignedConditional { program } => [
-            Some(program.if_true().body()),
-            Some(program.if_false().body()),
-        ],
+        SolveOperation::AssignedConditional { program } => {
+            vec![program.if_true().body(), program.if_false().body()]
+        }
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => [Some(if_true.body()), Some(if_false.body())],
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => conditional_regions(if_true, else_ifs, otherwise)
+            .map(SolveProgramRegion::body)
+            .collect(),
         SolveOperation::Map { body, .. }
         | SolveOperation::CheckAssertion {
             message: SolveAssertionMessage::Captures { program: body },
             ..
-        } => [Some(body.body()), None],
+        } => vec![body.body()],
         SolveOperation::Fold {
             transition,
             continuation,
             ..
-        } => [
-            Some(transition.body()),
-            continuation.as_ref().map(|region| region.body()),
-        ],
+        } => std::iter::once(transition.body())
+            .chain(continuation.iter().map(|region| region.body()))
+            .collect(),
         SolveOperation::CheckFinite { .. }
         | SolveOperation::AssignedState { .. }
         | SolveOperation::Constant { .. }
@@ -296,6 +296,6 @@ pub(crate) fn regions(operation: &SolveOperation) -> [Option<&TypedProgram>; 2] 
         | SolveOperation::CheckAssertion {
             message: SolveAssertionMessage::NoCaptures,
             ..
-        } => [None, None],
+        } => Vec::new(),
     }
 }

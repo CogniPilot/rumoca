@@ -220,7 +220,9 @@ fn call_occurrences_walk_lazy_regions_in_source_order_with_local_register_owners
         .iter()
         .find_map(|op| match op.operation() {
             SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                otherwise: if_false,
+                ..
             } => Some((if_true.body(), if_false.body())),
             _ => None,
         })

@@ -418,10 +418,14 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
             visit(program.if_false().body());
         }
         SolveOperation::Conditional {
-            if_true, if_false, ..
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
         } => {
-            visit(if_true.body());
-            visit(if_false.body());
+            for region in crate::conditional_regions(if_true, else_ifs, otherwise) {
+                visit(region.body());
+            }
         }
         SolveOperation::Map { body, .. } => visit(body.body()),
         SolveOperation::Fold {
@@ -680,8 +684,13 @@ fn program_cells(program: &TypedProgram) -> u64 {
                 program_cells(program.if_true().body()) + program_cells(program.if_false().body())
             }
             SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => program_cells(if_true.body()) + program_cells(if_false.body()),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => crate::conditional_regions(if_true, else_ifs, otherwise)
+                .map(|region| program_cells(region.body()))
+                .sum(),
             SolveOperation::Map { body, .. } => program_cells(body.body()),
             SolveOperation::Fold {
                 transition,

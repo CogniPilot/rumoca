@@ -1871,8 +1871,13 @@ fn fold_count(program: &solve::TypedProgram) -> usize {
             solve::SolveOperation::Fold { transition, .. } => 1 + fold_count(transition.body()),
             solve::SolveOperation::Map { body, .. } => fold_count(body.body()),
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => fold_count(if_true.body()) + fold_count(if_false.body()),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => solve::conditional_regions(if_true, else_ifs, otherwise)
+                .map(|region| fold_count(region.body()))
+                .sum::<usize>(),
             _ => 0,
         })
         .sum()
@@ -1886,8 +1891,15 @@ fn conditional_count(program: &solve::TypedProgram) -> usize {
             solve::SolveOperation::Fold { transition, .. } => conditional_count(transition.body()),
             solve::SolveOperation::Map { body, .. } => conditional_count(body.body()),
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => 1 + conditional_count(if_true.body()) + conditional_count(if_false.body()),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => {
+                1 + solve::conditional_regions(if_true, else_ifs, otherwise)
+                    .map(|region| conditional_count(region.body()))
+                    .sum::<usize>()
+            }
             _ => 0,
         })
         .sum()

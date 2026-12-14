@@ -614,7 +614,7 @@ impl super::TypedProgram {
         visit(self, !edits.is_empty())?;
         for (index, issued) in self.operations().iter().enumerate() {
             let children = crate::visitor::nested_typed_programs(issued.operation());
-            let inherited = self.print_plan().child_edits(index, edits);
+            let inherited = self.print_plan().child_edits(index, edits, children.len());
             for (child, carries) in children.into_iter().zip(inherited) {
                 child.map_or(Some(()), |body| body.visit_edited_frames(&carries, visit))?;
             }
@@ -624,20 +624,29 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
-    /// Use the structural walk's child order. A fold has a continuation
-    /// then a transition. A conditional has its true then false body.
+    /// The edits each of an operation's `slots` child slots inherits, in the
+    /// structural walk's slot order. A fold has a continuation then a
+    /// transition. Edits reach only binary conditionals, whose true region
+    /// is the first slot and whose `otherwise` region is the last; the guard
+    /// and body slots of `elseif` arms between them inherit none.
     fn child_edits<'a>(
         &'a self,
         operation: usize,
         edits: &[&'a fold_edit::FoldEdit],
-    ) -> [Vec<&'a fold_edit::FoldEdit>; 2] {
+        slots: usize,
+    ) -> Vec<Vec<&'a fold_edit::FoldEdit>> {
+        let mut children = vec![Vec::new(); slots];
         if let Some(transition) = self.fold_edits.get(&operation) {
-            return [Vec::new(), transition.iter().collect()];
+            if let Some(last) = children.last_mut() {
+                last.extend(transition.iter());
+            }
+            return children;
         }
-        let mut children = [Vec::new(), Vec::new()];
         for [yes, no] in edits.iter().filter_map(|edit| edit.arms(operation)) {
-            children[0].push(yes);
-            children[1].push(no);
+            if let [first, .., last] = children.as_mut_slice() {
+                first.push(yes);
+                last.push(no);
+            }
         }
         children
     }

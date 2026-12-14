@@ -486,7 +486,7 @@ fn function_conditional_captures_tensor_definition_as_one_semantic_range() {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                otherwise: if_false,
                 ..
             } => Some((captures, destinations, if_true, if_false)),
             _ => None,
@@ -655,7 +655,7 @@ fn aggregate_conditional_expression_retains_one_lazy_tensor_result_range() {
             rumoca_ir_solve::SolveOperation::Conditional {
                 destinations,
                 if_true,
-                if_false,
+                otherwise: if_false,
                 ..
             } => Some((destinations, if_true, if_false)),
             _ => None,

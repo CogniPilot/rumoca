@@ -214,22 +214,44 @@ impl Accesses {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => {
                 self.consume(&[*condition], values)?;
-                let entered = captures
+                let mut entered = captures
                     .iter()
                     .map(|capture| values[capture.index()])
                     .collect::<Vec<_>>();
-                let arm = |this: &mut Self, region: &SolveProgramRegion| {
+                let arm = |this: &mut Self, region: &SolveProgramRegion, inputs: &[Value]| {
                     this.run(&Frame {
                         program: region.body(),
-                        inputs: &entered,
+                        inputs,
                     })
                 };
-                let (taken, other) = (arm(self, if_true)?, arm(self, if_false)?);
-                for ((destination, first), second) in destinations.iter().zip(taken).zip(other) {
-                    values[destination.index()] = merge(first, second)?;
+                let mut merged = arm(self, if_true, &entered)?;
+                let join = |merged: &mut Vec<Value>, results: Vec<Value>| {
+                    for (value, result) in merged.iter_mut().zip(results) {
+                        *value = merge(*value, result)?;
+                    }
+                    Some(())
+                };
+                // Each guard reads the tuple as it stands; its Boolean is
+                // consumed like the condition, and each value it rebinds
+                // replaces that position for every later region.
+                for branch in else_ifs.iter() {
+                    let guard = arm(self, branch.guard(), &entered)?;
+                    let (taken, rebound) = guard.split_first()?;
+                    self.consume_value(*taken)?;
+                    for (&position, &value) in branch.rebinds().iter().zip(rebound) {
+                        *entered.get_mut(position)? = value;
+                    }
+                    let results = arm(self, branch.body(), &entered)?;
+                    join(&mut merged, results)?;
+                }
+                let results = arm(self, otherwise, &entered)?;
+                join(&mut merged, results)?;
+                for (destination, value) in destinations.iter().zip(merged) {
+                    values[destination.index()] = value;
                 }
             }
             O::UpdateElement {
@@ -316,11 +338,16 @@ impl Accesses {
     /// one no pass writes, which `disjoint` checks; a written one cannot be.
     fn consume(&mut self, registers: &[SolveRegisterId], values: &[Value]) -> Option<()> {
         for register in registers {
-            match values[register.index()] {
-                Value::Carried(ordinal) => self.whole_reads.push(ordinal),
-                Value::Written(_) => return None,
-                Value::Index(_) | Value::Plain => {}
-            }
+            self.consume_value(values[register.index()])?;
+        }
+        Some(())
+    }
+
+    fn consume_value(&mut self, value: Value) -> Option<()> {
+        match value {
+            Value::Carried(ordinal) => self.whole_reads.push(ordinal),
+            Value::Written(_) => return None,
+            Value::Index(_) | Value::Plain => {}
         }
         Some(())
     }
@@ -399,7 +426,10 @@ fn determines_binders(key: &[SolveIndexForm], binders: usize) -> bool {
 
 /// The storage class and ordinal among its class of slot `slot`, for the
 /// Input and Output slots a region interface declares.
-fn role(program: &TypedProgram, slot: SolveSlotId) -> Option<(SolveStorageClass, usize)> {
+pub(super) fn role(
+    program: &TypedProgram,
+    slot: SolveSlotId,
+) -> Option<(SolveStorageClass, usize)> {
     let storage = program.slots().get(slot.index())?.storage();
     matches!(
         storage,

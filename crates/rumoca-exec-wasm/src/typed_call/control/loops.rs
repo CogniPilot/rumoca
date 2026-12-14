@@ -235,8 +235,14 @@ pub(in crate::typed_call) fn max_loop_locals(program: &solve::TypedProgram) -> u
             }
             O::Map { domain, body, .. } => loop_width(domain) + max_loop_locals(body.body()),
             O::Conditional {
-                if_true, if_false, ..
-            } => max_loop_locals(if_true.body()).max(max_loop_locals(if_false.body())),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => solve::conditional_regions(if_true, else_ifs, otherwise)
+                .map(|region| max_loop_locals(region.body()))
+                .max()
+                .unwrap_or(0),
             O::AssignedConditional { program } => max_loop_locals(program.if_true().body())
                 .max(max_loop_locals(program.if_false().body())),
             O::CheckAssertion {

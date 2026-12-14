@@ -61,9 +61,14 @@ fn walked_operations(program: &TypedProgram) -> usize {
         .fold(0, |count: usize, spanned| {
             let nested = match spanned.operation() {
                 SolveOperation::Conditional {
-                    if_true, if_false, ..
-                } => walked_operations(if_true.body())
-                    .saturating_add(walked_operations(if_false.body())),
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => crate::conditional_regions(if_true, else_ifs, otherwise)
+                    .fold(0, |sum: usize, region| {
+                        sum.saturating_add(walked_operations(region.body()))
+                    }),
                 SolveOperation::Fold {
                     transition,
                     continuation,

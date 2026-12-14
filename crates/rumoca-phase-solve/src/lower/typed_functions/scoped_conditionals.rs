@@ -250,9 +250,52 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 },
             );
         }
-        let values = self.builder.conditional(
+        // Every later condition is the guard of one `elseif` arm, evaluated
+        // only when every earlier test failed; it reads the captures and
+        // returns them unchanged.
+        let provenance = plan.provenance;
+        let arms = (first + 1..plan.conditions.len())
+            .map(|branch| {
+                let condition = plan.conditions[branch];
+                let (guard_environment, guard_context) = (environment.clone(), context.clone());
+                let (body_environment, body_context) = (environment.clone(), context.clone());
+                let body_plan = plan.clone();
+                self.builder.conditional_arm(
+                    &captures,
+                    // The guard only decides: it rebinds no capture.
+                    &[],
+                    output_types.clone(),
+                    provenance,
+                    move |builder, inputs, outputs| {
+                        let mut lowerer = load_region_lowerer(
+                            builder,
+                            inputs,
+                            &guard_environment,
+                            &guard_context,
+                            provenance,
+                        )?;
+                        let taken = lowerer.expression(condition)?.only_register(provenance)?;
+                        outputs.decide(lowerer.builder, taken, provenance)
+                    },
+                    move |builder, inputs, outputs| {
+                        let mut lowerer = load_region_lowerer(
+                            builder,
+                            inputs,
+                            &body_environment,
+                            &body_context,
+                            provenance,
+                        )?;
+                        let values = lowerer
+                            .scoped_branch_values(&body_plan, &body_plan.source.branches[branch])?;
+                        store_scoped_results(&mut lowerer, outputs, values.values, provenance)
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let values = self.builder.conditional_chain(
             condition,
             &captures,
+            arms,
             output_types,
             plan.provenance,
             move |builder, inputs, outputs| {
@@ -275,7 +318,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     &context,
                     false_plan.provenance,
                 )?;
-                let values = lowerer.scoped_conditional_chain(&false_plan, first + 1)?;
+                let values =
+                    lowerer.scoped_branch_values(&false_plan, &false_plan.source.fallback)?;
                 store_scoped_results(&mut lowerer, outputs, values.values, false_plan.provenance)
             },
         )?;

@@ -1,12 +1,12 @@
 use super::super::observation_carrier::{LOOP_ENTER, LOOP_EXIT};
 use super::{
-    CompileError, ProgramLayout, ProgramLowerer, StorageBase, ValueLocation, checked_cells,
-    create_tape,
+    CELL_BYTES, CompileError, ProgramLayout, ProgramLowerer, StorageBase, ValueLocation,
+    checked_cells, create_tape,
     observation::ObservationLowering,
     placement::{self, PhysicalCells, PlacedSlot},
 };
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
+use cranelift_codegen::ir::{Block, InstBuilder, MemFlags, Value, types};
 use cranelift_module::Module;
 use rumoca_core::StructuredIndexDomain;
 use rumoca_ir_solve as solve;
@@ -34,9 +34,20 @@ impl ProgramLowerer<'_, '_> {
         condition: solve::SolveRegisterId,
         captures: &[solve::SolveRegisterId],
         destinations: &[solve::SolveRegisterId],
-        if_true: &solve::SolveProgramRegion,
-        if_false: &solve::SolveProgramRegion,
+        (if_true, else_ifs, if_false): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
     ) -> Result<(), CompileError> {
+        if !else_ifs.is_empty() {
+            return self.lower_conditional_chain(
+                condition,
+                captures,
+                destinations,
+                (if_true, else_ifs, if_false),
+            );
+        }
         if self.observation.is_none()
             && placement::placeable(if_true)
             && placement::placeable(if_false)
@@ -75,6 +86,103 @@ impl ProgramLowerer<'_, '_> {
         self.lower_region(if_false, input, output)?;
         self.builder.ins().jump(continuation, &[]);
 
+        self.builder.switch_to_block(continuation);
+        self.builder.seal_block(continuation);
+        self.unpack_registers(output, destinations)
+    }
+
+    /// An `if`/`elseif` chain on packed tapes. Each guard runs only when every
+    /// earlier test failed; it writes its Boolean and then each value it
+    /// rebinds, which is copied over that capture's cells of the chain's own
+    /// input tape, so every later region reads each position's latest value.
+    fn lower_conditional_chain(
+        &mut self,
+        condition: solve::SolveRegisterId,
+        captures: &[solve::SolveRegisterId],
+        destinations: &[solve::SolveRegisterId],
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+    ) -> Result<(), CompileError> {
+        let condition = self.register(condition)?.clone();
+        let input_cells = self.register_cell_count(captures, "typed conditional captures")?;
+        let output_cells = self.register_cell_count(destinations, "typed conditional results")?;
+        // The first cell of each capture in the packed input tape.
+        let mut capture_cells = Vec::with_capacity(captures.len());
+        let mut at = 0u32;
+        for capture in captures {
+            let cells = self.register(*capture)?.value_type.scalar_count();
+            capture_cells.push((at, cells));
+            at = checked_cells(at, cells, "typed conditional captures")?;
+        }
+        let input = create_tape(self.builder, self.pointer_type, input_cells)?;
+        let output = create_tape(self.builder, self.pointer_type, output_cells)?;
+        self.pack_registers(captures, input)?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let condition = self.load_scalar(&condition, zero)?;
+        let mut selected = self.builder.ins().icmp_imm(IntCC::NotEqual, condition, 0);
+        let continuation = self.builder.create_block();
+        let decided = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+        let mut regions = vec![if_true];
+        regions.extend(else_ifs.iter().map(solve::SolveConditionalArm::body));
+        for (position, region) in regions.into_iter().enumerate() {
+            let taken = self.builder.create_block();
+            let untaken = self.builder.create_block();
+            self.builder.ins().brif(selected, taken, &[], untaken, &[]);
+            self.builder.switch_to_block(taken);
+            self.builder.seal_block(taken);
+            self.lower_region(region, input, output)?;
+            self.builder.ins().jump(continuation, &[]);
+            self.builder.switch_to_block(untaken);
+            self.builder.seal_block(untaken);
+            let Some(arm) = else_ifs.get(position) else {
+                break;
+            };
+            let mut guard_cells = 1u32;
+            for &position in arm.rebinds() {
+                let &(_, cells) = capture_cells.get(position).ok_or_else(|| {
+                    CompileError::Backend("typed conditional rebinds an absent capture".into())
+                })?;
+                guard_cells = checked_cells(guard_cells, cells, "typed conditional guard results")?;
+            }
+            let returned = create_tape(self.builder, self.pointer_type, guard_cells)?;
+            self.lower_region(arm.guard(), input, returned)?;
+            let boolean = ValueLocation {
+                base: StorageBase::Tape,
+                cell: 0,
+                value_type: decided.clone(),
+            };
+            let taken = self.load_scalar_from(&boolean, returned, zero)?;
+            selected = self.builder.ins().icmp_imm(IntCC::NotEqual, taken, 0);
+            let config = self.module.target_config();
+            let mut from = 1u32;
+            for &position in arm.rebinds() {
+                let (to, cells) = capture_cells[position];
+                let source = self
+                    .builder
+                    .ins()
+                    .iadd_imm(returned, i64::from(from) * CELL_BYTES as i64);
+                let destination = self
+                    .builder
+                    .ins()
+                    .iadd_imm(input, i64::from(to) * CELL_BYTES as i64);
+                self.builder.emit_small_memory_copy(
+                    config,
+                    destination,
+                    source,
+                    u64::from(cells) * CELL_BYTES as u64,
+                    CELL_BYTES as u8,
+                    CELL_BYTES as u8,
+                    true,
+                    MemFlags::new(),
+                );
+                from = checked_cells(from, cells, "typed conditional guard results")?;
+            }
+        }
+        self.lower_region(otherwise, input, output)?;
+        self.builder.ins().jump(continuation, &[]);
         self.builder.switch_to_block(continuation);
         self.builder.seal_block(continuation);
         self.unpack_registers(output, destinations)

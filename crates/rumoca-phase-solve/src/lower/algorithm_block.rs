@@ -51,9 +51,9 @@ use rumoca_ir_solve::{
     ProgramRegister, ProgramSlot, SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError,
     SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef, SolveArithmeticProfile,
     SolveBinaryOperator, SolveBlockFunctions, SolveBlockMethodKind, SolveBlockSlotDeclaration,
-    SolveCompareOperator, SolveConversionOperator, SolveProgramConstructionError, SolveRealFormat,
-    SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveUnaryOperator, SolveValue,
-    SolveValueType, TypedProgramBuilder,
+    SolveCompareOperator, SolveConversionOperator, SolveGuardOutputs,
+    SolveProgramConstructionError, SolveRealFormat, SolveScalarType, SolveSlotAccess,
+    SolveStorageClass, SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
 use crate::diagnostic_codes::EL007_UNSUPPORTED_ALGORITHM_CODE;
@@ -1512,37 +1512,38 @@ fn lower_if<'p>(
     };
     let condition = lower_expression(builder, scope, env, condition, span)?;
     let true_body = Body::Statements(&first.body);
-    let false_body = if rest.is_empty() {
-        else_body.map_or(Body::Empty, Body::Statements)
-    } else {
-        Body::Chain(rest, else_body)
-    };
+    let false_body = else_body.map_or(Body::Empty, Body::Statements);
     lower_conditional(
         builder,
         scope,
         env,
         condition,
-        &true_body,
-        &false_body,
+        (&true_body, rest, &false_body),
         span,
     )
 }
 
-/// One `conditional` region pair over an evaluated `condition`.
+/// One `conditional` over an evaluated `condition`: the true region, one
+/// guarded arm per `elseif` and the final `else`, as one Solve operation.
+///
+/// Each `elseif` condition is lowered in its arm's guard region, entered
+/// only when every earlier test failed. The guard returns the condition and
+/// every capture as it leaves them, comparison status bits included, and
+/// the regions after it read that tuple.
 fn lower_conditional<'p>(
     builder: &mut TypedProgramBuilder<'p>,
     scope: &MethodScope<'_>,
     env: &mut Env<'p>,
     condition: ProgramRegister<'p>,
-    true_body: &Body<'_>,
-    false_body: &Body<'_>,
+    (true_body, else_ifs, false_body): (&Body<'_>, &[IfBranch], &Body<'_>),
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
-    // Status bits are written by comparisons inside either branch, so they
-    // are always carried.
+    // Status bits are written by comparisons inside any region, so they are
+    // always carried.
     let mut assigned = BTreeSet::new();
     let mut read = BTreeSet::new();
     true_body.effects(scope, &mut assigned, &mut read);
+    chain_effects(scope, else_ifs, None, &mut assigned, &mut read);
     false_body.effects(scope, &mut assigned, &mut read);
     assigned.extend(scope.scope.status.iter().map(|&index| VarId::Block(index)));
     read.extend(scope.scope.status.iter().map(|&index| VarId::Block(index)));
@@ -1560,11 +1561,48 @@ fn lower_conditional<'p>(
         .iter()
         .map(|&id| scope.variable(id).value_type.clone())
         .collect::<Vec<_>>();
-    let definite_true = true_body.definite(scope);
+    let definite_true = else_ifs
+        .iter()
+        .map(|branch| definite_writes(scope, &branch.body))
+        .fold(true_body.definite(scope), |acc, set| {
+            acc.intersection(&set).copied().collect()
+        });
     let definite_false = false_body.definite(scope);
-    let results = builder.conditional(
+    let rebinds = status_positions(scope, &captures);
+    let arms = else_ifs
+        .iter()
+        .map(|branch| {
+            let Condition::Expression(test) = &branch.condition else {
+                return Err(SolveProgramConstructionError::InvalidRegion { provenance: span });
+            };
+            let body = Body::Statements(&branch.body);
+            builder.conditional_arm(
+                &capture_values,
+                &rebinds,
+                output_types.clone(),
+                span,
+                |region, inputs, region_outputs| {
+                    lower_guard(region, scope, &captures, inputs, region_outputs, test, span)
+                },
+                |region, inputs, region_outputs| {
+                    lower_branch(
+                        region,
+                        scope,
+                        &captures,
+                        &outputs,
+                        inputs,
+                        region_outputs,
+                        &body,
+                        span,
+                    )
+                },
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let results = builder.conditional_chain(
         condition,
         &capture_values,
+        arms,
         output_types,
         span,
         |region, inputs, region_outputs| {
@@ -1686,10 +1724,68 @@ fn lower_guarded_statements<'p>(
             scope,
             env,
             guard,
-            &body,
-            &Body::Empty,
+            (&body, &[], &Body::Empty),
             statement.span,
         )?;
+    }
+    Ok(())
+}
+
+/// The capture positions an `elseif` guard rebinds: the status signals, the
+/// only captures a condition writes (its comparisons raise them). Every chain
+/// carries all of them (see [`lower_conditional`]).
+fn status_positions(scope: &MethodScope<'_>, captures: &[VarId]) -> Vec<usize> {
+    captures
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| {
+            scope
+                .scope
+                .status
+                .iter()
+                .any(|&index| VarId::Block(index) == id)
+        })
+        .map(|(position, _)| position)
+        .collect()
+}
+
+/// The guard region of an `elseif` arm: the arm's condition over the tuple
+/// it is entered with. It rebinds every status capture its contract declares
+/// (see [`status_positions`]) to the value the condition leaves, for the
+/// regions after it; any other capture it changed is refused.
+fn lower_guard<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    scope: &MethodScope<'_>,
+    captures: &[VarId],
+    inputs: &[ProgramSlot<'r>],
+    guard_outputs: &mut SolveGuardOutputs<'r>,
+    test: &Expression,
+    span: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    let mut env = Env {
+        values: BTreeMap::new(),
+        slots: None,
+        definite: BTreeSet::new(),
+    };
+    let mut entered = Vec::with_capacity(captures.len());
+    for (&id, &input) in captures.iter().zip(inputs) {
+        let value = region.load(input, span)?;
+        env.values.insert(id, value);
+        entered.push(value);
+    }
+    let taken = lower_expression(region, scope, &mut env, test, span)?;
+    guard_outputs.decide(region, taken, span)?;
+    for (position, (&id, &entered)) in captures.iter().zip(&entered).enumerate() {
+        let value = env
+            .values
+            .get(&id)
+            .copied()
+            .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
+        if guard_outputs.positions().binary_search(&position).is_ok() {
+            guard_outputs.rebind(region, position, value, span)?;
+        } else if value != entered {
+            return Err(SolveProgramConstructionError::InvalidRegion { provenance: span });
+        }
     }
     Ok(())
 }

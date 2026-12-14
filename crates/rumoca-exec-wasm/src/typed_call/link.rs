@@ -523,10 +523,14 @@ fn collect_calls(program: &solve::TypedProgram, pending: &mut Vec<solve::SolvePu
                 collect_calls(program.if_false().body(), pending);
             }
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
-                collect_calls(if_true.body(), pending);
-                collect_calls(if_false.body(), pending);
+                for region in solve::conditional_regions(if_true, else_ifs, otherwise) {
+                    collect_calls(region.body(), pending);
+                }
             }
             solve::SolveOperation::Map { body, .. } => collect_calls(body.body(), pending),
             solve::SolveOperation::Fold {

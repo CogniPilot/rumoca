@@ -132,6 +132,36 @@ fn block(
     block
 }
 
+/// `y := if flag then 1 elseif x > 0 then 2 elseif k > 0 then 3 else 4;
+/// count := k + 1`: one conditional with two `elseif` arms.
+fn signal_chain(spans: &mut Spans) -> Vec<Spanned<Statement>> {
+    vec![
+        assign(
+            "y",
+            Expression::If(IfExpression::new(
+                vec![
+                    (sref("flag"), Expression::Real(1.0)),
+                    (
+                        bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0)),
+                        Expression::Real(2.0),
+                    ),
+                    (
+                        bin(BinaryOp::Gt, sref("k"), Expression::Integer(0)),
+                        Expression::Real(3.0),
+                    ),
+                ],
+                Expression::Real(4.0),
+            )),
+            spans,
+        ),
+        assign(
+            "count",
+            bin(BinaryOp::Add, sref("k"), Expression::Integer(1)),
+            spans,
+        ),
+    ]
+}
+
 fn plain_startup(spans: &mut Spans) -> Vec<Spanned<Statement>> {
     vec![
         assign("y", Expression::Real(0.0), spans),
@@ -215,6 +245,19 @@ fn cases() -> Vec<Case> {
                 |spans| vec![assign("y", Expression::Real(3.0), spans)],
             ),
             inputs: Inputs {
+                x: f32::NAN,
+                ..overflow
+            },
+        },
+        Case {
+            // An `elseif` chain whose first guard compares NaN: it raises NAN
+            // and decides false, the second guard only decides and selects
+            // its arm, which publishes the NAN the false guard rebound. Then
+            // count overflows.
+            name: "false_guard_signal_reaches_the_selected_arm",
+            block: block(plain_startup, signal_chain),
+            inputs: Inputs {
+                flag: false,
                 x: f32::NAN,
                 ..overflow
             },
@@ -434,5 +477,269 @@ fn solve_c_fault_paths_match_the_solve_evaluator() {
         let actual = c_trace(&case, &block, &package, &dir);
         assert_eq!(actual, expected, "{}", case.name);
         assert!(expected.contains("8000"), "{}: the case faults", case.name);
+    }
+}
+
+/// `if k > depth then false elseif <the same, depth - 1> then true else
+/// false`, bottoming out at `x > 0`: an `elseif` guard whose condition holds
+/// another chain, `depth` deep.
+fn nested_test(depth: i64) -> Expression {
+    if depth == 0 {
+        return bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0));
+    }
+    Expression::If(IfExpression::new(
+        vec![
+            (
+                bin(BinaryOp::Gt, sref("k"), Expression::Integer(depth)),
+                Expression::Bool(false),
+            ),
+            (nested_test(depth - 1), Expression::Bool(true)),
+        ],
+        Expression::Bool(false),
+    ))
+}
+
+/// `if k > depth then false else <the same, depth - 1>`, bottoming out at
+/// `x > 0`: each level nests in the `else` of the one before.
+fn nested_else(depth: i64) -> Expression {
+    if depth == 0 {
+        return bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0));
+    }
+    Expression::If(IfExpression::new(
+        vec![(
+            bin(BinaryOp::Gt, sref("k"), Expression::Integer(depth)),
+            Expression::Bool(false),
+        )],
+        nested_else(depth - 1),
+    ))
+}
+
+/// Nesting that moves each level: in an `elseif` guard, then an `elseif`
+/// arm's value, then an `else` tail, bottoming out at `x > 0`.
+fn nested_mixed(depth: i64) -> Expression {
+    if depth == 0 {
+        return bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0));
+    }
+    let first = (
+        bin(BinaryOp::Gt, sref("k"), Expression::Integer(depth)),
+        Expression::Bool(false),
+    );
+    let inner = nested_mixed(depth - 1);
+    let (branches, otherwise) = match depth % 3 {
+        0 => (
+            vec![first, (inner, Expression::Bool(true))],
+            Expression::Bool(false),
+        ),
+        1 => (
+            vec![
+                first,
+                (
+                    bin(BinaryOp::Gt, sref("k"), Expression::Integer(-depth)),
+                    inner,
+                ),
+            ],
+            Expression::Bool(false),
+        ),
+        _ => (vec![first], inner),
+    };
+    Expression::If(IfExpression::new(branches, otherwise))
+}
+
+/// The C template prints a chain of nested conditionals iteratively wherever
+/// the nesting sits, so neither form stops at the template engine's recursion
+/// limit: 40 levels nested in `elseif` guards and 40 in `else` tails print C
+/// that does what the evaluator does.
+#[test]
+fn nested_conditionals_print_whatever_their_depth() {
+    let root = tempfile::tempdir().expect("work directory");
+    for (name, test) in [
+        ("guards", nested_test(40)),
+        ("else", nested_else(40)),
+        ("mixed", nested_mixed(40)),
+    ] {
+        let case = Case {
+            name,
+            block: block(plain_startup, move |spans| {
+                vec![assign(
+                    "y",
+                    Expression::If(IfExpression::new(
+                        vec![(test, Expression::Real(2.0))],
+                        Expression::Real(3.0),
+                    )),
+                    spans,
+                )]
+            }),
+            inputs: Inputs {
+                flag: false,
+                x: 1.0,
+                k: 0,
+                j: 1,
+            },
+        };
+        let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
+            .expect("package");
+        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let expected = evaluator_trace(&block, case.inputs);
+        let dir = root.path().join(name);
+        fs::create_dir_all(&dir).expect("case directory");
+        assert_eq!(c_trace(&case, &block, &package, &dir), expected, "{name}");
+    }
+}
+
+/// `y := if flag then 1 elseif <nested_test(depth)> then 2 else 3`.
+fn nested_case(depth: i64) -> Case {
+    Case {
+        name: "nested_guards",
+        block: block(plain_startup, |spans| {
+            vec![assign(
+                "y",
+                Expression::If(IfExpression::new(
+                    vec![
+                        (sref("flag"), Expression::Real(1.0)),
+                        (nested_test(depth), Expression::Real(2.0)),
+                    ],
+                    Expression::Real(3.0),
+                )),
+                spans,
+            )]
+        }),
+        inputs: Inputs {
+            flag: false,
+            x: 1.0,
+            k: 0,
+            j: 1,
+        },
+    }
+}
+
+/// A guard whose condition nests `elseif` chains 24 deep lowers each guard
+/// once (building it twice per level would be 2^24 guards), evaluates to the
+/// arm it selects, and prints C, within the template depth the nested binary
+/// form it replaces printed in, that does what the evaluator does.
+#[test]
+fn a_guard_nesting_elseif_chains_lowers_once_per_level() {
+    let deep = nested_case(24);
+    let package = AlgorithmCodePackage::construct(deep.block.clone(), vec![None; 7], "period")
+        .expect("package");
+    let block = lower_algorithm_block(&package, profile()).expect("lower");
+    let trace = evaluator_trace(&block, deep.inputs);
+    let y = trace
+        .lines()
+        .find(|line| line.starts_with("dostep"))
+        .and_then(|line| line.split(' ').nth(5))
+        .map(str::to_owned);
+    assert_eq!(y.as_deref(), Some("40000000"), "y = 2.0f: {trace}");
+    let root = tempfile::tempdir().expect("work directory");
+    assert_eq!(c_trace(&deep, &block, &package, root.path()), trace);
+}
+
+/// The NAN a false guard raises reaches the end of the step through the
+/// selected arm: each guard rebinds every status capture, its contract. With
+/// `x = -1` the same arm is selected and nothing is raised, so each declared
+/// status the guards pass through is defined and clear; with `x = NaN` the
+/// step's status differs. In C as in the evaluator.
+#[test]
+fn a_false_guards_rebound_signal_is_published_by_the_arm_after_it() {
+    let root = tempfile::tempdir().expect("work directory");
+    let case = |x: f32| Case {
+        name: "signal_chain",
+        block: block(plain_startup, signal_chain),
+        inputs: Inputs {
+            flag: false,
+            x,
+            k: 1,
+            j: 1,
+        },
+    };
+    let mut traces = Vec::new();
+    for (index, x) in [f32::NAN, -1.0].into_iter().enumerate() {
+        let case = case(x);
+        let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
+            .expect("package");
+        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let rebinds = block
+            .do_step()
+            .program()
+            .operations()
+            .iter()
+            .find_map(|op| match op.operation() {
+                rumoca_ir_solve::SolveOperation::Conditional { else_ifs, .. }
+                    if else_ifs.len() == 2 =>
+                {
+                    Some(
+                        else_ifs
+                            .iter()
+                            .map(|arm| arm.rebinds().len())
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                _ => None,
+            })
+            .expect("the chain is one conditional with two elseif arms");
+        assert!(rebinds[0] > 0 && rebinds[0] == rebinds[1], "{rebinds:?}");
+        let dir = root.path().join(index.to_string());
+        fs::create_dir_all(&dir).expect("case directory");
+        let expected = evaluator_trace(&block, case.inputs);
+        assert_eq!(c_trace(&case, &block, &package, &dir), expected);
+        traces.push(expected);
+    }
+    let status = |trace: &str| {
+        trace
+            .lines()
+            .find(|line| line.starts_with("dostep"))
+            .and_then(|line| line.rsplit(' ').next())
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        status(&traces[1]).as_deref(),
+        Some("00000000"),
+        "{traces:?}"
+    );
+    assert_ne!(status(&traces[0]), status(&traces[1]), "{traces:?}");
+}
+
+/// A conditional with a deep chain in two sibling regions: Solve links one of
+/// them, and the other still prints, each chain iteratively, so a preferred
+/// link hides no second deep path. Both branches are taken, and each prints C
+/// that does what the evaluator does.
+#[test]
+fn deep_chains_in_sibling_regions_both_print() {
+    let root = tempfile::tempdir().expect("work directory");
+    let selected = |taken: Expression| {
+        Expression::If(IfExpression::new(
+            vec![(taken, Expression::Real(2.0))],
+            Expression::Real(3.0),
+        ))
+    };
+    for (name, x) in [("true_region", 200.0), ("otherwise", 1.0)] {
+        let case = Case {
+            name,
+            block: block(plain_startup, |spans| {
+                vec![assign(
+                    "y",
+                    Expression::If(IfExpression::new(
+                        vec![(
+                            bin(BinaryOp::Gt, sref("x"), Expression::Real(100.0)),
+                            selected(nested_else(40)),
+                        )],
+                        selected(nested_test(40)),
+                    )),
+                    spans,
+                )]
+            }),
+            inputs: Inputs {
+                flag: false,
+                x,
+                k: 0,
+                j: 1,
+            },
+        };
+        let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
+            .expect("package");
+        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let expected = evaluator_trace(&block, case.inputs);
+        let dir = root.path().join(name);
+        fs::create_dir_all(&dir).expect("case directory");
+        assert_eq!(c_trace(&case, &block, &package, &dir), expected, "{name}");
     }
 }

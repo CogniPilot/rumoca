@@ -18,6 +18,14 @@ pub struct CheckedAssertionFlow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssertionRegionKind {
     ConditionalThen,
+    /// The guard of the conditional's `arm`th `elseif`.
+    ConditionalGuard {
+        arm: usize,
+    },
+    /// The body of the conditional's `arm`th `elseif`.
+    ConditionalElseIf {
+        arm: usize,
+    },
     ConditionalElse,
     FoldContinuation,
     FoldTransition,
@@ -186,7 +194,7 @@ fn collect(
             operation @ (SolveOperation::Conditional { .. }
             | SolveOperation::AssignedConditional { .. }
             | SolveOperation::Fold { .. }) => {
-                for (kind, region) in child_regions(operation).into_iter().flatten() {
+                for (kind, region) in child_regions(operation) {
                     collect_region(
                         AssertionRegionStep {
                             operation: index,
@@ -215,29 +223,49 @@ fn collect(
 
 fn child_regions(
     operation: &SolveOperation,
-) -> [Option<(AssertionRegionKind, &crate::SolveProgramRegion)>; 2] {
+) -> Vec<(AssertionRegionKind, &crate::SolveProgramRegion)> {
     match operation {
-        SolveOperation::AssignedConditional { program } => [
-            Some((AssertionRegionKind::ConditionalThen, program.if_true())),
-            Some((AssertionRegionKind::ConditionalElse, program.if_false())),
+        SolveOperation::AssignedConditional { program } => vec![
+            (AssertionRegionKind::ConditionalThen, program.if_true()),
+            (AssertionRegionKind::ConditionalElse, program.if_false()),
         ],
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => [
-            Some((AssertionRegionKind::ConditionalThen, if_true)),
-            Some((AssertionRegionKind::ConditionalElse, if_false)),
-        ],
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => std::iter::once((AssertionRegionKind::ConditionalThen, &**if_true))
+            .chain(else_ifs.iter().enumerate().flat_map(|(arm, branch)| {
+                [
+                    (
+                        AssertionRegionKind::ConditionalGuard { arm },
+                        branch.guard(),
+                    ),
+                    (
+                        AssertionRegionKind::ConditionalElseIf { arm },
+                        branch.body(),
+                    ),
+                ]
+            }))
+            .chain(std::iter::once((
+                AssertionRegionKind::ConditionalElse,
+                &**otherwise,
+            )))
+            .collect(),
         SolveOperation::Fold {
             transition,
             continuation,
             ..
-        } => [
-            continuation
-                .as_deref()
-                .map(|region| (AssertionRegionKind::FoldContinuation, region)),
-            Some((AssertionRegionKind::FoldTransition, transition)),
-        ],
-        _ => [None, None],
+        } => continuation
+            .as_deref()
+            .map(|region| (AssertionRegionKind::FoldContinuation, region))
+            .into_iter()
+            .chain(std::iter::once((
+                AssertionRegionKind::FoldTransition,
+                &**transition,
+            )))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

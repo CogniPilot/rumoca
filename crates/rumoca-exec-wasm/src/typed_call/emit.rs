@@ -454,10 +454,14 @@ fn operation_budget(program: &solve::TypedProgram) -> Option<usize> {
                 count = count.checked_add(operation_budget(program.if_false().body())?)?;
             }
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
-                count = count.checked_add(operation_budget(if_true.body())?)?;
-                count = count.checked_add(operation_budget(if_false.body())?)?;
+                for region in solve::conditional_regions(if_true, else_ifs, otherwise) {
+                    count = count.checked_add(operation_budget(region.body())?)?;
+                }
             }
             solve::SolveOperation::Map { body, .. } => {
                 count = count.checked_add(operation_budget(body.body())?)?

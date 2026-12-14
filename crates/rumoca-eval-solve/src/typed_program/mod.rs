@@ -17,11 +17,11 @@ mod tests;
 use rumoca_core::Span;
 use rumoca_core::StructuredIndexDomain;
 use rumoca_ir_solve::{
-    SolveAlgorithmBlock, SolveBinaryOperator, SolveOperation, SolveProgramRegion,
-    SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat,
-    SolveReductionOperator, SolveRegisterId, SolveRuntimeTensorId, SolveScalarType, SolveSlotId,
-    SolveStorageClass, SolveTensorViewAxis, SolveValue, SolveValueKind, SolveValueType,
-    TypedProgram,
+    SolveAlgorithmBlock, SolveBinaryOperator, SolveConditionalArm, SolveOperation,
+    SolveProgramRegion, SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTable,
+    SolveRealFormat, SolveReductionOperator, SolveRegisterId, SolveRuntimeTensorId,
+    SolveScalarType, SolveSlotId, SolveStorageClass, SolveTensorViewAxis, SolveValue,
+    SolveValueKind, SolveValueType, TypedProgram,
 };
 
 pub use algorithm_block::eval_algorithm_method;
@@ -960,13 +960,13 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => self.eval_conditional(
                 *condition,
                 captures,
                 destinations,
-                if_true,
-                if_false,
+                (if_true, else_ifs, otherwise),
                 provenance,
             ),
             SolveOperation::Map {
@@ -1330,29 +1330,56 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         condition: SolveRegisterId,
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
-        if_true: &'model SolveProgramRegion,
-        if_false: &'model SolveProgramRegion,
+        (if_true, else_ifs, otherwise): (
+            &'model SolveProgramRegion,
+            &'model [SolveConditionalArm],
+            &'model SolveProgramRegion,
+        ),
         provenance: Span,
     ) -> Result<(), TypedProgramEvalError> {
-        let selected = if scalar_boolean(self.read(condition, provenance)?, provenance)? {
-            if_true
-        } else {
-            if_false
-        };
-        let captures = captures
+        let mut tuple = captures
             .iter()
             .map(|capture| self.read_owned(*capture, provenance))
             .collect::<Result<Vec<_>, _>>()?;
-        let completed = eval_region(
-            self.table,
-            selected,
-            captures,
-            &mut FrameStorage::default(),
-            self.mode,
-            self.chain,
-            (self.owner, self.block),
-        )?;
-        let Some(outputs) = self.accept_completion(completed) else {
+        let run = |this: &mut Self, region, arguments| {
+            let completed = eval_region(
+                this.table,
+                region,
+                arguments,
+                &mut FrameStorage::default(),
+                this.mode,
+                this.chain,
+                (this.owner, this.block),
+            )?;
+            Ok::<_, TypedProgramEvalError>(this.accept_completion(completed))
+        };
+        // Guards run in order and only until one holds: each returns its
+        // Boolean and the values it rebinds, which replace those positions
+        // for every later region.
+        let mut selected =
+            scalar_boolean(self.read(condition, provenance)?, provenance)?.then_some(if_true);
+        for arm in else_ifs {
+            if selected.is_some() {
+                break;
+            }
+            let Some(returned) = run(self, arm.guard(), tuple.clone())? else {
+                return Ok(());
+            };
+            let mut returned = returned.into_iter();
+            let Some(taken) = returned.next() else {
+                return invalid("transfer a conditional guard's outputs", provenance);
+            };
+            for (&position, value) in arm.rebinds().iter().zip(returned) {
+                let Some(entry) = tuple.get_mut(position) else {
+                    return invalid("transfer a conditional guard's outputs", provenance);
+                };
+                *entry = value;
+            }
+            if scalar_boolean(&taken, provenance)? {
+                selected = Some(arm.body());
+            }
+        }
+        let Some(outputs) = run(self, selected.unwrap_or(otherwise), tuple)? else {
             return Ok(());
         };
         if outputs.len() != destinations.len() {

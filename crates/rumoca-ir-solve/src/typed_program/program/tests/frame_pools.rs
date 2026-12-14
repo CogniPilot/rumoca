@@ -123,8 +123,8 @@ fn a_captured_array_stays_live_through_the_regions_that_read_it() {
         (3, SolveRegionField::IfTrue)
     );
     assert_eq!(
-        step(SolveRegionField::IfFalse),
-        (3, SolveRegionField::IfFalse)
+        step(SolveRegionField::Otherwise),
+        (3, SolveRegionField::Otherwise)
     );
     assert!(owner.path().is_empty());
     let captured = owner.pool_of()[1];

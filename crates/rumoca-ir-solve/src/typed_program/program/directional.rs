@@ -249,11 +249,13 @@ fn program_supports_directional(
             }
             SolveOperation::Native { .. } => true,
             SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => {
-                program_supports_directional(if_true.body(), available, checks_allowed)
-                    && program_supports_directional(if_false.body(), available, checks_allowed)
-            }
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => crate::conditional_regions(if_true, else_ifs, otherwise).all(|region| {
+                program_supports_directional(region.body(), available, checks_allowed)
+            }),
             SolveOperation::Fold {
                 transition,
                 continuation,
@@ -656,13 +658,13 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => self.derive_conditional(
                 *condition,
                 captures,
                 destinations,
-                if_true,
-                if_false,
+                (if_true, else_ifs, otherwise),
                 provenance,
             ),
             SolveOperation::Fold {
@@ -990,17 +992,55 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         condition: SolveRegisterId,
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
-        if_true: &SolveProgramRegion,
-        if_false: &SolveProgramRegion,
+        (if_true, else_ifs, otherwise): (
+            &SolveProgramRegion,
+            &[super::SolveConditionalArm],
+            &SolveProgramRegion,
+        ),
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
         let condition = self.get(condition, provenance)?.primal;
+        // Each primal capture position opens its expanded positions: the
+        // primal, then its tangent when it is Real.
+        let mut expanded_at = Vec::with_capacity(captures.len());
+        let mut next = 0usize;
+        for capture in captures {
+            let real = is_real(&self.primal.register_types()[capture.index()]);
+            expanded_at.push((next, real));
+            next += 1 + usize::from(real);
+        }
         let captures = self.expanded_registers(captures, provenance)?;
         let if_true = derive_region(if_true, self.available, self.assertions)?;
-        let if_false = derive_region(if_false, self.available, self.assertions)?;
-        let values = self
-            .builder
-            .conditional_from_regions(condition, &captures, if_true, if_false, provenance)?;
+        // A guard's Boolean has no tangent, so a derived guard returns it
+        // followed by each rebound value's primal and, when Real, tangent:
+        // the rebinding carried through both positions of the expanded tuple.
+        let else_ifs = else_ifs
+            .iter()
+            .map(|arm| {
+                let rebinds = arm
+                    .rebinds
+                    .iter()
+                    .map(|&position| {
+                        expanded_at
+                            .get(position)
+                            .copied()
+                            .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .flat_map(|(at, real)| std::iter::once(at).chain(real.then_some(at + 1)))
+                    .collect();
+                Ok(super::SolveConditionalArm {
+                    guard: derive_region(&arm.guard, self.available, self.assertions)?,
+                    rebinds,
+                    body: derive_region(&arm.body, self.available, self.assertions)?,
+                })
+            })
+            .collect::<Result<Vec<_>, SolveProgramConstructionError>>()?;
+        let otherwise = derive_region(otherwise, self.available, self.assertions)?;
+        let values = self.builder.conditional_from_regions(
+            condition, &captures, if_true, else_ifs, otherwise, provenance,
+        )?;
         self.bind_expanded(destinations, &values, provenance)
     }
 
