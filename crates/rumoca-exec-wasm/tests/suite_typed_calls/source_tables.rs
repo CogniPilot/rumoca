@@ -30,15 +30,29 @@ fn issued_table(wire: &mut serde_json::Value) -> serde_json::Value {
 /// not converted.
 #[test]
 fn a_wire_declaring_the_string_carry_is_not_converted() {
-    let mut wire: serde_json::Value =
+    let wire: serde_json::Value =
         serde_json::from_str(include_str!("fixed_tables/baseline.json")).unwrap();
-    assert!(wire["solveSchemaVersion"].as_u64().unwrap() < IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA);
+    assert!(wire["solveSchemaVersion"].as_u64().unwrap() >= IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA);
+    let table = wire["table"].clone();
     serde_json::from_value::<solve::SolvePureCallTable>(issued_table(&mut wire.clone()))
-        .expect("a wire of an earlier schema is converted and read");
-    wire["solveSchemaVersion"] = IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA.into();
-    let error = serde_json::from_value::<solve::SolvePureCallTable>(issued_table(&mut wire))
-        .expect_err("a number in a wire that declares strings");
-    assert!(error.to_string().contains("expected a string"), "{error}");
+        .expect("the current wire carries string IDs");
+    for path in [
+        "/table/owners/0/provenance/source",
+        "/table/owners/0/body/operations/5/operation/domain/binders/0/provenance/Source",
+    ] {
+        let mut malformed = wire.clone();
+        let id = malformed.pointer_mut(path).unwrap();
+        *id = id.as_str().unwrap().parse::<u64>().unwrap().into();
+        let table_with_number = issued_table(&mut malformed.clone());
+        let error = serde_json::from_value::<solve::SolvePureCallTable>(table_with_number)
+            .expect_err("a number in a wire that declares strings");
+        assert!(
+            error.to_string().contains("expected a string"),
+            "{path}: {error}"
+        );
+        malformed["solveSchemaVersion"] = (IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA - 1).into();
+        assert_eq!(issued_table(&mut malformed), table, "{path}");
+    }
 }
 
 fn wide_ids_as_strings(value: &mut serde_json::Value) {
@@ -84,13 +98,13 @@ pub(super) fn issued_current(json: &str, source: &str) -> solve::SolvePureCallTa
     let wire: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(
         wire["compilerSourceSha256"],
-        "01d42072ef3d51d64ea2b7f3d91060b4d54ee925ee448c594553b7f6b9ed0336"
+        "79cfd68f5923e632e010241fa8d1ad5ff2f9fe1cdbf95e9915a33a819dbb3970"
     );
     assert_eq!(
         wire["producerBinarySha256"],
-        "4e3a8ec9c251fb049253a4435f296e85e4424cfd28c48da63e76270bb13d7ec4"
+        "e120654da9380124b7281021cb4e31f16868abcadd9a08c513b9d7f9022e8038"
     );
-    issued_revision(json, source, "228cff40c1cbb577cc49395626d9649535b00d4b")
+    issued_revision(json, source, "10a68624982b6f9f20058e34df7548be2857f99a")
 }
 
 fn legacy_wire_is_refused(json: &str, source: &str) {
