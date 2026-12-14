@@ -71,7 +71,8 @@ mod native_deployment;
 mod parameter_updates;
 mod root_location;
 mod scalar_events;
-pub use scalar_events::workspace::{EventWorkspace, EventWorkspaceRequest};
+pub use crate::conditional_regions::PlacedConditionalRegions;
+pub use scalar_events::workspace::EventWorkspace;
 mod state_event_access;
 mod static_assertions;
 #[cfg(test)]
@@ -79,7 +80,7 @@ mod tests;
 mod time_events;
 
 pub use binding_execution::{FmiBindingProgram, SolveBindingExecution};
-pub use c_codegen::{FmiCCodegenError, FmiCCodegenView, FmiInstantiationBuffer};
+pub use c_codegen::{FmiCCodegenError, FmiCCodegenView, FmiInstantiationBuffer, FmiWorkspace};
 pub use co_simulation::{
     CoSimulationController, CoSimulationMethod, CoSimulationStepPlan, CoSimulationSubstep,
     FixedCoSimulationStep, FixedCoSimulationStepError,

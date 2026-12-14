@@ -36,6 +36,14 @@ enum Change {
 }
 
 impl FoldEdit {
+    pub(super) fn arms(&self, operation: usize) -> Option<[&Self; 2]> {
+        match &self.change {
+            Change::Branch { yes, no } if self.producer == operation => Some([yes, no]),
+            Change::Direct(trace) => trace.arms(operation),
+            _ => None,
+        }
+    }
+
     /// For a whole-carry Direct edit: the carried output and the transition
     /// registers that keep that carry's storage.
     pub(super) fn direct_carry(&self) -> Option<(usize, &[usize])> {

@@ -480,6 +480,7 @@ fn alternate_derivative(problem: &solve::SolveProblem) -> Result<Value, CodegenE
 }
 
 /// Shared tables every chart's view is interned into.
+#[derive(Default)]
 struct ComponentTables {
     table: ProgramTable,
     assignments: AssignmentCatalog,
@@ -589,27 +590,14 @@ fn chart_records(
     Ok(records)
 }
 
-/// The complete ME refresh view of one checked model: an FMI C component, or
-/// a lowered model whose target builds the kernel for a device.
-pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, CodegenError> {
-    me_refresh_view(component).map(|view| view.value)
-}
-
 /// The refresh view and the fact an explicit-RHS target is admitted on.
 pub(super) struct MeRefreshView {
     pub(super) value: Value,
+    pub(super) assignment_registers: usize,
     /// The typed facts of the same view.
     pub(super) admission: RefreshAdmission,
 }
 
-pub(super) fn me_refresh_view(
-    component: &impl RefreshSource,
-) -> Result<MeRefreshView, CodegenError> {
-    let (value, admission) = refresh_view_parts(component)?;
-    Ok(MeRefreshView { value, admission })
-}
-
-/// The refresh view's value and its typed admission facts.
 /// The component's bindings settle and the linked runtime runs its shape.
 fn require_runtime_shape(component: &impl RefreshSource) -> Result<(), CodegenError> {
     require_settleable_bindings(component)?;
@@ -622,9 +610,9 @@ fn require_runtime_shape(component: &impl RefreshSource) -> Result<(), CodegenEr
     }
 }
 
-fn refresh_view_parts(
+pub(super) fn me_refresh_view(
     component: &impl RefreshSource,
-) -> Result<(Value, RefreshAdmission), CodegenError> {
+) -> Result<MeRefreshView, CodegenError> {
     let (problem, artifacts) = (component.problem(), component.artifacts());
     require_runtime_shape(component)?;
     let systems = chart::chart_systems(problem, artifacts);
@@ -635,11 +623,7 @@ fn refresh_view_parts(
         .collect::<Result<Vec<_>, _>>()?;
     let y_len = problem.solve_layout.solver_scalar_count();
     let seed_len = y_len + problem.layout.p_scalars();
-    let mut tables = ComponentTables {
-        table: ProgramTable::default(),
-        assignments: AssignmentCatalog::default(),
-        records: Vec::new(),
-    };
+    let mut tables = ComponentTables::default();
     if switching {
         tables.table.share_contents();
     }
@@ -700,6 +684,7 @@ fn refresh_view_parts(
         plans: plan_admissions.swap_remove(0),
         single_lane_loads: table_single_lane && assignments.tensor_loads_are_single_lane(),
     };
+    let (assign, assignment_registers) = assignments.into_value()?;
     let value = minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
@@ -710,7 +695,7 @@ fn refresh_view_parts(
         block_folds => block_folds(&records),
         table => table,
         kernel => kernel,
-        assign => assignments.into_value()?,
+        assign => assign,
         init => init,
         work => minijinja::context! { doubles => doubles, sizes => sizes },
         keep => minijinja::context! { doubles => keep.0.0, sizes => keep.0.1, flags => keep.1 },
@@ -722,7 +707,11 @@ fn refresh_view_parts(
         seed_rule => seed_rule(component),
         state_manifold => admission.state_manifold,
     };
-    Ok((value, admission))
+    Ok(MeRefreshView {
+        value,
+        admission,
+        assignment_registers,
+    })
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {
@@ -912,5 +901,5 @@ pub(super) fn exact_algebraic_assignments_value(
             catalog.schedule((0, problem), schedule)?;
         }
     }
-    catalog.into_value()
+    catalog.into_value().map(|(value, _)| value)
 }

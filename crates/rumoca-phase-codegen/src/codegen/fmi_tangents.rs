@@ -15,7 +15,7 @@ use rumoca_ir_solve::{ScalarProgramBlock, fmi::FmiCCodegenView};
 use super::scalar_program_plan::ScalarProgramPlan;
 use crate::errors::CodegenError;
 
-pub(super) fn value(component: &FmiCCodegenView) -> Result<(Value, usize), CodegenError> {
+pub(super) fn value(component: &FmiCCodegenView) -> Result<(Value, [usize; 3]), CodegenError> {
     let plans = match FmiDerivativePlans::derive(component) {
         Ok(plans) => plans,
         Err(
@@ -39,11 +39,7 @@ pub(super) fn value(component: &FmiCCodegenView) -> Result<(Value, usize), Codeg
         plans.initialization(),
         plans.post_initialization(),
     ]
-    .map(FmiTangentPlan::register_capacity)
-    .into_iter()
-    .max()
-    .unwrap_or(0)
-    .max(1);
+    .map(FmiTangentPlan::register_capacity);
     let value = minijinja::context! {
         available => true,
         work_len => continuous.work_len.max(initialization.work_len).max(post.work_len),
@@ -205,9 +201,9 @@ fn tangent_value(
     })
 }
 
-fn unavailable(reason: &str) -> (Value, usize) {
+fn unavailable(reason: &str) -> (Value, [usize; 3]) {
     (
         minijinja::context! { available => false, refusal => reason },
-        0,
+        [0; 3],
     )
 }

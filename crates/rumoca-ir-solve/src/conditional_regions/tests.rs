@@ -41,8 +41,23 @@ fn exact_nested_regions_share_bodies_but_distinguish_signed_zero() {
         vec![Span::from_offsets(source, 0, 1); 3],
     )
     .expect("checked rhs");
-    let catalog =
-        ConditionalRegionCatalog::derive_programs(block.programs().iter().map(Vec::as_slice));
+    let discrete = DiscreteSolveSystem {
+        rhs: block,
+        ..Default::default()
+    };
+    let placed = PlacedConditionalRegions::prepare(&discrete, |ranges| {
+        Some(crate::workspace_ranges::fixture_first_fit(ranges))
+    })
+    .unwrap();
+    assert_eq!(placed.extent(), 4);
+    assert_eq!(
+        placed
+            .bodies()
+            .map(|(_, frame)| frame.extent())
+            .collect::<Vec<_>>(),
+        [2, 4, 2, 4]
+    );
+    let catalog = placed.catalog;
     assert_eq!(catalog.bodies().len(), 4);
     assert_eq!(catalog.region_id(&zero), Some(0));
     assert_eq!(catalog.region_id(&other_zero), Some(0));

@@ -56,10 +56,58 @@ impl ConditionalWorkspace {
     }
 }
 
+/// Each outlined call uses the same base. Its checked extent already
+/// includes any child that remains live alongside the caller.
+#[derive(Debug)]
+pub struct PlacedConditionalRegions {
+    catalog: ConditionalRegionCatalog,
+    workspaces: Vec<ConditionalWorkspace>,
+}
+
+impl PlacedConditionalRegions {
+    pub fn prepare(
+        discrete: &DiscreteSolveSystem,
+        place: impl Fn(&[WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+    ) -> Option<Self> {
+        let catalog = ConditionalRegionCatalog::derive(discrete);
+        let mut workspaces = Vec::with_capacity(catalog.bodies.len());
+        for index in 0..catalog.bodies.len() {
+            let lifetimes = catalog.workspace_request(index, &workspaces)?;
+            let (offsets, extent) = place(&lifetimes)?;
+            workspaces.push(catalog.check_workspace(index, &workspaces, &offsets, extent)?);
+        }
+        Some(Self {
+            catalog,
+            workspaces,
+        })
+    }
+
+    pub fn extent(&self) -> usize {
+        self.workspaces
+            .iter()
+            .map(ConditionalWorkspace::extent)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn bodies(
+        &self,
+    ) -> impl Iterator<Item = (&Arc<FunctionConditionalProgram>, ConditionalWorkspace)> {
+        self.catalog
+            .bodies()
+            .iter()
+            .zip(self.workspaces.iter().copied())
+    }
+
+    pub fn region_id(&self, program: &Arc<FunctionConditionalProgram>) -> Option<usize> {
+        self.catalog.region_id(program)
+    }
+}
+
 impl ConditionalRegionCatalog {
     /// A caller keeps its result and active arm register file live while a
     /// nested outlined conditional runs in its own slice.
-    pub fn workspace_request(
+    fn workspace_request(
         &self,
         index: usize,
         children: &[ConditionalWorkspace],
@@ -99,7 +147,7 @@ impl ConditionalRegionCatalog {
         )
     }
 
-    pub fn check_workspace(
+    fn check_workspace(
         &self,
         index: usize,
         children: &[ConditionalWorkspace],

@@ -250,3 +250,80 @@ fn a_final_fold_reuses_its_private_entry_without_rewriting_a_capture() {
     assert_eq!(homes[2], SolveRegisterHome::OutputSlot { slot: 1 });
     assert_resolved(homes);
 }
+
+#[test]
+fn host_frames_isolate_only_edited_transitions_and_their_branch_arms() {
+    let ordinary = fold_program(false, true);
+    let edited = TypedProgram::construct(profile(), |builder| {
+        let input = slot(
+            builder,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            0,
+        )?;
+        let flag = builder.declare_slot(
+            SolveValueType::scalar(SolveScalarType::Boolean),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let output = slot(
+            builder,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            2,
+        )?;
+        let entry = builder.load(input, span(3))?;
+        let test = builder.load(flag, span(4))?;
+        let result = builder.fold(
+            one_pass(),
+            &[entry],
+            &[test],
+            span(5),
+            |region, carried, captures, _, outputs| {
+                let value = region.load(carried[0], span(6))?;
+                let condition = region.load(captures[0], span(7))?;
+                let next = region.conditional(
+                    condition,
+                    &[value],
+                    vec![vector(3)],
+                    span(8),
+                    |arm, inputs, outputs| {
+                        let source = arm.load(inputs[0], span(9))?;
+                        let index =
+                            arm.constant(SolveValue::integer(profile(), 2).unwrap(), span(10))?;
+                        let replacement =
+                            arm.constant(SolveValue::real(profile(), 1.0), span(11))?;
+                        let update = arm.update_element(source, replacement, &[index], span(12))?;
+                        arm.store(outputs[0], update, span(13))
+                    },
+                    |arm, inputs, outputs| {
+                        let source = arm.load(inputs[0], span(14))?;
+                        arm.store(outputs[0], source, span(15))
+                    },
+                )?[0];
+                region.store(outputs[0], next, span(16))
+            },
+        )?[0];
+        builder.store(output, result, span(17))
+    })
+    .unwrap();
+    let frames = |program: &TypedProgram| {
+        program
+            .prepare_host_workspace(|ranges| {
+                Some(crate::workspace_ranges::fixture_first_fit(ranges))
+            })
+            .unwrap();
+        let mut isolated = Vec::new();
+        program
+            .visit_host_frames(&mut |body, edited| {
+                body.host_frame_bytes()?;
+                isolated.push(edited);
+                Some(())
+            })
+            .unwrap();
+        isolated
+    };
+    assert_eq!(frames(&ordinary), [false, false]);
+    assert_eq!(frames(&edited), [false, true, true, true]);
+}

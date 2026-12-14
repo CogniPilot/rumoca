@@ -88,7 +88,7 @@ impl AssignmentCatalog {
             .all(|program| solve::tensor_loads_are_single_lane(program))
     }
 
-    pub(in crate::codegen) fn into_value(self) -> Result<Value, CodegenError> {
+    pub(in crate::codegen) fn into_value(self) -> Result<(Value, usize), CodegenError> {
         let programs = self
             .programs
             .into_iter()
@@ -102,9 +102,14 @@ impl AssignmentCatalog {
         } else {
             self.sequence
         };
-        Ok(minijinja::context! {
-            plan => Value::from_object(ScalarProgramPlan::new(Arc::new(block))?),
-            sequence => sequence,
-        })
+        let plan = ScalarProgramPlan::new(Arc::new(block))?;
+        let registers = plan.register_capacity();
+        Ok((
+            minijinja::context! {
+                plan => Value::from_object(plan),
+                sequence => sequence,
+            },
+            registers,
+        ))
     }
 }

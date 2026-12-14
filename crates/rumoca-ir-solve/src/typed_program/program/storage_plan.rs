@@ -26,7 +26,6 @@ pub(in crate::typed_program) use aliases::observation_cascades;
 pub use aliases::{SolveAliasPlan, SolveRegisterHome};
 pub use cells::{SolveFrameCells, SolveFrameCellsRequest};
 pub use fusion::{SOLVE_STATIC_MATRIX_WORK, SolveFusedRegister, SolveFusionPlan};
-pub use host_workspace::{SolveHostFrameRequest, SolveHostWorkspaceRequest};
 pub use scalar::SolveScalarLifetime;
 
 use crate::typed_program::types::SolveValueKind;

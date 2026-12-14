@@ -443,15 +443,9 @@ fn recursive_host_workspace_reserves_the_largest_specialized_member_at_each_dept
 }
 
 fn place_host_frames(program: &crate::TypedProgram) {
-    super::super::recursion::visit_programs(program, &mut |body| {
-        let request = body.storage_plan().frame_cell_request().unwrap();
-        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
-        let request = body.host_workspace_request(&offsets, extent).unwrap();
-        let [shared, isolated] = request
-            .frames()
-            .map(|frame| crate::workspace_ranges::fixture_first_fit(frame.lifetimes()));
-        request
-            .check([(&shared.0, shared.1), (&isolated.0, isolated.1)])
-            .unwrap();
-    });
+    program
+        .prepare_host_workspace(|lifetimes| {
+            Some(crate::workspace_ranges::fixture_first_fit(lifetimes))
+        })
+        .unwrap();
 }

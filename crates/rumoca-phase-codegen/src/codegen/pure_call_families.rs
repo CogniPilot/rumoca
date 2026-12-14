@@ -261,19 +261,6 @@ fn prepare_typed_body(body: &solve::TypedProgram) -> Result<(), CodegenError> {
     })
 }
 
-/// Select the issued frame that matches the region's checked edit contract.
-pub(super) fn fmi_typed_frame(
-    storage: Value,
-    carries: Vec<Value>,
-) -> Result<Value, minijinja::Error> {
-    let variant = if carries.is_empty() {
-        "shared"
-    } else {
-        "isolated"
-    };
-    storage.get_attr("host_workspace")?.get_attr(variant)
-}
-
 /// Template scalar literal from the canonical inactive diagnostic-cell owner.
 pub(super) fn inactive_assertion_message(scalar: Value) -> Result<Value, minijinja::Error> {
     let invalid = |error| minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, error);

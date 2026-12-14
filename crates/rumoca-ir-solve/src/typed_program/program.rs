@@ -65,9 +65,8 @@ pub(super) use storage_plan::DERIVED;
 pub(super) use storage_plan::observation_cascades;
 pub use storage_plan::{
     SOLVE_STATIC_MATRIX_WORK, SolveAliasPlan, SolveFrameCells, SolveFrameCellsRequest,
-    SolveFusedRegister, SolveFusionPlan, SolveHostFrameRequest, SolveHostWorkspaceRequest,
-    SolveRegisterHome, SolveRegisterPlacement, SolveScalarLifetime, SolveSlotPlacement,
-    SolveStoragePlan,
+    SolveFusedRegister, SolveFusionPlan, SolveRegisterHome, SolveRegisterPlacement,
+    SolveScalarLifetime, SolveSlotPlacement, SolveStoragePlan,
 };
 use value_numbering::ValueKey;
 

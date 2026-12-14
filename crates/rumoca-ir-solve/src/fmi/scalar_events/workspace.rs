@@ -33,7 +33,7 @@ impl EventWorkspace {
     }
 }
 
-pub struct EventWorkspaceRequest {
+pub(in crate::fmi) struct EventWorkspaceRequest {
     lifetimes: [WorkspaceLifetime; 11],
 }
 
@@ -150,11 +150,11 @@ impl EventWorkspaceRequest {
         Self { lifetimes }
     }
 
-    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
+    pub(in crate::fmi) fn lifetimes(&self) -> &[WorkspaceLifetime] {
         &self.lifetimes
     }
 
-    pub fn check(&self, offsets: &[usize], extent: usize) -> Option<EventWorkspace> {
+    pub(in crate::fmi) fn check(&self, offsets: &[usize], extent: usize) -> Option<EventWorkspace> {
         check_ranges(&self.lifetimes, offsets, extent)?;
         Some(EventWorkspace {
             extent,

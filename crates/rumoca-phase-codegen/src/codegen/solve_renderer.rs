@@ -218,7 +218,8 @@ impl SolveTemplateRenderer {
                 )?;
             }
         }
-        let me_refresh = super::me_projection::me_refresh_value(&component)?;
+        let refresh = super::me_projection::me_refresh_view(&component)?;
+        let me_refresh = refresh.value;
         let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
         let fixed_booleans = component.immutable_boolean_parameters().collect();
@@ -247,23 +248,17 @@ impl SolveTemplateRenderer {
         };
         let (constant_parameters, constant_parameter_index) =
             super::fmi_constant_parameters::view(&component);
-        let assignment_plan = me_refresh.get_attr("assign")?.get_attr("plan")?;
-        let assignment_registers = assignment_plan
-            .downcast_object_ref::<super::scalar_program_plan::ScalarProgramPlan>()
-            .map(super::scalar_program_plan::ScalarProgramPlan::register_capacity)
-            .ok_or_else(|| {
-                CodegenError::template("missing checked FMI assignment register capacity")
-            })?;
-        let (event_regions, event_workspace) =
-            super::event_conditional_regions::fmi_workspace(&component)?;
         let workspace = component
             .workspace(
-                assignment_registers.max(tangent_registers).max(1),
+                refresh.assignment_registers,
+                tangent_registers,
                 &specialized_frames,
-                event_workspace.as_ref(),
+                rumoca_pass_workspace::place_workspace_ranges,
             )
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;
-        let fmi_workspace = Value::from_serialize(workspace);
+        let fmi_workspace = Value::from_serialize(&workspace);
+        let (event_regions, event_workspace) =
+            super::event_conditional_regions::event_values(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
@@ -282,7 +277,7 @@ impl SolveTemplateRenderer {
             reusable_pure_calls => reusable_pure_calls,
             fmi_workspace => fmi_workspace,
             fmi_event_regions => event_regions,
-            fmi_event_workspace => Value::from_serialize(event_workspace),
+            fmi_event_workspace => event_workspace,
             fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,

@@ -169,9 +169,9 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
             .find(|owner| owner["symbol"].as_str() == Some(symbol))
             .unwrap();
         let body = &owner["body"];
-        assert!(body["storage"]["host_workspace"]["shared"].is_object());
+        assert!(body["storage"]["host_workspace"]["child_offset"].is_u64());
         let branch = &operation(owner, "conditional")["operation"]["if_false"]["body"];
-        assert!(branch["storage"]["host_workspace"]["isolated"].is_object());
+        assert!(branch["storage"]["host_workspace"]["child_offset"].is_u64());
     }
     let mut environment = super::super::super::create_environment();
     let (header, _) = CONTROL.split_once("int main(void)").unwrap();

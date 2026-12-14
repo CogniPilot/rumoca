@@ -72,8 +72,7 @@ pub use program::{
 };
 pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,
-    SolveFramePool, SolveHostFrameRequest, SolveHostWorkspaceRequest, SolvePooledProgram,
-    SolveRegionField, SolveRegionStep,
+    SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep,
 };
 pub use runtime_tensor::{
     SolveRuntimeTensorId, SolveRuntimeTensorOperation, SolveRuntimeTensorType,

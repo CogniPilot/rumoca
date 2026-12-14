@@ -12,12 +12,6 @@ use super::{SolveFrameCells, SolveSlotPlacement, SolveValueType};
 const CELL_BYTES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct HostWorkspace {
-    shared: HostFrame,
-    isolated: HostFrame,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct HostFrame {
     /// The child slice starts where this invocation's storage ends.
     child_offset: usize,
@@ -29,7 +23,7 @@ struct HostFrame {
 /// Placement is derived, so whether it has been prepared never changes the
 /// identity of a program or the typed operations recorded on the wire.
 #[derive(Debug, Clone, Default)]
-pub(super) struct HostWorkspaceCell(OnceLock<HostWorkspace>);
+pub(super) struct HostWorkspaceCell(OnceLock<HostFrame>);
 
 impl HostWorkspaceCell {
     pub(super) fn is_empty(&self) -> bool {
@@ -51,31 +45,8 @@ impl Serialize for HostWorkspaceCell {
     }
 }
 
-/// A request for both frame variants of a particular typed program.
-pub struct SolveHostWorkspaceRequest<'a> {
-    program: &'a TypedProgram,
-    shared: SolveHostFrameRequest,
-    isolated: SolveHostFrameRequest,
-}
-
-impl SolveHostWorkspaceRequest<'_> {
-    pub fn frames(&self) -> [&SolveHostFrameRequest; 2] {
-        [&self.shared, &self.isolated]
-    }
-
-    pub fn check(self, proposed: [(&[usize], usize); 2]) -> Option<()> {
-        let [shared, isolated] = proposed;
-        let layout = HostWorkspace {
-            shared: self.shared.check(shared)?,
-            isolated: self.isolated.check(isolated)?,
-        };
-        let cache = &self.program.storage_plan().host_workspace.0;
-        (cache.get_or_init(|| layout.clone()) == &layout).then_some(())
-    }
-}
-
 /// Values that overlap by construction stay pinned until the call returns.
-pub struct SolveHostFrameRequest {
+struct SolveHostFrameRequest {
     lifetimes: Vec<WorkspaceLifetime>,
     shared: Vec<Option<usize>>,
     slots: usize,
@@ -123,10 +94,6 @@ impl SolveHostFrameRequest {
         })
     }
 
-    pub fn lifetimes(&self) -> &[WorkspaceLifetime] {
-        &self.lifetimes
-    }
-
     fn check(&self, (offsets, extent): (&[usize], usize)) -> Option<HostFrame> {
         check_ranges(&self.lifetimes, offsets, extent)?;
         let child_offset = extent.checked_mul(CELL_BYTES)?;
@@ -167,36 +134,35 @@ fn shared_extent(offsets: &[Option<usize>], widths: &[usize]) -> Option<usize> {
 }
 
 impl TypedProgram {
-    /// Construct host frame requests from the same checked native cell groups.
-    pub fn host_workspace_request(
+    /// Issue just the frame used at each occurrence. The external placer
+    /// proposes ranges for both the native cells and the enclosing frame.
+    pub fn prepare_host_workspace(
         &self,
-        cell_offsets: &[usize],
-        cell_extent: usize,
-    ) -> Option<SolveHostWorkspaceRequest<'_>> {
-        let storage = self.storage_plan();
-        let cells = storage
-            .frame_cell_request()?
-            .check(cell_offsets, cell_extent)?;
-        let slots = storage.slots();
-        let registers = self.register_types();
-        let assigned = self.assigned_state_types();
-        Some(SolveHostWorkspaceRequest {
-            program: self,
-            shared: SolveHostFrameRequest::new(slots, registers, assigned, Some(&cells))?,
-            // Editing a caller's fold carry uses distinct registers because
-            // these specialized writes do not follow the ordinary aliases.
-            isolated: SolveHostFrameRequest::new(slots, registers, assigned, None)?,
+        place: impl Fn(&[WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+    ) -> Option<()> {
+        self.visit_host_frames(&mut |body, isolated| {
+            let storage = body.storage_plan();
+            let cells = if isolated {
+                None
+            } else {
+                let request = storage.frame_cell_request()?;
+                let (offsets, extent) = place(request.lifetimes())?;
+                Some(request.check(&offsets, extent)?)
+            };
+            let request = SolveHostFrameRequest::new(
+                storage.slots(),
+                body.register_types(),
+                body.assigned_state_types(),
+                cells.as_ref(),
+            )?;
+            let (offsets, extent) = place(&request.lifetimes)?;
+            let frame = request.check((&offsets, extent))?;
+            let cache = &storage.host_workspace.0;
+            (cache.get_or_init(|| frame.clone()) == &frame).then_some(())
         })
     }
 
     pub(crate) fn host_frame_bytes(&self) -> Option<u64> {
-        let workspace = self.storage_plan().host_workspace.0.get()?;
-        u64::try_from(
-            workspace
-                .shared
-                .child_offset
-                .max(workspace.isolated.child_offset),
-        )
-        .ok()
+        u64::try_from(self.storage_plan().host_workspace.0.get()?.child_offset).ok()
     }
 }

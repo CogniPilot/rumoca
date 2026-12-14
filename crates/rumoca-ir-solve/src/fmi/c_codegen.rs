@@ -97,7 +97,9 @@ impl FmiCodegenView {
 }
 
 #[derive(Serialize)]
-struct FmiWorkspace {
+pub struct FmiWorkspace {
+    #[serde(skip)]
+    events: Option<(super::PlacedConditionalRegions, super::EventWorkspace)>,
     bytes: usize,
     typed_offset: usize,
     typed_bytes: usize,
@@ -106,35 +108,39 @@ struct FmiWorkspace {
     refresh_offset: usize,
 }
 
+impl FmiWorkspace {
+    pub fn into_events(self) -> Option<(super::PlacedConditionalRegions, super::EventWorkspace)> {
+        self.events
+    }
+}
+
 impl FmiCCodegenView {
-    pub fn uses_scalar_events(&self) -> bool {
-        matches!(self.profile, Profile::ScalarEvents(..))
-    }
-
-    pub fn event_workspace_request(
-        &self,
-        outlined_extent: usize,
-    ) -> Option<super::EventWorkspaceRequest> {
-        match &self.profile {
-            Profile::ScalarEvents(_, events) => {
-                Some(events.workspace_request(self.problem(), outlined_extent))
-            }
-            _ => None,
-        }
-    }
-
     /// Address ranges for the instance-owned C workspace. Event snapshots
     /// and a typed call may be live simultaneously.
     pub fn workspace(
         &self,
-        scalar_registers: usize,
+        assignment_registers: usize,
+        tangent_registers: [usize; 3],
         specialized_frames: &crate::SpecializedFrames<'_>,
-        events: Option<&super::EventWorkspace>,
-    ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
-        let event_bytes = match events {
-            Some(events) => events.bytes().ok_or(None)?,
+        place: impl Fn(&[crate::workspace_ranges::WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+    ) -> Result<FmiWorkspace, Option<rumoca_core::Span>> {
+        let events = if let Profile::ScalarEvents(_, events) = &self.profile {
+            let regions =
+                super::PlacedConditionalRegions::prepare(&self.problem().discrete, &place)
+                    .ok_or(None)?;
+            let request = events.workspace_request(self.problem(), regions.extent());
+            let (offsets, extent) = place(request.lifetimes()).ok_or(None)?;
+            Some((regions, request.check(&offsets, extent).ok_or(None)?))
+        } else {
+            None
+        };
+        let event_bytes = match &events {
+            Some((_, workspace)) => workspace.bytes().ok_or(None)?,
             None => 0,
         };
+        let scalar_registers = tangent_registers
+            .into_iter()
+            .fold(assignment_registers.max(1), usize::max);
         let typed_bytes = self.pure_calls().host_workspace_bytes(specialized_frames)?;
         let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
         let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;
@@ -151,6 +157,7 @@ impl FmiCCodegenView {
         let refresh_offset = step_offset.checked_add(step_bytes).ok_or(None)?;
         let bytes = refresh_offset.checked_add(step_bytes).ok_or(None)?;
         Ok(FmiWorkspace {
+            events,
             bytes,
             typed_offset: event_bytes,
             typed_bytes,
