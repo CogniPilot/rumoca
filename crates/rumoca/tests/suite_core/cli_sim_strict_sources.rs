@@ -87,7 +87,10 @@ fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
     let closure = fs::read_dir(base.join("cache/source-roots/strict-source-closures"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
         .unwrap();
     let serialized = fs::read_to_string(&closure).unwrap();
     assert!(serialized.contains("First.mo") && !serialized.contains("Second.mo"));
