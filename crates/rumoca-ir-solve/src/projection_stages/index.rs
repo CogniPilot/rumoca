@@ -52,7 +52,7 @@ impl StageIndex {
             ordinal = ordinal.saturating_add(count);
         }
         Self {
-            rows: claimed.into_values().collect(),
+            rows: merge_adjacent_targets(claimed.into_values()),
             blocks: blocks.into_boxed_slice(),
         }
     }
@@ -65,7 +65,7 @@ impl StageIndex {
             .map(scalar_slot_y)
     }
 
-    /// An exact consecutive target range within a single resolved row claim.
+    /// An exact consecutive target range across resolved row claims.
     pub(super) fn dense_target_range(&self, rows: Range<usize>) -> Option<Range<usize>> {
         let segment = self.segment_at(rows.start)?;
         if rows.is_empty() || rows.end > segment.end() {
@@ -94,6 +94,25 @@ impl StageIndex {
         let offset = index - first;
         (offset < count).then_some((stage, offset))
     }
+}
+
+fn merge_adjacent_targets(claimed: impl Iterator<Item = RowSegment>) -> Box<[RowSegment]> {
+    let mut rows: Vec<RowSegment> = Vec::new();
+    for segment in claimed {
+        if let Some(previous) = rows.last_mut()
+            && let Some(target) = segment.y_start
+            && previous.end() == segment.start
+            && previous
+                .y_start
+                .and_then(|start| start.checked_add(previous.len))
+                == Some(target)
+        {
+            previous.len = segment.end() - previous.start;
+        } else {
+            rows.push(segment);
+        }
+    }
+    rows.into_boxed_slice()
 }
 
 fn stage_block_count(stage: &ProjectionStage) -> usize {
@@ -236,6 +255,24 @@ mod tests {
         assert_eq!(index.dense_target_range(3..6), None);
         assert_eq!(index.dense_target_range(5..8), None);
         assert_eq!(index.dense_target_range(5..5), None);
+    }
+
+    #[test]
+    fn dense_target_ranges_span_adjacent_resolved_claims() {
+        let stages = [
+            block(&[4], &[22]),
+            run(2, 20, 5),
+            run(7, 25, 3),
+            block(&[10], &[]),
+            run(10, 28, 3),
+            run(14, 32, 2),
+        ];
+        let index = StageIndex::build(&stages);
+        assert_eq!(index.dense_target_range(3..9), Some(21..27));
+        assert_eq!(index.dense_target_range(2..10), Some(20..28));
+        assert_eq!(index.dense_target_range(2..11), None);
+        assert_eq!(index.dense_target_range(11..13), Some(29..31));
+        assert_eq!(index.dense_target_range(11..15), None);
     }
 
     #[test]

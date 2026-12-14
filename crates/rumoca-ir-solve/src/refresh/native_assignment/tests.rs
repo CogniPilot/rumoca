@@ -93,23 +93,31 @@ fn fixture(count: usize) -> (ComputeBlock, Vec<Option<ScalarSlot>>, VarLayout) {
 
 #[test]
 fn compact_map_uses_the_projection_inventory_for_dense_targets() {
-    for count in [1, 4] {
+    for (count, first_run) in [(1, 1), (4, 4), (4, 2)] {
         let (source, targets, layout) = fixture(count);
         let selector = RefreshScalarProgramSource::checked(0, 0).unwrap();
-        let projection =
-            ProjectionBlocks::from_stages(vec![ProjectionStage::SingletonDeclarationRun {
-                source: selector,
-                first_row: 0,
-                declaration: 0,
-                storage: SolveVariableStorageRun {
-                    base: scalar_slot_y(0),
-                    scalar_count: count,
-                    role: SolveVariableStorageRole::Algebraic,
-                    value_kind: SolveVariableValueKind::Real,
-                },
-            }])
-            .unwrap();
+        let projection = ProjectionBlocks::from_stages(
+            (0..count)
+                .step_by(first_run)
+                .enumerate()
+                .map(
+                    |(declaration, first_row)| ProjectionStage::SingletonDeclarationRun {
+                        source: selector,
+                        first_row,
+                        declaration,
+                        storage: SolveVariableStorageRun {
+                            base: scalar_slot_y(first_row),
+                            scalar_count: first_run,
+                            role: SolveVariableStorageRole::Algebraic,
+                            value_kind: SolveVariableValueKind::Real,
+                        },
+                    },
+                )
+                .collect(),
+        )
+        .unwrap();
         let inventory = crate::ImplicitRowTargets::from_projection(&projection);
+        assert_eq!(inventory.dense_target_range(0..count), Some(0..count));
         let projected = derive_family(
             1,
             &source.nodes[1],
