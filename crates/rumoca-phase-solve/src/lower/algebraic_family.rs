@@ -11,15 +11,16 @@ use typed_functions::AlgebraicFamilyForm;
 /// programs prove one affine shape, including parameter and input strides.
 /// This preserves source loops such as dense neural-network layers through
 /// Solve IR so native backends can emit one bounded outer loop.
+/// The returned point programs can also supply the scalar refresh source.
 pub(super) fn lower_algebraic_family_map<'dae>(
     context: ContinuousContext<'_, 'dae>,
     output: &mut ContinuousOutput,
     first_row: usize,
     source: dae::ContinuousFamilyId<'dae>,
     family: dae::StructuredFamilyView<'dae>,
-) -> Result<bool, LowerError> {
+) -> Result<Option<Vec<Vec<solve::LinearOp>>>, LowerError> {
     if family.bodies().len() != 1 {
-        return Ok(false);
+        return Ok(None);
     }
     let checked_domain = context.view.domain(family.domain()).ok_or_else(|| {
         LowerError::contract(
@@ -31,7 +32,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
     if checked_domain.scalar_count() < 2 {
         // One domain point is one scalar equation, not a loop to keep
         // compact: it stays a scalar row.
-        return Ok(false);
+        return Ok(None);
     }
     let span = family.provenance().span();
     let body = family
@@ -45,7 +46,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
     {
         // A split or permuted source can use the checked singleton image
         // even when it cannot issue the synthesized call (SOLVE-C70).
-        return Ok(false);
+        return Ok(None);
     }
     let points = domain.index_tuples().map_err(|error| {
         LowerError::contract(
@@ -60,7 +61,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
             context.matching.get(&row),
             Some(UnknownId::Algebraic { .. })
         ) {
-            return Ok(false);
+            return Ok(None);
         }
         let scalar = family
             .scalar_view()
@@ -93,19 +94,19 @@ pub(super) fn lower_algebraic_family_map<'dae>(
             // An affine certificate over the operation stream cannot prove
             // that a runtime-dependent selection keeps the same branch for
             // every parameter value. Preserve the checked call owner instead.
-            return Ok(false);
+            return Ok(None);
         }
         programs.push(program);
     }
     let Some(base_point) = points.first() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok((base_ops, load_strides, const_strides)) =
         events::structured::derive_affine_program_certificate(
             domain, base_point, &points, &programs, span,
         )
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let output_map = solve::TensorOutputMap::dense_contiguous(first_row, domain)
         .map_err(|_| LowerError::contract("structured residual output map overflow", span))?;
@@ -118,7 +119,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
         metadata: solve::TensorNodeMetadata::default(),
         span,
     })?;
-    Ok(true)
+    Ok(Some(programs))
 }
 
 fn has_sum_reduction<'dae>(view: dae::DaeView<'dae>, body: dae::ExprId<'dae>) -> bool {

@@ -660,15 +660,14 @@ fn lower_continuous<'dae>(
                     ));
                 }
                 let end = owner_rows.end;
-                // A family kept as one tensor node is lowered again as
-                // scalar rows, into the refresh source alone.
-                let mapped = algebraic_family::lower_algebraic_family_map(
+                let map_programs = algebraic_family::lower_algebraic_family_map(
                     context,
                     &mut output,
                     row,
                     id,
                     family,
                 )?;
+                let mapped = map_programs.is_some();
                 let called = algebraic_family::lower_algebraic_family_call(
                     context,
                     &mut output,
@@ -677,6 +676,20 @@ fn lower_continuous<'dae>(
                     family,
                 )?;
                 let family_end = if called {
+                    end
+                } else if let Some(programs) = map_programs
+                    .filter(|_| family.scalar_view() == ComprehensionScalarView::BinderSubstitution)
+                {
+                    // These are the same point programs the refresh source
+                    // would lower for the binder-substituted family.
+                    for (row, program) in (row..end).zip(programs) {
+                        output.residual.push_component(
+                            program,
+                            family.provenance().span(),
+                            None,
+                            row,
+                        );
+                    }
                     end
                 } else {
                     lower_continuous_family(context, &mut output, row, family)?
