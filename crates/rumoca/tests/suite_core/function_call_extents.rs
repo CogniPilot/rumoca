@@ -258,9 +258,7 @@ fn ordinary_runtime_tensor_arguments_bind_both_execution_policies() {
     }
 }
 
-#[test]
-fn a_dependent_runtime_formal_checks_the_prior_descriptor_on_entry() {
-    let source = r#"
+const RUNTIME_DEPENDENT_ARGUMENT: &str = r#"
 model RuntimeDependentArgument
   function makePoints
     input Integer n;
@@ -292,9 +290,12 @@ model RuntimeDependentArgument
   output Real observed = advance(if time < 0.05 then 2 else 3);
 end RuntimeDependentArgument;
 "#;
+
+#[test]
+fn a_dependent_runtime_formal_checks_the_prior_descriptor_on_entry() {
     let compiled = Compiler::new()
         .model("RuntimeDependentArgument")
-        .compile_str_dae(source, "RuntimeDependentArgument.mo")
+        .compile_str_dae(RUNTIME_DEPENDENT_ARGUMENT, "RuntimeDependentArgument.mo")
         .expect("the dependent extent is checked on entry");
     compiled.dae.inspect(|view| {
         let receiver = (0..view.function_count())
@@ -310,6 +311,66 @@ end RuntimeDependentArgument;
             ));
         }
     });
+}
+
+#[test]
+fn dependent_runtime_arguments_check_each_invocation_in_both_policies() {
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDependentArgument")
+            .compile_str_dae(source, "RuntimeDependentArgument.mo")
+            .expect("all controls have compatible declared widths")
+    };
+    let bad_second = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        "reducePair(points, points, makePoints(n + 1))",
+        "reducePair(points, makePoints(if n < 3 then n else n + 1), makePoints(n + 1))",
+    );
+    let bad_padded = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        "makePoints(n + 1)",
+        "makePoints(if n < 3 then n + 1 else n + 2)",
+    );
+    let good = compile(RUNTIME_DEPENDENT_ARGUMENT);
+    let bad_controls = [
+        ("second", compile(&bad_second)),
+        ("padded", compile(&bad_padded)),
+    ];
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&good.dae, &options)
+            .expect("all dependent extents match on both sides of the change");
+        let observed = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[observed].first(),
+            Some(&42.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[observed].last(),
+            Some(&60.0),
+            "{execution_policy:?}"
+        );
+        for (formal, control) in &bad_controls {
+            let error = simulate_dae_with_diagnostics(&control.dae, &options)
+                .expect_err("the later call violates the dependent extent");
+            let expected =
+                format!("Function parameter {formal} has an unexpected extent on axis 1");
+            assert!(
+                error.to_string().contains(&expected),
+                "{execution_policy:?}: {error}"
+            );
+        }
+    }
 }
 
 #[test]
