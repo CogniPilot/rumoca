@@ -3802,21 +3802,6 @@ self.onmessage = async (event) => {
         return widget;
     }
 
-    // Fingerprinted archives share the browser's HTTP cache across guide pages.
-    // Warming the compressed bytes leaves parsing and WASM startup to the example.
-    async function warmGuideLibraries() {
-        const manifestUrl = sourceRootManifestUrl();
-        const response = await fetch(manifestUrl, { priority: 'low' });
-        if (!response.ok) return;
-        const manifest = await response.json();
-        const archives = new Set([manifest.cache, ...(manifest.roots || []).map(root => root.cache)]);
-        await Promise.all([...archives].filter(name => /^cache-[0-9a-f]{64}\.bin\.gz$/.test(name))
-            .map(async name => {
-                const archive = await fetch(new URL(name, manifestUrl), { cache: 'force-cache', priority: 'low' });
-                if (archive.ok) await archive.blob();
-            }));
-    }
-
     function mountReadOnlyListings(listings) {
         const mount = async (code) => {
             const pre = code.parentElement;
@@ -3850,9 +3835,6 @@ self.onmessage = async (event) => {
     }
 
     async function init() {
-        const warm = () => warmGuideLibraries().catch(() => { /* retried on demand */ });
-        if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 3000 });
-        else window.setTimeout(warm, 1000);
         const liveBlocks = [...document.querySelectorAll('pre > code')].filter((code) => {
             const cls = code.className || '';
             const isInteractive = cls.includes('language-modelica') && /\binteractive\b/.test(cls);
