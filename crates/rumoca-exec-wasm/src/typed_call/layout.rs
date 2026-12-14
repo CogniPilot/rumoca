@@ -901,46 +901,13 @@ impl FramePlan {
                 transition,
                 continuation,
                 ..
-            } => {
-                // Fold destinations are fresh private SSA ranges. They
-                // retain the old tuple through every exact old-slot/SSA
-                // read. A synchronous transition may consume a private
-                // old value only after that complete lifetime ends.
-                // Public publication still requires all outputs to succeed.
-                let mut borrows = self.capture_borrows(destinations, true);
-                // Invariants must also survive all later iterations.
-                borrows.extend(self.capture_borrows(captures, false));
-                borrows.extend(vec![None; domain.binders.len()]);
-                let mut region = Self::region(
-                    transition.body(),
-                    base,
-                    callees,
-                    &borrows,
-                    OutputPolicy::Carried(destinations.len()),
-                    entered(0),
-                )?;
-                let mut top = region.scratch_bytes;
-                region.counter = alloc(2, &mut top, 8)?;
-                self.adopt(region.unshared_bytes)?;
-                self.adopt(8)?;
-                let mut regions = vec![region];
-                // An early-exit predicate reads copies of the tuple, the captures
-                // and the pass's binders and returns one Boolean; it runs between iterations,
-                // so it cannot share the transition's storage.
-                let predicate = self.plan_fold_predicate(
-                    continuation.as_deref(),
-                    top,
-                    (destinations, captures, domain.binders.len()),
-                    callees,
-                    entered(1),
-                )?;
-                if let Some(predicate) = predicate {
-                    top = predicate.scratch_bytes;
-                    self.adopt(predicate.unshared_bytes)?;
-                    regions.push(predicate);
-                }
-                Ok((regions, None, top))
-            }
+            } => self.plan_fold_storage(
+                (destinations, captures, domain.binders.len()),
+                (transition, continuation.as_deref()),
+                base,
+                callees,
+                entered,
+            ),
             solve::SolveOperation::Call {
                 owner,
                 destinations,
@@ -1170,6 +1137,60 @@ impl FramePlan {
         let top = region.scratch_bytes;
         self.adopt(region.unshared_bytes)?;
         Ok((vec![region], None, top))
+    }
+
+    fn plan_fold_storage<'body>(
+        &mut self,
+        (destinations, captures, binders): (
+            &[solve::SolveRegisterId],
+            &[solve::SolveRegisterId],
+            usize,
+        ),
+        (transition, continuation): (
+            &solve::SolveProgramRegion,
+            Option<&solve::SolveProgramRegion>,
+        ),
+        base: u32,
+        callees: &Callees<'_>,
+        entered: impl Fn(usize) -> Option<solve::SolveIntegerIntervals<'body>>,
+    ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
+        // Fold destinations are fresh private SSA ranges. They retain the old
+        // tuple through every exact old-slot/SSA read. A synchronous transition
+        // may consume a private old value only after that complete lifetime
+        // ends. Public publication still requires all outputs to succeed.
+        let mut borrows = self.capture_borrows(destinations, true);
+        // Invariants must also survive all later iterations.
+        borrows.extend(self.capture_borrows(captures, false));
+        borrows.extend(vec![None; binders]);
+        let mut region = Self::region(
+            transition.body(),
+            base,
+            callees,
+            &borrows,
+            OutputPolicy::Carried(destinations.len()),
+            entered(0),
+        )?;
+        let mut top = region.scratch_bytes;
+        region.counter = alloc(2, &mut top, 8)?;
+        self.adopt(region.unshared_bytes)?;
+        self.adopt(8)?;
+        let mut regions = vec![region];
+        // An early-exit predicate reads copies of the tuple, the captures and
+        // the pass's binders and returns one Boolean. It runs between iterations,
+        // so it cannot share the transition's storage.
+        let predicate = self.plan_fold_predicate(
+            continuation,
+            top,
+            (destinations, captures, binders),
+            callees,
+            entered(1),
+        )?;
+        if let Some(predicate) = predicate {
+            top = predicate.scratch_bytes;
+            self.adopt(predicate.unshared_bytes)?;
+            regions.push(predicate);
+        }
+        Ok((regions, None, top))
     }
 
     /// A bounded `while` fold's predicate reads the carried tuple and the

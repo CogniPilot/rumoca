@@ -102,7 +102,7 @@ impl<'a> Emitter<'a> {
             for (&position, range) in branch.rebinds().iter().zip(rebound) {
                 *sources
                     .get_mut(position)
-                    .ok_or(TypedCallCompileError::SiteMismatch)? = range.clone();
+                    .ok_or(TypedCallCompileError::SiteMismatch)? = *range;
             }
             let body = guard + 1;
             let outputs = self.tested_region(index, body, branch.body(), &sources, None)?;
