@@ -81,9 +81,8 @@ static void reset(ModelInstance* m, const double* y) {
     faulted_calls = 0; memset(calls_after_fault, 0, sizeof(calls_after_fault)); entered_at_fault = 0; fault_seen = 0; logged_fault = 0; logged_other = 0;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     m->logger = capture;
     CHECK(settle_values(m) == fmi3OK, "settle the start point");
     double y[Y_LEN]; memcpy(y, m->y, sizeof(y));
@@ -147,7 +146,7 @@ int main(void) {
     faulted_family = -1;
 #endif
     if (failures == 0) printf("ok reached=%d\n", reached);
-    free(m);
+    rmc_instance_delete(m);
     return failures != 0;
 }
 "#;
@@ -159,9 +158,8 @@ const SEED_CHECKS: &str = r#"
 static int failures;
 #define CHECK(condition, what) do { if (!(condition)) { printf("FAILED: %s\n", what); failures += 1; } } while (0)
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = {NEW};
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     CHECK(settle_values(m) == {P}OK, "settle the start point");
     CHECK(refresh_derivative_values_plan(m) == {P}OK, "the stepless plan refreshes");
     m->rmc_fatal = true;
@@ -172,7 +170,54 @@ int main(void) {
     m->rmc_fatal = false;
     CHECK(refresh_derivative_values(m) == {P}OK, "the committed-seed shortcut answers without a fault");
     if (failures == 0) printf("ok\n");
-    free(m);
+    rmc_instance_delete(m);
+    return failures != 0;
+}
+"#;
+
+/// The allocator a construction harness counts through: every block it hands
+/// out and takes back, and the one call (`fail_at`, counted from 1) it refuses.
+const COUNTING_ALLOCATOR: &str = r#"
+#include <stdio.h>
+#include <stdlib.h>
+static size_t live_blocks, calls, fail_at;
+static void* counting_allocate(size_t count, size_t size) {
+    calls += 1;
+    if (calls == fail_at) return NULL;
+    void* block = calloc(count, size);
+    live_blocks += block != NULL;
+    return block;
+}
+static void counting_free(void* block) { live_blocks -= block != NULL; free(block); }
+"#;
+
+/// FMI 3 allocates from libc: the generated unit is compiled against the
+/// counting allocator under libc's names.
+const LIBC_AS_COUNTING: &str = "#define calloc counting_allocate\n#define free counting_free\n";
+
+/// The checks on constructing an instance: a complete construction holds its
+/// workspace and deletes back to no live block, and a construction refused at
+/// any one of its allocations returns no instance and releases every block it
+/// took.
+const CONSTRUCTION_CHECKS: &str = r#"
+static int failures;
+#define CHECK(condition, what) do { if (!(condition)) { printf("FAILED: %s\n", what); failures += 1; } } while (0)
+int main(void) {
+    {HOST}
+    calls = 0; fail_at = 0;
+    ModelInstance* m = {NEW};
+    CHECK(m != NULL && m->rmc_workspace != NULL, "a construction holds its workspace");
+    size_t needed = calls;
+    rmc_instance_delete(m);
+    CHECK(live_blocks == 0, "a deleted instance releases every block");
+    for (size_t k = 1; k <= needed; ++k) {
+        calls = 0; fail_at = k;
+        CHECK({NEW} == NULL, "a refused allocation fails the construction");
+        if (live_blocks != 0) printf("FAILED: refusing allocation %zu leaves %zu blocks\n", k, live_blocks);
+        failures += live_blocks != 0;
+        live_blocks = 0;
+    }
+    if (failures == 0) printf("ok %zu\n", needed);
     return failures != 0;
 }
 "#;
@@ -209,9 +254,8 @@ static bool unchanged(const ModelInstance* m, const Snapshot* s) {
         && memcmp(now.y, s->y, sizeof(now.y)) == 0 && memcmp(now.chart_y, s->chart_y, sizeof(now.chart_y)) == 0;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     m->logger = capture;
     CHECK(settle_values(m) == fmi3OK, "settle the start point");
     /* A latched switch to the other chart at the settled coordinate. */
@@ -274,7 +318,7 @@ int main(void) {
     CHECK(!m->rmc_chart_pending, "a failed transfer consumes the switch");
     CHECK(m->rmc_chart == before.chart && memcmp(m->y, before.y, sizeof(before.y)) == 0, "a failed transfer restores the chart and the coordinate");
     if (failures == 0) printf("ok\n");
-    free(m);
+    rmc_instance_delete(m);
     return failures != 0;
 }
 "#;
@@ -450,13 +494,64 @@ fn a_fault_fails_every_refresh_entry_until_a_reset() {
     let mut failed = Vec::new();
     for target in ["fmi3", "fmi2"] {
         let work = tempdir().expect("seed harness work directory");
-        let main = SEED_CHECKS.replace("{P}", target);
+        // FMI 2 builds an instance from the host's allocator callbacks.
+        let new = match target {
+            "fmi2" => {
+                "rmc_instance_new(&(fmi2CallbackFunctions){ .allocateMemory = calloc, .freeMemory = free })"
+            }
+            _ => "rmc_instance_new()",
+        };
+        let main = SEED_CHECKS.replace("{P}", target).replace("{NEW}", new);
         let output = run_harness(
             work.path(),
             (&compiled, "SeedLoop", target),
             ("", &main, false),
         );
         if !output.starts_with("ok") {
+            failed.push(format!("{target}:\n{output}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The one construction path Instantiate and every harness share: refusing
+/// any one of its allocations returns no instance and leaks nothing, in FMI 3
+/// (libc) and FMI 2 (the host's callbacks).
+#[test]
+fn a_refused_allocation_fails_the_construction_without_a_leak() {
+    if prerequisites().is_none() {
+        return;
+    }
+    let source = "model SeedLoop\n  Real x(start = 1, fixed = true);\n  Real z(start = 0.5);\nequation\n  der(x) = -x;\n  z + 0.3 * sin(z) = x;\nend SeedLoop;\n";
+    let compiled = compile_model(source, "SeedLoop");
+    let mut failed = Vec::new();
+    for target in ["fmi3", "fmi2"] {
+        let work = tempdir().expect("construction harness work directory");
+        let (prelude, host, new) = match target {
+            "fmi2" => (
+                COUNTING_ALLOCATOR.to_owned(),
+                "const fmi2CallbackFunctions host = { .allocateMemory = counting_allocate, .freeMemory = counting_free };",
+                "rmc_instance_new(&host)",
+            ),
+            _ => (
+                format!("{COUNTING_ALLOCATOR}{LIBC_AS_COUNTING}"),
+                "",
+                "rmc_instance_new()",
+            ),
+        };
+        let main = CONSTRUCTION_CHECKS
+            .replace("{HOST}", host)
+            .replace("{NEW}", new);
+        let output = run_harness(
+            work.path(),
+            (&compiled, "SeedLoop", target),
+            (&prelude, &main, false),
+        );
+        // The instance and its workspace are separate blocks at least.
+        let needed = output
+            .strip_prefix("ok ")
+            .and_then(|count| count.trim().parse::<usize>().ok());
+        if !needed.is_some_and(|needed| needed >= 2) {
             failed.push(format!("{target}:\n{output}"));
         }
     }
@@ -496,15 +591,14 @@ static void capture(fmi3InstanceEnvironment environment, fmi3Status status, fmi3
     if (status == fmi3Error && strstr(message, "outside its dispatcher")) logged_fault += 1;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     m->logger = capture;
     double value = 0.0;
     CHECK(rmc_isolate(m, 0, &value) != 0, "an isolation without an isolator program fails");
     CHECK(m->rmc_fatal && logged_fault == 1, "the isolation reports the fault");
     if (failures == 0) printf("ok\n");
-    free(m);
+    rmc_instance_delete(m);
     return failures != 0;
 }
 "#;

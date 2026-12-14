@@ -63,9 +63,8 @@ static void sink(void* environment, const char* category, const char* message) {
 #endif
 static ModelInstance* begin(const char* scenario, bool settle) {
     printf("scenario %s\n", scenario);
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) { printf("FAILED: allocate the instance\n"); exit(1); }
-    initialize_values(m);
     m->logger = capture;
     if (settle && settle_values(m) != fmi3OK) printf("settle failed\n");
     return m;
@@ -75,13 +74,12 @@ static ModelInstance* begin(const char* scenario, bool settle) {
 static void finish(ModelInstance* m) {
 #if defined(RMC_LANE_STATUS)
     RmcLaneStatus status = m->rmc_lane_status;
-    memset((void*)m, 0xA5, sizeof *m);
-    free(m);
+    rmc_instance_delete(m);
     printf("faults %zu\n", status.faults);
     size_t reports = rmc_lane_report(&status, sink, NULL);
     printf("reports %zu\n", reports);
 #else
-    free(m);
+    rmc_instance_delete(m);
 #endif
     printf("end\n");
 }
@@ -642,9 +640,8 @@ static void sink(void* environment, const char* category, const char* message) {
 static ModelInstance* begin(const char* scenario) {
     printf("scenario %s\n", scenario);
 #if FMI_BUILD
-    ModelInstance* m = (ModelInstance*)calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) { printf("FAILED: allocate the instance\n"); exit(1); }
-    initialize_values(m);
     m->logger = capture;
     if (refresh_parameters(m) != fmi3OK) printf("parameters failed\n");
 #else
@@ -667,7 +664,7 @@ static void finish(ModelInstance* m) {
     printf("faults %zu\n", status.faults);
     printf("reports %zu\n", rmc_lane_report(&status, sink, NULL));
 #else
-    free(m);
+    rmc_instance_delete(m);
 #endif
     printf("end\n");
 }
@@ -942,9 +939,8 @@ static void capture(fmi3InstanceEnvironment environment, fmi3Status status, fmi3
     if (strcmp(category, "error") == 0) ++faults;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     assert(m);
-    initialize_values(m);
     m->logger = capture;
     assert(settle_values(m) == fmi3OK);
     for (int step = 0; step < 64; ++step) {

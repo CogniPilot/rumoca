@@ -35,9 +35,8 @@ end ImplicitSquare;",
 const DRIVER: &str = r#"
 #include <stdio.h>
 static ModelInstance* fresh(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) exit(1);
-    initialize_values(m);
     if (refresh_parameters(m) != fmi3OK) { printf("parameters failed\n"); exit(1); }
     return m;
 }
@@ -48,10 +47,10 @@ static void point(ModelInstance* m, int k) {
     printf("%d", code); for (size_t i = 0; i < Y_LEN; ++i) printf(" %a", m->y[i]); printf("\n");
 }
 int main(void) {
-    for (int k = 0; k < 20; ++k) { ModelInstance* m = fresh(); point(m, k); free(m); }
+    for (int k = 0; k < 20; ++k) { ModelInstance* m = fresh(); point(m, k); rmc_instance_delete(m); }
     ModelInstance* m = fresh();
     for (int k = 0; k < 20; ++k) point(m, k);
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;

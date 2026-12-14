@@ -311,19 +311,33 @@ FMI_EXPORT fmi3Status fmi3SetString(fmi3Instance i, const fmi3ValueReference vr[
     return fmi3OK;
 }
 FMI_EXPORT const char* fmi3GetVersion(void) { return "3.0"; }
+/* The one construction of an instance. Instantiate and every direct harness
+   build through it, so no instance exists without its keep storage and its
+   workspace; a partial allocation releases what it took. */
+static ModelInstance* rmc_instance_new(void) {
+    ModelInstance* m = calloc(1, sizeof(ModelInstance));
+    if (!m) return NULL;
+    if (!rmc_keep_allocate(m) || !rmc_workspace_allocate(m)) { rmc_keep_release(m); free(m); return NULL; }
+    initialize_values(m);
+    return m;
+}
+static void rmc_instance_delete(ModelInstance* m) {
+    if (m) { rmc_release_text(m); rmc_keep_release(m); rmc_workspace_release(m); }
+    free(m);
+}
 FMI_EXPORT fmi3Instance fmi3InstantiateModelExchange(fmi3String name, fmi3String token, fmi3String resources, fmi3Boolean visible, fmi3Boolean loggingOn, fmi3InstanceEnvironment environment, fmi3LogMessageCallback logger) {
     (void)name; (void)resources; (void)visible; (void)loggingOn; (void)environment; (void)logger;
     if (!token || strcmp(token, "{{ artifact.identities.fmu }}") != 0) return NULL;
-    ModelInstance* m = calloc(1, sizeof(ModelInstance)); if (!m) return NULL; if (!rmc_keep_allocate(m) || !rmc_workspace_allocate(m)) { rmc_keep_release(m); free(m); return NULL; } initialize_values(m); m->environment=environment; m->logger=logger;{% if me_refresh.switching %} m->rmc_chart_log=loggingOn;{% endif %} m->type=INTERFACE_ME; m->state = MODEL_INSTANTIATED; return m;
+    ModelInstance* m = rmc_instance_new(); if (!m) return NULL; m->environment=environment; m->logger=logger;{% if me_refresh.switching %} m->rmc_chart_log=loggingOn;{% endif %} m->type=INTERFACE_ME; m->state = MODEL_INSTANTIATED; return m;
 }
 FMI_EXPORT fmi3Instance fmi3InstantiateCoSimulation(fmi3String name, fmi3String token, fmi3String resources, fmi3Boolean visible, fmi3Boolean loggingOn, fmi3Boolean eventModeUsed, fmi3Boolean earlyReturnAllowed, const fmi3ValueReference requiredIntermediateVariables[], size_t nRequiredIntermediateVariables, fmi3InstanceEnvironment environment, fmi3LogMessageCallback logger, fmi3IntermediateUpdateCallback intermediateUpdate) {
     (void)name;(void)resources;(void)visible;(void)loggingOn;(void)earlyReturnAllowed;(void)environment;(void)logger;(void)intermediateUpdate;
     (void)requiredIntermediateVariables;
     if(eventModeUsed || nRequiredIntermediateVariables!=0 || !token || strcmp(token,"{{ artifact.identities.fmu }}")!=0)return NULL;
-    ModelInstance* m=calloc(1,sizeof(ModelInstance));if(!m)return NULL;if(!rmc_keep_allocate(m) || !rmc_workspace_allocate(m)){rmc_keep_release(m);free(m);return NULL;}initialize_values(m);m->environment=environment;m->logger=logger;{% if me_refresh.switching %}m->rmc_chart_log=loggingOn;{% endif %}m->type=INTERFACE_CS;m->state=MODEL_INSTANTIATED;return m;
+    ModelInstance* m=rmc_instance_new();if(!m)return NULL;m->environment=environment;m->logger=logger;{% if me_refresh.switching %}m->rmc_chart_log=loggingOn;{% endif %}m->type=INTERFACE_CS;m->state=MODEL_INSTANTIATED;return m;
 }
 FMI_EXPORT fmi3Instance fmi3InstantiateScheduledExecution(fmi3String name, fmi3String token, fmi3String resources, fmi3Boolean visible, fmi3Boolean loggingOn, fmi3InstanceEnvironment environment, fmi3LogMessageCallback logger, fmi3ClockUpdateCallback clockUpdate, fmi3LockPreemptionCallback lockPreemption, fmi3UnlockPreemptionCallback unlockPreemption) { (void)name;(void)token;(void)resources;(void)visible;(void)loggingOn;(void)environment;(void)logger;(void)clockUpdate;(void)lockPreemption;(void)unlockPreemption;return NULL; }
-FMI_EXPORT void fmi3FreeInstance(fmi3Instance instance) { if (instance) { rmc_release_text(instance); rmc_keep_release(instance); rmc_workspace_release(instance); } free(instance); }
+FMI_EXPORT void fmi3FreeInstance(fmi3Instance instance) { rmc_instance_delete(instance); }
 FMI_EXPORT fmi3Status fmi3SetDebugLogging(fmi3Instance i, fmi3Boolean loggingOn, size_t n, const fmi3String categories[]) { {% if me_refresh.switching %}if (i && (categories || n == 0)) ((ModelInstance*)i)->rmc_chart_log = loggingOn;{% else %}(void)loggingOn;{% endif %} return i && (categories || n == 0) ? fmi3OK : fmi3Error; }
 FMI_EXPORT fmi3Status fmi3EnterInitializationMode(fmi3Instance i, fmi3Boolean td, fmi3Float64 tol, fmi3Float64 start, fmi3Boolean sd, fmi3Float64 stop) { ModelInstance* m=i; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi3Error; m->time=start; m->tolerance=td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(stop - start) : 0.0; {% endif %}{{ initial_mode(solve, true) }}m->state=MODEL_INITIALIZATION; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) {

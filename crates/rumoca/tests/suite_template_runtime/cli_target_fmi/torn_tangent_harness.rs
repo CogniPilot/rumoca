@@ -85,9 +85,8 @@ static void bits(const char* tag, const double* values, size_t n) {
     printf("\n");
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) return 1;
-    initialize_values(m);
     if (settle_values(m) != fmi3OK) { printf("FAILED: settle\n"); return 1; }
     for (size_t i = 0; i < Y_LEN; ++i) m->y[i] += 1e-2 * (double)((int)(i % 7) - 3) * fmax(fabs(m->y[i]), 1.0);
     m->rmc_certify = true;
@@ -122,7 +121,7 @@ int main(void) {
     int below = logged;
     for (int call = 0; call < 3; ++call) { m->rmc_fb_calls[0] += 1; m->rmc_fb_active[0] = true; rmc_fb_note(m, 0); rmc_fb_note(m, 0); m->rmc_fb_active[0] = false; }
     printf("fallback-log %d %d %s | %s\n", below, logged, logged_category, logged_message);
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;

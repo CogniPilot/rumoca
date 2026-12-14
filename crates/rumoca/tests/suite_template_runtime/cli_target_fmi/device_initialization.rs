@@ -27,9 +27,8 @@ static void rmc_print(const ModelInstance* m, int ok) {{
     printf("\n");
 }}
 int main(void) {{
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     if (!m) return 1;
-    initialize_values(m);
     double y0[Y_LEN], p0[P_LEN];
     memcpy(y0, m->y, sizeof y0); memcpy(p0, m->p, sizeof p0);
     rmc_print(m, 2);
@@ -40,7 +39,7 @@ int main(void) {{
         {flag}
         rmc_print(m, rmc_initialize(m, {TOLERANCE:?}) == fmi3OK);
     }}
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }}
 "#

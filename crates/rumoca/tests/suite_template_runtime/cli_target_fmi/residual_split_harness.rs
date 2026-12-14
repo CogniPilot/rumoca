@@ -35,9 +35,8 @@ const CHECKS: &str = r#"
 #define MAX_ROWS 256
 static bool same(const double* a, const double* b, size_t n) { return memcmp(a, b, n * sizeof(double)) == 0; }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     CHECK(settle_values(m) == fmi3OK, "settle the start point");
     const RmcBlock* b = NULL;
     for (size_t k = 0; k < sizeof(rmc_block_desc) / sizeof(rmc_block_desc[0]); ++k)
@@ -68,7 +67,7 @@ int main(void) {
     CHECK(rmc_block_invariants(m, b) == NULL, "an exhausted arena disables the split");
     m->rmc_dtop = top;
     printf("ok nsplit=%zu n=%zu\n", RMC_BS(b, nsplit), RMC_BS(b, n));
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;
@@ -89,9 +88,8 @@ static void capture(fmi3InstanceEnvironment environment, fmi3Status status, fmi3
     if (status == fmi3Error && strstr(message, "outside its dispatcher")) logged_fault += 1;
 }
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof *m);
+    ModelInstance* m = rmc_instance_new();
     CHECK(m != NULL, "allocate the instance");
-    initialize_values(m);
     m->logger = capture;
     CHECK(settle_values(m) == fmi3OK, "settle the start point");
     const RmcBlock* b = NULL;
@@ -109,7 +107,7 @@ int main(void) {
     CHECK(row_calls == 0, "a bad dependent index runs no unsplit program");
     fail_dep = 0; m->rmc_fatal = false; m->rmc_dtop = top;
     printf("ok\n");
-    free(m);
+    rmc_instance_delete(m);
     return 0;
 }
 "#;
@@ -128,9 +126,9 @@ static void capture(fmi3InstanceEnvironment environment, fmi3Status status, fmi3
 }
 int main(void) {
     /* The instance fmi3InstantiateModelExchange builds, without its token check. */
-    ModelInstance* i = calloc(1, sizeof *i);
+    ModelInstance* i = rmc_instance_new();
     CHECK(i != NULL, "allocate the FMI instance");
-    initialize_values(i); i->logger = capture; i->type = INTERFACE_ME; i->state = MODEL_INSTANTIATED;
+    i->logger = capture; i->type = INTERFACE_ME; i->state = MODEL_INSTANTIATED;
     CHECK(fmi3EnterInitializationMode(i, fmi3False, 0.0, 0.0, fmi3False, 0.0) == fmi3OK, "enter initialization");
     CHECK(fmi3ExitInitializationMode(i) == fmi3OK, "initialize");
     CHECK(fmi3EnterContinuousTimeMode(i) == fmi3OK, "enter continuous-time mode");

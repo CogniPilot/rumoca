@@ -20,9 +20,8 @@ const HARNESS: &str = r#"#include "model.c"
 #include <stdio.h>
 
 int main(void) {
-    ModelInstance* m = calloc(1, sizeof(ModelInstance));
+    ModelInstance* m = rmc_instance_new();
     if (!m) return 2;
-    initialize_values(m);
     int status = 0;
     for (size_t k = 0; k < sizeof(rmc_block_desc) / sizeof(rmc_block_desc[0]); ++k) {
         const RmcBlock* b = rmc_block(k);
@@ -33,7 +32,7 @@ int main(void) {
         for (size_t e = 0; e < RMC_BS(b, nnz); ++e) printf(" %.17g", values[e]);
         printf("\n");
     }
-    free(m);
+    rmc_instance_delete(m);
     return status;
 }
 "#;

@@ -216,9 +216,11 @@ FMI_EXPORT fmi2Status fmi2Set##Name(fmi2Component c, const fmi2ValueReference vr
 FMI_EXPORT const char* fmi2GetTypesPlatform(void) { return "default"; }
 FMI_EXPORT const char* fmi2GetVersion(void) { return "2.0"; }
 FMI_EXPORT fmi2Status fmi2SetDebugLogging(fmi2Component c, fmi2Boolean loggingOn, size_t n, const fmi2String categories[]) { {% if not me_refresh.switching %}(void)loggingOn; {% endif %}if (!c || (!categories && n)) return fmi2Error; {% if me_refresh.switching %}((ModelInstance*)c)->rmc_chart_log = loggingOn; {% endif %}return fmi2OK; }
-FMI_EXPORT fmi2Component fmi2Instantiate(fmi2String name, fmi2Type type, fmi2String guid, fmi2String resources, const fmi2CallbackFunctions* callbacks, fmi2Boolean visible, fmi2Boolean loggingOn) {
-    (void)name; (void)resources; (void)visible; (void)loggingOn;
-    if ((type != fmi2ModelExchange && type != fmi2CoSimulation) || !guid || strcmp(guid, "{ {{- artifact.identities.fmu -}} }") != 0 || !callbacks || !callbacks->allocateMemory || !callbacks->freeMemory) return NULL;
+/* The one construction of an instance, from the host's allocator.
+   Instantiate and every direct harness build through it, so no instance
+   exists without its workspace and its keep storage; a partial allocation
+   releases what it took. */
+static ModelInstance* rmc_instance_new(const fmi2CallbackFunctions* callbacks) {
     ModelInstance* m = callbacks->allocateMemory(1, sizeof(ModelInstance));
     if (!m) return NULL;
     m->callbacks = *callbacks;
@@ -228,9 +230,20 @@ FMI_EXPORT fmi2Component fmi2Instantiate(fmi2String name, fmi2Type type, fmi2Str
         callbacks->freeMemory(m);
         return NULL;
     }
- m->type = type; m->state = MODEL_INSTANTIATED; initialize_values(m);{% if me_refresh.switching %} m->rmc_chart_log = loggingOn;{% endif %} return m;
+    initialize_values(m);
+    return m;
 }
-FMI_EXPORT void fmi2FreeInstance(fmi2Component c) { if (c) { ModelInstance* m = c; rmc_release_text(m); rmc_keep_release(m); rmc_instance_free(m, m->rmc_workspace); m->callbacks.freeMemory(m); } }
+static void rmc_instance_delete(ModelInstance* m) {
+    if (m) { rmc_release_text(m); rmc_keep_release(m); rmc_instance_free(m, m->rmc_workspace); m->callbacks.freeMemory(m); }
+}
+FMI_EXPORT fmi2Component fmi2Instantiate(fmi2String name, fmi2Type type, fmi2String guid, fmi2String resources, const fmi2CallbackFunctions* callbacks, fmi2Boolean visible, fmi2Boolean loggingOn) {
+    (void)name; (void)resources; (void)visible; (void)loggingOn;
+    if ((type != fmi2ModelExchange && type != fmi2CoSimulation) || !guid || strcmp(guid, "{ {{- artifact.identities.fmu -}} }") != 0 || !callbacks || !callbacks->allocateMemory || !callbacks->freeMemory) return NULL;
+    ModelInstance* m = rmc_instance_new(callbacks);
+    if (!m) return NULL;
+    m->type = type; m->state = MODEL_INSTANTIATED;{% if me_refresh.switching %} m->rmc_chart_log = loggingOn;{% endif %} return m;
+}
+FMI_EXPORT void fmi2FreeInstance(fmi2Component c) { rmc_instance_delete(c); }
 FMI_EXPORT fmi2Status fmi2SetupExperiment(fmi2Component c, fmi2Boolean td, fmi2Real tol, fmi2Real start, fmi2Boolean sd, fmi2Real stop) { ModelInstance* m = c; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi2Error; m->time = start; m->tolerance = td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(stop - start) : 0.0; {% endif %}return fmi2OK; }
 FMI_EXPORT fmi2Status fmi2EnterInitializationMode(fmi2Component c) { ModelInstance* m = c; if (!m || m->state != MODEL_INSTANTIATED) return fmi2Error; {{ initial_mode(solve, true) }}m->state = MODEL_INITIALIZATION; return fmi2OK; }
 FMI_EXPORT fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
