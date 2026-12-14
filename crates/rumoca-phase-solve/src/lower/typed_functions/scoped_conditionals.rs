@@ -273,15 +273,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                             provenance,
                         )?;
                         let taken = lowerer.expression(condition)?.only_register(provenance)?;
-                        let (decision, threaded) = outputs.split_first().ok_or(
-                            solve::SolveProgramConstructionError::InvalidRegion { provenance },
-                        )?;
-                        lowerer.builder.store(*decision, taken, provenance)?;
-                        for (input, output) in inputs.iter().zip(threaded) {
-                            let value = lowerer.builder.load(*input, provenance)?;
-                            lowerer.builder.store(*output, value, provenance)?;
-                        }
-                        Ok(())
+                        transparent_guard(lowerer.builder, inputs, outputs, taken, provenance)
                     },
                     move |builder, inputs, outputs| {
                         let mut lowerer = load_region_lowerer(
