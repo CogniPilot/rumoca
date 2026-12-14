@@ -1816,12 +1816,19 @@ jobs:
       # completed is re-measured too: one mechanism serves both comparisons.
       - name: Download tested main results for re-measurement
         if: ${{ github.event_name == 'pull_request' && needs.msl-tested-main.outputs.state == 'found' }}
-        uses: actions/download-artifact@v8
+        uses: actions/github-script@v8
+        env:
+          TESTED_MAIN_SHA: ${{ needs.msl-tested-main.outputs.sha }}
+          TESTED_MAIN_RUN_ID: ${{ needs.msl-tested-main.outputs.run-id }}
+          TESTED_MAIN_ARTIFACT_ID: ${{ needs.msl-tested-main.outputs.artifact-id }}
         with:
-          artifact-ids: ${{ needs.msl-tested-main.outputs.artifact-id }}
-          path: target/msl/remeasure-main
-          run-id: ${{ needs.msl-tested-main.outputs.run-id }}
-          github-token: ${{ github.token }}
+          script: |
+            const { pathToFileURL } = require('url');
+            const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
+            await helper.downloadMainArtifact({ github, repo: context.repo, dir: 'target/msl/remeasure-main', binding: {
+              sha: process.env.TESTED_MAIN_SHA, runId: process.env.TESTED_MAIN_RUN_ID,
+              artifactId: process.env.TESTED_MAIN_ARTIFACT_ID,
+            } });
 
       - name: Re-measure watchdog kills on this runner
         env:
@@ -2038,12 +2045,19 @@ jobs:
       - name: Download tested main MSL snapshot
         id: main-download
         if: ${{ always() && github.event_name == 'pull_request' && steps.main-baseline.outcome == 'success' }}
-        uses: actions/download-artifact@v8
+        uses: actions/github-script@v8
+        env:
+          MAIN_BASELINE_SHA: ${{ steps.main-baseline.outputs.sha }}
+          MAIN_BASELINE_RUN_ID: ${{ steps.main-baseline.outputs.run-id }}
+          MAIN_BASELINE_ARTIFACT_ID: ${{ steps.main-baseline.outputs.artifact-id }}
         with:
-          artifact-ids: ${{ steps.main-baseline.outputs.artifact-id }}
-          path: target/msl/pr-main-baseline
-          run-id: ${{ steps.main-baseline.outputs.run-id }}
-          github-token: ${{ github.token }}
+          script: |
+            const { pathToFileURL } = require('url');
+            const helper = await import(pathToFileURL(process.cwd() + '/.github/scripts/msl-main-baseline.mjs'));
+            await helper.downloadMainArtifact({ github, repo: context.repo, dir: 'target/msl/pr-main-baseline', binding: {
+              sha: process.env.MAIN_BASELINE_SHA, runId: process.env.MAIN_BASELINE_RUN_ID,
+              artifactId: process.env.MAIN_BASELINE_ARTIFACT_ID,
+            } });
 
       - name: Validate tested main MSL snapshot
         id: main-validated
