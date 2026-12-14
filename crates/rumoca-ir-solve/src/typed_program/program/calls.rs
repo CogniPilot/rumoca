@@ -83,21 +83,10 @@ impl<'program> TypedProgramBuilder<'program> {
         arguments: &[ProgramRegister<'program>],
         provenance: Span,
     ) -> Result<ProgramCall<'program>, SolveProgramConstructionError> {
-        self.emit_call_with_states(owner, arguments, &[], provenance)
+        self.emit_call_with_arguments(owner, arguments, (&[], &[]), provenance)
     }
 
-    /// A call that also hands the owner assigned states and receives the
-    /// states it returns, each list in the owner's state-interface order.
-    pub fn emit_call_with_states(
-        &mut self,
-        owner: SolvePureCallOwnerId,
-        arguments: &[ProgramRegister<'program>],
-        state_arguments: &[ProgramAssignedState<'program>],
-        provenance: Span,
-    ) -> Result<ProgramCall<'program>, SolveProgramConstructionError> {
-        self.emit_call_with_arguments(owner, arguments, (state_arguments, &[]), provenance)
-    }
-
+    /// Issue a call using each argument list in its declared interface order.
     pub fn emit_call_with_arguments(
         &mut self,
         owner: SolvePureCallOwnerId,

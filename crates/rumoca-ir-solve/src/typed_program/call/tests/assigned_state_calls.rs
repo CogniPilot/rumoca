@@ -29,8 +29,12 @@ fn state_call_table() -> SolvePureCallTable {
             |builder, inputs, outputs| {
                 let value = builder.load(inputs[0], span(5))?;
                 let state = builder.present_assigned_state(value, span(6))?;
-                let call =
-                    builder.emit_call_with_states(reads_state, &[value], &[state], span(7))?;
+                let call = builder.emit_call_with_arguments(
+                    reads_state,
+                    &[value],
+                    (&[state], &[]),
+                    span(7),
+                )?;
                 let back = builder.assigned_state_is_present(call.states()[0], span(8))?;
                 builder.store(outputs[0], call.registers()[0], span(9))?;
                 builder.store(outputs[1], back, span(10))

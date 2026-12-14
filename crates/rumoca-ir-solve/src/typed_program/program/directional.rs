@@ -1609,9 +1609,12 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         }
         let arguments = self.expanded_registers(arguments, provenance)?;
         let state_arguments = self.expanded_states(state_arguments, provenance)?;
-        let call =
-            self.builder
-                .emit_call_with_states(owner, &arguments, &state_arguments, provenance)?;
+        let call = self.builder.emit_call_with_arguments(
+            owner,
+            &arguments,
+            (&state_arguments, &[]),
+            provenance,
+        )?;
         self.bind_expanded_states(state_destinations, call.states(), provenance)?;
         let child = self
             .available

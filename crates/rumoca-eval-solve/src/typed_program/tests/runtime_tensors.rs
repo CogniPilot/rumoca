@@ -98,11 +98,11 @@ fn runtime_result_publications_match_the_declared_owner_interface() {
     let provenance = span(1);
     let mut table = SolvePureCallTable::builder(arithmetic);
     let error = table
-        .add_owner_with_runtime_results(
+        .add_owner_with_runtime_tensors(
             identity(998),
             vec![],
             vec![],
-            &[declared],
+            (&[], &[declared]),
             provenance,
             |_, _, _| Ok(()),
         )
@@ -127,11 +127,11 @@ fn runtime_record_result_crosses_typed_owner_boundary() {
         SolveRuntimeTensorType::construct(integer, Box::new([ExtentConstraint::Flexible])).unwrap();
     let runtime_results = [points_type.clone(), offsets_type.clone()];
     let table = SolvePureCallTable::construct(arithmetic, |table| {
-        let maker = table.add_owner_with_runtime_results(
+        let maker = table.add_owner_with_runtime_tensors(
             identity(998),
             vec![SolveValueType::scalar(integer)],
             vec![],
-            &runtime_results,
+            (&[], &runtime_results),
             span(0),
             |builder, inputs, _| {
                 let n = builder.load(inputs[0], span(1))?;

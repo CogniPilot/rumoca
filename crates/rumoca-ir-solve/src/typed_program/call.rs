@@ -1098,30 +1098,7 @@ impl SolvePureCallTableBuilder {
         )
     }
 
-    /// Declare the tensor results of an owner before lowering its body.
-    pub fn add_owner_with_runtime_results(
-        &mut self,
-        identity: SolvePureCallIdentity,
-        inputs: Vec<SolveValueType>,
-        outputs: Vec<SolvePureCallOutput>,
-        runtime_results: &[super::SolveRuntimeTensorType],
-        provenance: Span,
-        build: impl for<'program> FnOnce(
-            &mut TypedProgramBuilder<'program>,
-            &[ProgramSlot<'program>],
-            &[ProgramSlot<'program>],
-        ) -> Result<(), SolveProgramConstructionError>,
-    ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
-        self.add_owner_with_runtime_tensors(
-            identity,
-            inputs,
-            outputs,
-            (&[], runtime_results),
-            provenance,
-            build,
-        )
-    }
-
+    /// Declare the runtime tensor interface before lowering the owner's body.
     pub fn add_owner_with_runtime_tensors(
         &mut self,
         identity: SolvePureCallIdentity,
