@@ -2,10 +2,10 @@
 
 OpenJFEM's ACA01 SOL 101 case isolates planar, linear static bending of a uniform, 2 m cantilever. The root is clamped. Every other node can translate along global Y and rotate about global Z. The tip force is +0.1 N along Y, with zero distributed load. The active section inertia is 3.33333333333 × 10⁻⁹ m⁴ about Z and Young's modulus is 70 GPa. OpenJFEM reads a Nastran deck with CBAR elements, assembles a global sparse system, applies constraints and recovers support reactions. Rumoca's Euler–Bernoulli element assembles the two active degrees of freedom directly into a banded, symmetric positive definite system. [OpenJFEM ACA01 decks and reference values](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/tree/010de94a81ef92e822404dd8467a87a68df564e1/validation/cases/ACA01) · [Rumoca cantilever source](https://github.com/CogniPilot/rumoca/blob/4c8df60d8964b3b4284c1e3da412cd9d0e25b445/modelica/Rumoca/FEA/cantilever.mo)
 
-Press **Simulate** to solve ACA01. Move the **Tip load** slider to apply a positive, negative or zero force. The browser reevaluates the prepared beam model as you move the slider. The contour shows signed transverse displacement in millimeters. **Compute time** covers the browser solve and readout for the displayed load. Edit `elements` before running to select one of the four published meshes.
+Press **Simulate** to solve ACA01. Check **GPU** to run the same Modelica model and contour on a WebGPU device. Move the **Tip load** slider to apply a positive, negative or zero force. The contour shows signed transverse displacement in millimeters. **Compute time** measures the prepared update through result readout, including data transfers in GPU mode. The toolbar separately reports session preparation. Change both occurrences of `32` in the element length parameter to select a published uniform mesh.
 
-```modelica,interactive
-// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.aca01.toml
+```modelica,interactive,gpu-optional
+// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.aca01-guide.toml
 // rumoca-live-static-input: tipForce
 ```
 
@@ -54,12 +54,7 @@ function color(unit) {
 const gradient = ctx.createLinearGradient(155, 0, 482, 0);
 for (const stop of [0, 0.5, 1]) gradient.addColorStop(stop, color(stop));
 
-function draw() {
-    const force = slider.valueAsNumber;
-    const start = performance.now();
-    session.set(force);
-    const solved = session.values(displacement);
-    const computeMs = performance.now() - start;
+function draw(force, solved, computeMs) {
     const values = solved.map(value => 1000 * value);
     const limit = Math.max(2.5, ...values.map(Math.abs));
     const y = value => 112 - 91 * value / limit;
@@ -104,21 +99,41 @@ function draw() {
     }
 }
 
-slider.addEventListener("input", draw);
+let pending = false;
+let readingLoad = false;
+async function update() {
+    pending = true;
+    if (readingLoad) return;
+    readingLoad = true;
+    try {
+        while (pending && !slider.disabled) {
+            pending = false;
+            const force = slider.valueAsNumber;
+            const start = performance.now();
+            const solved = await session.update(force, displacement);
+            if (!pending && !slider.disabled) draw(force, solved, performance.now() - start);
+        }
+    } finally {
+        readingLoad = false;
+    }
+}
+slider.addEventListener("input", () => {
+    update().catch(error => { if (!slider.disabled) compute.textContent = error.message; });
+});
 slider.addEventListener("keydown", event => {
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         // Keep the range control’s native keys inside mdBook navigation.
         event.stopPropagation();
     }
 });
-draw();
+await update();
 ```
 
 The model gives the same static solution at each output time. Read `tipDisplacement`, `tipRotation` and `rootMoment` in the model outputs. `rootMoment` gives the inboard section moment. Negate it to obtain the external root reaction that OpenJFEM reports. For tip force `F`, span `L` and stiffness `EI`, the analytical outputs in common axes are `F L³ / (3 EI)`, `F L² / (2 EI)` and `−F L`. The 0.1 N case gives +1.142857143 mm, +0.857142857 mrad and −0.2 N·m. [Euler–Bernoulli beam formulation](https://interactivetextbooks.citg.tudelft.nl/computational-modelling/structural_linear/euler_bernouilli.html)
 
 ## Reproduce the solve
 
-The browser and terminal use the same Modelica model with a runtime tip-force input. The scenario points to the Rumoca library. The guide build uses the compiler to identify the source files ACA01 needs and stages them as a parsed cache for the first run. After you edit the model, the browser loads the library so it can resolve any new dependencies.
+The editable guide model uses element equilibrium and integrates curvature directly for this statically determinate beam. Both browser backends solve those equations. The separate CPU benchmark below runs Rumoca’s general banded element assembly against OpenJFEM’s SOL 101 deck.
 
 ```bash
 rumoca sim -c examples/simulation/rumoca-scenario.aca01.toml -o aca01.csv

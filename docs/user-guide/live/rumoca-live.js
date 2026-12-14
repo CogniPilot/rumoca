@@ -2222,7 +2222,8 @@ self.onmessage = async (event) => {
         gpuCheck.type = 'checkbox';
         gpuCheck.disabled = true;
         gpuLabel.append(gpuCheck, document.createTextNode(' GPU'));
-        gpuLabel.title = 'Run on WebGPU (wgsl-ode backend; experimental)';
+        gpuLabel.title = staticInputName ? 'Run the static model on WebGPU (f32)'
+            : 'Run on WebGPU (wgsl-ode backend; experimental)';
         const liveLabel = document.createElement('label');
         liveLabel.className = 'rumoca-live-gpu';
         const liveCheck = document.createElement('input');
@@ -2569,46 +2570,120 @@ self.onmessage = async (event) => {
             };
             editor.onChange(invalidateStaticInput);
             solverSelect.addEventListener('change', invalidateStaticInput);
+            gpuCheck.addEventListener('change', invalidateStaticInput);
+        }
+
+        function makeStaticCpuSession(wasm, source, model, options) {
+            const session = wasm.WasmSimulationSession.withInteractiveConfiguration(
+                source, model, JSON.stringify(options),
+            );
+            if (!JSON.parse(session.input_names()).includes(staticInputName)) {
+                session.free();
+                throw new Error(`The model has no input named ${staticInputName}.`);
+            }
+            return {
+                session,
+                get: () => session.get(staticInputName),
+                update: (value, names) => {
+                    session.set_input(staticInputName, value);
+                    return session.read_values(JSON.stringify(names));
+                },
+                snapshot: () => JSON.parse(session.state_json()),
+            };
+        }
+
+        function gpuValueSlots(layout) {
+            const slots = new Map();
+            for (const [name, binding] of Object.entries(layout.bindings)) {
+                if (!binding.Y) continue;
+                const shape = layout.shapes[name];
+                if (!shape?.length) slots.set(name, binding.Y.index);
+                else if (shape.length === 1) {
+                    for (let i = 0; i < shape[0]; i++) slots.set(`${name}[${i+1}]`, binding.Y.index+i);
+                }
+            }
+            return slots;
+        }
+
+        async function makeStaticGpuSession(wasm, source, model, options, signal) {
+            const gpu = await loadGpuDriver();
+            const adapter = await gpu.probeGpu();
+            throwIfAborted(signal);
+            if (adapter.info?.isFallbackAdapter) {
+                throw new Error('Hardware WebGPU is unavailable. Uncheck GPU to run the static model on CPU.');
+            }
+            const prep = JSON.parse(wasm.prepare_gpu_value_function(source, model));
+            const inputSlot = gpu.gpuPIndexForName(prep, staticInputName);
+            if (inputSlot === null) throw new Error(`The GPU model has no Real input named ${staticInputName}.`);
+            const parameters = [...prep.parameters];
+            for (const [name, value] of Object.entries(options.parameters || {})) {
+                const slot = gpu.gpuPIndexForName(prep, name);
+                if (slot === null) throw new Error(`The GPU model has no Real parameter named ${name}.`);
+                parameters[slot] = value;
+            }
+            const slots = gpuValueSlots(prep.var_layout);
+            const session = await gpu.buildGpuValueProgram(adapter, prep);
+            try {
+                throwIfAborted(signal);
+                const initial = await session.evaluate(parameters);
+                throwIfAborted(signal);
+                return {
+                    session,
+                    get: () => parameters[inputSlot],
+                    update: async (value, names) => {
+                        parameters[inputSlot] = value;
+                        const results = await session.evaluate(parameters);
+                        return names.map(name => results[slots.get(name)]);
+                    },
+                    snapshot: () => ({
+                        time: 0,
+                        values: Object.fromEntries([...slots].map(([name, index]) => [name, initial[index]])),
+                    }),
+                };
+            } catch (error) {
+                session.free();
+                throw error;
+            }
         }
 
         async function renderStaticInput(wasm, source, model, solver, dt, signal) {
             const started = performance.now();
+            const useGpu = !gpuCheck.disabled && gpuCheck.checked;
+            const backend = useGpu ? 'WebGPU f32' : 'CPU';
             const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
-            const options = JSON.stringify({
+            const options = {
                 dt, solver, atol: scenarioConfig?.sim?.atol ?? 0,
                 rtol: scenarioConfig?.sim?.rtol ?? 0,
                 parameters: widget.scenarioParameterOverrides(),
-            });
-            const key = JSON.stringify([source, model, sourceRootCacheUrl, options]);
+            };
+            const key = JSON.stringify([source, model, sourceRootCacheUrl, options, backend]);
             if (widget.staticInputSession?.key !== key) {
                 disposeStaticInputSession();
                 const runtime = await loadRuntimeDriver();
                 await runtime.ensureParsedSourceRootCache(wasm, sourceRootCacheUrl);
                 throwIfAborted(signal);
-                const session = wasm.WasmSimulationSession.withInteractiveConfiguration(source, model, options);
-                if (!JSON.parse(session.input_names()).includes(staticInputName)) {
-                    session.free();
-                    throw new Error(`The model has no input named ${staticInputName}.`);
-                }
-                const active = {key, session, slider: null};
+                const prepared = useGpu
+                    ? await makeStaticGpuSession(wasm, source, model, options, signal)
+                    : makeStaticCpuSession(wasm, source, model, options);
+                const active = {key, session: prepared.session, slider: null, snapshot: prepared.snapshot};
                 active.input = {
-                    get: () => session.get(staticInputName),
-                    set: (value) => session.set_input(staticInputName, value),
-                    values: (names) => session.read_values(JSON.stringify(names)),
+                    get: prepared.get,
+                    update: prepared.update,
                     register: (slider) => { active.slider = slider; },
                 };
                 widget.staticInputSession = active;
             }
-            const session = widget.staticInputSession.session;
-            const snapshot = JSON.parse(session.state_json());
+            const snapshot = widget.staticInputSession.snapshot();
             const names = Object.keys(snapshot.values);
+            const preparationMs = performance.now() - started;
             await renderRunResult({
                 payload: {
                     names,
                     allData: [[snapshot.time], ...names.map(name => [snapshot.values[name]])],
                 },
             });
-            widget.setStatus(`Static CPU session ready · ${(performance.now() - started).toFixed(0)} ms`);
+            throwIfAborted(signal);
+            widget.setStatus(`Static ${backend} session ready · Preparation ${preparationMs.toFixed(1)} ms`);
         }
 
         function stopCurrentRun() {
