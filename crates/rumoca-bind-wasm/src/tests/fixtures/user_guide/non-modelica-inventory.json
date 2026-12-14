@@ -128,7 +128,7 @@
     {"page": "codegen/targets.md", "language": "rust", "source_sha256": "6557375e30857f1eeda5dde8bbf7e89f77291cd09d7c2dc3d0efd49866fd744d", "profile": "executable-context-rust", "source_line_count": 4},
     {"page": "codegen/targets.md", "language": "rust", "source_sha256": "83c67f52ade54d00503b266324b7ac3b302b41dd49157bbfea6ddd7a73671e8e", "profile": "executable-context-rust", "source_line_count": 25},
     {"page": "codegen/targets.md", "language": "rust", "source_sha256": "bcde9cde3ced3183626626793d7cfdab8eb5514f6bed15f59e800ea4187c0d60", "profile": "executable-context-rust", "source_line_count": 3},
-    {"page": "fea/aca01.md", "language": "js", "source_sha256": "b0d53eb14c83e76cd29af5551cf81d3c51873938e6a9f2c154ea9b5f71b693c9", "profile": "executable-visualizer-js", "source_line_count": 102},
+    {"page": "fea/aca01.md", "language": "js", "source_sha256": "6b77018c06a912b21c706fbe9daccd8bc42e15cd1535950fbd2d383033e78247", "profile": "executable-visualizer-js", "source_line_count": 117},
     {"page": "fea/aca01.md", "language": "bash", "source_sha256": "741da7a73f94bd21b3532cc74871f095686f60cb20384943dd1d0acc303bc4c4", "profile": "executable-command-bash", "source_line_count": 1},
     {"page": "getting-started/first-model.md", "language": "bash", "source_sha256": "7d2452093c2d09e9302e3fcd8ab66b30c8ace93c53b6928c38807f997e1e173c", "profile": "executable-command-bash", "source_line_count": 1},
     {"page": "getting-started/first-model.md", "language": "toml", "source_sha256": "96f0801b4a5a8cbecb03963703ad5cdecbded266beea0d892157f5b1cfe7c5d9", "profile": "configuration-context-toml", "source_line_count": 12},

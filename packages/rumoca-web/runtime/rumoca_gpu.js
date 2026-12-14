@@ -1249,3 +1249,82 @@ export async function runGpuSimulation(
         throw err;
     }
 }
+
+// Run a compiler-issued Real value function with an independent invocation
+// for each update. The caller owns parameters and the names of result slots.
+export async function buildGpuValueProgram(adapter, prep) {
+    if (prep?.profile !== 'wgsl-value-function-f32-v1') {
+        throw new Error('GPU preparation did not return a callable Real value function.');
+    }
+    const layout = prep.var_layout;
+    const pCount = integerField(layout, 'p_scalars', 'GPU value layout');
+    const yCount = integerField(layout, 'y_scalars', 'GPU value layout', 1);
+    const pLanes = Math.max(pCount, 1);
+    const resultBytes = checkedMetadataMul(yCount, 4, 'GPU value output bytes');
+    const device = await adapter.requestDevice();
+    try {
+        const wgsl = prep.wgsl + `
+@group(0) @binding(0) var<storage, read> rumoca_inputs: array<f32>;
+@group(0) @binding(1) var<storage, read_write> rumoca_outputs: array<f32>;
+@compute @workgroup_size(1) fn rumoca_value_update() {
+    var p: array<f32, ${pLanes}>;
+    for (var i = 0u; i < ${pLanes}u; i++) { p[i] = rumoca_inputs[i]; }
+    let next = rumoca_evaluate(p, 0.0);
+    for (var i = 0u; i < ${yCount}u; i++) { rumoca_outputs[i] = next[i]; }
+}`;
+        const module = await compileGpuModule(device, wgsl, 'Callable value function');
+        const pipeline = await device.createComputePipelineAsync({
+            layout: 'auto', compute: { module, entryPoint: 'rumoca_value_update' },
+        });
+        const input = device.createBuffer({
+            size: storageByteSize(pLanes, 'GPU value input'),
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        const output = device.createBuffer({
+            size: storageByteSize(yCount, 'GPU value output'),
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        });
+        const readback = device.createBuffer({
+            size: resultBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+        });
+        const bindGroup = device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(0),
+            entries: [
+                { binding: 0, resource: { buffer: input } },
+                { binding: 1, resource: { buffer: output } },
+            ],
+        });
+        let busy = false;
+        return {
+            async evaluate(parameters) {
+                if (parameters.length !== pCount || !parameters.every(value => Number.isFinite(Math.fround(value)))) {
+                    throw new Error('GPU value inputs must match the prepared finite f32 slots.');
+                }
+                if (busy) throw new Error('GPU value update is already in progress.');
+                busy = true;
+                try {
+                    device.queue.writeBuffer(input, 0, pCount ? new Float32Array(parameters) : new Float32Array(1));
+                    const commands = device.createCommandEncoder();
+                    const pass = commands.beginComputePass();
+                    pass.setPipeline(pipeline);
+                    pass.setBindGroup(0, bindGroup);
+                    pass.dispatchWorkgroups(1);
+                    pass.end();
+                    commands.copyBufferToBuffer(output, 0, readback, 0, resultBytes);
+                    device.queue.submit([commands.finish()]);
+                    await readback.mapAsync(GPUMapMode.READ);
+                    const values = new Float32Array(readback.getMappedRange()).slice();
+                    readback.unmap();
+                    if (!values.every(Number.isFinite)) throw new Error('GPU value function returned a nonfinite result.');
+                    return values;
+                } finally {
+                    busy = false;
+                }
+            },
+            free: () => device.destroy(),
+        };
+    } catch (error) {
+        device.destroy();
+        throw error;
+    }
+}
