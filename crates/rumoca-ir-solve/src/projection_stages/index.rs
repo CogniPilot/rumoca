@@ -3,6 +3,7 @@
 use super::ProjectionStage;
 use crate::{ScalarSlot, scalar_slot_y};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// A maximal run of rows whose solver-Y targets are consecutive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,13 +58,27 @@ impl StageIndex {
     }
 
     pub(super) fn target_at(&self, row: usize) -> Option<ScalarSlot> {
-        let after = self.rows.partition_point(|segment| segment.start <= row);
-        let segment = self.rows.get(after.checked_sub(1)?)?;
-        let offset = row - segment.start;
-        if offset >= segment.len {
+        let segment = self.segment_at(row)?;
+        segment
+            .y_start?
+            .checked_add(row - segment.start)
+            .map(scalar_slot_y)
+    }
+
+    /// An exact consecutive target range within a single resolved row claim.
+    pub(super) fn dense_target_range(&self, rows: Range<usize>) -> Option<Range<usize>> {
+        let segment = self.segment_at(rows.start)?;
+        if rows.is_empty() || rows.end > segment.end() {
             return None;
         }
-        segment.y_start?.checked_add(offset).map(scalar_slot_y)
+        let start = segment.y_start?.checked_add(rows.start - segment.start)?;
+        Some(start..start.checked_add(rows.len())?)
+    }
+
+    fn segment_at(&self, row: usize) -> Option<&RowSegment> {
+        let after = self.rows.partition_point(|segment| segment.start <= row);
+        let segment = self.rows.get(after.checked_sub(1)?)?;
+        (row - segment.start < segment.len).then_some(segment)
     }
 
     /// The stage owning logical block `index` and the block's offset inside it.
@@ -208,6 +223,19 @@ mod tests {
                 value_kind: SolveVariableValueKind::Real,
             },
         }
+    }
+
+    #[test]
+    fn dense_target_ranges_respect_first_row_ownership() {
+        let stages = [block(&[4], &[9]), run(2, 20, 5)];
+        let index = StageIndex::build(&stages);
+
+        assert_eq!(index.dense_target_range(2..4), Some(20..22));
+        assert_eq!(index.dense_target_range(4..5), Some(9..10));
+        assert_eq!(index.dense_target_range(5..7), Some(23..25));
+        assert_eq!(index.dense_target_range(3..6), None);
+        assert_eq!(index.dense_target_range(5..8), None);
+        assert_eq!(index.dense_target_range(5..5), None);
     }
 
     #[test]

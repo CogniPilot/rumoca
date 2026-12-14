@@ -18,6 +18,24 @@ pub(super) fn derive(
     if rows.is_empty() {
         return refused("native assignment has no owned Y target");
     }
+    let extents = domain
+        .extents()
+        .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
+    if let TargetInventory::Projection(inventory) = targets
+        && let Some(span) = inventory.dense_target_range(rows.clone())
+        && span.end <= capacity
+        && (span.end - 1).checked_mul(8).is_some()
+    {
+        let first = span.start;
+        return Ok(TargetMap {
+            coverage: coverage::Coverage::dense(span),
+            first,
+            output: TensorOutputMap {
+                start: 0,
+                strides: derive_strides(rows.len(), &extents, first, |offset| Ok(first + offset))?,
+            },
+        });
+    }
     let target_at = |ordinal: usize| match targets.get(rows.start + ordinal) {
         Some(ScalarSlot::Y { index, byte_offset })
             if index.checked_mul(8) == Some(byte_offset) && index < capacity =>
@@ -27,9 +45,6 @@ pub(super) fn derive(
         _ => refused("native assignment has an invalid owned Y target"),
     };
     let first = target_at(0)?;
-    let extents = domain
-        .extents()
-        .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
     let output = TensorOutputMap {
         start: first,
         strides: derive_strides(rows.len(), &extents, first, target_at)?,

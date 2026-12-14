@@ -100,6 +100,13 @@ impl ImplicitRowTargets {
         }
     }
 
+    pub(crate) fn dense_target_range(
+        &self,
+        rows: std::ops::Range<usize>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.projection_owner()?.data.index.dense_target_range(rows)
+    }
+
     /// The projection stage owner these targets resolve against, if any.
     pub(crate) fn projection_owner(&self) -> Option<&ProjectionBlocks> {
         match &self.kind {
