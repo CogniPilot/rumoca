@@ -250,7 +250,9 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
     as a scalar register is. Every region reads each capture position from
     the source Solve resolved for it (`guard_reads`, `body_reads`; the last
     arm's `body_reads` for `otherwise`): the chain's capture or a guard
-    output. The `else` blocks close together at the end.
+    output. Each region sits one level deeper than the `else` it follows
+    (its `depth`), and the `else` blocks close at the end, one per line from
+    the inside out, so the chain is laid out as clang-format lays it out.
 
     Each level is its literal text and regions in region order. Pieces render
     in text order: each level up to its linked region's link, the innermost
@@ -267,7 +269,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- for capture in c.op.captures -%}{%- set names.captured = names.captured + [rn(c.prog, c.P, capture, c.mode, c.inputs, c.outputs)] -%}{%- endfor -%}
 {%- for destination in c.op.destinations -%}{%- set names.targets = names.targets + [rn(c.prog, c.P, destination, c.mode, c.inputs, c.outputs)] -%}{%- endfor -%}
 {%- set condition = rn(c.prog, c.P, c.op.condition, c.mode, c.inputs, c.outputs) -%}
-{%- set names.regions = [{"body": c.op.if_true.body, "P": c.child ~ "t", "ins": names.captured, "outs": names.targets}] -%}
+{%- set names.regions = [{"body": c.op.if_true.body, "P": c.child ~ "t", "ins": names.captured, "outs": names.targets, "depth": 0}] -%}
 {%- set names.reads = names.captured -%}
 {%- if c.op.else_ifs | length == 0 -%}
 {%- set names.text = ["if (" ~ condition ~ "[0]) ", " else "] -%}
@@ -282,16 +284,17 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- for _ in arm.guard.outputs -%}{%- set returned.names = returned.names + [guard_output(c.op, c.child, k, loop.index0)] -%}{%- endfor -%}
 {%- for source in arm.guard_reads -%}{%- set returned.guard = returned.guard + [names.captured[loop.index0] if source == "capture" else guard_output(c.op, c.child, source.rebind.arm, source.rebind.output)] -%}{%- endfor -%}
 {%- for source in arm.body_reads -%}{%- set returned.body = returned.body + [names.captured[loop.index0] if source == "capture" else guard_output(c.op, c.child, source.rebind.arm, source.rebind.output)] -%}{%- endfor -%}
-{%- set names.regions = names.regions + [{"body": arm.guard.body, "P": c.child ~ "g" ~ k, "ins": returned.guard, "outs": returned.names}, {"body": arm.body.body, "P": c.child ~ "b" ~ k, "ins": returned.body, "outs": names.targets}] -%}
-{%- set names.text = names.text + [" else {\n", "\nif (" ~ returned.names[0] ~ "[0]) "] -%}
+{%- set pad = " " * (4 * (k + 1)) -%}
+{%- set names.regions = names.regions + [{"body": arm.guard.body, "P": c.child ~ "g" ~ k, "ins": returned.guard, "outs": returned.names, "depth": k + 1}, {"body": arm.body.body, "P": c.child ~ "b" ~ k, "ins": returned.body, "outs": names.targets, "depth": k + 1}] -%}
+{%- set names.text = names.text + [" else {\n" ~ pad, "\n" ~ pad ~ "if (" ~ returned.names[0] ~ "[0]) "] -%}
 {%- set names.reads = returned.body -%}
 {%- endfor -%}
-{%- set names.text = names.text + [" else {\n"] -%}
+{%- set names.text = names.text + [" else {\n" ~ " " * (4 * (c.op.else_ifs | length + 1))] -%}
 {%- endif -%}
-{%- set names.regions = names.regions + [{"body": c.op.otherwise.body, "P": c.child ~ "f", "ins": names.reads, "outs": names.targets}] -%}
+{%- set names.regions = names.regions + [{"body": c.op.otherwise.body, "P": c.child ~ "f", "ins": names.reads, "outs": names.targets, "depth": c.op.else_ifs | length + (1 if c.op.else_ifs else 0)}] -%}
 {%- set closes = namespace(text="") -%}
-{%- for _ in range(c.op.else_ifs | length + 1) if c.op.else_ifs | length > 0 -%}{%- set closes.text = closes.text ~ "}" -%}{%- endfor -%}
-{%- set names.text = names.text + ["\n" ~ (closes.text ~ "\n" if closes.text else "")] -%}
+{%- for depth in range(c.op.else_ifs | length + 1) | reverse if c.op.else_ifs -%}{%- set closes.text = closes.text ~ "\n" ~ " " * (4 * depth) ~ "}" -%}{%- endfor -%}
+{%- set names.text = names.text + [closes.text ~ "\n"] -%}
 {%- if loop.last -%}
 {%- set c.regions = names.regions -%}
 {%- set c.text = names.text -%}
@@ -300,7 +303,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- set i = c.op.region_link.link -%}
 {%- set linked = names.regions[L] -%}
 {%- set before = namespace(text=names.text[0]) -%}
-{%- for region in names.regions[:L] -%}{%- set before.text = before.text ~ "{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}" ~ names.text[loop.index] -%}{%- endfor -%}
+{%- for region in names.regions[:L] -%}{%- set before.text = before.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ names.text[loop.index] -%}{%- endfor -%}
 {%- set prefix = statements(linked.body, linked.P, "region", linked.ins, linked.outs, fault, run, 0, i, true) ~ trace_line(linked.body.operations[i], run) -%}
 {%- set c.levels = c.levels + [{"before": before.text, "prefix": prefix, "linked": linked, "link": i, "after_regions": names.regions[L + 1:], "after_text": names.text[L + 1:]}] -%}
 {%- set c.op = linked.body.operations[i].operation -%}
@@ -313,12 +316,12 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {%- endif -%}
 {%- endfor -%}
 {%- set joined = namespace(text=c.text[0]) -%}
-{%- for region in c.regions -%}{%- set joined.text = joined.text ~ "{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}" ~ c.text[loop.index] -%}{%- endfor -%}
+{%- for region in c.regions -%}{%- set joined.text = joined.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ c.text[loop.index] -%}{%- endfor -%}
 {%- for level in c.levels | reverse -%}
 {%- set suffix = statements(level.linked.body, level.linked.P, "region", level.linked.ins, level.linked.outs, fault, run, level.link + 1, level.linked.body.operations | length, false) -%}
 {%- set after = namespace(text=level.after_text[0]) -%}
-{%- for region in level.after_regions -%}{%- set after.text = after.text ~ "{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}" ~ level.after_text[loop.index] -%}{%- endfor -%}
-{%- set joined.text = level.before ~ "{\n" ~ ((level.prefix ~ joined.text ~ suffix) | trim | indent(4, true)) ~ "\n}" ~ after.text -%}
+{%- for region in level.after_regions -%}{%- set after.text = after.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ level.after_text[loop.index] -%}{%- endfor -%}
+{%- set joined.text = level.before ~ (("{\n" ~ ((level.prefix ~ joined.text ~ suffix) | trim | indent(4, true)) ~ "\n}") | indent(4 * level.linked.depth)) ~ after.text -%}
 {%- endfor -%}
 {{ joined.text }}
 {%- endmacro -%}
