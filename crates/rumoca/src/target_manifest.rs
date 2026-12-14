@@ -48,6 +48,8 @@ pub(crate) enum TargetSource<'a> {
     /// A full compile: Flat, the DAE and the lowered stages.
     Compiled(&'a CompilationResult),
     /// A compile that stopped at Flat, for a target that reads nothing later.
+    /// Only the CLI's stage-limited dispatch compiles that little.
+    #[cfg(feature = "scheduled-sim")]
     Flat(&'a FlatModel),
 }
 
@@ -55,6 +57,7 @@ impl<'a> TargetSource<'a> {
     fn flat(self) -> &'a FlatModel {
         match self {
             Self::Compiled(result) => &result.flat,
+            #[cfg(feature = "scheduled-sim")]
             Self::Flat(flat) => flat,
         }
     }
@@ -64,6 +67,7 @@ impl<'a> TargetSource<'a> {
     fn compiled(self) -> Result<&'a CompilationResult> {
         match self {
             Self::Compiled(result) => Ok(result),
+            #[cfg(feature = "scheduled-sim")]
             Self::Flat(_) => bail!(
                 "internal error: a target that reads a stage after Flat was compiled only to Flat"
             ),
@@ -73,11 +77,13 @@ impl<'a> TargetSource<'a> {
 
 /// A manifest `--target`, resolved once: the bundle and manifest that both
 /// the compile depth and the render are taken from.
+#[cfg(feature = "scheduled-sim")]
 pub(crate) struct ResolvedTarget {
     bundle: TargetBundle,
     manifest: TargetManifest,
 }
 
+#[cfg(feature = "scheduled-sim")]
 impl ResolvedTarget {
     /// The latest stage the target reads: how far its compile has to run.
     pub(crate) fn latest_stage(&self) -> TargetStage {
@@ -87,6 +93,7 @@ impl ResolvedTarget {
 
 /// Resolve a manifest `--target`; `None` for a raw `.jinja` template, whose
 /// IR `--phase` picks (default DAE).
+#[cfg(feature = "scheduled-sim")]
 pub(crate) fn resolve_target(
     target: &str,
     phase: Option<TemplateIr>,
