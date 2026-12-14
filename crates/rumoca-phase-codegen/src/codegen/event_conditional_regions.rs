@@ -170,18 +170,70 @@ mod tests {
     use minijinja::value::ValueKind;
     use rumoca_ir_solve as solve;
 
-    use super::ConditionalBody;
+    use super::{ConditionalBody, EventRegions, catalog_value, conditional_op};
+    use rumoca_core::{SourceId, Span};
+
+    fn map_keys(value: &Value) -> Vec<String> {
+        assert_eq!(value.kind(), ValueKind::Map);
+        value
+            .try_iter()
+            .expect("a map iterates its keys")
+            .map(|key| key.to_string())
+            .collect()
+    }
+
+    fn conditional_system() -> solve::DiscreteSolveSystem {
+        let literal = |value| {
+            vec![
+                solve::LinearOp::Const { dst: 0, value },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ]
+        };
+        let program = solve::FunctionConditionalProgram::checked(
+            0,
+            vec![1],
+            [(literal(1.0), literal(3.0))],
+            literal(2.0),
+        )
+        .expect("checked scalar conditional");
+        let row = vec![
+            conditional_op(&program.into()),
+            solve::LinearOp::StoreOutput { src: 0 },
+        ];
+        let source = SourceId::from_source_name("conditional.mo");
+        solve::DiscreteSolveSystem {
+            rhs: solve::ScalarProgramBlock::with_program_spans(
+                vec![row],
+                vec![Span::from_offsets(source, 0, 1)],
+            )
+            .expect("checked discrete row"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn placed_event_bodies_preserve_the_catalog_fields_and_expose_their_workspace() {
+        let discrete = conditional_system();
+        let regions = Value::from_object(EventRegions::new(&discrete).expect("bounded workspace"));
+        assert_eq!(map_keys(&regions), ["bodies"]);
+        let first_body = |catalog: &Value| {
+            let bodies = catalog.get_attr("bodies").expect("body list");
+            assert_eq!(bodies.len(), Some(1));
+            bodies.get_item_by_index(0).expect("first body")
+        };
+        let placed = first_body(&regions);
+        let original = first_body(&catalog_value(&discrete));
+        assert_eq!(map_keys(&placed), map_keys(&original));
+        let occurrence = placed.get_attr("conditional_region").expect("occurrence");
+        assert_eq!(regions.get_item(&occurrence).unwrap(), Value::from(0));
+        let workspace = placed.get_attr("workspace").expect("placement");
+        assert_eq!(workspace.get_attr("extent").unwrap(), Value::from(2));
+    }
 
     #[test]
     fn a_conditional_body_is_a_map_of_its_op_fields() {
         let body = Value::from_object(ConditionalBody(solve::LinearOp::LoadTime { dst: 3 }));
-        assert_eq!(body.kind(), ValueKind::Map);
-        let keys: Vec<String> = body
-            .try_iter()
-            .expect("a map iterates its keys")
-            .map(|key| key.to_string())
-            .collect();
-        assert_eq!(keys, ["kind", "dst"]);
+        assert_eq!(map_keys(&body), ["kind", "dst"]);
         assert!(
             !body
                 .get_attr("kind")
