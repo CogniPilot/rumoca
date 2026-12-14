@@ -551,7 +551,7 @@ fn a_refused_allocation_fails_the_construction_without_a_leak() {
         let needed = output
             .strip_prefix("ok ")
             .and_then(|count| count.trim().parse::<usize>().ok());
-        if !needed.is_some_and(|needed| needed >= 2) {
+        if needed.is_none_or(|needed| needed < 2) {
             failed.push(format!("{target}:\n{output}"));
         }
     }
