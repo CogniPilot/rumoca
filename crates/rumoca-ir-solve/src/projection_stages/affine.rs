@@ -1,17 +1,24 @@
 //! Checked singleton equations whose targets form a separable affine Y image.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use rumoca_core::StructuredIndexDomain;
 use serde::{Deserialize, Serialize};
 
-use super::{SolveProblemShapeContractError, stage_error};
-use crate::{AffineOutputOrdinalImage, ComputeBlock, ComputeNode, TensorOutputMap};
+use super::{ProjectionStage, SolveProblemShapeContractError, stage_error};
+use crate::{AffineOutputOrdinalImage, ComputeBlock, ComputeNode, TensorOutputMap, VarLayout};
 
 /// One target per source row, in the order issued by the matching family.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(try_from = "AffineTargetWire", into = "AffineTargetWire")]
 pub struct AffineProjectionTarget {
+    data: Arc<AffineTargetData>,
+}
+
+/// Both the stage and its row index refer to this immutable checked image.
+#[derive(Debug)]
+struct AffineTargetData {
     wire: AffineTargetWire,
     range: Range<usize>,
     image: AffineOutputOrdinalImage,
@@ -26,7 +33,7 @@ struct AffineTargetWire {
 
 impl PartialEq for AffineProjectionTarget {
     fn eq(&self, other: &Self) -> bool {
-        self.wire == other.wire
+        self.data.wire == other.data.wire
     }
 }
 
@@ -47,28 +54,30 @@ impl AffineProjectionTarget {
             return Err(shape_error());
         }
         Ok(Some(Self {
-            wire: AffineTargetWire {
-                domain: domain.clone(),
-                map,
-            },
-            range,
-            image,
+            data: Arc::new(AffineTargetData {
+                wire: AffineTargetWire {
+                    domain: domain.clone(),
+                    map,
+                },
+                range,
+                image,
+            }),
         }))
     }
 
     /// The bounding solver-Y interval, which can contain unowned indices.
     pub fn range(&self) -> Range<usize> {
-        self.range.clone()
+        self.data.range.clone()
     }
 
     /// Number of paired source rows and solver targets.
     pub fn row_count(&self) -> usize {
-        self.image.len()
+        self.data.image.len()
     }
 
     /// Exact coverage, in index order, including only rows owned by this image.
     pub fn intervals(&self) -> impl Iterator<Item = std::ops::RangeInclusive<usize>> + '_ {
-        self.image.intervals()
+        self.data.image.intervals()
     }
 
     /// Coverage in the form used by the projection shape validator.
@@ -77,18 +86,44 @@ impl AffineProjectionTarget {
     }
 
     pub(super) fn ordered_range(&self) -> Option<Range<usize>> {
-        self.wire.map.dense_ordered_range(&self.wire.domain).ok()?
+        let wire = &self.data.wire;
+        wire.map.dense_ordered_range(&wire.domain).ok()?
     }
 
     pub(super) fn target_at(&self, offset: usize) -> Option<usize> {
-        self.image.output_at(offset)
+        self.data.image.output_at(offset)
+    }
+
+    pub(super) fn outputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.data.image.outputs()
     }
 
     pub(crate) fn map_for(&self, domain: &StructuredIndexDomain) -> Option<&TensorOutputMap> {
-        (self.wire.domain.extents().ok()? == domain.extents().ok()?).then_some(&self.wire.map)
+        let wire = &self.data.wire;
+        (wire.domain.extents().ok()? == domain.extents().ok()?).then_some(&wire.map)
     }
 
-    pub(super) fn source_node(&self, source: &ComputeBlock, rows: Range<usize>) -> Option<usize> {
+    pub(super) fn bind_source(
+        &self,
+        rows: Range<usize>,
+        declaration: usize,
+        source: &ComputeBlock,
+        layout: &VarLayout,
+    ) -> Result<(), SolveProblemShapeContractError> {
+        let first_row = rows.start;
+        let node = self.source_node(source, rows).ok_or_else(|| {
+            stage_error("affine projection is not paired to its complete residual source")
+        })?;
+        let stage = ProjectionStage::SingletonAffineRun {
+            first_row,
+            declaration,
+            target: self.clone(),
+        };
+        crate::refresh::check_affine_projection_source(stage, node, &source.nodes[node], layout)
+            .map_err(|error| stage_error(&error.to_string()))
+    }
+
+    fn source_node(&self, source: &ComputeBlock, rows: Range<usize>) -> Option<usize> {
         source.nodes.iter().position(|node| {
             let (domain, output) = match node {
                 ComputeNode::Map {
@@ -116,6 +151,9 @@ impl TryFrom<AffineTargetWire> for AffineProjectionTarget {
 
 impl From<AffineProjectionTarget> for AffineTargetWire {
     fn from(target: AffineProjectionTarget) -> Self {
-        target.wire
+        match Arc::try_unwrap(target.data) {
+            Ok(data) => data.wire,
+            Err(data) => data.wire.clone(),
+        }
     }
 }

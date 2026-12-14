@@ -111,15 +111,7 @@ impl ImplicitRowTargets {
         &self,
         rows: std::ops::Range<usize>,
     ) -> Option<&super::AffineProjectionTarget> {
-        let owner = self.projection_owner()?;
-        let stage = owner.data.index.affine_stage(rows.clone())?;
-        let ProjectionStage::SingletonAffineRun {
-            first_row, target, ..
-        } = &owner.stages()[stage]
-        else {
-            return None;
-        };
-        (*first_row == rows.start && target.row_count() == rows.len()).then_some(target)
+        self.projection_owner()?.data.index.affine_target(rows)
     }
 
     /// The projection stage owner these targets resolve against, if any.

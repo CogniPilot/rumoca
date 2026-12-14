@@ -48,16 +48,20 @@ impl ProjectionStage {
         let Some(target) = AffineProjectionTarget::check(domain, map)? else {
             return Ok(None);
         };
-        let stage = Self::SingletonAffineRun {
+        let end = first_row
+            .checked_add(target.row_count())
+            .ok_or_else(stage_overflow)?;
+        if target
+            .bind_source(first_row..end, declaration, source, layout)
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self::SingletonAffineRun {
             first_row,
             declaration,
             target,
-        };
-        stage_bounds(&stage)?;
-        Ok(stage
-            .bind_affine_source(source, layout)
-            .is_ok()
-            .then_some(stage))
+        }))
     }
 
     /// Find a complete canonical scalar program by its actual output placement.
@@ -91,25 +95,6 @@ impl ProjectionStage {
     /// One logical singleton at the scalar execution boundary.
     pub fn singleton_block_at(&self, offset: usize) -> Option<AlgebraicProjectionBlock> {
         singleton_block(self, offset)
-    }
-
-    fn bind_affine_source(
-        &self,
-        source: &crate::ComputeBlock,
-        layout: &crate::VarLayout,
-    ) -> Result<(), SolveProblemShapeContractError> {
-        let Self::SingletonAffineRun {
-            first_row, target, ..
-        } = self
-        else {
-            unreachable!("only affine runs use affine source binding");
-        };
-        let end = first_row + target.row_count();
-        let node = target.source_node(source, *first_row..end).ok_or_else(|| {
-            stage_error("affine projection is not paired to its complete residual source")
-        })?;
-        crate::refresh::check_affine_projection_source(self, node, &source.nodes[node], layout)
-            .map_err(|error| stage_error(&error.to_string()))
     }
 }
 
@@ -283,7 +268,7 @@ impl ProjectionBlocks {
 
     /// Solver-Y target of `row` from the construction-time index.
     pub(crate) fn target_at_row(&self, row: usize) -> Option<ScalarSlot> {
-        self.data.index.target_at(self.stages(), row)
+        self.data.index.target_at(row)
     }
 
     pub fn row_bound(&self) -> usize {
@@ -434,22 +419,41 @@ fn singleton_block(stage: &ProjectionStage, offset: usize) -> Option<AlgebraicPr
         } => (*first_row, target.target_at(offset)?),
         ProjectionStage::Explicit(_) => return None,
     };
-    Some(AlgebraicProjectionBlock {
-        rows: vec![first_row.checked_add(offset)?],
+    Some(singleton_receipt(first_row.checked_add(offset)?, index))
+}
+
+fn singleton_receipt(row: usize, index: usize) -> AlgebraicProjectionBlock {
+    AlgebraicProjectionBlock {
+        rows: vec![row],
         y_indices: vec![index],
         tearing: None,
         alternate_charts: Vec::new(),
-    })
+    }
 }
 
 fn append_scalar_stage(stage: &ProjectionStage, blocks: &mut Vec<AlgebraicProjectionBlock>) {
-    if let ProjectionStage::Explicit(block) = stage {
-        blocks.push(block.clone());
-        return;
+    match stage {
+        ProjectionStage::Explicit(block) => blocks.push(block.clone()),
+        ProjectionStage::SingletonDeclarationRun {
+            first_row, storage, ..
+        } => {
+            let ScalarSlot::Y { index, .. } = storage.base else {
+                unreachable!("construction checked singleton storage");
+            };
+            blocks.extend(
+                (0..storage.scalar_count)
+                    .map(|offset| singleton_receipt(first_row + offset, index + offset)),
+            );
+        }
+        ProjectionStage::SingletonAffineRun {
+            first_row, target, ..
+        } => blocks.extend(
+            target
+                .outputs()
+                .enumerate()
+                .map(|(offset, index)| singleton_receipt(first_row + offset, index)),
+        ),
     }
-    let (count, _) = stage_bounds(stage).expect("checked singleton stage");
-    blocks
-        .extend((0..count).map(|offset| stage.singleton_block_at(offset).expect("checked target")));
 }
 
 #[cfg(test)]

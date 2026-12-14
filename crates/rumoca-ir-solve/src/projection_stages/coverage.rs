@@ -206,7 +206,12 @@ fn checked_stage_inventory(
                     "affine projection does not match its source and declaration",
                 ));
             }
-            stage.bind_affine_source(&system.residual, &problem.layout)?;
+            target.bind_source(
+                *first_row..row_end,
+                *declaration,
+                &system.residual,
+                &problem.layout,
+            )?;
             (
                 IndexIntervals::range(*first_row, row_end),
                 target.target_indices(),

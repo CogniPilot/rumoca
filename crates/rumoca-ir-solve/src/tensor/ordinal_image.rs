@@ -103,9 +103,15 @@ impl AffineOutputOrdinalImage {
     }
 
     pub fn output_at(&self, ordinal: usize) -> Option<usize> {
-        if ordinal >= self.count {
-            return None;
-        }
+        (ordinal < self.count).then(|| self.output_in_range(ordinal))
+    }
+
+    /// Every output in the source domain's ordinal order, including gaps.
+    pub(crate) fn outputs(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.count).map(|ordinal| self.output_in_range(ordinal))
+    }
+
+    fn output_in_range(&self, ordinal: usize) -> usize {
         let offset = self
             .axes
             .iter()
@@ -114,7 +120,7 @@ impl AffineOutputOrdinalImage {
                 axis.oriented_digit(digit) * axis.output_stride
             })
             .sum::<usize>();
-        Some(self.minimum + offset)
+        self.minimum + offset
     }
 
     pub fn ordinal_of(&self, output: usize) -> Option<usize> {

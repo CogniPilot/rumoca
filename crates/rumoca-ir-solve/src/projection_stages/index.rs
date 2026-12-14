@@ -1,23 +1,27 @@
 //! Lookup tables fixed when a projection stage owner is constructed.
 
-use super::ProjectionStage;
+use super::{AffineProjectionTarget, ProjectionStage};
 use crate::{ScalarSlot, scalar_slot_y};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// A run of rows with one checked target map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct RowSegment {
     start: usize,
     len: usize,
     targets: RowTargets,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum RowTargets {
     /// Target of the first row, if the owning block pairs it.
     Linear(Option<usize>),
-    Affine(usize),
+    /// A split claim still counts its offsets from the original source run.
+    Affine {
+        first_row: usize,
+        target: AffineProjectionTarget,
+    },
 }
 
 impl RowSegment {
@@ -49,7 +53,7 @@ impl StageIndex {
         let mut ordinal = 0usize;
         for (stage_index, stage) in stages.iter().enumerate() {
             let count = stage_block_count(stage);
-            for segment in stage_segments(stage_index, stage) {
+            for segment in stage_segments(stage) {
                 claim(&mut claimed, segment);
             }
             if count > 0 {
@@ -63,19 +67,11 @@ impl StageIndex {
         }
     }
 
-    pub(super) fn target_at(&self, stages: &[ProjectionStage], row: usize) -> Option<ScalarSlot> {
+    pub(super) fn target_at(&self, row: usize) -> Option<ScalarSlot> {
         let segment = self.segment_at(row)?;
-        let index = match segment.targets {
-            RowTargets::Linear(start) => start?.checked_add(row - segment.start)?,
-            RowTargets::Affine(stage) => {
-                let ProjectionStage::SingletonAffineRun {
-                    first_row, target, ..
-                } = &stages[stage]
-                else {
-                    unreachable!("affine segment points to its owning stage")
-                };
-                target.target_at(row - first_row)?
-            }
+        let index = match &segment.targets {
+            RowTargets::Linear(start) => (*start)?.checked_add(row - segment.start)?,
+            RowTargets::Affine { first_row, target } => target.target_at(row - first_row)?,
         };
         Some(scalar_slot_y(index))
     }
@@ -93,13 +89,16 @@ impl StageIndex {
         Some(start..start.checked_add(rows.len())?)
     }
 
-    pub(super) fn affine_stage(&self, rows: Range<usize>) -> Option<usize> {
+    pub(super) fn affine_target(&self, rows: Range<usize>) -> Option<&AffineProjectionTarget> {
         let segment = self.segment_at(rows.start)?;
-        match segment.targets {
-            RowTargets::Affine(stage)
-                if segment.start == rows.start && segment.end() == rows.end =>
+        match &segment.targets {
+            RowTargets::Affine { first_row, target }
+                if segment.start == rows.start
+                    && segment.end() == rows.end
+                    && *first_row == rows.start
+                    && target.row_count() == rows.len() =>
             {
-                Some(stage)
+                Some(target)
             }
             _ => None,
         }
@@ -152,7 +151,7 @@ fn stage_block_count(stage: &ProjectionStage) -> usize {
 }
 
 /// The row claims of one stage, in the stage's own position order.
-fn stage_segments(index: usize, stage: &ProjectionStage) -> Vec<RowSegment> {
+fn stage_segments(stage: &ProjectionStage) -> Vec<RowSegment> {
     match stage {
         ProjectionStage::Explicit(block) => block
             .rows
@@ -181,11 +180,13 @@ fn stage_segments(index: usize, stage: &ProjectionStage) -> Vec<RowSegment> {
         } => vec![RowSegment {
             start: *first_row,
             len: target.row_count(),
-            targets: target
-                .ordered_range()
-                .map_or(RowTargets::Affine(index), |range| {
-                    RowTargets::Linear(Some(range.start))
-                }),
+            targets: match target.ordered_range() {
+                Some(range) => RowTargets::Linear(Some(range.start)),
+                None => RowTargets::Affine {
+                    first_row: *first_row,
+                    target: target.clone(),
+                },
+            },
         }],
     }
 }
@@ -197,7 +198,7 @@ fn claim(claimed: &mut BTreeMap<usize, RowSegment>, segment: RowSegment) {
         .range(..end)
         .rev()
         .take_while(|(_, existing)| existing.end() > segment.start)
-        .map(|(_, existing)| *existing)
+        .map(|(_, existing)| existing)
         .collect::<Vec<_>>();
     overlapping.reverse();
     let mut cursor = segment.start;
@@ -217,11 +218,11 @@ fn claim(claimed: &mut BTreeMap<usize, RowSegment>, segment: RowSegment) {
             RowSegment {
                 start,
                 len: stop - start,
-                targets: match segment.targets {
+                targets: match &segment.targets {
                     RowTargets::Linear(y) => {
                         RowTargets::Linear(y.and_then(|y| y.checked_add(start - segment.start)))
                     }
-                    targets => targets,
+                    targets => targets.clone(),
                 },
             },
         );
@@ -232,9 +233,11 @@ fn claim(claimed: &mut BTreeMap<usize, RowSegment>, segment: RowSegment) {
 mod tests {
     use super::*;
     use crate::{
-        AlgebraicProjectionBlock, ProjectionBlocks, RefreshScalarProgramSource,
-        SolveVariableStorageRole, SolveVariableStorageRun, SolveVariableValueKind,
+        AffineStencilIndexStrideTerm, AlgebraicProjectionBlock, ImplicitRowTargets,
+        ProjectionBlocks, RefreshScalarProgramSource, SolveVariableStorageRole,
+        SolveVariableStorageRun, SolveVariableValueKind, TensorOutputMap,
     };
+    use rumoca_core::{IndexBinderProvenance, StructuredIndexBinder, StructuredIndexDomain};
 
     /// Reference semantics for one stage: its claim on `row`, if any.
     fn stage_claim(stage: &ProjectionStage, row: usize) -> Option<Option<ScalarSlot>> {
@@ -321,6 +324,53 @@ mod tests {
         assert_eq!(index.dense_target_range(2..11), None);
         assert_eq!(index.dense_target_range(11..13), Some(29..31));
         assert_eq!(index.dense_target_range(11..15), None);
+    }
+
+    #[test]
+    fn split_affine_claims_keep_offsets_and_refuse_a_complete_run() {
+        let domain = StructuredIndexDomain {
+            binders: vec![StructuredIndexBinder {
+                provenance: IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".into(),
+                lower: 1,
+                upper: 3,
+                step: 1,
+            }],
+        };
+        let map = TensorOutputMap {
+            start: 8,
+            strides: vec![AffineStencilIndexStrideTerm {
+                dimension: 0,
+                stride: -2,
+            }],
+        };
+        let target = AffineProjectionTarget::check(&domain, map)
+            .unwrap()
+            .unwrap();
+        let stage = ProjectionStage::SingletonAffineRun {
+            first_row: 2,
+            declaration: 0,
+            target,
+        };
+        let blocks = ProjectionBlocks::from_stages(vec![stage.clone()]).unwrap();
+        let targets = ImplicitRowTargets::from_projection(&blocks);
+        assert!(targets.affine_target(2..5).is_some());
+        for (ordinal, (row, index)) in [(2, 8), (3, 6), (4, 4)].into_iter().enumerate() {
+            let receipt = &blocks.scalar_blocks()[ordinal];
+            assert_eq!(receipt.rows, [row]);
+            assert_eq!(receipt.y_indices, [index]);
+            assert_eq!(blocks.scalar_block_at(ordinal).as_deref(), Some(receipt));
+        }
+
+        let blocks = ProjectionBlocks::from_stages(vec![block(&[3], &[15]), stage]).unwrap();
+        let targets = ImplicitRowTargets::from_projection(&blocks);
+        assert_eq!(targets.target_at(2), Some(scalar_slot_y(8)));
+        assert_eq!(targets.target_at(3), Some(scalar_slot_y(15)));
+        assert_eq!(targets.target_at(4), Some(scalar_slot_y(4)));
+        assert!(targets.affine_target(2..5).is_none());
+        assert!(targets.affine_target(2..3).is_none());
+        assert!(targets.affine_target(4..5).is_none());
     }
 
     #[test]
