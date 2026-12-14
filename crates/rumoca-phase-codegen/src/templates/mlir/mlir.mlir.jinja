@@ -92,8 +92,315 @@
 {%- else -%}{{ fail("unsupported-feature:mlir.compare." ~ op) }}
 {%- endif -%}
 {%- endmacro %}
+{# Each helper emits a leading newline. The enclosing loop owns indentation. #}
+{%- macro affine_index(stem, index, base, terms, prefix) %}
+      {{ stem }}_base = arith.constant {{ base }} : i64
+{%- set acc = namespace(value=stem ~ "_base") %}
+{%- for term in terms %}
+{%- set i = loop.index0 %}
+      {{ stem }}_scale{{ i }} = arith.constant {{ term.stride }} : i64
+      {{ stem }}_part{{ i }} = arith.muli {{ prefix }}_coord{{ term.dimension }}, {{ stem }}_scale{{ i }} : i64
+      {{ stem }}_sum{{ i }} = arith.addi {{ acc.value }}, {{ stem }}_part{{ i }} : i64
+{%- set acc.value = stem ~ "_sum" ~ i %}
+{%- endfor %}
+      {{ index }} = arith.index_cast {{ acc.value }} : i64 to index
+{%- endmacro %}
+
+{%- macro affine_constant(dst, value, terms, prefix, ty) %}
+{%- set acc = namespace(value=(dst ~ "_base" if terms else dst)) %}
+      {{ acc.value }} = arith.constant {{ value | mlir_real(real.bits) }} : {{ ty }}
+{%- for term in terms %}
+{%- set i = loop.index0 %}
+{%- set next_value = dst if loop.last else dst ~ "_sum" ~ i %}
+      {{ dst }}_coord{{ i }} = arith.sitofp {{ prefix }}_coord{{ term.dimension }} : i64 to {{ ty }}
+      {{ dst }}_scale{{ i }} = arith.constant {{ term.stride | mlir_real(real.bits) }} : {{ ty }}
+      {{ dst }}_part{{ i }} = arith.mulf {{ dst }}_coord{{ i }}, {{ dst }}_scale{{ i }} : {{ ty }}
+      {{ next_value }} = arith.addf {{ acc.value }}, {{ dst }}_part{{ i }} : {{ ty }}
+{%- set acc.value = next_value %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro indexed_parameter(dst, op, last, reg, ty) %}
+{%- set s = dst ~ "_indexed" %}
+{%- if last is none %}
+      {{ s }}_base = arith.constant {{ op.base }} : index
+      {{ dst }} = memref.load %p[{{ s }}_base] : memref<?x{{ ty }}>
+{%- else %}
+      {{ s }}_round = math.round {{ reg }}{{ op.index }} : {{ ty }}
+      {{ s }}_zero = arith.constant 0.0 : {{ ty }}
+      {{ s }}_high = arith.constant {{ last }}.0 : {{ ty }}
+      {{ s }}_low = arith.maxnumf {{ s }}_round, {{ s }}_zero : {{ ty }}
+      {{ s }}_clamp = arith.minnumf {{ s }}_low, {{ s }}_high : {{ ty }}
+      {{ s }}_i64 = arith.fptosi {{ s }}_clamp : {{ ty }} to i64
+      {{ s }}_base = arith.constant {{ op.base }} : i64
+      {{ s }}_absolute = arith.addi {{ s }}_base, {{ s }}_i64 : i64
+      {{ s }}_index = arith.index_cast {{ s }}_absolute : i64 to index
+      {{ dst }} = memref.load %p[{{ s }}_index] : memref<?x{{ ty }}>
+{%- endif %}
+{%- endmacro %}
+
+{%- macro family_unary(dst, op, arg, ty) %}
+{%- set instruction = unary_mlir(op) | trim %}
+{%- if instruction %}
+      {{ dst }} = {{ instruction }} {{ arg }} : {{ ty }}
+{%- elif op == "Not" %}
+      {{ dst }}_zero = arith.constant 0.0 : {{ ty }}
+      {{ dst }}_bool = arith.cmpf oeq, {{ arg }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }} = arith.uitofp {{ dst }}_bool : i1 to {{ ty }}
+{%- elif op == "Sign" %}
+      {{ dst }}_zero = arith.constant 0.0 : {{ ty }}
+      {{ dst }}_one = arith.constant 1.0 : {{ ty }}
+      {{ dst }}_neg = arith.constant -1.0 : {{ ty }}
+      {{ dst }}_gt = arith.cmpf ogt, {{ arg }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }}_lt = arith.cmpf olt, {{ arg }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }}_lower = arith.select {{ dst }}_lt, {{ dst }}_neg, {{ dst }}_zero : {{ ty }}
+      {{ dst }} = arith.select {{ dst }}_gt, {{ dst }}_one, {{ dst }}_lower : {{ ty }}
+{%- else %}{{ fail("unsupported-feature:mlir.unary." ~ op) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro family_binary(dst, op, lhs, rhs, ty) %}
+{%- set instruction = binary_mlir(op) | trim %}
+{%- if instruction %}
+      {{ dst }} = {{ instruction }} {{ lhs }}, {{ rhs }} : {{ ty }}
+{%- elif op in ["Min", "Max"] %}
+      {{ dst }} = func.call @rumoca_real_{{ op | lower }}({{ lhs }}, {{ rhs }}) : ({{ ty }}, {{ ty }}) -> {{ ty }}
+{%- elif op in ["And", "Or"] %}
+      {{ dst }}_zero = arith.constant 0.0 : {{ ty }}
+      {{ dst }}_lhs_bool = arith.cmpf une, {{ lhs }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }}_rhs_bool = arith.cmpf une, {{ rhs }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }}_bool = arith.{{ "andi" if op == "And" else "ori" }} {{ dst }}_lhs_bool, {{ dst }}_rhs_bool : i1
+      {{ dst }} = arith.uitofp {{ dst }}_bool : i1 to {{ ty }}
+{%- else %}{{ fail("unsupported-feature:mlir.binary." ~ op) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro family_op(plan, item, prefix, reg, ty) %}
+{%- for kind, op in item.op | items %}
+{%- set dst = reg ~ op.dst if op.dst is defined else none %}
+{%- if kind == "Const" %}{{ affine_constant(dst, op.value, item.const_terms, prefix, ty) }}
+{%- elif kind == "LoadTime" and real.bits == 32 %}
+      {{ dst }} = arith.truncf %t : f64 to f32
+{%- elif kind in ["Move", "LoadTime"] %}
+      {{ dst }}_move_one = arith.constant 1.0 : {{ ty }}
+      {{ dst }} = arith.mulf {{ "%t" if kind == "LoadTime" else reg ~ op.src }}, {{ dst }}_move_one : {{ ty }}
+{%- elif kind in ["LoadY", "LoadP"] %}{{ affine_index(dst ~ "_load", dst ~ "_index", op.index, item.load_terms, prefix) }}
+      {{ dst }} = memref.load %{{ "y" if kind == "LoadY" else "p" }}[{{ dst }}_index] : memref<?x{{ ty }}>
+{%- elif kind == "LoadIndexedP" %}{{ indexed_parameter(dst, op, item.last_offset, reg, ty) }}
+{%- elif kind == "Unary" %}{{ family_unary(dst, op.op, reg ~ op.arg, ty) }}
+{%- elif kind == "Binary" %}{{ family_binary(dst, op.op, reg ~ op.lhs, reg ~ op.rhs, ty) }}
+{%- elif kind == "Compare" %}
+      {{ dst }}_bool = arith.cmpf {{ cmp_pred(op.op) }}, {{ reg }}{{ op.lhs }}, {{ reg }}{{ op.rhs }} : {{ ty }}
+      {{ dst }} = arith.uitofp {{ dst }}_bool : i1 to {{ ty }}
+{%- elif kind == "Select" %}
+      {{ dst }}_zero = arith.constant 0.0 : {{ ty }}
+      {{ dst }}_bool = arith.cmpf une, {{ reg }}{{ op.cond }}, {{ dst }}_zero : {{ ty }}
+      {{ dst }} = arith.select {{ dst }}_bool, {{ reg }}{{ op.if_true }}, {{ reg }}{{ op.if_false }} : {{ ty }}
+{%- elif kind == "StoreOutput" %}{{ affine_index(prefix ~ "_output", prefix ~ "_output_index", plan.output_start, plan.output_terms, prefix) }}
+      memref.store {{ reg }}{{ op.src }}, %out[{{ prefix }}_output_index] : memref<?x{{ ty }}>
+{%- else %}{{ fail("unsupported-feature:mlir.native-family." ~ kind) }}
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro native_family(plan, p) %}    {{ p }}_begin = arith.constant 0 : index
+    {{ p }}_end = arith.constant {{ plan.count }} : index
+    {{ p }}_step = arith.constant 1 : index
+    scf.for {{ p }}_row = {{ p }}_begin to {{ p }}_end step {{ p }}_step {
+      {{ p }}_row_i64 = arith.index_cast {{ p }}_row : index to i64
+{%- for extent, stride in plan.coordinates %}
+{%- set d = loop.index0 %}
+{%- if extent <= 1 %}
+      {{ p }}_coord{{ d }} = arith.constant 0 : i64
+{%- else %}
+{%- if stride != 1 %}
+      {{ p }}_stride{{ d }} = arith.constant {{ stride }} : i64
+      {{ p }}_quot{{ d }} = arith.divui {{ p }}_row_i64, {{ p }}_stride{{ d }} : i64
+{%- endif %}
+      {{ p }}_extent{{ d }} = arith.constant {{ extent }} : i64
+      {{ p }}_coord{{ d }} = arith.remui {{ p }}{{ "_row_i64" if stride == 1 else "_quot" ~ d }}, {{ p }}_extent{{ d }} : i64
+{%- endif %}
+{%- endfor %}
+{%- for item in plan.ops %}{{ family_op(plan, item, p, p ~ "_r", real.mlir) }}
+{%- endfor %}
+    }
+{%- endmacro %}
 
 {#- Materialize one checked output projection at the final MLIR boundary. -#}
+{# Setup instructions share the row and affine opcode tables. #}
+{%- macro dense_setup(ops, p) %}
+{%- for item in ops %}
+{%- for kind, op in item | items %}
+{%- if kind != "StoreOutput" %}
+{%- set d = op.dst %}
+{%- set reg = p ~ "_r" %}
+{%- if kind == "Const" %}
+    {{ reg }}{{ d }} = arith.constant {{ op.value | mlir_real(real.bits) }} : f64
+{%- elif kind in ["LoadY", "LoadP"] %}
+{%- set bank = "y" if kind == "LoadY" else "p" %}
+{%- set index = p ~ "_i" ~ bank ~ d %}
+    {{ index }} = arith.constant {{ op.index }} : index
+	{{ reg }}{{ d }} = memref.load %{{ bank }}[{{ index }}] : memref<?xf64>
+{%- elif kind == "LoadIndexedP" %}
+    {{ p }}_rnd{{ d }} = math.round {{ reg }}{{ op.index }} : f64
+	{{ p }}_zr{{ d }} = arith.constant 0.0 : f64
+	{{ p }}_lo{{ d }} = arith.maxnumf {{ p }}_rnd{{ d }}, {{ p }}_zr{{ d }} : f64
+	{{ p }}_hi{{ d }} = arith.constant {{ op.count - 1 if op.count else 0 }}.0 : f64
+	{{ p }}_cl{{ d }} = arith.minnumf {{ p }}_lo{{ d }}, {{ p }}_hi{{ d }} : f64
+	{{ p }}_si{{ d }} = arith.fptosi {{ p }}_cl{{ d }} : f64 to i64
+	{{ p }}_ic{{ d }} = arith.index_cast {{ p }}_si{{ d }} : i64 to index
+	{{ p }}_bs{{ d }} = arith.constant {{ op.base }} : index
+	{{ p }}_ix{{ d }} = arith.addi {{ p }}_ic{{ d }}, {{ p }}_bs{{ d }} : index
+	{{ reg }}{{ d }} = memref.load %p[{{ p }}_ix{{ d }}] : memref<?xf64>
+{%- elif kind == "Move" %}
+    {{ p }}_mo{{ d }} = arith.constant 1.0 : f64
+	{{ reg }}{{ d }} = arith.mulf {{ reg }}{{ op.src }}, {{ p }}_mo{{ d }} : f64
+{%- elif kind == "Unary" %}
+    {{ family_unary(reg ~ d, op.op, reg ~ op.arg, "f64") | trim }}
+{%- elif kind == "Binary" %}
+    {{ family_binary(reg ~ d, op.op, reg ~ op.lhs, reg ~ op.rhs, "f64") | trim }}
+{%- else %}{{ fail("unsupported-feature:mlir.dense." ~ kind) }}
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro matrix_type(rows, cols, offset=0) -%}
+memref<{{ rows }}x{{ cols }}xf64{% if offset %}, strided<[{{ cols }}, 1], offset: {{ offset }}>{% endif %}>
+{%- endmacro %}
+
+{%- macro flat_slice(count, offset) -%}
+memref<{{ count }}xf64, strided<[1], offset: {{ offset }}>>
+{%- endmacro %}
+
+{%- macro view_type(v) -%}
+{%- if v.transposed -%}
+memref<{{ v.rows }}x{{ v.columns }}xf64, strided<[1, {{ v.rows }}], offset: {{ v.offset }}>>
+{%- else -%}{{ matrix_type(v.outer, v.inner, v.offset) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro borrowed_matrix(name, v) %}
+{%- set flat = flat_slice(v.count, v.offset) %}
+{%- set storage = name ~ "_storage" if v.transposed else name %}
+{%- set matrix = matrix_type(v.outer, v.inner, v.offset) %}
+    {{ name }}_flat = memref.subview %{{ v.input | lower }}[{{ v.offset }}] [{{ v.count }}] [1] : memref<?xf64> to {{ flat }}
+    {{ storage }} = memref.expand_shape {{ name }}_flat [[0, 1]] : {{ flat }} into {{ matrix }}
+{%- if v.transposed %}
+    {{ name }} = memref.transpose {{ storage }} (d0, d1) -> (d1, d0) : {{ matrix }} to {{ view_type(v) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro owned_matrix(p, name, ty, cells) %}
+    {{ name }} = memref.alloc() : {{ ty }}
+{%- for i, j, reg in cells %}
+{%- set suffix = i ~ "_" ~ j %}
+    {{ name }}i{{ suffix }} = arith.constant {{ i }} : index
+	{{ name }}j{{ suffix }} = arith.constant {{ j }} : index
+	memref.store {{ p }}_r{{ reg }}, {{ name }}[{{ name }}i{{ suffix }}, {{ name }}j{{ suffix }}] : {{ ty }}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro dense_product(plan, p, inputs) %}
+{%- set borrowed = inputs.lhs_view is defined %}
+{%- set a = view_type(inputs.lhs_view) if borrowed else matrix_type(plan.m, plan.k) %}
+{%- set b = view_type(inputs.rhs_view) if borrowed else matrix_type(plan.k, plan.n) %}
+{%- set c = matrix_type(plan.m, plan.n) %}
+{%- if borrowed %}{{ borrowed_matrix(p ~ "_A", inputs.lhs_view) }}{{ borrowed_matrix(p ~ "_B", inputs.rhs_view) }}
+{%- else %}{{ owned_matrix(p, p ~ "_A", a, inputs.lhs) }}{{ owned_matrix(p, p ~ "_B", b, inputs.rhs) }}
+{%- endif %}
+    {{ p }}_zero = arith.constant 0.0 : f64
+	{{ p }}_C = memref.alloc() : {{ c }}
+	linalg.fill ins({{ p }}_zero : f64) outs({{ p }}_C : {{ c }})
+	linalg.matmul ins({{ p }}_A, {{ p }}_B : {{ a }}, {{ b }}) outs({{ p }}_C : {{ c }})
+{%- if plan.count %}
+{%- set flat = "memref<" ~ plan.count ~ "xf64>" %}
+{%- set slice = flat_slice(plan.count, plan.offset) %}
+    {{ p }}_result = memref.collapse_shape {{ p }}_C [[0, 1]] : {{ c }} into {{ flat }}
+	{{ p }}_dst = memref.subview %out[{{ plan.offset }}] [{{ plan.count }}] [1] : memref<?xf64> to {{ slice }}
+	memref.copy {{ p }}_result, {{ p }}_dst : {{ flat }} to {{ slice }}
+{%- endif %}
+    memref.dealloc {{ p }}_C : {{ c }}
+{%- if not borrowed %}
+    memref.dealloc {{ p }}_B : {{ b }}
+    memref.dealloc {{ p }}_A : {{ a }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro sparse_product(inputs, p) %}
+    // Explicit sparse: {{ inputs.nonzeros }} nnz
+{%- for cell in inputs.cells %}
+{%- set s = cell.row ~ "_" ~ cell.col %}
+{%- for lhs, rhs in cell.products %}
+{%- if loop.first %}
+    {{ p }}_eacc{{ s }}_0 = arith.mulf {{ p }}_r{{ lhs }}, {{ p }}_r{{ rhs }} : f64
+{%- else %}
+    {{ p }}_eprod{{ s }}_{{ loop.index0 }} = arith.mulf {{ p }}_r{{ lhs }}, {{ p }}_r{{ rhs }} : f64
+	{{ p }}_eacc{{ s }}_{{ loop.index0 }} = arith.addf {{ p }}_eacc{{ s }}_{{ loop.index0 - 1 }}, {{ p }}_eprod{{ s }}_{{ loop.index0 }} : f64
+{%- endif %}
+{%- else %}
+    {{ p }}_ez{{ s }} = arith.constant 0.0 : f64
+{%- endfor %}
+{%- if cell.products %}
+    {{ p }}_eoi{{ s }} = arith.constant {{ cell.output }} : index
+	memref.store {{ p }}_eacc{{ s }}_{{ cell.products | length - 1 }}, %out[{{ p }}_eoi{{ s }}] : memref<?xf64>
+{%- else %}
+	{{ p }}_eoi{{ s }} = arith.constant {{ cell.output }} : index
+	memref.store {{ p }}_ez{{ s }}, %out[{{ p }}_eoi{{ s }}] : memref<?xf64>
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro matmul(node, p, offset) %}
+{%- set plan = solve_matmul_plan(node, offset, real.bits) %}
+{%- set inputs = plan.operands %}    // MatMul {{ plan.m }}x{{ plan.k }}x{{ plan.n }} → out[{{ offset }}..{{ plan.end_offset }}]
+{%- if inputs.lhs_view is not defined %}{{ dense_setup(node.lhs_ops, p) }}{{ dense_setup(node.rhs_ops, p) }}
+{%- endif %}
+{%- if inputs.diagonal is defined %}
+{%- for lhs, rhs, output in inputs.diagonal %}
+    {{ p }}_diag{{ loop.index0 }} = arith.mulf {{ p }}_r{{ lhs }}, {{ p }}_r{{ rhs }} : f64
+    {{ p }}_douti{{ loop.index0 }} = arith.constant {{ output }} : index
+    memref.store {{ p }}_diag{{ loop.index0 }}, %out[{{ p }}_douti{{ loop.index0 }}] : memref<?xf64>
+{%- endfor %}
+{%- elif inputs.cells is defined %}{{ sparse_product(inputs, p) }}
+{%- else %}{{ dense_product(plan, p, inputs) }}
+{%- endif %}
+{% endmacro %}
+
+{%- macro solve_values(p, name, registers) %}
+    {{ name }} = memref.alloc() : memref<{{ registers | length }}xf64>
+{%- for reg in registers %}
+    {{ name }}i{{ loop.index0 }} = arith.constant {{ loop.index0 }} : index
+	memref.store {{ p }}_r{{ reg }}, {{ name }}[{{ name }}i{{ loop.index0 }}] : memref<{{ registers | length }}xf64>
+{%- endfor %}
+{%- endmacro %}
+
+{# One full-vector solve per node. Allocate the model-sized buffers on the heap. #}
+{%- macro linsolve(node, p, offset) %}
+{%- set plan = solve_linsolve_plan(node, offset, real.bits) %}
+{%- set a = "memref<" ~ (plan.matrix | length) ~ "xf64>" %}
+{%- set b = "memref<" ~ plan.n ~ "xf64>" %}    // LinSolve {{ plan.n }}×{{ plan.n }} → out[{{ offset }}..{{ plan.end_offset }}]
+{%- set inputs = dense_setup(node.setup_ops, p) %}{{ inputs }}{{ solve_values(p, p ~ "_A", plan.matrix) }}{{ solve_values(p, p ~ "_b", plan.rhs) }}
+    {{ p }}_Aidx = memref.extract_aligned_pointer_as_index {{ p }}_A : {{ a }} -> index
+	{{ p }}_Ai64 = arith.index_cast {{ p }}_Aidx : index to i64
+	{{ p }}_bidx = memref.extract_aligned_pointer_as_index {{ p }}_b : {{ b }} -> index
+	{{ p }}_bi64 = arith.index_cast {{ p }}_bidx : index to i64
+	{{ p }}_x = memref.alloc() : {{ b }}
+	{{ p }}_xidx = memref.extract_aligned_pointer_as_index {{ p }}_x : {{ b }} -> index
+	{{ p }}_xi64 = arith.index_cast {{ p }}_xidx : index to i64
+	{{ p }}_nn = arith.constant {{ plan.n }} : i64
+	func.call @rumoca_solve_linear({{ p }}_Ai64, {{ p }}_bi64, {{ p }}_nn, {{ p }}_xi64) : (i64, i64, i64, i64) -> ()
+{%- for output in plan.outputs %}
+    {{ p }}_xi{{ loop.index0 }} = arith.constant {{ loop.index0 }} : index
+	{{ p }}_x{{ loop.index0 }} = memref.load {{ p }}_x[{{ p }}_xi{{ loop.index0 }}] : {{ b }}
+	{{ p }}_oi{{ loop.index0 }} = arith.constant {{ output }} : index
+	memref.store {{ p }}_x{{ loop.index0 }}, %out[{{ p }}_oi{{ loop.index0 }}] : memref<?xf64>
+{%- endfor %}
+    memref.dealloc {{ p }}_x : {{ b }}
+	memref.dealloc {{ p }}_b : {{ b }}
+	memref.dealloc {{ p }}_A : {{ a }}
+{% endmacro %}
 {%- macro emit_store_output(src, r, i, name_i) %}
     %outi{{ name_i }} = arith.constant {{ i }} : index
     memref.store %r{{ r }}_{{ src }}, %out[%outi{{ name_i }}] : memref<?x{{ real.mlir }}>
@@ -332,13 +639,13 @@ module @{{ name }} {
       memref.store %drv_zero, %out[%drv_zero_i] : memref<?x{{ real.mlir }}>
     }
 {% for family in drv_native_families %}
-{{ render_solve_native_family_mlir(family, "drv_nf" ~ loop.index0, real.bits) }}
+{{ native_family(solve_affine_loop(family), "%drv_nf" ~ loop.index0) }}
 {% endfor %}
 {% for dense in drv_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset, real.bits) }}
+{{ matmul(dense.node.MatMul, "%mm" ~ dense.node_id, dense.output_offset) }}
 {% elif dense.node.LinSolve is defined %}
-{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset, real.bits) }}
+{{ linsolve(dense.node.LinSolve, "%ls" ~ dense.node_id, dense.output_offset) }}
 {% endif %}
 {% endfor %}
 {% if drv_fallback | length > 0 %}
@@ -371,13 +678,13 @@ module @{{ name }} {
       %t    : f64,
       %out  : memref<?x{{ real.mlir }}>) {
 {% for family in impl_native_families %}
-{{ render_solve_native_family_mlir(family, "impl_nf" ~ loop.index0, real.bits) }}
+{{ native_family(solve_affine_loop(family), "%impl_nf" ~ loop.index0) }}
 {% endfor %}
 {% for dense in impl_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset, real.bits) }}
+{{ matmul(dense.node.MatMul, "%mm" ~ dense.node_id, dense.output_offset) }}
 {% elif dense.node.LinSolve is defined %}
-{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset, real.bits) }}
+{{ linsolve(dense.node.LinSolve, "%ls" ~ dense.node_id, dense.output_offset) }}
 {% endif %}
 {% endfor %}
 {% if impl_fallback | length > 0 %}

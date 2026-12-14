@@ -279,7 +279,7 @@ impl Object for LazySeq {
     }
 }
 
-fn lazy_seq(len: usize, get: impl Fn(usize) -> Value + Send + Sync + 'static) -> Value {
+pub(super) fn lazy_seq(len: usize, get: impl Fn(usize) -> Value + Send + Sync + 'static) -> Value {
     Value::from_object(LazySeq {
         len,
         get: Arc::new(get),

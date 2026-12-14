@@ -207,14 +207,6 @@ fn mlir_function(minimum: bool, ty: &str) -> String {
     )
 }
 
-/// One MLIR call of the helper, `dst = func.call ...`.
-pub(crate) fn mlir_call(minimum: bool, dst: &str, lhs: &str, rhs: &str, ty: &str) -> String {
-    format!(
-        "{dst} = func.call @{}({lhs}, {rhs}) : ({ty}, {ty}) -> {ty}",
-        helper_name(minimum)
-    )
-}
-
 /// Which Real extremum operators a rendered product applies, per Real format,
 /// so each helper is defined only when its own operator is used on its own
 /// format.

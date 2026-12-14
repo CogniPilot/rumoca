@@ -92,10 +92,9 @@ use crate::templates;
 pub(crate) use expr_config::{ExprConfig, IfStyle, get_str_attr};
 use render_expr::{get_field, is_variant, render_expression};
 use render_solve::{
-    render_linsolve_mlir_function, render_matmul_mlir_function,
     render_solve_row_output_wgsl_function, render_solve_row_wgsl_function,
     render_wgsl_kernel_schedule_json_function, render_wgsl_kernel_workgroup_total_function,
-    render_wgsl_native_family_inventory_json_function,
+    render_wgsl_native_family_inventory_json_function, solve_linsolve_plan, solve_matmul_plan,
 };
 use render_stmt::{render_equation, render_flat_equation, render_statement, render_statements};
 use symbol_alloc::{
@@ -1000,10 +999,7 @@ fn register_render_functions(env: &mut Environment<'static>) {
         "render_solve_fallback_wgsl_statements",
         render_solve::render_solve_fallback_wgsl_statements_function,
     );
-    env.add_function(
-        "render_solve_native_family_mlir",
-        render_solve::render_solve_native_family_mlir_function,
-    );
+    env.add_function("solve_affine_loop", render_solve::solve_affine_loop);
     env.add_function(
         "render_solve_native_family_jax",
         render_solve::render_solve_native_family_jax_function,
@@ -1028,8 +1024,8 @@ fn register_render_functions(env: &mut Environment<'static>) {
         "wgsl_native_family_inventory_json",
         render_wgsl_native_family_inventory_json_function,
     );
-    env.add_function("render_matmul_mlir", render_matmul_mlir_function);
-    env.add_function("render_linsolve_mlir", render_linsolve_mlir_function);
+    env.add_function("solve_matmul_plan", solve_matmul_plan);
+    env.add_function("solve_linsolve_plan", solve_linsolve_plan);
     env.add_function("render_equation", render_equation_function);
 
     // Custom functions for statement rendering (MLS §12: function bodies)

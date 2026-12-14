@@ -7,7 +7,6 @@
 mod dense_solve_render;
 mod jax_family;
 mod jax_plan;
-mod matrix_input;
 mod mlir_family;
 #[cfg(test)]
 mod render_solve_tests;
@@ -31,13 +30,13 @@ use super::{RenderResult, render_vec_with_capacity, reserve_render_capacity, val
 #[cfg(test)]
 pub(super) use dense_solve_render::{LinSolveRenderShape, MatMulRenderShape};
 pub(super) use dense_solve_render::{
-    mlir_native_dense_node_supported, render_linsolve_mlir_function, render_matmul_mlir_function,
-    render_solve_row_output_wgsl_function, render_solve_row_wgsl_function, required_bool_field,
-    required_string_field, required_usize_field,
+    mlir_native_dense_node_supported, render_solve_row_output_wgsl_function,
+    render_solve_row_wgsl_function, required_bool_field, required_string_field,
+    required_usize_field, solve_linsolve_plan, solve_matmul_plan,
 };
 pub(super) use jax_family::render_solve_native_family_jax_function;
 pub(super) use jax_plan::jax_plan_value;
-pub(super) use mlir_family::render_solve_native_family_mlir_function;
+pub(super) use mlir_family::solve_affine_loop;
 pub(super) use template_partition::{
     DenseFallback, RenderNativeAffineFamily, SolveNativeDenseNodesValue, SolveNativeFamiliesValue,
     SolveNativeFamilyValue, SolveRowsValue, SolveScalarFallbackRowsValue,
