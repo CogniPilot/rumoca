@@ -9,12 +9,14 @@ mod integer_interval;
 mod pass_independence;
 mod program;
 mod runtime_tensor;
-mod target;
+mod target_admission;
 mod target_specialization;
 mod types;
 
 pub use compact_placement::{CompactJacobianPlacement, CompactJacobianPlacementReceipt};
-pub use target::{SolveAdmittedFunctionDomain, SolveFunctionTarget, SolveFunctionTargetRefusal};
+pub use target_admission::{
+    SolveAdmittedFunctionDomain, SolveFunctionTarget, SolveFunctionTargetRefusal,
+};
 
 pub use algorithm_block::{
     SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError, SolveAlgorithmBlockDigest,

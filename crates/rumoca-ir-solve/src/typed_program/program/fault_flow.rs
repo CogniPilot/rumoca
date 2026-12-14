@@ -632,7 +632,7 @@ pub(crate) fn mapped_points_bounded(
                 check: SolveFiniteCheck::MappedPrimal { .. },
                 ..
             } => false,
-            operation => crate::typed_program::target::regions(operation)
+            operation => crate::typed_program::target_admission::regions(operation)
                 .into_iter()
                 .all(|child| !contains_mapped_check(child)),
         };
@@ -649,7 +649,7 @@ fn contains_mapped_check(program: &crate::typed_program::TypedProgram) -> bool {
             SolveOperation::CheckFinite { check, .. } => {
                 matches!(check, SolveFiniteCheck::MappedPrimal { .. })
             }
-            operation => crate::typed_program::target::regions(operation)
+            operation => crate::typed_program::target_admission::regions(operation)
                 .into_iter()
                 .any(contains_mapped_check),
         })
