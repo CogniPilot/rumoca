@@ -132,6 +132,36 @@ fn block(
     block
 }
 
+/// `y := if flag then 1 elseif x > 0 then 2 elseif k > 0 then 3 else 4;
+/// count := k + 1`: one conditional with two `elseif` arms.
+fn signal_chain(spans: &mut Spans) -> Vec<Spanned<Statement>> {
+    vec![
+        assign(
+            "y",
+            Expression::If(IfExpression::new(
+                vec![
+                    (sref("flag"), Expression::Real(1.0)),
+                    (
+                        bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0)),
+                        Expression::Real(2.0),
+                    ),
+                    (
+                        bin(BinaryOp::Gt, sref("k"), Expression::Integer(0)),
+                        Expression::Real(3.0),
+                    ),
+                ],
+                Expression::Real(4.0),
+            )),
+            spans,
+        ),
+        assign(
+            "count",
+            bin(BinaryOp::Add, sref("k"), Expression::Integer(1)),
+            spans,
+        ),
+    ]
+}
+
 fn plain_startup(spans: &mut Spans) -> Vec<Spanned<Statement>> {
     vec![
         assign("y", Expression::Real(0.0), spans),
@@ -215,6 +245,19 @@ fn cases() -> Vec<Case> {
                 |spans| vec![assign("y", Expression::Real(3.0), spans)],
             ),
             inputs: Inputs {
+                x: f32::NAN,
+                ..overflow
+            },
+        },
+        Case {
+            // An `elseif` chain whose first guard compares NaN: it raises NAN
+            // and decides false, the second guard only decides and selects
+            // its arm, which publishes the NAN the false guard rebound. Then
+            // count overflows.
+            name: "false_guard_signal_reaches_the_selected_arm",
+            block: block(plain_startup, signal_chain),
+            inputs: Inputs {
+                flag: false,
                 x: f32::NAN,
                 ..overflow
             },
@@ -435,4 +478,63 @@ fn solve_c_fault_paths_match_the_solve_evaluator() {
         assert_eq!(actual, expected, "{}", case.name);
         assert!(expected.contains("8000"), "{}: the case faults", case.name);
     }
+}
+
+/// The NAN a false guard raises reaches the end of the step through the
+/// selected arm: the chain's first guard rebinds the status it raised and
+/// the second only decides, and the step's status with `x = NaN` differs
+/// from the same selection with `x = -1`, in C as in the evaluator.
+#[test]
+fn a_false_guards_rebound_signal_is_published_by_the_arm_after_it() {
+    let root = tempfile::tempdir().expect("work directory");
+    let case = |x: f32| Case {
+        name: "signal_chain",
+        block: block(plain_startup, signal_chain),
+        inputs: Inputs {
+            flag: false,
+            x,
+            k: 1,
+            j: 1,
+        },
+    };
+    let mut traces = Vec::new();
+    for (index, x) in [f32::NAN, -1.0].into_iter().enumerate() {
+        let case = case(x);
+        let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
+            .expect("package");
+        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let rebinds = block
+            .do_step()
+            .program()
+            .operations()
+            .iter()
+            .find_map(|op| match op.operation() {
+                rumoca_ir_solve::SolveOperation::Conditional { else_ifs, .. }
+                    if else_ifs.len() == 2 =>
+                {
+                    Some(
+                        else_ifs
+                            .iter()
+                            .map(|arm| arm.rebinds().len())
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                _ => None,
+            })
+            .expect("the chain is one conditional with two elseif arms");
+        assert!(rebinds[0] > 0 && rebinds[1] == 0, "{rebinds:?}");
+        let dir = root.path().join(index.to_string());
+        fs::create_dir_all(&dir).expect("case directory");
+        let expected = evaluator_trace(&block, case.inputs);
+        assert_eq!(c_trace(&case, &block, &package, &dir), expected);
+        traces.push(expected);
+    }
+    let status = |trace: &str| {
+        trace
+            .lines()
+            .find(|line| line.starts_with("dostep"))
+            .and_then(|line| line.rsplit(' ').next())
+            .map(str::to_owned)
+    };
+    assert_ne!(status(&traces[0]), status(&traces[1]), "{traces:?}");
 }
