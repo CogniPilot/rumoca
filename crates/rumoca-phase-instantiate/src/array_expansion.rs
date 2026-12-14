@@ -435,7 +435,8 @@ fn projection_source_expression(
 ) -> InstantiateResult<Option<ast::Expression>> {
     // Structural attributes such as fixed need concrete values at instantiation.
     // Resolve constructors before a whole-call selector hides their arguments.
-    if let Some(array) = try_eval_structural_array_expr(expression, mod_env, source_components, tree)
+    if let Some(array) =
+        try_eval_structural_array_expr(expression, mod_env, source_components, tree)
     {
         return Ok(index_array_modification(&array, probe).map(|_| array));
     }
