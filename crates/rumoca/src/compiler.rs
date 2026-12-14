@@ -61,6 +61,7 @@ use crate::error::CompilerError;
 
 mod libraries;
 pub(crate) mod solve_model;
+mod strict_sources;
 
 #[cfg(test)]
 mod tuple_calls_tests;
@@ -474,20 +475,7 @@ impl Compiler {
             return Ok(());
         }
 
-        let files = collect_compile_unit_source_files(path)
-            .map_err(|e| CompilerError::ParseError(format!("{}", e)))?;
-        // The directory scan can yield the requested file under a different
-        // spelling (`./Solo.mo` vs `Solo.mo`), so compare canonical paths —
-        // a raw `Path` comparison registers the file twice and reports it as
-        // a duplicate class of itself.
-        let requested_canonical = path.canonicalize().ok();
-        for sibling in files {
-            if sibling == path
-                || (requested_canonical.is_some()
-                    && sibling.canonicalize().ok() == requested_canonical)
-            {
-                continue;
-            }
+        for sibling in local_compile_unit_siblings(path)? {
             let sibling_path = sibling.to_string_lossy().to_string();
             // A sibling the user never referenced must not poison the
             // compile: skip unreadable files with a warning. If the model
@@ -706,6 +694,14 @@ impl Compiler {
             eprintln!("[rumoca] Source file: {}", file_name);
         }
 
+        let strict_inputs = self.strict_source_inputs(source, file_name, model_name);
+        if let Some(inputs) = &strict_inputs
+            && let Some(result) = self.replay_strict_sources(inputs, model_name)
+        {
+            self.report_dae_compilation_complete(&result);
+            return Ok(*result);
+        }
+
         let mut session = Session::new(self.session_config());
         self.load_required_source_roots(&mut session, source)?;
 
@@ -730,8 +726,18 @@ impl Compiler {
                 })
             })?;
 
+        if let Some(inputs) = &strict_inputs
+            && let Some(selection) = session.strict_compile_source_selection(model_name)
+            && let Some(checked) = self.strict_source_inputs(source, file_name, model_name)
+        {
+            let _ = inputs.cache.publish(&checked.cache, &selection);
+        }
         report_compile_warnings(&mut session, model_name);
+        self.report_dae_compilation_complete(&result);
+        Ok(*result)
+    }
 
+    fn report_dae_compilation_complete(&self, result: &DaeCompilationResult) {
         if self.verbose {
             eprintln!("[rumoca] DAE compilation complete.");
             let counts = dae_counts(&result.dae);
@@ -744,9 +750,21 @@ impl Compiler {
             );
             eprintln!("[rumoca]   Balance: {}", result.balance_detail.balance());
         }
-
-        Ok(*result)
     }
+}
+
+fn local_compile_unit_siblings(path: &Path) -> Result<Vec<std::path::PathBuf>, CompilerError> {
+    let files = collect_compile_unit_source_files(path)
+        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
+    // Directory walks can spell the requested file differently (`./Solo.mo`
+    // versus `Solo.mo`). The requested file registers exactly once.
+    let canonical = path.canonicalize().ok();
+    Ok(files
+        .into_iter()
+        .filter(|sibling| {
+            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
+        })
+        .collect())
 }
 
 /// Return the URI of the loaded source-root document that serves `path`, when

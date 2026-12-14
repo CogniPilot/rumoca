@@ -50,15 +50,15 @@ pub struct SourceRootCacheTiming {
 }
 
 #[derive(Debug, Clone)]
-struct HashedSourceRootFile {
-    path: PathBuf,
-    source_hash: String,
+pub(crate) struct HashedSourceRootFile {
+    pub(crate) path: PathBuf,
+    pub(crate) source_hash: String,
 }
 
 #[derive(Debug, Clone)]
-struct SourceRootInputHash {
-    cache_key: String,
-    files: Vec<HashedSourceRootFile>,
+pub(crate) struct SourceRootInputHash {
+    pub(crate) cache_key: String,
+    pub(crate) files: Vec<HashedSourceRootFile>,
 }
 
 fn cache_exe_fingerprint() -> Result<String> {
@@ -207,6 +207,13 @@ fn hash_source_root_inputs(path: &Path, files: &[PathBuf]) -> Result<SourceRootI
         cache_key: hasher.finalize().to_hex().to_string(),
         files: hashed_files,
     })
+}
+
+/// Fingerprint a root's complete inventory before opening any parsed artifacts.
+pub(crate) fn fingerprint_source_root(path: &Path) -> Result<SourceRootInputHash> {
+    let files = collect_modelica_files(path)
+        .with_context(|| format!("collect .mo files under {}", path.display()))?;
+    hash_source_root_inputs(path, &files).with_context(|| format!("fingerprint {}", path.display()))
 }
 
 fn absolutize_cache_path(path: PathBuf) -> PathBuf {

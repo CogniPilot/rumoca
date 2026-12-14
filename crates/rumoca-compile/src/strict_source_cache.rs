@@ -1,0 +1,180 @@
+//! Reuse a strict compiler selection in a fresh native session. An entry is
+//! valid only for the same complete source inventories and compiler inputs.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anyhow::{Context, Result, ensure};
+use indexmap::IndexSet;
+
+use crate::cache::{maybe_prune_cache_after_write, record_cache_file_access};
+use crate::parsed_artifact_cache::{
+    parse_file_with_preloaded_source_status, resolve_parsed_artifact_cache_dir_from_root,
+};
+use crate::session::{Session, SourceRootKind};
+use crate::source_root_cache::{
+    HashedSourceRootFile, fingerprint_source_root, resolve_source_root_cache_dir,
+    source_root_cache_compiler_version,
+};
+
+const SCHEMA: u32 = 1;
+const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The files and fully qualified definitions retained by strict compilation.
+#[derive(Debug, Clone)]
+pub struct StrictSourceSelection {
+    pub(crate) files: IndexSet<String>,
+    pub(crate) definitions: IndexSet<String>,
+}
+
+impl StrictSourceSelection {
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+}
+
+/// On-disk selection and the current inventory against which it can be read.
+pub struct StrictSourceCache {
+    root: PathBuf,
+    entry: PathBuf,
+    library_files: HashMap<String, HashedSourceRootFile>,
+}
+
+impl StrictSourceCache {
+    /// Bind a selection to ordered configured roots, their contents, the local
+    /// compile unit, and the parameters of the native compiler entry point.
+    pub fn open(
+        roots: &[String],
+        local: &[(String, String)],
+        model: &str,
+        retain_parameter_guards: bool,
+    ) -> Result<Self> {
+        let root = resolve_source_root_cache_dir().context("compiler cache disabled")?;
+        let compiler = source_root_cache_compiler_version()?;
+        let mut libraries = Vec::with_capacity(roots.len());
+        let mut library_files = HashMap::new();
+        for path in roots {
+            let input = fingerprint_source_root(Path::new(path))?;
+            libraries.push((path, input.cache_key));
+            for file in input.files {
+                library_files.insert(file.path.to_string_lossy().into_owned(), file);
+            }
+        }
+        let local_keys: Vec<_> = local
+            .iter()
+            .map(|(uri, text)| (uri, blake3::hash(text.as_bytes()).to_hex().to_string()))
+            .collect();
+        let key = serde_json::to_vec(&(
+            SCHEMA,
+            compiler,
+            model,
+            retain_parameter_guards,
+            libraries,
+            local_keys,
+        ))?;
+        let key = blake3::hash(&key).to_hex();
+        let entry = root
+            .join("strict-source-closures")
+            .join(format!("{key}.json"));
+        Ok(Self {
+            root,
+            entry,
+            library_files,
+        })
+    }
+
+    /// Populate an empty session with just the inputs a previous strict
+    /// invocation selected. Files are opened only through the current inventory.
+    pub fn restore(
+        &self,
+        session: &mut Session,
+        local: &[(String, String)],
+    ) -> Result<StrictSourceSelection> {
+        let file = File::open(&self.entry)?;
+        ensure!(
+            file.metadata()?.len() <= MAX_ENTRY_BYTES,
+            "selection too large"
+        );
+        let reader = BufReader::new(file.take(MAX_ENTRY_BYTES + 1));
+        let (digest, payload): (String, String) = serde_json::from_reader(reader)?;
+        ensure!(
+            digest == blake3::hash(payload.as_bytes()).to_hex().as_str(),
+            "invalid selection digest"
+        );
+        let (files, definitions) = serde_json::from_str(&payload)?;
+        let selection = StrictSourceSelection { files, definitions };
+        let local: HashMap<_, _> = local.iter().map(|(uri, text)| (uri, text)).collect();
+        let artifacts = resolve_parsed_artifact_cache_dir_from_root(Some(&self.root));
+        let mut definitions = Vec::new();
+        for uri in &selection.files {
+            if let Some(text) = local.get(uri) {
+                ensure!(
+                    session.update_document(uri, text).is_none(),
+                    "parse selected local file {uri}"
+                );
+                continue;
+            }
+            let file = self
+                .library_files
+                .get(uri)
+                .with_context(|| format!("missing selected file {uri}"))?;
+            let text = fs::read_to_string(&file.path)?;
+            ensure!(
+                blake3::hash(text.as_bytes()).to_hex().as_str() == file.source_hash,
+                "selected source changed after fingerprinting: {uri}"
+            );
+            let (name, definition, _) =
+                parse_file_with_preloaded_source_status(&file.path, text, artifacts.as_deref())?;
+            definitions.push((name, definition));
+        }
+        session.replace_parsed_source_set(
+            "strict-source-closure",
+            SourceRootKind::External,
+            definitions,
+            None,
+        );
+        record_cache_file_access(&self.entry);
+        Ok(selection)
+    }
+
+    /// Publish a selection only when the compile inputs are still identical.
+    pub fn publish(&self, checked: &Self, selection: &StrictSourceSelection) -> Result<()> {
+        ensure!(
+            self.entry == checked.entry,
+            "source inputs changed during compile"
+        );
+        let payload = serde_json::to_string(&(&selection.files, &selection.definitions))?;
+        let digest = blake3::hash(payload.as_bytes()).to_hex().to_string();
+        let bytes = serde_json::to_vec(&(digest, payload))?;
+        ensure!(bytes.len() as u64 <= MAX_ENTRY_BYTES, "selection too large");
+        let dir = self
+            .entry
+            .parent()
+            .context("missing selection cache directory")?;
+        fs::create_dir_all(dir)?;
+        write_selection(&self.entry, &bytes)?;
+        record_cache_file_access(&self.entry);
+        maybe_prune_cache_after_write(self.root.parent());
+        Ok(())
+    }
+}
+
+fn write_selection(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let pending = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&pending)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    let published = written.and_then(|()| fs::rename(&pending, path));
+    if published.is_err() {
+        let _ = fs::remove_file(&pending);
+    }
+    published
+}
