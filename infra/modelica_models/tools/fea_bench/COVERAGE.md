@@ -1,15 +1,15 @@
 # OpenJFEM validation benchmark coverage
 
-Scope is OpenJFEM `010de94a81ef92e822404dd8467a87a68df564e1`. The table covers 59 completed analyses and one partial diagnostic. Four static ACA01 meshes have paired CPU timings. Five ACA02 meshes have checked numerical results from OpenJFEM, Rumoca CPU WebAssembly and Rumoca WebGPU. A paired timing requires verified numerical outputs on the same problem and measurements from both tools under the same protocol. Use each published deck with the separate, pinned OpenJFEM runner. [OpenJFEM case inventory](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/validation/CASE_INVENTORY.csv) · [Validation protocol and reference classifications](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/validation/VALIDATION_SUMMARY.md)
+Scope is OpenJFEM `010de94a81ef92e822404dd8467a87a68df564e1`. The table covers 59 completed analyses and one partial diagnostic. Four static ACA01 meshes have paired CPU timings. ACA02, ACA05 and the one-element MYSTRAN buckling case have checked OpenJFEM, Rumoca CPU and Rumoca WebGPU results. A paired timing requires verified numerical outputs on the same problem and measurements from both tools under the same protocol. Use each published deck with the separate, pinned OpenJFEM runner. [OpenJFEM case inventory](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/validation/CASE_INVENTORY.csv) · [Validation protocol and reference classifications](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/validation/VALIDATION_SUMMARY.md)
 
 | Published case | Analyses | Match before timing | Rumoca status |
 | --- | ---: | --- | --- |
 | ACA01 static slender cantilever | 4 | Signed tip displacement, section rotation and clamp reaction | Paired CPU data measured at 4, 8, 16 and 32 elements. Standard browser widget solves and plots the beam. |
 | ACA01 cantilever vibration | 4 | Four frequencies and eigenpair residuals on the same meshes | Needs beam mass and generalized modal solve. |
-| ACA02 shear-flexible cantilever | 5 | Tip displacement and section rotation with specified shear area, plus support force and moment | `Rumoca.FEA.StaticCantilever` passed numerical checks at 1, 2, 4, 8 and 16 elements. Paired CPU timing is pending. |
+| ACA02 shear-flexible cantilever | 5 | Signed nodal displacement and section rotation with specified shear area, plus support force and moment | `Rumoca.FEA.StaticCantilever` passed three-way checks at 1, 2, 4, 8 and 16 elements over 31 changed loads. Its prepared updates use a separate timing protocol. |
 | ACA03 cross-ply buckling | 5 | First six load factors and mode shapes | Needs laminate stiffness and geometric stiffness eigenproblem. |
 | ACA04 cross-ply vibration | 5 | First six frequencies and shapes; the screenshot uses the 64×64 deck | Needs laminate stiffness, mass and generalized modal solve. |
-| ACA05 finite-strain membrane | 16 | Membrane stress and displacement over four stretches and four meshes | Needs finite-strain plane-stress residual and consistent tangent. |
+| ACA05 finite-strain membrane | 16 | Signed axial and transverse displacement at every vertex and clamp reaction | The [homogeneous membrane model](../../../../examples/models/ACA05.mo) passed all four stretches on each of four meshes. It evaluates the homogeneous plane-stress solution on the mesh. OpenJFEM solves the full nonlinear shell decks. |
 | BA_cylinder_axial_buckling | 2 | Qualified cylindrical strip buckling; keep the additional partial diagnostic visible | Needs curved shell geometric stiffness and buckling extraction. |
 | CRM_wingbox_modal | 1 | First five frequencies against historical regression values | Needs shell, connections, mass and modal solve. |
 | MH_curved_beam_in_plane | 1 | Tip displacement versus published target; upstream coarse error exceeds tolerance | Needs curved shell and same coarse mesh. |
@@ -21,10 +21,10 @@ Scope is OpenJFEM `010de94a81ef92e822404dd8467a87a68df564e1`. The table covers 5
 | MH_twisted_beam_in_plane | 1 | Tip displacement in the load direction | Needs twisted shell geometry. |
 | MH_twisted_beam_out_of_plane | 1 | Tip displacement in the load direction | Needs twisted shell geometry. |
 | MYSTRAN_sol101_simple | 1 | Displacement against historical patch regression | Needs quadrilateral plate/shell stiffness and equivalent typed loads. |
-| MYSTRAN_sol105_buckling | 1 | First buckling factor against Euler reference | Needs beam geometric stiffness. |
+| MYSTRAN_sol105_buckling | 1 | First discrete buckling factor and normalized free-end slope, with an Euler continuum reference | The [one-element cantilever model](../../../../examples/models/CantileverBuckling.mo) reproduced the first discrete mode on Rumoca CPU and WebGPU. |
 | TG_plate_uniaxial_buckling | 1 | First plate buckling factor against analytical reference | Needs plate geometric stiffness and buckling extraction. |
 | CRM_uCRM9_published | 2 | Same 21 tip-node displacements and 20 modal frequencies. Keep the author’s unlabeled scalar separate. | Needs anisotropic shell stiffness, original mass, rigid/multipoint constraints and sparse solvers. |
-| **Total** | **59** | **One additional partial diagnostic** | **4 paired ACA01 CPU timing rows and 5 ACA02 numerical comparison rows.** |
+| **Total** | **59** | **One additional partial diagnostic** | **4 paired ACA01 CPU timing rows and 22 further three-way numerical comparisons.** |
 
 See the [ACA01 timing results](./README.md#cpu-benchmark), the [ACA02 Rumoca scenario](../../../../examples/simulation/rumoca-scenario.aca02.toml) and the [published ACA02 decks](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/tree/010de94a81ef92e822404dd8467a87a68df564e1/validation/cases/ACA02).
 
