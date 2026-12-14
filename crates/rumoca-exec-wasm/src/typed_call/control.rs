@@ -93,7 +93,8 @@ impl<'a> Emitter<'a> {
             let (taken, rebound) = returned
                 .split_first()
                 .ok_or(TypedCallCompileError::SiteMismatch)?;
-            self.load_cell(*taken, false);
+            self.address(*taken);
+            self.push(I::I64Load(CELL));
             self.push(I::I64Eqz);
             self.push(I::I32Eqz);
             self.push(I::If(BlockType::Empty));

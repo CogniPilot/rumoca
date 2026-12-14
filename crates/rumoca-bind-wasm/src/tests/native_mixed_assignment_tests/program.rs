@@ -24,9 +24,7 @@ fn fused_v2_actual_rectangular_source_preserves_gaps_and_source_edits() {
       end RectangularCopy;";
     let artifact = program_artifact(source, "RectangularCopy");
     assert_eq!(artifact["profile"], "native-direct-program-f64-v2");
-    // Every result element has exactly one issued owner. The two rectangular
-    // blocks issue one stage per scalar row; strided block stages return with
-    // Map-row exact certification on the AffineKernelPlan owner.
+    // Every result element has exactly one issued owner across the blocks.
     let stages = artifact["issued_schedule"].as_array().unwrap();
     assert_eq!(
         stages
@@ -52,17 +50,13 @@ fn fused_v2_actual_rectangular_source_preserves_gaps_and_source_edits() {
         let output = execution.evaluate(&inputs, frame as f64);
         check_rectangular_outputs(&artifact, &output, &inputs, false);
     }
-    // Scalar-row stages are dense, so the separate-stage copy ABI admits them
-    // and evaluates the same values. Its refusal of strided block targets is
-    // exercised again when block stages return with Map-row exact
-    // certification on the AffineKernelPlan owner.
-    let stages: serde_json::Value = serde_json::from_str(
-        &crate::native_assignment_api::prepare_native_assignments(source, "RectangularCopy")
-            .unwrap(),
-    )
-    .unwrap();
-    let output = super::NativeExecution::new(&stages).evaluate(&inputs, 0.);
-    check_rectangular_outputs(&stages, &output, &inputs, false);
+    // The separate-stage copy ABI requires a contiguous target for each stage.
+    let error = crate::native_assignment_api::prepare_native_assignments(source, "RectangularCopy")
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").contains("separate-stage copy ABI requires dense targets"),
+        "{error:?}"
+    );
     let edited = source.replacen(
         "result[i,j] = pixels[i,j];",
         "result[i,j] = 2.0*pixels[i,j];",
