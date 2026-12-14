@@ -186,12 +186,14 @@ impl<'dae> FunctionFacts<'dae> {
             .map(|&call| super::recursive_groups::callee(view, call))
             .collect::<Result<std::rc::Rc<[_]>, _>>()?;
         let interface = FunctionInterface::lower(view, function, arithmetic)?;
+        let body_scalar_storable = interface.runtime_inputs.is_empty()
+            && scalar_expansion::body_is_scalar_storable(view, function);
         let facts = std::rc::Rc::new(Self {
             assertions,
             nested_calls,
             callees,
             interface,
-            body_scalar_storable: scalar_expansion::body_is_scalar_storable(view, function),
+            body_scalar_storable,
         });
         identities.function_facts.insert(key, facts.clone());
         Ok(facts)
@@ -204,6 +206,8 @@ pub(super) struct FunctionInterface<'dae> {
     parameter_types: Vec<dae::ValueTypeId<'dae>>,
     pub(super) inputs: Vec<solve::SolveValueType>,
     parameter_ranges: Vec<Range<usize>>,
+    runtime_inputs: Vec<solve::SolveRuntimeTensorType>,
+    runtime_parameter_ranges: Vec<Range<usize>>,
 }
 
 impl<'dae> FunctionInterface<'dae> {
@@ -218,7 +222,19 @@ impl<'dae> FunctionInterface<'dae> {
         arithmetic: solve::SolveArithmeticProfile,
     ) -> Result<Self, solve::SolveProgramConstructionError> {
         let parameter_types = function.parameter_types().iter().collect::<Vec<_>>();
-        let (inputs, parameter_ranges) = native::leaf_layout(view, &parameter_types, arithmetic)?;
+        let mut inputs = Vec::new();
+        let mut parameter_ranges = Vec::with_capacity(parameter_types.len());
+        let mut runtime_inputs = Vec::new();
+        let mut runtime_parameter_ranges = Vec::with_capacity(parameter_types.len());
+        for &id in &parameter_types {
+            let layout = value_types::lower_value_type_layout(view, id, arithmetic, false)?;
+            let start = inputs.len();
+            inputs.extend(layout.leaves);
+            parameter_ranges.push(start..inputs.len());
+            let start = runtime_inputs.len();
+            runtime_inputs.extend(layout.runtime_tensors);
+            runtime_parameter_ranges.push(start..runtime_inputs.len());
+        }
         let result_layout =
             std::sync::Arc::new(FunctionResultsLayout::lower(view, function, arithmetic)?);
         Ok(Self {
@@ -226,6 +242,8 @@ impl<'dae> FunctionInterface<'dae> {
             parameter_types,
             inputs,
             parameter_ranges,
+            runtime_inputs,
+            runtime_parameter_ranges,
         })
     }
 
@@ -354,10 +372,11 @@ impl<'dae> OwnerBody<'_, 'dae> {
         // A parameter that may arrive absent (#686) is a state input only.
         let mut parameter_states = HashMap::new();
         let mut value_input = 0usize;
-        for (ordinal, ((parameter, value_type), range)) in function
+        for (ordinal, (((parameter, value_type), range), runtime_range)) in function
             .parameters()
             .zip(interface.parameter_types.iter().copied())
             .zip(&interface.parameter_ranges)
+            .zip(&interface.runtime_parameter_ranges)
             .enumerate()
         {
             if let Some(states) = self.carried.parameter_states(ordinal as u32) {
@@ -375,7 +394,18 @@ impl<'dae> OwnerBody<'_, 'dae> {
                 .iter()
                 .map(|input| builder.load(*input, provenance))
                 .collect::<Result<Vec<_>, _>>()?;
-            parameters.insert(parameter.id(), LoweredValue::fixed(value_type, leaves));
+            let runtime_tensors = runtime_range
+                .clone()
+                .map(|input| builder.runtime_tensor_input(input, provenance))
+                .collect::<Result<Vec<_>, _>>()?;
+            parameters.insert(
+                parameter.id(),
+                LoweredValue {
+                    value_type,
+                    leaves,
+                    runtime_tensors,
+                },
+            );
         }
         let assertion_slots = std::sync::Arc::<[AssertionSlot]>::from(self.layout.slots.clone());
         let mut lowerer = ExpressionLowerer {
@@ -429,8 +459,9 @@ impl<'dae> OwnerBody<'_, 'dae> {
     ) -> Result<solve::SolvePureCallOwnerId, solve::SolveProgramConstructionError> {
         let inputs = self.carried.value_inputs.clone();
         let outputs = self.outputs();
+        let runtime_inputs = &self.interface.runtime_inputs;
         let runtime_results = &self.interface.result_layout.runtime_results;
-        if runtime_results.is_empty() {
+        if runtime_inputs.is_empty() && runtime_results.is_empty() {
             return table.add_owner_with_states(
                 identity,
                 inputs,
@@ -445,11 +476,11 @@ impl<'dae> OwnerBody<'_, 'dae> {
         if !self.carried.inputs.is_empty() || !self.carried.outputs.is_empty() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
-        table.add_owner_with_runtime_results(
+        table.add_owner_with_runtime_tensors(
             identity,
             inputs,
             outputs,
-            runtime_results,
+            (runtime_inputs, runtime_results),
             provenance,
             |builder, inputs, outputs| {
                 self.lower(view, builder, (inputs, &[]), outputs, provenance)

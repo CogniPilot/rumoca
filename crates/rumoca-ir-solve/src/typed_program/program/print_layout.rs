@@ -146,6 +146,8 @@ impl Serialize for TypedProgram {
             arithmetic: &'a SolveArithmeticProfile,
             slots: &'a [SolveSlot],
             register_types: &'a [SolveValueType],
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            runtime_tensor_inputs: &'a [crate::SolveRuntimeTensorType],
             operations: &'a [SolveSpannedOperation],
             assigned_states: &'a AssignedStateLayout,
             #[serde(serialize_with = "storage_plan::derived")]
@@ -167,6 +169,7 @@ impl Serialize for TypedProgram {
             arithmetic: &self.arithmetic,
             slots: &self.slots,
             register_types: &self.register_types,
+            runtime_tensor_inputs: self.runtime_tensor_inputs(),
             operations: &self.operations,
             assigned_states: &self.assigned_states,
             storage: &self.storage,

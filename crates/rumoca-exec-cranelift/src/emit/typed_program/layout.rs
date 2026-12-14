@@ -13,6 +13,7 @@ pub(super) struct ProgramLayout {
     pub(super) assigned_payloads_built_in_place: Box<[bool]>,
     pub(super) tape_cells: u32,
     pub(super) runtime_tensors: std::ops::Range<u32>,
+    pub(super) runtime_inputs: std::ops::Range<u32>,
     pub(super) runtime_results: std::ops::Range<u32>,
     /// The operation each fused register defers (see [`solve::SolveFusionPlan`]); such a
     /// register is never stored.
@@ -93,6 +94,7 @@ impl ProgramLayout {
             &mut output_cell,
         )?;
         let runtime_tensors = descriptor_cells(tape_cell, program.runtime_tensor_count())?;
+        let runtime_inputs = descriptor_cells(input_cell, program.runtime_tensor_inputs().len())?;
         let runtime_results =
             descriptor_cells(output_cell, program.runtime_tensor_results().len())?;
         Ok(Self {
@@ -105,6 +107,7 @@ impl ProgramLayout {
             assigned_outputs,
             tape_cells: runtime_tensors.end,
             runtime_tensors,
+            runtime_inputs,
             runtime_results,
             fused: fused.into_boxed_slice(),
             last_uses: fusion.last_reads().into(),

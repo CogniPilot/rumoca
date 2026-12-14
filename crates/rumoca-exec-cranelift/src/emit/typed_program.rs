@@ -208,9 +208,10 @@ impl CompiledPureCallTable {
     }
 
     fn scalar_result_supported(&self, owner: solve::SolvePureCallOwnerId) -> bool {
-        self._source
-            .owner(owner)
-            .is_some_and(|owner| owner.body().runtime_tensor_results().is_empty())
+        self._source.owner(owner).is_some_and(|owner| {
+            owner.body().runtime_tensor_inputs().is_empty()
+                && owner.body().runtime_tensor_results().is_empty()
+        })
     }
 
     pub(super) fn register_symbols(&self, builder: &mut JITBuilder) {
@@ -750,7 +751,7 @@ impl TableCompiler {
                     parameters[2],
                 )
             });
-            let cache = if observation.is_some() {
+            let cache = if observation.is_some() || !program.runtime_tensor_inputs().is_empty() {
                 None
             } else {
                 Some(input_results.enter(&mut builder, config, parameters[0], parameters[1])?)
@@ -799,6 +800,7 @@ impl TableCompiler {
                 bound_bodies: &mut self.bound_bodies,
             };
             lowerer.initialize_observation()?;
+            lowerer.bind_runtime_tensor_arguments()?;
             lowerer.lower(program)?;
             if let Some(cache) = cache {
                 input_results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
@@ -1287,14 +1289,14 @@ impl ProgramLowerer<'_, '_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
             } => {
-                if !runtime_destinations.is_empty() {
+                if !runtime_arguments.is_empty() || !runtime_destinations.is_empty() {
                     return self.lower_runtime_tensor_call(
                         *owner,
-                        arguments,
-                        destinations,
-                        runtime_destinations,
+                        (arguments, runtime_arguments),
+                        (destinations, runtime_destinations),
                         assertion_forwarding,
                     );
                 }

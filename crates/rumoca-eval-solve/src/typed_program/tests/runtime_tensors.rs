@@ -197,3 +197,74 @@ fn runtime_record_result_crosses_typed_owner_boundary() {
         .swap(0, 1);
     assert!(serde_json::from_value::<SolvePureCallTable>(wire).is_err());
 }
+
+#[test]
+fn runtime_tensor_arguments_keep_their_type_and_order_when_replayed() {
+    let arithmetic = SolveArithmeticProfile::BINARY64;
+    let integer = SolveScalarType::integer(arithmetic);
+    let real = SolveScalarType::real(arithmetic);
+    let points = SolveRuntimeTensorType::construct(
+        real,
+        Box::new([ExtentConstraint::Flexible, ExtentConstraint::Fixed(3)]),
+    )
+    .unwrap();
+    let offsets =
+        SolveRuntimeTensorType::construct(integer, Box::new([ExtentConstraint::Flexible])).unwrap();
+    let runtime_inputs = [points.clone(), offsets.clone()];
+    let scalar_result = || vec![SolvePureCallOutput::result(SolveValueType::scalar(real))];
+    let table = SolvePureCallTable::construct(arithmetic, |table| {
+        let receiver = table.add_owner_with_runtime_tensors(
+            identity(9980),
+            vec![],
+            scalar_result(),
+            (&runtime_inputs, &[]),
+            span(0),
+            |builder, _, outputs| {
+                let points = builder.runtime_tensor_input(0, span(1))?;
+                let result = builder.runtime_sum(points, span(2))?;
+                builder.store(outputs[0], result, span(3))
+            },
+        )?;
+        table.add_owner(
+            identity(9981),
+            vec![SolveValueType::scalar(integer)],
+            scalar_result(),
+            span(4),
+            |builder, inputs, outputs| {
+                let n = builder.load(inputs[0], span(5))?;
+                let three =
+                    builder.constant(SolveValue::integer(arithmetic, 3).unwrap(), span(6))?;
+                let two = builder.constant(SolveValue::real(arithmetic, 2.0), span(7))?;
+                let points = builder.runtime_fill(points, two, &[n, three], span(8))?;
+                let offsets = builder.runtime_fill(offsets, three, &[n], span(9))?;
+                let call = builder.emit_call_with_arguments(
+                    receiver,
+                    &[],
+                    (&[], &[points, offsets]),
+                    span(10),
+                )?;
+                builder.store(outputs[0], call.registers()[0], span(11))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut wire = serde_json::to_value(&table).unwrap();
+    let replayed: SolvePureCallTable = serde_json::from_value(wire.clone()).unwrap();
+    let caller = &replayed.owners()[1];
+    let input = TypedValue::construct(caller.inputs()[0].clone(), vec![SolveValueKind::Integer(2)])
+        .unwrap();
+    let result = stopping_call(&replayed, caller.id(), &[input]).unwrap();
+    assert_eq!(
+        result[0].elements(),
+        [real_kind(SolveRealFormat::Binary64, 12.0)]
+    );
+    let arguments = wire["owners"][1]["body"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|entry| entry["operation"].get_mut("runtime_arguments"))
+        .unwrap();
+    arguments.as_array_mut().unwrap().swap(0, 1);
+    assert!(serde_json::from_value::<SolvePureCallTable>(wire).is_err());
+}

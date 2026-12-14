@@ -63,7 +63,7 @@ fn input_accesses(
     inputs
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct RuntimeTensorDependencies {
     shape: Vec<SolveCallDependency>,
     element: Vec<SolveCallDependency>,
@@ -162,23 +162,38 @@ pub(super) fn derive_runtime_tensor(
     Ok(())
 }
 
-/// A runtime result can read any scalar argument of the called owner. The
-/// fixed scalar-output summaries still use their existing per-output proof.
+/// Runtime argument dependencies are widened over all results. Fixed arguments
+/// retain the callee's per-output summary for fixed results.
 pub(super) fn derive_runtime_call(
-    arguments: &[SolveRegisterId],
-    runtime_destinations: &[crate::SolveRuntimeTensorId],
-    registers: &[Vec<SolveCallDependency>],
+    (arguments, runtime_arguments): (&[SolveRegisterId], &[crate::SolveRuntimeTensorId]),
+    (destinations, runtime_destinations): (&[SolveRegisterId], &[crate::SolveRuntimeTensorId]),
+    registers: &mut [Vec<SolveCallDependency>],
     tensors: &mut Vec<RuntimeTensorDependencies>,
 ) {
-    if runtime_destinations.is_empty() {
+    if runtime_arguments.is_empty() && runtime_destinations.is_empty() {
         return;
     }
-    let arguments = whole_dependencies(arguments.iter().flat_map(|arg| &registers[arg.index()]));
+    let runtime_sources = whole_dependencies(runtime_arguments.iter().flat_map(|argument| {
+        let source = &tensors[argument.index()];
+        source.shape.iter().chain(&source.element)
+    }));
+    let every_argument = whole_dependencies(
+        arguments
+            .iter()
+            .flat_map(|arg| &registers[arg.index()])
+            .chain(&runtime_sources),
+    );
+    if !runtime_sources.is_empty() {
+        for destination in destinations {
+            let dependencies = &mut registers[destination.index()];
+            *dependencies = whole_dependencies(dependencies.iter().chain(&runtime_sources));
+        }
+    }
     tensors.extend(
         runtime_destinations
             .iter()
             .map(|_| RuntimeTensorDependencies {
-                shape: arguments.clone(),
+                shape: every_argument.clone(),
                 element: Vec::new(),
             }),
     );

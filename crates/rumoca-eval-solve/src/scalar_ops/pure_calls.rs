@@ -913,10 +913,14 @@ impl Inliner<'_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
             } => {
                 // A forwarded assertion is observed through the typed call.
-                if !assertion_forwarding.is_empty() || !runtime_destinations.is_empty() {
+                if !assertion_forwarding.is_empty()
+                    || !runtime_arguments.is_empty()
+                    || !runtime_destinations.is_empty()
+                {
                     return None;
                 }
                 let arguments = frame.reads(arguments)?;

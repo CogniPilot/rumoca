@@ -5,6 +5,20 @@ use rumoca_eval_solve::RuntimeTensorValue;
 use solve::{SolveRuntimeTensorId, SolveRuntimeTensorOperation as Op, SolveValueKind};
 
 impl ProgramLowerer<'_, '_> {
+    pub(super) fn bind_runtime_tensor_arguments(&mut self) -> Result<(), CompileError> {
+        for (input, local) in self
+            .layout
+            .runtime_inputs
+            .clone()
+            .zip(self.layout.runtime_tensors.clone())
+        {
+            let source = cell_pointer(self.builder, self.input, input, "runtime tensor input")?;
+            let destination = cell_pointer(self.builder, self.tape, local, "runtime tensor local")?;
+            self.copy_runtime_tensor(source, destination);
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_runtime_tensor(&mut self, operation: &Op) -> Result<(), CompileError> {
         let arena = scratch::parameter(self.builder);
         let source = self
@@ -173,19 +187,30 @@ impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_runtime_tensor_call(
         &mut self,
         owner: solve::SolvePureCallOwnerId,
-        arguments: &[solve::SolveRegisterId],
-        destinations: &[solve::SolveRegisterId],
-        runtime_destinations: &[SolveRuntimeTensorId],
+        (arguments, runtime_arguments): (&[solve::SolveRegisterId], &[SolveRuntimeTensorId]),
+        (destinations, runtime_destinations): (&[solve::SolveRegisterId], &[SolveRuntimeTensorId]),
         forwarding: &[solve::SolveAssertionForwarding],
     ) -> Result<(), CompileError> {
         let fixed = self.register_cell_count(destinations, "nested typed output")?;
         let width = u32::try_from(runtime_destinations.len()).map_err(|_| layout_error())?;
         let end = checked_cells(fixed, width, "nested runtime tensor output")?;
         let output = create_tape(self.builder, self.pointer_type, end)?;
+        let input_cells = self.register_cell_count(arguments, "nested typed input")?;
+        let descriptors = u32::try_from(runtime_arguments.len()).map_err(|_| layout_error())?;
+        let input_end = checked_cells(input_cells, descriptors, "nested runtime tensor input")?;
+        let input = create_tape(self.builder, self.pointer_type, input_end)?;
+        self.pack_registers(arguments, input)?;
+        for (cell, &argument) in (input_cells..input_end).zip(runtime_arguments) {
+            let source = self.runtime_tensor_cell(argument)?;
+            let destination =
+                cell_pointer(self.builder, input, cell, "nested runtime tensor input")?;
+            self.copy_runtime_tensor(source, destination);
+        }
+        let status = self.emit_owner_call_on(owner, input, input_cells, output)?;
         if self.observation.is_some() {
-            self.observe_call(owner, arguments, destinations, forwarding, output)?;
+            self.observe_status(status, destinations, forwarding, output)?;
         } else {
-            self.call_owner_into(owner, arguments, output)?;
+            status::propagate(self.builder, status);
         }
         self.unpack_registers(output, destinations)?;
         for (cell, &destination) in (fixed..end).zip(runtime_destinations) {

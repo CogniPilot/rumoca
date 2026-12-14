@@ -95,6 +95,19 @@ impl<'program> TypedProgramBuilder<'program> {
         state_arguments: &[ProgramAssignedState<'program>],
         provenance: Span,
     ) -> Result<ProgramCall<'program>, SolveProgramConstructionError> {
+        self.emit_call_with_arguments(owner, arguments, (state_arguments, &[]), provenance)
+    }
+
+    pub fn emit_call_with_arguments(
+        &mut self,
+        owner: SolvePureCallOwnerId,
+        arguments: &[ProgramRegister<'program>],
+        (state_arguments, runtime_arguments): (
+            &[ProgramAssignedState<'program>],
+            &[ProgramRuntimeTensor<'program>],
+        ),
+        provenance: Span,
+    ) -> Result<ProgramCall<'program>, SolveProgramConstructionError> {
         require_provenance(provenance)?;
         let interface = self
             .available_calls
@@ -117,6 +130,16 @@ impl<'program> TypedProgramBuilder<'program> {
             .map(|state| self.assigned_state_type(*state, provenance).cloned())
             .collect::<Result<Vec<_>, _>>()?;
         if state_input_types != interface.state_inputs {
+            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+        }
+        if runtime_arguments.len() != interface.runtime_tensor_inputs.len()
+            || runtime_arguments
+                .iter()
+                .zip(interface.runtime_tensor_inputs)
+                .any(|(argument, expected)| {
+                    self.runtime_tensor_type(*argument, provenance) != Ok(expected)
+                })
+        {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
         let state_output_types = interface.state_outputs.to_vec();
@@ -163,6 +186,7 @@ impl<'program> TypedProgramBuilder<'program> {
                     .into_boxed_slice(),
                 state_arguments: state_arguments.iter().map(|state| state.id).collect(),
                 state_destinations: state_destinations.iter().map(|state| state.id).collect(),
+                runtime_arguments: runtime_arguments.iter().map(|tensor| tensor.id).collect(),
                 runtime_destinations: runtime_tensors.iter().map(|tensor| tensor.id).collect(),
             },
             provenance,

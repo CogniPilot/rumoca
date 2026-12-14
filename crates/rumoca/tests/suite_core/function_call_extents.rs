@@ -153,9 +153,7 @@ end RuntimeResultLocals;
     }
 }
 
-#[test]
-fn ordinary_runtime_tensor_arguments_keep_the_formal_axes_in_dae() {
-    let source = r#"
+const RUNTIME_TENSOR_ARGUMENT: &str = r#"
 model RuntimeDescriptorArgument
   function makePoints
     input Integer n;
@@ -183,9 +181,12 @@ model RuntimeDescriptorArgument
   output Real observed = advance(if time < 0.05 then 2 else 3);
 end RuntimeDescriptorArgument;
 "#;
+
+#[test]
+fn ordinary_runtime_tensor_arguments_keep_the_formal_axes_in_dae() {
     let compiled = Compiler::new()
         .model("RuntimeDescriptorArgument")
-        .compile_str_dae(source, "RuntimeDescriptorArgument.mo")
+        .compile_str_dae(RUNTIME_TENSOR_ARGUMENT, "RuntimeDescriptorArgument.mo")
         .expect("the call receives a descriptor and preserves the declared width");
     let serialized = serde_json::to_string(&compiled.dae).unwrap();
     let replayed: rumoca_ir_dae::Dae = serde_json::from_str(&serialized).unwrap();
@@ -207,6 +208,54 @@ end RuntimeDescriptorArgument;
             )
         );
     });
+}
+
+#[test]
+fn ordinary_runtime_tensor_arguments_bind_both_execution_policies() {
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDescriptorArgument")
+            .compile_str_dae(source, "RuntimeDescriptorArgument.mo")
+            .expect("both controls have compatible declared tensor axes")
+    };
+    let matching_source = RUNTIME_TENSOR_ARGUMENT.replace("else 4", "else 3");
+    let matching = compile(&matching_source);
+    let mismatched = compile(RUNTIME_TENSOR_ARGUMENT);
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&matching.dae, &options)
+            .expect("the runtime formal receives each concrete row count");
+        let index = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[index].first(),
+            Some(&14.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[index].last(),
+            Some(&21.0),
+            "{execution_policy:?}"
+        );
+        let error = simulate_dae_with_diagnostics(&mismatched.dae, &options)
+            .expect_err("a later matrix must satisfy the formal's fixed width");
+        assert!(
+            error
+                .to_string()
+                .contains("axis 2 requires extent 3 but the value has 4"),
+            "{execution_policy:?}: {error}"
+        );
+    }
 }
 
 #[test]
