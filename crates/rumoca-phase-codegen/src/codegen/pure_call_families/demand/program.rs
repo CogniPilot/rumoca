@@ -233,7 +233,8 @@ impl<'table> Entry<'_, 'table> {
             Op::Conditional {
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
                 ..
             } => {
                 let demand = if prune_regions {
@@ -253,12 +254,30 @@ impl<'table> Entry<'_, 'table> {
                     prune_regions,
                     entered(0)?,
                 )?;
+                // A guard's Boolean and tuple are read by the regions after
+                // it, whatever the conditional's own demand.
+                for (arm, branch) in else_ifs.iter().enumerate() {
+                    self.entered_body(
+                        branch.guard().body(),
+                        &mut view["else_ifs"][arm]["guard"]["body"],
+                        &Outputs::all(),
+                        prune_regions,
+                        entered(1 + 2 * arm)?,
+                    )?;
+                    self.entered_body(
+                        branch.body().body(),
+                        &mut view["else_ifs"][arm]["body"]["body"],
+                        &demand,
+                        prune_regions,
+                        entered(2 + 2 * arm)?,
+                    )?;
+                }
                 self.entered_body(
-                    if_false.body(),
-                    &mut view["if_false"]["body"],
+                    otherwise.body(),
+                    &mut view["otherwise"]["body"],
                     &demand,
                     prune_regions,
-                    entered(1)?,
+                    entered(1 + 2 * else_ifs.len())?,
                 )
             }
             Op::AssignedConditional { program } => {

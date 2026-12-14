@@ -1147,8 +1147,14 @@ impl ProgramLowerer<'_, '_> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
-            } => self.lower_conditional(*condition, captures, destinations, if_true, if_false),
+                else_ifs,
+                otherwise,
+            } => self.lower_conditional(
+                *condition,
+                captures,
+                destinations,
+                (if_true, else_ifs, otherwise),
+            ),
             solve::SolveOperation::Map {
                 domain,
                 captures,

@@ -851,7 +851,22 @@ impl FramePlan {
             solve::SolveOperation::Conditional {
                 captures,
                 if_true,
-                if_false,
+                else_ifs,
+                destinations,
+                otherwise,
+                ..
+            } if !else_ifs.is_empty() => self.plan_conditional_chain(
+                program,
+                captures,
+                destinations,
+                (if_true, else_ifs, otherwise),
+                callees,
+                entered,
+            ),
+            solve::SolveOperation::Conditional {
+                captures,
+                if_true,
+                otherwise: if_false,
                 destinations,
                 ..
             } => self.plan_conditional_storage(
@@ -999,6 +1014,78 @@ impl FramePlan {
             .map(|arm| arm.scratch_bytes)
             .fold(base, u32::max);
         Ok((arms, None, top))
+    }
+
+    /// The frames of an `if`/`elseif` chain, one per region in
+    /// [`solve::conditional_regions`] order, and the end of that storage.
+    ///
+    /// Each guard's frame holds the tuple the regions after it read, so it
+    /// stays live under them: the next body and the next guard start at the
+    /// top of the guard's frame. Only `if_true` and the first guard read the
+    /// parent's captures, and the results are fresh registers each selected
+    /// region's outputs are copied to, so no frame borrows a parent value and
+    /// no result names one.
+    fn plan_conditional_chain<'i>(
+        &mut self,
+        program: &solve::TypedProgram,
+        captures: &[solve::SolveRegisterId],
+        destinations: &[solve::SolveRegisterId],
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        callees: &Callees<'_>,
+        entered: impl Fn(usize) -> Option<solve::SolveIntegerIntervals<'i>>,
+    ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
+        for destination in destinations {
+            let range = if self.liveness.needs(*destination) {
+                let count = bytes(&program.register_types()[destination.index()])?;
+                self.fresh_register(count)?
+            } else {
+                Self::unplaced()
+            };
+            self.push_register(*destination, range)?;
+            self.register_reusable.push(true);
+        }
+        self.pending_references = vec![None; destinations.len()];
+        let demand = Demand::of_destinations(destinations, self.liveness.needed());
+        let unborrowed = vec![None; captures.len()];
+        let every = Demand::all();
+        let plan = |this: &mut Self, region: &solve::SolveProgramRegion, floor, k, demand| {
+            let hints = vec![None; region.outputs().len()];
+            let planned = Self::region_hinted(
+                region.body(),
+                floor,
+                callees,
+                (&unborrowed, entered(k)),
+                (OutputPolicy::Returned, &hints, demand, &[]),
+            )?;
+            this.adopt(planned.unshared_bytes)?;
+            Ok::<_, TypedCallCompileError>(planned)
+        };
+        let mut floor = self.cursor;
+        let mut top = floor;
+        let mut frames = vec![plan(self, if_true, floor, 0, &demand)?];
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            let guard = plan(self, branch.guard(), floor, 1 + 2 * arm, &every)?;
+            top = top.max(guard.scratch_bytes);
+            floor = guard.scratch_bytes;
+            frames.push(guard);
+            frames.push(plan(self, branch.body(), floor, 2 + 2 * arm, &demand)?);
+        }
+        frames.push(plan(
+            self,
+            otherwise,
+            floor,
+            1 + 2 * else_ifs.len(),
+            &demand,
+        )?);
+        let top = frames
+            .iter()
+            .map(|frame| frame.scratch_bytes)
+            .fold(top, u32::max);
+        Ok((frames, None, top))
     }
 
     /// The parent buffer of each large result of a conditional whose arms are

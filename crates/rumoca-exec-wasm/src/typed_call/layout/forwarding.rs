@@ -51,16 +51,21 @@ impl FramePlan {
         operation: &solve::SolveOperation,
         reads: &[u32],
     ) {
+        // A chain's results are fresh registers (see `plan_conditional_chain`).
         let solve::SolveOperation::Conditional {
             captures,
             destinations,
             if_true,
-            if_false,
+            else_ifs,
+            otherwise: if_false,
             ..
         } = operation
         else {
             return;
         };
+        if !else_ifs.is_empty() {
+            return;
+        }
         let arms = [if_true.body(), if_false.body()];
         for (output, destination) in destinations.iter().enumerate() {
             let Some(hint) = self.register_hints.get(&destination.index()).copied() else {
@@ -240,9 +245,10 @@ fn returned_whole(body: &solve::TypedProgram, returned: solve::SolveRegisterId) 
             captures,
             destinations,
             if_true,
-            if_false,
+            else_ifs,
+            otherwise: if_false,
             ..
-        }) => {
+        }) if else_ifs.is_empty() => {
             let Some(output) = destinations
                 .iter()
                 .position(|destination| *destination == returned)
@@ -265,6 +271,8 @@ fn returned_whole(body: &solve::TypedProgram, returned: solve::SolveRegisterId) 
             }
             inputs
         }
+        // A chain's results are fresh registers, copied from the selected
+        // region (`plan_conditional_chain`), so they return no input whole.
         _ => Vec::new(),
     }
 }

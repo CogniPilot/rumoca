@@ -423,10 +423,14 @@ fn program_extremum_demand(program: &rumoca_ir_solve::TypedProgram) -> ExtremumD
                 }
             }
             SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
-                demand.merge(program_extremum_demand(if_true.body()));
-                demand.merge(program_extremum_demand(if_false.body()));
+                for region in rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise) {
+                    demand.merge(program_extremum_demand(region.body()));
+                }
             }
             _ => {}
         }

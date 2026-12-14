@@ -24,7 +24,22 @@ impl<'a> Emitter<'a> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
+            } if !else_ifs.is_empty() => self.chain(
+                index,
+                *condition,
+                captures,
+                destinations,
+                (if_true, else_ifs, otherwise),
+            ),
+            solve::SolveOperation::Conditional {
+                condition,
+                captures,
+                destinations,
+                if_true,
+                otherwise: if_false,
+                ..
             } => {
                 if let Some(arm) = self.known_arm(*condition) {
                     let region = [if_true, if_false][arm];
@@ -43,6 +58,80 @@ impl<'a> Emitter<'a> {
             solve::SolveOperation::Fold { .. } => self.fold_operation(index, spanned),
             _ => unreachable!("checked control dispatch"),
         }
+    }
+
+    /// An `if`/`elseif` chain: nested `if`s, one per tested region. Each guard
+    /// runs only in the `else` of every earlier test, and the regions after it
+    /// read the tuple it returned from its frame, which stays live under them.
+    fn chain(
+        &mut self,
+        index: usize,
+        condition: solve::SolveRegisterId,
+        captures: &[solve::SolveRegisterId],
+        destinations: &[solve::SolveRegisterId],
+        (if_true, else_ifs, otherwise): (
+            &'a solve::SolveProgramRegion,
+            &'a [solve::SolveConditionalArm],
+            &'a solve::SolveProgramRegion,
+        ),
+    ) -> Result<(), TypedCallCompileError> {
+        if self.known_arm(condition) == Some(0) {
+            return self.branch(index, 0, if_true, captures, destinations);
+        }
+        self.push_scalar(condition);
+        self.push(I::I64Eqz);
+        self.push(I::I32Eqz);
+        self.push(I::If(BlockType::Empty));
+        self.branch(index, 0, if_true, captures, destinations)?;
+        self.push(I::Else);
+        let mut sources = captures.iter().map(|r| self.reg(*r)).collect::<Vec<_>>();
+        let mut known = Some(self.known_inputs(0, captures, 0));
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            let guard = 1 + 2 * arm;
+            let returned =
+                self.tested_region(index, guard, branch.guard(), &sources, known.take())?;
+            let (taken, tuple) = returned
+                .split_first()
+                .ok_or(TypedCallCompileError::SiteMismatch)?;
+            self.load_cell(*taken, false);
+            self.push(I::I64Eqz);
+            self.push(I::I32Eqz);
+            self.push(I::If(BlockType::Empty));
+            sources = tuple.to_vec();
+            let body = guard + 1;
+            let outputs = self.tested_region(index, body, branch.body(), &sources, None)?;
+            self.publish_results(index, body, destinations, outputs);
+            self.push(I::Else);
+        }
+        let last = 1 + 2 * else_ifs.len();
+        let outputs = self.tested_region(index, last, otherwise, &sources, known.take())?;
+        self.publish_results(index, last, destinations, outputs);
+        for _ in 0..=else_ifs.len() {
+            self.push(I::End);
+        }
+        Ok(())
+    }
+
+    /// Run region `position` of a chain on the values in `sources`; the
+    /// ranges of its outputs in its frame.
+    fn tested_region(
+        &mut self,
+        index: usize,
+        position: usize,
+        region: &'a solve::SolveProgramRegion,
+        sources: &[CellRange],
+        known: Option<Facts>,
+    ) -> Result<Vec<CellRange>, TypedCallCompileError> {
+        let plan = &self.plan.regions[index][position];
+        let inputs = interface(region.body(), plan, solve::SolveStorageClass::Input);
+        self.copy_pairs(&inputs, sources);
+        self.pending_known = known;
+        self.region_body(index, position, region, plan)?;
+        Ok(interface(
+            region.body(),
+            plan,
+            solve::SolveStorageClass::Output,
+        ))
     }
 
     fn prepare_fold_predicate(
