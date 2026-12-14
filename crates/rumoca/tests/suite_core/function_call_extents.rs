@@ -259,6 +259,60 @@ fn ordinary_runtime_tensor_arguments_bind_both_execution_policies() {
 }
 
 #[test]
+fn a_dependent_runtime_formal_checks_the_prior_descriptor_on_entry() {
+    let source = r#"
+model RuntimeDependentArgument
+  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0, n, 3);
+  end makePoints;
+
+  function reducePair
+    input Real first[:,3];
+    input Real second[size(first, 1),3];
+    input Real padded[size(first, 1) + 1,3];
+    output Real result;
+  protected
+    Real total = sum(second);
+  algorithm
+    result := sum(first) + total + sum(padded);
+  end reducePair;
+
+  function advance
+    input Integer n;
+    output Real result;
+  protected
+    Real points[:,3] = makePoints(n);
+  algorithm
+    result := reducePair(points, points, makePoints(n + 1));
+  end advance;
+
+  output Real observed = advance(if time < 0.05 then 2 else 3);
+end RuntimeDependentArgument;
+"#;
+    let compiled = Compiler::new()
+        .model("RuntimeDependentArgument")
+        .compile_str_dae(source, "RuntimeDependentArgument.mo")
+        .expect("the dependent extent is checked on entry");
+    compiled.dae.inspect(|view| {
+        let receiver = (0..view.function_count())
+            .filter_map(|index| view.function_id(index))
+            .filter_map(|id| view.function(id))
+            .find(|function| function.name().as_str().ends_with(".reducePair"))
+            .unwrap();
+        let mut statements = receiver.statements();
+        for _ in 0..2 {
+            assert!(matches!(
+                statements.next(),
+                Some(rumoca_ir_dae::FunctionStatementView::Assertion { .. })
+            ));
+        }
+    });
+}
+
+#[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()
         .model("Extents.M")

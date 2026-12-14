@@ -471,6 +471,7 @@ fn define_function<'dae>(
         (&coordinates, &functions, &certificate.values),
         &mut body,
         mutable_values,
+        (function, &certificate.runtime_formal_extents),
     )?;
     if let FunctionPlan::NativeLapack(native) = plan {
         lower_native_lapack(construction, &coordinates, &mut body, native, provenance)?;
@@ -746,7 +747,18 @@ fn assign_declaration_defaults<'dae>(
     ),
     body: &mut dae::FunctionBody<'dae>,
     mutable_values: Vec<(dae::FunctionValueId<'dae>, &rumoca_core::FunctionParam)>,
+    (function, checks): (
+        &rumoca_core::Function,
+        &[super::function_shapes::RuntimeFormalExtent],
+    ),
 ) -> Result<(), dae::DaeConstructionError> {
+    super::function_formal_extents::lower_runtime_formal_extents(
+        construction,
+        (coordinates, functions, shapes),
+        body,
+        function,
+        checks,
+    )?;
     for (value, declaration) in mutable_values {
         let Some(default) = &declaration.default else {
             continue;

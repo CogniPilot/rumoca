@@ -2,6 +2,7 @@ mod call_projection;
 mod certificate;
 mod constructor;
 mod declared_axis;
+mod dependent_formals;
 mod derivatives;
 mod expression_rules;
 mod integer_bounds;
@@ -19,6 +20,7 @@ use call_projection::project_regular_call;
 use certificate::resolve_certificate;
 use constructor::ConstructorShapeKey;
 use declared_axis::declared_axis;
+pub(super) use dependent_formals::RuntimeFormalExtent;
 use derivatives::FunctionDerivativeCertificate;
 pub(in crate::construction) use expression_rules::{
     call_free_expression_shape, call_free_target_shape,
@@ -736,6 +738,7 @@ pub(super) struct FunctionSpecializationKey {
 pub(super) struct FunctionShapeCertificate {
     pub(super) key: FunctionSpecializationKey,
     pub(super) parameters: Vec<FunctionValueShape>,
+    pub(super) runtime_formal_extents: Vec<RuntimeFormalExtent>,
     pub(super) results: Vec<FunctionValueShape>,
     pub(super) values: ShapeEnvironment,
 }
@@ -2007,19 +2010,6 @@ fn is_scalar_value(value: &EvalValue) -> bool {
     !matches!(value, EvalValue::Array(_) | EvalValue::Record(_))
 }
 
-fn concrete_extent(
-    extent: i64,
-    value: &rumoca_core::FunctionParam,
-    axis: usize,
-) -> Result<u32, ToDaeError> {
-    u32::try_from(extent).ok().ok_or_else(|| {
-        shape_error(
-            value,
-            format!("axis {} resolves to invalid extent `{extent}`", axis + 1),
-        )
-    })
-}
-
 fn shape_error(value: &rumoca_core::FunctionParam, detail: impl Into<String>) -> ToDaeError {
     ToDaeError::unsupported_flat(
         "function shape proof",
@@ -2061,6 +2051,9 @@ pub(super) fn evaluate_shape_integer(
                         span,
                     )
                 })?;
+            if let Some(axes) = values.runtime_operand_axes(array) {
+                return runtime_record_fields::fixed_size(axes, axis, span);
+            }
             let shape = expression_shape(array, values, &mut reject_shape_call)?;
             shape.get(axis).copied().map(i64::from).ok_or_else(|| {
                 ToDaeError::unsupported_flat(

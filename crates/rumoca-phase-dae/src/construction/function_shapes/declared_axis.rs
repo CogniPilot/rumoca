@@ -35,3 +35,16 @@ pub(super) fn declared_axis(
     };
     concrete_extent(extent, value, axis).map(ExtentConstraint::Fixed)
 }
+
+fn concrete_extent(
+    extent: i64,
+    value: &rumoca_core::FunctionParam,
+    axis: usize,
+) -> Result<u32, ToDaeError> {
+    u32::try_from(extent).ok().ok_or_else(|| {
+        shape_error(
+            value,
+            format!("axis {} resolves to invalid extent `{extent}`", axis + 1),
+        )
+    })
+}
