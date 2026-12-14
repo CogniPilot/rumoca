@@ -20,6 +20,22 @@ pub(super) fn collect_type_alias_subscripts(
     tree: &ast::ClassTree,
     class_def: Option<&ast::ClassDef>,
 ) -> Vec<ast::Subscript> {
+    type_alias_subscripts(tree, class_def).subscripts
+}
+
+/// Only a complete chain proves a rank. Dimension evaluation can still use
+/// the known prefix when an inherited base is unavailable.
+pub(super) struct TypeAliasSubscripts {
+    pub(super) subscripts: Vec<ast::Subscript>,
+    pub(super) resolved: bool,
+}
+
+pub(super) fn type_alias_subscripts(
+    tree: &ast::ClassTree,
+    class_def: Option<&ast::ClassDef>,
+) -> TypeAliasSubscripts {
+    let mut resolved = false;
+    let mut single_base = true;
     const MAX_DEPTH: usize = 16;
     let mut subscripts = Vec::new();
     let mut current = class_def;
@@ -44,11 +60,14 @@ pub(super) fn collect_type_alias_subscripts(
         }
 
         // Type aliases are expected to use a single base type.
+        single_base &= class.extends.len() <= 1;
         let Some(ext) = class.extends.first() else {
+            resolved = single_base;
             break;
         };
         let base_name = ext.base_name.to_string();
         if is_builtin_type(&base_name) {
+            resolved = single_base;
             break;
         }
 
@@ -58,7 +77,10 @@ pub(super) fn collect_type_alias_subscripts(
             .or_else(|| find_class_in_tree(tree, &base_name));
     }
 
-    subscripts
+    TypeAliasSubscripts {
+        subscripts,
+        resolved,
+    }
 }
 
 /// Resolve array dimensions inherited from a type alias chain.

@@ -1345,6 +1345,24 @@ fn index_array_expression_for_element(
         ast::Expression::ComponentReference(cref) => {
             index_component_reference_array_part(tree, parent_components, cref, expr, indices)
         }
+        // A product can contract axes or invoke an operator record. Its
+        // operands never imply a selector without a proven result rank.
+        ast::Expression::Binary {
+            op: rumoca_core::OpBinary::Mul,
+            ..
+        }
+        | ast::Expression::FunctionCall {
+            is_partial_application: false,
+            ..
+        } if modifier_shape::actual_rank(tree, parent_components, expr, 0)
+            .is_some_and(|rank| rank > 0 && rank >= indices.len()) =>
+        {
+            index_binding_for_element(tree, parent_components, expr, indices).map(Some)
+        }
+        ast::Expression::Binary {
+            op: rumoca_core::OpBinary::Mul,
+            ..
+        } => Ok(None),
         ast::Expression::Binary { op, lhs, rhs, span } => {
             let indexed_lhs =
                 index_array_expression_for_element(tree, parent_components, lhs, indices)?;
@@ -1391,43 +1409,54 @@ fn index_array_expression_for_element(
             args,
             span,
             is_partial_application: false,
-        } if modifier_shape::scalar_result_function(tree, comp) => {
-            let indexed = args
-                .iter()
-                .map(|arg| {
-                    index_array_expression_for_element(tree, parent_components, arg, indices)
-                })
-                .collect::<InstantiateResult<Vec<_>>>()?;
-            let indexable = indexed.iter().map(Option::is_some).collect::<Vec<_>>();
-            let Some(distribution) = modifier_shape::call_argument_distribution(
-                tree,
-                parent_components,
-                comp,
-                args,
-                &indexable,
-                indices.len(),
-            ) else {
-                return Ok(None);
-            };
-            let vectorized = distribution.contains(&modifier_shape::ArgumentDistribution::Indexed);
-            let indexed_args = args
-                .iter()
-                .zip(indexed)
-                .zip(&distribution)
-                .map(|((arg, indexed), d)| match (d, indexed) {
-                    (modifier_shape::ArgumentDistribution::Indexed, Some(indexed)) => indexed,
-                    _ => arg.clone(),
-                })
-                .collect();
-            Ok(vectorized.then(|| ast::Expression::FunctionCall {
-                comp: comp.clone(),
-                args: indexed_args,
-                span: *span,
-                is_partial_application: false,
-            }))
+        } if modifier_shape::function_result_shape(tree, comp)
+            .is_some_and(|shape| shape.rank == 0) =>
+        {
+            index_vectorized_call(tree, parent_components, comp, args, *span, indices)
         }
         _ => Ok(None),
     }
+}
+
+fn index_vectorized_call(
+    tree: &ast::ClassTree,
+    parent_components: &IndexMap<String, ast::Component>,
+    comp: &ast::ComponentReference,
+    args: &[ast::Expression],
+    span: rumoca_core::Span,
+    indices: &[i64],
+) -> InstantiateResult<Option<ast::Expression>> {
+    let indexed = args
+        .iter()
+        .map(|arg| index_array_expression_for_element(tree, parent_components, arg, indices))
+        .collect::<InstantiateResult<Vec<_>>>()?;
+    let indexable = indexed.iter().map(Option::is_some).collect::<Vec<_>>();
+    let Some(distribution) = modifier_shape::call_argument_distribution(
+        tree,
+        parent_components,
+        comp,
+        args,
+        &indexable,
+        indices.len(),
+    ) else {
+        return Ok(None);
+    };
+    let vectorized = distribution.contains(&modifier_shape::ArgumentDistribution::Indexed);
+    let indexed_args = args
+        .iter()
+        .zip(indexed)
+        .zip(&distribution)
+        .map(|((arg, indexed), d)| match (d, indexed) {
+            (modifier_shape::ArgumentDistribution::Indexed, Some(indexed)) => indexed,
+            _ => arg.clone(),
+        })
+        .collect();
+    Ok(vectorized.then(|| ast::Expression::FunctionCall {
+        comp: comp.clone(),
+        args: indexed_args,
+        span,
+        is_partial_application: false,
+    }))
 }
 
 fn index_component_reference_array_part(
