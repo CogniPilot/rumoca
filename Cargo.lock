@@ -4589,6 +4589,7 @@ dependencies = [
  "faer",
  "indexmap 2.14.0",
  "nalgebra",
+ "proptest",
  "rumoca-core",
  "rumoca-ir-solve",
  "serde",
