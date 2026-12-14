@@ -4,7 +4,11 @@ Compare the four published OpenJFEM SOL 101 cantilever decks with the existing R
 
 See the [full OpenJFEM case inventory and Rumoca coverage](./COVERAGE.md) for the remaining published analyses.
 
-## CPU benchmark
+## Native startup
+
+On the 32-element case, a fresh Rumoca process with a prepared dependency selection returned the first checked result in **0.568 s**. A fresh OpenJFEM/Julia process with a prepared package depot took **10.975 s** in the same-core comparison. In a separate matched-build test with an empty Rumoca compiler cache, the median fell from **9.634 s to 7.485 s** across three fresh processes per build. All six first-run attempts checked the full library root and matched the signed results and diagnostics.
+
+## Historical CPU benchmark
 
 Both solvers passed ACA01's 0.5% tolerance on the 4-, 8-, 16- and 32-element meshes. They agree to the displayed precision at +1.142857 mm tip displacement, +0.857143 mrad tip rotation and −0.200000 N·m root reaction. The largest absolute relative error across those outputs was about 0.0000015%. OpenJFEM rounds the deck load to single precision during parsing.
 
@@ -27,9 +31,9 @@ The benchmark covers planar linear static bending and these two tool workflows. 
 
 The historical native Rumoca executable has SHA-256 `386a685bf49cea789e15a95547ed72b17e6f1bd657c9f1a01ffcb3180e9b18e1`. The official x86-64 Julia archive has SHA-256 `0f2e18c8dea60a2c8711d089cd9612f7a8df394b89e5208096fe5867647e0908`. [Deck and Julia lockfile checksums](./openjfem-inputs.sha256)
 
-The interactive guide uses a persistent CPU WebAssembly session. After setup, 50 Chromium slider updates measured a median of **0.85 ms** for setting the input and reading the solved nodal values (0.50–1.30 ms). The complete input handler through drawing the contour took **1.10 ms** (0.80–1.70 ms). Observing the rendered update after two animation-frame callbacks took **33.10 ms** (32.80–33.40 ms). The visible compute-time readout measures the first interval. The 0.637 ms value in the paired table is the native CLI round trip for three requested values.
+The earlier guide measurement used the persistent CPU WebAssembly configuration. After setup, 50 Chromium slider updates measured a median of **0.85 ms** for setting the input and reading the solved nodal values (0.50–1.30 ms). The complete input handler through drawing the contour took **1.10 ms** (0.80–1.70 ms). Observing the rendered update after two animation-frame callbacks took **33.10 ms** (32.80–33.40 ms). The visible compute-time readout measures the first interval. The 0.637 ms value in the paired table is the native CLI round trip for three requested values.
 
-## Startup and source loading
+## Historical startup and source loading
 
 A separate 32-element profile timed the same first-result request on the same CPU. The table gives medians in seconds over three instrumented processes. Phase medians are computed independently.
 
@@ -97,7 +101,7 @@ RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 "$RUMOCA_BIN" sim bench 
 
 The pinned OpenJFEM repository supplies the decks and its `Project.toml` and `Manifest.toml`. It remains an external AGPL-3.0 checkout. The Modelica model and benchmark driver are independent Rumoca code. [OpenJFEM license](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/LICENSE) · [Euler–Bernoulli beam formulation](https://teachbooks.tudelft.nl/computational-modelling/structural_linear/euler_bernouilli.html)
 
-To repeat the five-file checkout comparison, use the prepared directory and Julia shell above. This benchmark configuration exercises the focused source set. Pass `examples/simulation/rumoca-scenario.aca01.toml` to measure the guide's library-root configuration.
+To repeat the five-file checkout comparison, use the prepared directory and Julia shell above. This benchmark configuration exercises the focused source set. Pass `examples/simulation/rumoca-scenario.aca01.toml` to measure the native benchmark's full-library configuration.
 
 ```sh
 tools=infra/modelica_models/tools/fea_bench
