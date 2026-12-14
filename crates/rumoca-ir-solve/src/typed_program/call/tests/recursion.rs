@@ -392,15 +392,7 @@ fn host_workspace_reserves_the_larger_directional_frame() {
     .unwrap();
     let owner = &table.owners()[0];
     for body in [owner.body(), owner.directional().unwrap().body()] {
-        let request = body.storage_plan().frame_cell_request().unwrap();
-        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
-        let request = body.host_workspace_request(&offsets, extent).unwrap();
-        let [shared, isolated] = request
-            .frames()
-            .map(|frame| crate::workspace_ranges::fixture_first_fit(frame.lifetimes()));
-        request
-            .check([(&shared.0, shared.1), (&isolated.0, isolated.1)])
-            .unwrap();
+        place_host_frames(body);
     }
     let primal = owner.body().host_frame_bytes().unwrap();
     let directional = owner
@@ -421,4 +413,45 @@ fn host_workspace_reserves_the_larger_directional_frame() {
     let larger = directional + 8;
     let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger]).unwrap();
     assert_eq!(table.host_workspace_bytes(&frames), Ok(larger as usize));
+}
+
+#[test]
+fn recursive_host_workspace_reserves_the_largest_specialized_member_at_each_depth() {
+    let table = mutual_table();
+    let [group] = table.recursive_groups() else {
+        panic!("one recursive group");
+    };
+    let mut largest_ordinary = 0;
+    for owner in table.owners() {
+        place_host_frames(owner.body());
+        largest_ordinary = largest_ordinary.max(owner.body().host_workspace_bytes().unwrap());
+        if let Some(directional) = owner.directional() {
+            place_host_frames(directional.body());
+            largest_ordinary =
+                largest_ordinary.max(directional.body().host_workspace_bytes().unwrap());
+        }
+    }
+
+    let largest_specialized = largest_ordinary + 16;
+    let frames =
+        crate::SpecializedFrames::from_linked_owners(&table, vec![0, 0, largest_specialized])
+            .unwrap();
+    assert_eq!(
+        table.host_workspace_bytes(&frames),
+        Ok(group.depth_limit() as usize * largest_specialized as usize)
+    );
+}
+
+fn place_host_frames(program: &crate::TypedProgram) {
+    super::super::recursion::visit_programs(program, &mut |body| {
+        let request = body.storage_plan().frame_cell_request().unwrap();
+        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
+        let request = body.host_workspace_request(&offsets, extent).unwrap();
+        let [shared, isolated] = request
+            .frames()
+            .map(|frame| crate::workspace_ranges::fixture_first_fit(frame.lifetimes()));
+        request
+            .check([(&shared.0, shared.1), (&isolated.0, isolated.1)])
+            .unwrap();
+    });
 }
