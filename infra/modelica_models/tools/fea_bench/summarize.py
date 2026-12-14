@@ -28,6 +28,17 @@ def timing(rows, tool, mesh, phase):
 def main():
     file = Path(sys.argv[1])
     rows = [json.loads(line) for line in file.read_text().splitlines()]
+    if samples(rows, "scenario", 32, "cold"):
+        print("| ACA01 n32 startup path | Median (min–max), s | OpenJFEM median / path median |")
+        print("|---|---:|---:|")
+        julia = statistics.median(row["elapsed_ns"] for row in samples(rows, "openjfem", 32, "cold"))
+        for tool, label in (("rumoca", "Rumoca first-result session"),
+                            ("openjfem", "Julia / OpenJFEM first result"),
+                            ("scenario", "Rumoca scenario through CSV readback")):
+            values = [row["elapsed_ns"] / 1e9 for row in samples(rows, tool, 32, "cold")]
+            ratio = julia / (statistics.median(values) * 1e9)
+            print(f"| {label} | {interval(values, 3)} | {ratio:.2f}× |")
+        return
     meshes = sorted({row["elements"] for row in rows})
     print("| Elements | Rumoca cold, s | OpenJFEM cold, s | Rumoca load update, ms | OpenJFEM load update, ms |")
     print("|---:|---:|---:|---:|---:|")

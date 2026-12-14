@@ -2,6 +2,7 @@
 """Time ACA01 cold processes and changed-load requests on one pinned Linux CPU."""
 
 import argparse
+import csv
 import gc
 import json
 import math
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import tomllib
 
 OUTPUTS = ["tipDisplacement", "tipRotation", "rootMoment"]
 EI = 70e9 * 3.33333333333e-9
@@ -43,17 +45,28 @@ def check(tool, load, raw):
     return values
 
 
-def run_session(args, tool, elements, sample, directory):
-    model = directory / "ACA01.mo"
+def bench_environment(args):
     env = os.environ.copy()
+    if args.scenario:
+        env.pop("MODELICAPATH", None)
     env.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
                 "RAYON_NUM_THREADS": "1", "JULIA_NUM_THREADS": "1",
                 "JULIA_NUM_GC_THREADS": "1", "JULIA_PKG_PRECOMPILE_AUTO": "0",
                 "JULIA_DEPOT_PATH": str(args.depot)})
+    return env
+
+
+def run_session(args, tool, elements, sample, directory):
     if tool == "rumoca":
-        command = [str(args.rumoca), "sim", "--source-root", str(args.source_root),
-                   str(model), "--model", "ACA01", "--t-end", "0.001", "--dt", "0.001",
+        sim = args.scenario_sim
+        command = [str(args.rumoca), "sim", str(args.model if args.scenario else directory / "ACA01.mo"),
+                   "--model", "ACA01", "--t-end", str(sim.get("t_end", 0.001)),
+                   "--dt", str(sim.get("dt", 0.001)),
                    "--cache-dir", str(args.cache), "--serve-stdio", "--input", "tipForce=0.1"]
+        for source_root in args.source_roots:
+            command.extend(("--source-root", str(source_root)))
+        if "solver" in sim:
+            command.extend(("--solver", sim["solver"]))
     else:
         deck = args.openjfem / f"validation/cases/ACA01/cantilever_sol101_n{elements:02d}.bdf"
         command = [str(args.julia), "--startup-file=no", "--threads=1", "--gcthreads=1",
@@ -61,6 +74,7 @@ def run_session(args, tool, elements, sample, directory):
                    str(deck), str(elements)]
 
     read_values = protocol("values", names=OUTPUTS)
+    env = bench_environment(args)
     with (directory / f"{tool}-{sample}.log").open("w") as log:
         start = time.perf_counter_ns()
         with subprocess.Popen(["taskset", "-c", str(args.cpu), *command], cwd=directory,
@@ -99,6 +113,25 @@ def run_session(args, tool, elements, sample, directory):
     return rows
 
 
+def run_scenario(args, elements, sample, directory):
+    result = directory / f"scenario-{sample}.csv"
+    command = [str(args.rumoca), "sim", "-c", str(args.scenario),
+               "--cache-dir", str(args.cache), "-o", str(result)]
+    env = bench_environment(args)
+    with (directory / f"scenario-{sample}.log").open("w") as log:
+        start = time.perf_counter_ns()
+        subprocess.run(["taskset", "-c", str(args.cpu), *command],
+                       env=env, cwd=directory,
+                       stdout=log, stderr=log, check=True)
+        with result.open(newline="") as stream:
+            first = next(csv.DictReader(stream))
+        stop = time.perf_counter_ns()
+    values = [float(first[name]) for name in OUTPUTS]
+    return [dict(tool="scenario", elements=elements, sample=sample, phase="cold",
+                 request=0, load=0.1, elapsed_ns=stop - start,
+                 common_values=check("rumoca", 0.1, values), reply={"values": values})]
+
+
 def row(tool, elements, sample, phase, request, load, result, elapsed_ns):
     if tool == "rumoca" and result.get("event") != "values":
         raise RuntimeError(result)
@@ -109,18 +142,38 @@ def row(tool, elements, sample, phase, request, load, result, elapsed_ns):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("rumoca", "source-root", "julia", "depot", "openjfem", "out", "cache"):
+    for name in ("rumoca", "julia", "depot", "openjfem", "out", "cache"):
         parser.add_argument(f"--{name}", type=lambda value: Path(value).resolve(), required=True)
+    sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--source-root", dest="source_roots",
+                         type=lambda value: Path(value).resolve(), action="append")
+    sources.add_argument("--scenario", type=lambda value: Path(value).resolve(),
+                         help="read the ACA01 n32 scenario's source roots and also time its CSV command")
     default_model = Path(__file__).resolve().parents[4] / "examples/models/ACA01.mo"
-    parser.add_argument("--model", type=lambda value: Path(value).resolve(), default=default_model)
+    parser.add_argument("--model", type=lambda value: Path(value).resolve())
     parser.add_argument("--cpu", type=int, required=True)
-    parser.add_argument("--meshes", type=int, nargs="+", choices=(4, 8, 16, 32), default=[32, 4, 8, 16])
+    parser.add_argument("--meshes", type=int, nargs="+", choices=(4, 8, 16, 32))
     parser.add_argument("--cold", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=8)
     parser.add_argument("--requests", type=int, default=50)
     args = parser.parse_args()
     if args.cpu not in os.sched_getaffinity(0):
         parser.error("CPU is outside the allowed affinity mask")
+    args.scenario_sim = {}
+    if args.scenario:
+        if args.model or args.meshes not in (None, [32]):
+            parser.error("--scenario uses the model from its configuration and the n32 deck")
+        with args.scenario.open("rb") as file:
+            config = tomllib.load(file)
+        if config["model"]["name"] != "ACA01":
+            parser.error("--scenario expects the ACA01 cantilever")
+        args.model = (args.scenario.parent / config["model"]["file"]).resolve()
+        args.source_roots = [(args.scenario.parent / root).resolve() for root in config["source_roots"]]
+        args.scenario_sim = config["sim"]
+        args.meshes = [32]
+    else:
+        args.model = args.model or default_model
+        args.meshes = args.meshes or [32, 4, 8, 16]
     args.out.mkdir(parents=True, exist_ok=False)
     args.cache.mkdir(parents=True, exist_ok=True)
     source = args.model.read_text()
@@ -132,12 +185,19 @@ def main():
         for elements in args.meshes:
             directory = args.out / f"n{elements}"
             directory.mkdir()
-            (directory / "ACA01.mo").write_text(source.replace(element_binding,
-                                                               f"elements(min=1)={elements}"))
+            if not args.scenario:
+                (directory / "ACA01.mo").write_text(source.replace(element_binding,
+                                                                   f"elements(min=1)={elements}"))
+            tools = ["openjfem", "rumoca"]
+            if args.scenario:
+                tools.append("scenario")
             for sample in range(args.cold):
-                tools = ("openjfem", "rumoca") if sample % 2 == 0 else ("rumoca", "openjfem")
-                for tool in tools:
-                    rows = run_session(args, tool, elements, sample, directory)
+                order = tools if sample % 2 == 0 else reversed(tools)
+                for tool in order:
+                    if tool == "scenario":
+                        rows = run_scenario(args, elements, sample, directory)
+                    else:
+                        rows = run_session(args, tool, elements, sample, directory)
                     for entry in rows:
                         output.write(json.dumps(entry) + "\n")
                     print(f"{tool:8s} n={elements:2d} run={sample + 1}"

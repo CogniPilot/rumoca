@@ -29,7 +29,7 @@ The historical native Rumoca executable has SHA-256 `386a685bf49cea789e15a95547e
 
 The interactive guide uses a persistent CPU WebAssembly session. After setup, 50 Chromium slider updates measured a median of **0.85 ms** for setting the input and reading the solved nodal values (0.50–1.30 ms). The complete input handler through drawing the contour took **1.10 ms** (0.80–1.70 ms). Observing the rendered update after two animation-frame callbacks took **33.10 ms** (32.80–33.40 ms). The visible compute-time readout measures the first interval. The 0.637 ms value in the paired table is the native CLI round trip for three requested values.
 
-## Why the first Rumoca solve takes longer
+## Startup and source loading
 
 A separate 32-element profile timed the same first-result request on the same CPU. The table gives medians in seconds over three instrumented processes. Phase medians are computed independently.
 
@@ -45,7 +45,17 @@ A separate 32-element profile timed the same first-result request on the same CP
 
 The full Rumoca library spent most of its time restoring and registering the source root and translating the reachable model to DAE. The focused run used the same executable and the same `cantilever` and `solveBandedSPD` functions. It returned identical signed displacement, rotation and reaction. It supplied only the package declarations and the two functions ACA01 needs. This reduces setup for the small model. OpenJFEM's dominant measured startup phase was loading its Julia packages.
 
-In the separate Rumoca preparation profile, DAE-to-Solve lowering took 0.120 s and backend construction took 0.213 s. The normal CLI combines session preparation and initial evaluation before its protocol handshake. The staged measurements above retain that boundary. The 0.491 s focused result is a source-loading experiment. The main table uses the full library root.
+In the separate Rumoca preparation profile, DAE-to-Solve lowering took 0.120 s and backend construction took 0.213 s. The normal CLI combines session preparation and initial evaluation before its protocol handshake. The staged measurements above retain that boundary. The main table uses the full library root.
+
+Two additional runs used five fresh processes per command on the same CPU. Every process checked the same three signed outputs. The first-result comparison stops when the controller reads the three outputs from each tool. The scenario command includes simulation to the end of its 1 ms window, CSV export and reading back its first row.
+
+| ACA01 n32 launch path | Standalone entry experiment, s | Checkout scenario experiment, s |
+|---|---:|---:|
+| Rumoca first-result session, five source files | 0.897 (0.421–1.193) | 1.670 (1.504–1.742) |
+| Julia / OpenJFEM first result | 10.344 (7.622–12.350) | 12.464 (11.846–16.315) |
+| Rumoca five-file scenario through CSV readback | 1.143 (0.780–1.362) | 1.418 (0.974–2.443) |
+
+The standalone session ran an isolated copy of ACA01 with the CLI's default solver selection. In that run it returned the first result 11.5× sooner than OpenJFEM. The checkout run used the scenario's `rk-like` setting and the model in its original directory, which the CLI treats as a compile unit with neighboring sources. The first-result session was 7.47× faster in that run. The ordinary CSV commands were 9.05× and 8.79× faster in the two runs. Both runs used an existing Rumoca artifact cache and Julia's shipped system image and prepared package depot. Installation and package precompilation were outside the timer. The checkout run overlapped a docs cache build on other cores.
 
 ## Rerun on Linux x86-64
 
@@ -86,6 +96,19 @@ RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 taskset -c 2 "$RUMOCA_BIN" sim bench 
 ```
 
 The pinned OpenJFEM repository supplies the decks and its `Project.toml` and `Manifest.toml`. It remains an external AGPL-3.0 checkout. The Modelica model and benchmark driver are independent Rumoca code. [OpenJFEM license](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/blob/010de94a81ef92e822404dd8467a87a68df564e1/LICENSE) · [Euler–Bernoulli beam formulation](https://teachbooks.tudelft.nl/computational-modelling/structural_linear/euler_bernouilli.html)
+
+To repeat the five-file checkout comparison, use the prepared directory and Julia shell above. This benchmark configuration exercises the focused source set. Pass `examples/simulation/rumoca-scenario.aca01.toml` to measure the guide's library-root configuration.
+
+```sh
+tools=infra/modelica_models/tools/fea_bench
+python3 "$tools/compare.py" \
+  --scenario "$tools/rumoca-scenario.aca01-focused.toml" \
+  --rumoca "$RUMOCA_BIN" --julia "$(command -v julia)" \
+  --openjfem "$FEA_BENCH_RUN/OpenJFEM" --depot "$FEA_BENCH_RUN/depot" \
+  --cache "$FEA_BENCH_RUN/rumoca-cache" --out "$FEA_BENCH_RUN/focused-startup" \
+  --cpu 2 --cold 5 --requests 0
+python3 "$tools/summarize.py" "$FEA_BENCH_RUN/focused-startup/samples.jsonl"
+```
 
 ## Run the upstream validation protocol
 

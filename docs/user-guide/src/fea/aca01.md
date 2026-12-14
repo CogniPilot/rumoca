@@ -118,11 +118,10 @@ The model gives the same static solution at each output time. Read `tipDisplacem
 
 ## Reproduce the solve
 
-The browser and the terminal command below use the same Modelica model with a runtime tip-force input.
+The browser and terminal use the same Modelica model with a runtime tip-force input. The scenario points to the Rumoca library. The guide build uses the compiler to identify the source files ACA01 needs and stages them as a parsed cache for the first run. After you edit the model, the browser loads the library so it can resolve any new dependencies.
 
 ```sh
-rumoca sim --source-root modelica/Rumoca examples/models/ACA01.mo --model ACA01 \
-  --t-end 0.001 --dt 0.001 -o aca01.csv
+rumoca sim -c examples/simulation/rumoca-scenario.aca01.toml -o aca01.csv
 ```
 
 The [ACA01 benchmark](https://github.com/CogniPilot/rumoca/tree/main/infra/modelica_models/tools/fea_bench) includes the OpenJFEM rerun, input revisions, numerical checks and CPU timings.
