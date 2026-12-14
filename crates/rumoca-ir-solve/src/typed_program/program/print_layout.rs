@@ -146,7 +146,6 @@ impl Serialize for TypedProgram {
             arithmetic: &'a SolveArithmeticProfile,
             slots: &'a [SolveSlot],
             register_types: &'a [SolveValueType],
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
             runtime_tensor_inputs: &'a [crate::SolveRuntimeTensorType],
             operations: &'a [SolveSpannedOperation],
             assigned_states: &'a AssignedStateLayout,

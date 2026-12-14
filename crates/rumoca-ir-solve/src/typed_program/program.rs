@@ -562,7 +562,6 @@ pub enum SolveOperation {
         state_arguments: Box<[SolveAssignedStateId]>,
         /// Assigned states the owner returns, in its state-output order.
         state_destinations: Box<[SolveAssignedStateId]>,
-        #[serde(skip_serializing_if = "<[_]>::is_empty")]
         runtime_arguments: Box<[SolveRuntimeTensorId]>,
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         runtime_destinations: Box<[SolveRuntimeTensorId]>,

@@ -9,7 +9,6 @@ pub(in crate::typed_program) struct TypedProgramWire {
     pub(super) arithmetic: SolveArithmeticProfile,
     pub(super) slots: Vec<SolveSlotWire>,
     pub(super) register_types: Vec<SolveValueType>,
-    #[serde(default)]
     runtime_tensor_inputs: Box<[SolveRuntimeTensorType]>,
     pub(super) operations: Vec<SolveSpannedOperationWire>,
     assigned_states: AssignedStateLayoutWire,
@@ -282,7 +281,6 @@ enum SolveOperationWire {
         destinations: Box<[SolveRegisterId]>,
         state_arguments: Box<[SolveAssignedStateId]>,
         state_destinations: Box<[SolveAssignedStateId]>,
-        #[serde(default)]
         runtime_arguments: Box<[SolveRuntimeTensorId]>,
         #[serde(default)]
         runtime_destinations: Box<[SolveRuntimeTensorId]>,

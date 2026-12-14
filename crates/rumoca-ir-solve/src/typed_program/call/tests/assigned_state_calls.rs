@@ -98,3 +98,28 @@ fn a_call_with_other_states_is_refused() {
     call_operation(&mut forged)["state_destinations"] = serde_json::json!([0]);
     assert!(serde_json::from_value::<SolvePureCallTable>(forged).is_err());
 }
+
+#[test]
+fn call_table_requires_explicit_runtime_tensor_arguments() {
+    let table = state_call_table();
+    let mut wire = serde_json::to_value(&table).unwrap();
+    assert_eq!(
+        call_operation(&mut wire)["runtime_arguments"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        serde_json::from_value::<SolvePureCallTable>(wire.clone()).unwrap(),
+        table
+    );
+    call_operation(&mut wire)
+        .as_object_mut()
+        .unwrap()
+        .remove("runtime_arguments");
+    let error = serde_json::from_value::<SolvePureCallTable>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing field `runtime_arguments`"),
+        "{error}"
+    );
+}
