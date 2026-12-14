@@ -43,8 +43,26 @@ pub(super) fn resolve_certificate(
     // formal's dimension read an earlier formal — both its shape and, for a
     // dimension-typed scalar, its proven value.
     for (ordinal, (parameter, actual)) in function.inputs.iter().zip(&key.inputs).enumerate() {
-        let shape = resolve_declared_shape(parameter, Some(actual), None, &values)?;
         let name = VarName::new(&parameter.name);
+        let shape = match actual {
+            FunctionValueShape::Fixed(actual) => {
+                resolve_declared_shape(parameter, Some(actual), None, &values)?
+            }
+            FunctionValueShape::Runtime(actual) => {
+                let mut declared = runtime_record_fields::field_axes(parameter, &values)?;
+                runtime_record_fields::check_field_axes(parameter, &declared, actual)?;
+                for (axis, supplied) in declared
+                    .iter_mut()
+                    .zip(actual.iter())
+                    .filter(|(axis, _)| **axis == ExtentConstraint::Flexible)
+                {
+                    *axis = *supplied;
+                }
+                values.bind_runtime_axes(name, declared.clone());
+                parameters.push(FunctionValueShape::Runtime(declared));
+                continue;
+            }
+        };
         match key.input_values.get(ordinal).copied().flatten() {
             Some(ProvenValue::IntegerRange { lower, upper }) if shape.is_empty() => {
                 values.bind_integer_bounds(name, lower, upper);
@@ -57,7 +75,7 @@ pub(super) fn resolve_certificate(
         bind_record_fields(flat, parameter, None, None, &mut values, &mut |_, _| {
             Ok(None)
         })?;
-        parameters.push(shape);
+        parameters.push(FunctionValueShape::Fixed(shape));
     }
     let assigned = assigned_function_targets(&function.body);
     let record_sources = RecordFieldSources {
@@ -297,7 +315,7 @@ fn certify_result_call<'analysis>(
     reject_function_partial_application(Some(callee.inputs.len()), name, args, span)?;
     let inputs = args
         .iter()
-        .map(|argument| analysis.expression_shape(argument, values))
+        .map(|argument| analysis.value_shape(argument, values))
         .collect::<Result<Vec<_>, _>>()?;
     let input_values = analysis.proven_input_values(name.var_name(), args, values);
     let call = project_regular_call(name, callee, &inputs, &input_values, span)?;

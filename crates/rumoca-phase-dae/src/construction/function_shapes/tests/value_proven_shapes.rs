@@ -334,7 +334,10 @@ fn vector_body_proves_the_checked_product_as_one_extent() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.parameters, vec![vec![1, 3, 1]]);
+    assert_eq!(
+        certificate.parameters,
+        vec![FunctionValueShape::Fixed(vec![1, 3, 1])]
+    );
     assert_eq!(certificate.fixed_results(), vec![vec![3]]);
 }
 
@@ -365,7 +368,10 @@ fn msl_planar_rotation_outer_product_proves_a_compact_matrix_shape() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.parameters, vec![vec![3]]);
+    assert_eq!(
+        certificate.parameters,
+        vec![FunctionValueShape::Fixed(vec![3])]
+    );
     assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
@@ -393,7 +399,10 @@ fn msl_inertia_diagonal_proves_a_compact_square_shape() {
     let [certificate] = analysis.certificates() else {
         panic!("one call has one specialization")
     };
-    assert_eq!(certificate.parameters, vec![vec![3]]);
+    assert_eq!(
+        certificate.parameters,
+        vec![FunctionValueShape::Fixed(vec![3])]
+    );
     assert_eq!(certificate.fixed_results(), vec![vec![3, 3]]);
 }
 
@@ -1094,7 +1103,7 @@ fn an_external_object_input_carries_no_tangent_while_a_real_input_does() {
     assert_eq!(specialized.key.function, VarName::new("f_der"));
     assert_eq!(
         specialized.key.inputs,
-        vec![Vec::<u32>::new(), Vec::<u32>::new(), Vec::<u32>::new()],
+        vec![FunctionValueShape::Fixed(Vec::new()); 3],
         "the ExternalObject `tableID` gains no tangent while the Real `u` does, so the specialized signature is (tableID, u, der_u)"
     );
 }

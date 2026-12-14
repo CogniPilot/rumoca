@@ -154,6 +154,62 @@ end RuntimeResultLocals;
 }
 
 #[test]
+fn ordinary_runtime_tensor_arguments_keep_the_formal_axes_in_dae() {
+    let source = r#"
+model RuntimeDescriptorArgument
+  function makePoints
+    input Integer n;
+    output Real points[:,:];
+  algorithm
+    points := fill(2.0, n, if n == 2 then 3 else 4);
+  end makePoints;
+
+  function reducePoints
+    input Real points[:,3];
+    output Real result;
+  algorithm
+    result := sum(points) + size(points, 1);
+  end reducePoints;
+
+  function advance
+    input Integer n;
+    output Real result;
+  protected
+    Real points[:,:] = makePoints(n);
+  algorithm
+    result := reducePoints(points);
+  end advance;
+
+  output Real observed = advance(if time < 0.05 then 2 else 3);
+end RuntimeDescriptorArgument;
+"#;
+    let compiled = Compiler::new()
+        .model("RuntimeDescriptorArgument")
+        .compile_str_dae(source, "RuntimeDescriptorArgument.mo")
+        .expect("the call receives a descriptor and preserves the declared width");
+    let serialized = serde_json::to_string(&compiled.dae).unwrap();
+    let replayed: rumoca_ir_dae::Dae = serde_json::from_str(&serialized).unwrap();
+    replayed.inspect(|view| {
+        let receiver = (0..view.function_count())
+            .filter_map(|index| view.function_id(index))
+            .filter_map(|id| view.function(id))
+            .find(|function| function.name().as_str().ends_with(".reducePoints"))
+            .expect("the receiving function is declared");
+        let parameter = receiver.parameter_types().iter().next().unwrap();
+        assert_eq!(
+            view.value_type(parameter).unwrap().runtime_axes(),
+            Some(
+                [
+                    rumoca_core::ExtentConstraint::Flexible,
+                    rumoca_core::ExtentConstraint::Fixed(3),
+                ]
+                .as_slice()
+            )
+        );
+    });
+}
+
+#[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()
         .model("Extents.M")

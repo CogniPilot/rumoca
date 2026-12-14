@@ -539,7 +539,10 @@ fn nested_structural_constructor_proves_a_field_inside_a_regular_call() {
         panic!("only the ordinary outer call owns a function specialization")
     };
     assert_eq!(read.key.function, VarName::new("read"));
-    assert_eq!(read.parameters, vec![Vec::<u32>::new()]);
+    assert_eq!(
+        read.parameters,
+        vec![FunctionValueShape::Fixed(Vec::<u32>::new())]
+    );
     assert_eq!(read.fixed_results(), vec![Vec::<u32>::new()]);
 }
 
@@ -684,9 +687,15 @@ fn reachable_calls_receive_distinct_concrete_shape_certificates() {
     let analysis = FunctionShapeAnalysis::analyze(&model, &EvalContext::new()).unwrap();
     let certificates = analysis.certificates();
     assert_eq!(certificates.len(), 2);
-    assert_eq!(certificates[0].parameters, vec![vec![2]]);
+    assert_eq!(
+        certificates[0].parameters,
+        vec![FunctionValueShape::Fixed(vec![2])]
+    );
     assert_eq!(certificates[0].fixed_results(), vec![vec![2]]);
-    assert_eq!(certificates[1].parameters, vec![vec![3]]);
+    assert_eq!(
+        certificates[1].parameters,
+        vec![FunctionValueShape::Fixed(vec![3])]
+    );
     assert_eq!(certificates[1].fixed_results(), vec![vec![3]]);
 }
 
@@ -703,7 +712,10 @@ fn empty_array_call_has_a_zero_extent_shape_certificate() {
     let [certificate] = analysis.certificates() else {
         panic!("empty array call should have one shape certificate");
     };
-    assert_eq!(certificate.parameters, vec![vec![0]]);
+    assert_eq!(
+        certificate.parameters,
+        vec![FunctionValueShape::Fixed(vec![0])]
+    );
     assert_eq!(certificate.fixed_results(), vec![vec![0]]);
 }
 
@@ -793,7 +805,10 @@ fn scalar_function_vectorization_keeps_one_scalar_specialization() {
     let [certificate] = analysis.certificates() else {
         panic!("one vectorized call reuses one scalar specialization")
     };
-    assert_eq!(certificate.parameters, vec![Vec::<u32>::new()]);
+    assert_eq!(
+        certificate.parameters,
+        vec![FunctionValueShape::Fixed(Vec::<u32>::new())]
+    );
     assert_eq!(certificate.fixed_results(), vec![Vec::<u32>::new()]);
     assert_eq!(
         analysis
@@ -827,7 +842,10 @@ fn array_formal_vectorization_preserves_trailing_element_shape() {
     model.add_equation(exact_call("f", instance, vec![matrix(2, 3, span)], span));
 
     let analysis = FunctionShapeAnalysis::analyze(&model, &EvalContext::new()).unwrap();
-    assert_eq!(analysis.certificates()[0].parameters, vec![vec![3]]);
+    assert_eq!(
+        analysis.certificates()[0].parameters,
+        vec![FunctionValueShape::Fixed(vec![3])]
+    );
     assert_eq!(
         analysis
             .expression_shape(&model.equations[0].residual, analysis.model_values())
@@ -865,7 +883,10 @@ fn multi_axis_vectorization_broadcasts_non_vectorized_inputs() {
     assert_eq!(call.vectorized_inputs, vec![true, false]);
     assert_eq!(
         analysis.certificates()[0].parameters,
-        vec![Vec::<u32>::new(), Vec::new()]
+        vec![
+            FunctionValueShape::Fixed(Vec::new()),
+            FunctionValueShape::Fixed(Vec::new())
+        ]
     );
     assert_eq!(
         analysis

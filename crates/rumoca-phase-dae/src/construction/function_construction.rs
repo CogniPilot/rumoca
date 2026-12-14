@@ -245,39 +245,27 @@ fn function_signature<'dae>(
     let certificate = &shapes.certificates()[specialization];
     let function = &flat.functions[&certificate.key.function];
     let declaration = dae::DaeProvenance::source(function.span)?;
-    let parameters = function
-        .inputs
-        .iter()
-        .zip(&certificate.parameters)
-        .map(|(parameter, shape)| {
-            function_value_type(
-                construction,
-                flat,
-                parameter,
-                shape,
-                &mut HashSet::new(),
-                Some((&certificate.values, &parameter.name)),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let results = function
-        .outputs
-        .iter()
-        .zip(&certificate.results)
-        .map(|(result, shape)| match shape {
-            FunctionValueShape::Fixed(shape) => function_value_type(
-                construction,
-                flat,
-                result,
-                shape,
-                &mut HashSet::new(),
-                Some((&certificate.values, &result.name)),
-            ),
-            FunctionValueShape::Runtime(axes) => {
-                runtime_function_value_type(construction, flat, result, axes)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut values = |parameters: &[rumoca_core::FunctionParam], shapes: &[FunctionValueShape]| {
+        parameters
+            .iter()
+            .zip(shapes)
+            .map(|(parameter, shape)| match shape {
+                FunctionValueShape::Fixed(shape) => function_value_type(
+                    construction,
+                    flat,
+                    parameter,
+                    shape,
+                    &mut HashSet::new(),
+                    Some((&certificate.values, &parameter.name)),
+                ),
+                FunctionValueShape::Runtime(axes) => {
+                    runtime_function_value_type(construction, flat, parameter, axes)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let parameters = values(&function.inputs, &certificate.parameters)?;
+    let results = values(&function.outputs, &certificate.results)?;
     Ok(
         dae::FunctionSignature::new(function.name.clone(), parameters, results, declaration)
             .with_inline(function.inline)
