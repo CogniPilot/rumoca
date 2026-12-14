@@ -849,9 +849,7 @@ fn register_template_filters(env: &mut Environment<'static>) {
     env.add_filter("xml_escape", xml_escape_filter);
     env.add_filter("xs_double", xs_double_filter);
     env.add_filter("c_hex_real", c_hex_real);
-    // An MLIR float attribute in the issued row format: binary64 prints the
-    // value as it always has; binary32 prints its exact bit pattern.
-    env.add_filter("mlir_real", mlir_real_filter);
+    env.add_filter("binary32_nibbles", binary32_nibbles);
     // Declared-range decisions in a target's own numeric domain: a template
     // picks the domain its type denotes, Rust owns whether that bound is
     // unbounded (`none`), representable (literal text), or unrepresentable
@@ -1600,30 +1598,16 @@ pub use solve_block_renderer::SolveBlockTemplateRenderer;
 pub use solve_renderer::SolveTemplateRenderer;
 use solve_renderer::solve_render_context_value;
 
-/// An MLIR float attribute for a row constant in the issued format. Binary64
-/// returns the value unchanged, so binary64 renders keep their text. Binary32
-/// prints the exact bit pattern (`0x3DCCCCCD`), which MLIR reads as the bits
-/// themselves; Solve IR issued the constant as a binary32 value already, and a
-/// value that is not one is refused rather than rounded here.
-fn mlir_real_filter(value: Value, bits: u32) -> Result<Value, minijinja::Error> {
-    let real = f64::try_from(value.clone())
-        .map_err(|_| render_err(format!("mlir_real expects a Real constant, found {value}")))?;
-    mlir_real_text(real, bits).map(Value::from)
-}
-
-/// The text of an MLIR float attribute for `real` in the issued format, for
-/// rows and native families alike. Binary64 is the shortest round-trip
-/// decimal with a `.` and no exponent (MLIR float literals need the `.`, so
-/// Rust's `1e-7` would not parse). Binary32 is the exact bit pattern.
-pub(crate) fn mlir_real_text(real: f64, bits: u32) -> Result<String, minijinja::Error> {
-    if bits == 64 {
-        return Ok(Value::from(real).to_string());
-    }
+/// The eight most-significant-first nibbles of an issued binary32 value.
+/// Refuse inputs whose conversion would silently round the issued constant.
+fn binary32_nibbles(real: f64) -> Result<Value, minijinja::Error> {
     let narrow = real as f32;
-    if bits != 32 || !(real.is_nan() || f64::from(narrow).to_bits() == real.to_bits()) {
+    if !(real.is_nan() || f64::from(narrow).to_bits() == real.to_bits()) {
         return Err(render_err(format!(
-            "unsupported-feature:mlir.real-constant: {real} is not a binary{bits} value"
+            "unsupported-feature:real-constant: {real} is not a binary32 value"
         )));
     }
-    Ok(format!("0x{:08X}", narrow.to_bits()))
+    let bits = narrow.to_bits();
+    let digits: [u8; 8] = std::array::from_fn(|i| ((bits >> (28 - 4 * i)) & 15) as u8);
+    Ok(Value::from_serialize(digits))
 }

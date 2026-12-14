@@ -216,3 +216,66 @@ fn every_native_family_operation_lowers_in_binary32() {
         assert!(mlir.contains(line), "missing `{line}`:\n{mlir}");
     }
 }
+
+/// binary64 prints its value as is; binary32 prints the exact bit pattern of
+/// a value Solve IR issued as binary32 and refuses one that is not.
+#[test]
+fn a_literal_is_printed_in_the_issued_type_or_refused() {
+    let mut env = create_environment();
+    env.add_template("target", builtin_template("mlir", "mlir.mlir.jinja"))
+        .unwrap();
+    let template = env.get_template("target").unwrap();
+    let capture = template
+        .render_captured(minijinja::context! {
+            real => minijinja::context!{bits => 64}, model_name => "Literal"
+        })
+        .unwrap();
+    let literal = |value: f64, bits: u32| {
+        capture
+            .state()
+            .call_macro("real_constant", &[value.into(), bits.into()])
+    };
+    let binary64 = |value| literal(value, 64);
+    assert_eq!(binary64(0.1).unwrap(), "0.1");
+    // MLIR float literals need a `.`; Rust's shortest text for these has none.
+    assert_eq!(binary64(1e-7).unwrap(), "0.0000001");
+    assert_eq!(binary64(1e20).unwrap(), "100000000000000000000.0");
+    assert_eq!(binary64(2.0).unwrap(), "2.0");
+    let binary32 = |value| literal(value, 32);
+    assert_eq!(binary32(f64::from(0.1_f32)).unwrap(), "0x3DCCCCCD");
+    assert_eq!(binary32(-2.0).unwrap(), "0xC0000000");
+    assert!(binary32(f64::NAN).unwrap().starts_with("0x7F"));
+    let error = binary32(0.1).expect_err("0.1 is not a binary32 value");
+    assert!(
+        error
+            .to_string()
+            .contains("real-constant: 0.1 is not a binary32 value"),
+        "{error}"
+    );
+}
+
+#[test]
+fn extremum_helpers_keep_nan_and_tie_semantics_in_the_issued_format() {
+    for (format, ty) in [
+        (solve::SolveRealFormat::Binary32, "f32"),
+        (solve::SolveRealFormat::Binary64, "f64"),
+    ] {
+        let mlir = render(format);
+        for (name, predicate) in [("min", "olt"), ("max", "ogt")] {
+            let signature = format!("func.func private @rumoca_real_{name}(%a: {ty}, %b: {ty})");
+            let body = mlir
+                .split_once(&signature)
+                .unwrap()
+                .1
+                .split_once('}')
+                .unwrap()
+                .0;
+            assert!(body.contains(&format!("arith.cmpf {predicate}, %a, %b : {ty}")));
+            assert!(body.contains("arith.ori %bn, %strict"));
+            assert!(body.contains("arith.select %keep, %a, %b"));
+            assert!(body.contains("arith.addf %a, %b"));
+            assert!(body.contains("arith.select %both, %quiet, %chosen"));
+            assert!(mlir.contains(&format!("func.call @rumoca_real_{name}(")));
+        }
+    }
+}

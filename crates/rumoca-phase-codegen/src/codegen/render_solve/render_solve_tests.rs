@@ -473,7 +473,7 @@ fn mlir_compact_projection_keeps_large_products_shaped() {
     let mlir = env.get_template("projection").unwrap().render(minijinja::context! {
         solve_blocks => minijinja::context! {continuous => minijinja::context!{derivative_rhs => derivative}},
         model_name => "projection",
-        real => minijinja::context! { mlir => "f64", bits => 64, mlir_helpers => "mlir" },
+        real => minijinja::context! { bits => 64 },
     }).unwrap();
     assert_eq!(mlir.matches("linalg.matmul").count(), 1);
     assert!(mlir.contains("memref<4096x1536xf64>"));

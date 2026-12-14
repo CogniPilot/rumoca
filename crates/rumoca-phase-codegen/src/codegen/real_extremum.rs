@@ -112,7 +112,7 @@ const WGSL: Syntax = Syntax {
 };
 
 /// The helper definitions a generated `language` source declares before its
-/// first use: `c`, `cuda`, `rust`, `jax`, `casadi`, `wgsl` or `mlir`. WebGPU lets
+/// first use: `c`, `cuda`, `rust`, `jax`, `casadi`, or `wgsl`. WebGPU lets
 /// a WGSL implementation assume no NaN occurs, so only the NaN-free cases of
 /// the rule are guaranteed there.
 #[cfg(test)]
@@ -181,30 +181,8 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
                 print(&rule(), &WGSL, minimum)
             )
         }),
-        "mlir" => helpers(&|minimum| mlir_function(minimum, "f64")),
-        // Binary32 Solve rows (an MLIR problem issued in binary32).
-        "mlir-f32" => helpers(&|minimum| mlir_function(minimum, "f32")),
         _ => return None,
     })
-}
-
-/// MLIR has no expression syntax; the rule is printed as SSA.
-fn mlir_function(minimum: bool, ty: &str) -> String {
-    let strict = if minimum { "olt" } else { "ogt" };
-    format!(
-        "  func.func private @{name}(%a: {ty}, %b: {ty}) -> {ty} {{\n\
-         \x20   %an = arith.cmpf uno, %a, %a : {ty}\n\
-         \x20   %bn = arith.cmpf uno, %b, %b : {ty}\n\
-         \x20   %both = arith.andi %an, %bn : i1\n\
-         \x20   %strict = arith.cmpf {strict}, %a, %b : {ty}\n\
-         \x20   %keep = arith.ori %bn, %strict : i1\n\
-         \x20   %chosen = arith.select %keep, %a, %b : {ty}\n\
-         \x20   %quiet = arith.addf %a, %b : {ty}\n\
-         \x20   %r = arith.select %both, %quiet, %chosen : {ty}\n\
-         \x20   func.return %r : {ty}\n\
-         \x20 }}",
-        name = helper_name(minimum)
-    )
 }
 
 /// Which Real extremum operators a rendered product applies, per Real format,

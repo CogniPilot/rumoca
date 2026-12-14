@@ -257,31 +257,3 @@ fn validate_mlir_affine_index_bounds(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::super::mlir_real_text;
-
-    /// binary64 prints its value as is; binary32 prints the exact bit pattern of
-    /// a value Solve IR issued as binary32 and refuses one that is not.
-    #[test]
-    fn a_literal_is_printed_in_the_issued_type_or_refused() {
-        let binary64 = |value| mlir_real_text(value, 64);
-        assert_eq!(binary64(0.1).unwrap(), "0.1");
-        // MLIR float literals need a `.`; Rust's shortest text for these has none.
-        assert_eq!(binary64(1e-7).unwrap(), "0.0000001");
-        assert_eq!(binary64(1e20).unwrap(), "100000000000000000000.0");
-        assert_eq!(binary64(2.0).unwrap(), "2.0");
-        let binary32 = |value| mlir_real_text(value, 32);
-        assert_eq!(binary32(f64::from(0.1_f32)).unwrap(), "0x3DCCCCCD");
-        assert_eq!(binary32(-2.0).unwrap(), "0xC0000000");
-        assert!(binary32(f64::NAN).unwrap().starts_with("0x7F"));
-        let error = binary32(0.1).expect_err("0.1 is not a binary32 value");
-        assert!(
-            error
-                .to_string()
-                .contains("mlir.real-constant: 0.1 is not a binary32 value"),
-            "{error}"
-        );
-    }
-}
