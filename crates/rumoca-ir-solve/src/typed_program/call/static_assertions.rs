@@ -221,8 +221,8 @@ impl Proof<'_> {
     }
 
     /// `if condition then if_true elseif … else otherwise`: a known guard
-    /// selects its side, and each attempted guard's returned tuple is what the
-    /// rest of the chain reads.
+    /// selects its side, and each value an attempted guard rebinds replaces
+    /// that position for the rest of the chain.
     fn branch(
         &mut self,
         condition: &Known,
@@ -235,8 +235,12 @@ impl Proof<'_> {
             None => this.body(otherwise, inputs),
             Some((arm, later)) => {
                 let guard = this.body(arm.guard().body(), inputs)?;
-                let (taken, threaded) = guard.split_first()?;
-                this.branch(taken, threaded, arm.body().body(), later, otherwise)
+                let (taken, rebound) = guard.split_first()?;
+                let mut entered = inputs.to_vec();
+                for (&position, value) in arm.rebinds().iter().zip(rebound) {
+                    *entered.get_mut(position)? = value.clone();
+                }
+                this.branch(taken, &entered, arm.body().body(), later, otherwise)
             }
         };
         match condition.scalar() {

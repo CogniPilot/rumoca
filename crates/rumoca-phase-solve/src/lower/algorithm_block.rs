@@ -51,9 +51,9 @@ use rumoca_ir_solve::{
     ProgramRegister, ProgramSlot, SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError,
     SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef, SolveArithmeticProfile,
     SolveBinaryOperator, SolveBlockFunctions, SolveBlockMethodKind, SolveBlockSlotDeclaration,
-    SolveCompareOperator, SolveConversionOperator, SolveProgramConstructionError, SolveRealFormat,
-    SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveUnaryOperator, SolveValue,
-    SolveValueType, TypedProgramBuilder,
+    SolveCompareOperator, SolveConversionOperator, SolveGuardOutputs,
+    SolveProgramConstructionError, SolveRealFormat, SolveScalarType, SolveSlotAccess,
+    SolveStorageClass, SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
 use crate::diagnostic_codes::EL007_UNSUPPORTED_ALGORITHM_CODE;
@@ -1730,13 +1730,14 @@ fn lower_guarded_statements<'p>(
 }
 
 /// The guard region of an `elseif` arm: the arm's condition over the tuple
-/// it is entered with, then that tuple as the condition leaves it.
+/// it is entered with, rebinding each capture the condition changed (the
+/// status bits its comparisons raise) for the regions after it.
 fn lower_guard<'r>(
     region: &mut TypedProgramBuilder<'r>,
     scope: &MethodScope<'_>,
     captures: &[VarId],
     inputs: &[ProgramSlot<'r>],
-    region_outputs: &[ProgramSlot<'r>],
+    guard_outputs: &mut SolveGuardOutputs<'r>,
     test: &Expression,
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
@@ -1745,22 +1746,23 @@ fn lower_guard<'r>(
         slots: None,
         definite: BTreeSet::new(),
     };
+    let mut entered = Vec::with_capacity(captures.len());
     for (&id, &input) in captures.iter().zip(inputs) {
         let value = region.load(input, span)?;
         env.values.insert(id, value);
+        entered.push(value);
     }
     let taken = lower_expression(region, scope, &mut env, test, span)?;
-    let (decision, threaded) = region_outputs
-        .split_first()
-        .ok_or(SolveProgramConstructionError::InvalidRegion { provenance: span })?;
-    region.store(*decision, taken, span)?;
-    for (&id, &output) in captures.iter().zip(threaded) {
+    guard_outputs.decide(region, taken, span)?;
+    for (position, (&id, &entered)) in captures.iter().zip(&entered).enumerate() {
         let value = env
             .values
             .get(&id)
             .copied()
             .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
-        region.store(output, value, span)?;
+        if value != entered {
+            guard_outputs.rebind(region, position, value, span)?;
+        }
     }
     Ok(())
 }

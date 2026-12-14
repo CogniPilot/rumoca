@@ -260,26 +260,6 @@ fn loaded_value<'program, 'dae>(
     LoweredValue::fixed(value_type, loaded[range].to_vec())
 }
 
-/// The end of a transparent `elseif` guard: its decision `taken`, then the
-/// captures exactly as the guard was entered with them.
-pub(super) fn transparent_guard<'program>(
-    builder: &mut solve::TypedProgramBuilder<'program>,
-    inputs: &[solve::ProgramSlot<'program>],
-    outputs: &[solve::ProgramSlot<'program>],
-    taken: solve::ProgramRegister<'program>,
-    provenance: rumoca_core::Span,
-) -> Result<(), solve::SolveProgramConstructionError> {
-    let (decision, threaded) = outputs
-        .split_first()
-        .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
-    builder.store(*decision, taken, provenance)?;
-    for (input, output) in inputs.iter().zip(threaded) {
-        let value = builder.load(*input, provenance)?;
-        builder.store(*output, value, provenance)?;
-    }
-    Ok(())
-}
-
 /// A stateless conditional region computing `region`.
 pub(super) fn value_region<'dae>(
     (environment, context): (EnvironmentLayout<'dae>, RegionContext<'dae>),

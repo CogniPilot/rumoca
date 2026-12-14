@@ -994,16 +994,39 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
         let condition = self.get(condition, provenance)?.primal;
+        // Each primal capture position opens its expanded positions: the
+        // primal, then its tangent when it is Real.
+        let mut expanded_at = Vec::with_capacity(captures.len());
+        let mut next = 0usize;
+        for capture in captures {
+            let real = is_real(&self.primal.register_types()[capture.index()]);
+            expanded_at.push((next, real));
+            next += 1 + usize::from(real);
+        }
         let captures = self.expanded_registers(captures, provenance)?;
         let if_true = derive_region(if_true, self.available, self.assertions)?;
         // A guard's Boolean has no tangent, so a derived guard returns it
-        // followed by the expanded tuple: the arm shape over the expanded
-        // captures the derived conditional reads.
+        // followed by each rebound value's primal and, when Real, tangent:
+        // the rebinding carried through both positions of the expanded tuple.
         let else_ifs = else_ifs
             .iter()
             .map(|arm| {
+                let rebinds = arm
+                    .rebinds
+                    .iter()
+                    .map(|&position| {
+                        expanded_at
+                            .get(position)
+                            .copied()
+                            .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .flat_map(|(at, real)| std::iter::once(at).chain(real.then_some(at + 1)))
+                    .collect();
                 Ok(super::SolveConditionalArm {
                     guard: derive_region(&arm.guard, self.available, self.assertions)?,
+                    rebinds,
                     body: derive_region(&arm.body, self.available, self.assertions)?,
                 })
             })

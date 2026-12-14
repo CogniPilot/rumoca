@@ -190,26 +190,31 @@ if (!r{{ op.condition }}[0]) {
 {{ copy("r" ~ op.destination, "(r" ~ op.condition ~ "[0] ? r" ~ op.if_true ~ " : r" ~ op.if_false ~ ")") -}}
 {% elif op.operation == "conditional" and op.else_ifs|length > 0 -%}
 {#- An `if`/`elseif` chain: each guard runs in the `else` of every earlier
-    test, returning its Boolean and the tuple the regions after it read into
-    locals of its output types. -#}
+    test, returning its Boolean and the captures it rebinds into locals of
+    its output types. Every region reads each capture position from the
+    source Solve resolved for it (`guard_reads`, `body_reads`; the last arm's
+    `body_reads` for `otherwise`). -#}
 {% set unused = op.unused_captures|default([]) -%}
 {% set unread = op.unread_outputs|default([]) -%}
-{% set chain = namespace(read=[], targets=[]) -%}
+{% set chain = namespace(read=[], targets=[], captured=[]) -%}
 {% for capture in op.captures %}{% set chain.read = chain.read + ["NULL" if unused[loop.index0]|default(false) else "r" ~ capture] %}{% endfor -%}
 {% for destination in op.destinations %}{% set chain.targets = chain.targets + ["NULL" if unread[loop.index0]|default(false) else "r" ~ destination] %}{% endfor -%}
 if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread)|trim }} }
 else {
+{% set chain.captured = chain.read -%}
 {% for arm in op.else_ifs -%}
 {% set k = loop.index0 -%}
-{% set returned = namespace(names=[]) -%}
+{% set returned = namespace(names=[], guard=[], body=[]) -%}
 {% for ty in arm.guard.outputs -%}
 {% set returned.names = returned.names + [region_name ~ "_g" ~ k ~ "_" ~ loop.index0] -%}
 {{ declaration(region_name ~ "_g" ~ k ~ "_" ~ loop.index0, ty) }}
 {% endfor -%}
-{{ named_call(region_name ~ "_guard" ~ k, chain.read, returned.names, device)|trim }}
-if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.names[1:], chain.targets, device)|trim }} }
+{% for source in arm.guard_reads %}{% set returned.guard = returned.guard + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{% for source in arm.body_reads %}{% set returned.body = returned.body + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{{ named_call(region_name ~ "_guard" ~ k, returned.guard, returned.names, device)|trim }}
+if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.body, chain.targets, device)|trim }} }
 else {
-{% set chain.read = returned.names[1:] -%}
+{% set chain.read = returned.body -%}
 {% endfor -%}
 {{ named_call(region_name ~ "_false", chain.read, chain.targets, device)|trim }}
 {% for _ in range(op.else_ifs|length + 1) %}}{% endfor %}

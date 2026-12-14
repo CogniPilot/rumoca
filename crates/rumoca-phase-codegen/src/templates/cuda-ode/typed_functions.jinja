@@ -45,22 +45,25 @@ if (!r{{ op.condition }}[0]) { if (obs) obs[{{ op.predicate_output }}]=0.0;{% if
 {{ copy("r" ~ op.destination, "(r" ~ op.condition ~ "[0] ? r" ~ op.if_true ~ " : r" ~ op.if_false ~ ")") -}}
 {% elif op.operation == "conditional" and op.else_ifs|length > 0 -%}
 {#- An `if`/`elseif` chain, as in `fmi-typed-functions.jinja`. -#}
-{% set chain = namespace(read=[], targets=[]) -%}
+{% set chain = namespace(read=[], targets=[], captured=[]) -%}
 {% for capture in op.captures %}{% set chain.read = chain.read + ["r" ~ capture] %}{% endfor -%}
 {% for destination in op.destinations %}{% set chain.targets = chain.targets + ["r" ~ destination] %}{% endfor -%}
 if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations)|trim }} }
 else {
+{% set chain.captured = chain.read -%}
 {% for arm in op.else_ifs -%}
 {% set k = loop.index0 -%}
-{% set returned = namespace(names=[]) -%}
+{% set returned = namespace(names=[], guard=[], body=[]) -%}
 {% for ty in arm.guard.outputs -%}
 {% set returned.names = returned.names + [region_name ~ "_g" ~ k ~ "_" ~ loop.index0] -%}
 {{ declaration(region_name ~ "_g" ~ k ~ "_" ~ loop.index0, ty) }}
 {% endfor -%}
-{{ named_call(region_name ~ "_guard" ~ k, chain.read, returned.names)|trim }}
-if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.names[1:], chain.targets)|trim }} }
+{% for source in arm.guard_reads %}{% set returned.guard = returned.guard + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{% for source in arm.body_reads %}{% set returned.body = returned.body + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{{ named_call(region_name ~ "_guard" ~ k, returned.guard, returned.names)|trim }}
+if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.body, chain.targets)|trim }} }
 else {
-{% set chain.read = returned.names[1:] -%}
+{% set chain.read = returned.body -%}
 {% endfor -%}
 {{ named_call(region_name ~ "_false", chain.read, chain.targets)|trim }}
 {% for _ in range(op.else_ifs|length + 1) %}}{% endfor %}

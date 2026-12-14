@@ -273,7 +273,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                             provenance,
                         )?;
                         let taken = lowerer.expression(condition)?.only_register(provenance)?;
-                        transparent_guard(lowerer.builder, inputs, outputs, taken, provenance)
+                        outputs.decide(lowerer.builder, taken, provenance)
                     },
                     move |builder, inputs, outputs| {
                         let mut lowerer = load_region_lowerer(

@@ -305,8 +305,8 @@ impl Analysis<'_> {
                 ..
             } => {
                 // `if_true` and the first guard are entered with this
-                // execution's captures; every later region reads a tuple a
-                // guard returned, whose intervals are not known here.
+                // execution's captures; a later region may read a value an
+                // earlier guard rebound, whose intervals are not known here.
                 let analysed = super::conditional_regions(if_true, else_ifs, otherwise)
                     .enumerate()
                     .map(|(position, region)| {

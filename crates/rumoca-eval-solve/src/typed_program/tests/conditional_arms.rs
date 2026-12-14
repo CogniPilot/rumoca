@@ -1,7 +1,7 @@
 //! A conditional's `elseif` arms: each guard runs only when every earlier
-//! test failed, and the tuple it returns is what the regions after it read.
-//! Every region of a conditional, arms included, carries the conditional's
-//! provenance.
+//! test failed, and each capture it rebinds keeps that value for every
+//! region after it, whatever the guard decided. Every region of a
+//! conditional, arms included, carries the conditional's provenance.
 
 use rumoca_ir_solve::{SolveIntegerDomain, SolveOperation};
 
@@ -9,7 +9,8 @@ use super::*;
 
 /// `if c then x elseif <guard 0> then .. elseif true then x else -1`, where
 /// guard 0 converts `x` to an Integer (which faults outside the profile's
-/// domain), returns false and threads `that Integer + 100` as `x`.
+/// domain), returns false and rebinds `x` to `that Integer + 100`; guard 1
+/// only decides, so the body it selects reads the rebound `x`.
 fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
     let arithmetic = SolveArithmeticProfile::construct(
         SolveRealFormat::Binary64,
@@ -47,8 +48,8 @@ fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
                         let written =
                             region.binary(SolveBinaryOperator::Add, back, hundred, span(68))?;
                         let taken = region.constant(SolveValue::boolean(false), span(69))?;
-                        region.store(outputs[0], taken, span(70))?;
-                        region.store(outputs[1], written, span(71))
+                        outputs.decide(region, taken, span(70))?;
+                        outputs.rebind(region, 0, written, span(71))
                     },
                     |region, _inputs, outputs| {
                         let never = region.constant(SolveValue::real(arithmetic, 0.0), span(72))?;
@@ -59,11 +60,9 @@ fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
                     &[x],
                     vec![real.clone()],
                     span(81),
-                    |region, inputs, outputs| {
-                        let x = region.load(inputs[0], span(75))?;
+                    |region, _inputs, outputs| {
                         let taken = region.constant(SolveValue::boolean(true), span(76))?;
-                        region.store(outputs[0], taken, span(77))?;
-                        region.store(outputs[1], x, span(78))
+                        outputs.decide(region, taken, span(77))
                     },
                     |region, inputs, outputs| {
                         let x = region.load(inputs[0], span(79))?;
@@ -120,8 +119,98 @@ fn one_operation_carries_every_arm_and_marks_only_the_writing_guard() {
         })
         .expect("the chain is one conditional");
     assert_eq!(arms.len(), 2);
-    assert!(!arms[0].guard_is_transparent());
+    assert_eq!(arms[0].rebinds(), [0]);
+    assert_eq!(arms[0].guard().outputs().len(), 2);
     assert!(arms[1].guard_is_transparent());
+    assert_eq!(arms[1].guard().outputs().len(), 1);
+}
+
+/// The table's JSON with the first arm's rebinds replaced by `rebinds`.
+fn with_rebinds(rebinds: &str) -> String {
+    let (table, _, _) = chain_table();
+    let json = serde_json::to_string(&table).unwrap();
+    assert_eq!(json.matches("\"rebinds\":[0]").count(), 1);
+    json.replacen("\"rebinds\":[0]", &format!("\"rebinds\":{rebinds}"), 1)
+}
+
+#[test]
+fn replay_refuses_rebinds_that_do_not_name_the_guard_outputs() {
+    // Out of range, repeated, and fewer or more positions than the guard
+    // returns values for.
+    for rebinds in ["[1]", "[0,0]", "[]", "[0,1]"] {
+        assert!(
+            serde_json::from_str::<SolvePureCallTable>(&with_rebinds(rebinds)).is_err(),
+            "{rebinds} replayed"
+        );
+    }
+}
+
+/// A one-capture arm whose guard runs `guard` after deciding false.
+fn arm_with(
+    guard: impl for<'r> Fn(
+        &mut TypedProgramBuilder<'r>,
+        &[ProgramSlot<'r>],
+        &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
+    ) -> Result<(), SolveProgramConstructionError>,
+) -> Result<(), SolveProgramConstructionError> {
+    let arithmetic = profile(SolveRealFormat::Binary64);
+    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let real = SolveValueType::scalar(SolveScalarType::real(arithmetic));
+    SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            identity(11),
+            vec![real.clone()],
+            vec![SolvePureCallOutput::result(boolean.clone())],
+            span(110),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(111))?;
+                builder.conditional_arm(
+                    &[x],
+                    vec![real.clone()],
+                    span(112),
+                    |region, inputs, outputs| {
+                        let taken = region.constant(SolveValue::boolean(false), span(113))?;
+                        outputs.decide(region, taken, span(113))?;
+                        guard(region, inputs, outputs)
+                    },
+                    |region, inputs, outputs| {
+                        let x = region.load(inputs[0], span(114))?;
+                        region.store(outputs[0], x, span(114))
+                    },
+                )?;
+                let done = builder.constant(SolveValue::boolean(true), span(115))?;
+                builder.store(outputs[0], done, span(115))
+            },
+        )?;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
+#[test]
+fn construction_refuses_a_repeated_absent_or_mistyped_rebind() {
+    let arithmetic = profile(SolveRealFormat::Binary64);
+    let twice = arm_with(|region, inputs, outputs| {
+        let x = region.load(inputs[0], span(116))?;
+        outputs.rebind(region, 0, x, span(116))?;
+        outputs.rebind(region, 0, x, span(116))
+    });
+    assert!(twice.is_err());
+    let absent = arm_with(|region, inputs, outputs| {
+        let x = region.load(inputs[0], span(117))?;
+        outputs.rebind(region, 1, x, span(117))
+    });
+    assert!(absent.is_err());
+    let mistyped = arm_with(|region, _inputs, outputs| {
+        let flag = region.constant(SolveValue::boolean(true), span(118))?;
+        outputs.rebind(region, 0, flag, span(118))
+    });
+    assert!(mistyped.is_err());
+    let well_formed = arm_with(|region, _inputs, outputs| {
+        let one = region.constant(SolveValue::real(arithmetic, 1.0), span(119))?;
+        outputs.rebind(region, 0, one, span(119))
+    });
+    assert!(well_formed.is_ok());
 }
 
 #[test]
@@ -249,12 +338,7 @@ fn select_table(tests: usize, as_arms: bool) -> SolvePureCallTable {
                                 span(105),
                                 move |region, inputs, outputs| {
                                     let taken = region.load(inputs[k], span(101))?;
-                                    region.store(outputs[0], taken, span(102))?;
-                                    for (input, output) in inputs.iter().zip(&outputs[1..]) {
-                                        let value = region.load(*input, span(103))?;
-                                        region.store(*output, value, span(104))?;
-                                    }
-                                    Ok(())
+                                    outputs.decide(region, taken, span(102))
                                 },
                                 move |region, inputs, outputs| {
                                     store_region(region, arithmetic, inputs, outputs, Some(k))

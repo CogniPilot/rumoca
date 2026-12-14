@@ -90,14 +90,20 @@ impl<'a> Emitter<'a> {
             let guard = 1 + 2 * arm;
             let returned =
                 self.tested_region(index, guard, branch.guard(), &sources, known.take())?;
-            let (taken, tuple) = returned
+            let (taken, rebound) = returned
                 .split_first()
                 .ok_or(TypedCallCompileError::SiteMismatch)?;
             self.load_cell(*taken, false);
             self.push(I::I64Eqz);
             self.push(I::I32Eqz);
             self.push(I::If(BlockType::Empty));
-            sources = tuple.to_vec();
+            // Each rebound value replaces its position for every later
+            // region; the others keep their latest source.
+            for (&position, range) in branch.rebinds().iter().zip(rebound) {
+                *sources
+                    .get_mut(position)
+                    .ok_or(TypedCallCompileError::SiteMismatch)? = range.clone();
+            }
             let body = guard + 1;
             let outputs = self.tested_region(index, body, branch.body(), &sources, None)?;
             self.publish_results(index, body, destinations, outputs);

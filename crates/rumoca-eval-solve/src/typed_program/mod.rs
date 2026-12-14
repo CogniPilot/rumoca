@@ -1339,21 +1339,27 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
             Ok::<_, TypedProgramEvalError>(this.accept_completion(completed))
         };
         // Guards run in order and only until one holds: each returns its
-        // Boolean and the tuple every later region reads.
+        // Boolean and the values it rebinds, which replace those positions
+        // for every later region.
         let mut selected =
             scalar_boolean(self.read(condition, provenance)?, provenance)?.then_some(if_true);
         for arm in else_ifs {
             if selected.is_some() {
                 break;
             }
-            let Some(mut returned) = run(self, arm.guard(), tuple)? else {
+            let Some(returned) = run(self, arm.guard(), tuple.clone())? else {
                 return Ok(());
             };
-            if returned.is_empty() {
+            let mut returned = returned.into_iter();
+            let Some(taken) = returned.next() else {
                 return invalid("transfer a conditional guard's outputs", provenance);
+            };
+            for (&position, value) in arm.rebinds().iter().zip(returned) {
+                let Some(entry) = tuple.get_mut(position) else {
+                    return invalid("transfer a conditional guard's outputs", provenance);
+                };
+                *entry = value;
             }
-            let taken = returned.remove(0);
-            tuple = returned;
             if scalar_boolean(&taken, provenance)? {
                 selected = Some(arm.body());
             }

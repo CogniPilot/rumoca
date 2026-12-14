@@ -416,6 +416,7 @@ pub enum SolveOperation {
         captures: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
         if_true: Box<SolveProgramRegion>,
+        #[serde(serialize_with = "serialize_arms")]
         else_ifs: Box<[SolveConditionalArm]>,
         otherwise: Box<SolveProgramRegion>,
     },
@@ -635,14 +636,18 @@ impl SolveProgramRegion {
 
 /// One `elseif` arm of a [`SolveOperation::Conditional`].
 ///
-/// The guard takes the conditional's capture types and returns a scalar
-/// Boolean followed by those same types: the tuple after the guard ran. The
-/// body takes the capture types and returns the conditional's destinations.
-/// Construction checks both interfaces (see
-/// [`TypedProgramBuilder::conditional_arm`]).
+/// Every region of the chain reads the whole capture tuple as it stands when
+/// the region runs. The guard returns a scalar Boolean followed by one value
+/// for each capture position in `rebinds`, which are strictly ascending. A
+/// position the guard does not rebind keeps its latest value: the chain's
+/// capture, or the value the last earlier guard rebound it to, including a
+/// guard whose decision was false (see [`conditional_chain_sources`]). The
+/// body returns the conditional's destinations. Construction checks both
+/// interfaces (see [`TypedProgramBuilder::conditional_arm`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveConditionalArm {
     guard: SolveProgramRegion,
+    rebinds: Box<[usize]>,
     body: SolveProgramRegion,
 }
 
@@ -657,42 +662,150 @@ impl SolveConditionalArm {
         &self.body
     }
 
-    /// Whether the guard returns the tuple it was entered with unchanged:
-    /// each threaded output stores exactly the value its input slot was
-    /// loaded as, and no input slot is written. A transparent guard only
-    /// decides; the next region reads what this guard read.
+    /// The capture positions this guard rebinds, strictly ascending; guard
+    /// output `1 + i` is the new value of position `rebinds()[i]`.
+    #[must_use]
+    pub fn rebinds(&self) -> &[usize] {
+        &self.rebinds
+    }
+
+    /// Whether the guard only decides: it rebinds no capture position.
     #[must_use]
     pub fn guard_is_transparent(&self) -> bool {
-        let body = self.guard.body();
-        let threaded = self.guard.inputs().len();
-        let mut loaded = vec![None; body.register_types().len()];
-        let mut stored = vec![None; threaded.saturating_add(1)];
-        for spanned in body.operations() {
-            match spanned.operation() {
-                SolveOperation::Load { destination, slot } => {
-                    if let Some((SolveStorageClass::Input, ordinal)) = pass_flow::role(body, *slot)
-                    {
-                        loaded[destination.index()] = Some(ordinal);
-                    }
-                }
-                SolveOperation::Store { slot, source } => match pass_flow::role(body, *slot) {
-                    Some((SolveStorageClass::Input, _)) => return false,
-                    Some((SolveStorageClass::Output, ordinal)) => {
-                        let Some(entry) = stored.get_mut(ordinal) else {
-                            return false;
-                        };
-                        if entry.replace(*source).is_some() {
-                            return false;
-                        }
-                    }
-                    _ => {}
-                },
-                _ => {}
+        self.rebinds.is_empty()
+    }
+}
+
+/// Where a chain region reads one capture position from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveChainSource {
+    /// The conditional's own capture at that position.
+    Capture,
+    /// Output `output` of the guard of `else_ifs[arm]`.
+    Rebind { arm: usize, output: usize },
+}
+
+/// The source of each of `captures` positions for a region of a conditional
+/// entered after the guards of `else_ifs[..guards]` ran: `if_true` after
+/// none, the guard of arm `k` after `k`, the body of arm `k` after `k + 1`,
+/// and `otherwise` after all. Every one of those guards ran before the region,
+/// whatever it decided, so a position reads the last of them that rebound it.
+#[must_use]
+pub fn conditional_chain_sources(
+    else_ifs: &[SolveConditionalArm],
+    guards: usize,
+    captures: usize,
+) -> Vec<SolveChainSource> {
+    let mut sources = vec![SolveChainSource::Capture; captures];
+    for (arm, conditional_arm) in else_ifs.iter().enumerate().take(guards) {
+        for (index, &position) in conditional_arm.rebinds.iter().enumerate() {
+            if let Some(source) = sources.get_mut(position) {
+                *source = SolveChainSource::Rebind {
+                    arm,
+                    output: index + 1,
+                };
             }
         }
-        stored.iter().skip(1).enumerate().all(|(input, source)| {
-            source.is_some_and(|source| loaded[source.index()] == Some(input))
-        })
+    }
+    sources
+}
+
+/// A printer reads each arm with the source of every capture position its
+/// guard and its body read, resolved here by [`conditional_chain_sources`]:
+/// the last arm's `body_reads` are also what `otherwise` reads.
+fn serialize_arms<S: serde::Serializer>(
+    arms: &[SolveConditionalArm],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct PrintedArm<'a> {
+        guard: &'a SolveProgramRegion,
+        rebinds: &'a [usize],
+        body: &'a SolveProgramRegion,
+        guard_reads: Vec<SolveChainSource>,
+        body_reads: Vec<SolveChainSource>,
+    }
+    use serde::ser::SerializeSeq;
+    let mut sequence = serializer.serialize_seq(Some(arms.len()))?;
+    for (index, arm) in arms.iter().enumerate() {
+        let captures = arm.guard.inputs().len();
+        sequence.serialize_element(&PrintedArm {
+            guard: &arm.guard,
+            rebinds: &arm.rebinds,
+            body: &arm.body,
+            guard_reads: conditional_chain_sources(arms, index, captures),
+            body_reads: conditional_chain_sources(arms, index + 1, captures),
+        })?;
+    }
+    sequence.end()
+}
+
+/// What an `elseif` guard writes while [`TypedProgramBuilder::conditional_arm`]
+/// builds it: its decision, and the capture positions it rebinds.
+pub struct SolveGuardOutputs<'region> {
+    decision: ProgramSlot<'region>,
+    rebinds: GuardRebinds<'region>,
+    provenance: Span,
+}
+
+enum GuardRebinds<'region> {
+    /// Every position has an output; records which ones the guard rebinds.
+    Probe {
+        slots: Vec<ProgramSlot<'region>>,
+        rebound: Vec<bool>,
+    },
+    /// Only the positions the probe found, ascending, each written once.
+    Issue {
+        positions: Vec<usize>,
+        slots: Vec<ProgramSlot<'region>>,
+        written: Vec<bool>,
+    },
+}
+
+impl<'region> SolveGuardOutputs<'region> {
+    /// Store the arm's decision.
+    pub fn decide(
+        &self,
+        region: &mut TypedProgramBuilder<'region>,
+        taken: ProgramRegister<'region>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        region.store(self.decision, taken, provenance)
+    }
+
+    /// Rebind capture `position` to `value` for every later region. Each
+    /// position is rebound at most once.
+    pub fn rebind(
+        &mut self,
+        region: &mut TypedProgramBuilder<'region>,
+        position: usize,
+        value: ProgramRegister<'region>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let invalid = SolveProgramConstructionError::InvalidRegion {
+            provenance: self.provenance,
+        };
+        let (slot, seen) = match &mut self.rebinds {
+            GuardRebinds::Probe { slots, rebound } => (
+                *slots.get(position).ok_or(invalid.clone())?,
+                rebound.get_mut(position).ok_or(invalid.clone())?,
+            ),
+            GuardRebinds::Issue {
+                positions,
+                slots,
+                written,
+            } => {
+                let index = positions
+                    .binary_search(&position)
+                    .map_err(|_| invalid.clone())?;
+                (slots[index], &mut written[index])
+            }
+        };
+        if std::mem::replace(seen, true) {
+            return Err(invalid);
+        }
+        region.store(slot, value, provenance)
     }
 }
 
@@ -1342,18 +1455,24 @@ impl<'program> TypedProgramBuilder<'program> {
         self.conditional_from_regions(condition, captures, if_true, else_ifs, if_false, provenance)
     }
 
-    /// One `elseif` arm over `captures`: `guard` writes the Boolean to its
-    /// first output and the capture tuple after it ran to the rest, and
-    /// `body` reads that tuple and writes `output_types`.
+    /// One `elseif` arm over `captures`. `guard` decides through
+    /// [`SolveGuardOutputs::decide`] and rebinds a capture position only
+    /// through [`SolveGuardOutputs::rebind`]; a position it leaves alone keeps
+    /// its latest value, so it has no output. `body` reads the tuple and
+    /// writes `output_types`.
+    ///
+    /// The guard is run twice: once to learn which positions it rebinds, then
+    /// to issue exactly those outputs, ascending. Both runs must rebind the
+    /// same positions.
     pub fn conditional_arm(
         &self,
         captures: &[ProgramRegister<'program>],
         output_types: Vec<SolveValueType>,
         provenance: Span,
-        guard: impl for<'region> FnOnce(
+        guard: impl for<'region> Fn(
             &mut TypedProgramBuilder<'region>,
             &[ProgramSlot<'region>],
-            &[ProgramSlot<'region>],
+            &mut SolveGuardOutputs<'region>,
         ) -> Result<(), SolveProgramConstructionError>,
         body: impl for<'region> FnOnce(
             &mut TypedProgramBuilder<'region>,
@@ -1363,12 +1482,79 @@ impl<'program> TypedProgramBuilder<'program> {
     ) -> Result<SolveConditionalArm, SolveProgramConstructionError> {
         require_provenance(provenance)?;
         let input_types = self.capture_types(captures, provenance)?;
-        let guard_outputs = std::iter::once(SolveValueType::scalar(SolveScalarType::Boolean))
+        let decision = SolveValueType::scalar(SolveScalarType::Boolean);
+        let dense = std::iter::once(decision.clone())
             .chain(input_types.iter().cloned())
             .collect();
-        let guard = self.build_region(input_types.clone(), guard_outputs, provenance, guard)?;
+        let mut rebinds = Vec::new();
+        self.build_region(
+            input_types.clone(),
+            dense,
+            provenance,
+            |region, inputs, outputs| {
+                let (&decision, slots) = outputs
+                    .split_first()
+                    .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })?;
+                let mut probe = SolveGuardOutputs {
+                    decision,
+                    rebinds: GuardRebinds::Probe {
+                        slots: slots.to_vec(),
+                        rebound: vec![false; slots.len()],
+                    },
+                    provenance,
+                };
+                guard(region, inputs, &mut probe)?;
+                let GuardRebinds::Probe { slots, rebound } = probe.rebinds else {
+                    return Err(SolveProgramConstructionError::InvalidRegion { provenance });
+                };
+                for (position, (slot, rebound)) in slots.into_iter().zip(rebound).enumerate() {
+                    if rebound {
+                        rebinds.push(position);
+                    } else {
+                        let value = region.load(inputs[position], provenance)?;
+                        region.store(slot, value, provenance)?;
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        let guard_outputs = std::iter::once(decision)
+            .chain(
+                rebinds
+                    .iter()
+                    .map(|&position| input_types[position].clone()),
+            )
+            .collect();
+        let guard = self.build_region(
+            input_types.clone(),
+            guard_outputs,
+            provenance,
+            |region, inputs, outputs| {
+                let (&decision, slots) = outputs
+                    .split_first()
+                    .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })?;
+                let mut issue = SolveGuardOutputs {
+                    decision,
+                    rebinds: GuardRebinds::Issue {
+                        positions: rebinds.clone(),
+                        slots: slots.to_vec(),
+                        written: vec![false; slots.len()],
+                    },
+                    provenance,
+                };
+                guard(region, inputs, &mut issue)?;
+                match issue.rebinds {
+                    GuardRebinds::Issue { written, .. } if written.iter().all(|&w| w) => Ok(()),
+                    _ => Err(SolveProgramConstructionError::InvalidRegion { provenance }),
+                }
+            },
+        )?;
         let body = self.build_region(input_types, output_types, provenance, body)?;
-        Ok(SolveConditionalArm { guard, body })
+        Ok(SolveConditionalArm {
+            guard,
+            rebinds: rebinds.into_boxed_slice(),
+            body,
+        })
     }
 
     fn capture_types(
@@ -1564,16 +1750,36 @@ impl<'program> TypedProgramBuilder<'program> {
             region.body.assigned_state_inputs().is_empty()
                 && region.body.assigned_state_outputs().is_empty()
         };
-        let guard_outputs = std::iter::once(SolveValueType::scalar(SolveScalarType::Boolean))
-            .chain(if_true.inputs.iter().cloned())
-            .collect::<Vec<_>>();
+        // A guard returns its decision, then one value per rebound position:
+        // positions unique, ascending and in range, each of its capture type.
+        let rebinds_are_valid = |arm: &SolveConditionalArm| {
+            arm.rebinds.windows(2).all(|pair| pair[0] < pair[1])
+                && arm
+                    .rebinds
+                    .last()
+                    .is_none_or(|&last| last < if_true.inputs.len())
+                && arm
+                    .guard
+                    .outputs
+                    .split_first()
+                    .is_some_and(|(decision, rebound)| {
+                        *decision == SolveValueType::scalar(SolveScalarType::Boolean)
+                            && rebound.len() == arm.rebinds.len()
+                            && rebound
+                                .iter()
+                                .zip(&arm.rebinds)
+                                .all(|(value_type, &position)| {
+                                    *value_type == if_true.inputs[position]
+                                })
+                    })
+        };
         let arm_is_valid = |arm: &SolveConditionalArm| {
             [&arm.guard, &arm.body].into_iter().all(|region| {
                 region.inputs == if_true.inputs
                     && region.body.arithmetic() == self.arithmetic
                     && region.provenance == provenance
                     && without_assigned_state(region)
-            }) && arm.guard.outputs.as_ref() == guard_outputs.as_slice()
+            }) && rebinds_are_valid(arm)
                 && arm.body.outputs == if_true.outputs
         };
         if !without_assigned_state(&if_true)

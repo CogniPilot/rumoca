@@ -344,6 +344,7 @@ enum RuntimeTensorWire {
 #[derive(Clone, Deserialize)]
 struct ConditionalArmWire {
     guard: SolveProgramRegionWire,
+    rebinds: Box<[usize]>,
     body: SolveProgramRegionWire,
 }
 
@@ -656,6 +657,7 @@ fn replay_operation<'program>(
                 .map(|arm| {
                     Ok(SolveConditionalArm {
                         guard: replay(&arm.guard)?,
+                        rebinds: arm.rebinds.clone(),
                         body: replay(&arm.body)?,
                     })
                 })

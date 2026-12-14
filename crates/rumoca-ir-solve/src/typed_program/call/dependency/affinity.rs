@@ -175,21 +175,25 @@ fn conditional(
         }
         Some(())
     };
-    // Each guard reads the tuple the previous one returned; its Boolean joins
-    // the selection and its returned tuple is what the next region reads.
+    // Each guard reads the tuple as it stands; its Boolean joins the
+    // selection and each value it rebinds replaces that position for every
+    // later region.
     for arm in else_ifs {
         let guard = derive(
             arm.guard().body(),
             captures.len(),
-            captures.len() + 1,
+            arm.rebinds().len() + 1,
             available,
         )?;
-        let (taken, threaded) = guard.0.split_first()?;
+        let (taken, rebound) = guard.0.split_first()?;
         selector = selector.join(&taken.substitute(&arguments)?.nonlinear());
-        arguments = threaded
+        let rebound = rebound
             .iter()
             .map(|output| output.substitute(&arguments))
             .collect::<Option<Vec<_>>>()?;
+        for (&position, value) in arm.rebinds().iter().zip(rebound) {
+            *arguments.get_mut(position)? = value;
+        }
         join(&mut results, arm.body(), &arguments)?;
     }
     join(&mut results, otherwise, &arguments)?;

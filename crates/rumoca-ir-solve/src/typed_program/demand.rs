@@ -210,8 +210,9 @@ fn unused_conditional_captures(
     if demand.is_all() {
         return None;
     }
-    // A guard returns its Boolean and the whole tuple the next region reads,
-    // so it is planned for all of its outputs; a body for the results read.
+    // A guard returns its Boolean and the captures it rebinds for every later
+    // region, so it is planned for all of its outputs; a body for the results
+    // read.
     let all = SolveOutputDemand::all();
     let arms = std::iter::once((if_true.body(), &demand))
         .chain(

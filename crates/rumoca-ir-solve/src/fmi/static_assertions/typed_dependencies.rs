@@ -111,9 +111,9 @@ fn transfer(table: &SolvePureCallTable, op: &Op, slots: &mut [bool], registers: 
             else_ifs,
             otherwise,
         } => {
-            // Each guard reads the tuple the previous one returned, so its
-            // returned tuple is what the next region reads; the result is
-            // static only when every selection and every arm is.
+            // Each value a guard rebinds replaces that position for every
+            // later region; the result is static only when every selection
+            // and every arm is.
             let mut args = read(registers, captures);
             let mut selection = registers[condition.index()];
             let mut values = outputs(table, if_true.body(), &args);
@@ -124,7 +124,11 @@ fn transfer(table: &SolvePureCallTable, op: &Op, slots: &mut [bool], registers: 
                     break;
                 };
                 selection &= *taken;
-                args = threaded.to_vec();
+                for (&position, &value) in arm.rebinds().iter().zip(threaded) {
+                    if let Some(arg) = args.get_mut(position) {
+                        *arg = value;
+                    }
+                }
                 for (value, body) in values
                     .iter_mut()
                     .zip(outputs(table, arm.body().body(), &args))

@@ -46,7 +46,7 @@ pub(super) use model_events::lower_model_event_transactions;
 use regions::{
     EnvironmentLayout, RegionAssignmentChain, RegionConditional, RegionContext, RegionValues,
     function_value_type, load_region_lowerer, lower_region_assignment_chain,
-    lower_region_conditional, lower_region_values, transparent_guard, value_region,
+    lower_region_conditional, lower_region_values, value_region,
 };
 use registration::register_call;
 pub(crate) use scalar_expansion::{
@@ -749,7 +749,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         )?;
                         lowerer.plan_eager_demand(Some(test));
                         let taken = lowerer.expression(test)?.only_register(provenance)?;
-                        transparent_guard(lowerer.builder, inputs, outputs, taken, provenance)
+                        outputs.decide(lowerer.builder, taken, provenance)
                     },
                     region_of(arm[1]),
                 )

@@ -254,8 +254,8 @@ impl<'table> Entry<'_, 'table> {
                     prune_regions,
                     entered(0)?,
                 )?;
-                // A guard's Boolean and tuple are read by the regions after
-                // it, whatever the conditional's own demand.
+                // A guard's Boolean and the values it rebinds are read by the
+                // regions after it, whatever the conditional's own demand.
                 for (arm, branch) in else_ifs.iter().enumerate() {
                     self.entered_body(
                         branch.guard().body(),

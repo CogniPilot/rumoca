@@ -342,15 +342,10 @@ fn pass_region<'r>(
 fn flag_guard<'r>(
     region: &mut TypedProgramBuilder<'r>,
     inputs: &[ProgramSlot<'r>],
-    outputs: &[ProgramSlot<'r>],
+    outputs: &mut crate::SolveGuardOutputs<'r>,
 ) -> Result<(), SolveProgramConstructionError> {
     let taken = region.load(inputs[1], span(5))?;
-    region.store(outputs[0], taken, span(5))?;
-    for (input, output) in inputs.iter().zip(&outputs[1..]) {
-        let value = region.load(*input, span(5))?;
-        region.store(*output, value, span(5))?;
-    }
-    Ok(())
+    outputs.decide(region, taken, span(5))
 }
 
 /// Host frame placement reaches every region of a conditional with `elseif`

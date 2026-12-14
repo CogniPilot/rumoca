@@ -235,14 +235,16 @@ impl Accesses {
                     }
                     Some(())
                 };
-                // Each guard reads the tuple the previous one returned; its
-                // Boolean is consumed like the condition, and its returned
-                // tuple is what the next region reads.
+                // Each guard reads the tuple as it stands; its Boolean is
+                // consumed like the condition, and each value it rebinds
+                // replaces that position for every later region.
                 for branch in else_ifs.iter() {
                     let guard = arm(self, branch.guard(), &entered)?;
-                    let (taken, threaded) = guard.split_first()?;
+                    let (taken, rebound) = guard.split_first()?;
                     self.consume_value(*taken)?;
-                    entered = threaded.to_vec();
+                    for (&position, &value) in branch.rebinds().iter().zip(rebound) {
+                        *entered.get_mut(position)? = value;
+                    }
                     let results = arm(self, branch.body(), &entered)?;
                     join(&mut merged, results)?;
                 }

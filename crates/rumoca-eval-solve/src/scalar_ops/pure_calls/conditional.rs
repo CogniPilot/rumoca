@@ -127,10 +127,10 @@ impl Inliner<'_> {
     }
 
     /// The selected region of an `if`/`elseif` chain whose guards only
-    /// decide (each returns the tuple it read), as one function conditional:
+    /// decide (each rebinds no capture), as one function conditional:
     /// the condition and then each guard's Boolean is a predicate over the
     /// shared captures, tried in order, and only the selected region runs. A
-    /// guard that changes the tuple has no such predicate, so the call stays
+    /// guard that rebinds a capture has no such predicate, so the call stays
     /// unexpandable.
     pub(super) fn selected_chain(
         &mut self,
