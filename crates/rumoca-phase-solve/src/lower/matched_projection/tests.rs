@@ -1,5 +1,5 @@
 use super::*;
-use crate::lower::{algebraic_projection_blocks, lower_algebraic_projection, structural_matching};
+use crate::lower::{algebraic_projection_blocks, structural_matching};
 use rumoca_core::{
     ComprehensionScalarView, SourceMap, Span, StructuredIndexBinder, StructuredIndexDomain, TypeId,
     VarName,

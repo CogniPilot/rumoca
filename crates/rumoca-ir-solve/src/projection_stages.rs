@@ -5,7 +5,7 @@ mod coverage;
 mod index;
 mod targets;
 pub use affine::AffineProjectionTarget;
-pub(crate) use coverage::{compact_source_rows, validate_root_inventory};
+pub(crate) use coverage::{compact_source_rows, validate_projection_plan, validate_root_inventory};
 
 pub use targets::ImplicitRowTargets;
 pub(crate) use targets::ImplicitRowTargetsWire;
