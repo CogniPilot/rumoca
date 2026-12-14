@@ -480,10 +480,80 @@ fn solve_c_fault_paths_match_the_solve_evaluator() {
     }
 }
 
+/// `if k > depth then false elseif <the same, depth - 1> then true else
+/// false`, bottoming out at `x > 0`: an `elseif` guard whose condition holds
+/// another chain, `depth` deep.
+fn nested_test(depth: i64) -> Expression {
+    if depth == 0 {
+        return bin(BinaryOp::Gt, sref("x"), Expression::Real(0.0));
+    }
+    Expression::If(IfExpression::new(
+        vec![
+            (
+                bin(BinaryOp::Gt, sref("k"), Expression::Integer(depth)),
+                Expression::Bool(false),
+            ),
+            (nested_test(depth - 1), Expression::Bool(true)),
+        ],
+        Expression::Bool(false),
+    ))
+}
+
+/// `y := if flag then 1 elseif <nested_test(depth)> then 2 else 3`.
+fn nested_case(depth: i64) -> Case {
+    Case {
+        name: "nested_guards",
+        block: block(plain_startup, |spans| {
+            vec![assign(
+                "y",
+                Expression::If(IfExpression::new(
+                    vec![
+                        (sref("flag"), Expression::Real(1.0)),
+                        (nested_test(depth), Expression::Real(2.0)),
+                    ],
+                    Expression::Real(3.0),
+                )),
+                spans,
+            )]
+        }),
+        inputs: Inputs {
+            flag: false,
+            x: 1.0,
+            k: 0,
+            j: 1,
+        },
+    }
+}
+
+/// A guard whose condition nests `elseif` chains 24 deep lowers each guard
+/// once (building it twice per level would be 2^24 guards) and evaluates to
+/// the arm it selects; 8 deep, its C does what the evaluator does.
+#[test]
+fn a_guard_nesting_elseif_chains_lowers_once_per_level() {
+    let deep = nested_case(24);
+    let package = AlgorithmCodePackage::construct(deep.block.clone(), vec![None; 7], "period")
+        .expect("package");
+    let block = lower_algorithm_block(&package, profile()).expect("lower");
+    let trace = evaluator_trace(&block, deep.inputs);
+    let y = trace
+        .lines()
+        .find(|line| line.starts_with("dostep"))
+        .and_then(|line| line.split(' ').nth(5))
+        .map(str::to_owned);
+    assert_eq!(y.as_deref(), Some("40000000"), "y = 2.0f: {trace}");
+    let root = tempfile::tempdir().expect("work directory");
+    let printed = nested_case(8);
+    let package = AlgorithmCodePackage::construct(printed.block.clone(), vec![None; 7], "period")
+        .expect("package");
+    let block = lower_algorithm_block(&package, profile()).expect("lower");
+    let expected = evaluator_trace(&block, printed.inputs);
+    assert_eq!(c_trace(&printed, &block, &package, root.path()), expected);
+}
+
 /// The NAN a false guard raises reaches the end of the step through the
-/// selected arm: the chain's first guard rebinds the status it raised and
-/// the second only decides, and the step's status with `x = NaN` differs
-/// from the same selection with `x = -1`, in C as in the evaluator.
+/// selected arm: each guard rebinds every status capture, its contract, and
+/// the step's status with `x = NaN` differs from the same selection with
+/// `x = -1`, in C as in the evaluator.
 #[test]
 fn a_false_guards_rebound_signal_is_published_by_the_arm_after_it() {
     let root = tempfile::tempdir().expect("work directory");
@@ -522,7 +592,7 @@ fn a_false_guards_rebound_signal_is_published_by_the_arm_after_it() {
                 _ => None,
             })
             .expect("the chain is one conditional with two elseif arms");
-        assert!(rebinds[0] > 0 && rebinds[1] == 0, "{rebinds:?}");
+        assert!(rebinds[0] > 0 && rebinds[0] == rebinds[1], "{rebinds:?}");
         let dir = root.path().join(index.to_string());
         fs::create_dir_all(&dir).expect("case directory");
         let expected = evaluator_trace(&block, case.inputs);

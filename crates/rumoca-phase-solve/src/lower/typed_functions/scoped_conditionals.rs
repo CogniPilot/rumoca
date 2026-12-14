@@ -262,6 +262,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 let body_plan = plan.clone();
                 self.builder.conditional_arm(
                     &captures,
+                    // The guard only decides: it rebinds no capture.
+                    &[],
                     output_types.clone(),
                     provenance,
                     move |builder, inputs, outputs| {

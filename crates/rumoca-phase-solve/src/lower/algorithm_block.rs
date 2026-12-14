@@ -1568,6 +1568,7 @@ fn lower_conditional<'p>(
             acc.intersection(&set).copied().collect()
         });
     let definite_false = false_body.definite(scope);
+    let rebinds = status_positions(scope, &captures);
     let arms = else_ifs
         .iter()
         .map(|branch| {
@@ -1577,6 +1578,7 @@ fn lower_conditional<'p>(
             let body = Body::Statements(&branch.body);
             builder.conditional_arm(
                 &capture_values,
+                &rebinds,
                 output_types.clone(),
                 span,
                 |region, inputs, region_outputs| {
@@ -1729,9 +1731,28 @@ fn lower_guarded_statements<'p>(
     Ok(())
 }
 
+/// The capture positions an `elseif` guard rebinds: the status signals, the
+/// only captures a condition writes (its comparisons raise them). Every chain
+/// carries all of them (see [`lower_conditional`]).
+fn status_positions(scope: &MethodScope<'_>, captures: &[VarId]) -> Vec<usize> {
+    captures
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| {
+            scope
+                .scope
+                .status
+                .iter()
+                .any(|&index| VarId::Block(index) == id)
+        })
+        .map(|(position, _)| position)
+        .collect()
+}
+
 /// The guard region of an `elseif` arm: the arm's condition over the tuple
-/// it is entered with, rebinding each capture the condition changed (the
-/// status bits its comparisons raise) for the regions after it.
+/// it is entered with. It rebinds every status capture its contract declares
+/// (see [`status_positions`]) to the value the condition leaves, for the
+/// regions after it; any other capture it changed is refused.
 fn lower_guard<'r>(
     region: &mut TypedProgramBuilder<'r>,
     scope: &MethodScope<'_>,
@@ -1760,8 +1781,10 @@ fn lower_guard<'r>(
             .get(&id)
             .copied()
             .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
-        if value != entered {
+        if guard_outputs.positions().binary_search(&position).is_ok() {
             guard_outputs.rebind(region, position, value, span)?;
+        } else if value != entered {
+            return Err(SolveProgramConstructionError::InvalidRegion { provenance: span });
         }
     }
     Ok(())

@@ -378,6 +378,7 @@ fn host_frames_visit_every_region_of_an_arm_chain() {
             .map(|_| {
                 builder.conditional_arm(
                     &[value, test],
+                    &[],
                     vec![vector(3)],
                     span(5),
                     flag_guard,

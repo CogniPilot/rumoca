@@ -343,11 +343,13 @@ pub(super) fn lower_lazy_select<'p>(
             .iter()
             .map(|_| SolveValueType::scalar(SolveScalarType::Boolean)),
     );
+    let rebinds = status_positions(scope, &captures);
     let arms = rest
         .iter()
         .map(|(test, value)| {
             builder.conditional_arm(
                 &capture_values,
+                &rebinds,
                 output_types.clone(),
                 span,
                 |region, inputs, outputs| {

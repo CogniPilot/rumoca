@@ -29,6 +29,7 @@ fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
                 let x = builder.load(inputs[1], span(62))?;
                 let writing = builder.conditional_arm(
                     &[x],
+                    &[0],
                     vec![real.clone()],
                     span(81),
                     |region, inputs, outputs| {
@@ -58,6 +59,7 @@ fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
                 )?;
                 let reading = builder.conditional_arm(
                     &[x],
+                    &[],
                     vec![real.clone()],
                     span(81),
                     |region, _inputs, outputs| {
@@ -145,9 +147,10 @@ fn replay_refuses_rebinds_that_do_not_name_the_guard_outputs() {
     }
 }
 
-/// A one-capture arm whose guard runs `guard` after deciding false.
+/// A one-capture arm declaring `rebinds` whose guard runs `guard`.
 fn arm_with(
-    guard: impl for<'r> Fn(
+    rebinds: &[usize],
+    guard: impl for<'r> FnOnce(
         &mut TypedProgramBuilder<'r>,
         &[ProgramSlot<'r>],
         &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
@@ -166,13 +169,10 @@ fn arm_with(
                 let x = builder.load(inputs[0], span(111))?;
                 builder.conditional_arm(
                     &[x],
+                    rebinds,
                     vec![real.clone()],
                     span(112),
-                    |region, inputs, outputs| {
-                        let taken = region.constant(SolveValue::boolean(false), span(113))?;
-                        outputs.decide(region, taken, span(113))?;
-                        guard(region, inputs, outputs)
-                    },
+                    guard,
                     |region, inputs, outputs| {
                         let x = region.load(inputs[0], span(114))?;
                         region.store(outputs[0], x, span(114))
@@ -187,30 +187,159 @@ fn arm_with(
     .map(|_| ())
 }
 
+/// Rebind capture `position` to the first input, unchanged.
+fn rebind_input<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
+    position: usize,
+) -> Result<(), SolveProgramConstructionError> {
+    let x = region.load(inputs[0], span(116))?;
+    outputs.rebind(region, position, x, span(116))
+}
+
+/// A region returning its first input.
+fn pass<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let value = region.load(inputs[0], span(121))?;
+    region.store(outputs[0], value, span(121))
+}
+
+/// A guard that decides false.
+fn decide_false<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    outputs: &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
+) -> Result<(), SolveProgramConstructionError> {
+    let taken = region.constant(SolveValue::boolean(false), span(113))?;
+    outputs.decide(region, taken, span(113))
+}
+
 #[test]
-fn construction_refuses_a_repeated_absent_or_mistyped_rebind() {
+fn construction_holds_a_guard_to_its_declared_rebinds() {
     let arithmetic = profile(SolveRealFormat::Binary64);
-    let twice = arm_with(|region, inputs, outputs| {
-        let x = region.load(inputs[0], span(116))?;
-        outputs.rebind(region, 0, x, span(116))?;
-        outputs.rebind(region, 0, x, span(116))
-    });
-    assert!(twice.is_err());
-    let absent = arm_with(|region, inputs, outputs| {
-        let x = region.load(inputs[0], span(117))?;
-        outputs.rebind(region, 1, x, span(117))
-    });
-    assert!(absent.is_err());
-    let mistyped = arm_with(|region, _inputs, outputs| {
-        let flag = region.constant(SolveValue::boolean(true), span(118))?;
-        outputs.rebind(region, 0, flag, span(118))
-    });
-    assert!(mistyped.is_err());
-    let well_formed = arm_with(|region, _inputs, outputs| {
+    let refused = [
+        // A declared position rebound twice.
+        arm_with(&[0], |region, inputs, outputs| {
+            decide_false(region, outputs)?;
+            rebind_input(region, inputs, outputs, 0)?;
+            rebind_input(region, inputs, outputs, 0)
+        }),
+        // A position it did not declare.
+        arm_with(&[], |region, inputs, outputs| {
+            decide_false(region, outputs)?;
+            rebind_input(region, inputs, outputs, 0)
+        }),
+        // A declared position it never writes.
+        arm_with(&[0], |region, _inputs, outputs| {
+            decide_false(region, outputs)
+        }),
+        // No decision, and a decision written twice.
+        arm_with(&[0], |region, inputs, outputs| {
+            rebind_input(region, inputs, outputs, 0)
+        }),
+        arm_with(&[], |region, _inputs, outputs| {
+            decide_false(region, outputs)?;
+            decide_false(region, outputs)
+        }),
+        // A declaration out of range or not strictly ascending.
+        arm_with(&[1], |region, _inputs, outputs| {
+            decide_false(region, outputs)
+        }),
+        arm_with(&[0, 0], |region, _inputs, outputs| {
+            decide_false(region, outputs)
+        }),
+        // A value not of the capture's type.
+        arm_with(&[0], |region, _inputs, outputs| {
+            decide_false(region, outputs)?;
+            let flag = region.constant(SolveValue::boolean(true), span(118))?;
+            outputs.rebind(region, 0, flag, span(118))
+        }),
+    ];
+    for (case, result) in refused.iter().enumerate() {
+        assert!(result.is_err(), "case {case} was built");
+    }
+    let well_formed = arm_with(&[0], |region, _inputs, outputs| {
+        decide_false(region, outputs)?;
         let one = region.constant(SolveValue::real(arithmetic, 1.0), span(119))?;
         outputs.rebind(region, 0, one, span(119))
     });
     assert!(well_formed.is_ok());
+}
+
+/// A guard whose condition is itself an `elseif` chain whose guard is
+/// another, `depth` deep, counting every time a guard is built.
+fn nested_guard<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &mut rumoca_ir_solve::SolveGuardOutputs<'r>,
+    depth: usize,
+    built: &std::cell::Cell<usize>,
+) -> Result<(), SolveProgramConstructionError> {
+    built.set(built.get() + 1);
+    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let c = region.load(inputs[0], span(120))?;
+    let taken = if depth == 0 {
+        c
+    } else {
+        let arm = region.conditional_arm(
+            &[c],
+            &[],
+            vec![boolean.clone()],
+            span(121),
+            |region, inputs, outputs| nested_guard(region, inputs, outputs, depth - 1, built),
+            pass,
+        )?;
+        region.conditional_chain(c, &[c], vec![arm], vec![boolean], span(121), pass, pass)?[0]
+    };
+    outputs.decide(region, taken, span(122))
+}
+
+#[test]
+fn a_guard_nested_in_guards_is_built_once_per_level() {
+    const DEPTH: usize = 24;
+    let built = std::cell::Cell::new(0);
+    let arithmetic = profile(SolveRealFormat::Binary64);
+    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let table = SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            identity(12),
+            vec![boolean.clone()],
+            vec![SolvePureCallOutput::result(boolean.clone())],
+            span(123),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(124))?;
+                let arm = builder.conditional_arm(
+                    &[c],
+                    &[],
+                    vec![boolean.clone()],
+                    span(121),
+                    |region, inputs, outputs| nested_guard(region, inputs, outputs, DEPTH, &built),
+                    pass,
+                )?;
+                let selected = builder.conditional_chain(
+                    c,
+                    &[c],
+                    vec![arm],
+                    vec![boolean.clone()],
+                    span(121),
+                    pass,
+                    pass,
+                )?;
+                builder.store(outputs[0], selected[0], span(125))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(built.get(), DEPTH + 1);
+    for c in [false, true] {
+        let value = TypedValue::scalar(&SolveValue::boolean(c));
+        let result = eval_pure_call(&table, table.owners()[0].id(), &[value.clone()]).unwrap();
+        assert_eq!(result[0], value);
+    }
 }
 
 #[test]
@@ -334,6 +463,7 @@ fn select_table(tests: usize, as_arms: bool) -> SolvePureCallTable {
                         .map(|k| {
                             builder.conditional_arm(
                                 &captures,
+                                &[],
                                 vec![real.clone()],
                                 span(105),
                                 move |region, inputs, outputs| {

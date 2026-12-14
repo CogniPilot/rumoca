@@ -735,6 +735,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 let (test, environment, context) = (arm[0], environment.clone(), context.clone());
                 self.builder.conditional_arm(
                     captures,
+                    // The guard only decides: it rebinds no capture.
+                    &[],
                     output_types.clone(),
                     provenance,
                     move |builder, inputs, outputs| {

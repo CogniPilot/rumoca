@@ -68,8 +68,8 @@ pub use program::{
     SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement, SolveScalarLifetime, SolveSlot,
     SolveSlotAccess, SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass,
     SolveStoragePlan, SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator,
-    SolveUnaryToken, TypedProgram, TypedProgramBuilder, conditional_chain_sources,
-    conditional_regions, index_forms, invariant_guard, promoted_concatenate_dimensions,
+    SolveUnaryToken, TypedProgram, TypedProgramBuilder, conditional_regions, index_forms,
+    invariant_guard, promoted_concatenate_dimensions,
 };
 pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,
