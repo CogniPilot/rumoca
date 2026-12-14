@@ -54,10 +54,14 @@ fn count_sites(program: &TypedProgram, sites: &mut std::collections::BTreeMap<u3
                 count_sites(program.if_false().body(), sites);
             }
             SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
-                count_sites(if_true.body(), sites);
-                count_sites(if_false.body(), sites);
+                for region in crate::conditional_regions(if_true, else_ifs, otherwise) {
+                    count_sites(region.body(), sites);
+                }
             }
             SolveOperation::Map { body, .. } => count_sites(body.body(), sites),
             SolveOperation::Fold {

@@ -1,6 +1,9 @@
 //! Explicit structural traversal of checked typed program owners.
 use super::SolveVisitor;
-use crate::{SolveAssertionMessage, SolveOperation, SolvePureCallTable, TypedProgram};
+use crate::{
+    SolveAssertionMessage, SolveOperation, SolveProgramRegion, SolvePureCallTable, TypedProgram,
+    conditional_regions,
+};
 
 /// Visit every canonical primal and available directional owner exactly once.
 /// Calls remain leaves: their owners already occur in the same table.
@@ -25,10 +28,7 @@ pub fn walk_typed_program<V: SolveVisitor + ?Sized>(
 ) -> Result<(), V::Error> {
     for (index, operation) in program.operations().iter().enumerate() {
         visitor.visit_typed_operation(program, index, operation)?;
-        for child in nested_typed_programs(operation.operation())
-            .into_iter()
-            .flatten()
-        {
+        for child in nested_typed_programs(operation.operation()) {
             visitor.visit_typed_program(child)?;
         }
     }
@@ -37,31 +37,33 @@ pub fn walk_typed_program<V: SolveVisitor + ?Sized>(
 
 /// Structural children in the canonical source traversal order; no execution
 /// or branch selection is performed.
-pub(crate) fn nested_typed_programs(operation: &SolveOperation) -> [Option<&TypedProgram>; 2] {
+pub(crate) fn nested_typed_programs(operation: &SolveOperation) -> Vec<&TypedProgram> {
     match operation {
-        SolveOperation::AssignedConditional { program } => [
-            Some(program.if_true().body()),
-            Some(program.if_false().body()),
-        ],
+        SolveOperation::AssignedConditional { program } => {
+            vec![program.if_true().body(), program.if_false().body()]
+        }
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => [Some(if_true.body()), Some(if_false.body())],
-        SolveOperation::Map { body, .. } => [Some(body.body()), None],
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => conditional_regions(if_true, else_ifs, otherwise)
+            .map(SolveProgramRegion::body)
+            .collect(),
+        SolveOperation::Map { body, .. } => vec![body.body()],
         SolveOperation::Fold {
             transition,
             continuation,
             ..
-        } => [
-            continuation.as_ref().map(|p| p.body()),
-            Some(transition.body()),
-        ],
-        SolveOperation::CheckAssertion { message, .. } => [
-            match message {
-                SolveAssertionMessage::Captures { program } => Some(program.body()),
-                SolveAssertionMessage::NoCaptures => None,
-            },
-            None,
-        ],
+        } => continuation
+            .iter()
+            .map(|p| p.body())
+            .chain(std::iter::once(transition.body()))
+            .collect(),
+        SolveOperation::CheckAssertion { message, .. } => match message {
+            SolveAssertionMessage::Captures { program } => vec![program.body()],
+            SolveAssertionMessage::NoCaptures => Vec::new(),
+        },
         SolveOperation::CheckFinite { .. }
         | SolveOperation::AssignedState { .. }
         | SolveOperation::Constant { .. }
@@ -94,7 +96,7 @@ pub(crate) fn nested_typed_programs(operation: &SolveOperation) -> [Option<&Type
         | SolveOperation::Call { .. }
         | SolveOperation::LinearSolve { .. }
         | SolveOperation::Native { .. }
-        | SolveOperation::RuntimeTensor { .. } => [None, None],
+        | SolveOperation::RuntimeTensor { .. } => Vec::new(),
     }
 }
 

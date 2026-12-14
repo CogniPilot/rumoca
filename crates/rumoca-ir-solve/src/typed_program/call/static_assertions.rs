@@ -176,13 +176,15 @@ impl Proof<'_> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => {
                 let values = self.branch(
                     frame.read(*condition),
                     &frame.read_all(captures),
                     if_true.body(),
-                    if_false.body(),
+                    else_ifs,
+                    otherwise.body(),
                 )?;
                 frame.write_all(destinations, values);
                 Some(true)
@@ -218,19 +220,31 @@ impl Proof<'_> {
         }
     }
 
+    /// `if condition then if_true elseif … else otherwise`: a known guard
+    /// selects its side, and each attempted guard's returned tuple is what the
+    /// rest of the chain reads.
     fn branch(
         &mut self,
         condition: &Known,
         inputs: &[Known],
         if_true: &TypedProgram,
-        if_false: &TypedProgram,
+        else_ifs: &[crate::SolveConditionalArm],
+        otherwise: &TypedProgram,
     ) -> Option<Vec<Known>> {
+        let rest = |this: &mut Self| match else_ifs.split_first() {
+            None => this.body(otherwise, inputs),
+            Some((arm, later)) => {
+                let guard = this.body(arm.guard().body(), inputs)?;
+                let (taken, threaded) = guard.split_first()?;
+                this.branch(taken, threaded, arm.body().body(), later, otherwise)
+            }
+        };
         match condition.scalar() {
             Some(1) => self.body(if_true, inputs),
-            Some(0) => self.body(if_false, inputs),
+            Some(0) => rest(self),
             _ => {
                 let true_values = self.body(if_true, inputs)?;
-                let false_values = self.body(if_false, inputs)?;
+                let false_values = rest(self)?;
                 Some(
                     true_values
                         .into_iter()

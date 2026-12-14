@@ -145,30 +145,56 @@ fn conditional(
         captures,
         destinations,
         if_true,
-        if_false,
+        else_ifs,
+        otherwise,
     } = operation
     else {
         return None;
     };
-    let condition = registers[condition.index()].clone().nonlinear();
-    let arguments = captures
+    let mut selector = registers[condition.index()].clone().nonlinear();
+    let mut arguments = captures
         .iter()
         .map(|arg| registers[arg.index()].clone())
         .collect::<Vec<_>>();
-    let branch = |region: &crate::SolveProgramRegion| {
-        derive(region.body(), captures.len(), destinations.len(), available)
+    let mut results = derive(
+        if_true.body(),
+        captures.len(),
+        destinations.len(),
+        available,
+    )?
+    .0
+    .iter()
+    .map(|output| output.substitute(&arguments))
+    .collect::<Option<Vec<_>>>()?;
+    let join = |results: &mut Vec<InputInteractions>,
+                region: &crate::SolveProgramRegion,
+                arguments: &[InputInteractions]| {
+        let outputs = derive(region.body(), captures.len(), destinations.len(), available)?;
+        for (result, output) in results.iter_mut().zip(outputs.0.iter()) {
+            *result = std::mem::take(result).join(&output.substitute(arguments)?);
+        }
+        Some(())
     };
-    let if_true = branch(if_true)?;
-    let if_false = branch(if_false)?;
-    for ((destination, lhs), rhs) in destinations
-        .iter()
-        .zip(if_true.0.iter())
-        .zip(if_false.0.iter())
-    {
-        registers[destination.index()] = lhs
-            .substitute(&arguments)?
-            .join(&rhs.substitute(&arguments)?)
-            .join(&condition);
+    // Each guard reads the tuple the previous one returned; its Boolean joins
+    // the selection and its returned tuple is what the next region reads.
+    for arm in else_ifs {
+        let guard = derive(
+            arm.guard().body(),
+            captures.len(),
+            captures.len() + 1,
+            available,
+        )?;
+        let (taken, threaded) = guard.0.split_first()?;
+        selector = selector.join(&taken.substitute(&arguments)?.nonlinear());
+        arguments = threaded
+            .iter()
+            .map(|output| output.substitute(&arguments))
+            .collect::<Option<Vec<_>>>()?;
+        join(&mut results, arm.body(), &arguments)?;
+    }
+    join(&mut results, otherwise, &arguments)?;
+    for (destination, result) in destinations.iter().zip(results) {
+        registers[destination.index()] = result.join(&selector);
     }
     Some(())
 }

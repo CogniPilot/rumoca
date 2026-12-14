@@ -128,7 +128,6 @@ impl<'source> Iterator for EntryCallOccurrences<'source> {
             let program = frame.program;
             for child in crate::visitor::nested_typed_programs(operation.operation())
                 .into_iter()
-                .flatten()
                 .rev()
             {
                 self.stack.push(Frame {

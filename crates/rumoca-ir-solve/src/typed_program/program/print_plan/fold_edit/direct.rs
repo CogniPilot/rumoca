@@ -122,13 +122,16 @@ struct Branches<'program> {
 impl<'program> Branches<'program> {
     fn of(op: &'program SolveOperation) -> Option<Self> {
         Some(match op {
+            // An `elseif` arm reads the tuple its guard returned, so only a
+            // two-way conditional forwards storage through its arms.
             SolveOperation::Conditional {
                 condition,
                 destinations,
                 captures,
                 if_true,
-                if_false,
-            } => Self {
+                else_ifs,
+                otherwise: if_false,
+            } if else_ifs.is_empty() => Self {
                 condition: *condition,
                 destinations,
                 captures,

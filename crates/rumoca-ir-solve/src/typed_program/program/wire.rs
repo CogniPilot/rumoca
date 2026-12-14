@@ -160,7 +160,8 @@ enum SolveOperationWire {
         captures: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
         if_true: Box<SolveProgramRegionWire>,
-        if_false: Box<SolveProgramRegionWire>,
+        else_ifs: Box<[ConditionalArmWire]>,
+        otherwise: Box<SolveProgramRegionWire>,
     },
     Map {
         domain: StructuredIndexDomain,
@@ -338,6 +339,12 @@ enum RuntimeTensorWire {
         output: usize,
         tensor: SolveRuntimeTensorId,
     },
+}
+
+#[derive(Clone, Deserialize)]
+struct ConditionalArmWire {
+    guard: SolveProgramRegionWire,
+    body: SolveProgramRegionWire,
 }
 
 #[derive(Clone, Deserialize)]
@@ -634,21 +641,32 @@ fn replay_operation<'program>(
             captures,
             destinations,
             if_true,
-            if_false,
+            else_ifs,
+            otherwise,
         } => {
             let captures = captures
                 .iter()
                 .map(|capture| register_at(registers, *capture))
                 .collect::<Result<Vec<_>, _>>()?;
-            let if_true =
-                replay_region(if_true, builder.available_calls, builder.assertion_outputs)?;
-            let if_false =
-                replay_region(if_false, builder.available_calls, builder.assertion_outputs)?;
+            let replay =
+                |region| replay_region(region, builder.available_calls, builder.assertion_outputs);
+            let if_true = replay(if_true)?;
+            let else_ifs = else_ifs
+                .iter()
+                .map(|arm| {
+                    Ok(SolveConditionalArm {
+                        guard: replay(&arm.guard)?,
+                        body: replay(&arm.body)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, SolveProgramConstructionError>>()?;
+            let otherwise = replay(otherwise)?;
             let actual = builder.conditional_from_regions(
                 register_at(registers, *condition)?,
                 &captures,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
                 at,
             )?;
             require_destinations(&actual, destinations, registers, wire)?;

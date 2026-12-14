@@ -136,10 +136,19 @@ impl Walk<'_> {
         for (operation, spanned) in program.operations().iter().enumerate() {
             match spanned.operation() {
                 SolveOperation::Conditional {
-                    if_true, if_false, ..
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
                 } => {
                     self.region(operation, SolveRegionField::IfTrue, if_true.body())?;
-                    self.region(operation, SolveRegionField::IfFalse, if_false.body())?;
+                    for (arm, branch) in (0u32..).zip(else_ifs.iter()) {
+                        let guard = SolveRegionField::ElseIfGuard(arm);
+                        self.region(operation, guard, branch.guard().body())?;
+                        let body = SolveRegionField::ElseIfBody(arm);
+                        self.region(operation, body, branch.body().body())?;
+                    }
+                    self.region(operation, SolveRegionField::Otherwise, otherwise.body())?;
                 }
                 SolveOperation::Fold { .. } => {
                     self.fold(program, operation, spanned.operation())?

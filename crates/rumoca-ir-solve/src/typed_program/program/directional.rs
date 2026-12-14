@@ -245,11 +245,13 @@ fn program_supports_directional(
             }
             SolveOperation::Native { .. } => true,
             SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => {
-                program_supports_directional(if_true.body(), available, checks_allowed)
-                    && program_supports_directional(if_false.body(), available, checks_allowed)
-            }
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => crate::conditional_regions(if_true, else_ifs, otherwise).all(|region| {
+                program_supports_directional(region.body(), available, checks_allowed)
+            }),
             SolveOperation::Fold {
                 transition,
                 continuation,
@@ -652,13 +654,13 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => self.derive_conditional(
                 *condition,
                 captures,
                 destinations,
-                if_true,
-                if_false,
+                (if_true, else_ifs, otherwise),
                 provenance,
             ),
             SolveOperation::Fold {
@@ -984,17 +986,32 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         condition: SolveRegisterId,
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
-        if_true: &SolveProgramRegion,
-        if_false: &SolveProgramRegion,
+        (if_true, else_ifs, otherwise): (
+            &SolveProgramRegion,
+            &[super::SolveConditionalArm],
+            &SolveProgramRegion,
+        ),
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
         let condition = self.get(condition, provenance)?.primal;
         let captures = self.expanded_registers(captures, provenance)?;
         let if_true = derive_region(if_true, self.available, self.assertions)?;
-        let if_false = derive_region(if_false, self.available, self.assertions)?;
-        let values = self
-            .builder
-            .conditional_from_regions(condition, &captures, if_true, if_false, provenance)?;
+        // A guard's Boolean has no tangent, so a derived guard returns it
+        // followed by the expanded tuple: the arm shape over the expanded
+        // captures the derived conditional reads.
+        let else_ifs = else_ifs
+            .iter()
+            .map(|arm| {
+                Ok(super::SolveConditionalArm {
+                    guard: derive_region(&arm.guard, self.available, self.assertions)?,
+                    body: derive_region(&arm.body, self.available, self.assertions)?,
+                })
+            })
+            .collect::<Result<Vec<_>, SolveProgramConstructionError>>()?;
+        let otherwise = derive_region(otherwise, self.available, self.assertions)?;
+        let values = self.builder.conditional_from_regions(
+            condition, &captures, if_true, else_ifs, otherwise, provenance,
+        )?;
         self.bind_expanded(destinations, &values, provenance)
     }
 

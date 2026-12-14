@@ -19,13 +19,20 @@ mod pools;
 pub use members::{SolveFrameMember, SolveFrameMemberKind};
 
 /// The place of a nested program in the operation that holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// It serializes as an identifier-safe token a printer may put in a name:
+/// `if_true`, `g{k}` and `b{k}` for the guard and body of `elseif` arm `k`,
+/// `otherwise`, `body`, `transition` and `continuation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SolveRegionField {
     /// The true arm of a conditional.
     IfTrue,
-    /// The false arm of a conditional.
-    IfFalse,
+    /// The guard of a conditional's `elseif` arm.
+    ElseIfGuard(u32),
+    /// The body of a conditional's `elseif` arm.
+    ElseIfBody(u32),
+    /// The final `else` of a conditional.
+    Otherwise,
     /// The body of a map.
     Body,
     /// The pass of a fold.
@@ -35,25 +42,57 @@ pub enum SolveRegionField {
 }
 
 impl SolveRegionField {
-    const ALL: [Self; 5] = [
-        Self::IfTrue,
-        Self::IfFalse,
-        Self::Body,
-        Self::Transition,
-        Self::Continuation,
-    ];
-
-    /// The operation field that holds the region, as the operation
-    /// serializes it.
+    /// The path from the operation to the region, as the operation
+    /// serializes it: a JSON pointer suffix without its leading `/`.
     #[must_use]
-    pub const fn field(self) -> &'static str {
+    pub fn field(self) -> String {
         match self {
-            Self::IfTrue => "if_true",
-            Self::IfFalse => "if_false",
-            Self::Body => "body",
-            Self::Transition => "transition",
-            Self::Continuation => "continuation",
+            Self::IfTrue => "if_true".to_owned(),
+            Self::ElseIfGuard(arm) => format!("else_ifs/{arm}/guard"),
+            Self::ElseIfBody(arm) => format!("else_ifs/{arm}/body"),
+            Self::Otherwise => "otherwise".to_owned(),
+            Self::Body => "body".to_owned(),
+            Self::Transition => "transition".to_owned(),
+            Self::Continuation => "continuation".to_owned(),
         }
+    }
+
+    /// The region at serialized path `place` (the fields from the operation
+    /// to the region, without the region's own `body`), if any.
+    fn at(place: &[String]) -> Option<Self> {
+        let arm = |index: &str| index.parse::<u32>().ok();
+        Some(match place {
+            [field] => match field.as_str() {
+                "if_true" => Self::IfTrue,
+                "otherwise" => Self::Otherwise,
+                "body" => Self::Body,
+                "transition" => Self::Transition,
+                "continuation" => Self::Continuation,
+                _ => return None,
+            },
+            [arms, index, part] if arms == "else_ifs" => match part.as_str() {
+                "guard" => Self::ElseIfGuard(arm(index)?),
+                "body" => Self::ElseIfBody(arm(index)?),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    /// The identifier-safe token the field serializes as.
+    #[must_use]
+    pub fn token(self) -> String {
+        match self {
+            Self::ElseIfGuard(arm) => format!("g{arm}"),
+            Self::ElseIfBody(arm) => format!("b{arm}"),
+            other => other.field(),
+        }
+    }
+}
+
+impl Serialize for SolveRegionField {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.token())
     }
 }
 

@@ -176,40 +176,45 @@ fn change(
             SparseUpdates::collect(program, uses, result, store, inputs, whole_carry_abi)
                 .map(Change::Updates)
         }
+        // An `elseif` arm reads the tuple its guard returned, so only a
+        // two-way conditional forwards the carry through its arms.
         SolveOperation::Conditional {
             destinations,
             captures,
             if_true,
-            if_false,
+            else_ifs,
+            otherwise: if_false,
             ..
-        } if destinations.len() == 1 && uses.only_used_at(result, store) => (|| {
-            let child_inputs: Vec<_> = captures
-                .iter()
-                .enumerate()
-                .filter_map(|(i, r)| {
-                    input(program, *r)
-                        .is_some_and(|arg| inputs.contains(&arg))
-                        .then_some(i)
+        } if else_ifs.is_empty() && destinations.len() == 1 && uses.only_used_at(result, store) => {
+            (|| {
+                let child_inputs: Vec<_> = captures
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, r)| {
+                        input(program, *r)
+                            .is_some_and(|arg| inputs.contains(&arg))
+                            .then_some(i)
+                    })
+                    .collect();
+                if child_inputs.is_empty() {
+                    return None;
+                }
+                let child = |program| {
+                    region(
+                        program,
+                        &RegisterUses::for_program(program),
+                        0,
+                        &child_inputs,
+                        false,
+                    )
+                    .map(Box::new)
+                };
+                Some(Change::Branch {
+                    yes: child(if_true.body())?,
+                    no: child(if_false.body())?,
                 })
-                .collect();
-            if child_inputs.is_empty() {
-                return None;
-            }
-            let child = |program| {
-                region(
-                    program,
-                    &RegisterUses::for_program(program),
-                    0,
-                    &child_inputs,
-                    false,
-                )
-                .map(Box::new)
-            };
-            Some(Change::Branch {
-                yes: child(if_true.body())?,
-                no: child(if_false.body())?,
-            })
-        })(),
+            })()
+        }
         _ => None,
     };
     sparse.or_else(|| {

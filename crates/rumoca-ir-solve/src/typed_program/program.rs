@@ -402,13 +402,22 @@ pub enum SolveOperation {
         if_true: SolveRegisterId,
         if_false: SolveRegisterId,
     },
-    /// One lazy structured conditional over exact compact captures/results.
+    /// One lazy structured conditional over exact compact captures/results:
+    /// `if condition then if_true elseif … else otherwise`, with ordered arms.
+    ///
+    /// `condition` selects `if_true` over the captures. Otherwise each
+    /// [`SolveConditionalArm`] is attempted in order: its guard reads the
+    /// current capture tuple and returns its Boolean followed by the updated
+    /// tuple, so a guard's status and effect writes are observed by the body
+    /// it selects or by every later guard and `otherwise`. A guard after the
+    /// selected arm never runs. Every body publishes the same destinations.
     Conditional {
         condition: SolveRegisterId,
         captures: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
         if_true: Box<SolveProgramRegion>,
-        if_false: Box<SolveProgramRegion>,
+        else_ifs: Box<[SolveConditionalArm]>,
+        otherwise: Box<SolveProgramRegion>,
     },
     /// One pointwise tensor map over a compact structured domain.
     Map {
@@ -622,6 +631,43 @@ impl SolveProgramRegion {
     pub const fn broadcast_input(&self) -> Option<usize> {
         self.broadcast_input
     }
+}
+
+/// One `elseif` arm of a [`SolveOperation::Conditional`].
+///
+/// The guard takes the conditional's capture types and returns a scalar
+/// Boolean followed by those same types: the tuple after the guard ran. The
+/// body takes the capture types and returns the conditional's destinations.
+/// Construction checks both interfaces (see
+/// [`TypedProgramBuilder::conditional_arm`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SolveConditionalArm {
+    guard: SolveProgramRegion,
+    body: SolveProgramRegion,
+}
+
+impl SolveConditionalArm {
+    #[must_use]
+    pub const fn guard(&self) -> &SolveProgramRegion {
+        &self.guard
+    }
+
+    #[must_use]
+    pub const fn body(&self) -> &SolveProgramRegion {
+        &self.body
+    }
+}
+
+/// A conditional's regions in source order: `if_true`, each arm's guard and
+/// then its body, and `otherwise`. No branch is selected or executed.
+pub fn conditional_regions<'a>(
+    if_true: &'a SolveProgramRegion,
+    else_ifs: &'a [SolveConditionalArm],
+    otherwise: &'a SolveProgramRegion,
+) -> impl Iterator<Item = &'a SolveProgramRegion> {
+    std::iter::once(if_true)
+        .chain(else_ifs.iter().flat_map(|arm| [&arm.guard, &arm.body]))
+        .chain(std::iter::once(otherwise))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1204,6 +1250,39 @@ impl<'program> TypedProgramBuilder<'program> {
             &[ProgramSlot<'region>],
         ) -> Result<(), SolveProgramConstructionError>,
     ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
+        self.conditional_chain(
+            condition,
+            captures,
+            Vec::new(),
+            output_types,
+            provenance,
+            build_true,
+            build_false,
+        )
+    }
+
+    /// `if condition then … elseif … else …` over one capture tuple, with
+    /// `else_ifs` built by [`Self::conditional_arm`] over the same captures
+    /// and output types.
+    #[allow(clippy::too_many_arguments)]
+    pub fn conditional_chain(
+        &mut self,
+        condition: ProgramRegister<'program>,
+        captures: &[ProgramRegister<'program>],
+        else_ifs: Vec<SolveConditionalArm>,
+        output_types: Vec<SolveValueType>,
+        provenance: Span,
+        build_true: impl for<'region> FnOnce(
+            &mut TypedProgramBuilder<'region>,
+            &[ProgramSlot<'region>],
+            &[ProgramSlot<'region>],
+        ) -> Result<(), SolveProgramConstructionError>,
+        build_false: impl for<'region> FnOnce(
+            &mut TypedProgramBuilder<'region>,
+            &[ProgramSlot<'region>],
+            &[ProgramSlot<'region>],
+        ) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
         require_provenance(provenance)?;
         let condition_type = self.register_type(condition, provenance)?;
         if condition_type.element_type() != SolveScalarType::Boolean
@@ -1214,10 +1293,7 @@ impl<'program> TypedProgramBuilder<'program> {
         {
             return Err(SolveProgramConstructionError::InvalidRegion { provenance });
         }
-        let input_types = captures
-            .iter()
-            .map(|capture| self.register_type(*capture, provenance).cloned())
-            .collect::<Result<Vec<_>, _>>()?;
+        let input_types = self.capture_types(captures, provenance)?;
         let if_true = self.build_region(
             input_types.clone(),
             output_types.clone(),
@@ -1225,7 +1301,47 @@ impl<'program> TypedProgramBuilder<'program> {
             build_true,
         )?;
         let if_false = self.build_region(input_types, output_types, provenance, build_false)?;
-        self.conditional_from_regions(condition, captures, if_true, if_false, provenance)
+        self.conditional_from_regions(condition, captures, if_true, else_ifs, if_false, provenance)
+    }
+
+    /// One `elseif` arm over `captures`: `guard` writes the Boolean to its
+    /// first output and the capture tuple after it ran to the rest, and
+    /// `body` reads that tuple and writes `output_types`.
+    pub fn conditional_arm(
+        &self,
+        captures: &[ProgramRegister<'program>],
+        output_types: Vec<SolveValueType>,
+        provenance: Span,
+        guard: impl for<'region> FnOnce(
+            &mut TypedProgramBuilder<'region>,
+            &[ProgramSlot<'region>],
+            &[ProgramSlot<'region>],
+        ) -> Result<(), SolveProgramConstructionError>,
+        body: impl for<'region> FnOnce(
+            &mut TypedProgramBuilder<'region>,
+            &[ProgramSlot<'region>],
+            &[ProgramSlot<'region>],
+        ) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<SolveConditionalArm, SolveProgramConstructionError> {
+        require_provenance(provenance)?;
+        let input_types = self.capture_types(captures, provenance)?;
+        let guard_outputs = std::iter::once(SolveValueType::scalar(SolveScalarType::Boolean))
+            .chain(input_types.iter().cloned())
+            .collect();
+        let guard = self.build_region(input_types.clone(), guard_outputs, provenance, guard)?;
+        let body = self.build_region(input_types, output_types, provenance, body)?;
+        Ok(SolveConditionalArm { guard, body })
+    }
+
+    fn capture_types(
+        &self,
+        captures: &[ProgramRegister<'program>],
+        provenance: Span,
+    ) -> Result<Vec<SolveValueType>, SolveProgramConstructionError> {
+        captures
+            .iter()
+            .map(|capture| self.register_type(*capture, provenance).cloned())
+            .collect()
     }
 
     pub fn fold(
@@ -1401,14 +1517,30 @@ impl<'program> TypedProgramBuilder<'program> {
         condition: ProgramRegister<'program>,
         captures: &[ProgramRegister<'program>],
         if_true: SolveProgramRegion,
+        else_ifs: Vec<SolveConditionalArm>,
         if_false: SolveProgramRegion,
         provenance: Span,
     ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
         self.check_conditional_regions(condition, captures, &if_true, &if_false, provenance)?;
-        if !if_true.body.assigned_state_inputs().is_empty()
-            || !if_true.body.assigned_state_outputs().is_empty()
-            || !if_false.body.assigned_state_inputs().is_empty()
-            || !if_false.body.assigned_state_outputs().is_empty()
+        let without_assigned_state = |region: &SolveProgramRegion| {
+            region.body.assigned_state_inputs().is_empty()
+                && region.body.assigned_state_outputs().is_empty()
+        };
+        let guard_outputs = std::iter::once(SolveValueType::scalar(SolveScalarType::Boolean))
+            .chain(if_true.inputs.iter().cloned())
+            .collect::<Vec<_>>();
+        let arm_is_valid = |arm: &SolveConditionalArm| {
+            [&arm.guard, &arm.body].into_iter().all(|region| {
+                region.inputs == if_true.inputs
+                    && region.body.arithmetic() == self.arithmetic
+                    && region.provenance == provenance
+                    && without_assigned_state(region)
+            }) && arm.guard.outputs.as_ref() == guard_outputs.as_slice()
+                && arm.body.outputs == if_true.outputs
+        };
+        if !without_assigned_state(&if_true)
+            || !without_assigned_state(&if_false)
+            || !else_ifs.iter().all(arm_is_valid)
         {
             return Err(SolveProgramConstructionError::InvalidRegion { provenance });
         }
@@ -1432,7 +1564,8 @@ impl<'program> TypedProgramBuilder<'program> {
                     .collect::<Vec<_>>()
                     .into_boxed_slice(),
                 if_true: Box::new(if_true),
-                if_false: Box::new(if_false),
+                else_ifs: else_ifs.into_boxed_slice(),
+                otherwise: Box::new(if_false),
             },
             provenance,
         );

@@ -32,13 +32,18 @@ pub(super) fn derive(
             captures,
             destinations,
             if_true,
-            if_false,
+            else_ifs,
+            otherwise,
         } => conditional(
             context,
             *condition,
             captures,
             destinations,
-            [if_true, if_false],
+            Branches {
+                if_true,
+                else_ifs,
+                otherwise,
+            },
             integers,
             registers,
         )?,
@@ -160,25 +165,46 @@ fn capture_dependencies(
     )
 }
 
+/// The regions of one conditional, in source order.
+pub(super) struct Branches<'a> {
+    pub(super) if_true: &'a SolveProgramRegion,
+    pub(super) else_ifs: &'a [crate::SolveConditionalArm],
+    pub(super) otherwise: &'a SolveProgramRegion,
+}
+
 pub(super) fn conditional(
     context: Context<'_>,
     condition: SolveRegisterId,
     captures: &[SolveRegisterId],
     destinations: &[SolveRegisterId],
-    branches: [&SolveProgramRegion; 2],
+    branches: Branches<'_>,
     integers: &map_access::IntegerValues<'_>,
     registers: &mut [Vec<SolveCallDependency>],
 ) -> Result<(), SolveProgramConstructionError> {
-    // A branch runs with the captures of this execution, so a capture whose
-    // Integer value is known here is known in the branch.
+    // `if_true` and the first guard run with the captures of this execution,
+    // so a capture whose Integer value is known here is known there. Every
+    // later region reads the tuple a guard returned, which may differ.
     let known: Vec<_> = captures
         .iter()
         .map(|capture| integers.value(*capture))
         .collect();
-    let summaries = [
-        region_summaries(branches[0], context, &known)?,
-        region_summaries(branches[1], context, &known)?,
-    ];
+    let Branches {
+        if_true,
+        else_ifs,
+        otherwise,
+    } = branches;
+    let mut summaries = vec![region_summaries(if_true, context, &known)?];
+    let mut guards = Vec::with_capacity(else_ifs.len());
+    for (position, arm) in else_ifs.iter().enumerate() {
+        let guard_known: &[Option<i64>] = if position == 0 { &known } else { &[] };
+        guards.push((
+            arm.guard(),
+            region_summaries(arm.guard(), context, guard_known)?,
+        ));
+        summaries.push(region_summaries(arm.body(), context, &[])?);
+    }
+    let otherwise_known: &[Option<i64>] = if else_ifs.is_empty() { &known } else { &[] };
+    summaries.push(region_summaries(otherwise, context, otherwise_known)?);
     let mut results = Vec::new();
     let mut reads = Reads {
         registers,
@@ -201,6 +227,26 @@ pub(super) fn conditional(
                 capture_dependencies(context, captures, 0, &branch[index], rank, None, &mut reads)?
             {
                 out.insert(dependency);
+            }
+        }
+        // A later region reads the tuple a guard returned, and which arm runs
+        // follows each guard's Boolean, so every guard output reaches every
+        // destination (the carried-tuple bound a fold uses).
+        for (guard, guard_summaries) in &guards {
+            for (output, summary) in guard.outputs().iter().zip(guard_summaries.iter()) {
+                let consume = operations::whole_access(rank, output.dimensions());
+                merge(
+                    &mut out,
+                    capture_dependencies(
+                        context,
+                        captures,
+                        0,
+                        summary,
+                        rank,
+                        Some(&consume),
+                        &mut reads,
+                    )?,
+                );
             }
         }
         results.push(out.finish());

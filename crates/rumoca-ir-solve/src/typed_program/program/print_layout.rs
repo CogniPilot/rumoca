@@ -237,10 +237,10 @@ fn else_chains(
     operations
         .iter()
         .map(|spanned| {
-            let SolveOperation::Conditional { if_false, .. } = spanned.operation() else {
+            let SolveOperation::Conditional { otherwise, .. } = spanned.operation() else {
                 return Ok(None);
             };
-            let body = if_false.body();
+            let body = otherwise.body();
             let mut nested = body.operations().iter().enumerate().filter(|(_, issued)| {
                 matches!(issued.operation(), SolveOperation::Conditional { .. })
             });
