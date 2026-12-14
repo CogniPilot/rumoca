@@ -61,6 +61,7 @@ mod scenario_config;
 mod session;
 mod source_root_cache;
 mod source_root_discovery;
+mod strict_source_cache;
 mod traversal_adapter;
 #[cfg(test)]
 mod when_array_element_tests;
@@ -91,6 +92,7 @@ pub mod source_roots {
         source_root_paths_changed, source_root_source_set_key, source_root_status_display_name,
         sources_require_loaded_source_roots,
     };
+    pub use crate::strict_source_cache::{StrictSourceCache, StrictSourceSelection};
 }
 
 /// Parsing and merge helpers.

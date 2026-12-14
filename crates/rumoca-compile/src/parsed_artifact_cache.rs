@@ -155,7 +155,7 @@ pub(crate) fn parse_file_with_precomputed_hash_status(
     parse_file_with_preloaded_source_status(path, source, cache_dir)
 }
 
-fn parse_file_with_preloaded_source_status(
+pub(crate) fn parse_file_with_preloaded_source_status(
     path: &Path,
     source: String,
     cache_dir: Option<&Path>,

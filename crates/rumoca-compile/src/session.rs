@@ -668,6 +668,7 @@ pub(in crate::session) struct StrictTargetResolution {
     closure: ReachableModelClosure,
     diagnostics: Vec<CommonDiagnostic>,
     query_mode: ResolveBuildMode,
+    source_selection: Option<crate::strict_source_cache::StrictSourceSelection>,
 }
 
 pub(in crate::session) struct StrictTargetResolutionFailure {

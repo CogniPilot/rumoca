@@ -97,6 +97,7 @@ mod cli_sim_error_location;
 mod cli_sim_partial_root;
 mod cli_sim_serve_stdio;
 mod cli_sim_stop_time;
+mod cli_sim_strict_sources;
 mod cli_target_acceptance;
 mod cli_trajectory_inspect;
 mod clipped_feedback;
