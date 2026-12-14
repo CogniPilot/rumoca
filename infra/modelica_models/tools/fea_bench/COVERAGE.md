@@ -26,7 +26,7 @@ Scope is OpenJFEM `010de94a81ef92e822404dd8467a87a68df564e1`. The table covers 5
 | CRM_uCRM9_published | 2 | Same 21 tip-node displacements and 20 modal frequencies. Keep the author’s unlabeled scalar separate. | Needs anisotropic shell stiffness, original mass, rigid/multipoint constraints and sparse solvers. |
 | **Total** | **59** | **One additional partial diagnostic** | **4 paired ACA01 CPU timing rows and 22 further three-way numerical comparisons.** |
 
-See the [ACA01 timing results](./README.md#cpu-benchmark), the [ACA02 Rumoca scenario](../../../../examples/simulation/rumoca-scenario.aca02.toml) and the [published ACA02 decks](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/tree/010de94a81ef92e822404dd8467a87a68df564e1/validation/cases/ACA02).
+See the [ACA01 timing results](./README.md#historical-cpu-benchmark), the [ACA02 Rumoca scenario](../../../../examples/simulation/rumoca-scenario.aca02.toml) and the [published ACA02 decks](https://github.com/flt-acdesign/OpenJFEM_2026_12_08/tree/010de94a81ef92e822404dd8467a87a68df564e1/validation/cases/ACA02).
 
 ## User guide examples
 
