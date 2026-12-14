@@ -86,6 +86,17 @@ model AttributePlant
         leaf(off(each start = shared, each fixed = true)));
 end AttributePlant;
 
+model ShadowPlant
+    function fill
+        input Boolean v;
+        input Integer n;
+        output Boolean y[n];
+    algorithm
+        y := {if i == 1 then not v else v for i in 1:n};
+    end fill;
+    AttributeBank bank(leaf(off(start = fill(true, 3))));
+end ShadowPlant;
+
 model FixedAttributeBank
     parameter Boolean pinned = false;
     Real x[3](start = {1, 2, 3}, fixed = fill(pinned, 3));
@@ -226,6 +237,26 @@ fn start_of(model: &rumoca_ir_flat::Model, name: &str) -> rumoca_core::Expressio
         .start
         .clone()
         .unwrap_or_else(|| panic!("{name} keeps its start attribute"))
+}
+
+#[test]
+fn shadowed_fill_keeps_the_declared_call_under_each_start_selector() {
+    use rumoca_core::Expression;
+    let model = flatten_model("ShadowPlant");
+    for index in 1..=3 {
+        let start = start_of(&model, &format!("bank.leaf[{index}].off"));
+        let Expression::Index {
+            base, subscripts, ..
+        } = &start
+        else {
+            panic!("expected a selected user call, got {start:?}");
+        };
+        assert!(
+            matches!(base.as_ref(), Expression::FunctionCall { .. }),
+            "{start:?}"
+        );
+        assert_eq!(subscripts.len(), 1);
+    }
 }
 
 #[test]

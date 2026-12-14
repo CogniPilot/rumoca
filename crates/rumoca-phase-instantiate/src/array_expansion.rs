@@ -852,11 +852,7 @@ fn try_eval_structural_array_expr(
     };
 
     let call_span = expr.span();
-    let func = comp
-        .parts
-        .last()
-        .map(|part| part.ident.text.as_ref())
-        .unwrap_or("");
+    let func = modifier_shape::predefined_name(tree, comp);
     let make_int_lit = |value: i64| ast::Expression::Terminal {
         terminal_type: ast::TerminalType::UnsignedInteger,
         token: rumoca_core::Token {
@@ -914,18 +910,10 @@ fn try_eval_structural_array_expr(
     };
 
     match func {
-        "fill" if comp.parts.len() == 1 && args.len() == 2 => {
-            make_repeated(resolve_fill_value(&args[0]), &args[1])
-        }
-        "zeros" if comp.parts.len() == 1 && args.len() == 1 => {
-            make_repeated(make_int_lit(0), &args[0])
-        }
-        "ones" if comp.parts.len() == 1 && args.len() == 1 => {
-            make_repeated(make_int_lit(1), &args[0])
-        }
-        "symmetricOrientation"
-            if is_polyphase_symmetric_orientation_call(comp) && args.len() == 1 =>
-        {
+        Some("fill") if args.len() == 2 => make_repeated(resolve_fill_value(&args[0]), &args[1]),
+        Some("zeros") if args.len() == 1 => make_repeated(make_int_lit(0), &args[0]),
+        Some("ones") if args.len() == 1 => make_repeated(make_int_lit(1), &args[0]),
+        _ if is_polyphase_symmetric_orientation_call(comp) && args.len() == 1 => {
             let eval_ctx = InstantiateEvalCtx {
                 tree,
                 mod_env,

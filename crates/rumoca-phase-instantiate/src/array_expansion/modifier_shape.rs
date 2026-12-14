@@ -475,12 +475,10 @@ fn array_shape(
 
 /// Only unqualified predefined calls use the builtin rank rules. A resolved
 /// user declaration of the same name keeps its own signature.
-fn constructor_shape(
+pub(super) fn predefined_name<'a>(
     tree: &ast::ClassTree,
-    comp: &ast::ComponentReference,
-    args: &[ast::Expression],
-    shape: impl Fn(&ast::Expression) -> Option<ValueShape>,
-) -> Option<ValueShape> {
+    comp: &'a ast::ComponentReference,
+) -> Option<&'a str> {
     let [part] = comp.parts.as_slice() else {
         return None;
     };
@@ -491,7 +489,16 @@ fn constructor_shape(
     {
         return None;
     }
-    let name = part.ident.text.as_ref();
+    Some(part.ident.text.as_ref())
+}
+
+fn constructor_shape(
+    tree: &ast::ClassTree,
+    comp: &ast::ComponentReference,
+    args: &[ast::Expression],
+    shape: impl Fn(&ast::Expression) -> Option<ValueShape>,
+) -> Option<ValueShape> {
+    let name = predefined_name(tree, comp)?;
     let numeric_rank = |expr: &ast::Expression| {
         let value = shape(expr)?;
         value.numeric.then_some(value.rank)
