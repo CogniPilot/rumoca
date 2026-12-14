@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::super::super::{
-    SolveElementToken, SolveOperation, SolveStorageClass, SolveValueType, TypedProgram,
+    SolveConditionalArm, SolveElementToken, SolveOperation, SolveProgramRegion, SolveStorageClass,
+    SolveValueType, TypedProgram,
 };
 use super::super::storage::ReadState;
 use super::{SolvePooledProgram, SolveRegionField, SolveRegionStep};
@@ -148,35 +149,7 @@ impl Walk<'_> {
                     else_ifs,
                     otherwise,
                     ..
-                } => {
-                    // A scalar guard output, like a scalar register, is a
-                    // local of the program the chain is in; an array output
-                    // keeps a member.
-                    for (arm, branch) in else_ifs.iter().enumerate() {
-                        for (output, value_type) in branch.guard().outputs().iter().enumerate() {
-                            if extent(value_type) == 1 {
-                                continue;
-                            }
-                            self.push(
-                                SolveFrameMemberKind::ConditionalGuard {
-                                    operation,
-                                    arm,
-                                    output,
-                                },
-                                SolveElementToken::of(value_type),
-                                Some(extent(value_type)),
-                            );
-                        }
-                    }
-                    self.region(operation, SolveRegionField::IfTrue, if_true.body())?;
-                    for (arm, branch) in (0u32..).zip(else_ifs.iter()) {
-                        let guard = SolveRegionField::ElseIfGuard(arm);
-                        self.region(operation, guard, branch.guard().body())?;
-                        let body = SolveRegionField::ElseIfBody(arm);
-                        self.region(operation, body, branch.body().body())?;
-                    }
-                    self.region(operation, SolveRegionField::Otherwise, otherwise.body())?;
-                }
+                } => self.conditional(operation, if_true, else_ifs, otherwise)?,
                 SolveOperation::Fold { .. } => {
                     self.fold(program, operation, spanned.operation())?
                 }
@@ -184,6 +157,47 @@ impl Walk<'_> {
             }
         }
         Ok(())
+    }
+
+    fn conditional(
+        &mut self,
+        operation: usize,
+        if_true: &SolveProgramRegion,
+        else_ifs: &[SolveConditionalArm],
+        otherwise: &SolveProgramRegion,
+    ) -> Result<(), String> {
+        // A scalar guard output, like a scalar register, is a
+        // local of the program the chain is in; an array output
+        // keeps a member.
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            self.guard_outputs(operation, arm, branch.guard().outputs());
+        }
+        self.region(operation, SolveRegionField::IfTrue, if_true.body())?;
+        for (arm, branch) in (0u32..).zip(else_ifs.iter()) {
+            let guard = SolveRegionField::ElseIfGuard(arm);
+            self.region(operation, guard, branch.guard().body())?;
+            let body = SolveRegionField::ElseIfBody(arm);
+            self.region(operation, body, branch.body().body())?;
+        }
+        self.region(operation, SolveRegionField::Otherwise, otherwise.body())?;
+        Ok(())
+    }
+
+    fn guard_outputs(&mut self, operation: usize, arm: usize, values: &[SolveValueType]) {
+        for (output, value_type) in values.iter().enumerate() {
+            if extent(value_type) == 1 {
+                continue;
+            }
+            self.push(
+                SolveFrameMemberKind::ConditionalGuard {
+                    operation,
+                    arm,
+                    output,
+                },
+                SolveElementToken::of(value_type),
+                Some(extent(value_type)),
+            );
+        }
     }
 
     /// The array registers of `program` that keep storage under their own

@@ -19,9 +19,9 @@
 
 use super::fault_flow::FaultFlow;
 use super::{
-    IndependentPasses, SolveIndexForm, SolveOperation, SolveProgramRegion, SolveRegisterId,
-    SolveScalarType, SolveSlotId, SolveSpannedOperation, SolveStorageClass, SolveValueType,
-    TypedProgram, invariant_guard,
+    IndependentPasses, SolveConditionalArm, SolveIndexForm, SolveOperation, SolveProgramRegion,
+    SolveRegisterId, SolveScalarType, SolveSlotId, SolveSpannedOperation, SolveStorageClass,
+    SolveValueType, TypedProgram, invariant_guard,
 };
 use crate::SolveValueKind;
 use rumoca_core::StructuredIndexDomain;
@@ -218,38 +218,11 @@ impl Accesses {
                 otherwise,
             } => {
                 self.consume(&[*condition], values)?;
-                let mut entered = captures
+                let entered = captures
                     .iter()
                     .map(|capture| values[capture.index()])
-                    .collect::<Vec<_>>();
-                let arm = |this: &mut Self, region: &SolveProgramRegion, inputs: &[Value]| {
-                    this.run(&Frame {
-                        program: region.body(),
-                        inputs,
-                    })
-                };
-                let mut merged = arm(self, if_true, &entered)?;
-                let join = |merged: &mut Vec<Value>, results: Vec<Value>| {
-                    for (value, result) in merged.iter_mut().zip(results) {
-                        *value = merge(*value, result)?;
-                    }
-                    Some(())
-                };
-                // Each guard reads the tuple as it stands; its Boolean is
-                // consumed like the condition, and each value it rebinds
-                // replaces that position for every later region.
-                for branch in else_ifs.iter() {
-                    let guard = arm(self, branch.guard(), &entered)?;
-                    let (taken, rebound) = guard.split_first()?;
-                    self.consume_value(*taken)?;
-                    for (&position, &value) in branch.rebinds().iter().zip(rebound) {
-                        *entered.get_mut(position)? = value;
-                    }
-                    let results = arm(self, branch.body(), &entered)?;
-                    join(&mut merged, results)?;
-                }
-                let results = arm(self, otherwise, &entered)?;
-                join(&mut merged, results)?;
+                    .collect();
+                let merged = self.conditional(entered, if_true, else_ifs, otherwise)?;
                 for (destination, value) in destinations.iter().zip(merged) {
                     values[destination.index()] = value;
                 }
@@ -303,6 +276,44 @@ impl Accesses {
             _ => self.generic(frame.program, operation, values)?,
         }
         Some(())
+    }
+
+    fn conditional(
+        &mut self,
+        mut entered: Vec<Value>,
+        if_true: &SolveProgramRegion,
+        else_ifs: &[SolveConditionalArm],
+        otherwise: &SolveProgramRegion,
+    ) -> Option<Vec<Value>> {
+        let arm = |this: &mut Self, region: &SolveProgramRegion, inputs: &[Value]| {
+            this.run(&Frame {
+                program: region.body(),
+                inputs,
+            })
+        };
+        let mut merged = arm(self, if_true, &entered)?;
+        let join = |merged: &mut Vec<Value>, results: Vec<Value>| {
+            for (value, result) in merged.iter_mut().zip(results) {
+                *value = merge(*value, result)?;
+            }
+            Some(())
+        };
+        // Each guard reads the tuple as it stands; its Boolean is
+        // consumed like the condition, and each value it rebinds
+        // replaces that position for every later region.
+        for branch in else_ifs.iter() {
+            let guard = arm(self, branch.guard(), &entered)?;
+            let (taken, rebound) = guard.split_first()?;
+            self.consume_value(*taken)?;
+            for (&position, &value) in branch.rebinds().iter().zip(rebound) {
+                *entered.get_mut(position)? = value;
+            }
+            let results = arm(self, branch.body(), &entered)?;
+            join(&mut merged, results)?;
+        }
+        let results = arm(self, otherwise, &entered)?;
+        join(&mut merged, results)?;
+        Some(merged)
     }
 
     /// An operation this analysis does not place: it may use a carried value

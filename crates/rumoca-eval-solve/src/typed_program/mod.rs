@@ -1365,17 +1365,7 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
             let Some(returned) = run(self, arm.guard(), tuple.clone())? else {
                 return Ok(());
             };
-            let mut returned = returned.into_iter();
-            let Some(taken) = returned.next() else {
-                return invalid("transfer a conditional guard's outputs", provenance);
-            };
-            for (&position, value) in arm.rebinds().iter().zip(returned) {
-                let Some(entry) = tuple.get_mut(position) else {
-                    return invalid("transfer a conditional guard's outputs", provenance);
-                };
-                *entry = value;
-            }
-            if scalar_boolean(&taken, provenance)? {
+            if Self::apply_guard_outputs(&mut tuple, arm.rebinds(), returned, provenance)? {
                 selected = Some(arm.body());
             }
         }
@@ -1389,6 +1379,25 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
             self.write(*destination, value, provenance)?;
         }
         Ok(())
+    }
+
+    fn apply_guard_outputs(
+        tuple: &mut [TypedValue],
+        rebinds: &[usize],
+        returned: Vec<TypedValue>,
+        provenance: Span,
+    ) -> Result<bool, TypedProgramEvalError> {
+        let mut returned = returned.into_iter();
+        let Some(taken) = returned.next() else {
+            return invalid("transfer a conditional guard's outputs", provenance);
+        };
+        for (&position, value) in rebinds.iter().zip(returned) {
+            let Some(entry) = tuple.get_mut(position) else {
+                return invalid("transfer a conditional guard's outputs", provenance);
+            };
+            *entry = value;
+        }
+        scalar_boolean(&taken, provenance)
     }
 
     fn eval_construct(

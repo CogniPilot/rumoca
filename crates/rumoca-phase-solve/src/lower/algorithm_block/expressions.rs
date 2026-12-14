@@ -366,8 +366,7 @@ pub(super) fn lower_lazy_select<'p>(
     let results = builder.conditional_chain(
         condition,
         &capture_values,
-        arms,
-        output_types,
+        (arms, output_types),
         span,
         |region, inputs, outputs| {
             lower_lazy_arm(

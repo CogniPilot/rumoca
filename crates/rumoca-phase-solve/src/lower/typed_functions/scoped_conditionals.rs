@@ -218,16 +218,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let condition = self
             .expression(*condition)?
             .only_register(plan.provenance)?;
-        let mut output_types = Vec::new();
-        for definition in &plan.outputs {
-            let ty = function_value_type(self.view, definition.target(), plan.provenance)?;
-            output_types.extend(lower_value_type_leaves(
-                self.view,
-                ty,
-                self.builder.arithmetic(),
-            )?);
-        }
-        output_types.extend(self.pending_slot_types(&plan.pending));
+        let output_types = self.scoped_output_types(plan)?;
         let requirements = self.scoped_branch_requirements(plan, first)?;
         let (captures, environment) = self.capture_environment_for_branches(&requirements)?;
         let context = self.region_context();
@@ -285,9 +276,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                             &body_context,
                             provenance,
                         )?;
-                        let values = lowerer
-                            .scoped_branch_values(&body_plan, &body_plan.source.branches[branch])?;
-                        store_scoped_results(&mut lowerer, outputs, values.values, provenance)
+                        lowerer.store_scoped_branch(
+                            &body_plan,
+                            &body_plan.source.branches[branch],
+                            outputs,
+                        )
                     },
                 )
             })
@@ -295,8 +288,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let values = self.builder.conditional_chain(
             condition,
             &captures,
-            arms,
-            output_types,
+            (arms, output_types),
             plan.provenance,
             move |builder, inputs, outputs| {
                 let mut lowerer = load_region_lowerer(
@@ -306,9 +298,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     &true_context,
                     true_plan.provenance,
                 )?;
-                let values =
-                    lowerer.scoped_branch_values(&true_plan, &true_plan.source.branches[first])?;
-                store_scoped_results(&mut lowerer, outputs, values.values, true_plan.provenance)
+                lowerer.store_scoped_branch(&true_plan, &true_plan.source.branches[first], outputs)
             },
             move |builder, inputs, outputs| {
                 let mut lowerer = load_region_lowerer(
@@ -318,15 +308,40 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     &context,
                     false_plan.provenance,
                 )?;
-                let values =
-                    lowerer.scoped_branch_values(&false_plan, &false_plan.source.fallback)?;
-                store_scoped_results(&mut lowerer, outputs, values.values, false_plan.provenance)
+                lowerer.store_scoped_branch(&false_plan, &false_plan.source.fallback, outputs)
             },
         )?;
         Ok(ScopedResults {
             values,
             states: Vec::new(),
         })
+    }
+
+    fn scoped_output_types(
+        &self,
+        plan: &ScopedConditionalPlan<'dae>,
+    ) -> Result<Vec<solve::SolveValueType>, solve::SolveProgramConstructionError> {
+        let mut output_types = Vec::new();
+        for definition in &plan.outputs {
+            let ty = function_value_type(self.view, definition.target(), plan.provenance)?;
+            output_types.extend(lower_value_type_leaves(
+                self.view,
+                ty,
+                self.builder.arithmetic(),
+            )?);
+        }
+        output_types.extend(self.pending_slot_types(&plan.pending));
+        Ok(output_types)
+    }
+
+    fn store_scoped_branch(
+        &mut self,
+        plan: &ScopedConditionalPlan<'dae>,
+        source: &BranchStatements<'dae>,
+        outputs: &[solve::ProgramSlot<'program>],
+    ) -> Result<(), solve::SolveProgramConstructionError> {
+        let values = self.scoped_branch_values(plan, source)?;
+        store_scoped_results(self, outputs, values.values, plan.provenance)
     }
 
     fn scoped_branch_values(

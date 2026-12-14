@@ -11,10 +11,10 @@
 //! definition.
 
 use super::{
-    LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveFiniteCheck, SolveOperation,
-    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveSlotAccess,
-    SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
-    SolveValueType,
+    LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveConditionalArm,
+    SolveFiniteCheck, SolveOperation, SolveProgramRegion, SolveRegisterId, SolveScalarType,
+    SolveSlot, SolveSlotAccess, SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis,
+    SolveUnaryOperator, SolveValueType,
 };
 use crate::SolveRuntimeTensorOperation;
 use crate::fault::{FaultClass, FaultKind};
@@ -303,28 +303,7 @@ impl Analysis<'_> {
                 else_ifs,
                 otherwise,
                 ..
-            } => {
-                // `if_true` and the first guard are entered with this
-                // execution's captures; a later region may read a value an
-                // earlier guard rebound, whose intervals are not known here.
-                let analysed = super::conditional_regions(if_true, else_ifs, otherwise)
-                    .enumerate()
-                    .map(|(position, region)| {
-                        if position <= 1 {
-                            self.region(0, captures, &[], region)
-                        } else {
-                            self.region(captures.len(), &[], &[], region)
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let (class, lanes) = analysed.iter().skip(1).fold(
-                    (analysed[0].class, analysed[0].lanes),
-                    |(class, lanes), region| (class.join(region.class), lanes.join(region.lanes)),
-                );
-                let mut facts = Facts::of(class, lanes);
-                facts.regions = analysed.into_iter().map(|region| region.flow).collect();
-                facts
-            }
+            } => self.conditional(captures, if_true, else_ifs, otherwise),
             _ => {
                 let class = self.leaf_class(operation);
                 let mut facts = Facts::of(class, self.leaf_lanes(operation, class));
@@ -332,6 +311,35 @@ impl Analysis<'_> {
                 facts
             }
         }
+    }
+
+    fn conditional(
+        &self,
+        captures: &[SolveRegisterId],
+        if_true: &SolveProgramRegion,
+        else_ifs: &[SolveConditionalArm],
+        otherwise: &SolveProgramRegion,
+    ) -> Facts {
+        // `if_true` and the first guard are entered with this
+        // execution's captures; a later region may read a value an
+        // earlier guard rebound, whose intervals are not known here.
+        let analysed = super::conditional_regions(if_true, else_ifs, otherwise)
+            .enumerate()
+            .map(|(position, region)| {
+                if position <= 1 {
+                    self.region(0, captures, &[], region)
+                } else {
+                    self.region(captures.len(), &[], &[], region)
+                }
+            })
+            .collect::<Vec<_>>();
+        let (class, lanes) = analysed.iter().skip(1).fold(
+            (analysed[0].class, analysed[0].lanes),
+            |(class, lanes), region| (class.join(region.class), lanes.join(region.lanes)),
+        );
+        let mut facts = Facts::of(class, lanes);
+        facts.regions = analysed.into_iter().map(|region| region.flow).collect();
+        facts
     }
 
     /// The bodies of an operation classified as a whole (an assigned

@@ -74,8 +74,7 @@ fn chain_table() -> (SolvePureCallTable, SolveValueType, SolveValueType) {
                 let selected = builder.conditional_chain(
                     condition,
                     &[x],
-                    vec![writing, reading],
-                    vec![real.clone()],
+                    (vec![writing, reading], vec![real.clone()]),
                     span(81),
                     |region, inputs, outputs| {
                         let x = region.load(inputs[0], span(82))?;
@@ -297,7 +296,7 @@ fn nested_guard<'r>(
             },
             pass,
         )?;
-        region.conditional_chain(c, &[c], vec![arm], vec![boolean], span(121), pass, pass)?[0]
+        region.conditional_chain(c, &[c], (vec![arm], vec![boolean]), span(121), pass, pass)?[0]
     };
     outputs.decide(region, taken, span(122))
 }
@@ -329,8 +328,7 @@ fn a_guard_nested_in_guards_is_built_once_per_level() {
                 let selected = builder.conditional_chain(
                     c,
                     &[c],
-                    vec![arm],
-                    vec![boolean.clone()],
+                    (vec![arm], vec![boolean.clone()]),
                     span(121),
                     pass,
                     pass,
@@ -344,7 +342,8 @@ fn a_guard_nested_in_guards_is_built_once_per_level() {
     assert_eq!(built.get(), DEPTH + 1);
     for c in [false, true] {
         let value = TypedValue::scalar(&SolveValue::boolean(c));
-        let result = eval_pure_call(&table, table.owners()[0].id(), &[value.clone()]).unwrap();
+        let result =
+            eval_pure_call(&table, table.owners()[0].id(), std::slice::from_ref(&value)).unwrap();
         assert_eq!(result[0], value);
     }
 }
@@ -442,6 +441,43 @@ fn nested<'p>(
     Ok(values[0])
 }
 
+/// The same selection expressed directly as one N-arm conditional.
+fn arm_chain<'p>(
+    builder: &mut TypedProgramBuilder<'p>,
+    arithmetic: SolveArithmeticProfile,
+    real: &SolveValueType,
+    condition: ProgramRegister<'p>,
+    captures: &[ProgramRegister<'p>],
+    tests: usize,
+) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
+    let arms = (1..tests)
+        .map(|k| {
+            builder.conditional_arm(
+                captures,
+                &[],
+                vec![real.clone()],
+                span(105),
+                move |region, inputs, outputs| {
+                    let taken = region.load(inputs[k], span(101))?;
+                    outputs.decide(region, taken, span(102))
+                },
+                move |region, inputs, outputs| {
+                    store_region(region, arithmetic, inputs, outputs, Some(k))
+                },
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let value = builder.conditional_chain(
+        condition,
+        captures,
+        (arms, vec![real.clone()]),
+        span(105),
+        |region, inputs, outputs| store_region(region, arithmetic, inputs, outputs, Some(0)),
+        |region, inputs, outputs| store_region(region, arithmetic, inputs, outputs, None),
+    )?[0];
+    Ok(value)
+}
+
 /// One owner over `[c0, .., cn, x]` selecting through `tests` conditions,
 /// lowered as one N-arm conditional or as nested binary ones.
 fn select_table(tests: usize, as_arms: bool) -> SolvePureCallTable {
@@ -466,36 +502,7 @@ fn select_table(tests: usize, as_arms: bool) -> SolvePureCallTable {
                     .chain(conditions[1..].iter().copied())
                     .collect::<Vec<_>>();
                 let value = if as_arms {
-                    let arms = (1..tests)
-                        .map(|k| {
-                            builder.conditional_arm(
-                                &captures,
-                                &[],
-                                vec![real.clone()],
-                                span(105),
-                                move |region, inputs, outputs| {
-                                    let taken = region.load(inputs[k], span(101))?;
-                                    outputs.decide(region, taken, span(102))
-                                },
-                                move |region, inputs, outputs| {
-                                    store_region(region, arithmetic, inputs, outputs, Some(k))
-                                },
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    builder.conditional_chain(
-                        conditions[0],
-                        &captures,
-                        arms,
-                        vec![real.clone()],
-                        span(105),
-                        |region, inputs, outputs| {
-                            store_region(region, arithmetic, inputs, outputs, Some(0))
-                        },
-                        |region, inputs, outputs| {
-                            store_region(region, arithmetic, inputs, outputs, None)
-                        },
-                    )?[0]
+                    arm_chain(builder, arithmetic, &real, conditions[0], &captures, tests)?
                 } else {
                     nested(
                         builder,

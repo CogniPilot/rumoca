@@ -760,8 +760,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         self.builder.conditional_chain(
             condition,
             captures,
-            arms,
-            output_types,
+            (arms, output_types),
             provenance,
             region_of(chain[1]),
             region_of(*last),

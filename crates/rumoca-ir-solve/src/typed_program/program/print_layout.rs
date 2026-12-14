@@ -245,37 +245,41 @@ fn region_links(
 ) -> Result<Box<[Option<SolveRegionLink>]>, PrintLayoutError> {
     operations
         .iter()
-        .map(|spanned| {
-            let SolveOperation::Conditional {
-                if_true,
-                else_ifs,
-                otherwise,
-                ..
-            } = spanned.operation()
-            else {
-                return Ok(None);
-            };
-            let mut chosen: Option<SolveRegionLink> = None;
-            for (region, program) in super::conditional_regions(if_true, else_ifs, otherwise)
-                .map(|region| region.body())
-                .enumerate()
-            {
-                let layout = program.print_layout()?;
-                for (link, issued) in program.operations().iter().enumerate() {
-                    if !matches!(issued.operation(), SolveOperation::Conditional { .. }) {
-                        continue;
-                    }
-                    let depth = layout.region_links[link].map_or(0, |inner| inner.depth) + 1;
-                    if chosen.is_none_or(|best| depth >= best.depth) {
-                        chosen = Some(SolveRegionLink {
-                            region,
-                            link,
-                            depth,
-                        });
-                    }
-                }
-            }
-            Ok(chosen)
-        })
+        .map(|spanned| deepest_region_link(spanned.operation()))
         .collect()
+}
+
+fn deepest_region_link(
+    operation: &SolveOperation,
+) -> Result<Option<SolveRegionLink>, PrintLayoutError> {
+    let SolveOperation::Conditional {
+        if_true,
+        else_ifs,
+        otherwise,
+        ..
+    } = operation
+    else {
+        return Ok(None);
+    };
+    let mut chosen: Option<SolveRegionLink> = None;
+    for (region, program) in super::conditional_regions(if_true, else_ifs, otherwise)
+        .map(|region| region.body())
+        .enumerate()
+    {
+        let layout = program.print_layout()?;
+        for (link, issued) in program.operations().iter().enumerate() {
+            if !matches!(issued.operation(), SolveOperation::Conditional { .. }) {
+                continue;
+            }
+            let depth = layout.region_links[link].map_or(0, |inner| inner.depth) + 1;
+            if chosen.is_none_or(|best| depth >= best.depth) {
+                chosen = Some(SolveRegionLink {
+                    region,
+                    link,
+                    depth,
+                });
+            }
+        }
+    }
+    Ok(chosen)
 }

@@ -389,8 +389,7 @@ fn host_frames_visit_every_region_of_an_arm_chain() {
         let result = builder.conditional_chain(
             test,
             &[value, test],
-            arms,
-            vec![vector(3)],
+            (arms, vec![vector(3)]),
             span(5),
             pass_region,
             pass_region,

@@ -1,8 +1,8 @@
 //! Conservative dependence on values that can change in Continuous-Time Mode.
 
 use crate::{
-    SolveOperation as Op, SolvePureCallOwner, SolvePureCallTable, SolveRegisterId,
-    SolveStorageClass, TypedProgram,
+    SolveConditionalArm, SolveOperation as Op, SolveProgramRegion, SolvePureCallOwner,
+    SolvePureCallTable, SolveRegisterId, SolveStorageClass, TypedProgram,
 };
 
 /// The settled state of each output of one owner invocation. A SOLVE-C62
@@ -111,37 +111,14 @@ fn transfer(table: &SolvePureCallTable, op: &Op, slots: &mut [bool], registers: 
             else_ifs,
             otherwise,
         } => {
-            // Each value a guard rebinds replaces that position for every
-            // later region; the result is static only when every selection
-            // and every arm is.
-            let mut args = read(registers, captures);
-            let mut selection = registers[condition.index()];
-            let mut values = outputs(table, if_true.body(), &args);
-            for arm in else_ifs {
-                let guard = outputs(table, arm.guard().body(), &args);
-                let Some((taken, threaded)) = guard.split_first() else {
-                    values.iter_mut().for_each(|value| *value = false);
-                    break;
-                };
-                selection &= *taken;
-                for (&position, &value) in arm.rebinds().iter().zip(threaded) {
-                    if let Some(arg) = args.get_mut(position) {
-                        *arg = value;
-                    }
-                }
-                for (value, body) in values
-                    .iter_mut()
-                    .zip(outputs(table, arm.body().body(), &args))
-                {
-                    *value &= body;
-                }
-            }
-            for (value, fallback) in values
-                .iter_mut()
-                .zip(outputs(table, otherwise.body(), &args))
-            {
-                *value = *value && fallback && selection;
-            }
+            let values = conditional_outputs(
+                table,
+                if_true,
+                else_ifs,
+                otherwise,
+                read(registers, captures),
+                registers[condition.index()],
+            );
             write(registers, destinations, &values);
         }
         Op::Fold {
@@ -206,4 +183,44 @@ fn transfer(table: &SolvePureCallTable, op: &Op, slots: &mut [bool], registers: 
             op.visit_output_registers(|id| registers[id.index()] = stable);
         }
     }
+}
+
+fn conditional_outputs(
+    table: &SolvePureCallTable,
+    if_true: &SolveProgramRegion,
+    else_ifs: &[SolveConditionalArm],
+    otherwise: &SolveProgramRegion,
+    mut args: Vec<bool>,
+    mut selection: bool,
+) -> Vec<bool> {
+    // Each value a guard rebinds replaces that position for every
+    // later region; the result is static only when every selection
+    // and every arm is.
+    let mut values = outputs(table, if_true.body(), &args);
+    for arm in else_ifs {
+        let guard = outputs(table, arm.guard().body(), &args);
+        let Some((taken, threaded)) = guard.split_first() else {
+            values.iter_mut().for_each(|value| *value = false);
+            break;
+        };
+        selection &= *taken;
+        for (&position, &value) in arm.rebinds().iter().zip(threaded) {
+            if let Some(arg) = args.get_mut(position) {
+                *arg = value;
+            }
+        }
+        for (value, body) in values
+            .iter_mut()
+            .zip(outputs(table, arm.body().body(), &args))
+        {
+            *value &= body;
+        }
+    }
+    for (value, fallback) in values
+        .iter_mut()
+        .zip(outputs(table, otherwise.body(), &args))
+    {
+        *value = *value && fallback && selection;
+    }
+    values
 }
