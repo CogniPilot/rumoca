@@ -98,6 +98,24 @@ impl TensorOutputMap {
         })
     }
 
+    /// The consecutive output rows in domain order for a canonical dense map.
+    pub fn dense_ordered_range(
+        &self,
+        domain: &StructuredIndexDomain,
+    ) -> Result<Option<std::ops::Range<usize>>, TensorOutputMapError> {
+        if *self != Self::dense_contiguous(self.start, domain)? {
+            return Ok(None);
+        }
+        let count = domain
+            .scalar_count()
+            .map_err(|error| TensorOutputMapError::StructuredIndexDomain { error })?;
+        let end = self
+            .start
+            .checked_add(count)
+            .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
+        Ok(Some(self.start..end))
+    }
+
     /// The affine map whose row-major enumeration of `domain` writes exactly
     /// `outputs`, in order, or `None` when no affine map does. Each stride is
     /// read from the point one step along its binder and the candidate is then

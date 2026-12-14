@@ -31,21 +31,10 @@ pub(crate) fn compact_source_rows(
                 ComputeOutputImage::Affine {
                     domain, output_map, ..
                 } => {
-                    let Ok(dense) =
-                        crate::TensorOutputMap::dense_contiguous(output_map.start, domain)
-                    else {
+                    let Ok(Some(range)) = output_map.dense_ordered_range(domain) else {
                         return ControlFlow::Break(());
                     };
-                    if dense != **output_map {
-                        return ControlFlow::Break(());
-                    }
-                    let Ok(count) = domain.scalar_count() else {
-                        return ControlFlow::Break(());
-                    };
-                    let Some(end) = output_map.start.checked_add(count) else {
-                        return ControlFlow::Break(());
-                    };
-                    IndexIntervals::range(output_map.start, end)
+                    IndexIntervals::range(range.start, range.end)
                 }
             };
             rows = rows.union(&image);

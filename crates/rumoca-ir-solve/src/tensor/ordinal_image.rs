@@ -121,6 +121,41 @@ mod tests {
     use rumoca_core::{IndexBinderProvenance, StructuredIndexBinder};
 
     #[test]
+    fn dense_ordered_range_refuses_the_same_rows_in_reverse_order() {
+        let domain = StructuredIndexDomain {
+            binders: vec![StructuredIndexBinder {
+                provenance: IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".into(),
+                lower: 1,
+                upper: 3,
+                step: 1,
+            }],
+        };
+        let dense = TensorOutputMap::dense_contiguous(5, &domain).unwrap();
+        assert_eq!(dense.dense_ordered_range(&domain), Ok(Some(5..8)));
+
+        let reverse = TensorOutputMap {
+            start: 7,
+            strides: vec![AffineStencilIndexStrideTerm {
+                dimension: 0,
+                stride: -1,
+            }],
+        };
+        assert_eq!(reverse.output_span(&domain), Ok(5..8));
+        assert_eq!(reverse.dense_ordered_range(&domain), Ok(None));
+
+        let overflow = TensorOutputMap {
+            start: usize::MAX,
+            ..dense
+        };
+        assert_eq!(
+            overflow.dense_ordered_range(&domain),
+            Err(TensorOutputMapError::OutputIndexOverflow)
+        );
+    }
+
+    #[test]
     fn ordinal_image_keeps_reversed_axes_and_gaps() {
         let domain = StructuredIndexDomain {
             binders: (0..2)

@@ -254,19 +254,19 @@ fn same_dense_map_rows(compact: &solve::ComputeNode, source: &solve::ComputeNode
     let solve::ComputeNode::ScalarPrograms(programs) = source else {
         return false;
     };
-    let count = programs.stored_output_count();
-    if domain.scalar_count() != Ok(count)
+    let Ok(Some(rows)) = output_map.dense_ordered_range(domain) else {
+        return false;
+    };
+    if rows.len() != programs.stored_output_count()
         || solve::ScalarProgramBlock::checked_program_output_count(base_ops) != Some(1)
-        || !solve::TensorOutputMap::dense_contiguous(output_map.start, domain)
-            .is_ok_and(|dense| dense == *output_map)
     {
         return false;
     }
-    let scalar_end = (0..programs.programs().len()).try_fold(output_map.start, |start, program| {
+    let scalar_end = (0..programs.programs().len()).try_fold(rows.start, |start, program| {
         let rows = programs.program_contiguous_output_range(program)?;
         (rows.start == start).then_some(rows.end)
     });
-    scalar_end.is_some()
+    scalar_end == Some(rows.end)
         && compact
             .validate_shape_contract("continuous residual Map", 0)
             .is_ok()
