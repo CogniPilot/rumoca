@@ -45,20 +45,26 @@ fn check_result(base: &Path, output: Output, expected: &str, reused: bool) {
 
 fn write_root(root: &Path, first: u32) {
     fs::create_dir_all(root).unwrap();
-    fs::write(root.join("package.mo"), "package Kit end Kit;").unwrap();
+    fs::write(
+        root.join("package.mo"),
+        "package DemoLibrary end DemoLibrary;",
+    )
+    .unwrap();
     fs::write(
         root.join("Contract.mo"),
-        "within Kit; partial model Contract output Real value; end Contract;",
+        "within DemoLibrary; partial model Contract output Real value; end Contract;",
     )
     .unwrap();
     fs::write(
         root.join("First.mo"),
-        format!("within Kit; model First extends Contract; equation value = {first}; end First;"),
+        format!(
+            "within DemoLibrary; model First extends Contract; equation value = {first}; end First;"
+        ),
     )
     .unwrap();
     fs::write(
         root.join("Second.mo"),
-        "within Kit; model Second extends Contract; equation value = 5; end Second;",
+        "within DemoLibrary; model Second extends Contract; equation value = 5; end Second;",
     )
     .unwrap();
 }
@@ -67,15 +73,15 @@ fn write_root(root: &Path, first: u32) {
 fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path();
-    let primary = base.join("primary/Kit");
-    let alternate = base.join("alternate/Kit");
+    let primary = base.join("primary/DemoLibrary");
+    let alternate = base.join("alternate/DemoLibrary");
     write_root(&primary, 2);
     write_root(&alternate, 9);
     let local = base.join("local");
     fs::create_dir(&local).unwrap();
     fs::write(
         local.join("Helper.mo"),
-        "model Helper import Default = Kit.First; replaceable model Choice = Default constrainedby Kit.Contract; Choice item; output Real y = item.value; end Helper;",
+        "model Helper import Default = DemoLibrary.First; replaceable model Choice = Default constrainedby DemoLibrary.Contract; Choice item; output Real y = item.value; end Helper;",
     )
     .unwrap();
     let entry = local.join("Probe.mo");
@@ -104,13 +110,17 @@ fn source_selection_follows_sibling_imports_redeclares_and_root_order() {
 
     fs::write(
         &entry,
-        "model Probe extends Helper(redeclare model Choice = Kit.Second); end Probe;",
+        "model Probe extends Helper(redeclare model Choice = DemoLibrary.Second); end Probe;",
     )
     .unwrap();
     check_result(base, simulate(base, &roots), "0,5,5", false);
     check_result(base, simulate(base, &roots), "0,5,5", true);
 
-    fs::write(primary.join("Unrelated.mo"), "within Kit; model Broken").unwrap();
+    fs::write(
+        primary.join("Unrelated.mo"),
+        "within DemoLibrary; model Broken",
+    )
+    .unwrap();
     let failed = simulate(base, &roots);
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("Unrelated.mo"));
