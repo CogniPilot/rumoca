@@ -219,9 +219,10 @@ pub(super) fn aliased_loads(
     aliases.into_boxed_slice()
 }
 
-/// The else-if chain a conditional starts: its `if_false` body holds exactly
-/// one top-level conditional, at `link`, and `depth` counts the links of the
-/// chain. A printer prints the chain iteratively instead of nesting one call
+/// The else-if chain a binary conditional starts: its `otherwise` body holds
+/// exactly one top-level conditional, at `link`, that is binary too, and
+/// `depth` counts the links of the chain. A conditional with `elseif` arms is
+/// never a link: a chain prints each link's two regions only. A printer prints the chain iteratively instead of nesting one call
 /// per link (#483: an entry-wise matrix built in a loop nests dozens).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct SolveElseLink {
@@ -237,17 +238,30 @@ fn else_chains(
     operations
         .iter()
         .map(|spanned| {
-            let SolveOperation::Conditional { otherwise, .. } = spanned.operation() else {
+            let SolveOperation::Conditional {
+                else_ifs,
+                otherwise,
+                ..
+            } = spanned.operation()
+            else {
                 return Ok(None);
             };
+            if !else_ifs.is_empty() {
+                return Ok(None);
+            }
             let body = otherwise.body();
             let mut nested = body.operations().iter().enumerate().filter(|(_, issued)| {
                 matches!(issued.operation(), SolveOperation::Conditional { .. })
             });
-            let Some((link, _)) = nested.next() else {
+            let Some((link, issued)) = nested.next() else {
                 return Ok(None);
             };
-            if nested.next().is_some() {
+            if nested.next().is_some()
+                || matches!(
+                    issued.operation(),
+                    SolveOperation::Conditional { else_ifs, .. } if !else_ifs.is_empty()
+                )
+            {
                 return Ok(None);
             }
             let depth = body.print_layout()?.else_chains[link].map_or(0, |inner| inner.depth);

@@ -23,6 +23,7 @@ mod galec_periodic_real;
 mod galec_signed_zero;
 mod galec_single_element_index;
 mod galec_slice_value_bounds;
+mod galec_solve_c_else_arms;
 mod galec_solve_c_faults;
 mod galec_solve_c_inline_fp;
 mod galec_solve_digest_routing;
