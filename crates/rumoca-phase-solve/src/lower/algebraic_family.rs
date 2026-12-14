@@ -38,17 +38,7 @@ pub(super) fn lower_algebraic_family_map<'dae>(
         .bodies()
         .get(0)
         .ok_or_else(|| LowerError::contract("structured algebraic family has no body", span))?;
-    let mut has_sum_reduction = false;
-    dae::for_each_expression(context.view, body, |_, expression| {
-        has_sum_reduction |= matches!(
-            expression.operation(),
-            dae::ExpressionOperation::Builtin {
-                builtin: dae::PureBuiltin::Sum,
-                ..
-            }
-        );
-    });
-    if !has_sum_reduction
+    if !has_sum_reduction(context.view, body)
         && (family.scalar_view() != ComprehensionScalarView::BinderSubstitution
             || !context.derivatives.has_affine_algebraic_source(source)
             || AlgebraicFamilyForm::admit(context.view, family).is_some())
@@ -129,6 +119,20 @@ pub(super) fn lower_algebraic_family_map<'dae>(
         span,
     })?;
     Ok(true)
+}
+
+fn has_sum_reduction<'dae>(view: dae::DaeView<'dae>, body: dae::ExprId<'dae>) -> bool {
+    let mut found = false;
+    dae::for_each_expression(view, body, |_, expression| {
+        found |= matches!(
+            expression.operation(),
+            dae::ExpressionOperation::Builtin {
+                builtin: dae::PureBuiltin::Sum,
+                ..
+            }
+        );
+    });
+    found
 }
 
 /// Whether the family was lowered as one call program: its admission proof
