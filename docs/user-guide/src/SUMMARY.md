@@ -40,6 +40,10 @@
 - [Airfoil and Shipwreck Flow](./cfd/flow.md)
 - [Four-Seat Aircraft Cruise Design](./cfd/aircraft-design.md)
 
+# Finite Element Analysis
+
+- [Cantilever Benchmark with OpenJFEM](./fea/aca01.md)
+
 # Neural Networks
 
 - [Neural Network Functions](./simulation/neural-network.md)

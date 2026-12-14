@@ -16,8 +16,8 @@ export function layerControls(parent,change,includeSlice=false) {
         read:()=>Object.fromEntries(Object.entries(fields).map(([key,box])=>[key,box.checked&&!box.disabled])),
         mode(mode) {
             for(const key of ['lines','particles','vortices'])fields[key].disabled=mode!=='vlm';
-            fields.pressure.disabled=mode==='ns';
-            if(fields.slice)fields.slice.disabled=mode==='ns';
+            fields.pressure.disabled=mode==='ns'||mode==='structure';
+            if(fields.slice)fields.slice.disabled=mode==='ns'||mode==='structure';
             fields.panels.parentNode.lastChild.textContent=mode==='ns'?' Cell edges':' Panel edges';
         },
     };
