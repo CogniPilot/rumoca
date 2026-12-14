@@ -181,9 +181,8 @@ mod tests {
     fn simultaneous_output_snapshots_are_disjoint_and_history_reuses_them() {
         let request =
             EventWorkspaceRequest::from_widths(3, 5, 6, 7, 9, 257, SnapshotWidths::default());
-        let workspace = request
-            .check(&[0, 3, 0, 8, 15, 24, 0, 0, 0, 0, 0], 281)
-            .unwrap();
+        let (offsets, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
+        let workspace = request.check(&offsets, extent).unwrap();
         assert_eq!(
             (
                 workspace.discrete,

@@ -596,3 +596,47 @@ fn fmi_scalar_workspace_covers_assignments_and_all_tangent_modes() {
     }
     assert!(workspace(usize::MAX, [0; 3]).is_err());
 }
+
+#[test]
+fn scalar_event_workspace_keeps_the_discrete_snapshot_live_during_evaluation() {
+    let mut model = model_with_one_state_run(false);
+    model.problem.events.condition_memory_parameter_indices = vec![0];
+    let discrete = &mut model.problem.discrete;
+    discrete.rhs = one_row_block();
+    discrete.update_targets = vec![solve::ScalarSlot::P {
+        index: 0,
+        byte_offset: 0,
+    }];
+    discrete.row_roles = vec![solve::DiscreteRowRole::PulseConditionMemory];
+    discrete.pre_modes = vec![solve::DiscreteEventPreMode::default()];
+    discrete.observation_refresh = vec![false];
+    discrete.integrator_history_effects = vec![solve::IntegratorHistoryEffect::default()];
+    discrete.clock_owners = vec![None];
+
+    let view = solve::fmi::FmiComponent::construct(model, vec![state_input()])
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .unwrap();
+    let frames = solve::SpecializedFrames::from_linked_owners(view.pure_calls(), vec![]).unwrap();
+    let plan = view
+        .workspace(
+            0,
+            [0; 3],
+            &frames,
+            rumoca_pass_workspace::place_workspace_ranges,
+        )
+        .unwrap();
+    let layout = serde_json::to_value(&plan).unwrap();
+    let (_, events) = plan.into_events().expect("scalar event placement");
+    assert_eq!(layout["typed_offset"], events.bytes().unwrap());
+    let offsets = serde_json::to_value(events).unwrap();
+    assert_ne!(offsets["discrete"], offsets["registers"]);
+
+    // Preserve the extent but force simultaneous values to share the same base.
+    let overlap = view.workspace(0, [0; 3], &frames, |ranges| {
+        let (_, extent) = rumoca_pass_workspace::place_workspace_ranges(ranges)?;
+        Some((vec![0; ranges.len()], extent))
+    });
+    assert!(overlap.is_err());
+}
