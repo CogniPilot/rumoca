@@ -89,6 +89,18 @@ try {
   check(await listing.locator("textarea[readonly], [contenteditable=false]").count() > 0,
     "the static listing uses a read-only editor");
 
+  // The ACA01 contour follows the prepared session at both load signs.
+  await page.goto(`${base}/docs/user-guide/book/fea/aca01.html`, { waitUntil: "domcontentloaded" });
+  const beam = page.locator(".rumoca-live").first();
+  await beam.locator(".rumoca-live-run").click();
+  const beamTip = (value) => beam.getByText(`Tip displacement ${value} mm`, { exact: true });
+  await beamTip("1.143").waitFor({ timeout: 120000 });
+  await beam.getByRole("slider", { name: "Tip load (N)" }).fill("-0.1");
+  await beamTip("-1.143").waitFor();
+  check(await beam.getByLabel("Transverse deflection in millimeters along the beam").isVisible(),
+    "ACA01 shows the displacement contour and responds to a signed load change");
+  await browserFailures.check();
+
   // --- Introduction page: Monaco editor, simulate, diagnostics, DAE ---
   await page.goto(`${base}/docs/user-guide/book/introduction.html`, {
     waitUntil: "domcontentloaded",

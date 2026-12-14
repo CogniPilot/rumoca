@@ -13,8 +13,8 @@ function argument(name, fallback) {
 }
 const base = argument("--base-url", "http://127.0.0.1:8731");
 const roster = JSON.parse(await readFile("crates/rumoca-bind-wasm/src/tests/fixtures/user_guide/linked-scenarios.json", "utf8"));
-assert.equal(roster.length, 17);
-assert.equal(new Set(roster).size, 17);
+assert.equal(roster.length, 18);
+assert.equal(new Set(roster).size, 18);
 const browser = await launchGuideBrowser(argument("--browser-binary"));
 try {
   const page = await browser.newPage();
@@ -314,7 +314,7 @@ try {
   }
   assert.equal(failures.length, 0, failures.join("\n"));
   assert.equal(receipts.filter((cell) => cell.kind === "codegen").length, 2);
-  assert.equal(receipts.filter((cell) => cell.kind !== "codegen").length, 15);
+  assert.equal(receipts.filter((cell) => cell.kind !== "codegen").length, 16);
   // Census: the guide serves a closure for exactly the scenarios its pages run
   // that name source roots, and each was checked above.
   const manifest = JSON.parse(await readFile("docs/user-guide/book/repo-examples/source-roots/manifest.json", "utf8"));

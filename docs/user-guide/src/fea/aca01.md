@@ -120,7 +120,7 @@ The model gives the same static solution at each output time. Read `tipDisplacem
 
 The browser and terminal use the same Modelica model with a runtime tip-force input. The scenario points to the Rumoca library. The guide build uses the compiler to identify the source files ACA01 needs and stages them as a parsed cache for the first run. After you edit the model, the browser loads the library so it can resolve any new dependencies.
 
-```sh
+```bash
 rumoca sim -c examples/simulation/rumoca-scenario.aca01.toml -o aca01.csv
 ```
 
