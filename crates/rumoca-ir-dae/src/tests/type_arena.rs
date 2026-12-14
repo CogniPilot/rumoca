@@ -252,3 +252,34 @@ fn record_field_layout_reads_the_prefix_widths_derived_at_construction() {
         assert_eq!(layout(0, 0), None);
     });
 }
+
+#[test]
+fn current_binary_wire_replays_fixed_and_runtime_tensor_shapes() {
+    use rumoca_core::ExtentConstraint;
+
+    let source = TestSource::new("Real fixed[2,3]; input Real points[:,3];");
+    let fixed = source.source("Real fixed[2,3]", 0);
+    let runtime = source.source("Real points[:,3]", 0);
+    let axes = [ExtentConstraint::Flexible, ExtentConstraint::Fixed(3)];
+    let dae = Dae::construct(source.map, |dae| {
+        dae.types(|types| {
+            types.derived(ValueType::array(ScalarType::Real, [2, 3]), fixed)?;
+            let tensor = ValueType::runtime_tensor(ScalarType::Real, axes).unwrap();
+            types.derived(tensor, runtime)?;
+            Ok(())
+        })
+    })
+    .unwrap();
+
+    let binary = bincode::serialize(&dae).unwrap();
+    let replayed: Dae = bincode::deserialize(&binary).unwrap();
+    assert_eq!(bincode::serialize(&replayed).unwrap(), binary);
+    let wire = serde_json::to_value(&replayed).unwrap();
+    let types = &wire["storage"]["value_types"];
+    assert_eq!(types[0]["dimensions"], serde_json::json!([2, 3]));
+    assert_eq!(types[0].get("runtime_axes"), Some(&serde_json::Value::Null));
+    assert_eq!(
+        types[1]["runtime_axes"],
+        serde_json::to_value(axes).unwrap()
+    );
+}
