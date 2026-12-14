@@ -60,6 +60,7 @@ use rumoca_sim::{lower_solve_artifacts, lower_solve_package, lower_solve_problem
 use crate::error::CompilerError;
 
 mod libraries;
+use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
 mod strict_sources;
 
@@ -394,6 +395,7 @@ impl Compiler {
         &self,
         session: &mut Session,
         path: &str,
+        mode: SourceRootLoadMode,
     ) -> Result<(), CompilerError> {
         let path_key = canonical_path_key(path);
         let expected_epoch = session.source_root_state_epoch();
@@ -436,12 +438,16 @@ impl Compiler {
                 "{path}: source root was not loaded because the session changed while it was parsed"
             )));
         }
-        let cache_dir = resolve_source_root_cache_dir();
-        let _ = session.sync_source_root_semantic_summary_cache(
-            &source_root_key,
-            path_obj,
-            cache_dir.as_deref(),
-        );
+        // The one-shot strict DAE path builds its plan directly from parsed
+        // documents. A root summary would build a second plan in isolation.
+        if matches!(mode, SourceRootLoadMode::WithSemanticSummary) {
+            let cache_dir = resolve_source_root_cache_dir();
+            let _ = session.sync_source_root_semantic_summary_cache(
+                &source_root_key,
+                path_obj,
+                cache_dir.as_deref(),
+            );
+        }
 
         if self.verbose
             && let Some(status) = session.source_root_status(&source_root_key)
@@ -565,14 +571,15 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::WithSemanticSummary;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!(
@@ -667,10 +674,11 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::WithSemanticSummary;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
         let flat = session
             .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
             .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
@@ -703,14 +711,15 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::ForStrictDae;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");
@@ -1307,7 +1316,11 @@ mod tests {
     fn loaded_session(compiler: &Compiler, source: &str, file_name: &str) -> Session {
         let mut session = Session::new(compiler.session_config());
         compiler
-            .load_required_source_roots(&mut session, source)
+            .load_required_source_roots(
+                &mut session,
+                source,
+                SourceRootLoadMode::WithSemanticSummary,
+            )
             .expect("load source roots");
         compiler
             .load_local_compile_unit(&mut session, source, file_name)
