@@ -853,9 +853,10 @@ enum {{ fmi3False = 0, fmi3True = 1 }};
 {do_step}
 int main(void) {{
     ModelInstance model = {{0}};
-    initialize_values(&model);
+    if (!rmc_instance_init(&model)) return 91;
     if (initialize_assertions(&model) != fmi3OK) return 90;
 {body}
+    rmc_instance_release(&model);
     return 0;
 }}
 "#

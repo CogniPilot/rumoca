@@ -310,19 +310,28 @@ FMI_EXPORT fmi3Status fmi3SetString(fmi3Instance i, const fmi3ValueReference vr[
     }
     return fmi3OK;
 }
+/* The one construction of an instance, in place on zeroed storage: its keep
+   storage, its workspace and its initial values. Instantiate and every
+   direct harness build through it, so no instance exists without its keep
+   storage and its workspace; a partial allocation releases what it took. */
+static inline bool rmc_instance_init(ModelInstance* m) {
+    if (!rmc_keep_allocate(m) || !rmc_workspace_allocate(m)) { rmc_keep_release(m); return false; }
+    initialize_values(m);
+    return true;
+}
+/* The release of what an instance owns, not of its own storage. */
+static inline void rmc_instance_release(ModelInstance* m) {
+    rmc_release_text(m); rmc_keep_release(m); rmc_workspace_release(m);
+}
 FMI_EXPORT const char* fmi3GetVersion(void) { return "3.0"; }
-/* The one construction of an instance. Instantiate and every direct harness
-   build through it, so no instance exists without its keep storage and its
-   workspace; a partial allocation releases what it took. */
 static ModelInstance* rmc_instance_new(void) {
     ModelInstance* m = calloc(1, sizeof(ModelInstance));
     if (!m) return NULL;
-    if (!rmc_keep_allocate(m) || !rmc_workspace_allocate(m)) { rmc_keep_release(m); free(m); return NULL; }
-    initialize_values(m);
+    if (!rmc_instance_init(m)) { free(m); return NULL; }
     return m;
 }
 static void rmc_instance_delete(ModelInstance* m) {
-    if (m) { rmc_release_text(m); rmc_keep_release(m); rmc_workspace_release(m); }
+    if (m) rmc_instance_release(m);
     free(m);
 }
 FMI_EXPORT fmi3Instance fmi3InstantiateModelExchange(fmi3String name, fmi3String token, fmi3String resources, fmi3Boolean visible, fmi3Boolean loggingOn, fmi3InstanceEnvironment environment, fmi3LogMessageCallback logger) {
