@@ -374,6 +374,60 @@ fn dependent_runtime_arguments_check_each_invocation_in_both_policies() {
 }
 
 #[test]
+fn fixed_argument_can_satisfy_a_descriptor_dependent_formal() {
+    let original = "reducePair(points, points, makePoints(n + 1))";
+    let fixed_call = "reducePair(points, fill(1.0, 2, 3), makePoints(n + 1))";
+    let guarded_source = RUNTIME_DEPENDENT_ARGUMENT.replace(
+        original,
+        "if n == 2 then reducePair(makePoints(n), fill(1.0, 2, 3), makePoints(n + 1)) else 18.0",
+    );
+    let unguarded_source = RUNTIME_DEPENDENT_ARGUMENT.replace(original, fixed_call);
+    let compile = |source| {
+        Compiler::new()
+            .model("RuntimeDependentArgument")
+            .compile_str_dae(source, "RuntimeDependentArgument.mo")
+            .expect("a fixed actual has a checked call-entry extent")
+    };
+    let guarded = compile(&guarded_source);
+    let unguarded = compile(&unguarded_source);
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&guarded.dae, &options)
+            .expect("the guarded invocation always satisfies the formal");
+        let index = result
+            .names
+            .iter()
+            .position(|name| name == "observed")
+            .unwrap();
+        assert_eq!(
+            result.data[index].first(),
+            Some(&36.0),
+            "{execution_policy:?}"
+        );
+        assert_eq!(
+            result.data[index].last(),
+            Some(&18.0),
+            "{execution_policy:?}"
+        );
+        let error = simulate_dae_with_diagnostics(&unguarded.dae, &options)
+            .expect_err("the later invocation requires more rows than the fixed actual");
+        assert!(
+            error
+                .to_string()
+                .contains("Function parameter second has an unexpected extent on axis 1"),
+            "{execution_policy:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn a_local_extent_calls_a_function_of_the_inputs() {
     let compiled = Compiler::new()
         .model("Extents.M")

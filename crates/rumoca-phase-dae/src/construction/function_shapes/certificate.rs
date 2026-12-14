@@ -126,6 +126,25 @@ fn bind_parameters(
     for (ordinal, (parameter, actual)) in function.inputs.iter().zip(&key.inputs).enumerate() {
         let name = VarName::new(&parameter.name);
         let shape = match actual {
+            FunctionValueShape::Fixed(actual) if function.external.is_none() => {
+                declared_axis::resolve_declared_shape_with(
+                    parameter,
+                    Some(actual),
+                    None,
+                    values,
+                    |axis, extent, scope| {
+                        dependent_formals::parameter_axis(
+                            parameter,
+                            axis,
+                            extent,
+                            &function.inputs[..ordinal],
+                            scope,
+                            ordinal,
+                            runtime_formal_extents,
+                        )
+                    },
+                )?
+            }
             FunctionValueShape::Fixed(actual) => {
                 resolve_declared_shape(parameter, Some(actual), None, values)?
             }

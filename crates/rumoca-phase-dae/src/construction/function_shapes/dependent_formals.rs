@@ -20,25 +20,39 @@ pub(super) fn parameter_axes(
         .iter()
         .copied()
         .enumerate()
-        .map(
-            |(axis, extent)| match declared_axis(parameter, axis, extent, values) {
-                Err(_)
-                    if runtime_size_axis(
-                        parameter.shape_expr.get(axis),
-                        previous_formals,
-                        values,
-                    ) =>
-                {
-                    checks.push(RuntimeFormalExtent {
-                        parameter: ordinal,
-                        axis,
-                    });
-                    Ok(ExtentConstraint::Flexible)
-                }
-                result => result,
-            },
-        )
+        .map(|(axis, extent)| {
+            parameter_axis(
+                parameter,
+                axis,
+                extent,
+                previous_formals,
+                values,
+                ordinal,
+                checks,
+            )
+        })
         .collect()
+}
+
+pub(super) fn parameter_axis(
+    parameter: &rumoca_core::FunctionParam,
+    axis: usize,
+    extent: i64,
+    previous_formals: &[rumoca_core::FunctionParam],
+    values: &ShapeEnvironment,
+    ordinal: usize,
+    checks: &mut Vec<RuntimeFormalExtent>,
+) -> Result<ExtentConstraint, ToDaeError> {
+    match declared_axis(parameter, axis, extent, values) {
+        Err(_) if runtime_size_axis(parameter.shape_expr.get(axis), previous_formals, values) => {
+            checks.push(RuntimeFormalExtent {
+                parameter: ordinal,
+                axis,
+            });
+            Ok(ExtentConstraint::Flexible)
+        }
+        result => result,
+    }
 }
 
 fn runtime_size_axis(
