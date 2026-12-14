@@ -727,7 +727,7 @@ impl TableCompiler {
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
-        let input_results = InputResults::for_program(coordinate, program)?;
+        let input_results = InputResults::for_program(coordinate, program, observation.is_some())?;
         let mut context = self.module.make_context();
         program_signature(
             &mut context.func.signature,
@@ -751,11 +751,10 @@ impl TableCompiler {
                     parameters[2],
                 )
             });
-            let cache = if observation.is_some() || !program.runtime_tensor_inputs().is_empty() {
-                None
-            } else {
-                Some(input_results.enter(&mut builder, config, parameters[0], parameters[1])?)
-            };
+            let cache = input_results
+                .as_ref()
+                .map(|results| results.enter(&mut builder, config, parameters[0], parameters[1]))
+                .transpose()?;
             let cells = observation_cells(observation.is_some(), outputs)?;
             let layout =
                 ProgramLayout::for_call(program, (input_count, outputs.len()), observation)?;
@@ -802,15 +801,15 @@ impl TableCompiler {
             lowerer.initialize_observation()?;
             lowerer.bind_runtime_tensor_arguments()?;
             lowerer.lower(program)?;
-            if let Some(cache) = cache {
-                input_results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
+            if let Some((results, cache)) = input_results.as_ref().zip(cache) {
+                results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
             }
             status::succeed(&mut builder);
             scratch::finalize(builder);
         }
         if self.emission == Emission::Define {
             self.module.queue_function(function, &mut context)?;
-            self.input_results.push(input_results);
+            self.input_results.extend(input_results);
         }
         self.module.clear_context(&mut context);
         Ok(())
