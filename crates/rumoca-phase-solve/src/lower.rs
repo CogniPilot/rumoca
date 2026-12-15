@@ -668,28 +668,15 @@ fn lower_continuous<'dae>(
                     family,
                 )?;
                 let mapped = map_programs.is_some();
-                let called = algebraic_family::lower_algebraic_family_call(
+                // Supply the refresh source for a retained family.
+                let family_end = if algebraic_family::lower_algebraic_family_refresh(
                     context,
                     &mut output,
-                    row,
+                    row..end,
                     id,
                     family,
-                )?;
-                let family_end = if called {
-                    end
-                } else if let Some(programs) = map_programs
-                    .filter(|_| family.scalar_view() == ComprehensionScalarView::BinderSubstitution)
-                {
-                    // These are the same point programs the refresh source
-                    // would lower for the binder-substituted family.
-                    for (row, program) in (row..end).zip(programs) {
-                        output.residual.push_component(
-                            program,
-                            family.provenance().span(),
-                            None,
-                            row,
-                        );
-                    }
+                    map_programs,
+                )? {
                     end
                 } else {
                     lower_continuous_family(context, &mut output, row, family)?

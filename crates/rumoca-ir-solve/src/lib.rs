@@ -2419,7 +2419,9 @@ fn validate_continuous_system_shape(
         implicit_count,
         problem.solve_layout.solver_scalar_count(),
     )?;
-    validate_implicit_output_ownership(problem)?;
+    // The plan shape check covers row and coordinate bounds. The root
+    // inventory binds those pairs to their continuous sources and target owner.
+    projection_stages::validate_root_inventory(problem)?;
     let manifold_count = system
         .manifold_residual
         .output_count("continuous.manifold_residual")?;
@@ -2429,12 +2431,6 @@ fn validate_continuous_system_shape(
         manifold_count,
         problem.solve_layout.state_scalar_count(),
     )
-}
-
-fn validate_implicit_output_ownership(
-    problem: &SolveProblem,
-) -> Result<(), SolveProblemShapeContractError> {
-    projection_stages::validate_root_inventory(problem)
 }
 
 fn validate_initialization_system_shape(

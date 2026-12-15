@@ -136,10 +136,35 @@ fn has_sum_reduction<'dae>(view: dae::DaeView<'dae>, body: dae::ExprId<'dae>) ->
     found
 }
 
+/// Supply the family's refresh source from its call or its checked point programs.
+pub(super) fn lower_algebraic_family_refresh<'dae>(
+    context: ContinuousContext<'_, 'dae>,
+    output: &mut ContinuousOutput,
+    rows: std::ops::Range<usize>,
+    id: dae::ContinuousFamilyId<'dae>,
+    family: dae::StructuredFamilyView<'dae>,
+    map_programs: Option<Vec<Vec<solve::LinearOp>>>,
+) -> Result<bool, LowerError> {
+    if lower_algebraic_family_call(context, output, rows.start, id, family)? {
+        return Ok(true);
+    }
+    let Some(programs) = map_programs
+        .filter(|_| family.scalar_view() == ComprehensionScalarView::BinderSubstitution)
+    else {
+        return Ok(false);
+    };
+    // The affine check already lowered the binder-substituted refresh points.
+    let span = family.provenance().span();
+    for (row, program) in rows.zip(programs) {
+        output.residual.push_component(program, span, None, row);
+    }
+    Ok(true)
+}
+
 /// Whether the family was lowered as one call program: its admission proof
 /// holds, its owner body has a directional relation, and its rows are matched,
 /// in domain order, to the target's scalars.
-pub(super) fn lower_algebraic_family_call<'dae>(
+fn lower_algebraic_family_call<'dae>(
     context: ContinuousContext<'_, 'dae>,
     output: &mut ContinuousOutput,
     first_row: usize,
