@@ -37,7 +37,7 @@ use super::SolveAlgorithmBlock;
 mod tests;
 
 /// Bumped whenever the hashed byte form changes meaning.
-const FORMAT_TAG: &[u8] = b"rumoca.solve-algorithm-block.v1\0";
+const FORMAT_TAG: &[u8] = b"rumoca.solve-algorithm-block.v2\0";
 
 /// The serde name of `rumoca_core::SourceId`, a derived newtype.
 const SOURCE_ID: &str = "SourceId";

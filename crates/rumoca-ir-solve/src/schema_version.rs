@@ -27,4 +27,7 @@
 /// 101 carries affine projection runs with checked row-to-target maps, runtime
 /// tensor inputs and arguments on pure calls, and typed conditional guard,
 /// rebind, and body regions. Replay checks those bindings and call interfaces.
-pub const SOLVE_SCHEMA_VERSION: u16 = 101;
+/// 102 carries the forms a pure-call table derives its owners in; a primal
+/// table derives no directional owners, and replay derives the forms it
+/// records.
+pub const SOLVE_SCHEMA_VERSION: u16 = 102;

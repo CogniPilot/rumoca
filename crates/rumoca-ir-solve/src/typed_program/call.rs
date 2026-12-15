@@ -914,17 +914,27 @@ impl SolvePureCallTable {
         forms: SolvePureCallForms,
         build: impl FnOnce(&mut SolvePureCallTableBuilder) -> Result<(), SolveProgramConstructionError>,
     ) -> Result<Self, SolveProgramConstructionError> {
-        let mut builder = Self::builder(arithmetic).with_forms(forms);
+        let mut builder = Self::builder_with_forms(arithmetic, forms);
         build(&mut builder)?;
         Ok(builder.finish())
     }
 
     #[must_use]
     pub fn builder(arithmetic: SolveArithmeticProfile) -> SolvePureCallTableBuilder {
+        Self::builder_with_forms(arithmetic, SolvePureCallForms::default())
+    }
+
+    /// [`Self::builder`] deriving every owner in `forms`, chosen here so a
+    /// table's owners all share one choice.
+    #[must_use]
+    pub fn builder_with_forms(
+        arithmetic: SolveArithmeticProfile,
+        forms: SolvePureCallForms,
+    ) -> SolvePureCallTableBuilder {
         SolvePureCallTableBuilder {
             arithmetic,
             recursion: SolveRecursionProfile::HOSTED,
-            forms: SolvePureCallForms::default(),
+            forms,
             groups: Vec::new(),
             owners: Vec::new(),
         }
@@ -1028,15 +1038,6 @@ impl SolvePureCallTableBuilder {
     #[must_use]
     pub fn assertions_always_pass(&self, site: &SolvePureCallSite) -> bool {
         static_assertions::always_pass(&self.owners, &self.groups, site)
-    }
-
-    /// Derive owners in `forms` from here on. Set it before the first
-    /// owner: a table holds one choice for all of its owners.
-    #[must_use]
-    pub fn with_forms(mut self, forms: SolvePureCallForms) -> Self {
-        debug_assert!(self.owners.is_empty(), "forms are chosen before any owner");
-        self.forms = forms;
-        self
     }
 
     #[must_use]

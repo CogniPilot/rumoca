@@ -375,7 +375,7 @@ fn every_child_predicate_requires_exactly_one_forwarded_parent_role() {
 #[test]
 fn a_primal_table_keeps_every_primal_fact_of_a_nested_call() {
     let chain = |forms| {
-        let mut builder = SolvePureCallTable::builder(profile()).with_forms(forms);
+        let mut builder = SolvePureCallTable::builder_with_forms(profile(), forms);
         let child = assertion_child(&mut builder, true);
         let parent = forwarder(&mut builder, child, 852, false);
         forwarder(&mut builder, parent, 853, false);
@@ -406,15 +406,26 @@ fn a_primal_table_keeps_every_primal_fact_of_a_nested_call() {
         assert_eq!(primal_site.execution_reads(), site.execution_reads());
     }
     assert_ne!(primal, both);
-    let encoded = serde_json::to_value(&primal).unwrap();
-    assert_ne!(encoded, serde_json::to_value(&both).unwrap());
-    let replayed: SolvePureCallTable = serde_json::from_value(encoded).unwrap();
-    assert_eq!(replayed, primal);
-    assert_eq!(replayed.forms(), SolvePureCallForms::Primal);
+    // Both forms are written explicitly and replay to the table they came
+    // from, with the derived bodies that table's forms call for.
+    for (table, written) in [(&primal, "Primal"), (&both, "PrimalAndDirectional")] {
+        let encoded = serde_json::to_value(table).unwrap();
+        assert_eq!(encoded["forms"], written);
+        let replayed: SolvePureCallTable = serde_json::from_value(encoded).unwrap();
+        assert_eq!(&replayed, table);
+    }
+    // A wire without forms is refused, not read as either one.
+    let mut missing = serde_json::to_value(&both).unwrap();
+    missing.as_object_mut().unwrap().remove("forms");
+    let error = serde_json::from_value::<SolvePureCallTable>(missing).unwrap_err();
     assert!(
-        replayed
-            .owners()
-            .iter()
-            .all(|owner| owner.directional().is_none())
+        error.to_string().contains("missing field `forms`"),
+        "{error}"
     );
+    // Directional bodies are derived and never on the wire, so the forms a
+    // wire records select what replay derives.
+    let mut edited = serde_json::to_value(&both).unwrap();
+    edited["forms"] = "Primal".into();
+    let replayed: SolvePureCallTable = serde_json::from_value(edited).unwrap();
+    assert_eq!(replayed, primal);
 }
