@@ -45,7 +45,14 @@ pub(super) fn in_place(transition: &TypedProgram, output: usize) -> bool {
     let Some((store, source)) = single_store(transition, slot) else {
         return false;
     };
-    let at = |operation| printed_at(transition, &storage.inline_of, operation);
+    let plan = transition.storage_plan();
+    let uses = RegisterUses::printed(
+        transition.register_types().len(),
+        transition.operations(),
+        plan.element_offsets(),
+    );
+    let readers = uses.all_readers();
+    let at = |operation| printed_at(transition, &storage.inline_of, readers, operation);
     let write = if storage.forward_to.get(source.index()) == Some(&Some(slot)) {
         let Some(producer) = RegisterUses::for_program(transition).producer(source, store) else {
             return false;
@@ -54,7 +61,7 @@ pub(super) fn in_place(transition: &TypedProgram, output: usize) -> bool {
     } else {
         store
     };
-    old_value_reads(transition, layout, output, at)
+    old_value_reads(transition, layout, &uses, output, at)
         .into_iter()
         .all(|read| read <= write)
 }
@@ -80,20 +87,30 @@ fn single_store(transition: &TypedProgram, slot: usize) -> Option<(usize, SolveR
     (stores.next().is_none() && !loaded).then_some(first)
 }
 
-/// Where the C prints `operation`: at the use it is printed into, if any.
-/// Registers are defined before use, so the chain ends.
-fn printed_at(transition: &TypedProgram, inline_of: &[Option<usize>], operation: usize) -> usize {
+/// Where the C prints `operation`: when its one result is inlined
+/// (`inline_of` names the defining operation), at that result's one printed
+/// reader, followed on through further inlining. Readers come after their
+/// definitions, so the chain ends.
+fn printed_at(
+    transition: &TypedProgram,
+    inline_of: &[Option<usize>],
+    readers: &[Vec<usize>],
+    operation: usize,
+) -> usize {
     let mut at = operation;
     loop {
         let mut outputs = Vec::new();
         transition.operations()[at]
             .operation()
             .visit_output_registers(|register| outputs.push(register.index()));
-        match outputs.as_slice() {
-            [only] => match inline_of.get(*only).copied().flatten() {
-                Some(consumer) if consumer > at => at = consumer,
-                _ => return at,
-            },
+        let [only] = outputs.as_slice() else {
+            return at;
+        };
+        if inline_of.get(*only).copied().flatten() != Some(at) {
+            return at;
+        }
+        match readers.get(*only).map(Vec::as_slice) {
+            Some(&[reader]) if reader > at => at = reader,
             _ => return at,
         }
     }
@@ -103,17 +120,13 @@ fn printed_at(transition: &TypedProgram, inline_of: &[Option<usize>], operation:
 fn old_value_reads(
     transition: &TypedProgram,
     layout: &super::super::PrintLayout,
+    uses: &RegisterUses,
     input: usize,
     at: impl Fn(usize) -> usize,
 ) -> Vec<usize> {
     let storage = &layout.storage_layout;
     let plan = transition.storage_plan();
-    let uses = RegisterUses::printed(
-        transition.register_types().len(),
-        transition.operations(),
-        plan.element_offsets(),
-    );
-    let reads = Reads::of(&uses, transition.operations().len());
+    let reads = Reads::of(uses, transition.operations().len());
     let mut names_carry = vec![false; transition.register_types().len()];
     let mut positions = Vec::new();
     for (index, issued) in transition.operations().iter().enumerate() {

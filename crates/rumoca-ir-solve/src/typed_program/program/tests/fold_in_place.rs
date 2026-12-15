@@ -332,6 +332,38 @@ fn a_forwarded_producer_ahead_of_an_old_read_keeps_the_staged_copy() {
     assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
 }
 
+#[test]
+fn an_old_read_printed_after_a_forwarded_write_keeps_the_staged_copy() {
+    let program = two_scalar_carries(|region, [a, b], outputs| {
+        let one = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let two = region.constant(SolveValue::real(profile(), 2.0), span(21))?;
+        let old_twice = region.binary(SolveBinaryOperator::Multiply, a, two, span(22))?;
+        let next_a = region.binary(SolveBinaryOperator::Add, a, one, span(23))?;
+        let next_b = region.binary(SolveBinaryOperator::Add, old_twice, b, span(22))?;
+        region.store(outputs[0], next_a, span(24))?;
+        region.store(outputs[1], next_b, span(25))
+    });
+    let wire = serde_json::to_value(&program).unwrap();
+    let transition = &wire["operations"][2]["operation"]["transition"]["body"];
+    let operations = transition["operations"].as_array().unwrap();
+    let operations: Vec<_> = operations.iter().map(|entry| &entry["operation"]).collect();
+    let old_at = operations
+        .iter()
+        .position(|op| op["operator"] == "multiply")
+        .unwrap();
+    let write_at = old_at + 1;
+    let use_at = write_at + 1;
+    let register =
+        |operation: usize| operations[operation]["destination"].as_u64().unwrap() as usize;
+    let inline_of = &transition["storage_layout"]["inline_of"];
+    let forward_to = &transition["storage_layout"]["forward_to"];
+    assert_eq!(inline_of[register(old_at)], old_at);
+    assert!(!forward_to[register(write_at)].is_null());
+    assert_eq!(operations[use_at]["lhs"], register(old_at));
+    assert!(!forward_to[register(use_at)].is_null());
+    assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+}
+
 /// `r = if c then a else a` may print as the old `a` itself, so its store
 /// after `a`'s write reads the old value: `a` keeps its staged copy.
 #[test]
