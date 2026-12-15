@@ -216,10 +216,10 @@ fn an_old_value_read_after_the_update_keeps_the_staged_copy() {
     assert_eq!(staged(&program, 2), vec![0, 1]);
 }
 
-/// `s := s + 1` each pass: a scalar carry is not written in place by this
-/// rule, so it keeps its staged copy.
+/// `s := s + 1` each pass: the only read of the old `s` is the addition
+/// that computes the new one, before the write, so `s` is written in place.
 #[test]
-fn a_scalar_carry_keeps_its_staged_copy() {
+fn a_scalar_accumulator_is_written_in_place() {
     let program = TypedProgram::construct(profile(), |builder| {
         let input = builder.declare_slot(
             real(),
@@ -249,6 +249,114 @@ fn a_scalar_carry_keeps_its_staged_copy() {
         builder.store(output, carried[0], span(8))
     })
     .unwrap();
-    assert_eq!(in_place(&program), vec![(1, vec![false])]);
-    assert_eq!(staged(&program, 1), vec![0]);
+    assert_eq!(staged(&program, 1), Vec::<usize>::new());
+    assert_eq!(in_place(&program), vec![(1, vec![true])]);
+}
+
+/// A fold over two scalar carries `(a, b)` from two inputs, whose transition
+/// `pass` builds from the loaded old values; both results are stored.
+fn two_scalar_carries(
+    pass: impl for<'r> FnOnce(
+        &mut TypedProgramBuilder<'r>,
+        [ProgramRegister<'r>; 2],
+        &[ProgramSlot<'r>],
+    ) -> Result<(), SolveProgramConstructionError>,
+) -> TypedProgram {
+    TypedProgram::construct(profile(), |builder| {
+        let mut slots = Vec::new();
+        for (at, storage, access) in [
+            (0, SolveStorageClass::Input, SolveSlotAccess::ReadOnly),
+            (1, SolveStorageClass::Input, SolveSlotAccess::ReadOnly),
+            (2, SolveStorageClass::Output, SolveSlotAccess::ReadWrite),
+            (3, SolveStorageClass::Output, SolveSlotAccess::ReadWrite),
+        ] {
+            slots.push(builder.declare_slot(real(), storage, access, span(at))?);
+        }
+        let a = builder.load(slots[0], span(4))?;
+        let b = builder.load(slots[1], span(5))?;
+        let carried = builder.fold(
+            one_to_four(),
+            &[a, b],
+            &[],
+            span(6),
+            |region, carried, _, _, outputs| {
+                let a = region.load(carried[0], span(7))?;
+                let b = region.load(carried[1], span(8))?;
+                pass(region, [a, b], outputs)
+            },
+        )?;
+        builder.store(slots[2], carried[0], span(40))?;
+        builder.store(slots[3], carried[1], span(41))
+    })
+    .unwrap()
+}
+
+/// `(a, b) := (b, a)`: `a` is written first, and the second store still
+/// reads the old `a`, so `a` keeps its staged copy. Nothing reads the old
+/// `b` after `b` is written, so `b` is written in place.
+#[test]
+fn a_scalar_swap_stages_the_carry_read_after_its_write() {
+    let program = two_scalar_carries(|region, [a, b], outputs| {
+        region.store(outputs[0], b, span(20))?;
+        region.store(outputs[1], a, span(21))
+    });
+    assert_eq!(staged(&program, 2), vec![0]);
+    assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+}
+
+/// `y = a + 1` is computed straight into output `a`, then `z = a * 2` reads
+/// the old `a`: the C writes `a` at `y`, before that read, so `a` keeps its
+/// staged copy. Only the new `b` reads `a`, so `b` is written in place.
+#[test]
+fn a_forwarded_producer_ahead_of_an_old_read_keeps_the_staged_copy() {
+    let program = two_scalar_carries(|region, [a, _], outputs| {
+        let one = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let two = region.constant(SolveValue::real(profile(), 2.0), span(21))?;
+        let y = region.binary(SolveBinaryOperator::Add, a, one, span(22))?;
+        let z = region.binary(SolveBinaryOperator::Multiply, a, two, span(23))?;
+        region.store(outputs[0], y, span(24))?;
+        region.store(outputs[1], z, span(25))
+    });
+    let wire = serde_json::to_value(&program).unwrap();
+    let transition = &wire["operations"][2]["operation"]["transition"]["body"];
+    let forward_to = &transition["storage_layout"]["forward_to"];
+    assert!(
+        forward_to
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|slot| !slot.is_null()),
+        "the control needs `y` computed straight into its output: {forward_to}"
+    );
+    assert_eq!(staged(&program, 2), vec![0]);
+    assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+}
+
+/// `r = if c then a else a` may print as the old `a` itself, so its store
+/// after `a`'s write reads the old value: `a` keeps its staged copy.
+#[test]
+fn a_conditional_that_may_pass_the_old_carry_through_keeps_the_staged_copy() {
+    let program = two_scalar_carries(|region, [a, _], outputs| {
+        let one = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let condition = region.constant(SolveValue::boolean(true), span(21))?;
+        let next = region.binary(SolveBinaryOperator::Add, a, one, span(22))?;
+        let passed = region.conditional(
+            condition,
+            &[a],
+            vec![real()],
+            span(23),
+            |arm, captures, outputs| {
+                let value = arm.load(captures[0], span(24))?;
+                arm.store(outputs[0], value, span(25))
+            },
+            |arm, captures, outputs| {
+                let value = arm.load(captures[0], span(26))?;
+                arm.store(outputs[0], value, span(27))
+            },
+        )?;
+        region.store(outputs[0], next, span(28))?;
+        region.store(outputs[1], passed[0], span(29))
+    });
+    assert_eq!(staged(&program, 2), vec![0]);
+    assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
 }

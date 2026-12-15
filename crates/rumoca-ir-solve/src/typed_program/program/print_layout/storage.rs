@@ -156,7 +156,7 @@ impl StorageLayout {
             },
             unread: &unread,
         });
-        let fold_in_place = fold_in_place(inputs, &forward_to, &same_as);
+        let fold_in_place = fold_in_place(inputs, &forward_to, &same_as, &inline_of);
         Ok(Self {
             forward_to,
             same_as,
@@ -353,9 +353,11 @@ fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) 
 
 /// Per operation: for a fold, whether each carried output is written in
 /// place. An output qualifies when its transition keeps the carry in the
-/// carry's own storage (a Direct fold edit: the transition consumes the last
-/// read of the carried value before it writes the result) and the carried
-/// register is ordinary storage of its own: not a slot read in place,
+/// carry's own storage (for an array, a Direct fold edit: the transition
+/// consumes the last read of the carried value before it writes the result;
+/// for a scalar, no read of the old value prints after the write, see
+/// [`fold_scalar`]) and the carried register is ordinary storage of its own,
+/// printed where it is defined: not a slot read in place,
 /// computed into a slot, or updated in another register's storage, and no
 /// initial value or capture of the fold resolves to it through shared update
 /// storage. The frame pools cannot share it either: a fold's captures,
@@ -367,6 +369,7 @@ fn fold_in_place(
     inputs: &StorageInputs<'_>,
     forward_to: &[Option<usize>],
     same_as: &[Option<usize>],
+    inline_of: &[Option<usize>],
 ) -> Box<[Option<Box<[bool]>>]> {
     let bound =
         |table: &[Option<usize>], register: usize| table.get(register).is_some_and(Option::is_some);
@@ -381,6 +384,7 @@ fn fold_in_place(
                 initial,
                 captures,
                 destinations,
+                transition,
                 ..
             } = &spanned.operation
             else {
@@ -392,8 +396,18 @@ fn fold_in_place(
                 .enumerate()
                 .map(|(output, destination)| {
                     let register = destination.index();
-                    carried.iter().any(|(edited, _)| *edited == output)
+                    let scalar = inputs
+                        .register_types
+                        .get(register)
+                        .is_some_and(|value_type| value_type.dimensions().is_empty());
+                    let edited = if scalar {
+                        fold_scalar::in_place(transition.body(), output)
+                    } else {
+                        carried.iter().any(|(edited, _)| *edited == output)
+                    };
+                    edited
                         && !bound(inputs.alias_of, register)
+                        && !bound(inline_of, register)
                         && !bound(forward_to, register)
                         && !bound(same_as, register)
                         && !initial
@@ -407,5 +421,6 @@ fn fold_in_place(
         .collect()
 }
 
+mod fold_scalar;
 mod inline;
 use inline::{Inlining, inlines};
