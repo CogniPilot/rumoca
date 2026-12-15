@@ -190,3 +190,55 @@ fn algorithm_preview_requires_a_safe_rendered_relative_path() {
         );
     }
 }
+
+/// The browser's Production C names the Solve block that an independent
+/// refinement of the same checked model issues under the target's profile,
+/// as the CLI's C does: one package and profile issue one block.
+#[test]
+fn browser_production_c_names_the_independently_refined_solve_block() {
+    const MARKER: &str = "/* Solve program digest (BLAKE3): ";
+    let mut session = rumoca_compile::Session::default();
+    let files = render_target_in_session(
+        &mut session,
+        SOURCE,
+        "BrowserPreviewCounter",
+        "embedded-c-galec",
+        "",
+        "{}",
+    )
+    .expect("the checked counter has a Production C source preview");
+    let recorded: Vec<&str> = files
+        .iter()
+        .filter(|file| file.path.ends_with(".c") || file.path.ends_with(".h"))
+        .flat_map(|file| file.content.lines())
+        .filter_map(|line| line.strip_prefix(MARKER))
+        .map(|rest| rest.split_whitespace().next().unwrap_or_default())
+        .collect();
+    let model = qualify_input_model_name(&session, "BrowserPreviewCounter");
+    let compiled = compile_requested_model(&mut session, &model).expect("the counter compiles");
+    let package = rumoca_phase_galec::lower_to_algorithm_code(
+        &rumoca_phase_galec::GalecInput::new(&compiled.dae, "BrowserPreviewCounter"),
+        &rumoca_phase_galec::GalecOptions::default(),
+    )
+    .expect("the counter projects to Algorithm Code");
+    let profile = TargetBundle::builtin("embedded-c-galec")
+        .expect("a builtin target")
+        .parse_manifest()
+        .expect("its manifest parses")
+        .algorithm_block_profile()
+        .expect("its profile");
+    let digest = rumoca_tool_lsp::refine_algorithm_block(&package, profile)
+        .expect("the package refines")
+        .digest()
+        .expect("the block digests")
+        .to_string();
+    assert_eq!(
+        recorded.len(),
+        2,
+        "the C and its header each name the block"
+    );
+    assert!(
+        recorded.iter().all(|recorded| *recorded == digest),
+        "{recorded:?} != {digest}"
+    );
+}

@@ -1728,6 +1728,19 @@ fn user_function_calls_match_the_galec_evaluator() {
             .expect("the function caller validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     assert_eq!(solve.functions().owners().len(), 2);
+    // The block's functions are primal, and `pair` calls `ratio`: the
+    // lifecycle evaluator below runs that nested call on the primal table.
+    assert_eq!(
+        solve.functions().forms(),
+        rumoca_ir_solve::SolvePureCallForms::Primal
+    );
+    assert!(
+        solve
+            .functions()
+            .owners()
+            .iter()
+            .all(|owner| owner.directional().is_none())
+    );
     assert_eq!(
         solve
             .function_sources()

@@ -103,8 +103,7 @@ fn missing_callee_summaries_refuse_a_region_until_the_effects_are_known() {
         .expect_err("an unresolved callee may fault after an unpublished effect");
     assert_eq!(error.code(), EL007_UNSUPPORTED_ALGORITHM_CODE);
     assert!(error.to_string().contains("fault after"), "{error}");
-    lower_functions(package.block(), &scope, SolvePureCallForms::default())
-        .expect("callee-first bodies are checked");
+    lower_functions(package.block(), &scope).expect("callee-first bodies are checked");
     require_fault_visible_state(&method, &package.block().do_step.statements)
         .expect("the known function effects admit the same caller");
 }

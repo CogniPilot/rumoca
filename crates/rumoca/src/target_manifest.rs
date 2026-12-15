@@ -503,15 +503,9 @@ fn algorithm_code_renderer(
     }
     let target = manifest.name.as_deref().unwrap_or("custom");
     let profile = manifest.algorithm_block_profile()?;
-    // The C only prints the block's functions, so they are refined primal:
-    // no directional owner is derived for a call nothing differentiates.
     let refine = |package| {
-        rumoca_sim::algorithm_block::lower_algorithm_block_with_forms(
-            package,
-            profile,
-            rumoca_sim::algorithm_block::SolvePureCallForms::Primal,
-        )
-        .map_err(|error| solve_refinement_error(result, &error, target))
+        rumoca_sim::algorithm_block::lower_algorithm_block(package, profile)
+            .map_err(|error| solve_refinement_error(result, &error, target))
     };
     let block = refine(&package)?;
     if manifest.package.is_none() || emission_policy == EmissionPolicy::reviewable() {

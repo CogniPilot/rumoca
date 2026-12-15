@@ -28,10 +28,7 @@ pub use rumoca_phase_solve::{fmi::finish_fmi_component, lower_solve_package, low
 /// Refinement of a checked GALEC package into the Solve algorithm block an
 /// `algorithm-block` target prints its C from (#483).
 pub mod algorithm_block {
-    pub use rumoca_ir_solve::SolvePureCallForms;
-    pub use rumoca_phase_solve::{
-        AlgorithmBlockLowerError, lower_algorithm_block, lower_algorithm_block_with_forms,
-    };
+    pub use rumoca_phase_solve::{AlgorithmBlockLowerError, lower_algorithm_block};
 }
 
 pub use rumoca_solver::{
