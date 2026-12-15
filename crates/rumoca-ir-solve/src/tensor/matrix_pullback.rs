@@ -171,7 +171,7 @@ impl LinearOp {
     }
 }
 
-fn register_run(start: Reg, rows: usize, columns: usize) -> Option<Range<usize>> {
+pub(super) fn register_run(start: Reg, rows: usize, columns: usize) -> Option<Range<usize>> {
     let len = rows.checked_mul(columns)?;
     start.checked_add(Reg::try_from(len.checked_sub(1)?).ok()?)?;
     let start = start as usize;

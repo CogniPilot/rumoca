@@ -18,7 +18,8 @@ fn native_family_with_base_ops(base_ops: Vec<solve::LinearOp>) -> RenderNativeAf
     let output_map =
         solve::TensorOutputMap::dense_contiguous(0, &domain).expect("valid dense output map");
     RenderNativeAffineFamily {
-        kind: "map",
+        span: fixture_span("map"),
+        node_kind: solve::AffineTensorNodeKind::Map,
         domain,
         output_offset: 0,
         count: 2,
@@ -486,34 +487,27 @@ fn mlir_compact_projection_keeps_large_products_shaped() {
 
 #[test]
 fn matmul_render_shape_rejects_output_count_overflow() {
-    let shape = MatMulRenderShape {
-        lhs_start: 0,
-        rhs_start: 0,
-        m: usize::MAX,
-        k: 1,
-        n: 2,
-        offset: 0,
-    };
-
-    let err = shape
-        .output_count()
+    let mut node = one_by_one_matmul_node(1., 2., fixture_span("matmul overflow"));
+    if let solve::ComputeNode::MatMul { m, n, .. } = &mut node {
+        *m = usize::MAX;
+        *n = 2;
+    }
+    let err = node
+        .matrix_layout(0)
         .expect_err("MatMul output count should reject host index overflow")
         .to_string();
 
-    assert!(err.contains("MatMul output count overflows host index range"));
+    assert!(err.contains("matrix output placement overflows host index range"));
 }
 
 #[test]
 fn linsolve_render_shape_rejects_matrix_count_overflow() {
-    let shape = LinSolveRenderShape {
-        matrix_start: 0,
-        rhs_start: 0,
-        n: usize::MAX,
-        output_offset: 0,
-    };
-
-    let err = shape
-        .matrix_count()
+    let mut node = one_by_one_linsolve_with_compare(fixture_span("linsolve overflow"));
+    if let solve::ComputeNode::LinSolve { n, .. } = &mut node {
+        *n = usize::MAX;
+    }
+    let err = node
+        .matrix_layout(0)
         .expect_err("LinSolve matrix count should reject host index overflow")
         .to_string();
 
@@ -782,4 +776,27 @@ fn mlir_template_refuses_a_context_without_the_issued_row_type() {
         error.to_string().contains("render context lacks real"),
         "{error}"
     );
+}
+
+#[test]
+fn mlir_dense_layout_requires_a_typed_node_and_its_placement() {
+    let fields = minijinja::context! { m => 1, k => 1, n => 1, lhs_start => 0, rhs_start => 1 };
+    let error = solve_matmul_plan(fields, 64).expect_err("unbound shape");
+    assert!(error.to_string().contains("typed dense Solve node"));
+    let node = one_by_one_matmul_node(1., 2., fixture_span("placement"));
+    assert_eq!(node.matrix_layout(9).unwrap().output(), 9..10);
+    assert!(node.matrix_layout(usize::MAX).is_err());
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn mlir_affine_target_refines_the_issued_host_bound() {
+    let plan = |index| {
+        let family = native_family_with_base_ops(vec![solve::LinearOp::LoadY { dst: 0, index }]);
+        let families = Value::from_object(SolveNativeFamiliesValue::new(vec![family]));
+        solve_affine_loop(families.get_item(&Value::from(0)).unwrap())
+    };
+    assert!(plan(i64::MAX as usize).is_ok());
+    let error = plan(i64::MAX as usize + 1).expect_err("target width");
+    assert!(error.to_string().contains("exceeds MLIR i64 index range"));
 }

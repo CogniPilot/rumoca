@@ -361,7 +361,8 @@ mod tests {
             }],
         };
         RenderNativeAffineFamily {
-            kind: "stencil",
+            span: super::super::render_solve_tests::fixture_span("stencil"),
+            node_kind: solve::AffineTensorNodeKind::AffineStencil,
             output_offset: 0,
             count,
             output_map: solve::TensorOutputMap::dense_contiguous(0, &domain).unwrap(),

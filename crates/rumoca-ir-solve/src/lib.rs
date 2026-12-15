@@ -958,6 +958,10 @@ pub use tensor::{
     ScalarFallback, TensorElementType, TensorLayout, TensorNodeMetadata, TensorOutputMap,
     TensorOutputMapError, TensorSource,
 };
+pub use tensor::{
+    AffineFamily, AffineLoop, DiagonalProduct, InputMatrix, MatrixLayout, MatrixLayoutError,
+    MatrixStorage, ProductCell, RegisterMatrix, SparseProduct, combined_index_terms,
+};
 
 #[cfg(test)]
 mod tests;

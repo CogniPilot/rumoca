@@ -373,8 +373,10 @@ memref<{{ v.rows }}x{{ v.columns }}xf64, strided<[1, {{ v.rows }}], offset: {{ v
 {%- endfor %}
 {%- endmacro %}
 
-{%- macro matmul(node, p, offset) %}
-{%- set plan = solve_matmul_plan(node, offset, real.bits) %}
+{%- macro matmul(dense, p) %}
+{%- set node = dense.node.MatMul %}
+{%- set offset = dense.output_offset %}
+{%- set plan = solve_matmul_plan(dense, real.bits) %}
 {%- set inputs = plan.operands %}    // MatMul {{ plan.m }}x{{ plan.k }}x{{ plan.n }} → out[{{ offset }}..{{ plan.end_offset }}]
 {%- if inputs.lhs_view is not defined %}{{ dense_setup(node.lhs_ops, p) }}{{ dense_setup(node.rhs_ops, p) }}
 {%- endif %}
@@ -398,8 +400,10 @@ memref<{{ v.rows }}x{{ v.columns }}xf64, strided<[1, {{ v.rows }}], offset: {{ v
 {%- endmacro %}
 
 {#- One full-vector solve per node. Allocate the model-sized buffers on the heap. #}
-{%- macro linsolve(node, p, offset) %}
-{%- set plan = solve_linsolve_plan(node, offset, real.bits) %}
+{%- macro linsolve(dense, p) %}
+{%- set node = dense.node.LinSolve %}
+{%- set offset = dense.output_offset %}
+{%- set plan = solve_linsolve_plan(dense, real.bits) %}
 {%- set a = "memref<" ~ (plan.matrix | length) ~ "xf64>" %}
 {%- set b = "memref<" ~ plan.n ~ "xf64>" %}    // LinSolve {{ plan.n }}×{{ plan.n }} → out[{{ offset }}..{{ plan.end_offset }}]
 {%- set inputs = dense_setup(node.setup_ops, p) %}{{ inputs }}{{ solve_values(p, p ~ "_A", plan.matrix) }}{{ solve_values(p, p ~ "_b", plan.rhs) }}
@@ -663,9 +667,9 @@ module @{{ name }} {
 {% endfor %}
 {% for dense in drv_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ matmul(dense.node.MatMul, "%mm" ~ dense.node_id, dense.output_offset) }}
+{{ matmul(dense, "%mm" ~ dense.node_id) }}
 {% elif dense.node.LinSolve is defined %}
-{{ linsolve(dense.node.LinSolve, "%ls" ~ dense.node_id, dense.output_offset) }}
+{{ linsolve(dense, "%ls" ~ dense.node_id) }}
 {% endif %}
 {% endfor %}
 {% if drv_fallback | length > 0 %}
@@ -702,9 +706,9 @@ module @{{ name }} {
 {% endfor %}
 {% for dense in impl_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ matmul(dense.node.MatMul, "%mm" ~ dense.node_id, dense.output_offset) }}
+{{ matmul(dense, "%mm" ~ dense.node_id) }}
 {% elif dense.node.LinSolve is defined %}
-{{ linsolve(dense.node.LinSolve, "%ls" ~ dense.node_id, dense.output_offset) }}
+{{ linsolve(dense, "%ls" ~ dense.node_id) }}
 {% endif %}
 {% endfor %}
 {% if impl_fallback | length > 0 %}

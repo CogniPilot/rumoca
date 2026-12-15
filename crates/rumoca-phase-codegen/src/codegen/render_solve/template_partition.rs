@@ -99,7 +99,7 @@ impl Object for SolveNativeFamilyValue {
     }
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         match key.as_str()? {
-            "kind" => Some(Value::from(self.family().kind)),
+            "kind" => Some(Value::from(self.family().kind())),
             "output_offset" => Some(Value::from(self.family().output_offset)),
             "count" => Some(Value::from(self.family().count)),
             _ => None,
@@ -213,7 +213,8 @@ pub(in crate::codegen) fn render_solve_native_family_output_map_start_function(
 
 #[derive(Debug, Clone)]
 pub(in crate::codegen) struct RenderNativeAffineFamily {
-    pub(in crate::codegen) kind: &'static str,
+    pub(in crate::codegen) span: rumoca_core::Span,
+    pub(in crate::codegen) node_kind: solve::AffineTensorNodeKind,
     pub(in crate::codegen) domain: rumoca_core::StructuredIndexDomain,
     pub(in crate::codegen) output_offset: usize,
     pub(in crate::codegen) count: usize,
@@ -221,6 +222,15 @@ pub(in crate::codegen) struct RenderNativeAffineFamily {
     pub(in crate::codegen) base_ops: Vec<solve::LinearOp>,
     pub(in crate::codegen) load_strides: Vec<solve::AffineStencilLoadStride>,
     pub(in crate::codegen) const_strides: Vec<solve::AffineStencilConstStride>,
+}
+
+impl RenderNativeAffineFamily {
+    fn kind(&self) -> &'static str {
+        match self.node_kind {
+            solve::AffineTensorNodeKind::Map => "map",
+            solve::AffineTensorNodeKind::AffineStencil => "stencil",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -238,15 +248,10 @@ pub(in crate::codegen) struct RenderNativeDenseNode {
     pub(in crate::codegen) output_offset: usize,
 }
 
-/// One native dense node already projected into the shared template view.
-///
-/// The dense MLIR emitters read derived projections of the checked structural
-/// pattern (`lhs_pattern_kind`, `lhs_pattern_nonzeros`). Those exist only in
-/// the `solve_lazy` compute-node view: the canonical serialization carries the
-/// pattern itself, never its derived kind. Projecting here keeps the dense
-/// emitters and `solve.…nodes` on one view instead of two shapes that drift.
+/// Keep the issued node bound to its placement through template dispatch.
 #[derive(Debug)]
 struct NativeDenseNodeView {
+    source: Arc<solve::ComputeNode>,
     node: Value,
     node_id: usize,
     output_offset: usize,
@@ -263,8 +268,10 @@ impl SolveNativeDenseNodesValue {
     ) -> Result<Self, crate::errors::CodegenError> {
         let mut views = Vec::with_capacity(nodes.len());
         for node in nodes {
+            let source = Arc::new(node.node);
             views.push(NativeDenseNodeView {
-                node: crate::codegen::solve_lazy::compute_node_value(Arc::new(node.node))?,
+                node: crate::codegen::solve_lazy::compute_node_value(source.clone())?,
+                source,
                 node_id: node.node_id,
                 output_offset: node.output_offset,
             });
@@ -296,12 +303,18 @@ impl Object for SolveNativeDenseNodesValue {
 }
 
 #[derive(Debug)]
-struct SolveNativeDenseNodeValue {
+pub(super) struct SolveNativeDenseNodeValue {
     nodes: Arc<Vec<NativeDenseNodeView>>,
     index: usize,
 }
 
 impl SolveNativeDenseNodeValue {
+    pub(super) fn layout(&self) -> Result<solve::MatrixLayout, minijinja::Error> {
+        self.node()
+            .source
+            .matrix_layout(self.node().output_offset)
+            .map_err(|error| render_err(error.to_string()))
+    }
     fn node(&self) -> &NativeDenseNodeView {
         &self.nodes[self.index]
     }
@@ -613,7 +626,7 @@ fn push_native_kernel_entries(
         let workgroups =
             kernel_workgroup_count(family.count, workgroup_size, "WGSL native kernel")?;
         entries.push(serde_json::json!({
-            "entry": format!("{native_entry_prefix}_{}{}", family.kind, index),
+            "entry": format!("{native_entry_prefix}_{}{}", family.kind(), index),
             "rows": family.count,
             "output_map": output_map_for_template(family)?,
             "workgroup_size": workgroup_size,
@@ -655,7 +668,7 @@ fn wgsl_native_family_inventory_entry(
     family: &RenderNativeAffineFamily,
 ) -> Result<serde_json::Value, minijinja::Error> {
     Ok(serde_json::json!({
-        "kind": family.kind,
+        "kind": family.kind(),
         "output_map": output_map_for_template(family)?,
         "rows": family.count,
         "domain_shape": domain_shape_for_template(&family.domain)?,
@@ -739,8 +752,8 @@ fn partition_node_for_template(
             let output_count = compact_tensor_output_count(domain, output_map, "map", span)?;
             push_native_affine_family(
                 partition,
-                "map",
-                NativeAffineFamily {
+                solve::AffineFamily {
+                    kind: solve::AffineTensorNodeKind::Map,
                     domain,
                     output_map,
                     base_ops,
@@ -768,8 +781,8 @@ fn partition_node_for_template(
             let scalar_count = render_domain_scalar_count(domain, "affine stencil", span)?;
             push_native_affine_family(
                 partition,
-                "stencil",
-                NativeAffineFamily {
+                solve::AffineFamily {
+                    kind: solve::AffineTensorNodeKind::AffineStencil,
                     domain,
                     output_map,
                     base_ops,
@@ -1074,30 +1087,13 @@ fn reserve_partition_capacity<T>(
     })
 }
 
-/// The affine-family body of one compute node.
-///
-/// `domain` is the iteration space walked, `output_map` the tensor outputs
-/// written, `base_ops` the op row of the first iteration, and the two stride
-/// lists how that row shifts per iteration. `ComputeNode::Map` and
-/// `ComputeNode::AffineStencil` carry the same body and are serialized from
-/// this one view, distinguished only by their kind label.
-#[derive(Clone, Copy)]
-struct NativeAffineFamily<'a> {
-    domain: &'a rumoca_core::StructuredIndexDomain,
-    output_map: &'a solve::TensorOutputMap,
-    base_ops: &'a [solve::LinearOp],
-    load_strides: &'a [solve::AffineStencilLoadStride],
-    const_strides: &'a [solve::AffineStencilConstStride],
-    span: rumoca_core::Span,
-}
-
 fn push_native_affine_family(
     partition: &mut NativeFamilyTemplatePartition,
-    kind: &'static str,
-    family: NativeAffineFamily<'_>,
+    family: solve::AffineFamily<'_>,
     count: usize,
 ) -> Result<(), rumoca_eval_solve::ScalarizeError> {
-    let NativeAffineFamily {
+    let solve::AffineFamily {
+        kind,
         domain,
         output_map,
         base_ops,
@@ -1133,7 +1129,8 @@ fn push_native_affine_family(
         const_strides_out.push(stride.clone());
     }
     partition.families.push(RenderNativeAffineFamily {
-        kind,
+        span,
+        node_kind: kind,
         domain: domain.clone(),
         output_offset: output_map.start,
         count,
