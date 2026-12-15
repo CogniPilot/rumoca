@@ -7,6 +7,11 @@
 // SPEC_0021 file-size exception - split plan: extract the Solve program validation and invariant checks into ir-solve/src/program_checks.rs, leaving this file as the module facade and re-exports; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 
 mod affinity;
+mod ancestry_elimination;
+pub use ancestry_elimination::{
+    AncestryChain, AncestryElimination, AncestryRankUpdates, AncestryRootFront,
+    EliminationContribution,
+};
 mod assertion_observation;
 mod cartesian_pairs;
 mod geometric_step;
