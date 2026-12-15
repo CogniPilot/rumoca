@@ -182,7 +182,7 @@ fn selected_shape(
     Some(value)
 }
 
-/// Rank of a selected declaration reached through scalar owners.
+/// Each selected owner contributes its remaining axes to the member slice.
 fn reference_shape(
     tree: &ast::ClassTree,
     parents: &IndexMap<String, ast::Component>,
@@ -191,6 +191,7 @@ fn reference_shape(
 ) -> Option<ValueShape> {
     let mut owned: IndexMap<String, ast::Component>;
     let mut current = parents;
+    let mut rank = 0usize;
     for (position, part) in cref.parts.iter().enumerate() {
         let last = position + 1 == cref.parts.len();
         let class = match current.get(part.ident.text.as_ref()) {
@@ -200,11 +201,9 @@ fn reference_shape(
                     part.subs.as_deref().unwrap_or(&[]),
                     |index| actual_rank(tree, parents, index, depth),
                 )?;
+                rank = rank.checked_add(shape.rank)?;
                 if last {
-                    return Some(shape);
-                }
-                if shape.rank != 0 {
-                    return None;
+                    return Some(ValueShape { rank, ..shape });
                 }
                 super::lookup_class_def(tree, comp)
             }

@@ -263,6 +263,8 @@ fn numeric_array_producers_keep_the_selector_on_the_product() {
         "m * cross(v,v)",
         "m * {v[1], v[2], v[3]}",
         "{{1,0,0},{0,2,0},{0,0,3}} * v",
+        "2 * bank.cells.R",
+        "2 * bank.cells[1:3].R",
     ] {
         let source = format!(
             r"
@@ -275,7 +277,15 @@ fn numeric_array_producers_keep_the_selector_on_the_product() {
             model Cell
                 Real k;
             end Cell;
+            record Resistance
+                Real R;
+            end Resistance;
+            record Bank
+                parameter Resistance cells[3] =
+                    {{Resistance(1), Resistance(2), Resistance(3)}};
+            end Bank;
             model Top
+                parameter Bank bank;
                 parameter Real m[3,3] = [1,0,0;0,2,0;0,0,3];
                 Real v[3] = {{time+1, time+2, time+3}};
                 Cell c[3](k = {expr});
