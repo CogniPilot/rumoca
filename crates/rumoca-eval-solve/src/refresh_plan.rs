@@ -60,7 +60,7 @@ use rumoca_ir_solve::{
     RefreshRowSelection, RefreshRows, RefreshStage,
 };
 use schedule::build_refresh_stages;
-use source_catalog::CanonicalScalarProgramCatalog;
+pub(crate) use source_catalog::CanonicalScalarProgramCatalog;
 use target_catalog::{ExactAssignmentAccess, TargetAssignmentCatalog};
 
 pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshPlan) {
@@ -115,6 +115,7 @@ pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshP
         .map(|stage| match stage {
             solve::ProjectionStage::Explicit(block) => block.y_indices.len(),
             solve::ProjectionStage::SingletonDeclarationRun { storage, .. } => storage.scalar_count,
+            solve::ProjectionStage::SingletonAffineRun { target, .. } => target.row_count(),
         })
         .sum::<usize>();
     let coupled_blocks = plan
@@ -130,7 +131,7 @@ pub fn trace_refresh_plan(model: &solve::SolveModel, name: &str, plan: &RefreshP
         .iter()
         .map(|stage| match stage {
             solve::ProjectionStage::Explicit(block) => block.y_indices.len(),
-            solve::ProjectionStage::SingletonDeclarationRun { .. } => 1,
+            _ => 1,
         })
         .max()
         .unwrap_or(0);

@@ -60,7 +60,9 @@ use rumoca_sim::{lower_solve_artifacts, lower_solve_package, lower_solve_problem
 use crate::error::CompilerError;
 
 mod libraries;
+use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
+mod strict_sources;
 
 #[cfg(test)]
 mod tuple_calls_tests;
@@ -393,6 +395,7 @@ impl Compiler {
         &self,
         session: &mut Session,
         path: &str,
+        mode: SourceRootLoadMode,
     ) -> Result<(), CompilerError> {
         let path_key = canonical_path_key(path);
         let expected_epoch = session.source_root_state_epoch();
@@ -435,12 +438,16 @@ impl Compiler {
                 "{path}: source root was not loaded because the session changed while it was parsed"
             )));
         }
-        let cache_dir = resolve_source_root_cache_dir();
-        let _ = session.sync_source_root_semantic_summary_cache(
-            &source_root_key,
-            path_obj,
-            cache_dir.as_deref(),
-        );
+        // The one-shot strict DAE path builds its plan directly from parsed
+        // documents. A root summary would build a second plan in isolation.
+        if matches!(mode, SourceRootLoadMode::WithSemanticSummary) {
+            let cache_dir = resolve_source_root_cache_dir();
+            let _ = session.sync_source_root_semantic_summary_cache(
+                &source_root_key,
+                path_obj,
+                cache_dir.as_deref(),
+            );
+        }
 
         if self.verbose
             && let Some(status) = session.source_root_status(&source_root_key)
@@ -474,20 +481,7 @@ impl Compiler {
             return Ok(());
         }
 
-        let files = collect_compile_unit_source_files(path)
-            .map_err(|e| CompilerError::ParseError(format!("{}", e)))?;
-        // The directory scan can yield the requested file under a different
-        // spelling (`./Solo.mo` vs `Solo.mo`), so compare canonical paths —
-        // a raw `Path` comparison registers the file twice and reports it as
-        // a duplicate class of itself.
-        let requested_canonical = path.canonicalize().ok();
-        for sibling in files {
-            if sibling == path
-                || (requested_canonical.is_some()
-                    && sibling.canonicalize().ok() == requested_canonical)
-            {
-                continue;
-            }
+        for sibling in local_compile_unit_siblings(path)? {
             let sibling_path = sibling.to_string_lossy().to_string();
             // A sibling the user never referenced must not poison the
             // compile: skip unreadable files with a warning. If the model
@@ -577,14 +571,15 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::WithSemanticSummary;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!(
@@ -679,10 +674,11 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::WithSemanticSummary;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
         let flat = session
             .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
             .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
@@ -706,15 +702,24 @@ impl Compiler {
             eprintln!("[rumoca] Source file: {}", file_name);
         }
 
+        let strict_inputs = self.strict_source_inputs(source, file_name, model_name);
+        if let Some(inputs) = &strict_inputs
+            && let Some(result) = self.replay_strict_sources(inputs, model_name)
+        {
+            self.report_dae_compilation_complete(&result);
+            return Ok(*result);
+        }
+
         let mut session = Session::new(self.session_config());
-        self.load_required_source_roots(&mut session, source)?;
+        let load_mode = SourceRootLoadMode::ForStrictDae;
+        self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 1-2: Parsing and resolving...");
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_libraries(&mut session, source)?;
+        self.load_required_libraries(&mut session, source, load_mode)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");
@@ -730,8 +735,18 @@ impl Compiler {
                 })
             })?;
 
+        if let Some(inputs) = &strict_inputs
+            && let Some(selection) = session.strict_compile_source_selection(model_name)
+            && let Some(checked) = self.strict_source_inputs(source, file_name, model_name)
+        {
+            let _ = inputs.cache.publish(&checked.cache, &selection);
+        }
         report_compile_warnings(&mut session, model_name);
+        self.report_dae_compilation_complete(&result);
+        Ok(*result)
+    }
 
+    fn report_dae_compilation_complete(&self, result: &DaeCompilationResult) {
         if self.verbose {
             eprintln!("[rumoca] DAE compilation complete.");
             let counts = dae_counts(&result.dae);
@@ -744,9 +759,21 @@ impl Compiler {
             );
             eprintln!("[rumoca]   Balance: {}", result.balance_detail.balance());
         }
-
-        Ok(*result)
     }
+}
+
+fn local_compile_unit_siblings(path: &Path) -> Result<Vec<std::path::PathBuf>, CompilerError> {
+    let files = collect_compile_unit_source_files(path)
+        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
+    // Directory walks can spell the requested file differently (`./Solo.mo`
+    // versus `Solo.mo`). The requested file registers exactly once.
+    let canonical = path.canonicalize().ok();
+    Ok(files
+        .into_iter()
+        .filter(|sibling| {
+            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
+        })
+        .collect())
 }
 
 /// Return the URI of the loaded source-root document that serves `path`, when
@@ -1289,7 +1316,11 @@ mod tests {
     fn loaded_session(compiler: &Compiler, source: &str, file_name: &str) -> Session {
         let mut session = Session::new(compiler.session_config());
         compiler
-            .load_required_source_roots(&mut session, source)
+            .load_required_source_roots(
+                &mut session,
+                source,
+                SourceRootLoadMode::WithSemanticSummary,
+            )
             .expect("load source roots");
         compiler
             .load_local_compile_unit(&mut session, source, file_name)

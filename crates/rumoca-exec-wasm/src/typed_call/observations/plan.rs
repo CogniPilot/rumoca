@@ -93,8 +93,17 @@ impl ObservationPlan {
                 context,
             ),
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => self.arms(owner, index, [if_true, if_false], callees, context),
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => self.chain(
+                owner,
+                index,
+                (if_true, else_ifs, otherwise),
+                callees,
+                context,
+            ),
             solve::SolveOperation::Fold {
                 domain,
                 transition,
@@ -232,5 +241,41 @@ impl ObservationPlan {
             &context.region(operation, 1),
         )?;
         Ok(left.max(right))
+    }
+
+    /// The most observations one path through an `if`/`elseif` chain makes:
+    /// every guard it tests, then the selected region. Regions are numbered
+    /// in [`solve::conditional_regions`] order.
+    fn chain(
+        &mut self,
+        owner: &solve::SolvePureCallOwner,
+        operation: usize,
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        callees: &[Option<FramePlan>],
+        context: &SourceContext,
+    ) -> Result<u32, TypedCallCompileError> {
+        let mut most = self.collect(
+            owner,
+            if_true.body(),
+            callees,
+            &context.region(operation, 0),
+        )?;
+        let mut tested = 0u32;
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            let guard = &context.region(operation, 1 + 2 * arm);
+            tested = tested
+                .checked_add(self.collect(owner, branch.guard().body(), callees, guard)?)
+                .ok_or(TypedCallCompileError::SizeLimit)?;
+            let body = &context.region(operation, 2 + 2 * arm);
+            let body = self.collect(owner, branch.body().body(), callees, body)?;
+            most = most.max(tested.saturating_add(body));
+        }
+        let last = &context.region(operation, 1 + 2 * else_ifs.len());
+        let last = self.collect(owner, otherwise.body(), callees, last)?;
+        Ok(most.max(tested.saturating_add(last)))
     }
 }

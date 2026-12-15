@@ -242,7 +242,7 @@ pub(super) fn guide_fences() -> Vec<GuideFence> {
 #[test]
 fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
-    assert_eq!(fences.len(), 53, "review new embedded examples explicitly");
+    assert_eq!(fences.len(), 54, "review new embedded examples explicitly");
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
         20
@@ -262,7 +262,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
         .iter()
         .filter_map(GuideFence::scenario_path)
         .collect();
-    assert_eq!(scenarios.len(), 23);
+    assert_eq!(scenarios.len(), 24);
     let issued: Vec<PathBuf> =
         serde_json::from_str(
             &std::fs::read_to_string(repository_root().join(
@@ -278,7 +278,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
         .filter(|path| path.starts_with("examples"))
         .cloned()
         .collect();
-    assert_eq!(actual.len(), 17);
+    assert_eq!(actual.len(), 18);
     assert_eq!(
         scenarios
             .iter()

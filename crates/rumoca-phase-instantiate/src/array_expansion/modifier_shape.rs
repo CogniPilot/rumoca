@@ -139,7 +139,7 @@ fn scalar_value<'a>(
                 }
                 _ => None,
             }),
-        _ if is_proven_scalar(tree, parents, value, 0) => Some((target.to_string(), value)),
+        _ if actual_rank(tree, parents, value, 0) == Some(0) => Some((target.to_string(), value)),
         _ => None,
     }
 }
@@ -148,86 +148,78 @@ fn scalar_value<'a>(
 /// is unproven, never guessed.
 const MAX_DEPTH: usize = 16;
 
-fn is_proven_scalar(
-    tree: &ast::ClassTree,
-    parents: &IndexMap<String, ast::Component>,
-    value: &ast::Expression,
-    depth: usize,
-) -> bool {
-    if depth > MAX_DEPTH {
-        return false;
-    }
-    let scalar = |operand: &ast::Expression| is_proven_scalar(tree, parents, operand, depth + 1);
-    match value {
-        ast::Expression::Terminal { terminal_type, .. } => matches!(
-            terminal_type,
-            ast::TerminalType::UnsignedReal
-                | ast::TerminalType::UnsignedInteger
-                | ast::TerminalType::String
-                | ast::TerminalType::Bool
-        ),
-        ast::Expression::Unary {
-            op: OpUnary::Minus | OpUnary::Plus | OpUnary::Not,
-            rhs,
-            ..
-        } => scalar(rhs),
-        ast::Expression::Binary { lhs, rhs, .. } => scalar(lhs) && scalar(rhs),
-        ast::Expression::Parenthesized { inner, .. } => scalar(inner),
-        ast::Expression::ComponentReference(cref) => scalar_reference(tree, parents, cref),
-        ast::Expression::FunctionCall {
-            comp,
-            args,
-            is_partial_application: false,
-            ..
-        } => {
-            // A scalar-result function returns a scalar unless an argument is
-            // vectorized (MLS §12.4.6): every argument must have its formal's
-            // rank.
-            scalar_result_function(tree, comp)
-                && arguments_match_formal_ranks(tree, parents, comp, args, depth + 1)
-        }
-        _ => false,
-    }
+/// An array rank alone cannot distinguish a built-in product from an
+/// overloaded operator whose result is selected later, during flattening.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ValueShape {
+    pub(super) rank: usize,
+    numeric: bool,
+    operator_record: Option<rumoca_core::DefId>,
 }
 
-/// A reference whose every part resolves to an unsubscripted, dimensionless
-/// declaration of a dimensionless type.
-fn scalar_reference(
+/// A scalar index consumes one declared axis. A colon, range or index
+/// vector preserves it. Unmentioned trailing axes are unchanged (MLS §10.5).
+fn selected_shape(
+    mut value: ValueShape,
+    subs: &[ast::Subscript],
+    rank: impl Fn(&ast::Expression) -> Option<usize>,
+) -> Option<ValueShape> {
+    if subs.len() > value.rank {
+        return None;
+    }
+    for sub in subs {
+        match sub {
+            ast::Subscript::Empty
+            | ast::Subscript::Range { .. }
+            | ast::Subscript::Expression(ast::Expression::Range { .. }) => {}
+            ast::Subscript::Expression(index) => match rank(index)? {
+                0 => value.rank -= 1,
+                1 => {}
+                _ => return None,
+            },
+        }
+    }
+    Some(value)
+}
+
+/// Each selected owner contributes its remaining axes to the member slice.
+fn reference_shape(
     tree: &ast::ClassTree,
     parents: &IndexMap<String, ast::Component>,
     cref: &ast::ComponentReference,
-) -> bool {
+    depth: usize,
+) -> Option<ValueShape> {
     let mut owned: IndexMap<String, ast::Component>;
     let mut current = parents;
+    let mut rank = 0usize;
     for (position, part) in cref.parts.iter().enumerate() {
-        if part.subs.as_ref().is_some_and(|subs| !subs.is_empty()) {
-            return false;
-        }
         let last = position + 1 == cref.parts.len();
         let class = match current.get(part.ident.text.as_ref()) {
             Some(comp) => {
-                if !comp.shape.is_empty() || !comp.shape_expr.is_empty() {
-                    return false;
-                }
-                let class = super::lookup_class_def(tree, comp);
+                let shape = selected_shape(
+                    declaration_shape(tree, comp)?,
+                    part.subs.as_deref().unwrap_or(&[]),
+                    |index| actual_rank(tree, parents, index, depth),
+                )?;
+                rank = rank.checked_add(shape.rank)?;
                 if last {
-                    return match class {
-                        Some(class) => !class_has_type_dims(tree, class, 0),
-                        None => is_builtin_scalar_type(&comp.type_name.to_string()),
-                    };
+                    return Some(ValueShape { rank, ..shape });
                 }
-                class
+                super::lookup_class_def(tree, comp)
+            }
+            None if position == 0 && last && part.ident.text.as_ref() == "time" => {
+                return Some(ValueShape {
+                    rank: 0,
+                    numeric: true,
+                    operator_record: None,
+                });
             }
             // A package namespace contributes no instance coordinate.
             None if !last => part.def_id.and_then(|id| tree.get_class_by_def_id(id)),
-            None => return false,
+            None => return None,
         };
-        let Some(class) = class else {
-            return false;
-        };
-        let Ok(effective) = super::get_effective_components(tree, class) else {
-            return false;
-        };
+        let class = class?;
+        let effective = super::get_effective_components(tree, class).ok()?;
         owned = if effective.is_empty() {
             class.components.clone()
         } else {
@@ -235,64 +227,33 @@ fn scalar_reference(
         };
         current = &owned;
     }
-    false
+    None
 }
 
-/// A function whose single output is a dimensionless declaration of a
-/// dimensionless type.
-pub(super) fn scalar_result_function(
+/// The rank of the sole result, before any argument vectorization.
+pub(super) fn function_result_shape(
     tree: &ast::ClassTree,
     comp: &ast::ComponentReference,
-) -> bool {
-    let Some(function) = comp
-        .parts
-        .last()
-        .and_then(|part| part.def_id)
-        .and_then(|id| tree.get_class_by_def_id(id))
-    else {
-        return false;
-    };
+) -> Option<ValueShape> {
+    let function = tree.get_class_by_def_id(comp.parts.last()?.def_id?)?;
     if function.class_type != rumoca_core::ClassType::Function {
-        return false;
+        return None;
     }
-    let Some(components) = function_components(tree, function) else {
-        return false;
-    };
+    let components = function_components(tree, function)?;
+    sole_output_shape(tree, &components)
+}
+
+fn sole_output_shape(
+    tree: &ast::ClassTree,
+    components: &IndexMap<String, ast::Component>,
+) -> Option<ValueShape> {
     let mut outputs = components
         .values()
         .filter(|component| matches!(component.causality, rumoca_core::Causality::Output(_)));
     let (Some(output), None) = (outputs.next(), outputs.next()) else {
-        return false;
+        return None;
     };
-    if !output.shape.is_empty() || !output.shape_expr.is_empty() {
-        return false;
-    }
-    match super::lookup_class_def(tree, output) {
-        Some(class) => !class_has_type_dims(tree, class, 0),
-        None => is_builtin_scalar_type(&output.type_name.to_string()),
-    }
-}
-
-/// Whether a type carries dimensions of its own (`type V = Real[3]`), directly
-/// or through the short classes it extends. An unresolved base counts as
-/// dimensioned, so nothing is proven scalar by a lookup failure.
-fn class_has_type_dims(tree: &ast::ClassTree, class: &ast::ClassDef, depth: usize) -> bool {
-    if depth > MAX_DEPTH || !class.array_subscripts.is_empty() {
-        return true;
-    }
-    class.extends.iter().any(|extend| {
-        match extend
-            .base_def_id
-            .and_then(|id| tree.get_class_by_def_id(id))
-        {
-            Some(base) => class_has_type_dims(tree, base, depth + 1),
-            None => !is_builtin_scalar_type(&extend.base_name.to_string()),
-        }
-    })
-}
-
-fn is_builtin_scalar_type(name: &str) -> bool {
-    matches!(name, "Real" | "Integer" | "Boolean" | "String")
+    declaration_shape(tree, output)
 }
 
 /// How one argument of a scalar-result call called over a component array
@@ -343,8 +304,7 @@ pub(super) fn call_argument_distribution(
         .collect()
 }
 
-/// The rank of each positional input of the called function: declared
-/// dimensions, with any type-level dimensions making it unproven.
+/// Positional input ranks include inherited type dimensions.
 fn formal_ranks(tree: &ast::ClassTree, comp: &ast::ComponentReference) -> Option<Vec<usize>> {
     let function = comp
         .parts
@@ -354,76 +314,304 @@ fn formal_ranks(tree: &ast::ClassTree, comp: &ast::ComponentReference) -> Option
     function_components(tree, function)?
         .values()
         .filter(|component| matches!(component.causality, rumoca_core::Causality::Input(_)))
-        .map(|input| declaration_rank(tree, input))
+        .map(|input| declaration_shape(tree, input).map(|shape| shape.rank))
         .collect()
 }
 
-/// A declaration's rank, when its type carries no dimensions of its own.
-fn declaration_rank(tree: &ast::ClassTree, component: &ast::Component) -> Option<usize> {
-    let dimensionless_type = match super::lookup_class_def(tree, component) {
-        Some(class) => !class_has_type_dims(tree, class, 0),
-        None => is_builtin_scalar_type(&component.type_name.to_string()),
+/// Component dimensions prepend those inherited from the type (MLS §10.1).
+fn declaration_shape(tree: &ast::ClassTree, component: &ast::Component) -> Option<ValueShape> {
+    let declared = component.shape_expr.len().max(component.shape.len());
+    let class = super::lookup_class_def(tree, component);
+    let name = component.type_name.to_string();
+    let rank = if class.is_some() {
+        let chain = crate::dims::type_alias_subscripts(tree, class);
+        chain
+            .resolved
+            .then_some(declared + chain.subscripts.len())?
+    } else {
+        rumoca_core::is_builtin_type(&name).then_some(declared)?
     };
-    dimensionless_type.then(|| component.shape_expr.len().max(component.shape.len()))
+    let primitive = crate::resolve_primitive_type_id(tree, &name, class);
+    let numeric = tree
+        .type_table
+        .get(primitive)
+        .is_some_and(ast::Type::is_numeric);
+    let operator_record = class
+        .filter(|class| class.operator_record)
+        .and_then(|class| class.def_id);
+    Some(ValueShape {
+        rank,
+        numeric,
+        operator_record,
+    })
 }
 
-/// An argument's rank where it is proven: 0 for a proven scalar, one more than
-/// its elements' common rank for an array literal, the declared rank of an
-/// unsubscripted reference to a declaration of this scope.
-fn actual_rank(
+pub(super) fn actual_rank(
     tree: &ast::ClassTree,
     parents: &IndexMap<String, ast::Component>,
     arg: &ast::Expression,
     depth: usize,
 ) -> Option<usize> {
-    if is_proven_scalar(tree, parents, arg, depth) {
-        return Some(0);
-    }
-    // `{a, b, ...}` adds one outer dimension to elements of one proven rank.
-    if let ast::Expression::Array {
-        elements,
-        kind: rumoca_core::ArrayConstructor::Array,
-        ..
-    } = arg
-    {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        let mut ranks = elements
-            .iter()
-            .map(|element| actual_rank(tree, parents, element, depth + 1));
-        let first = ranks.next()??;
-        return ranks.all(|rank| rank == Some(first)).then_some(first + 1);
-    }
-    let ast::Expression::ComponentReference(cref) = arg else {
-        return None;
-    };
-    let [part] = cref.parts.as_slice() else {
-        return None;
-    };
-    if part.subs.as_ref().is_some_and(|subs| !subs.is_empty()) {
-        return None;
-    }
-    declaration_rank(tree, parents.get(part.ident.text.as_ref())?)
+    actual_shape(tree, parents, arg, depth).map(|shape| shape.rank)
 }
 
-/// Whether every argument of `comp(args)` is positional and has its formal's
-/// rank, so no argument is vectorized and a scalar-result call is scalar.
-fn arguments_match_formal_ranks(
+/// Proven shape before selection. The rank of a product is the rank of
+/// its result after contraction, not the rank of either operand.
+fn actual_shape(
+    tree: &ast::ClassTree,
+    parents: &IndexMap<String, ast::Component>,
+    arg: &ast::Expression,
+    depth: usize,
+) -> Option<ValueShape> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let shape = |value: &ast::Expression| actual_shape(tree, parents, value, depth + 1);
+    match arg {
+        ast::Expression::Terminal { terminal_type, .. } => {
+            let numeric = match terminal_type {
+                ast::TerminalType::UnsignedReal | ast::TerminalType::UnsignedInteger => true,
+                ast::TerminalType::String | ast::TerminalType::Bool => false,
+                _ => return None,
+            };
+            Some(ValueShape {
+                rank: 0,
+                numeric,
+                operator_record: None,
+            })
+        }
+        ast::Expression::Unary {
+            op: OpUnary::Minus | OpUnary::Plus | OpUnary::Not,
+            rhs,
+            ..
+        } => shape(rhs),
+        ast::Expression::Parenthesized { inner, .. } => shape(inner),
+        ast::Expression::Binary { op, lhs, rhs, .. } => {
+            binary_shape(tree, op, shape(lhs)?, shape(rhs)?)
+        }
+        ast::Expression::FunctionCall {
+            comp,
+            args,
+            is_partial_application: false,
+            ..
+        } => {
+            if let Some(constructor) = constructor_shape(tree, comp, args, shape) {
+                return Some(constructor);
+            }
+            let mut result = function_result_shape(tree, comp)?;
+            result.rank += vectorized_rank(tree, parents, comp, args, depth + 1)?;
+            Some(result)
+        }
+        ast::Expression::ArrayComprehension {
+            indices,
+            filter: None,
+            ..
+        } => comprehension_shape(arg, indices, shape),
+        ast::Expression::Array { elements, kind, .. } => array_shape(*kind, elements, shape),
+        ast::Expression::ComponentReference(cref) => {
+            reference_shape(tree, parents, cref, depth + 1)
+        }
+        ast::Expression::ArrayIndex {
+            base, subscripts, ..
+        } => selected_shape(shape(base)?, subscripts, |index| Some(shape(index)?.rank)),
+        ast::Expression::If {
+            branches,
+            else_branch,
+            ..
+        } => {
+            let result = shape(else_branch)?;
+            branches
+                .iter()
+                .all(|(_, branch)| shape(branch) == Some(result))
+                .then_some(result)
+        }
+        ast::Expression::Range { start, end, .. } => {
+            let first = shape(start)?;
+            (first.numeric && first.rank == 0 && first == shape(end)?)
+                .then_some(ValueShape { rank: 1, ..first })
+        }
+        _ => None,
+    }
+}
+
+fn comprehension_shape(
+    arg: &ast::Expression,
+    indices: &[ast::ForIndex],
+    shape: impl Fn(&ast::Expression) -> Option<ValueShape>,
+) -> Option<ValueShape> {
+    // Each numeric iterator contributes a scalar coordinate. Probe
+    // only the body shape, without materializing the iteration space.
+    for index in indices {
+        let range = shape(&index.range)?;
+        if !range.numeric || range.rank != 1 {
+            return None;
+        }
+    }
+    let body = super::index_array_comprehension_for_element(arg, &vec![1; indices.len()])?;
+    let inner = shape(&body)?;
+    Some(ValueShape {
+        rank: indices.len() + inner.rank,
+        ..inner
+    })
+}
+
+fn array_shape(
+    kind: rumoca_core::ArrayConstructor,
+    elements: &[ast::Expression],
+    shape: impl Fn(&ast::Expression) -> Option<ValueShape>,
+) -> Option<ValueShape> {
+    let shapes = elements.iter().map(shape).collect::<Option<Vec<_>>>()?;
+    let first = *shapes.first()?;
+    if shapes
+        .iter()
+        .any(|item| item.numeric != first.numeric || item.operator_record != first.operator_record)
+    {
+        return None;
+    }
+    let rank = kind.checked_rank(shapes.iter().map(|item| item.rank))?;
+    Some(ValueShape { rank, ..first })
+}
+
+/// Only unqualified predefined calls use the builtin rank rules. A resolved
+/// user declaration of the same name keeps its own signature.
+pub(super) fn predefined_name<'a>(
+    tree: &ast::ClassTree,
+    comp: &'a ast::ComponentReference,
+) -> Option<&'a str> {
+    let [part] = comp.parts.as_slice() else {
+        return None;
+    };
+    if part
+        .def_id
+        .and_then(|id| tree.get_class_by_def_id(id))
+        .is_some()
+    {
+        return None;
+    }
+    Some(part.ident.text.as_ref())
+}
+
+fn constructor_shape(
+    tree: &ast::ClassTree,
+    comp: &ast::ComponentReference,
+    args: &[ast::Expression],
+    shape: impl Fn(&ast::Expression) -> Option<ValueShape>,
+) -> Option<ValueShape> {
+    let name = predefined_name(tree, comp)?;
+    let numeric_rank = |expr: &ast::Expression| {
+        let value = shape(expr)?;
+        value.numeric.then_some(value.rank)
+    };
+    let rank = match (name, args) {
+        // As in Flatten, the iterator already constructs the array.
+        ("array", [body @ ast::Expression::ArrayComprehension { .. }]) => return shape(body),
+        ("array", _) => return array_shape(rumoca_core::ArrayConstructor::Array, args, shape),
+        ("fill", [value, _, ..]) => {
+            let inner = shape(value)?;
+            let rank = rumoca_core::numeric_builtin_rank(name, args, &|_| Some(inner.rank))?;
+            return Some(ValueShape { rank, ..inner });
+        }
+        ("vector", [_]) | ("linspace", [_, _, _]) | ("size", [_]) => 1,
+        ("matrix", [_]) => 2,
+        ("skew", [v]) if numeric_rank(v)? == 1 => 2,
+        ("symmetric", [m]) if numeric_rank(m)? == 2 => 2,
+        ("der" | "pre" | "noEvent" | "actualStream" | "inStream" | "previous", [arg])
+        | ("smooth", [_, arg]) => return shape(arg),
+        ("sign" | "ceil" | "floor" | "integer", [arg]) => numeric_rank(arg)?,
+        ("min" | "max" | "mod" | "rem" | "div", [a, b]) => {
+            rumoca_core::paired_rank(numeric_rank(a)?, numeric_rank(b)?)?
+        }
+        ("min" | "max" | "product", [arg]) if numeric_rank(arg)? > 0 => 0,
+        ("size", [_, _]) | ("ndims" | "scalar", [_]) => 0,
+        _ => rumoca_core::numeric_builtin_rank(name, args, &numeric_rank)?,
+    };
+    Some(ValueShape {
+        rank,
+        numeric: true,
+        operator_record: None,
+    })
+}
+
+fn binary_shape(
+    tree: &ast::ClassTree,
+    op: &rumoca_core::OpBinary,
+    lhs: ValueShape,
+    rhs: ValueShape,
+) -> Option<ValueShape> {
+    use rumoca_core::OpBinary as Op;
+    if lhs.operator_record.is_some() || rhs.operator_record.is_some() {
+        return match op {
+            Op::Mul => declared_product_shape(tree, lhs, rhs),
+            _ => None,
+        };
+    }
+    let numeric =
+        lhs.numeric && rhs.numeric && !op.is_relational() && !matches!(op, Op::And | Op::Or);
+    let rank = match op {
+        Op::ExpElem if numeric => rumoca_core::paired_rank(lhs.rank, rhs.rank)?,
+        Op::Exp if numeric && rhs.rank == 0 && matches!(lhs.rank, 0 | 2) => lhs.rank,
+        _ if numeric => rumoca_core::arithmetic_rank(op, lhs.rank, rhs.rank)?,
+        Op::Mul => return None,
+        _ if lhs.rank == 0 && rhs.rank == 0 => 0,
+        _ => return None,
+    };
+    Some(ValueShape {
+        rank,
+        numeric,
+        operator_record: None,
+    })
+}
+
+/// Read only a direct, unique signature on one operator record. No choice
+/// among candidates or conversions is made here. Flatten owns resolution.
+fn declared_product_shape(
+    tree: &ast::ClassTree,
+    lhs: ValueShape,
+    rhs: ValueShape,
+) -> Option<ValueShape> {
+    if lhs.operator_record != rhs.operator_record {
+        return None;
+    }
+    let owner = tree.get_class_by_def_id(lhs.operator_record?)?;
+    let product = owner.classes.get("'*'")?;
+    if product.class_type != rumoca_core::ClassType::Function {
+        return None;
+    }
+    let components = function_components(tree, product)?;
+    let mut inputs = components
+        .values()
+        .filter(|component| matches!(component.causality, rumoca_core::Causality::Input(_)));
+    if declaration_shape(tree, inputs.next()?)? != lhs
+        || declaration_shape(tree, inputs.next()?)? != rhs
+        || inputs.next().is_some()
+    {
+        return None;
+    }
+    sole_output_shape(tree, &components)
+}
+
+/// The common leading rank of vectorized positional arguments (MLS §12.4.6).
+/// Arguments at their formal rank are passed whole and add no axes.
+fn vectorized_rank(
     tree: &ast::ClassTree,
     parents: &IndexMap<String, ast::Component>,
     comp: &ast::ComponentReference,
     args: &[ast::Expression],
     depth: usize,
-) -> bool {
-    let Some(formals) = formal_ranks(tree, comp) else {
-        return false;
-    };
-    args.len() <= formals.len()
-        && args.iter().zip(&formals).all(|(arg, &formal)| {
-            !matches!(arg, ast::Expression::NamedArgument { .. })
-                && actual_rank(tree, parents, arg, depth) == Some(formal)
-        })
+) -> Option<usize> {
+    let formals = formal_ranks(tree, comp)?;
+    let mut leading = 0;
+    for (position, arg) in args.iter().enumerate() {
+        let extra = actual_rank(tree, parents, arg, depth)?.checked_sub(*formals.get(position)?)?;
+        if extra == 0 {
+            continue;
+        }
+        if leading != 0 && leading != extra {
+            return None;
+        }
+        leading = extra;
+    }
+    Some(leading)
 }
 
 /// A function's components in declaration order, inherited ones included

@@ -17,11 +17,11 @@ mod tests;
 use rumoca_core::Span;
 use rumoca_core::StructuredIndexDomain;
 use rumoca_ir_solve::{
-    SolveAlgorithmBlock, SolveBinaryOperator, SolveOperation, SolveProgramRegion,
-    SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat,
-    SolveReductionOperator, SolveRegisterId, SolveRuntimeTensorId, SolveScalarType, SolveSlotId,
-    SolveStorageClass, SolveTensorViewAxis, SolveValue, SolveValueKind, SolveValueType,
-    TypedProgram,
+    SolveAlgorithmBlock, SolveBinaryOperator, SolveConditionalArm, SolveOperation,
+    SolveProgramRegion, SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTable,
+    SolveRealFormat, SolveReductionOperator, SolveRegisterId, SolveRuntimeTensorId,
+    SolveScalarType, SolveSlotId, SolveStorageClass, SolveTensorViewAxis, SolveValue,
+    SolveValueKind, SolveValueType, TypedProgram,
 };
 
 pub use algorithm_block::eval_algorithm_method;
@@ -397,14 +397,23 @@ fn eval_owner_in_scope<'model>(
     chain: RecursionChain,
     block: Option<&'model SolveAlgorithmBlock>,
 ) -> Result<InvocationCompletion<'model, Vec<TypedValue>>, TypedProgramEvalError> {
-    if !owner.body().runtime_tensor_results().is_empty() {
+    if !owner.body().runtime_tensor_inputs().is_empty()
+        || !owner.body().runtime_tensor_results().is_empty()
+    {
         return invalid(
-            "return runtime tensor through a scalar call",
+            "transfer runtime tensor through a scalar call",
             owner.provenance(),
         );
     }
     Ok(
-        match eval_owner_with_states(table, owner, (arguments, Vec::new()), mode, chain, block)? {
+        match eval_owner_with_states(
+            table,
+            owner,
+            (arguments, Vec::new(), Vec::new()),
+            mode,
+            chain,
+            block,
+        )? {
             InvocationCompletion::Complete {
                 values: (values, _, _),
                 observations,
@@ -439,7 +448,11 @@ type OwnerResults = (
 fn eval_owner_with_states<'model>(
     table: &'model SolvePureCallTable,
     owner: &'model SolvePureCallOwner,
-    (arguments, state_arguments): (&[TypedValue], Vec<Option<TypedValue>>),
+    (arguments, state_arguments, runtime_arguments): (
+        &[TypedValue],
+        Vec<Option<TypedValue>>,
+        Vec<RuntimeTensorValue>,
+    ),
     mode: EvaluationMode<'model>,
     chain: RecursionChain,
     block: Option<&'model SolveAlgorithmBlock>,
@@ -473,6 +486,7 @@ fn eval_owner_with_states<'model>(
         });
     }
     frame.storage.assigned_inputs = state_arguments;
+    frame.bind_runtime_arguments(runtime_arguments, owner.provenance())?;
     for (slot, value) in frame.storage.slots.iter_mut().zip(arguments) {
         *slot = Some(value.clone());
     }
@@ -946,13 +960,13 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => self.eval_conditional(
                 *condition,
                 captures,
                 destinations,
-                if_true,
-                if_false,
+                (if_true, else_ifs, otherwise),
                 provenance,
             ),
             SolveOperation::Map {
@@ -1095,11 +1109,12 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 destinations,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
                 ..
             } => self.eval_call(
                 *owner,
-                (arguments, state_arguments),
+                (arguments, state_arguments, runtime_arguments),
                 (destinations, state_destinations, runtime_destinations),
                 provenance,
             ),
@@ -1315,29 +1330,46 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         condition: SolveRegisterId,
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
-        if_true: &'model SolveProgramRegion,
-        if_false: &'model SolveProgramRegion,
+        (if_true, else_ifs, otherwise): (
+            &'model SolveProgramRegion,
+            &'model [SolveConditionalArm],
+            &'model SolveProgramRegion,
+        ),
         provenance: Span,
     ) -> Result<(), TypedProgramEvalError> {
-        let selected = if scalar_boolean(self.read(condition, provenance)?, provenance)? {
-            if_true
-        } else {
-            if_false
-        };
-        let captures = captures
+        let mut tuple = captures
             .iter()
             .map(|capture| self.read_owned(*capture, provenance))
             .collect::<Result<Vec<_>, _>>()?;
-        let completed = eval_region(
-            self.table,
-            selected,
-            captures,
-            &mut FrameStorage::default(),
-            self.mode,
-            self.chain,
-            (self.owner, self.block),
-        )?;
-        let Some(outputs) = self.accept_completion(completed) else {
+        let run = |this: &mut Self, region, arguments| {
+            let completed = eval_region(
+                this.table,
+                region,
+                arguments,
+                &mut FrameStorage::default(),
+                this.mode,
+                this.chain,
+                (this.owner, this.block),
+            )?;
+            Ok::<_, TypedProgramEvalError>(this.accept_completion(completed))
+        };
+        // Guards run in order and only until one holds: each returns its
+        // Boolean and the values it rebinds, which replace those positions
+        // for every later region.
+        let mut selected =
+            scalar_boolean(self.read(condition, provenance)?, provenance)?.then_some(if_true);
+        for arm in else_ifs {
+            if selected.is_some() {
+                break;
+            }
+            let Some(returned) = run(self, arm.guard(), tuple.clone())? else {
+                return Ok(());
+            };
+            if Self::apply_guard_outputs(&mut tuple, arm.rebinds(), returned, provenance)? {
+                selected = Some(arm.body());
+            }
+        }
+        let Some(outputs) = run(self, selected.unwrap_or(otherwise), tuple)? else {
             return Ok(());
         };
         if outputs.len() != destinations.len() {
@@ -1347,6 +1379,25 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
             self.write(*destination, value, provenance)?;
         }
         Ok(())
+    }
+
+    fn apply_guard_outputs(
+        tuple: &mut [TypedValue],
+        rebinds: &[usize],
+        returned: Vec<TypedValue>,
+        provenance: Span,
+    ) -> Result<bool, TypedProgramEvalError> {
+        let mut returned = returned.into_iter();
+        let Some(taken) = returned.next() else {
+            return invalid("transfer a conditional guard's outputs", provenance);
+        };
+        for (&position, value) in rebinds.iter().zip(returned) {
+            let Some(entry) = tuple.get_mut(position) else {
+                return invalid("transfer a conditional guard's outputs", provenance);
+            };
+            *entry = value;
+        }
+        scalar_boolean(&taken, provenance)
     }
 
     fn eval_construct(
@@ -1607,9 +1658,10 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
     fn eval_call(
         &mut self,
         owner: SolvePureCallOwnerId,
-        (arguments, state_arguments): (
+        (arguments, state_arguments, runtime_arguments): (
             &[SolveRegisterId],
             &[rumoca_ir_solve::SolveAssignedStateId],
+            &[SolveRuntimeTensorId],
         ),
         (destinations, state_destinations, runtime_destinations): (
             &[SolveRegisterId],
@@ -1626,6 +1678,10 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let state_arguments = state_arguments
             .iter()
             .map(|state| self.read_assigned(*state, provenance).cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime_arguments = runtime_arguments
+            .iter()
+            .map(|&tensor| self.read_runtime_tensor(tensor, provenance).cloned())
             .collect::<Result<Vec<_>, _>>()?;
         let (called, mode) = match self.mode.entry_plan {
             Some(plan) => shared_entry::resolve_entry_call(
@@ -1650,7 +1706,7 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let completed = eval_owner_with_states(
             self.table,
             called,
-            (&arguments, state_arguments),
+            (&arguments, state_arguments, runtime_arguments),
             mode,
             chain,
             block,

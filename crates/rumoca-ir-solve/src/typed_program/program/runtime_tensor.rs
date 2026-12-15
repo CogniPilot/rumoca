@@ -1,7 +1,44 @@
 use super::*;
 use rumoca_core::ExtentConstraint;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RuntimeTensorLayout {
+    pub(super) register_count: usize,
+    pub(super) inputs: Box<[SolveRuntimeTensorType]>,
+    pub(super) results: Box<[SolveRuntimeTensorType]>,
+}
+
+impl TypedProgram {
+    pub fn runtime_tensor_count(&self) -> usize {
+        self.runtime_tensors.register_count
+    }
+
+    pub fn runtime_tensor_inputs(&self) -> &[SolveRuntimeTensorType] {
+        &self.runtime_tensors.inputs
+    }
+
+    pub fn runtime_tensor_results(&self) -> &[SolveRuntimeTensorType] {
+        &self.runtime_tensors.results
+    }
+}
+
 impl<'program> TypedProgramBuilder<'program> {
+    pub fn runtime_tensor_input(
+        &self,
+        ordinal: usize,
+        provenance: Span,
+    ) -> Result<ProgramRuntimeTensor<'program>, SolveProgramConstructionError> {
+        require_provenance(provenance)?;
+        if ordinal >= self.runtime_tensor_inputs.len() {
+            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+        }
+        let id = SolveRuntimeTensorId(checked_ordinal(ordinal, provenance)?);
+        Ok(ProgramRuntimeTensor {
+            id,
+            marker: PhantomData,
+        })
+    }
+
     pub fn runtime_fill(
         &mut self,
         tensor_type: SolveRuntimeTensorType,
@@ -243,7 +280,7 @@ impl<'program> TypedProgramBuilder<'program> {
         Ok(())
     }
 
-    fn runtime_tensor_type(
+    pub(super) fn runtime_tensor_type(
         &self,
         value: ProgramRuntimeTensor<'program>,
         provenance: Span,

@@ -79,7 +79,8 @@ pub(super) fn assert_every_static_function_is_called(source: &str) {
 }
 
 /// `clang-format --style=file --dry-run -Werror` reports no replacement for
-/// the C file `source`, whose directory holds the emitted `.clang-format`.
+/// the C source or header `source`, whose directory holds the emitted
+/// `.clang-format`.
 ///
 /// Runs only where `clang-format` is installed; the shipped style is pinned by
 /// `rumoca-phase-codegen`'s `galec_c_formatting` test either way.

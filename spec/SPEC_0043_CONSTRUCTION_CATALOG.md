@@ -1549,6 +1549,15 @@ proof. This proves only the structural incidence and matching relation. Solve
 construction must separately bind its output placement and declaration storage
 to the actual Solve layout before issuing projection or target coverage.
 
+A family with external dependencies uses the exact matched graph. Construction
+checks the affine target for every authored row, preserves its DAE family and
+domain identities, and admits a family vertex only when it has no internal
+dependency between distinct rows and lies outside every cycle of the contracted
+graph. Dependencies to other vertices remain in the graph and determine the
+emission order. For a cyclic component of that graph, construction analyzes
+the original row edges. This preserves both real coupled components and
+acyclic element recurrences that become cycles only when rows are grouped.
+
 A declaration-run certificate for that family retains its actual checked DAE
 family and domain identities and one declaration base per body. The existing
 matching check must establish, for every selected scalar candidate, the same
@@ -1571,6 +1580,22 @@ not replace the enclosing Solve source/output/target coverage proof.
 The stage owner fixes, at construction, a sorted row-segment table and a
 logical-block table, so row-to-target and block-to-stage queries are binary
 searches and never walk stages.
+
+The matched continuous source index may retain a single-body family over a
+partial or permuted declaration image. The receipt binds the actual source
+family, exact row range and canonical declaration storage, then proves a
+scalar-to-point inverse on the affine output map. Each varying axis must
+stride beyond the span of the smaller axes. Source queries select the exact
+domain point and scalar view, and gaps may belong to other matched owners.
+The receipt stores one coordinate per varying axis, with no per-point source
+entries. This source-index proof does not admit a compact refresh stage.
+
+Native affine assignment construction compares each authored row target with
+the checked output image in domain order. A write footprint is issued only
+when the affine image is injective and has the same cardinality as the
+periodic block footprint that contains it. The complete schedule checks
+these exact write footprints for disjointness and coverage. A gap in a
+footprint's enclosing span is available to another owner.
 
 A full-declaration paired row-run certificate is issued only from that retained
 matching family and its checked declaration storage. It retains the actual DAE

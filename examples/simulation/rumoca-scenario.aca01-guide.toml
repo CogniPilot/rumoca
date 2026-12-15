@@ -1,0 +1,12 @@
+[rumoca]
+version = "1"
+task = "simulate"
+
+[model]
+file = "../models/ACA01Guide.mo"
+name = "ACA01Guide"
+
+[sim]
+solver = "rk-like"
+t_end = 0.001
+dt = 0.001

@@ -80,7 +80,7 @@ function airfoil(canvas,initial,current,knots) {
 async function mount(host) {
     host.innerHTML=`<div class="replay-metrics"><div>VLM-trimmed cruise power<strong></strong></div><div>Wing span<strong></strong></div><div>Wing taper<strong></strong></div><div>Mission limits met<strong></strong></div></div>
     <canvas class="replay-plane" tabindex="0" aria-label="Aircraft geometry and panel pressure, drag or use arrow keys to orbit"></canvas>
-    <div class="replay-settings"></div><small class="pressure-key"><span>Wing pressure jump</span> <i></i> <span>−2.4 to +2.4 kPa</span></small><div class="spar-reading"></div>
+    <div class="replay-settings"></div><label class="spar-load" hidden>Limit-load multiplier <input type="range" min="-1" max="1" value="1" step="0.01"></label><small class="pressure-key"><span>Wing pressure jump</span> <i></i> <span>−2.4 to +2.4 kPa</span></small><div class="spar-reading"></div>
     <div class="replay-insets"><figure><figcaption>Wing root spline · dots mark knots, dashed outline shows start</figcaption><canvas></canvas></figure><figure><figcaption>Trimmed cruise power (kW) by checkpoint</figcaption><canvas></canvas></figure></div>
     <div class="replay-transport"><button type="button" disabled>Play optimization</button><input aria-label="Optimization checkpoint" type="range" min="0" value="0" step="1" disabled><select aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
     <output>Loading the Modelica design history…</output>`;
@@ -88,7 +88,12 @@ async function mount(host) {
     const [power,span,taper,checks]=host.querySelectorAll('strong'),status=host.querySelector('output');
     const transport=host.querySelector('.replay-transport');
     const button=transport.querySelector('button'),scrub=transport.querySelector('input'),speed=transport.querySelector('select');
-    const method=control(host.querySelector('.replay-settings'),'Aerodynamic model',methods);
+    const method=control(host.querySelector('.replay-settings'),'View',[
+        ...methods,['structure','Wing deflection'],
+    ]);
+    const loadControl=host.querySelector('.spar-load');
+    const load=loadControl.querySelector('input');
+    const bendingScale=8;
     let frames=[],position=0,playing=false,phase=0,az=-.76,el=.64,previousIndex=-1;
     const options=layerControls(host.querySelector('.replay-settings'),()=>{draw(true);clock.wake();},true);
     const clock=flowClock(plane,dt=>{
@@ -106,17 +111,29 @@ async function mount(host) {
         const {ctx,width,height}=surface(plane,plane.clientHeight);
         const layers=options.read();
         const mode=method.value;
+        if(mode==='structure') {
+            layers.wingDeflection={loadMultiplier:Number(load.value),bendingScale};
+        }
         drawSection(ctx,width,height,from,mode,8,az,el,mode==='ns'?.82:1.08,layers,index?frames[0]:null,phase);
         if(previousIndex===index&&!force)return;
         previousIndex=index;
         airfoil(foil,frames[0].section,from.section,from.knots);plot(chart,frames,index);
         const key=host.querySelector('.pressure-key'),[name,scale]=key.querySelectorAll('span');
-        key.hidden=mode!=='ns'&&!layers.pressure;
+        key.hidden=mode==='structure'||(mode!=='ns'&&!layers.pressure);
         name.textContent={vlm:'Wing pressure jump',uvlm:'UVLM wake at '+(from.uvlm[0]?.[2]??0).toFixed(2)+' s · pressure jump',
             body:'Fuselage pressure coefficient',ns:'Airspeed at '+((from.ns[0]?.[2]??0)*1000).toFixed(1)+' ms'}[mode];
         scale.textContent=mode==='ns'?'0 to '+(1.6*from.fieldSpeed[0][0]).toFixed(0)+' m/s':mode==='body'?'−1.5 to +1.0':'−2.4 to +2.4 kPa';
         const [tip,rigid,bent,angle,stress,ratio]=from.flex[0];
-        host.querySelector('.spar-reading').textContent=layers.spar?'Limit load · peak cap stress '+(stress/1e6).toFixed(1)+' MPa · tip deflection '+(100*ratio).toFixed(2)+'% of half-span. Cruise bending · tip '+(1000*tip).toFixed(0)+' mm · retrimmed power '+bent.toFixed(2)+' kW vs rigid '+rigid.toFixed(2)+' kW.':'';
+        const sparReading=host.querySelector('.spar-reading');
+        loadControl.hidden=mode!=='structure';
+        if(mode==='structure') {
+            const multiplier=Number(load.value);
+            const tipMm=1000*from.spar.at(-1)[3]*multiplier;
+            load.setAttribute('aria-valuetext',multiplier.toFixed(2)+' times the recorded limit load');
+            sparReading.textContent=multiplier.toFixed(2)+'× limit load · Tip deflection '+tipMm.toFixed(1)+' mm · Bending shown '+bendingScale+'×';
+        }else{
+            sparReading.textContent=layers.spar?'Limit load · peak cap stress '+(stress/1e6).toFixed(1)+' MPa · tip deflection '+(100*ratio).toFixed(2)+'% of half-span. Cruise bending · tip '+(1000*tip).toFixed(0)+' mm · retrimmed power '+bent.toFixed(2)+' kW vs rigid '+rigid.toFixed(2)+' kW.':'';
+        }
         const m=from.meta;power.textContent=m[2].toFixed(2)+' kW';span.textContent=m[7].toFixed(2)+' m';
         taper.textContent=m[16].toFixed(2);checks.textContent=m[5]+' / 27';scrub.value=String(index);
         const stage=m[0]?'VLM refinement '+m[1]:'Sizing iteration '+m[1];
@@ -136,19 +153,25 @@ async function mount(host) {
         const next=readFrames(text);stop();position=0;previousIndex=-1;frames=next;
         scrub.max=String(frames.length-1);scrub.disabled=button.disabled=frames.length<2;
         const diagnostics=frames.every(f=>f.ns.length&&f.fieldSpeed.length&&f.cell[0]?.length===6&&f.uvlm.length===60&&f.wake.length&&f.body[0]?.length===10);
-        for(const option of method.options)option.disabled=option.value!=='vlm'&&!diagnostics;
-        if(!diagnostics)method.value='vlm';
+        for(const option of method.options)option.disabled=!['vlm','structure'].includes(option.value)&&!diagnostics;
+        if(method.selectedOptions[0].disabled)method.value='vlm';
         options.mode(method.value);button.textContent='Play optimization';draw(true);clock.wake();
     }
     let aircraftOrbit;
     method.onchange=()=>{
         options.mode(method.value);
-        if(method.value==='ns'){
-            aircraftOrbit=[az,el];az=0;el=.09;
+        if(method.value==='ns'||method.value==='structure'){
+            aircraftOrbit??=[az,el];
+            [az,el]=method.value==='structure'?[-1.35,.13]:[0,.09];
         }else if(aircraftOrbit){
             [az,el]=aircraftOrbit;aircraftOrbit=null;
         }
         draw(true);clock.wake();
+    };
+    load.oninput=()=>draw(true);
+    load.onkeydown=e=>{
+        // Keep the slider's native arrow-key behavior on mdBook pages.
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight')e.stopPropagation();
     };
     button.onclick=play;scrub.oninput=()=>{position=Number(scrub.value);stop();draw();};
     plane.onpointerdown=e=>plane.setPointerCapture(e.pointerId);

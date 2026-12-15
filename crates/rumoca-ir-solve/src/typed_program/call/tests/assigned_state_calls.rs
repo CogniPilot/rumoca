@@ -29,8 +29,12 @@ fn state_call_table() -> SolvePureCallTable {
             |builder, inputs, outputs| {
                 let value = builder.load(inputs[0], span(5))?;
                 let state = builder.present_assigned_state(value, span(6))?;
-                let call =
-                    builder.emit_call_with_states(reads_state, &[value], &[state], span(7))?;
+                let call = builder.emit_call_with_arguments(
+                    reads_state,
+                    &[value],
+                    (&[state], &[]),
+                    span(7),
+                )?;
                 let back = builder.assigned_state_is_present(call.states()[0], span(8))?;
                 builder.store(outputs[0], call.registers()[0], span(9))?;
                 builder.store(outputs[1], back, span(10))
@@ -93,4 +97,29 @@ fn a_call_with_other_states_is_refused() {
     let mut forged = serde_json::to_value(state_call_table()).unwrap();
     call_operation(&mut forged)["state_destinations"] = serde_json::json!([0]);
     assert!(serde_json::from_value::<SolvePureCallTable>(forged).is_err());
+}
+
+#[test]
+fn call_table_requires_explicit_runtime_tensor_arguments() {
+    let table = state_call_table();
+    let mut wire = serde_json::to_value(&table).unwrap();
+    assert_eq!(
+        call_operation(&mut wire)["runtime_arguments"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        serde_json::from_value::<SolvePureCallTable>(wire.clone()).unwrap(),
+        table
+    );
+    call_operation(&mut wire)
+        .as_object_mut()
+        .unwrap()
+        .remove("runtime_arguments");
+    let error = serde_json::from_value::<SolvePureCallTable>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("missing field `runtime_arguments`"),
+        "{error}"
+    );
 }

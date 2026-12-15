@@ -86,10 +86,7 @@ impl TypedProgram {
             self.arithmetic(),
             self.slots().to_vec(),
             self.register_types().to_vec(),
-            (
-                self.runtime_tensor_count(),
-                self.runtime_tensor_results().to_vec(),
-            ),
+            self.runtime_tensors.clone(),
             operations,
             self.assigned_states.clone(),
         ))

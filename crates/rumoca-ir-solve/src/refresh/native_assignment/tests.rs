@@ -14,8 +14,9 @@ mod varying_constants;
 
 use super::*;
 use crate::{
-    AffineStencilIndexStrideTerm, AffineStencilLoadStride, BinaryOp, ScalarSlot,
-    TensorNodeMetadata, scalar_slot_y,
+    AffineStencilIndexStrideTerm, AffineStencilLoadStride, BinaryOp, ProjectionBlocks,
+    ProjectionStage, RefreshScalarProgramSource, ScalarSlot, SolveVariableStorageRole,
+    SolveVariableStorageRun, SolveVariableValueKind, TensorNodeMetadata, scalar_slot_y,
 };
 use rumoca_core::{SourceId, Span, StructuredIndexBinder, StructuredIndexDomain};
 
@@ -88,6 +89,57 @@ fn fixture(count: usize) -> (ComputeBlock, Vec<Option<ScalarSlot>>, VarLayout) {
         .collect();
     let layout = VarLayout::from_parts(Default::default(), count * 2, count);
     (source, targets, layout)
+}
+
+#[test]
+fn compact_map_uses_the_projection_inventory_for_dense_targets() {
+    for (count, first_run) in [(1, 1), (4, 4), (4, 2)] {
+        let (source, targets, layout) = fixture(count);
+        let selector = RefreshScalarProgramSource::checked(0, 0).unwrap();
+        let projection = ProjectionBlocks::from_stages(
+            (0..count)
+                .step_by(first_run)
+                .enumerate()
+                .map(
+                    |(declaration, first_row)| ProjectionStage::SingletonDeclarationRun {
+                        source: selector,
+                        first_row,
+                        declaration,
+                        storage: SolveVariableStorageRun {
+                            base: scalar_slot_y(first_row),
+                            scalar_count: first_run,
+                            role: SolveVariableStorageRole::Algebraic,
+                            value_kind: SolveVariableValueKind::Real,
+                        },
+                    },
+                )
+                .collect(),
+        )
+        .unwrap();
+        let inventory = crate::ImplicitRowTargets::from_projection(&projection);
+        assert_eq!(inventory.dense_target_range(0..count), Some(0..count));
+        let projected = derive_family(
+            1,
+            &source.nodes[1],
+            TargetInventory::Projection(&inventory),
+            &layout,
+        )
+        .unwrap();
+        let scalar = derive_family(
+            1,
+            &source.nodes[1],
+            TargetInventory::Scalar(&targets),
+            &layout,
+        )
+        .unwrap();
+
+        assert_eq!(projected.stage.target_range(), Some(0..count));
+        assert_eq!(
+            serde_json::to_vec(projected.stage.value_kernel()).unwrap(),
+            serde_json::to_vec(scalar.stage.value_kernel()).unwrap(),
+        );
+        assert_eq!(projected.reads, scalar.reads);
+    }
 }
 
 #[test]

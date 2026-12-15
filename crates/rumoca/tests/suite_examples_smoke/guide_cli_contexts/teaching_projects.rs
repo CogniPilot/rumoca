@@ -103,6 +103,69 @@ pub(super) fn first_model() {
     eprintln!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
+pub(super) fn aca01(entries: &[Entry]) {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.page == "fea/aca01.md")
+        .expect("inventoried ACA01 command");
+    let [argv] = entry.argv.as_slice() else {
+        panic!("the ACA01 guide should show one CLI command");
+    };
+    let [args @ .., flag, filename] = argv.as_slice() else {
+        panic!("the ACA01 guide should name its CSV output");
+    };
+    assert_eq!(flag, "-o");
+    assert_eq!(filename, "aca01.csv");
+
+    let dir = tempfile::tempdir().expect("disposable ACA01 output directory");
+    let csv = dir.path().join(filename);
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .args(args)
+        .arg(flag)
+        .arg(&csv)
+        .arg("--cache-dir")
+        .arg(dir.path().join("cache"))
+        .current_dir(repository_root())
+        .output()
+        .expect("execute the ACA01 guide command");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    verify_aca01_trace(&std::fs::read_to_string(csv).unwrap());
+}
+
+fn verify_aca01_trace(csv: &str) {
+    let mut rows = csv.lines();
+    let names: Vec<_> = rows.next().expect("ACA01 CSV header").split(',').collect();
+    let columns = ["tipDisplacement", "tipRotation", "rootMoment"].map(|name| {
+        names
+            .iter()
+            .position(|candidate| *candidate == name)
+            .unwrap_or_else(|| panic!("missing {name} in ACA01 CSV"))
+    });
+    let time = names.iter().position(|name| *name == "time").unwrap();
+    for expected_time in [0.0, 0.001] {
+        let row = rows.next().expect("ACA01 CSV initial and final samples");
+        let values: Vec<_> = row.split(',').collect();
+        assert!((values[time].parse::<f64>().unwrap() - expected_time).abs() <= 1e-12);
+        let [tip, rotation, moment] = columns.map(|column| values[column].parse::<f64>().unwrap());
+        for (actual, expected) in
+            [tip, rotation, -moment]
+                .into_iter()
+                .zip([1.142857143e-3, 0.857142857e-3, -0.2])
+        {
+            assert!((actual - expected).abs() <= 0.005 * expected.abs());
+        }
+    }
+    assert!(
+        rows.next().is_none(),
+        "ACA01 uses its authored sampling interval"
+    );
+}
+
 fn verify_artifacts(entry: &Entry, root: &Path) {
     let has_argument = |argument: &str| entry.argv.iter().flatten().any(|value| value == argument);
     if entry.page == "codegen/custom-targets.md" && has_argument("my_template.jinja") {

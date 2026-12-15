@@ -689,15 +689,13 @@ pub(super) fn c_renderable_derivative_nodes(
     }
 }
 
-/// The issued Real type of the problem's rows, as templates print it:
-/// `real.mlir` is the MLIR element type, `real.bits` its width, and
-/// `real.mlir_helpers` the real-extremum helper set printed in that type.
+/// The issued Real width of the problem's rows.
 fn row_real_value(format: solve::SolveRealFormat) -> Value {
-    let (mlir, bits, mlir_helpers) = match format {
-        solve::SolveRealFormat::Binary32 => ("f32", 32, "mlir-f32"),
-        solve::SolveRealFormat::Binary64 => ("f64", 64, "mlir"),
+    let bits = match format {
+        solve::SolveRealFormat::Binary32 => 32,
+        solve::SolveRealFormat::Binary64 => 64,
     };
-    minijinja::context! { mlir => mlir, bits => bits, mlir_helpers => mlir_helpers }
+    minijinja::context! { bits }
 }
 
 /// `context` with the problem's issued Real type as `real`.

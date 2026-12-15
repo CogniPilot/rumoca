@@ -12,7 +12,9 @@
 //! switching mode forms its products once.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
+use rumoca_eval_solve::{AffineKernelNode, AffineKernelPlan, parameter_static_y_gradient_params};
 use rumoca_ir_solve as solve;
 
 use super::ProgramAnalysis;
@@ -41,9 +43,10 @@ impl StateJacobianMemo {
     pub(super) fn certify(
         plan: &solve::AlgebraicProjectionPlan,
         implicit: ProgramAnalysis<'_>,
-        derivative: &solve::ScalarProgramBlock,
+        derivative: &solve::ComputeBlock,
+        scalar_view: Option<&solve::ScalarProgramBlock>,
     ) -> Option<Self> {
-        let mut slots = std::collections::BTreeSet::new();
+        let mut slots = BTreeSet::new();
         for row in plan
             .blocks
             .scalar_blocks()
@@ -53,10 +56,12 @@ impl StateJacobianMemo {
             let (program, _) = implicit.row_output_position(*row)?;
             slots.extend(implicit.parameter_static_y_gradient_params(program)?);
         }
-        for program in derivative.programs() {
-            slots.extend(rumoca_eval_solve::parameter_static_y_gradient_params(
-                program,
-            )?);
+        if let Some(scalar_view) = scalar_view {
+            for program in scalar_view.programs() {
+                slots.extend(parameter_static_y_gradient_params(program)?);
+            }
+        } else {
+            collect_compute_parameters(derivative, &mut slots)?;
         }
         Some(Self {
             slots: slots.into_iter().collect(),
@@ -105,6 +110,131 @@ impl StateJacobianMemo {
     }
 }
 
+fn collect_compute_parameters(
+    block: &solve::ComputeBlock,
+    slots: &mut BTreeSet<usize>,
+) -> Option<()> {
+    for node in &block.nodes {
+        match node {
+            solve::ComputeNode::ScalarPrograms(programs) => {
+                for program in programs.programs() {
+                    slots.extend(parameter_static_y_gradient_params(program)?);
+                }
+            }
+            solve::ComputeNode::Map {
+                domain,
+                base_ops,
+                load_strides,
+                const_strides,
+                span,
+                ..
+            }
+            | solve::ComputeNode::AffineStencil {
+                domain,
+                base_ops,
+                load_strides,
+                const_strides,
+                span,
+                ..
+            } => {
+                collect_affine_parameters(
+                    AffineKernelNode {
+                        domain,
+                        output_map: None,
+                        base_ops,
+                        load_strides,
+                        const_strides,
+                        kind: "derivative",
+                        span: *span,
+                    },
+                    slots,
+                )?;
+            }
+            solve::ComputeNode::MatMul { .. } | solve::ComputeNode::LinSolve { .. } => return None,
+        }
+    }
+    Some(())
+}
+
+fn collect_affine_parameters(
+    node: AffineKernelNode<'_>,
+    slots: &mut BTreeSet<usize>,
+) -> Option<()> {
+    let plan = AffineKernelPlan::new(node).ok()?;
+    if plan.point_count() == 0 {
+        return Some(());
+    }
+    // Striding changes addresses and constant values, not the dependency
+    // classification of any operation. The origin contributes the base loads.
+    slots.extend(parameter_static_y_gradient_params(node.base_ops)?);
+    for load in plan.loads() {
+        if matches!(
+            node.base_ops[load.op_position()],
+            solve::LinearOp::LoadP { .. }
+        ) {
+            plan.for_each_point(|point| {
+                slots.insert(load.index_at(point));
+            });
+        }
+    }
+    Some(())
+}
+
 fn bits_equal(bits: &[u64], values: &[f64]) -> bool {
     bits.len() == values.len() && bits.iter().zip(values).all(|(&b, v)| b == v.to_bits())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn affine_gradient_cache_reads_all_strided_parameters() {
+        use solve::LinearOp::{Binary, LoadP, LoadY, StoreOutput};
+        let domain = rumoca_core::StructuredIndexDomain {
+            binders: vec![rumoca_core::StructuredIndexBinder {
+                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".into(),
+                lower: 1,
+                upper: 3,
+                step: 1,
+            }],
+        };
+        let output_map = solve::TensorOutputMap::dense_contiguous(0, &domain).unwrap();
+        let block = solve::ComputeBlock {
+            nodes: vec![solve::ComputeNode::Map {
+                domain,
+                output_map,
+                base_ops: vec![
+                    LoadP { dst: 0, index: 4 },
+                    LoadY { dst: 1, index: 0 },
+                    Binary {
+                        dst: 2,
+                        op: solve::BinaryOp::Mul,
+                        lhs: 0,
+                        rhs: 1,
+                    },
+                    StoreOutput { src: 2 },
+                ],
+                load_strides: vec![solve::AffineStencilLoadStride {
+                    op_position: 0,
+                    terms: vec![solve::AffineStencilIndexStrideTerm {
+                        dimension: 0,
+                        stride: -2,
+                    }],
+                }],
+                const_strides: Vec::new(),
+                metadata: Default::default(),
+                span: rumoca_core::Span::from_offsets(
+                    rumoca_core::SourceId::from_source_name("gradient-cache.mo"),
+                    1,
+                    2,
+                ),
+            }],
+        };
+        let mut slots = BTreeSet::new();
+        collect_compute_parameters(&block, &mut slots).unwrap();
+        assert_eq!(slots, BTreeSet::from([0, 2, 4]));
+    }
 }

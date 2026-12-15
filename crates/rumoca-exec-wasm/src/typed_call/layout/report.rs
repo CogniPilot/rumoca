@@ -58,8 +58,19 @@ fn region_bodies(operation: &solve::SolveOperation) -> Vec<(&'static str, &solve
             ("else", program.if_false().body()),
         ],
         solve::SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => vec![("then", if_true.body()), ("else", if_false.body())],
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => std::iter::once(("then", if_true.body()))
+            .chain(else_ifs.iter().flat_map(|arm| {
+                [
+                    ("elseif guard", arm.guard().body()),
+                    ("elseif", arm.body().body()),
+                ]
+            }))
+            .chain(std::iter::once(("else", otherwise.body())))
+            .collect(),
         solve::SolveOperation::Map { body, .. } => vec![("body", body.body())],
         solve::SolveOperation::Fold {
             transition,

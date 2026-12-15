@@ -1557,7 +1557,7 @@ impl ArrayConstructor {
             dimensions.extend_from_slice(first);
             return Some(dimensions);
         };
-        let rank = operands.iter().map(Vec::len).max()?.max(2);
+        let rank = self.checked_rank(operands.iter().map(Vec::len))?;
         let mut dimensions = operands.first()?.clone();
         dimensions.resize(rank, 1);
         for operand in &operands[1..] {

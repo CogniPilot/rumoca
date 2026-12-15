@@ -22,6 +22,16 @@
 //! - each method clears the error-signal status on entry, and a Real
 //!   relational comparison on a NaN operand evaluates to false and raises NAN.
 
+mod check;
+mod conditional;
+mod definedness;
+mod expressions;
+mod faults;
+mod functions;
+
+#[cfg(test)]
+mod tests;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -32,8 +42,9 @@ use check::{
     Builtin, Domain, check_expression, check_statements, check_subscripts,
     integer_conversion_limits, loop_range, may_fault, static_int,
 };
+use conditional::{lower_guard, lower_if, lower_top_level_split, status_positions};
 use definedness::{require_defined_function, require_defined_reads};
-use expressions::{expression_type, lower_expression, lower_lazy_select, may_overflow, raise};
+use expressions::{expression_type, lower_expression, may_overflow, raise};
 use faults::{Settlement, Summary, function_summary, require_fault_visible_state};
 use functions::{
     Functions, check_call_statement, check_user_call, lower_functions, lower_user_call,
@@ -1492,247 +1503,6 @@ fn bound_constant<'p>(
     builder.constant(value, span)
 }
 
-/// Lower an `if`/`elseif`/`else` chain SSA-style.
-fn lower_if<'p>(
-    builder: &mut TypedProgramBuilder<'p>,
-    scope: &MethodScope<'_>,
-    env: &mut Env<'p>,
-    branches: &[IfBranch],
-    else_body: Option<&[Spanned<Statement>]>,
-    span: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    let Some((first, rest)) = branches.split_first() else {
-        return match else_body {
-            Some(body) => lower_statements(builder, scope, env, body),
-            None => Ok(()),
-        };
-    };
-    let Condition::Expression(condition) = &first.condition else {
-        return Err(SolveProgramConstructionError::InvalidRegion { provenance: span });
-    };
-    let condition = lower_expression(builder, scope, env, condition, span)?;
-    let true_body = Body::Statements(&first.body);
-    let false_body = if rest.is_empty() {
-        else_body.map_or(Body::Empty, Body::Statements)
-    } else {
-        Body::Chain(rest, else_body)
-    };
-    lower_conditional(
-        builder,
-        scope,
-        env,
-        condition,
-        &true_body,
-        &false_body,
-        span,
-    )
-}
-
-/// One `conditional` region pair over an evaluated `condition`.
-fn lower_conditional<'p>(
-    builder: &mut TypedProgramBuilder<'p>,
-    scope: &MethodScope<'_>,
-    env: &mut Env<'p>,
-    condition: ProgramRegister<'p>,
-    true_body: &Body<'_>,
-    false_body: &Body<'_>,
-    span: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    // Status bits are written by comparisons inside either branch, so they
-    // are always carried.
-    let mut assigned = BTreeSet::new();
-    let mut read = BTreeSet::new();
-    true_body.effects(scope, &mut assigned, &mut read);
-    false_body.effects(scope, &mut assigned, &mut read);
-    assigned.extend(scope.scope.status.iter().map(|&index| VarId::Block(index)));
-    read.extend(scope.scope.status.iter().map(|&index| VarId::Block(index)));
-    let captures = read
-        .union(&assigned)
-        .copied()
-        .filter(|&id| env.available(scope, id))
-        .collect::<Vec<_>>();
-    let mut capture_values = Vec::with_capacity(captures.len());
-    for &id in &captures {
-        capture_values.push(env.read(builder, scope, id, span)?);
-    }
-    let outputs = assigned.iter().copied().collect::<Vec<_>>();
-    let output_types = outputs
-        .iter()
-        .map(|&id| scope.variable(id).value_type.clone())
-        .collect::<Vec<_>>();
-    let definite_true = true_body.definite(scope);
-    let definite_false = false_body.definite(scope);
-    let results = builder.conditional(
-        condition,
-        &capture_values,
-        output_types,
-        span,
-        |region, inputs, region_outputs| {
-            lower_branch(
-                region,
-                scope,
-                &captures,
-                &outputs,
-                inputs,
-                region_outputs,
-                true_body,
-                span,
-            )
-        },
-        |region, inputs, region_outputs| {
-            lower_branch(
-                region,
-                scope,
-                &captures,
-                &outputs,
-                inputs,
-                region_outputs,
-                false_body,
-                span,
-            )
-        },
-    )?;
-    for (&id, value) in outputs.iter().zip(results) {
-        if let Some(slot) = env.slot(scope, id) {
-            builder.store(slot, value, span)?;
-        }
-        env.values.insert(id, value);
-    }
-    env.definite
-        .extend(definite_true.intersection(&definite_false).copied());
-    Ok(())
-}
-
-/// A top-level `if` lowered split (see [`lower_if_split`]), recording what
-/// it definitely writes.
-fn lower_top_level_split<'p>(
-    builder: &mut TypedProgramBuilder<'p>,
-    scope: &MethodScope<'_>,
-    env: &mut Env<'p>,
-    if_statement: &IfStatement,
-    span: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    lower_if_split(builder, scope, env, if_statement, None, span)?;
-    env.definite.extend(
-        Body::Chain(&if_statement.branches, if_statement.else_body.as_deref()).definite(scope),
-    );
-    Ok(())
-}
-
-/// A top-level `if` chain under an optional enclosing `guard`: each condition
-/// is evaluated once, only where no earlier branch was taken, and each body
-/// statement runs in its own region guarded by its branch.
-fn lower_if_split<'p>(
-    builder: &mut TypedProgramBuilder<'p>,
-    scope: &MethodScope<'_>,
-    env: &mut Env<'p>,
-    if_statement: &IfStatement,
-    guard: Option<ProgramRegister<'p>>,
-    span: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    // Where no earlier branch was taken (within `guard`).
-    let mut remaining = guard;
-    for branch in &if_statement.branches {
-        let Condition::Expression(condition) = &branch.condition else {
-            return Err(SolveProgramConstructionError::InvalidRegion { provenance: span });
-        };
-        let value = match remaining {
-            None => lower_expression(builder, scope, env, condition, span)?,
-            Some(remaining) => lower_lazy_select(
-                builder,
-                scope,
-                env,
-                remaining,
-                condition,
-                &[],
-                &Expression::Bool(false),
-                span,
-            )?,
-        };
-        let taken = match remaining {
-            None => value,
-            Some(remaining) => builder.binary(SolveBinaryOperator::And, remaining, value, span)?,
-        };
-        lower_guarded_statements(builder, scope, env, taken, &branch.body)?;
-        let not_taken = builder.unary(SolveUnaryOperator::Not, value, span)?;
-        remaining = Some(match remaining {
-            None => not_taken,
-            Some(remaining) => {
-                builder.binary(SolveBinaryOperator::And, remaining, not_taken, span)?
-            }
-        });
-    }
-    if let (Some(body), Some(remaining)) = (&if_statement.else_body, remaining) {
-        lower_guarded_statements(builder, scope, env, remaining, body)?;
-    }
-    Ok(())
-}
-
-fn lower_guarded_statements<'p>(
-    builder: &mut TypedProgramBuilder<'p>,
-    scope: &MethodScope<'_>,
-    env: &mut Env<'p>,
-    guard: ProgramRegister<'p>,
-    statements: &[Spanned<Statement>],
-) -> Result<(), SolveProgramConstructionError> {
-    for statement in statements {
-        if let Statement::If(nested) = &statement.node {
-            lower_if_split(builder, scope, env, nested, Some(guard), statement.span)?;
-            continue;
-        }
-        let body = Body::Statements(std::slice::from_ref(statement));
-        lower_conditional(
-            builder,
-            scope,
-            env,
-            guard,
-            &body,
-            &Body::Empty,
-            statement.span,
-        )?;
-    }
-    Ok(())
-}
-
-// SPEC_0021: Exception - one branch region needs the parent scope, carried variables, captures and status channels together.
-#[allow(clippy::too_many_arguments)]
-fn lower_branch<'r>(
-    region: &mut TypedProgramBuilder<'r>,
-    scope: &MethodScope<'_>,
-    captures: &[VarId],
-    outputs: &[VarId],
-    inputs: &[ProgramSlot<'r>],
-    region_outputs: &[ProgramSlot<'r>],
-    body: &Body<'_>,
-    span: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    let mut env = Env {
-        values: BTreeMap::new(),
-        slots: None,
-        definite: BTreeSet::new(),
-    };
-    for (&id, &input) in captures.iter().zip(inputs) {
-        let value = region.load(input, span)?;
-        env.values.insert(id, value);
-    }
-    match body {
-        Body::Empty => {}
-        Body::Statements(statements) => lower_statements(region, scope, &mut env, statements)?,
-        Body::Chain(branches, else_body) => {
-            lower_if(region, scope, &mut env, branches, *else_body, span)?;
-        }
-    }
-    for (&id, &output) in outputs.iter().zip(region_outputs) {
-        let value = env
-            .values
-            .get(&id)
-            .copied()
-            .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance: span })?;
-        region.store(output, value, span)?;
-    }
-    Ok(())
-}
-
 /// One arm of a lowered `if` chain.
 enum Body<'a> {
     Empty,
@@ -1961,12 +1731,3 @@ fn expression_reads(scope: &MethodScope<'_>, expression: &Expression, read: &mut
         _ => {}
     }
 }
-
-mod check;
-mod definedness;
-mod expressions;
-mod faults;
-mod functions;
-
-#[cfg(test)]
-mod tests;

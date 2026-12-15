@@ -89,6 +89,38 @@ try {
   check(await listing.locator("textarea[readonly], [contenteditable=false]").count() > 0,
     "the static listing uses a read-only editor");
 
+  // The ACA01 contour follows the prepared session at both load signs.
+  await page.goto(`${base}/docs/user-guide/book/fea/aca01.html`, { waitUntil: "domcontentloaded" });
+  const beam = page.locator(".rumoca-live").first();
+  await beam.locator(".rumoca-live-run").click();
+  const beamTip = (value) => beam.getByText(`Tip displacement ${value} mm`, { exact: true });
+  await beamTip("1.143").waitFor({ timeout: 120000 });
+  await beam.getByRole("slider", { name: "Tip load (N)" }).fill("-0.1");
+  await beamTip("-1.143").waitFor();
+  const beamContour = beam.getByLabel("Transverse deflection in millimeters along the beam");
+  check(await beamContour.isVisible(), "ACA01 shows the displacement contour after a signed CPU load change");
+  const beamAdmission = await hardwareWebGpuAdmission(page);
+  if (beamAdmission.admitted) {
+    await browserFailures.admitGpu(page);
+    const before = await page.evaluate(() => ({ ...window.guideGpuReceipt }));
+    await beam.locator(".rumoca-live-gpu input").first().check();
+    await beam.locator(".rumoca-live-run").click();
+    await beam.locator(".rumoca-live-status").filter({hasText: "Static WebGPU f32 session ready"}).waitFor();
+    await beamTip("1.143").waitFor();
+    await beam.getByRole("slider", { name: "Tip load (N)" }).fill("-0.1");
+    await beamTip("-1.143").waitFor();
+    const after = await page.evaluate(() => ({ ...window.guideGpuReceipt }));
+    check(await beamContour.isVisible(), "ACA01 WebGPU uses the same signed contour and load control");
+    check(after.computeDispatches > before.computeDispatches && after.readbacks > before.readbacks,
+      "ACA01 dispatches and reads back a GPU-computed static solution");
+    check(after.nonfiniteValues === before.nonfiniteValues, "ACA01 reads back finite results");
+    await beam.locator(".rumoca-live-gpu input").first().uncheck();
+    await beam.locator(".rumoca-live-run").click();
+    await beam.locator(".rumoca-live-status").filter({hasText: "Static CPU session ready"}).waitFor();
+    await beamTip("1.143").waitFor();
+  }
+  await browserFailures.check();
+
   // --- Introduction page: Monaco editor, simulate, diagnostics, DAE ---
   await page.goto(`${base}/docs/user-guide/book/introduction.html`, {
     waitUntil: "domcontentloaded",

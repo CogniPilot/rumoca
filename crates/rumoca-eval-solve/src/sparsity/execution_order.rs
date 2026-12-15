@@ -12,14 +12,18 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use rumoca_core::Span;
 use rumoca_ir_solve::{
-    AlgebraicProjectionBlock, ComputeNode, ImplicitRowTargets, IndexIntervals, ProjectionBlocks,
-    ProjectionStage, ScalarProgramBlock, ScalarSlot, SolveProblem, StructuralPattern,
+    AlgebraicProjectionBlock, ComputeBlock, ComputeNode, ImplicitRowTargets, IndexIntervals,
+    LinearOp, ProjectionBlocks, ProjectionStage, ScalarProgramBlock, ScalarSlot, SolveProblem,
+    StructuralPattern,
 };
 
+use crate::refresh_plan::CanonicalScalarProgramCatalog;
 use crate::{EvalSolveError, to_scalar_program_block};
 
 /// Reorder the algebraic projection blocks so the targets a block's execution
@@ -42,16 +46,8 @@ pub fn order_algebraic_projection_by_execution_reads(
     if stages.len() < 2 {
         return Ok(Vec::new());
     }
-    let rhs = &problem.continuous.implicit_rhs;
-    let scalarized;
-    let source = match rhs.nodes.as_slice() {
-        [ComputeNode::ScalarPrograms(programs)] => programs,
-        _ => {
-            scalarized = to_scalar_program_block(rhs)?;
-            &scalarized
-        }
-    };
-    let reads = program_reads(stages, source)?;
+    let source = ProjectionReadSource::new(&problem.continuous.implicit_rhs)?;
+    let reads = program_reads(stages, &source)?;
     let read = |row| {
         let (program, offset) = source.output_position(row)?;
         reads.get(program)?.at(offset)
@@ -87,6 +83,54 @@ pub fn order_algebraic_projection_by_execution_reads(
     Ok(coupled_rows)
 }
 
+/// Use canonical program placement for split scalar nodes. Only tensor
+/// sources need the scalar evaluator boundary.
+enum ProjectionReadSource<'a> {
+    Block(Cow<'a, ScalarProgramBlock>),
+    Catalog(CanonicalScalarProgramCatalog<'a>),
+}
+
+impl<'a> ProjectionReadSource<'a> {
+    fn new(rhs: &'a ComputeBlock) -> Result<Self, EvalSolveError> {
+        match rhs.nodes.as_slice() {
+            [ComputeNode::ScalarPrograms(programs)] => Ok(Self::Block(Cow::Borrowed(programs))),
+            nodes
+                if nodes
+                    .iter()
+                    .all(|node| matches!(node, ComputeNode::ScalarPrograms(_))) =>
+            {
+                rhs.validate_shape_contract("algebraic projection reads")?;
+                CanonicalScalarProgramCatalog::construct(rhs).map(Self::Catalog)
+            }
+            _ => Ok(Self::Block(Cow::Owned(to_scalar_program_block(rhs)?))),
+        }
+    }
+
+    fn output_position(&self, row: usize) -> Option<(usize, usize)> {
+        match self {
+            Self::Block(block) => block.output_position(row),
+            Self::Catalog(catalog) => catalog.output_position(row),
+        }
+    }
+
+    fn program_count(&self) -> usize {
+        match self {
+            Self::Block(block) => block.programs().len(),
+            Self::Catalog(catalog) => catalog.len(),
+        }
+    }
+
+    fn program_with_span(&self, index: usize) -> (&[LinearOp], Option<Span>) {
+        match self {
+            Self::Block(block) => (&block.programs()[index], block.program_span(index)),
+            Self::Catalog(catalog) => {
+                let (program, span) = catalog.program_with_span(index);
+                (program, Some(span))
+            }
+        }
+    }
+}
+
 /// A native store executes all lanes together. Explicit row assignments own
 /// one output's value dependencies and the obligations of its source program.
 enum ExecutionReads {
@@ -105,23 +149,22 @@ impl ExecutionReads {
 
 fn program_reads(
     stages: &[ProjectionStage],
-    source: &ScalarProgramBlock,
+    source: &ProjectionReadSource<'_>,
 ) -> Result<Vec<ExecutionReads>, EvalSolveError> {
     let ranged_programs = stages
         .iter()
         .filter_map(|stage| match stage {
             ProjectionStage::SingletonDeclarationRun {
                 first_row, storage, ..
-            } if storage.scalar_count > 0 => source.program_index_for_output(*first_row),
+            } if storage.scalar_count > 0 => source
+                .output_position(*first_row)
+                .map(|(program, _)| program),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
-    source
-        .programs()
-        .iter()
-        .enumerate()
-        .map(|(index, program)| {
-            let span = source.program_span(index);
+    (0..source.program_count())
+        .map(|index| {
+            let (program, span) = source.program_with_span(index);
             if ranged_programs.contains(&index) {
                 StructuralPattern::derive_execution_y_dependency_ranges(program, span)
                     .map(ExecutionReads::Whole)
@@ -160,6 +203,19 @@ fn producer_intervals(stages: &[ProjectionStage]) -> Option<StageIntervals> {
                 }
                 for &target in &block.y_indices {
                     claim(&mut producers, target, target, owner)?;
+                }
+            }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                claim(
+                    &mut rows,
+                    *first_row,
+                    first_row.checked_add(target.row_count() - 1)?,
+                    owner,
+                )?;
+                for interval in target.intervals() {
+                    claim(&mut producers, *interval.start(), *interval.end(), owner)?;
                 }
             }
             ProjectionStage::SingletonDeclarationRun {
@@ -225,6 +281,12 @@ fn stage_needs<'a>(
                 if storage.scalar_count != 0 {
                     include_row(*first_row)?;
                 }
+            }
+            ProjectionStage::SingletonAffineRun {
+                first_row, target, ..
+            } => {
+                let end = first_row.checked_add(target.row_count())?;
+                (*first_row..end).try_for_each(include_row)?;
             }
         }
         needed.remove(&owner);
@@ -328,6 +390,7 @@ fn merge_execution_cycles<'a>(
     }
     let run_lanes = |index: usize| match &stages[index] {
         ProjectionStage::SingletonDeclarationRun { storage, .. } => Some(storage.scalar_count),
+        ProjectionStage::SingletonAffineRun { target, .. } => Some(target.row_count()),
         ProjectionStage::Explicit(_) => None,
     };
     // A cycle's runs are split only when their lanes together are few; a
@@ -362,7 +425,7 @@ fn merge_execution_cycles<'a>(
     let mergeable = |cycle: &BTreeSet<usize>| {
         cycle.iter().all(|&index| match &stages[index] {
             ProjectionStage::Explicit(block) => block.alternate_charts.is_empty(),
-            ProjectionStage::SingletonDeclarationRun { .. } => false,
+            _ => false,
         })
     };
     let cycles = cycles.into_iter().filter(mergeable).collect::<Vec<_>>();
@@ -496,23 +559,16 @@ impl<'a> CycleSearch<'a> {
 
 /// One singleton stage per row of a declaration run over `y` storage.
 fn split_run(stage: &ProjectionStage) -> Option<Vec<ProjectionStage>> {
-    let ProjectionStage::SingletonDeclarationRun {
-        first_row, storage, ..
-    } = stage
-    else {
-        return None;
+    let count = match stage {
+        ProjectionStage::SingletonDeclarationRun { storage, .. } => storage.scalar_count,
+        ProjectionStage::SingletonAffineRun { target, .. } => target.row_count(),
+        ProjectionStage::Explicit(_) => return None,
     };
-    let ScalarSlot::Y { index, .. } = storage.base else {
-        return None;
-    };
-    (0..storage.scalar_count)
+    (0..count)
         .map(|lane| {
-            Some(ProjectionStage::Explicit(AlgebraicProjectionBlock {
-                rows: vec![first_row.checked_add(lane)?],
-                y_indices: vec![index.checked_add(lane)?],
-                tearing: None,
-                alternate_charts: Vec::new(),
-            }))
+            stage
+                .singleton_block_at(lane)
+                .map(ProjectionStage::Explicit)
         })
         .collect()
 }

@@ -231,46 +231,97 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {
 {% endif -%}}
 {% endmacro -%}
 
-{#- A conditional whose `if_false` body nests the next conditional of an
-    else-if chain (`else_depth` links, marked by the Solve view) as one C
-    chain, rendered iteratively: an entry-wise matrix built in a loop nests
-    dozens of these, past the template engine's recursion limit (#483).
-    Pieces render in text order, so trace runs are those of the recursive
-    form, and are joined inside out with the same trim and indent, so the C
-    is identical to it. -#}
-{%- macro else_chain(op, prog, child, P, mode, inputs, outputs, fault, run) -%}
-{%- set c = namespace(op=op, prog=prog, child=child, P=P, mode=mode, inputs=inputs, outputs=outputs, heads=[], links=[], innermost="") -%}
-{%- for _ in range(op.else_depth + 1) -%}
-{%- set names = namespace(captured=[], targets=[]) -%}
+{#- Output `output` of the guard of arm `arm`: a scalar is a C local, an
+    array the frame member Solve issued. -#}
+{%- macro guard_output(op, child, arm, output) -%}
+{{ (child | replace("ctx->", "") if count(op.else_ifs[arm].guard.outputs[output])|int == 1 else child) ~ "g" ~ arm ~ "_" ~ output }}
+{%- endmacro -%}
+
+{#- A conditional and the chain of nested conditionals Solve links through
+    its regions (`region_link`, `link_depth`: print_layout::region_links),
+    printed iteratively wherever in the region tree the nesting sits: an
+    entry-wise matrix built in a loop nests dozens of else tails (#483), and
+    a condition that is itself an `elseif` chain nests one guard per level.
+
+    A binary conditional is `if (c) {..} else {..}`. With `elseif` arms each
+    guard runs in the `else` of every earlier test and writes its Boolean and
+    the captures it rebinds: an array to the frame member Solve issues for it
+    (`conditional_guard`), a scalar to a C local declared ahead of the chain,
+    as a scalar register is. Every region reads each capture position from
+    the source Solve resolved for it (`guard_reads`, `body_reads`; the last
+    arm's `body_reads` for `otherwise`): the chain's capture or a guard
+    output. Each region sits one level deeper than the `else` it follows
+    (its `depth`), and the `else` blocks close at the end, one per line from
+    the inside out, so the chain is laid out as clang-format lays it out.
+
+    Each level is its literal text and regions in region order. Pieces render
+    in text order: each level up to its linked region's link, the innermost
+    level whole, then each level's rest from the inside out, so trace runs are
+    those of the recursive form. They join inside out with the same trim and
+    indent, so the C is identical to it. Each region prints as `program`
+    would, through `statements` in braces, written out in place: a region a
+    chain does not link through recurses through no more template calls than
+    the binary form did. -#}
+{%- macro conditional(op, prog, child, P, mode, inputs, outputs, fault, run) -%}
+{%- set c = namespace(op=op, prog=prog, child=child, P=P, mode=mode, inputs=inputs, outputs=outputs, levels=[], regions=[], text=[]) -%}
+{%- for _ in range(op.link_depth + 1) -%}
+{%- set names = namespace(captured=[], targets=[], reads=[], decls="", regions=[], text=[]) -%}
 {%- for capture in c.op.captures -%}{%- set names.captured = names.captured + [rn(c.prog, c.P, capture, c.mode, c.inputs, c.outputs)] -%}{%- endfor -%}
 {%- for destination in c.op.destinations -%}{%- set names.targets = names.targets + [rn(c.prog, c.P, destination, c.mode, c.inputs, c.outputs)] -%}{%- endfor -%}
-{%- set head = "if (" ~ rn(c.prog, c.P, c.op.condition, c.mode, c.inputs, c.outputs) ~ "[0]) " ~ (program(c.op.if_true.body, c.child ~ "t", "region", names.captured, names.targets, fault, run) | trim) ~ " else " -%}
-{%- set c.heads = c.heads + [head] -%}
-{%- set E = c.op.if_false.body -%}
-{%- set EP = c.child ~ "f" -%}
-{%- if loop.last -%}
-{%- set c.innermost = program(E, EP, "region", names.captured, names.targets, fault, run) -%}
+{%- set condition = rn(c.prog, c.P, c.op.condition, c.mode, c.inputs, c.outputs) -%}
+{%- set names.regions = [{"body": c.op.if_true.body, "P": c.child ~ "t", "ins": names.captured, "outs": names.targets, "depth": 0}] -%}
+{%- set names.reads = names.captured -%}
+{%- if c.op.else_ifs | length == 0 -%}
+{%- set names.text = ["if (" ~ condition ~ "[0]) ", " else "] -%}
 {%- else -%}
-{%- set i = c.op.else_link -%}
-{%- set prefix = statements(E, EP, "region", names.captured, names.targets, fault, run, 0, i, true) ~ trace_line(E.operations[i], run) -%}
-{%- set c.links = c.links + [{"prefix": prefix, "prog": E, "P": EP, "captured": names.captured, "targets": names.targets, "link": i}] -%}
-{%- set c.op = E.operations[i].operation -%}
-{%- set c.prog = E -%}
-{%- set c.child = EP ~ "x" ~ i ~ "_" -%}
-{%- set c.P = EP -%}
+{%- for arm in c.op.else_ifs -%}{%- set k = loop.index0 -%}{%- for ty in arm.guard.outputs -%}
+{%- if count(ty)|int == 1 -%}{%- set names.decls = names.decls ~ "\n" ~ ctype(ty) ~ " " ~ guard_output(c.op, c.child, k, loop.index0) ~ "[1] = {0};" -%}{%- endif -%}
+{%- endfor -%}{%- endfor -%}
+{%- set names.text = [names.decls ~ "\nif (" ~ condition ~ "[0]) "] -%}
+{%- for arm in c.op.else_ifs -%}
+{%- set k = loop.index0 -%}
+{%- set returned = namespace(names=[], guard=[], body=[]) -%}
+{%- for _ in arm.guard.outputs -%}{%- set returned.names = returned.names + [guard_output(c.op, c.child, k, loop.index0)] -%}{%- endfor -%}
+{%- for source in arm.guard_reads -%}{%- set returned.guard = returned.guard + [names.captured[loop.index0] if source == "capture" else guard_output(c.op, c.child, source.rebind.arm, source.rebind.output)] -%}{%- endfor -%}
+{%- for source in arm.body_reads -%}{%- set returned.body = returned.body + [names.captured[loop.index0] if source == "capture" else guard_output(c.op, c.child, source.rebind.arm, source.rebind.output)] -%}{%- endfor -%}
+{%- set pad = " " * (4 * (k + 1)) -%}
+{%- set names.regions = names.regions + [{"body": arm.guard.body, "P": c.child ~ "g" ~ k, "ins": returned.guard, "outs": returned.names, "depth": k + 1}, {"body": arm.body.body, "P": c.child ~ "b" ~ k, "ins": returned.body, "outs": names.targets, "depth": k + 1}] -%}
+{%- set names.text = names.text + [" else {\n" ~ pad, "\n" ~ pad ~ "if (" ~ returned.names[0] ~ "[0]) "] -%}
+{%- set names.reads = returned.body -%}
+{%- endfor -%}
+{%- set names.text = names.text + [" else {\n" ~ " " * (4 * (c.op.else_ifs | length + 1))] -%}
+{%- endif -%}
+{%- set names.regions = names.regions + [{"body": c.op.otherwise.body, "P": c.child ~ "f", "ins": names.reads, "outs": names.targets, "depth": c.op.else_ifs | length + (1 if c.op.else_ifs else 0)}] -%}
+{%- set closes = namespace(text="") -%}
+{%- for depth in range(c.op.else_ifs | length + 1) | reverse if c.op.else_ifs -%}{%- set closes.text = closes.text ~ "\n" ~ " " * (4 * depth) ~ "}" -%}{%- endfor -%}
+{%- set names.text = names.text + [closes.text ~ "\n"] -%}
+{%- if loop.last -%}
+{%- set c.regions = names.regions -%}
+{%- set c.text = names.text -%}
+{%- else -%}
+{%- set L = c.op.region_link.region -%}
+{%- set i = c.op.region_link.link -%}
+{%- set linked = names.regions[L] -%}
+{%- set before = namespace(text=names.text[0]) -%}
+{%- for region in names.regions[:L] -%}{%- set before.text = before.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ names.text[loop.index] -%}{%- endfor -%}
+{%- set prefix = statements(linked.body, linked.P, "region", linked.ins, linked.outs, fault, run, 0, i, true) ~ trace_line(linked.body.operations[i], run) -%}
+{%- set c.levels = c.levels + [{"before": before.text, "prefix": prefix, "linked": linked, "link": i, "after_regions": names.regions[L + 1:], "after_text": names.text[L + 1:]}] -%}
+{%- set c.op = linked.body.operations[i].operation -%}
+{%- set c.prog = linked.body -%}
+{%- set c.child = linked.P ~ "x" ~ i ~ "_" -%}
+{%- set c.P = linked.P -%}
 {%- set c.mode = "region" -%}
-{%- set c.inputs = names.captured -%}
-{%- set c.outputs = names.targets -%}
+{%- set c.inputs = linked.ins -%}
+{%- set c.outputs = linked.outs -%}
 {%- endif -%}
 {%- endfor -%}
-{%- set suffixes = namespace(text=[]) -%}
-{%- for link in c.links|reverse -%}
-{%- set suffixes.text = [statements(link.prog, link.P, "region", link.captured, link.targets, fault, run, link.link + 1, link.prog.operations|length, false)] + suffixes.text -%}
-{%- endfor -%}
-{%- set joined = namespace(text=c.heads[c.links|length] ~ c.innermost) -%}
-{%- for link in c.links|reverse -%}
-{%- set k = c.links|length - loop.index -%}
-{%- set joined.text = c.heads[k] ~ "{\n" ~ ((link.prefix ~ joined.text ~ suffixes.text[k]) | trim | indent(4, true)) ~ "\n}\n" -%}
+{%- set joined = namespace(text=c.text[0]) -%}
+{%- for region in c.regions -%}{%- set joined.text = joined.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ c.text[loop.index] -%}{%- endfor -%}
+{%- for level in c.levels | reverse -%}
+{%- set suffix = statements(level.linked.body, level.linked.P, "region", level.linked.ins, level.linked.outs, fault, run, level.link + 1, level.linked.body.operations | length, false) -%}
+{%- set after = namespace(text=level.after_text[0]) -%}
+{%- for region in level.after_regions -%}{%- set after.text = after.text ~ (("{\n" ~ (statements(region.body, region.P, "region", region.ins, region.outs, fault, run, 0, region.body.operations | length, true) | trim | indent(4, true)) ~ "\n}") | indent(4 * region.depth)) ~ level.after_text[loop.index] -%}{%- endfor -%}
+{%- set joined.text = level.before ~ (("{\n" ~ ((level.prefix ~ joined.text ~ suffix) | trim | indent(4, true)) ~ "\n}") | indent(4 * level.linked.depth)) ~ after.text -%}
 {%- endfor -%}
 {{ joined.text }}
 {%- endmacro -%}
@@ -406,13 +457,8 @@ if (!(rumoca_galec_value >= -9223372036854775808.0 && rumoca_galec_value < 92233
 {{ offset(prog, P, op.indices, ty.dimensions, fault, mode, inputs, outputs) -}}
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}[rumoca_galec_offset] = {{ rn(prog, P, op.value, mode, inputs, outputs) }}[0];
 {% endcall %}
-{% elif kind == "conditional" and op.else_depth is defined and op.else_depth > 0 -%}
-{{ else_chain(op, prog, child, P, mode, inputs, outputs, fault, run) -}}
 {% elif kind == "conditional" -%}
-{%- set names = namespace(captured=[], targets=[]) -%}
-{%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
-{%- for destination in op.destinations -%}{%- set names.targets = names.targets + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- endfor -%}
-if ({{ rn(prog, P, op.condition, mode, inputs, outputs) }}[0]) {{ program(op.if_true.body, child ~ "t", "region", names.captured, names.targets, fault, run) | trim }} else {{ program(op.if_false.body, child ~ "f", "region", names.captured, names.targets, fault, run) -}}
+{{ conditional(op, prog, child, P, mode, inputs, outputs, fault, run) -}}
 {% elif kind == "fold" -%}
 {% call scope() -%}
 {%- set names = namespace(carried=[], staged=[], captured=[], binders=[]) -%}

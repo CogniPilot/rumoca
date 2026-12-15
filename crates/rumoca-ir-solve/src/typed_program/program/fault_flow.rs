@@ -11,10 +11,10 @@
 //! definition.
 
 use super::{
-    LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveFiniteCheck, SolveOperation,
-    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveSlotAccess,
-    SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
-    SolveValueType,
+    LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveConditionalArm,
+    SolveFiniteCheck, SolveOperation, SolveProgramRegion, SolveRegisterId, SolveScalarType,
+    SolveSlot, SolveSlotAccess, SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis,
+    SolveUnaryOperator, SolveValueType,
 };
 use crate::SolveRuntimeTensorOperation;
 use crate::fault::{FaultClass, FaultKind};
@@ -172,8 +172,11 @@ impl<'a> SolveIntegerIntervals<'a> {
 
     /// The intervals of region body `index` of operation `operation`, under
     /// the intervals of its captures and binders. A map has region 0; a fold
-    /// its transition 0 and its predicate 1; a conditional or an assigned
-    /// conditional 0 for true and 1 for false; an assertion its message 0.
+    /// its transition 0 and its predicate 1; an assigned conditional 0 for
+    /// true and 1 for false; a conditional its regions in
+    /// [`super::conditional_regions`] order (0 for true, `1 + 2k` and
+    /// `2 + 2k` for the guard and body of arm `k`, last for `otherwise`); an
+    /// assertion its message 0.
     #[must_use]
     pub fn region(self, operation: usize, index: usize) -> Option<Self> {
         self.flow
@@ -297,18 +300,10 @@ impl Analysis<'_> {
             O::Conditional {
                 captures,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
                 ..
-            } => {
-                let (taken, other) = (
-                    self.region(0, captures, &[], if_true),
-                    self.region(0, captures, &[], if_false),
-                );
-                let mut facts =
-                    Facts::of(taken.class.join(other.class), taken.lanes.join(other.lanes));
-                facts.regions = Box::new([taken.flow, other.flow]);
-                facts
-            }
+            } => self.conditional(captures, if_true, else_ifs, otherwise),
             _ => {
                 let class = self.leaf_class(operation);
                 let mut facts = Facts::of(class, self.leaf_lanes(operation, class));
@@ -316,6 +311,35 @@ impl Analysis<'_> {
                 facts
             }
         }
+    }
+
+    fn conditional(
+        &self,
+        captures: &[SolveRegisterId],
+        if_true: &SolveProgramRegion,
+        else_ifs: &[SolveConditionalArm],
+        otherwise: &SolveProgramRegion,
+    ) -> Facts {
+        // `if_true` and the first guard are entered with this
+        // execution's captures; a later region may read a value an
+        // earlier guard rebound, whose intervals are not known here.
+        let analysed = super::conditional_regions(if_true, else_ifs, otherwise)
+            .enumerate()
+            .map(|(position, region)| {
+                if position <= 1 {
+                    self.region(0, captures, &[], region)
+                } else {
+                    self.region(captures.len(), &[], &[], region)
+                }
+            })
+            .collect::<Vec<_>>();
+        let (class, lanes) = analysed.iter().skip(1).fold(
+            (analysed[0].class, analysed[0].lanes),
+            |(class, lanes), region| (class.join(region.class), lanes.join(region.lanes)),
+        );
+        let mut facts = Facts::of(class, lanes);
+        facts.regions = analysed.into_iter().map(|region| region.flow).collect();
+        facts
     }
 
     /// The bodies of an operation classified as a whole (an assigned
@@ -608,9 +632,8 @@ pub(crate) fn mapped_points_bounded(
                 check: SolveFiniteCheck::MappedPrimal { .. },
                 ..
             } => false,
-            operation => crate::typed_program::target::regions(operation)
+            operation => crate::typed_program::target_admission::regions(operation)
                 .into_iter()
-                .flatten()
                 .all(|child| !contains_mapped_check(child)),
         };
         flow.classify(spanned.operation());
@@ -626,9 +649,8 @@ fn contains_mapped_check(program: &crate::typed_program::TypedProgram) -> bool {
             SolveOperation::CheckFinite { check, .. } => {
                 matches!(check, SolveFiniteCheck::MappedPrimal { .. })
             }
-            operation => crate::typed_program::target::regions(operation)
+            operation => crate::typed_program::target_admission::regions(operation)
                 .into_iter()
-                .flatten()
                 .any(contains_mapped_check),
         })
 }

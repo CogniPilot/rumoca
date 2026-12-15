@@ -335,8 +335,14 @@ pub(super) fn cell_locals(program: &solve::TypedProgram) -> u32 {
                 ),
                 O::Map { body, .. } => cell_locals(body.body()),
                 O::Conditional {
-                    if_true, if_false, ..
-                } => cell_locals(if_true.body()).max(cell_locals(if_false.body())),
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => solve::conditional_regions(if_true, else_ifs, otherwise)
+                    .map(|region| cell_locals(region.body()))
+                    .max()
+                    .unwrap_or(0),
                 O::AssignedConditional { program } => cell_locals(program.if_true().body())
                     .max(cell_locals(program.if_false().body())),
                 O::CheckAssertion {

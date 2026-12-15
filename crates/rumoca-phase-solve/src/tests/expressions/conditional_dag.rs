@@ -118,11 +118,15 @@ impl OperationCensus {
         self.total += 1;
         match operation {
             SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
                 self.conditional += 1;
-                self.typed_body(if_true.body());
-                self.typed_body(if_false.body());
+                for region in rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise) {
+                    self.typed_body(region.body());
+                }
             }
             SolveOperation::Map { body, .. } => self.typed_body(body.body()),
             SolveOperation::Fold {

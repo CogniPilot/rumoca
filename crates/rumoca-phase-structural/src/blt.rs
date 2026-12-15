@@ -15,6 +15,7 @@
 //! one cloned [`UnknownId`]) per array element.
 
 mod declaration_runs;
+mod ordered_families;
 
 pub(crate) use declaration_runs::ErasedStructuredScalarBlock;
 pub use declaration_runs::StructuredFamilyContext;
@@ -112,6 +113,21 @@ pub(crate) fn build_blt_blocks<'dae>(
     adj: &[Vec<usize>],
 ) -> Vec<BltBlock<'dae>> {
     let (structured, condensed) = split_self_contained_families(view, incidence, match_eq);
+    if let Some(ordered) = view.and_then(|view| {
+        ordered_families::schedule(
+            view,
+            incidence,
+            match_eq,
+            adj,
+            condensed.as_ref().map(|nodes| nodes.keep.as_slice()),
+        )
+    }) {
+        return structured
+            .into_iter()
+            .map(BltBlock::StructuredScalar)
+            .chain(ordered)
+            .collect();
+    }
     let Some(condensed) = condensed else {
         return sccs_to_blocks(tarjan_scc(incidence.n_eq, adj), incidence, match_eq);
     };
@@ -234,6 +250,19 @@ fn family_is_self_contained<'dae>(
     incidence: &Incidence<'dae>,
     match_eq: &[Option<usize>],
 ) -> Option<Option<Box<[UnknownId<'dae>]>>> {
+    matched_declarations(family, incidence, match_eq, |row, unknown| {
+        incidence.eq_unknowns.row(row) == [unknown]
+    })
+}
+
+/// Verify every affine candidate against the actual matching. `admit_row`
+/// supplies the ordering condition needed by the caller.
+fn matched_declarations<'dae>(
+    family: &StructuredMatchingFamily,
+    incidence: &Incidence<'dae>,
+    match_eq: &[Option<usize>],
+    admit_row: impl Fn(usize, usize) -> bool,
+) -> Option<Option<Box<[UnknownId<'dae>]>>> {
     let range = family.row_range()?;
     if range.end > incidence.n_eq || family.point_count == 0 || family.equations_per_point == 0 {
         return None;
@@ -241,7 +270,10 @@ fn family_is_self_contained<'dae>(
     let mut declarations = declaration_runs::base_declarations(family, incidence);
     for point in 0..family.point_count {
         for position in 0..family.equations_per_point {
-            let unknown = row_is_self_contained(family, incidence, match_eq, point, position)?;
+            let (row, unknown) = family.candidate(point, position)?;
+            if match_eq.get(row).copied().flatten() != Some(unknown) || !admit_row(row, unknown) {
+                return None;
+            }
             if declarations.as_ref().is_some_and(|bases| {
                 !declaration_runs::matches_declaration(family, incidence, bases, unknown, position)
             }) {
@@ -250,21 +282,6 @@ fn family_is_self_contained<'dae>(
         }
     }
     Some(declarations)
-}
-
-/// Whether one scalar row of `family` references exactly its own matched
-/// unknown and nothing else.
-fn row_is_self_contained(
-    family: &StructuredMatchingFamily,
-    incidence: &Incidence,
-    match_eq: &[Option<usize>],
-    point: usize,
-    position: usize,
-) -> Option<usize> {
-    let (row, unknown) = family.candidate(point, position)?;
-    (incidence.eq_unknowns.row(row) == [unknown]
-        && match_eq.get(row).copied().flatten() == Some(unknown))
-    .then_some(unknown)
 }
 
 fn structured_scalar_block<'dae>(

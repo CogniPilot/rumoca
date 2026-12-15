@@ -162,9 +162,11 @@ impl Proof<'_> {
                 state_arguments,
                 state_destinations,
                 runtime_destinations,
+                runtime_arguments,
                 ..
             } if state_arguments.is_empty()
                 && state_destinations.is_empty()
+                && runtime_arguments.is_empty()
                 && runtime_destinations.is_empty() =>
             {
                 let values = self.owner(*owner, &frame.read_all(arguments))?;
@@ -176,13 +178,15 @@ impl Proof<'_> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => {
                 let values = self.branch(
                     frame.read(*condition),
                     &frame.read_all(captures),
                     if_true.body(),
-                    if_false.body(),
+                    else_ifs,
+                    otherwise.body(),
                 )?;
                 frame.write_all(destinations, values);
                 Some(true)
@@ -218,19 +222,35 @@ impl Proof<'_> {
         }
     }
 
+    /// `if condition then if_true elseif … else otherwise`: a known guard
+    /// selects its side, and each value an attempted guard rebinds replaces
+    /// that position for the rest of the chain.
     fn branch(
         &mut self,
         condition: &Known,
         inputs: &[Known],
         if_true: &TypedProgram,
-        if_false: &TypedProgram,
+        else_ifs: &[crate::SolveConditionalArm],
+        otherwise: &TypedProgram,
     ) -> Option<Vec<Known>> {
+        let rest = |this: &mut Self| match else_ifs.split_first() {
+            None => this.body(otherwise, inputs),
+            Some((arm, later)) => {
+                let guard = this.body(arm.guard().body(), inputs)?;
+                let (taken, rebound) = guard.split_first()?;
+                let mut entered = inputs.to_vec();
+                for (&position, value) in arm.rebinds().iter().zip(rebound) {
+                    *entered.get_mut(position)? = value.clone();
+                }
+                this.branch(taken, &entered, arm.body().body(), later, otherwise)
+            }
+        };
         match condition.scalar() {
             Some(1) => self.body(if_true, inputs),
-            Some(0) => self.body(if_false, inputs),
+            Some(0) => rest(self),
             _ => {
                 let true_values = self.body(if_true, inputs)?;
-                let false_values = self.body(if_false, inputs)?;
+                let false_values = rest(self)?;
                 Some(
                     true_values
                         .into_iter()

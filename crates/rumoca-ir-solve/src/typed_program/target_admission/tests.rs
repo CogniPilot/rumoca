@@ -102,7 +102,8 @@ fn target_domain_refuses_a_call_that_carries_assigned_states() {
             |b, inputs, outputs| {
                 let value = b.load(inputs[0], at(21))?;
                 let state = b.present_assigned_state(value, at(22))?;
-                let call = b.emit_call_with_states(reads_state, &[value], &[state], at(23))?;
+                let call =
+                    b.emit_call_with_arguments(reads_state, &[value], (&[state], &[]), at(23))?;
                 b.store(outputs[0], call.registers()[0], at(24))
             },
         )?;

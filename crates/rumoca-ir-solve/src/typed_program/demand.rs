@@ -199,7 +199,8 @@ fn unused_conditional_captures(
         captures,
         destinations,
         if_true,
-        if_false,
+        else_ifs,
+        otherwise,
         ..
     } = operation
     else {
@@ -209,7 +210,19 @@ fn unused_conditional_captures(
     if demand.is_all() {
         return None;
     }
-    let arms = [if_true, if_false].map(|arm| (arm.body(), SolveLiveness::of(arm.body(), &demand)));
+    // A guard returns its Boolean and the captures it rebinds for every later
+    // region, so it is planned for all of its outputs; a body for the results
+    // read.
+    let all = SolveOutputDemand::all();
+    let arms = std::iter::once((if_true.body(), &demand))
+        .chain(
+            else_ifs
+                .iter()
+                .flat_map(|arm| [(arm.guard().body(), &all), (arm.body().body(), &demand)]),
+        )
+        .chain(std::iter::once((otherwise.body(), &demand)))
+        .map(|(body, wanted)| (body, SolveLiveness::of(body, wanted)))
+        .collect::<Vec<_>>();
     let unused = (0..captures.len())
         .map(|capture| {
             !arms
@@ -266,12 +279,17 @@ pub fn visit_demanded_calls(
             O::Conditional {
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
                 ..
             } => {
                 let demand = SolveOutputDemand::of_destinations(destinations, liveness.needed());
                 visit_region(if_true.body(), &demand, visit);
-                visit_region(if_false.body(), &demand, visit);
+                for arm in else_ifs.iter() {
+                    visit_region(arm.guard().body(), &SolveOutputDemand::all(), visit);
+                    visit_region(arm.body().body(), &demand, visit);
+                }
+                visit_region(otherwise.body(), &demand, visit);
             }
             O::AssignedConditional { program } => {
                 visit_region(program.if_true().body(), &SolveOutputDemand::all(), visit);

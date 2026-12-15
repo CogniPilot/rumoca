@@ -143,8 +143,6 @@ impl SolveRuntime {
             model,
             execution_backend.as_deref(),
         )?;
-        let derivative_scalar_rhs =
-            to_scalar_program_block(&model.problem.continuous.derivative_rhs)?;
         // Scalarization is an evaluator-boundary view of the compact
         // structured map.  Build it once and share it between dependency
         // planning and the prepared runtime adapter.
@@ -209,12 +207,10 @@ impl SolveRuntime {
                     })?,
                 _ => None,
             };
-        let derivative_scalar = EvaluationPrimal::prepare(
-            "derivative_rhs",
-            derivative_scalar_rhs.clone(),
-            Some(&model.problem.continuous.derivative_rhs),
+        let derivative_primal = DerivativePrimal::prepare(
+            &model.problem.continuous,
             execution_backend.as_ref(),
-            primary.map(|primary| &primary.scalar.derivative_scalar),
+            primary.map(|primary| &primary.scalar.derivative_primal),
         )?;
         let refresh_owners = &model.problem.continuous.refresh_owners;
         let algebraic_refresh = refresh_owners.algebraic().clone();
@@ -437,7 +433,8 @@ impl SolveRuntime {
         let state_jacobian_memo = state_jacobian_memo::StateJacobianMemo::certify(
             &derivative_refresh.simultaneous_plan,
             implicit_scalar_rhs.source(),
-            &derivative_scalar_rhs,
+            &model.problem.continuous.derivative_rhs,
+            derivative_primal.scalar_source(),
         )
         .map(Rc::new);
         let (compiled_assignment_schedules, interpreted_assignment_schedules) =
@@ -586,7 +583,7 @@ impl SolveRuntime {
             initial_scalar_residual: initial_scalar_residual_owner,
             compiled_algebraic_jacobians,
             derivative_jacobian_v,
-            derivative_scalar,
+            derivative_primal,
             implicit_jacobian_v,
             continuous_structural,
             initialization_structural,

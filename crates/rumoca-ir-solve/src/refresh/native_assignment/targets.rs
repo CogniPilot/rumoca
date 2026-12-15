@@ -1,7 +1,7 @@
 //! Exact affine bijections from domain order to one owned Y progression.
 
 use super::*;
-use crate::{AffineStencilIndexStrideTerm, ScalarSlot};
+use crate::{AffineStencilIndexStrideTerm, ScalarSlot, StructuredIndexDomain};
 
 pub(super) struct TargetMap {
     pub(super) coverage: coverage::Coverage,
@@ -10,103 +10,115 @@ pub(super) struct TargetMap {
 }
 
 pub(super) fn derive(
-    selected: &[Option<ScalarSlot>],
-    extents: &[usize],
+    targets: TargetInventory<'_>,
+    rows: Range<usize>,
+    domain: &StructuredIndexDomain,
     capacity: usize,
 ) -> Checked<TargetMap> {
-    let indices = selected
-        .iter()
-        .map(|slot| match slot {
-            Some(ScalarSlot::Y { index, byte_offset })
-                if index.checked_mul(8) == Some(*byte_offset) && *index < capacity =>
-            {
-                Some(*index)
-            }
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(NativeRefreshAssignmentRefusal(
-            "native assignment has an invalid owned Y target",
-        ))?;
-    let first = *indices.first().ok_or(NativeRefreshAssignmentRefusal(
-        "native assignment has no owned Y target",
-    ))?;
-    let mut sorted = indices.clone();
-    sorted.sort_unstable();
-    // `first` proves the targets nonempty; folds seeded by it are total.
-    let start = indices.iter().copied().fold(first, usize::min);
-    let end = indices
-        .iter()
-        .copied()
-        .fold(first, usize::max)
-        .checked_add(1)
-        .ok_or(NativeRefreshAssignmentRefusal(
-            "native target range overflows",
-        ))?;
-    let width = sorted
-        .iter()
-        .enumerate()
-        .take_while(|(i, target)| start.checked_add(*i) == Some(**target))
-        .count();
-    let stride = sorted.get(width).map_or(width, |next| next - start);
-    if stride < width
-        || indices.len() % width != 0
-        || end > capacity
-        || sorted.iter().enumerate().any(|(i, target)| {
-            (i / width)
-                .checked_mul(stride)
-                .and_then(|offset| offset.checked_add(i % width))
-                .and_then(|offset| start.checked_add(offset))
-                != Some(*target)
-        })
-    {
-        return refused("native targets do not bijectively cover bounded periodic blocks");
+    if rows.is_empty() {
+        return refused("native assignment has no owned Y target");
     }
-    let (strides, domain_strides) = derive_strides(&indices, extents)?;
-    if !indices.iter().enumerate().all(|(ordinal, target)| {
-        let address = strides.iter().zip(&domain_strides).try_fold(
-            first as i128,
-            |address, (term, dense)| {
-                let coordinate = ordinal / dense % extents[term.dimension];
-                address.checked_add((coordinate as i128).checked_mul(term.stride as i128)?)
+    let extents = domain
+        .extents()
+        .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
+    if let TargetInventory::Projection(inventory) = targets
+        && let Some(span) = inventory.dense_target_range(rows.clone())
+        && span.end <= capacity
+        && (span.end - 1).checked_mul(8).is_some()
+    {
+        let first = span.start;
+        return Ok(TargetMap {
+            coverage: coverage::Coverage::dense(span),
+            first,
+            output: TensorOutputMap {
+                start: 0,
+                strides: derive_strides(rows.len(), &extents, first, |offset| Ok(first + offset))?,
             },
-        );
-        address == Some(*target as i128)
-    }) {
+        });
+    }
+    if let TargetInventory::Projection(inventory) = targets
+        && let Some(target) = inventory.affine_target(rows.clone())
+        && let Some(map) = target.map_for(domain)
+    {
+        let bounds = target.range();
+        if bounds.end > capacity {
+            return refused("native affine target range exceeds solver Y storage");
+        }
+        let coverage = coverage::reads(bounds.clone(), &map.strides, &extents)?;
+        if coverage.count != target.row_count() {
+            return refused("native affine targets do not exactly cover periodic blocks");
+        }
+        return Ok(TargetMap {
+            coverage,
+            first: map.start,
+            output: TensorOutputMap {
+                start: map.start - bounds.start,
+                strides: map.strides.clone(),
+            },
+        });
+    }
+    let target_at = |ordinal: usize| match targets.get(rows.start + ordinal) {
+        Some(ScalarSlot::Y { index, byte_offset })
+            if index.checked_mul(8) == Some(byte_offset) && index < capacity =>
+        {
+            Ok(index)
+        }
+        _ => refused("native assignment has an invalid owned Y target"),
+    };
+    let first = target_at(0)?;
+    let output = TensorOutputMap {
+        start: first,
+        strides: derive_strides(rows.len(), &extents, first, target_at)?,
+    };
+    let image = output
+        .checked_ordinal_image(domain)
+        .map_err(|_| NativeRefreshAssignmentRefusal("native target affine image overflows"))?
+        .ok_or(NativeRefreshAssignmentRefusal(
+            "native targets do not bijectively cover bounded periodic blocks",
+        ))?;
+    let mut exact = true;
+    for ordinal in 0..rows.len() {
+        exact &= image.output_at(ordinal) == Some(target_at(ordinal)?);
+    }
+    if !exact {
         return refused("native target permutation has no exact compact affine map");
     }
+
+    let bounds = output
+        .output_span(domain)
+        .map_err(|_| NativeRefreshAssignmentRefusal("native target range overflows"))?;
+    let coverage = coverage::reads(bounds.clone(), &output.strides, &extents)?;
+    // The read checker can return a conservative superset. Since the image is
+    // injective and contained in that footprint, equal cardinality proves
+    // that the footprint is exact and can own writes.
+    if coverage.count != rows.len() || bounds.end > capacity {
+        return refused("native targets do not bijectively cover bounded periodic blocks");
+    }
     Ok(TargetMap {
-        coverage: if width == indices.len() {
-            coverage::Coverage::dense(start..end)
-        } else {
-            coverage::Coverage {
-                span: start..end,
-                stride,
-                width,
-                count: indices.len(),
-            }
-        },
+        coverage,
         first,
         output: TensorOutputMap {
-            start: first - start,
-            strides,
+            start: first - bounds.start,
+            strides: output.strides,
         },
     })
 }
 
 fn derive_strides(
-    indices: &[usize],
+    count: usize,
     extents: &[usize],
-) -> Checked<(Vec<AffineStencilIndexStrideTerm>, Vec<usize>)> {
+    first: usize,
+    target_at: impl Fn(usize) -> Checked<usize>,
+) -> Checked<Vec<AffineStencilIndexStrideTerm>> {
     let mut strides = Vec::with_capacity(extents.len());
-    let mut domain_strides = Vec::with_capacity(extents.len());
     let mut dense = 1usize;
     for (dimension, extent) in extents.iter().enumerate().rev() {
         let stride = if *extent > 1 {
-            let next = indices.get(dense).ok_or(NativeRefreshAssignmentRefusal(
-                "native target domain differs from its structural inventory",
-            ))?;
-            isize::try_from(*next as i128 - indices[0] as i128).map_err(|_| {
+            if dense >= count {
+                return refused("native target domain differs from its structural inventory");
+            }
+            let next = target_at(dense)?;
+            isize::try_from(next as i128 - first as i128).map_err(|_| {
                 NativeRefreshAssignmentRefusal("native target affine stride overflows")
             })?
         } else {
@@ -116,17 +128,15 @@ fn derive_strides(
             })?
         };
         strides.push(AffineStencilIndexStrideTerm { dimension, stride });
-        domain_strides.push(dense);
         dense = dense
             .checked_mul(*extent)
             .ok_or(NativeRefreshAssignmentRefusal(
                 "native target domain cardinality overflows",
             ))?;
     }
-    if dense != indices.len() {
+    if dense != count {
         return refused("native target domain differs from its structural inventory");
     }
     strides.reverse();
-    domain_strides.reverse();
-    Ok((strides, domain_strides))
+    Ok(strides)
 }

@@ -8,11 +8,18 @@ use rumoca_compile::source_roots::canonical_path_key;
 use super::Compiler;
 use crate::error::CompilerError;
 
+#[derive(Clone, Copy)]
+pub(super) enum SourceRootLoadMode {
+    WithSemanticSummary,
+    ForStrictDae,
+}
+
 impl Compiler {
     pub(super) fn load_required_source_roots(
         &self,
         session: &mut Session,
         source: &str,
+        mode: SourceRootLoadMode,
     ) -> Result<(), CompilerError> {
         let mut completed = HashSet::new();
         loop {
@@ -32,7 +39,7 @@ impl Compiler {
                     "[rumoca] Loading source root: {}",
                     source_root_path
                 ));
-                self.load_source_root_into_session(session, source_root_path)?;
+                self.load_source_root_into_session(session, source_root_path, mode)?;
                 completed.insert(canonical_path_key(source_root_path));
             }
         }
@@ -46,9 +53,10 @@ impl Compiler {
         &self,
         session: &mut Session,
         source: &str,
+        mode: SourceRootLoadMode,
     ) -> Result<(), CompilerError> {
         loop {
-            self.load_required_source_roots(session, source)?;
+            self.load_required_source_roots(session, source, mode)?;
             let embedded = session
                 .load_next_embedded_package()
                 .map_err(|error| CompilerError::ParseError(format!("{error:#}")))?;

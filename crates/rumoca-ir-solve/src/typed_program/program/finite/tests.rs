@@ -398,7 +398,9 @@ fn outer_and_sibling_regions_do_not_supply_primal_finite_facts() {
     .unwrap();
     for op in program.operations() {
         if let SolveOperation::Conditional {
-            if_true, if_false, ..
+            if_true,
+            otherwise: if_false,
+            ..
         } = op.operation()
         {
             assert_eq!(issued_checks(if_true.body()).len(), 1);

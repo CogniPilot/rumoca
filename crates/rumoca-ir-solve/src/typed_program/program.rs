@@ -3,6 +3,7 @@ mod assertions;
 mod assigned_state;
 mod boolean_bindings;
 mod calls;
+mod conditional;
 mod construction;
 mod construction_checks;
 mod construction_error;
@@ -32,6 +33,10 @@ pub(in crate::typed_program) mod wire;
 
 pub use boolean_bindings::SolveBooleanInput;
 pub use calls::{ProgramCall, SolveAssertionForwarding};
+use conditional::serialize_arms;
+pub use conditional::{
+    SolveChainSource, SolveConditionalArm, SolveGuardOutputs, conditional_regions,
+};
 use construction_checks::{
     binary_operator_accepts, checked_ordinal, construct_region, declare_interface_slots,
     indices_in_bounds, require_fold_domain, require_map_domain, require_provenance,
@@ -402,13 +407,23 @@ pub enum SolveOperation {
         if_true: SolveRegisterId,
         if_false: SolveRegisterId,
     },
-    /// One lazy structured conditional over exact compact captures/results.
+    /// One lazy structured conditional over exact compact captures/results:
+    /// `if condition then if_true elseif … else otherwise`, with ordered arms.
+    ///
+    /// `condition` selects `if_true` over the captures. Otherwise each
+    /// [`SolveConditionalArm`] is attempted in order: its guard reads the
+    /// current capture tuple and returns its Boolean followed by the updated
+    /// tuple, so a guard's status and effect writes are observed by the body
+    /// it selects or by every later guard and `otherwise`. A guard after the
+    /// selected arm never runs. Every body publishes the same destinations.
     Conditional {
         condition: SolveRegisterId,
         captures: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
         if_true: Box<SolveProgramRegion>,
-        if_false: Box<SolveProgramRegion>,
+        #[serde(serialize_with = "serialize_arms")]
+        else_ifs: Box<[SolveConditionalArm]>,
+        otherwise: Box<SolveProgramRegion>,
     },
     /// One pointwise tensor map over a compact structured domain.
     Map {
@@ -562,6 +577,7 @@ pub enum SolveOperation {
         state_arguments: Box<[SolveAssignedStateId]>,
         /// Assigned states the owner returns, in its state-output order.
         state_destinations: Box<[SolveAssignedStateId]>,
+        runtime_arguments: Box<[SolveRuntimeTensorId]>,
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         runtime_destinations: Box<[SolveRuntimeTensorId]>,
     },
@@ -647,8 +663,7 @@ pub struct TypedProgram {
     arithmetic: SolveArithmeticProfile,
     slots: Box<[SolveSlot]>,
     register_types: Box<[SolveValueType]>,
-    runtime_tensor_count: usize,
-    runtime_tensor_results: Box<[SolveRuntimeTensorType]>,
+    runtime_tensors: runtime_tensor::RuntimeTensorLayout,
     operations: Box<[SolveSpannedOperation]>,
     assigned_states: AssignedStateLayout,
     storage: SolveStoragePlan,
@@ -668,7 +683,7 @@ impl TypedProgram {
         arithmetic: SolveArithmeticProfile,
         slots: Vec<SolveSlot>,
         register_types: Vec<SolveValueType>,
-        (runtime_tensor_count, runtime_tensor_results): (usize, Vec<SolveRuntimeTensorType>),
+        runtime_tensors: runtime_tensor::RuntimeTensorLayout,
         operations: Vec<SolveSpannedOperation>,
         assigned_states: AssignedStateLayout,
     ) -> Self {
@@ -688,8 +703,7 @@ impl TypedProgram {
             arithmetic,
             slots: slots.into_boxed_slice(),
             register_types: register_types.into_boxed_slice(),
-            runtime_tensor_count,
-            runtime_tensor_results: runtime_tensor_results.into_boxed_slice(),
+            runtime_tensors,
             operations: operations.into_boxed_slice(),
             assigned_states,
             storage,
@@ -840,14 +854,6 @@ impl TypedProgram {
         &self.register_types
     }
 
-    pub fn runtime_tensor_count(&self) -> usize {
-        self.runtime_tensor_count
-    }
-
-    pub fn runtime_tensor_results(&self) -> &[SolveRuntimeTensorType] {
-        &self.runtime_tensor_results
-    }
-
     #[must_use]
     pub fn operations(&self) -> &[SolveSpannedOperation] {
         &self.operations
@@ -876,6 +882,7 @@ pub struct TypedProgramBuilder<'program> {
     slot_initialized: Vec<bool>,
     entry_interface: entry_interface::EntryConstruction,
     register_types: Vec<SolveValueType>,
+    runtime_tensor_inputs: Box<[SolveRuntimeTensorType]>,
     runtime_tensors: Vec<SolveRuntimeTensorType>,
     runtime_tensor_results: Vec<SolveRuntimeTensorType>,
     operations: Vec<SolveSpannedOperation>,
@@ -1187,47 +1194,6 @@ impl<'program> TypedProgramBuilder<'program> {
         Ok(destination)
     }
 
-    pub fn conditional(
-        &mut self,
-        condition: ProgramRegister<'program>,
-        captures: &[ProgramRegister<'program>],
-        output_types: Vec<SolveValueType>,
-        provenance: Span,
-        build_true: impl for<'region> FnOnce(
-            &mut TypedProgramBuilder<'region>,
-            &[ProgramSlot<'region>],
-            &[ProgramSlot<'region>],
-        ) -> Result<(), SolveProgramConstructionError>,
-        build_false: impl for<'region> FnOnce(
-            &mut TypedProgramBuilder<'region>,
-            &[ProgramSlot<'region>],
-            &[ProgramSlot<'region>],
-        ) -> Result<(), SolveProgramConstructionError>,
-    ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
-        require_provenance(provenance)?;
-        let condition_type = self.register_type(condition, provenance)?;
-        if condition_type.element_type() != SolveScalarType::Boolean
-            || !condition_type.dimensions().is_empty()
-            || output_types
-                .iter()
-                .any(|value_type| !value_type.belongs_to(self.arithmetic))
-        {
-            return Err(SolveProgramConstructionError::InvalidRegion { provenance });
-        }
-        let input_types = captures
-            .iter()
-            .map(|capture| self.register_type(*capture, provenance).cloned())
-            .collect::<Result<Vec<_>, _>>()?;
-        let if_true = self.build_region(
-            input_types.clone(),
-            output_types.clone(),
-            provenance,
-            build_true,
-        )?;
-        let if_false = self.build_region(input_types, output_types, provenance, build_false)?;
-        self.conditional_from_regions(condition, captures, if_true, if_false, provenance)
-    }
-
     pub fn fold(
         &mut self,
         domain: StructuredIndexDomain,
@@ -1365,78 +1331,6 @@ impl<'program> TypedProgramBuilder<'program> {
             },
         )?;
         construct_region(inputs, outputs, body, provenance)
-    }
-
-    fn check_conditional_regions(
-        &self,
-        condition: ProgramRegister<'program>,
-        captures: &[ProgramRegister<'program>],
-        if_true: &SolveProgramRegion,
-        if_false: &SolveProgramRegion,
-        provenance: Span,
-    ) -> Result<(), SolveProgramConstructionError> {
-        require_provenance(provenance)?;
-        let condition_type = self.register_type(condition, provenance)?;
-        let capture_types = captures
-            .iter()
-            .map(|capture| self.register_type(*capture, provenance).cloned())
-            .collect::<Result<Vec<_>, _>>()?;
-        if condition_type.element_type() != SolveScalarType::Boolean
-            || !condition_type.dimensions().is_empty()
-            || if_true.inputs != if_false.inputs
-            || if_true.outputs != if_false.outputs
-            || capture_types.as_slice() != if_true.inputs.as_ref()
-            || if_true.body.arithmetic() != self.arithmetic
-            || if_false.body.arithmetic() != self.arithmetic
-            || if_true.provenance != provenance
-            || if_false.provenance != provenance
-        {
-            return Err(SolveProgramConstructionError::InvalidRegion { provenance });
-        }
-        Ok(())
-    }
-
-    fn conditional_from_regions(
-        &mut self,
-        condition: ProgramRegister<'program>,
-        captures: &[ProgramRegister<'program>],
-        if_true: SolveProgramRegion,
-        if_false: SolveProgramRegion,
-        provenance: Span,
-    ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
-        self.check_conditional_regions(condition, captures, &if_true, &if_false, provenance)?;
-        if !if_true.body.assigned_state_inputs().is_empty()
-            || !if_true.body.assigned_state_outputs().is_empty()
-            || !if_false.body.assigned_state_inputs().is_empty()
-            || !if_false.body.assigned_state_outputs().is_empty()
-        {
-            return Err(SolveProgramConstructionError::InvalidRegion { provenance });
-        }
-        let destinations = if_true
-            .outputs
-            .iter()
-            .cloned()
-            .map(|value_type| self.issue_register(value_type, provenance))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.push(
-            SolveOperation::Conditional {
-                condition: condition.id,
-                captures: captures
-                    .iter()
-                    .map(|capture| capture.id)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-                destinations: destinations
-                    .iter()
-                    .map(|destination| destination.id)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-                if_true: Box::new(if_true),
-                if_false: Box::new(if_false),
-            },
-            provenance,
-        );
-        Ok(destinations)
     }
 
     fn fold_from_region(

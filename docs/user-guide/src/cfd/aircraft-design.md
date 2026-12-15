@@ -69,6 +69,10 @@ At each checkpoint, Modelica trims the aircraft, transfers the wing loads to a h
 
 The finer aerodynamic lattices use the same cruise deflection, and the finer beams use the same applied loads. All three lattices predict a reduction in cruise power. The refined aircraft’s power varies by 1.74 kW across lattices, larger than the 0.008 kW change from adding bending on its 60-panel lattice. The results support preliminary comparisons. Wing torsion and experimental validation remain open. The finite-volume slice has a minimum vertical cell size of 312.5 mm, so it resolves only part of the surface movement. [Euler–Bernoulli beam formulation](https://interactivetextbooks.citg.tudelft.nl/computational-modelling/structural_linear/euler_bernouilli.html)
 
+Select **Wing deflection** in the viewer above, then drag **Limit-load multiplier** to bend the Trainer wing up or down. The view uses the recorded Euler–Bernoulli spar response for the current design checkpoint. It holds the spanwise load shape and spar stiffness fixed, so each nodal displacement scales with the multiplier. The dashed outline shows the unloaded wing. The view magnifies bending 8× and reports physical tip displacement in millimeters. Each slider position is a static equilibrium under the selected load.
+
+Run the spar equations in the guide's [finite element analysis example](../fea/aca01.md), which matches OpenJFEM's published ACA01 cantilever.
+
 ## What each CFD method shows
 
 | Method | Computation and displayed field |

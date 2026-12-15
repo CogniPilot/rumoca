@@ -100,6 +100,20 @@ impl ImplicitRowTargets {
         }
     }
 
+    pub(crate) fn dense_target_range(
+        &self,
+        rows: std::ops::Range<usize>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.projection_owner()?.data.index.dense_target_range(rows)
+    }
+
+    pub(crate) fn affine_target(
+        &self,
+        rows: std::ops::Range<usize>,
+    ) -> Option<&super::AffineProjectionTarget> {
+        self.projection_owner()?.data.index.affine_target(rows)
+    }
+
     /// The projection stage owner these targets resolve against, if any.
     pub(crate) fn projection_owner(&self) -> Option<&ProjectionBlocks> {
         match &self.kind {
@@ -248,7 +262,7 @@ mod tests {
         let projected = filtered_copy(&canonical);
         let equal = projected.stages().iter().find_map(|stage| match stage {
             ProjectionStage::Explicit(block) => Some(block.clone()),
-            ProjectionStage::SingletonDeclarationRun { .. } => None,
+            _ => None,
         });
         // No catalog yet: nothing binds and nothing is materialized.
         assert!(

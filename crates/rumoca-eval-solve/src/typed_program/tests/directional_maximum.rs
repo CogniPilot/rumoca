@@ -184,7 +184,9 @@ fn region_counts(program: &TypedProgram, counts: &mut Vec<(usize, usize)>) {
     for operation in program.operations() {
         assert_eq!(operation.provenance(), span(1703));
         if let SolveOperation::Conditional {
-            if_true, if_false, ..
+            if_true,
+            otherwise: if_false,
+            ..
         } = operation.operation()
         {
             region_counts(if_true.body(), counts);

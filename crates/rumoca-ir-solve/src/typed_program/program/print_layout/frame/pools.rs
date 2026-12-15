@@ -215,11 +215,9 @@ fn resolve(root: &[usize], mut register: usize) -> usize {
 
 /// The step to a program found at `place` below operation `operation`: the
 /// body of one of the regions an operation holds.
-fn region_step(operation: usize, place: &[&str]) -> Result<SolveRegionStep, String> {
+fn region_step(operation: usize, place: &[String]) -> Result<SolveRegionStep, String> {
     let region = match place {
-        [field, "body"] => SolveRegionField::ALL
-            .into_iter()
-            .find(|region| region.field() == *field),
+        [fields @ .., body] if body == "body" => SolveRegionField::at(fields),
         _ => None,
     };
     region
@@ -230,8 +228,8 @@ fn region_step(operation: usize, place: &[&str]) -> Result<SolveRegionStep, Stri
 /// The programs nested in an operation, each with the fields that lead to it.
 fn nested_programs<'v>(
     value: &'v Value,
-    place: &mut Vec<&'v str>,
-    found: &mut Vec<(Vec<&'v str>, &'v Value)>,
+    place: &mut Vec<String>,
+    found: &mut Vec<(Vec<String>, &'v Value)>,
 ) {
     if value.get("operations").is_some() {
         found.push((place.clone(), value));
@@ -240,14 +238,14 @@ fn nested_programs<'v>(
     match value {
         Value::Object(fields) => {
             for (key, field) in fields {
-                place.push(key);
+                place.push(key.clone());
                 nested_programs(field, place, found);
                 place.pop();
             }
         }
         Value::Array(items) => {
-            for item in items {
-                place.push("[]");
+            for (index, item) in items.iter().enumerate() {
+                place.push(index.to_string());
                 nested_programs(item, place, found);
                 place.pop();
             }

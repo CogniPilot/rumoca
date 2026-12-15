@@ -11,6 +11,7 @@
 //! keep an array shape is written as `0.0*(primal)` where the shape is what
 //! makes it well typed.
 
+use rumoca_core::{arithmetic_rank, paired_rank};
 use rumoca_ir_ast as ast;
 
 use crate::model::{FunctionModel, Port, PortRole, ValueKind};
@@ -987,57 +988,6 @@ fn reads_subscripts<'a>(
         if let ast::Subscript::Expression(index) = subscript {
             reads(index, found);
         }
-    }
-}
-
-/// The rank an operator that pairs entries produces.
-///
-/// A rank-zero operand is spread over the other, and two operands of equal
-/// rank pair entry by entry; anything else is a shape this engine does not
-/// state.
-pub(crate) fn paired_rank(left: usize, right: usize) -> Option<usize> {
-    match (left, right) {
-        (0, other) | (other, 0) => Some(other),
-        (left, right) if left == right => Some(left),
-        _ => None,
-    }
-}
-
-/// The rank an arithmetic operator produces at two operand ranks, or [`None`]
-/// where Modelica does not define the operator at that pair of shapes.
-///
-/// `+` and `-` pair equal dimensions and only those (MLS 10.6.3); their
-/// elementwise forms, and `.*` and `./`, also spread a rank-0 operand over the
-/// other (MLS 10.6.5); `*` is the matrix, matrix-vector and scalar product;
-/// `/` divides by a rank-0 value (MLS 10.6.7). Every other spelling, the
-/// relational and logical operators among them, carries no rule here.
-pub(crate) fn arithmetic_rank(
-    op: &rumoca_core::OpBinary,
-    left: usize,
-    right: usize,
-) -> Option<usize> {
-    use rumoca_core::OpBinary as Op;
-    match op {
-        Op::Add | Op::Sub => (left == right).then_some(left),
-        Op::AddElem | Op::SubElem | Op::MulElem | Op::DivElem => paired_rank(left, right),
-        Op::Mul => product_rank(left, right),
-        Op::Div => (right == 0).then_some(left),
-        _ => None,
-    }
-}
-
-/// The rank Modelica's `*` produces (MLS 10.6.3).
-///
-/// Two vectors give the scalar product, which is why a tangent written with
-/// `*` where the primal was elementwise still type-checks: the rank it loses
-/// is absorbed by whatever the product feeds.
-fn product_rank(left: usize, right: usize) -> Option<usize> {
-    match (left, right) {
-        (0, other) | (other, 0) => Some(other),
-        (1, 1) => Some(0),
-        (1, 2) | (2, 1) => Some(1),
-        (2, 2) => Some(2),
-        _ => None,
     }
 }
 

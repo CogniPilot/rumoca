@@ -200,6 +200,18 @@ fn refused<T>(reason: &'static str) -> Checked<T> {
     Err(NativeRefreshAssignmentRefusal(reason))
 }
 
+pub(crate) fn check_affine_projection_source(
+    stage: crate::ProjectionStage,
+    node: usize,
+    source: &ComputeNode,
+    layout: &VarLayout,
+) -> Checked<()> {
+    let blocks = crate::ProjectionBlocks::from_stages(vec![stage])
+        .map_err(|_| NativeRefreshAssignmentRefusal("invalid affine projection stage"))?;
+    let targets = crate::ImplicitRowTargets::from_projection(&blocks);
+    derive_family(node, source, TargetInventory::Projection(&targets), layout).map(|_| ())
+}
+
 struct Family {
     stage: NativeRefreshAssignmentStage,
     reads: Vec<coverage::Coverage>,
@@ -447,14 +459,12 @@ fn derive_family(
         } => (domain, output_map, base_ops, load_strides, const_strides),
         _ => return refused("native assignment source contains an unsupported node family"),
     };
-    let dense = TensorOutputMap::dense_contiguous(output_map.start, domain)
+    let outputs = output_map
+        .dense_ordered_range(domain)
         .map_err(|_| NativeRefreshAssignmentRefusal("invalid native assignment domain"))?;
-    if dense != *output_map {
+    let Some(outputs) = outputs else {
         return refused("native assignment output map is not dense");
-    }
-    let count = domain
-        .scalar_count()
-        .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain cardinality"))?;
+    };
     let mut strided_operations = std::collections::BTreeSet::new();
     if load_strides
         .iter()
@@ -462,24 +472,13 @@ fn derive_family(
     {
         return refused("native assignment requires one affine stride record per source operation");
     }
-    let output_end = output_map
-        .start
-        .checked_add(count)
-        .ok_or(NativeRefreshAssignmentRefusal(
-            "native output range overflows",
-        ))?;
-    if output_end > targets.len() {
+    if outputs.end > targets.len() {
         return refused("native output range exceeds target inventory");
     }
-    // This node has no admitted paired scalar-program run; its original
-    // explicit target relation retains the existing scalar checker boundary.
-    let selected = (output_map.start..output_end)
-        .map(|row| targets.get(row))
-        .collect::<Vec<_>>();
     let extents = domain
         .extents()
         .map_err(|_| NativeRefreshAssignmentRefusal("invalid native domain extents"))?;
-    let target_map = targets::derive(&selected, &extents, layout.y_scalars())?;
+    let target_map = targets::derive(targets, outputs.clone(), domain, layout.y_scalars())?;
     let target_coverage = target_map.coverage.clone();
     let shape = derive_target_assignment_shape_for_output(operations, 0, target_map.first).ok_or(
         NativeRefreshAssignmentRefusal("native family has no exact target isolator"),
@@ -585,7 +584,7 @@ fn derive_family(
             },
         },
         reads,
-        outputs: output_map.start..output_end,
+        outputs,
     })
 }
 

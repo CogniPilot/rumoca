@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { ARTIFACT_NAME, testedMainSha, findMainArtifact, resolveMainArtifact, readFullSnapshot,
-  recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate, readReviewedStageDrops,
+  recordMainSnapshot, readMainBaseline, downloadMainArtifact, compareModels, compareAndAnnotate, readReviewedStageDrops,
   STAGE_DROPS_FILE, renderMainComparison, writeBaselineFailure, TESTED_MAIN_WAIT_MS } from './msl-main-baseline.mjs';
 
 const MAIN = '1'.repeat(40), MERGE = '2'.repeat(40), HEAD = '3'.repeat(40);
@@ -202,7 +203,10 @@ test('each shard re-measures on its own runner from the one lookup', () => {
   const download = shards.slice(shards.indexOf('- name: Download tested main results for re-measurement'),
     shards.indexOf('- name: Re-measure watchdog kills on this runner'));
   assert.match(download, /needs\.msl-tested-main\.outputs\.state == 'found'/);
-  assert.match(download, /artifact-ids: \$\{\{ needs\.msl-tested-main\.outputs\.artifact-id \}\}/);
+  assert.match(download, /helper\.downloadMainArtifact\(\{ github, repo: context\.repo, dir: 'target\/msl\/remeasure-main'/);
+  for (const output of ['sha', 'run-id', 'artifact-id']) {
+    assert.match(download, new RegExp(': \\$\\{\\{ needs\\.msl-tested-main\\.outputs\\.' + output + ' \\}\\}'), output);
+  }
   const remeasure = shards.slice(shards.indexOf('- name: Re-measure watchdog kills on this runner'),
     shards.indexOf('- name: Upload shard results'));
   assert.match(remeasure, /TESTED_MAIN_AVAILABLE: \$\{\{ needs\.msl-tested-main\.outputs\.state == 'found' \}\}/);
@@ -232,6 +236,25 @@ test('the PR-vs-main download and validation depend on a successful required loo
     ci.indexOf('- name: Generate MSL PR summary comment'));
   for (const step of [download, validate]) {
     assert.match(step, /steps\.main-baseline\.outcome == 'success'/);
+  }
+  assert.match(download, /helper\.downloadMainArtifact\(\{ github, repo: context\.repo, dir: 'target\/msl\/pr-main-baseline'/);
+  assert.match(validate, /MAIN_DOWNLOAD_OUTCOME: \$\{\{ steps\.main-download\.outcome \}\}/);
+});
+
+test('every tested-main report is downloaded by its exact ID, never through download-artifact', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  // download-artifact lists only the latest artifact of each name, even for
+  // `artifact-ids`, so a same-name rerun would hide the bound report.
+  assert.doesNotMatch(ci, /artifact-ids:/);
+  const downloads = ci.split('\n      - ').filter(step => step.startsWith('name: Download')
+    && /(msl-tested-main|main-baseline)\.outputs\.artifact-id/.test(step));
+  assert.deepEqual(downloads.map(step => step.split('\n')[0]), [
+    'name: Download tested main results for re-measurement',
+    'name: Download tested main MSL snapshot',
+  ]);
+  for (const step of downloads) {
+    assert.match(step, /uses: actions\/github-script@v8/);
+    assert.match(step, /helper\.downloadMainArtifact\(/);
   }
 });
 
@@ -634,4 +657,75 @@ test('executed summary step never selects v14, even when that file exists and ma
   assert.notEqual(missing.status, 0);
   assert.equal(fs.existsSync(path.join(root, 'ARGS.json')), false);
   assert.equal(fs.existsSync(stale), true);
+});
+
+/// A zip holding `files`, its sha256 digest as GitHub issues it, and the bytes.
+function report(t, files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-main-artifact-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+  execFileSync('zip', ['-q', '-X', 'report.zip', ...Object.keys(files)], { cwd: dir });
+  const bytes = fs.readFileSync(path.join(dir, 'report.zip'));
+  return { bytes, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex') };
+}
+
+/// The artifact REST endpoints over `artifacts`, each `{ meta, bytes }` by ID.
+function artifactApi(artifacts) {
+  const calls = [];
+  const by = id => {
+    const found = artifacts.find(a => a.meta.id === id);
+    if (!found) throw new Error('404 artifact ' + id);
+    return found;
+  };
+  return { calls, rest: { actions: {
+    getArtifact: async ({ artifact_id }) => { calls.push(['get', artifact_id]); return { data: by(artifact_id).meta }; },
+    downloadArtifact: async ({ artifact_id, archive_format }) => {
+      calls.push(['download', artifact_id, archive_format]);
+      const { bytes } = by(artifact_id);
+      return { data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    },
+  } } };
+}
+
+test('a same-name rerun report cannot replace the exact report the PR bound', async t => {
+  // One workflow run of main holds two reports of the same name: the first
+  // attempt's, which the lookup bound, and a rerun's newer one.
+  const first = report(t, { 'msl_results.json': '{"attempt":1}' });
+  const rerun = report(t, { 'msl_results.json': '{"attempt":2}' });
+  const meta = (id, { digest }) => ({ id, name: ARTIFACT_NAME, expired: false, digest,
+    workflow_run: { id: 7, head_sha: MAIN } });
+  const github = artifactApi([
+    { meta: meta(16792202223, rerun), bytes: rerun.bytes },
+    { meta: meta(16772268686, first), bytes: first.bytes },
+  ]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-main-download-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bound = await downloadMainArtifact({ github, repo, dir,
+    binding: { sha: MAIN, runId: '7', artifactId: '16772268686' } });
+  assert.deepEqual(bound, { sha: MAIN, runId: 7, artifactId: 16772268686 });
+  assert.equal(fs.readFileSync(path.join(dir, 'msl_results.json'), 'utf8'), '{"attempt":1}');
+  assert.deepEqual(fs.readdirSync(dir), ['msl_results.json']);
+  assert.deepEqual(github.calls, [['get', 16772268686], ['download', 16772268686, 'zip']]);
+});
+
+test('the exact download refuses another run, source, name, expiry or digest', async t => {
+  const good = report(t, { 'msl_results.json': '{}' });
+  const base = { id: 9, name: ARTIFACT_NAME, expired: false, digest: good.digest,
+    workflow_run: { id: 7, head_sha: MAIN } };
+  for (const [meta, bytes, refusal] of [
+    [{ ...base, workflow_run: { id: 8, head_sha: MAIN } }, good.bytes, /artifact run differs/],
+    [{ ...base, workflow_run: { id: 7, head_sha: HEAD } }, good.bytes, /workflow source differs/],
+    [{ ...base, name: 'other-report' }, good.bytes, /not the MSL report/],
+    [{ ...base, expired: true }, good.bytes, /expired/],
+    [{ ...base, digest: undefined }, good.bytes, /no sha256 digest/],
+    [base, Buffer.concat([good.bytes, Buffer.from('x')]), /differs from its digest/],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-main-download-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    await assert.rejects(downloadMainArtifact({ github: artifactApi([{ meta, bytes }]), repo, dir,
+      binding: { sha: MAIN, runId: 7, artifactId: 9 } }), refusal);
+    assert.equal(fs.existsSync(path.join(dir, 'msl_results.json')), false);
+  }
+  await assert.rejects(downloadMainArtifact({ github: artifactApi([]), repo, dir: os.tmpdir(),
+    binding: { sha: MAIN, runId: 7, artifactId: 'latest' } }), /invalid main artifact ID/);
 });

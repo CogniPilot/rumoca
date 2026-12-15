@@ -7,7 +7,6 @@
 mod dense_solve_render;
 mod jax_family;
 mod jax_plan;
-mod matrix_input;
 mod mlir_family;
 #[cfg(test)]
 mod render_solve_tests;
@@ -28,16 +27,14 @@ use super::render_solve_ops::{
 };
 use super::{RenderResult, render_vec_with_capacity, reserve_render_capacity, value_to_string};
 
-#[cfg(test)]
-pub(super) use dense_solve_render::{LinSolveRenderShape, MatMulRenderShape};
 pub(super) use dense_solve_render::{
-    mlir_native_dense_node_supported, render_linsolve_mlir_function, render_matmul_mlir_function,
-    render_solve_row_output_wgsl_function, render_solve_row_wgsl_function, required_bool_field,
-    required_string_field, required_usize_field,
+    mlir_native_dense_node_supported, render_solve_row_output_wgsl_function,
+    render_solve_row_wgsl_function, required_bool_field, required_string_field,
+    required_usize_field, solve_linsolve_plan, solve_matmul_plan,
 };
 pub(super) use jax_family::render_solve_native_family_jax_function;
 pub(super) use jax_plan::jax_plan_value;
-pub(super) use mlir_family::render_solve_native_family_mlir_function;
+pub(super) use mlir_family::solve_affine_loop;
 pub(super) use template_partition::{
     DenseFallback, RenderNativeAffineFamily, SolveNativeDenseNodesValue, SolveNativeFamiliesValue,
     SolveNativeFamilyValue, SolveRowsValue, SolveScalarFallbackRowsValue,
@@ -697,36 +694,8 @@ fn combined_affine_index_terms(
     terms: &[solve::AffineStencilIndexStrideTerm],
     domain: &rumoca_core::StructuredIndexDomain,
 ) -> Result<Vec<solve::AffineStencilIndexStrideTerm>, minijinja::Error> {
-    let extents = domain
-        .extents()
-        .map_err(|error| render_err(format!("invalid native-family domain: {error}")))?;
-    let mut strides = render_vec_with_capacity(
-        domain.binders.len(),
-        "native family affine dimension stride count",
-    )?;
-    strides.resize(domain.binders.len(), 0i128);
-    for term in terms {
-        let Some(stride) = strides.get_mut(term.dimension) else {
-            return Err(render_err(format!(
-                "affine stride dimension {} out of bounds",
-                term.dimension
-            )));
-        };
-        *stride = stride
-            .checked_add(term.stride as i128)
-            .ok_or_else(|| render_err("affine stride accumulation overflows"))?;
-    }
-    let mut combined =
-        render_vec_with_capacity(strides.len(), "native family combined affine strides")?;
-    for (dimension, (stride, extent)) in strides.into_iter().zip(extents).enumerate() {
-        if stride == 0 || extent <= 1 {
-            continue;
-        }
-        let stride = isize::try_from(stride)
-            .map_err(|_| render_err("combined affine stride exceeds Solve-IR index range"))?;
-        combined.push(solve::AffineStencilIndexStrideTerm { dimension, stride });
-    }
-    Ok(combined)
+    solve::combined_index_terms(terms, domain)
+        .map_err(|error| render_err(format!("invalid affine index terms: {error:?}")))
 }
 
 fn combined_affine_const_terms(

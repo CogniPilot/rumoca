@@ -142,11 +142,12 @@ fn has_operation_obligation(
                 || has_obligations(program.if_false().body(), available)
         }
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => {
-            has_obligations(if_true.body(), available)
-                || has_obligations(if_false.body(), available)
-        }
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => crate::conditional_regions(if_true, else_ifs, otherwise)
+            .any(|region| has_obligations(region.body(), available)),
         SolveOperation::Map { body, .. } => has_obligations(body.body(), available),
         SolveOperation::Fold {
             transition,

@@ -7,6 +7,7 @@ struct CompactBackend {
     expression: Cell<usize>,
     compact_expression: Cell<usize>,
     compact_jacobian: Cell<usize>,
+    decline_compact_expression: Cell<bool>,
 }
 
 impl SolveExecutionBackend for CompactBackend {
@@ -23,6 +24,9 @@ impl SolveExecutionBackend for CompactBackend {
     ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, String> {
         self.compact_expression
             .set(self.compact_expression.get() + 1);
+        if self.decline_compact_expression.get() {
+            return Ok(None);
+        }
         test_kernels::expression(
             &to_scalar_program_block(source).map_err(|error| error.to_string())?,
         )
@@ -377,5 +381,111 @@ fn derivative_owner_prepares_only_the_selected_path() {
             )
             .unwrap();
         assert_eq!(actual, [-4.0]);
+    }
+}
+
+fn state_dependent_derivative_map() -> solve::ComputeBlock {
+    use solve::LinearOp::{Binary, LoadY, StoreOutput};
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper: 2,
+            step: 1,
+        }],
+    };
+    solve::ComputeBlock {
+        nodes: vec![solve::ComputeNode::Map {
+            domain,
+            output_map: solve::TensorOutputMap {
+                start: 1,
+                strides: vec![solve::AffineStencilIndexStrideTerm {
+                    dimension: 0,
+                    stride: -1,
+                }],
+            },
+            base_ops: vec![
+                LoadY { dst: 0, index: 0 },
+                Binary {
+                    dst: 1,
+                    op: solve::BinaryOp::Mul,
+                    lhs: 0,
+                    rhs: 0,
+                },
+                StoreOutput { src: 1 },
+            ],
+            load_strides: vec![solve::AffineStencilLoadStride {
+                op_position: 0,
+                terms: vec![solve::AffineStencilIndexStrideTerm {
+                    dimension: 0,
+                    stride: 1,
+                }],
+            }],
+            const_strides: vec![],
+            metadata: Default::default(),
+            span: test_span("state-dependent-jvp.mo"),
+        }],
+    }
+}
+
+#[test]
+fn native_derivative_only_keeps_the_scalar_view_on_a_decline() {
+    let native = Rc::new(CompactBackend::default());
+    let backend: Rc<dyn SolveExecutionBackend> = native.clone();
+    let continuous = solve::ContinuousSolveSystem {
+        derivative_rhs: state_dependent_derivative_map(),
+        ..Default::default()
+    };
+    for decline in [false, true] {
+        native.decline_compact_expression.set(decline);
+        let owner = DerivativePrimal::prepare(&continuous, Some(&backend), None).unwrap();
+        assert_eq!(owner.scalar_source().is_some(), decline);
+        let mut out = [0.0; 2];
+        owner
+            .eval(
+                RowEvalPoint {
+                    y: &[2.0, 3.0],
+                    p: &[],
+                    t: 0.0,
+                },
+                RowEvalContext::default(),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(out, [9.0, 4.0]);
+    }
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (2, 1)
+    );
+}
+
+#[test]
+fn interpreted_derivative_keeps_state_dependent_jvp_in_domain_order() {
+    let map = state_dependent_derivative_map();
+    let jvp = rumoca_eval_solve::ad::lower_compute_block_full_jvp(&map, 2).unwrap();
+    let artifacts = solve::ContinuousSolveArtifacts {
+        compact_full_jacobian_v: Some(std::sync::Arc::new(jvp)),
+        ..Default::default()
+    };
+    let owner = DerivativeDirectional::prepare(&artifacts, None, None).unwrap();
+    assert!(matches!(owner, DerivativeDirectional::Interpreted(_)));
+    let mut out = [0.0; 2];
+    for (y, expected) in [([2.0, 3.0], [30.0, 28.0]), ([4.0, -1.0], [-10.0, 56.0])] {
+        owner
+            .eval(
+                solve_eval::JacobianEvalInputs {
+                    y: &y,
+                    p: &[],
+                    t: 0.0,
+                    seed: &[7.0, 5.0],
+                },
+                RowEvalContext::default(),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(out, expected);
     }
 }

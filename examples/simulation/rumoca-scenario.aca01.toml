@@ -1,0 +1,14 @@
+source_roots = ["../../modelica/Rumoca"]
+
+[rumoca]
+version = "1"
+task = "simulate"
+
+[model]
+file = "../models/ACA01.mo"
+name = "ACA01"
+
+[sim]
+solver = "rk-like"
+t_end = 0.001
+dt = 0.001

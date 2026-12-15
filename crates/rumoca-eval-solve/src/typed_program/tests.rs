@@ -9,6 +9,7 @@ mod assigned_state;
 mod assigned_state_expansion;
 mod boolean_extrema;
 mod broadcast_power;
+mod conditional_arms;
 mod construction_properties;
 mod directional_abs;
 mod directional_assertions;

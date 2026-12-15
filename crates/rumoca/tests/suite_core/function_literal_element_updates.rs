@@ -130,8 +130,13 @@ fn regions(operation: &SolveOperation) -> Vec<&TypedProgram> {
             vec![program.if_true().body(), program.if_false().body()]
         }
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => vec![if_true.body(), if_false.body()],
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise)
+            .map(|region| region.body())
+            .collect(),
         _ => Vec::new(),
     }
 }

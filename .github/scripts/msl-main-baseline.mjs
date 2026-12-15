@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 export const ARTIFACT_NAME = 'msl-compatibility-report';
 const PAYLOADS = ['msl_quality_current.json', 'msl_results.json'];
@@ -76,6 +77,40 @@ async function artifactInRuns(github, repo, sha, runs) {
     return { artifact: { sha, runId: run.id, artifactId: artifact.id }, expired };
   }
   return { expired };
+}
+
+// Tested main's report, downloaded by the exact artifact ID the lookup bound.
+// download-artifact lists only the latest artifact of each name, so a rerun of
+// main that uploads a newer report of the same name would hide the bound one;
+// the REST artifact endpoints address it by ID alone. The artifact must be the
+// report of the bound run and main SHA, and the bytes must match its digest.
+export async function downloadMainArtifact({ github, repo, binding, dir }) {
+  assert.match(binding.sha, SHA, 'invalid main SHA');
+  const artifactId = Number(binding.artifactId), runId = Number(binding.runId);
+  assert.ok(Number.isSafeInteger(artifactId) && artifactId > 0, 'invalid main artifact ID');
+  assert.ok(Number.isSafeInteger(runId) && runId > 0, 'invalid main run ID');
+  const { data: artifact } = await github.rest.actions.getArtifact({ ...repo, artifact_id: artifactId });
+  assert.equal(artifact.id, artifactId, 'artifact ID differs from the bound report');
+  assert.equal(artifact.name, ARTIFACT_NAME, 'bound artifact is not the MSL report');
+  assert.equal(artifact.expired, false, 'bound main artifact expired; rebase onto main');
+  assert.equal(artifact.workflow_run?.id, runId, 'artifact run differs from the bound main run');
+  assert.equal(artifact.workflow_run?.head_sha, binding.sha, 'artifact workflow source differs from requested main');
+  assert.match(artifact.digest ?? '', /^sha256:[0-9a-f]{64}$/, 'bound artifact has no sha256 digest');
+  const { data } = await github.rest.actions.downloadArtifact({
+    ...repo, artifact_id: artifactId, archive_format: 'zip',
+  });
+  const zip = Buffer.from(data);
+  assert.equal('sha256:' + createHash('sha256').update(zip).digest('hex'), artifact.digest,
+    'downloaded artifact differs from its digest');
+  fs.mkdirSync(dir, { recursive: true });
+  const archive = path.join(dir, '.msl-main-artifact.zip');
+  fs.writeFileSync(archive, zip);
+  try {
+    execFileSync('unzip', ['-q', '-o', archive, '-d', dir], { stdio: ['ignore', 'ignore', 'pipe'] });
+  } finally {
+    fs.rmSync(archive, { force: true });
+  }
+  return { sha: binding.sha, runId, artifactId };
 }
 
 function readJson(dir, name) {

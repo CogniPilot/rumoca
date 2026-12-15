@@ -851,7 +851,22 @@ impl FramePlan {
             solve::SolveOperation::Conditional {
                 captures,
                 if_true,
-                if_false,
+                else_ifs,
+                destinations,
+                otherwise,
+                ..
+            } if !else_ifs.is_empty() => self.plan_conditional_chain(
+                program,
+                captures,
+                destinations,
+                (if_true, else_ifs, otherwise),
+                callees,
+                entered,
+            ),
+            solve::SolveOperation::Conditional {
+                captures,
+                if_true,
+                otherwise: if_false,
                 destinations,
                 ..
             } => self.plan_conditional_storage(
@@ -886,46 +901,13 @@ impl FramePlan {
                 transition,
                 continuation,
                 ..
-            } => {
-                // Fold destinations are fresh private SSA ranges. They
-                // retain the old tuple through every exact old-slot/SSA
-                // read. A synchronous transition may consume a private
-                // old value only after that complete lifetime ends.
-                // Public publication still requires all outputs to succeed.
-                let mut borrows = self.capture_borrows(destinations, true);
-                // Invariants must also survive all later iterations.
-                borrows.extend(self.capture_borrows(captures, false));
-                borrows.extend(vec![None; domain.binders.len()]);
-                let mut region = Self::region(
-                    transition.body(),
-                    base,
-                    callees,
-                    &borrows,
-                    OutputPolicy::Carried(destinations.len()),
-                    entered(0),
-                )?;
-                let mut top = region.scratch_bytes;
-                region.counter = alloc(2, &mut top, 8)?;
-                self.adopt(region.unshared_bytes)?;
-                self.adopt(8)?;
-                let mut regions = vec![region];
-                // An early-exit predicate reads copies of the tuple, the captures
-                // and the pass's binders and returns one Boolean; it runs between iterations,
-                // so it cannot share the transition's storage.
-                let predicate = self.plan_fold_predicate(
-                    continuation.as_deref(),
-                    top,
-                    (destinations, captures, domain.binders.len()),
-                    callees,
-                    entered(1),
-                )?;
-                if let Some(predicate) = predicate {
-                    top = predicate.scratch_bytes;
-                    self.adopt(predicate.unshared_bytes)?;
-                    regions.push(predicate);
-                }
-                Ok((regions, None, top))
-            }
+            } => self.plan_fold_storage(
+                (destinations, captures, domain.binders.len()),
+                (transition, continuation.as_deref()),
+                base,
+                callees,
+                entered,
+            ),
             solve::SolveOperation::Call {
                 owner,
                 destinations,
@@ -999,6 +981,78 @@ impl FramePlan {
             .map(|arm| arm.scratch_bytes)
             .fold(base, u32::max);
         Ok((arms, None, top))
+    }
+
+    /// The frames of an `if`/`elseif` chain, one per region in
+    /// [`solve::conditional_regions`] order, and the end of that storage.
+    ///
+    /// Each guard's frame holds the tuple the regions after it read, so it
+    /// stays live under them: the next body and the next guard start at the
+    /// top of the guard's frame. Only `if_true` and the first guard read the
+    /// parent's captures, and the results are fresh registers each selected
+    /// region's outputs are copied to, so no frame borrows a parent value and
+    /// no result names one.
+    fn plan_conditional_chain<'i>(
+        &mut self,
+        program: &solve::TypedProgram,
+        captures: &[solve::SolveRegisterId],
+        destinations: &[solve::SolveRegisterId],
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        callees: &Callees<'_>,
+        entered: impl Fn(usize) -> Option<solve::SolveIntegerIntervals<'i>>,
+    ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
+        for destination in destinations {
+            let range = if self.liveness.needs(*destination) {
+                let count = bytes(&program.register_types()[destination.index()])?;
+                self.fresh_register(count)?
+            } else {
+                Self::unplaced()
+            };
+            self.push_register(*destination, range)?;
+            self.register_reusable.push(true);
+        }
+        self.pending_references = vec![None; destinations.len()];
+        let demand = Demand::of_destinations(destinations, self.liveness.needed());
+        let unborrowed = vec![None; captures.len()];
+        let every = Demand::all();
+        let plan = |this: &mut Self, region: &solve::SolveProgramRegion, floor, k, demand| {
+            let hints = vec![None; region.outputs().len()];
+            let planned = Self::region_hinted(
+                region.body(),
+                floor,
+                callees,
+                (&unborrowed, entered(k)),
+                (OutputPolicy::Returned, &hints, demand, &[]),
+            )?;
+            this.adopt(planned.unshared_bytes)?;
+            Ok::<_, TypedCallCompileError>(planned)
+        };
+        let mut floor = self.cursor;
+        let mut top = floor;
+        let mut frames = vec![plan(self, if_true, floor, 0, &demand)?];
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            let guard = plan(self, branch.guard(), floor, 1 + 2 * arm, &every)?;
+            top = top.max(guard.scratch_bytes);
+            floor = guard.scratch_bytes;
+            frames.push(guard);
+            frames.push(plan(self, branch.body(), floor, 2 + 2 * arm, &demand)?);
+        }
+        frames.push(plan(
+            self,
+            otherwise,
+            floor,
+            1 + 2 * else_ifs.len(),
+            &demand,
+        )?);
+        let top = frames
+            .iter()
+            .map(|frame| frame.scratch_bytes)
+            .fold(top, u32::max);
+        Ok((frames, None, top))
     }
 
     /// The parent buffer of each large result of a conditional whose arms are
@@ -1083,6 +1137,60 @@ impl FramePlan {
         let top = region.scratch_bytes;
         self.adopt(region.unshared_bytes)?;
         Ok((vec![region], None, top))
+    }
+
+    fn plan_fold_storage<'body>(
+        &mut self,
+        (destinations, captures, binders): (
+            &[solve::SolveRegisterId],
+            &[solve::SolveRegisterId],
+            usize,
+        ),
+        (transition, continuation): (
+            &solve::SolveProgramRegion,
+            Option<&solve::SolveProgramRegion>,
+        ),
+        base: u32,
+        callees: &Callees<'_>,
+        entered: impl Fn(usize) -> Option<solve::SolveIntegerIntervals<'body>>,
+    ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
+        // Fold destinations are fresh private SSA ranges. They retain the old
+        // tuple through every exact old-slot/SSA read. A synchronous transition
+        // may consume a private old value only after that complete lifetime
+        // ends. Public publication still requires all outputs to succeed.
+        let mut borrows = self.capture_borrows(destinations, true);
+        // Invariants must also survive all later iterations.
+        borrows.extend(self.capture_borrows(captures, false));
+        borrows.extend(vec![None; binders]);
+        let mut region = Self::region(
+            transition.body(),
+            base,
+            callees,
+            &borrows,
+            OutputPolicy::Carried(destinations.len()),
+            entered(0),
+        )?;
+        let mut top = region.scratch_bytes;
+        region.counter = alloc(2, &mut top, 8)?;
+        self.adopt(region.unshared_bytes)?;
+        self.adopt(8)?;
+        let mut regions = vec![region];
+        // An early-exit predicate reads copies of the tuple, the captures and
+        // the pass's binders and returns one Boolean. It runs between iterations,
+        // so it cannot share the transition's storage.
+        let predicate = self.plan_fold_predicate(
+            continuation,
+            top,
+            (destinations, captures, binders),
+            callees,
+            entered(1),
+        )?;
+        if let Some(predicate) = predicate {
+            top = predicate.scratch_bytes;
+            self.adopt(predicate.unshared_bytes)?;
+            regions.push(predicate);
+        }
+        Ok((regions, None, top))
     }
 
     /// A bounded `while` fold's predicate reads the carried tuple and the

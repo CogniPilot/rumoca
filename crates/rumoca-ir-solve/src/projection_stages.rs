@@ -1,9 +1,11 @@
 //! Ordered projection storage; ranged stages remain independent singleton SCCs.
 
+mod affine;
 mod coverage;
 mod index;
 mod targets;
-pub(crate) use coverage::{compact_source_rows, validate_root_inventory};
+pub use affine::AffineProjectionTarget;
+pub(crate) use coverage::{compact_source_rows, validate_projection_plan, validate_root_inventory};
 
 pub use targets::ImplicitRowTargets;
 pub(crate) use targets::ImplicitRowTargetsWire;
@@ -26,9 +28,42 @@ pub enum ProjectionStage {
         declaration: usize,
         storage: SolveVariableStorageRun,
     },
+    SingletonAffineRun {
+        first_row: usize,
+        declaration: usize,
+        target: AffineProjectionTarget,
+    },
 }
 
 impl ProjectionStage {
+    /// Keep a source-ordered affine bijection as one singleton family.
+    pub fn singleton_affine_run(
+        first_row: usize,
+        declaration: usize,
+        domain: &rumoca_core::StructuredIndexDomain,
+        map: crate::TensorOutputMap,
+        source: &crate::ComputeBlock,
+        layout: &crate::VarLayout,
+    ) -> Result<Option<Self>, SolveProblemShapeContractError> {
+        let Some(target) = AffineProjectionTarget::check(domain, map)? else {
+            return Ok(None);
+        };
+        let end = first_row
+            .checked_add(target.row_count())
+            .ok_or_else(stage_overflow)?;
+        if target
+            .bind_source(first_row..end, declaration, source, layout)
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self::SingletonAffineRun {
+            first_row,
+            declaration,
+            target,
+        }))
+    }
+
     /// Find a complete canonical scalar program by its actual output placement.
     /// This lookup grants no pairing certificate; `checked_native_run` binds it.
     pub fn source_for_row_run(
@@ -50,11 +85,16 @@ impl ProjectionStage {
     ) -> Result<Option<crate::NativeRefreshAssignmentStage>, crate::NativeRefreshAssignmentRefusal>
     {
         match self {
-            Self::Explicit(_) => Ok(None),
+            Self::Explicit(_) | Self::SingletonAffineRun { .. } => Ok(None),
             Self::SingletonDeclarationRun { .. } => {
                 crate::refresh::derive_projection_run(self, source, declarations, layout).map(Some)
             }
         }
+    }
+
+    /// One logical singleton at the scalar execution boundary.
+    pub fn singleton_block_at(&self, offset: usize) -> Option<AlgebraicProjectionBlock> {
+        singleton_block(self, offset)
     }
 }
 
@@ -154,7 +194,7 @@ impl ProjectionBlocks {
     pub fn explicit_blocks(&self) -> impl Iterator<Item = &AlgebraicProjectionBlock> {
         self.stages().iter().filter_map(|stage| match stage {
             ProjectionStage::Explicit(block) => Some(block),
-            ProjectionStage::SingletonDeclarationRun { .. } => None,
+            _ => None,
         })
     }
 
@@ -176,7 +216,7 @@ impl ProjectionBlocks {
     pub fn explicit_block_at(&self, index: usize) -> Option<&AlgebraicProjectionBlock> {
         match self.data.index.stage_of_block(self.stages(), index)? {
             (ProjectionStage::Explicit(block), _) => Some(block),
-            (ProjectionStage::SingletonDeclarationRun { .. }, _) => None,
+            _ => None,
         }
     }
 
@@ -186,14 +226,12 @@ impl ProjectionBlocks {
         &self,
         index: usize,
     ) -> Option<std::borrow::Cow<'_, AlgebraicProjectionBlock>> {
-        match self.data.index.stage_of_block(self.stages(), index)? {
-            (ProjectionStage::Explicit(block), _) => Some(std::borrow::Cow::Borrowed(block)),
-            (
-                ProjectionStage::SingletonDeclarationRun {
-                    first_row, storage, ..
-                },
-                offset,
-            ) => singleton_block(*first_row, *storage, offset).map(std::borrow::Cow::Owned),
+        let (stage, offset) = self.data.index.stage_of_block(self.stages(), index)?;
+        match stage {
+            ProjectionStage::Explicit(block) => Some(std::borrow::Cow::Borrowed(block)),
+            _ => stage
+                .singleton_block_at(offset)
+                .map(std::borrow::Cow::Owned),
         }
     }
 
@@ -351,23 +389,46 @@ fn stage_bounds(stage: &ProjectionStage) -> Result<(usize, usize), SolveProblemS
                     .ok_or_else(stage_overflow)?,
             )
         }
+        ProjectionStage::SingletonAffineRun {
+            first_row, target, ..
+        } => {
+            let count = target.row_count();
+            (
+                count,
+                first_row.checked_add(count).ok_or_else(stage_overflow)?,
+            )
+        }
     })
 }
 
-fn singleton_block(
-    first_row: usize,
-    storage: SolveVariableStorageRun,
-    offset: usize,
-) -> Option<AlgebraicProjectionBlock> {
-    let ScalarSlot::Y { index: base, .. } = storage.base else {
-        return None;
+fn singleton_block(stage: &ProjectionStage, offset: usize) -> Option<AlgebraicProjectionBlock> {
+    let (first_row, index) = match stage {
+        ProjectionStage::SingletonDeclarationRun {
+            first_row, storage, ..
+        } => {
+            if offset >= storage.scalar_count {
+                return None;
+            }
+            let ScalarSlot::Y { index, .. } = storage.base else {
+                return None;
+            };
+            (*first_row, index.checked_add(offset)?)
+        }
+        ProjectionStage::SingletonAffineRun {
+            first_row, target, ..
+        } => (*first_row, target.target_at(offset)?),
+        ProjectionStage::Explicit(_) => return None,
     };
-    Some(AlgebraicProjectionBlock {
-        rows: vec![first_row.checked_add(offset)?],
-        y_indices: vec![base.checked_add(offset)?],
+    Some(singleton_receipt(first_row.checked_add(offset)?, index))
+}
+
+fn singleton_receipt(row: usize, index: usize) -> AlgebraicProjectionBlock {
+    AlgebraicProjectionBlock {
+        rows: vec![row],
+        y_indices: vec![index],
         tearing: None,
         alternate_charts: Vec::new(),
-    })
+    }
 }
 
 fn append_scalar_stage(stage: &ProjectionStage, blocks: &mut Vec<AlgebraicProjectionBlock>) {
@@ -380,14 +441,18 @@ fn append_scalar_stage(stage: &ProjectionStage, blocks: &mut Vec<AlgebraicProjec
                 unreachable!("construction checked singleton storage");
             };
             blocks.extend(
-                (0..storage.scalar_count).map(|offset| AlgebraicProjectionBlock {
-                    rows: vec![first_row + offset],
-                    y_indices: vec![index + offset],
-                    tearing: None,
-                    alternate_charts: Vec::new(),
-                }),
+                (0..storage.scalar_count)
+                    .map(|offset| singleton_receipt(first_row + offset, index + offset)),
             );
         }
+        ProjectionStage::SingletonAffineRun {
+            first_row, target, ..
+        } => blocks.extend(
+            target
+                .outputs()
+                .enumerate()
+                .map(|(offset, index)| singleton_receipt(first_row + offset, index)),
+        ),
     }
 }
 

@@ -153,35 +153,10 @@ pub(crate) fn result_rank(
     args: &[ast::Expression],
     rank: &dyn Fn(&ast::Expression) -> Option<usize>,
 ) -> Option<usize> {
-    match name {
-        "sin" | "cos" | "tan" | "exp" | "log" | "log10" | "sqrt" | "asin" | "acos" | "atan"
-        | "sinh" | "cosh" | "tanh" | "abs" => rank(args.first()?),
-        "atan2" => crate::engine::paired_rank(rank(args.first()?)?, rank(args.get(1)?)?),
-        "sum" | "size" => (rank(args.first()?)? >= 1).then_some(0),
-        "transpose" => {
-            let held = rank(args.first()?)?;
-            (held >= 2).then_some(held)
-        }
-        "diagonal" => (rank(args.first()?)? == 1).then_some(2),
-        "outerProduct" => vector_pair(args, rank).then_some(2),
-        "cross" => vector_pair(args, rank).then_some(1),
-        "identity" => Some(2),
-        "zeros" | "ones" => Some(args.len()),
-        "fill" => Some(rank(args.first()?)? + args.len().checked_sub(1)?),
-        "cat" => {
-            let held = rank(args.get(1)?)?;
-            (held >= 1 && args[1..].iter().all(|value| rank(value) == Some(held))).then_some(held)
-        }
-        _ => None,
+    if name == "size" {
+        return (rank(args.first()?)? >= 1).then_some(0);
     }
-}
-
-/// Whether a two-argument call was given two rank-1 operands.
-fn vector_pair(args: &[ast::Expression], rank: &dyn Fn(&ast::Expression) -> Option<usize>) -> bool {
-    let [left, right] = args else {
-        return false;
-    };
-    rank(left) == Some(1) && rank(right) == Some(1)
+    rumoca_core::numeric_builtin_rank(name, args, rank)
 }
 
 /// The derivative of `name(args)` given each argument's derivative.

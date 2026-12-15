@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed source set for reproducing the ACA01 cold-start experiment.
+source_roots = [
+    "../../../../modelica/Rumoca/package.mo",
+    "../../../../modelica/Rumoca/FEA/package.mo",
+    "../../../../modelica/Rumoca/FEA/cantilever.mo",
+    "../../../../modelica/Rumoca/LinearAlgebra/package.mo",
+    "../../../../modelica/Rumoca/LinearAlgebra/solveBandedSPD.mo",
+]
+
+[rumoca]
+version = "1"
+task = "simulate"
+
+[model]
+file = "../../../../examples/models/ACA01.mo"
+name = "ACA01"
+
+[sim]
+solver = "rk-like"
+t_end = 0.001
+dt = 0.001

@@ -15,7 +15,7 @@ pub(crate) mod algorithm_block;
 mod clipped_feedback;
 mod matched_projection;
 mod matching_rows;
-use matched_projection::{MatchedBlockView, MatchedProjection};
+use matched_projection::{MatchedProjection, lower_algebraic_projection};
 use matching_rows::MatchingRows;
 pub(crate) mod call_scoped_actions;
 mod cartesian;
@@ -660,22 +660,23 @@ fn lower_continuous<'dae>(
                     ));
                 }
                 let end = owner_rows.end;
-                // A family kept as one tensor node is lowered again as
-                // scalar rows, into the refresh source alone.
-                let mapped = algebraic_family::lower_algebraic_family_map(
-                    context,
-                    &mut output,
-                    row,
-                    family,
-                )?;
-                let called = algebraic_family::lower_algebraic_family_call(
+                let map_programs = algebraic_family::lower_algebraic_family_map(
                     context,
                     &mut output,
                     row,
                     id,
                     family,
                 )?;
-                let family_end = if called {
+                let mapped = map_programs.is_some();
+                // Supply the refresh source for a retained family.
+                let family_end = if algebraic_family::lower_algebraic_family_refresh(
+                    context,
+                    &mut output,
+                    row..end,
+                    id,
+                    family,
+                    map_programs,
+                )? {
                     end
                 } else {
                     lower_continuous_family(context, &mut output, row, family)?
@@ -694,7 +695,7 @@ fn lower_continuous<'dae>(
     } = output;
     let (residual, implicit_rhs) = residual.into_compute_blocks()?;
     let (implicit_row_targets, algebraic_projection_plan) =
-        lower_algebraic_projection(view, layout, structural, &implicit_rhs)?;
+        lower_algebraic_projection(view, layout, structural, &implicit_rhs, &residual)?;
     let (manifold_residual, manifold_projection_plan) = lower_manifold(view, layout, manifold)?;
     Ok(solve::ContinuousSolveSystem {
         implicit_rhs,
@@ -1088,122 +1089,6 @@ fn shared_occurrence(
     occurrences
         .all(|occurrence| occurrence == Some(first))
         .then_some(first)
-}
-
-fn lower_algebraic_projection<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &LoweredLayout<'dae>,
-    structural: &StructuralMatching<'dae>,
-    source: &solve::ComputeBlock,
-) -> Result<(solve::ImplicitRowTargets, solve::AlgebraicProjectionPlan), LowerError> {
-    let mut covered = solve::IndexIntervals::default();
-    let mut stages = Vec::new();
-    for matched in &structural.algebraic_blocks {
-        if let MatchedProjection::Family(family) = matched
-            && let Some(run) = family.full_declaration_row_run(view, layout)?
-            && let Some(selector) = solve::ProjectionStage::source_for_row_run(source, run.rows())
-                .map_err(|error| {
-                LowerError::contract(error.to_string(), first_model_span(view))
-            })?
-        {
-            let (declaration, storage) = run.declaration_storage();
-            let stage = solve::ProjectionStage::SingletonDeclarationRun {
-                source: selector,
-                first_row: run.rows().start,
-                declaration,
-                storage,
-            };
-            // Source shape, placement, and layout are already producer-checked.
-            // An unsupported ranged isolator retains the original scalar boundary.
-            if stage
-                .checked_native_run(source, &layout.solve_layout, &layout.layout)
-                .is_ok()
-            {
-                let targets = solve::IndexIntervals::range(run.y_range().start, run.y_range().end);
-                extend_projection_coverage(view, &mut covered, &targets)?;
-                stages.push(stage);
-                continue;
-            }
-        }
-        matched.visit_scalar_blocks(|block| {
-            stages.push(solve::ProjectionStage::Explicit(
-                materialize_projection_block(view, layout, block, &mut covered)?,
-            ));
-            Ok(())
-        })?;
-    }
-    let required = solve::IndexIntervals::range(
-        layout.solve_layout.state_scalar_count(),
-        layout.solve_layout.solver_scalar_count(),
-    );
-    if covered != required {
-        return Err(LowerError::non_computable(
-            "BLT proof omitted or exceeded algebraic Solve storage",
-            first_model_span(view),
-        ));
-    }
-    let blocks = solve::ProjectionBlocks::from_stages(stages)
-        .map_err(|error| LowerError::contract(error.to_string(), first_model_span(view)))?;
-    let targets = solve::ImplicitRowTargets::from_projection(&blocks);
-    Ok((targets, solve::AlgebraicProjectionPlan { blocks }))
-}
-
-fn extend_projection_coverage(
-    view: dae::DaeView<'_>,
-    covered: &mut solve::IndexIntervals,
-    targets: &solve::IndexIntervals,
-) -> Result<(), LowerError> {
-    if !covered.intersection(targets).is_empty() {
-        return Err(LowerError::contract(
-            "two projection stages matched the same algebraic target",
-            first_model_span(view),
-        ));
-    }
-    *covered = covered.union(targets);
-    Ok(())
-}
-
-fn materialize_projection_block<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &LoweredLayout<'dae>,
-    block: MatchedBlockView<'_, 'dae>,
-    covered: &mut solve::IndexIntervals,
-) -> Result<solve::AlgebraicProjectionBlock, LowerError> {
-    let mut rows = Vec::with_capacity(block.match_count());
-    let mut indices = Vec::with_capacity(block.match_count());
-    block.visit_matches(|row, unknown| {
-        let UnknownId::Algebraic { variable, scalar } = unknown else {
-            unreachable!("structural algebraic block contains only algebraics")
-        };
-        let solve::ScalarSlot::Y { index, .. } = variable_scalar_slot(
-            layout,
-            variable.index(),
-            scalar as usize,
-            first_model_span(view),
-        )?
-        else {
-            unreachable!("algebraic declarations are Y slots")
-        };
-        if covered.contains(index) {
-            return Err(LowerError::contract(
-                "two projection rows matched the same algebraic target",
-                first_model_span(view),
-            ));
-        }
-        covered.insert(index);
-        rows.push(row);
-        indices.push(index);
-        Ok(())
-    })?;
-    let tearing = block
-        .tearing()
-        .map(|tearing| solve_block_tearing(tearing, &rows, &indices));
-    Ok(solve::AlgebraicProjectionBlock {
-        rows,
-        y_indices: indices,
-        tearing,
-        alternate_charts: Vec::new(),
-    })
 }
 
 fn lower_manifold<'dae>(

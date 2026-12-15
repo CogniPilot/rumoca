@@ -260,6 +260,28 @@ fn loaded_value<'program, 'dae>(
     LoweredValue::fixed(value_type, loaded[range].to_vec())
 }
 
+/// A stateless conditional region computing `region`.
+pub(super) fn value_region<'dae>(
+    (environment, context): (EnvironmentLayout<'dae>, RegionContext<'dae>),
+    region: RegionConditional<'dae>,
+) -> impl for<'r> FnOnce(
+    &mut solve::TypedProgramBuilder<'r>,
+    &[solve::ProgramSlot<'r>],
+    &[solve::ProgramSlot<'r>],
+) -> Result<(), solve::SolveProgramConstructionError> {
+    move |builder, inputs, outputs| {
+        lower_region_conditional(
+            builder,
+            inputs,
+            &[],
+            outputs,
+            &environment,
+            &context,
+            region,
+        )
+    }
+}
+
 pub(super) fn lower_region_conditional<'program, 'dae>(
     builder: &mut solve::TypedProgramBuilder<'program>,
     inputs: &[solve::ProgramSlot<'program>],

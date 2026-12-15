@@ -208,9 +208,10 @@ impl CompiledPureCallTable {
     }
 
     fn scalar_result_supported(&self, owner: solve::SolvePureCallOwnerId) -> bool {
-        self._source
-            .owner(owner)
-            .is_some_and(|owner| owner.body().runtime_tensor_results().is_empty())
+        self._source.owner(owner).is_some_and(|owner| {
+            owner.body().runtime_tensor_inputs().is_empty()
+                && owner.body().runtime_tensor_results().is_empty()
+        })
     }
 
     pub(super) fn register_symbols(&self, builder: &mut JITBuilder) {
@@ -726,7 +727,7 @@ impl TableCompiler {
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
-        let input_results = InputResults::for_program(coordinate, program)?;
+        let input_results = InputResults::for_program(coordinate, program, observation.is_some())?;
         let mut context = self.module.make_context();
         program_signature(
             &mut context.func.signature,
@@ -750,11 +751,10 @@ impl TableCompiler {
                     parameters[2],
                 )
             });
-            let cache = if observation.is_some() {
-                None
-            } else {
-                Some(input_results.enter(&mut builder, config, parameters[0], parameters[1])?)
-            };
+            let cache = input_results
+                .as_ref()
+                .map(|results| results.enter(&mut builder, config, parameters[0], parameters[1]))
+                .transpose()?;
             let cells = observation_cells(observation.is_some(), outputs)?;
             let layout =
                 ProgramLayout::for_call(program, (input_count, outputs.len()), observation)?;
@@ -799,16 +799,17 @@ impl TableCompiler {
                 bound_bodies: &mut self.bound_bodies,
             };
             lowerer.initialize_observation()?;
+            lowerer.bind_runtime_tensor_arguments()?;
             lowerer.lower(program)?;
-            if let Some(cache) = cache {
-                input_results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
+            if let Some((results, cache)) = input_results.as_ref().zip(cache) {
+                results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
             }
             status::succeed(&mut builder);
             scratch::finalize(builder);
         }
         if self.emission == Emission::Define {
             self.module.queue_function(function, &mut context)?;
-            self.input_results.push(input_results);
+            self.input_results.extend(input_results);
         }
         self.module.clear_context(&mut context);
         Ok(())
@@ -1147,8 +1148,14 @@ impl ProgramLowerer<'_, '_> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
-            } => self.lower_conditional(*condition, captures, destinations, if_true, if_false),
+                else_ifs,
+                otherwise,
+            } => self.lower_conditional(
+                *condition,
+                captures,
+                destinations,
+                (if_true, else_ifs, otherwise),
+            ),
             solve::SolveOperation::Map {
                 domain,
                 captures,
@@ -1287,14 +1294,14 @@ impl ProgramLowerer<'_, '_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
             } => {
-                if !runtime_destinations.is_empty() {
+                if !runtime_arguments.is_empty() || !runtime_destinations.is_empty() {
                     return self.lower_runtime_tensor_call(
                         *owner,
-                        arguments,
-                        destinations,
-                        runtime_destinations,
+                        (arguments, runtime_arguments),
+                        (destinations, runtime_destinations),
                         assertion_forwarding,
                     );
                 }

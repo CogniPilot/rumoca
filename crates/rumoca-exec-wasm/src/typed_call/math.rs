@@ -47,10 +47,14 @@ pub(super) fn collect(program: &solve::TypedProgram, imports: &mut BTreeSet<Math
                 imports.extend(binary(*operator))
             }
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
-                collect(if_true.body(), imports);
-                collect(if_false.body(), imports);
+                for region in solve::conditional_regions(if_true, else_ifs, otherwise) {
+                    collect(region.body(), imports);
+                }
             }
             solve::SolveOperation::Map { body, .. } => collect(body.body(), imports),
             solve::SolveOperation::Fold {

@@ -573,13 +573,14 @@ impl Inliner<'_> {
                 captures,
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
             } => self.conditional(
                 frame,
                 *condition,
                 captures,
                 destinations,
-                (if_true, if_false),
+                (if_true, else_ifs, otherwise),
             ),
             SolveOperation::Map {
                 domain,
@@ -913,10 +914,14 @@ impl Inliner<'_> {
                 assertion_forwarding,
                 state_arguments,
                 state_destinations,
+                runtime_arguments,
                 runtime_destinations,
             } => {
                 // A forwarded assertion is observed through the typed call.
-                if !assertion_forwarding.is_empty() || !runtime_destinations.is_empty() {
+                if !assertion_forwarding.is_empty()
+                    || !runtime_arguments.is_empty()
+                    || !runtime_destinations.is_empty()
+                {
                     return None;
                 }
                 let arguments = frame.reads(arguments)?;
@@ -1081,17 +1086,26 @@ impl Inliner<'_> {
         condition: SolveRegisterId,
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
-        (if_true, if_false): (&SolveProgramRegion, &SolveProgramRegion),
+        (if_true, else_ifs, otherwise): (
+            &SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &SolveProgramRegion,
+        ),
     ) -> Option<()> {
         let condition = frame.read(condition)?.one()?;
         let captures = frame.reads(captures)?;
         let outputs = match condition {
-            Elem::Const(SolveValueKind::Boolean(value)) => {
-                self.region(if value { if_true } else { if_false }, captures)?
+            Elem::Const(SolveValueKind::Boolean(true)) => self.region(if_true, captures)?,
+            Elem::Const(SolveValueKind::Boolean(false)) if else_ifs.is_empty() => {
+                self.region(otherwise, captures)?
+            }
+            Elem::Const(SolveValueKind::Boolean(false)) | Elem::Reg(_) if !else_ifs.is_empty() => {
+                let condition = self.materialize(condition)?;
+                self.selected_chain(condition, captures, (if_true, else_ifs, otherwise))?
             }
             Elem::Const(_) => return None,
             Elem::Reg(condition) => {
-                self.selected_regions(condition, captures, if_true, if_false)?
+                self.selected_regions(condition, captures, if_true, otherwise)?
             }
         };
         if outputs.len() != destinations.len() {

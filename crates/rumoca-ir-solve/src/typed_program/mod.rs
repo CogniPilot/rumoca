@@ -9,12 +9,14 @@ mod integer_interval;
 mod pass_independence;
 mod program;
 mod runtime_tensor;
-mod target;
+mod target_admission;
 mod target_specialization;
 mod types;
 
 pub use compact_placement::{CompactJacobianPlacement, CompactJacobianPlacementReceipt};
-pub use target::{SolveAdmittedFunctionDomain, SolveFunctionTarget, SolveFunctionTargetRefusal};
+pub use target_admission::{
+    SolveAdmittedFunctionDomain, SolveFunctionTarget, SolveFunctionTargetRefusal,
+};
 
 pub use algorithm_block::{
     SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError, SolveAlgorithmBlockDigest,
@@ -58,17 +60,18 @@ pub use program::{
     SolveAggregateDirectionalColumns, SolveAggregateUnaryDirectionalSource, SolveAliasPlan,
     SolveAssertionForwarding, SolveAssertionMessage, SolveAssignedConditional,
     SolveAssignedStateId, SolveAssignedStateOperation, SolveBinaryDirectionalSource,
-    SolveBinaryOperator, SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveCheckedToken,
-    SolveCompareOperator, SolveConversionOperator, SolveConversionToken, SolveDomainCheck,
-    SolveElementOperand, SolveElementToken, SolveFiniteCheck, SolveFrameCells, SolveFrameItem,
-    SolveFusedRegister, SolveFusionPlan, SolveIntegerIntervals, SolveIntegerLiteral, SolveKernel,
-    SolveLiteral, SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintPlan,
+    SolveBinaryOperator, SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveChainSource,
+    SolveCheckedToken, SolveCompareOperator, SolveConditionalArm, SolveConversionOperator,
+    SolveConversionToken, SolveDomainCheck, SolveElementOperand, SolveElementToken,
+    SolveFiniteCheck, SolveFrameCells, SolveFrameItem, SolveFusedRegister, SolveFusionPlan,
+    SolveGuardOutputs, SolveIntegerIntervals, SolveIntegerLiteral, SolveKernel, SolveLiteral,
+    SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintPlan,
     SolveProgramConstructionError, SolveProgramRegion, SolveReductionOperator, SolveRegisterFrame,
     SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement, SolveScalarLifetime, SolveSlot,
     SolveSlotAccess, SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass,
     SolveStoragePlan, SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator,
-    SolveUnaryToken, TypedProgram, TypedProgramBuilder, index_forms, invariant_guard,
-    promoted_concatenate_dimensions,
+    SolveUnaryToken, TypedProgram, TypedProgramBuilder, conditional_regions, index_forms,
+    invariant_guard, promoted_concatenate_dimensions,
 };
 pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,

@@ -120,7 +120,7 @@ fn the_frame_declares_each_issued_member_under_its_dereferenced_name() {
 fn every_member_kind_and_region_has_a_name() {
     let members = serde_json::json!([
         {"path": [], "kind": "register", "register": 7, "element": "real64", "extent": 4},
-        {"path": [{"operation": 3, "region": "if_false"}, {"operation": 0, "region": "continuation"}],
+        {"path": [{"operation": 3, "region": "otherwise"}, {"operation": 0, "region": "continuation"}],
          "kind": "fold_done", "operation": 5, "element": "boolean", "extent": null},
         {"path": [{"operation": 2, "region": "transition"}],
          "kind": "slot", "slot": 9, "element": "int64", "extent": 2},

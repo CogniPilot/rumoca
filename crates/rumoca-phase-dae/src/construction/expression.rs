@@ -1501,7 +1501,12 @@ pub(super) fn lower_call_operands<'dae>(
                 if call.vectorized_inputs[ordinal] {
                     shape.extend_from_slice(&call.prefix);
                 }
-                shape.extend_from_slice(&key.inputs[ordinal]);
+                let actual = key.inputs[ordinal].fixed().ok_or(
+                    dae::DaeConstructionError::ShapeMismatch {
+                        span: provenance.span(),
+                    },
+                )?;
+                shape.extend_from_slice(actual);
                 return lower_empty_function_argument(
                     construction,
                     symbols,

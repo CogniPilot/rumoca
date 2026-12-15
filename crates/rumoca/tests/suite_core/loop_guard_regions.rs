@@ -23,11 +23,15 @@ fn conditionals_in_fold_passes(program: &TypedProgram, in_fold: bool) -> usize {
                     + conditionals_in_fold_passes(program.if_false().body(), in_fold)
             }
             SolveOperation::Conditional {
-                if_true, if_false, ..
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
             } => {
                 usize::from(in_fold)
-                    + conditionals_in_fold_passes(if_true.body(), in_fold)
-                    + conditionals_in_fold_passes(if_false.body(), in_fold)
+                    + rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise)
+                        .map(|region| conditionals_in_fold_passes(region.body(), in_fold))
+                        .sum::<usize>()
             }
             _ => 0,
         })

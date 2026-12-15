@@ -178,7 +178,7 @@ pub(super) fn solve_block_value(
             }
         }
     }
-    mark_else_chains(&mut json);
+    mark_region_links(&mut json);
     let digest = block
         .digest()
         .map_err(|error| CodegenError::template(format!("Solve block digest: {error}")))?;
@@ -206,19 +206,19 @@ struct TracedView {
     digest_algorithm: &'static str,
 }
 
-/// Copy each conditional's issued else-if chain (Solve IR's
-/// `print_layout::else_chains`) onto that operation as `else_link` and
-/// `else_depth`, where the template reads them to print the chain iteratively
-/// (#483). A conditional that starts no chain gets a null link and depth 0, as
-/// before. Nothing is decided here.
-fn mark_else_chains(json: &mut serde_json::Value) {
+/// Copy each conditional's issued region link (Solve IR's
+/// `print_layout::region_links`) onto that operation as `region_link` and
+/// `link_depth`, where the template reads them to print the chain of nested
+/// conditionals iteratively (#483, #1011). A conditional that starts no chain
+/// gets a null link and depth 0. Nothing is decided here.
+fn mark_region_links(json: &mut serde_json::Value) {
     match json {
         serde_json::Value::Object(fields) => {
             for value in fields.values_mut() {
-                mark_else_chains(value);
+                mark_region_links(value);
             }
-            let Some(chains) = fields
-                .get("else_chains")
+            let Some(links) = fields
+                .get("region_links")
                 .and_then(serde_json::Value::as_array)
                 .cloned()
             else {
@@ -230,16 +230,16 @@ fn mark_else_chains(json: &mut serde_json::Value) {
             else {
                 return;
             };
-            for (issued, chain) in operations.iter_mut().zip(chains) {
+            for (issued, link) in operations.iter_mut().zip(links) {
                 let operation = &mut issued["operation"];
                 if operation["operation"] != "conditional" {
                     continue;
                 }
-                operation["else_link"] = chain["link"].clone();
-                operation["else_depth"] = chain["depth"].as_u64().unwrap_or(0).into();
+                operation["link_depth"] = link["depth"].as_u64().unwrap_or(0).into();
+                operation["region_link"] = link;
             }
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(mark_else_chains),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(mark_region_links),
         _ => {}
     }
 }

@@ -250,12 +250,14 @@ fn region_program<'model>(
                 _ => return Err(invalid_carrier()),
             },
             solve::SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => match arm {
-                0 => if_true.body(),
-                1 => if_false.body(),
-                _ => return Err(invalid_carrier()),
-            },
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => solve::conditional_regions(if_true, else_ifs, otherwise)
+                .nth(*arm)
+                .ok_or_else(invalid_carrier)?
+                .body(),
             solve::SolveOperation::Fold {
                 transition,
                 continuation,

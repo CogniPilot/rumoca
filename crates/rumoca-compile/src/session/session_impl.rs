@@ -4,6 +4,7 @@ mod navigation;
 pub(crate) use navigation::*;
 
 use super::*;
+use crate::strict_source_cache::StrictSourceSelection;
 
 /// Maximum number of related-model failures rendered into a strict summary.
 const STRICT_MAX_RELATED: usize = 8;
@@ -504,10 +505,9 @@ impl Session {
         retained_names: &IndexSet<String>,
         source_map: SourceMap,
     ) -> Result<(Arc<ResolvedTree>, CommonDiagnostics), CommonDiagnostics> {
-        let definitions = self
-            .documents
-            .values()
-            .filter(|document| source_files.contains(&document.uri))
+        let definitions = source_files
+            .iter()
+            .filter_map(|uri| self.documents.get(uri))
             .filter_map(|document| {
                 let mut parsed = document.parsed()?.clone();
                 retain_definition_closure(&mut parsed, retained_names);
@@ -573,6 +573,7 @@ impl Session {
             closure,
             diagnostics: artifact.diagnostics,
             query_mode: ResolveBuildMode::Standard,
+            source_selection: None,
         })
     }
 
@@ -698,19 +699,25 @@ impl Session {
             });
         }
 
+        let selected_files = self
+            .documents
+            .keys()
+            .filter(|uri| target_source_files.contains(*uri))
+            .cloned()
+            .collect();
         let closure_source_map = source_map.clone();
         let (resolved, closure_diagnostics) = self
-            .resolve_source_definition_closure(
-                &target_source_files,
-                &retained_names,
-                closure_source_map,
-            )
+            .resolve_source_definition_closure(&selected_files, &retained_names, closure_source_map)
             .map_err(|diagnostics| self.strict_resolution_failure(&diagnostics, source_map))?;
         Ok(StrictTargetResolution {
             resolved,
             closure,
             diagnostics: closure_diagnostics.iter().cloned().collect(),
             query_mode: ResolveBuildMode::StrictCompileRecovery,
+            source_selection: Some(StrictSourceSelection {
+                files: selected_files,
+                definitions: retained_names,
+            }),
         })
     }
 
@@ -1337,6 +1344,68 @@ impl Session {
         let target = self
             .resolve_strict_compilation_target(model_name)
             .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
+        self.compile_strict_target_dae(model_name, target)
+    }
+
+    /// Read the selection recorded by the normal strict resolver.
+    pub fn strict_compile_source_selection(
+        &mut self,
+        model_name: &str,
+    ) -> Option<StrictSourceSelection> {
+        self.cached_save_resolution_proof(model_name)?
+            .source_selection
+    }
+
+    /// Compile a selection restored by the native source cache using the same
+    /// definitive resolution, admission and DAE stages as the full-root path.
+    /// The caller repeats the normal load when replay cannot compile the model.
+    pub fn compile_dae_from_source_selection(
+        &mut self,
+        model_name: &str,
+        selection: StrictSourceSelection,
+    ) -> Option<Box<DaeCompilationResult>> {
+        if !selection.definitions.contains(model_name)
+            || !selection
+                .files
+                .iter()
+                .all(|uri| self.documents.contains_key(uri))
+        {
+            return None;
+        }
+        self.clear_policy_warnings(model_name);
+        let (resolved, diagnostics) = self
+            .resolve_source_definition_closure(
+                &selection.files,
+                &selection.definitions,
+                self.session_source_map(),
+            )
+            .ok()?;
+        let closure = self.reachable_model_closure_query(
+            resolved.inner(),
+            ResolveBuildMode::StrictCompileRecovery,
+            model_name,
+        );
+        admit_root(
+            &closure.compile_target,
+            model_name,
+            &resolved.inner().source_map,
+        )
+        .ok()?;
+        let target = StrictTargetResolution {
+            resolved,
+            closure,
+            diagnostics: diagnostics.iter().cloned().collect(),
+            query_mode: ResolveBuildMode::StrictCompileRecovery,
+            source_selection: Some(selection),
+        };
+        self.compile_strict_target_dae(model_name, target).ok()
+    }
+
+    fn compile_strict_target_dae(
+        &mut self,
+        model_name: &str,
+        target: StrictTargetResolution,
+    ) -> std::result::Result<Box<DaeCompilationResult>, Box<StrictCompileFailure>> {
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
         let mut failures = Vec::new();

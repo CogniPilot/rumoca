@@ -93,22 +93,15 @@ fn the_rendered_c_helpers_compute_real_extremum_on_every_nan_case() {
 }
 
 #[test]
-fn every_language_prints_the_same_rule() {
+fn expression_languages_print_the_same_rule() {
     // The helpers of every language are printed from one rule; each names
-    // both helpers and the both-NaN sum, and MLIR prints it as SSA.
-    for language in ["c", "cuda", "rust", "jax", "casadi", "wgsl", "mlir"] {
+    // both helpers and the both-NaN sum.
+    for language in ["c", "cuda", "rust", "jax", "casadi", "wgsl"] {
         let text = prelude(language).unwrap();
         assert!(text.contains("rumoca_real_min") && text.contains("rumoca_real_max"));
-        assert!(
-            text.contains("(a + b)") || text.contains("arith.addf %a, %b"),
-            "{language}: {text}"
-        );
+        assert!(text.contains("(a + b)"), "{language}: {text}");
     }
     assert!(prelude("fortran").is_none());
-    assert_eq!(
-        mlir_call(true, "%d", "%x", "%y", "f64"),
-        "%d = func.call @rumoca_real_min(%x, %y) : (f64, f64) -> f64"
-    );
 }
 
 /// A C translation unit defines the helpers only when its problem applies a

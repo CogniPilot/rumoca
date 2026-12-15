@@ -198,11 +198,13 @@ fn operation_weight(operation: &SolveOperation, unrolled: Option<usize>) -> usiz
         ),
         SolveOperation::Map { body, .. } => times(body.body()),
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => if_true
-            .body()
-            .emitted_weight()
-            .saturating_add(if_false.body().emitted_weight()),
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => super::conditional_regions(if_true, else_ifs, otherwise).fold(0, |sum, region| {
+            sum.saturating_add(region.body().emitted_weight())
+        }),
         SolveOperation::AssignedConditional { program } => program
             .if_true()
             .body()
@@ -233,8 +235,12 @@ fn operation_observes(operation: &SolveOperation) -> bool {
         }
         SolveOperation::Map { body, .. } => body.body().observes(),
         SolveOperation::Conditional {
-            if_true, if_false, ..
-        } => if_true.body().observes() || if_false.body().observes(),
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => super::conditional_regions(if_true, else_ifs, otherwise)
+            .any(|region| region.body().observes()),
         SolveOperation::AssignedConditional { program } => {
             program.if_true().body().observes() || program.if_false().body().observes()
         }

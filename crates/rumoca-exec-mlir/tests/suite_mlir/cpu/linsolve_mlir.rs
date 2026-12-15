@@ -8,7 +8,7 @@ use rumoca_core::{SourceId, Span};
 ///   (2·1 + 1·3 = 5 ✓,  1·1 + 3·3 = 10 ✓)
 ///
 /// Three paths are tested:
-///   1. ComputeNode::LinSolve   — node-aware MLIR path via render_linsolve_mlir
+///   1. ComputeNode::LinSolve   — node-aware MLIR path via the linsolve template macro
 ///   2. Scalarized ScalarProgramBlock     — scalar-row path with LinearSolveComponent ops
 ///   3. Analytical reference    — manual computation for cross-check
 use rumoca_exec_mlir::{

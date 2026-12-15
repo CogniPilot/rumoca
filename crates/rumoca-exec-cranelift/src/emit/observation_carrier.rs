@@ -366,13 +366,26 @@ fn program_bound(
             let count = match operation.operation() {
                 solve::SolveOperation::CheckAssertion { .. } => 1,
                 solve::SolveOperation::Call { owner, .. } => owner_bound(table, *owner, chain)?,
+                // One path runs every guard it tests and then the
+                // selected region.
                 solve::SolveOperation::Conditional {
-                    if_true, if_false, ..
-                } => program_bound(table, if_true.body(), chain)?.max(program_bound(
-                    table,
-                    if_false.body(),
-                    chain,
-                )?),
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => {
+                    let mut most = program_bound(table, if_true.body(), chain)?;
+                    let mut tested = 0usize;
+                    for arm in else_ifs.iter() {
+                        tested = tested
+                            .checked_add(program_bound(table, arm.guard().body(), chain)?)
+                            .ok_or_else(|| error("observation bound overflows"))?;
+                        let body = program_bound(table, arm.body().body(), chain)?;
+                        most = most.max(tested.saturating_add(body));
+                    }
+                    let last = program_bound(table, otherwise.body(), chain)?;
+                    most.max(tested.saturating_add(last))
+                }
                 solve::SolveOperation::AssignedConditional { program } => program_bound(
                     table,
                     program.if_true().body(),

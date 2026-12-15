@@ -38,27 +38,14 @@ pub(super) fn resolve_certificate(
         .into());
     }
     let mut values = analysis.model_values.clone().into_specialization();
-    let mut parameters = Vec::with_capacity(function.inputs.len());
-    // Inputs are bound in declaration order because MLS §12.2 lets a later
-    // formal's dimension read an earlier formal — both its shape and, for a
-    // dimension-typed scalar, its proven value.
-    for (ordinal, (parameter, actual)) in function.inputs.iter().zip(&key.inputs).enumerate() {
-        let shape = resolve_declared_shape(parameter, Some(actual), None, &values)?;
-        let name = VarName::new(&parameter.name);
-        match key.input_values.get(ordinal).copied().flatten() {
-            Some(ProvenValue::IntegerRange { lower, upper }) if shape.is_empty() => {
-                values.bind_integer_bounds(name, lower, upper);
-            }
-            Some(value) if shape.is_empty() => {
-                values.bind_scalar_value(name, value.into_settled());
-            }
-            _ => values.insert(name, shape.clone()),
-        }
-        bind_record_fields(flat, parameter, None, None, &mut values, &mut |_, _| {
-            Ok(None)
-        })?;
-        parameters.push(shape);
-    }
+    let mut runtime_formal_extents = Vec::new();
+    let parameters = bind_parameters(
+        flat,
+        function,
+        &key,
+        &mut values,
+        &mut runtime_formal_extents,
+    )?;
     let assigned = assigned_function_targets(&function.body);
     let record_sources = RecordFieldSources {
         assigned: &assigned,
@@ -103,6 +90,7 @@ pub(super) fn resolve_certificate(
     Ok(FunctionShapeCertificate {
         key,
         parameters,
+        runtime_formal_extents,
         results,
         values,
     })
@@ -122,6 +110,82 @@ fn runtime_result_axes(
         return Ok(matched);
     }
     runtime_value_axes(flat, analysis, output, &function.body, values)
+}
+
+fn bind_parameters(
+    flat: &flat::Model,
+    function: &rumoca_core::Function,
+    key: &FunctionSpecializationKey,
+    values: &mut ShapeEnvironment,
+    runtime_formal_extents: &mut Vec<RuntimeFormalExtent>,
+) -> Result<Vec<FunctionValueShape>, CertificateError> {
+    let mut parameters = Vec::with_capacity(function.inputs.len());
+    // Inputs are bound in declaration order because MLS §12.2 lets a later
+    // formal's dimension read an earlier formal — both its shape and, for a
+    // dimension-typed scalar, its proven value.
+    for (ordinal, (parameter, actual)) in function.inputs.iter().zip(&key.inputs).enumerate() {
+        let name = VarName::new(&parameter.name);
+        let shape = match actual {
+            FunctionValueShape::Fixed(actual) if function.external.is_none() => {
+                declared_axis::resolve_declared_shape_with(
+                    parameter,
+                    Some(actual),
+                    None,
+                    values,
+                    |axis, extent, scope| {
+                        dependent_formals::parameter_axis(
+                            parameter,
+                            axis,
+                            extent,
+                            &function.inputs[..ordinal],
+                            scope,
+                            ordinal,
+                            runtime_formal_extents,
+                        )
+                    },
+                )?
+            }
+            FunctionValueShape::Fixed(actual) => {
+                resolve_declared_shape(parameter, Some(actual), None, values)?
+            }
+            FunctionValueShape::Runtime(actual) => {
+                let mut declared = if function.external.is_none() {
+                    dependent_formals::parameter_axes(
+                        parameter,
+                        &function.inputs[..ordinal],
+                        values,
+                        ordinal,
+                        runtime_formal_extents,
+                    )?
+                } else {
+                    runtime_record_fields::field_axes(parameter, values)?
+                };
+                runtime_record_fields::check_field_axes(parameter, &declared, actual)?;
+                for (axis, supplied) in declared
+                    .iter_mut()
+                    .zip(actual.iter())
+                    .filter(|(axis, _)| **axis == ExtentConstraint::Flexible)
+                {
+                    *axis = *supplied;
+                }
+                values.bind_runtime_axes(name, declared.clone());
+                parameters.push(FunctionValueShape::Runtime(declared));
+                continue;
+            }
+        };
+        match key.input_values.get(ordinal).copied().flatten() {
+            Some(ProvenValue::IntegerRange { lower, upper }) if shape.is_empty() => {
+                values.bind_integer_bounds(name, lower, upper);
+            }
+            Some(value) if shape.is_empty() => {
+                values.bind_scalar_value(name, value.into_settled());
+            }
+            _ => values.insert(name, shape.clone()),
+        }
+        bind_record_fields(flat, parameter, None, None, values, &mut |_, _| Ok(None))?;
+        parameters.push(FunctionValueShape::Fixed(shape));
+    }
+    Ok(parameters)
 }
 
 fn bind_local(
@@ -297,7 +361,7 @@ fn certify_result_call<'analysis>(
     reject_function_partial_application(Some(callee.inputs.len()), name, args, span)?;
     let inputs = args
         .iter()
-        .map(|argument| analysis.expression_shape(argument, values))
+        .map(|argument| analysis.value_shape(argument, values))
         .collect::<Result<Vec<_>, _>>()?;
     let input_values = analysis.proven_input_values(name.var_name(), args, values);
     let call = project_regular_call(name, callee, &inputs, &input_values, span)?;

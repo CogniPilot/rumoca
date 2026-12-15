@@ -184,6 +184,58 @@ fn a_multioutput_program_and_a_declaration_run_order_by_their_actual_reads() {
     );
 }
 
+#[test]
+fn split_scalar_sources_order_by_their_canonical_output_positions() {
+    let span = rumoca_ir_solve::source_span_from_offsets(1, 0, 1);
+    let tail = ScalarProgramBlock::with_output_indices(
+        vec![vec![
+            LinearOp::LoadY { dst: 0, index: 11 },
+            LinearOp::StoreOutput { src: 0 },
+        ]],
+        vec![span],
+        vec![2],
+    )
+    .unwrap();
+    let head = ScalarProgramBlock::with_output_indices(
+        vec![
+            vec![
+                LinearOp::Const { dst: 0, value: 2.0 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+            vec![
+                LinearOp::LoadY { dst: 0, index: 12 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+        ],
+        vec![span; 2],
+        vec![1, 0],
+    )
+    .unwrap();
+    let mut problem = SolveProblem::default();
+    let stages: Vec<_> = singletons(&[10, 11, 12])
+        .into_iter()
+        .map(ProjectionStage::Explicit)
+        .collect();
+    problem.continuous.algebraic_projection_plan.blocks =
+        ProjectionBlocks::from_stages(stages.clone()).unwrap();
+    problem.continuous.implicit_rhs = ComputeBlock {
+        nodes: vec![
+            ComputeNode::ScalarPrograms(tail),
+            ComputeNode::ScalarPrograms(head),
+        ],
+    };
+
+    assert!(matches!(
+        ProjectionReadSource::new(&problem.continuous.implicit_rhs).unwrap(),
+        ProjectionReadSource::Catalog(_)
+    ));
+    order_algebraic_projection_by_execution_reads(&mut problem).unwrap();
+    assert_eq!(
+        problem.continuous.algebraic_projection_plan.blocks.stages(),
+        &[stages[1].clone(), stages[2].clone(), stages[0].clone()]
+    );
+}
+
 fn merge(targets: &[usize], reads: &[&[usize]]) -> Option<Vec<ProjectionStage>> {
     let stages = singletons(targets)
         .into_iter()

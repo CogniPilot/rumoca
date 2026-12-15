@@ -233,7 +233,8 @@ impl<'table> Entry<'_, 'table> {
             Op::Conditional {
                 destinations,
                 if_true,
-                if_false,
+                else_ifs,
+                otherwise,
                 ..
             } => {
                 let demand = if prune_regions {
@@ -246,19 +247,12 @@ impl<'table> Entry<'_, 'table> {
                     view["unread_outputs"] = mask(unread);
                     view["unused_captures"] = mask(unused_captures.iter().copied());
                 }
-                self.entered_body(
-                    if_true.body(),
-                    &mut view["if_true"]["body"],
+                self.link_conditional(
+                    (if_true, else_ifs, otherwise),
+                    view,
                     &demand,
                     prune_regions,
-                    entered(0)?,
-                )?;
-                self.entered_body(
-                    if_false.body(),
-                    &mut view["if_false"]["body"],
-                    &demand,
-                    prune_regions,
-                    entered(1)?,
+                    entered,
                 )
             }
             Op::AssignedConditional { program } => {
@@ -321,6 +315,52 @@ impl<'table> Entry<'_, 'table> {
             ),
             _ => Ok(()),
         }
+    }
+
+    fn link_conditional<'body>(
+        &mut self,
+        (if_true, else_ifs, otherwise): (
+            &solve::SolveProgramRegion,
+            &[solve::SolveConditionalArm],
+            &solve::SolveProgramRegion,
+        ),
+        view: &mut Json,
+        demand: &Outputs,
+        prune_regions: bool,
+        entered: impl Fn(usize) -> Result<solve::SolveIntegerIntervals<'body>, CodegenError>,
+    ) -> Result<(), CodegenError> {
+        self.entered_body(
+            if_true.body(),
+            &mut view["if_true"]["body"],
+            demand,
+            prune_regions,
+            entered(0)?,
+        )?;
+        // A guard's Boolean and the values it rebinds are read by the
+        // regions after it, whatever the conditional's own demand.
+        for (arm, branch) in else_ifs.iter().enumerate() {
+            self.entered_body(
+                branch.guard().body(),
+                &mut view["else_ifs"][arm]["guard"]["body"],
+                &Outputs::all(),
+                prune_regions,
+                entered(1 + 2 * arm)?,
+            )?;
+            self.entered_body(
+                branch.body().body(),
+                &mut view["else_ifs"][arm]["body"]["body"],
+                demand,
+                prune_regions,
+                entered(2 + 2 * arm)?,
+            )?;
+        }
+        self.entered_body(
+            otherwise.body(),
+            &mut view["otherwise"]["body"],
+            demand,
+            prune_regions,
+            entered(1 + 2 * else_ifs.len())?,
+        )
     }
 
     fn call(

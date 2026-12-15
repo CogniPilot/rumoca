@@ -85,7 +85,7 @@ def verify_snapshot(repository, evidence, receipt, executable):
     require(digest(manifest) == receipt["compilerSourceSha256"], "compiler source digest mismatch")
     require(digest(executable.read_bytes()) == receipt["producerBinarySha256"], "actual producer executable digest mismatch")
     versions = []
-    for filename, name in [("crates/rumoca-ir-dae/src/model.rs", "DAE"), ("crates/rumoca-ir-solve/src/lib.rs", "SOLVE")]:
+    for filename, name in [("crates/rumoca-ir-dae/src/model.rs", "DAE"), ("crates/rumoca-ir-solve/src/schema_version.rs", "SOLVE")]:
         match = re.search(rf"pub const {name}_SCHEMA_VERSION: u16 = (\d+);", (repository / filename).read_text())
         require(match is not None, f"missing {name} schema owner")
         versions.append(int(match[1]))

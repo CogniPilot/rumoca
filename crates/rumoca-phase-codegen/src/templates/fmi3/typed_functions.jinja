@@ -54,6 +54,15 @@ static const {{ ctype(ty) }} r{{ id }}[{{ values|length }}]={
 {% endif -%}
 {% endmacro %}
 
+{#- `call` on named storage: the pointers are the names themselves. -#}
+{%- macro named_call(name, inputs, outputs, device=false) -%}
+{% if device -%}
+{ const void* call_in[]={ {% for n in inputs %}{{ n }},{% else %}NULL{% endfor %} }; void* call_out[]={ {% for n in outputs %}{{ n }},{% else %}NULL{% endfor %} }; int status={{ name }}(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
+{% else -%}
+{ int status={{ name }}((const void*[]){ {% for n in inputs %}{{ n }},{% else %}NULL{% endfor %} }, (void*[]){ {% for n in outputs %}{{ n }},{% else %}NULL{% endfor %} }, observer RMC_TYPED_CHILD); if (status) return status; }
+{% endif -%}
+{% endmacro %}
+
 {#- A specialized entry retains the identity of the original checked owner. -#}
 {%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{%- endmacro %}
 
@@ -179,6 +188,36 @@ if (!r{{ op.condition }}[0]) {
 {{ copy("s" ~ op.slot, "r" ~ op.source) -}}
 {% elif op.operation == "select" -%}
 {{ copy("r" ~ op.destination, "(r" ~ op.condition ~ "[0] ? r" ~ op.if_true ~ " : r" ~ op.if_false ~ ")") -}}
+{% elif op.operation == "conditional" and op.else_ifs|length > 0 -%}
+{#- An `if`/`elseif` chain: each guard runs in the `else` of every earlier
+    test, returning its Boolean and the captures it rebinds into locals of
+    its output types. Every region reads each capture position from the
+    source Solve resolved for it (`guard_reads`, `body_reads`; the last arm's
+    `body_reads` for `otherwise`). -#}
+{% set unused = op.unused_captures|default([]) -%}
+{% set unread = op.unread_outputs|default([]) -%}
+{% set chain = namespace(read=[], targets=[], captured=[]) -%}
+{% for capture in op.captures %}{% set chain.read = chain.read + ["NULL" if unused[loop.index0]|default(false) else "r" ~ capture] %}{% endfor -%}
+{% for destination in op.destinations %}{% set chain.targets = chain.targets + ["NULL" if unread[loop.index0]|default(false) else "r" ~ destination] %}{% endfor -%}
+if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread)|trim }} }
+else {
+{% set chain.captured = chain.read -%}
+{% for arm in op.else_ifs -%}
+{% set k = loop.index0 -%}
+{% set returned = namespace(names=[], guard=[], body=[]) -%}
+{% for ty in arm.guard.outputs -%}
+{% set returned.names = returned.names + [region_name ~ "_g" ~ k ~ "_" ~ loop.index0] -%}
+{{ declaration(region_name ~ "_g" ~ k ~ "_" ~ loop.index0, ty) }}
+{% endfor -%}
+{% for source in arm.guard_reads %}{% set returned.guard = returned.guard + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{% for source in arm.body_reads %}{% set returned.body = returned.body + [chain.captured[loop.index0] if source == "capture" else region_name ~ "_g" ~ source.rebind.arm ~ "_" ~ source.rebind.output] %}{% endfor -%}
+{{ named_call(region_name ~ "_guard" ~ k, returned.guard, returned.names, device)|trim }}
+if ({{ returned.names[0] }}[0]) { {{ named_call(region_name ~ "_elseif" ~ k, returned.body, chain.targets, device)|trim }} }
+else {
+{% set chain.read = returned.body -%}
+{% endfor -%}
+{{ named_call(region_name ~ "_false", chain.read, chain.targets, device)|trim }}
+{% for _ in range(op.else_ifs|length + 1) %}}{% endfor %}
 {% elif op.operation == "conditional" -%}
 {% set unused = op.unused_captures|default([]) -%}
 {% set unread = op.unread_outputs|default([]) -%}
@@ -342,7 +381,11 @@ size_t map_point=0;
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
 {% set private = op.operation == "assigned_conditional" and not direct -%}
 {{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
-{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
+{% for arm in conditional.else_ifs|default([]) -%}
+{{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
+{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
+{% endfor -%}
+{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" -%}

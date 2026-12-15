@@ -512,34 +512,40 @@ impl CompleteExpression {
         tables: &[rumoca_core::ExternalTableData],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        validate_runtime_output_len(
-            "whole compiled outputs",
+        call_whole_staged(
             self.source.output_count(),
-            out.len(),
-        )?;
-        let mut staged = self.whole_scratch.borrow_mut();
-        resize_runtime_values(&mut staged, out.len(), 0.0, "whole compiled transaction")?;
-        staged.fill(0.0);
-        match &self.execution {
-            ExpressionExecution::Native { whole, .. } => {
-                whole.call(y, p, t, tables, &mut staged).map_err(|error| {
-                    admitted_compiled_error(
-                        "whole compiled expression",
-                        self.source.program_spans(),
-                        error,
-                    )
-                })?;
-            }
-            ExpressionExecution::Shared(code) => {
-                code.call(y, p, t, tables, &mut staged)?;
-            }
-            ExpressionExecution::Composite(code) => {
-                code.call(y, p, t, tables, &mut staged)?;
-            }
-        }
-        out.copy_from_slice(&staged);
-        Ok(())
+            &self.whole_scratch,
+            out,
+            |staged| match &self.execution {
+                ExpressionExecution::Native { whole, .. } => {
+                    whole.call(y, p, t, tables, staged).map_err(|error| {
+                        admitted_compiled_error(
+                            "whole compiled expression",
+                            self.source.program_spans(),
+                            error,
+                        )
+                    })
+                }
+                ExpressionExecution::Shared(code) => code.call(y, p, t, tables, staged),
+                ExpressionExecution::Composite(code) => code.call(y, p, t, tables, staged),
+            },
+        )
     }
+}
+
+pub(super) fn call_whole_staged(
+    output_count: usize,
+    scratch: &RefCell<Vec<f64>>,
+    out: &mut [f64],
+    evaluate: impl FnOnce(&mut [f64]) -> Result<(), RuntimeSolveError>,
+) -> Result<(), RuntimeSolveError> {
+    validate_runtime_output_len("whole compiled outputs", output_count, out.len())?;
+    let mut staged = scratch.borrow_mut();
+    resize_runtime_values(&mut staged, out.len(), 0.0, "whole compiled transaction")?;
+    staged.fill(0.0);
+    evaluate(&mut staged)?;
+    out.copy_from_slice(&staged);
+    Ok(())
 }
 
 enum CommittingExecution {

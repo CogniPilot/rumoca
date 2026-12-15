@@ -42,6 +42,19 @@ function blend(a,b,t) {return a.map((x,i)=>x+t*(b[i]-x));}
 
 export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,start=null,phase=0) {
     const edges=layers.panels;
+    const wingDeflection=layers.wingDeflection;
+    // Trainer.point interpolates the half-span response between these nodes.
+    // Recover the unloaded mesh from its recorded cruise displacement.
+    function wingPoint([x,y,z],multiplier) {
+        const last=r.spar.length-1;
+        const station=Math.min(last,last*Math.abs(y)/r.spar[last][1]);
+        const left=Math.min(last-1,Math.floor(station));
+        const a=r.spar[left][3],b=r.spar[left+1][3];
+        const limitBend=a+(station-left)*(b-a);
+        const cruiseBend=limitBend*r.flex[0][0]/r.spar[last][3];
+        return [x,y,z-cruiseBend+limitBend*multiplier];
+    }
+    const multiplier=wingDeflection?wingDeflection.loadMultiplier*wingDeflection.bendingScale:1;
     const origin=mode==='ns' ? 2.6 : 1.2, scale=Math.min(w/16,h/9)*zoom;
     const ca=Math.cos(azimuth),sa=Math.sin(azimuth),ce=Math.cos(elevation),se=Math.sin(elevation);
     const items=[];
@@ -50,9 +63,9 @@ export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,sta
         const horizontal=x*ca+y*sa, depth=-x*sa+y*ca;
         return [w/2+scale*horizontal,h/2-scale*(z*ce-depth*se),depth*ce+z*se];
     }
-    function add(vertices,color,wire=false,outline=false) {
+    function add(vertices,color,wire=false,outline=false,dashed=false) {
         const p=vertices.map(project);
-        items.push({p,color,wire,outline,depth:p.reduce((s,v)=>s+v[2],0)/p.length});
+        items.push({p,color,wire,outline,dashed,depth:dashed?Infinity:p.reduce((s,v)=>s+v[2],0)/p.length});
     }
     const fuselageLength=(r.design?.[0]||r.meta?.slice(7))?.[5]||8.5;
     for(const row of r.body) {
@@ -69,14 +82,17 @@ export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,sta
     const solid=layers.solid&&r.solid?.length, lattice=mode==='vlm'||mode==='uvlm';
     const jump=i=>pressure?pressure[i][3]:r.vlm[i][12];
     if(solid)for(const row of r.solid) {
-        const verts=points(row,3,1),[a,b,c]=verts;
+        const vertices=points(row,3,1);
+        const verts=wingDeflection&&row[0]<=30?vertices.map(p=>wingPoint(p,multiplier)):vertices;
+        const [a,b,c]=verts;
         const ny=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);
         const nz=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
         const brightness=.78+.18*Math.abs(nz)/(Math.hypot(ny,nz)||1);
         add(verts,lattice&&layers.pressure?palette(.5+jump(row[0]-1)/4800,brightness):'rgb('+[191,215,218].map(v=>Math.round(v*brightness)).join(',')+')',false,edges&&mode==='ns');
     }
     for(const [i,row] of r.vlm.entries()) {
-        const verts=points(row,4);
+        const vertices=points(row,4);
+        const verts=wingDeflection&&i<30?vertices.map(p=>wingPoint(p,multiplier)):vertices;
         const isLattice=mode==='vlm'||mode==='uvlm';
         if(!solid)add(verts,isLattice&&layers.pressure?palette(.5+jump(i)/4800):'#9cb8bf',false,edges);
         else if(edges&&isLattice){add([...verts,verts[0]],'#12373a99',true);items.at(-1).depth+=.14;}
@@ -103,14 +119,17 @@ export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,sta
     if(mode==='vlm'&&(layers.lines||layers.particles))flowGeometry(r.flow||[],phase,layers,add,p=>{
         const point=project(p);items.push({dot:true,p:[point],depth:point[2]});
     });
-    if(start) {
-        // Outside planform edges stay visible against the current wing.
+    const outline=wingDeflection?r:start;
+    if(outline) {
+        const outlineColor=wingDeflection?'#d5e5eb':'#9faeb6';
+        // Show the unloaded wing in structure view and the starting planform in replay.
         for(let i=0;i<30;i++) {
-            const p=points(start.vlm[i],4);
-            if(i%3===0)add([p[3],p[0]],'#9faeb6',true);
-            if(i%3===2)add([p[1],p[2]],'#9faeb6',true);
-            if(i<3)add([p[0],p[1]],'#9faeb6',true);
-            if(i>=27)add([p[3],p[2]],'#9faeb6',true);
+            const vertices=points(outline.vlm[i],4);
+            const p=wingDeflection?vertices.map(vertex=>wingPoint(vertex,0)):vertices;
+            if(i%3===0)add([p[3],p[0]],outlineColor,true,false,Boolean(wingDeflection));
+            if(i%3===2)add([p[1],p[2]],outlineColor,true,false,Boolean(wingDeflection));
+            if(i<3)add([p[0],p[1]],outlineColor,true,false,Boolean(wingDeflection));
+            if(i>=27)add([p[3],p[2]],outlineColor,true,false,Boolean(wingDeflection));
         }
     }
     ctx.fillStyle='#142831';ctx.fillRect(0,0,w,h);
@@ -118,12 +137,18 @@ export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,sta
         if(item.dot){ctx.beginPath();ctx.arc(item.p[0][0],item.p[0][1],1.9,0,2*Math.PI);ctx.fillStyle='#b0fff2';ctx.fill();continue;}
         ctx.beginPath();item.p.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
         if(!item.wire) {ctx.closePath();ctx.fillStyle=item.color;ctx.fill();}
-        if(item.wire||item.outline) {ctx.strokeStyle=item.wire?item.color:'#10272e88';ctx.lineWidth=.8;ctx.stroke();}
+        if(item.wire||item.outline) {
+            ctx.strokeStyle=item.wire?item.color:'#10272e88';
+            ctx.lineWidth=item.dashed?1.5:.8;
+            if(item.dashed)ctx.setLineDash([5,4]);
+            ctx.stroke();
+            if(item.dashed)ctx.setLineDash([]);
+        }
     }
-    if(layers.spar&&r.spar)for(const side of [-1,1]) {
+    if((layers.spar||wingDeflection)&&r.spar)for(const side of [-1,1]) {
         for(let i=1;i<r.spar.length;i++) {
-            const line=r.spar.slice(i-1,i+1).map(([x,y,z,bend])=>project([x,side*y,z+bend]));
-            ctx.strokeStyle=palette(Math.min(1,r.spar[i-1][4]/110e6));ctx.lineWidth=3;
+            const line=r.spar.slice(i-1,i+1).map(([x,y,z,bend])=>project([x,side*y,z+bend*multiplier]));
+            ctx.strokeStyle=wingDeflection?'#76dece':palette(Math.min(1,r.spar[i-1][4]/110e6));ctx.lineWidth=3;
             ctx.beginPath();ctx.moveTo(...line[0].slice(0,2));ctx.lineTo(...line[1].slice(0,2));ctx.stroke();
         }
     }

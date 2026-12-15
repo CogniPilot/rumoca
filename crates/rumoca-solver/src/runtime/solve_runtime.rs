@@ -62,8 +62,10 @@ mod construction;
 mod execution_owners;
 mod owned_parameter_observations;
 mod selected_programs;
+#[cfg(test)]
+use execution_owners::EvaluationPrimal;
 use execution_owners::{
-    DerivativeDirectional, DirectionalProgram, EvaluationDirectional, EvaluationPrimal,
+    DerivativeDirectional, DerivativePrimal, DirectionalProgram, EvaluationDirectional,
     PrimalProgram, ProgramAnalysis,
 };
 use owned_parameter_observations::OwnedParameterChecks;
@@ -339,7 +341,7 @@ struct ScalarExecutionInventory {
     /// Primal state-derivative scalar program `der = f(solver_y, p, t)`. Reversed
     /// by [`Self::reverse_state_derivative_vjp`] to form the reverse-mode VJP
     /// `(∂der/∂[solver_y|p])ᵀ·λ` (Track A scalar reverse core).
-    derivative_scalar: EvaluationPrimal,
+    derivative_primal: DerivativePrimal,
     compiled_derivative_operation: Option<Rc<dyn CompiledSolveDerivativeOperation>>,
     /// Per-row forward-mode AD Jacobian-vector product of `implicit_rhs`
     /// (`d(residual_row)/d[y|p]·v`). Used to propagate state and parameter seeds

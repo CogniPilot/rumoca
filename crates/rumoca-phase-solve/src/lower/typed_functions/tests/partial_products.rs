@@ -195,8 +195,13 @@ fn operation_count(program: &solve::TypedProgram) -> usize {
         .map(|op| {
             1 + match op.operation() {
                 solve::SolveOperation::Conditional {
-                    if_true, if_false, ..
-                } => operation_count(if_true.body()) + operation_count(if_false.body()),
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => solve::conditional_regions(if_true, else_ifs, otherwise)
+                    .map(|region| operation_count(region.body()))
+                    .sum::<usize>(),
                 solve::SolveOperation::Map { body, .. } => operation_count(body.body()),
                 solve::SolveOperation::Fold {
                     transition,

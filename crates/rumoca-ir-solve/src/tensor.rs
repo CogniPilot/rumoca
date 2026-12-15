@@ -1,8 +1,17 @@
+mod matrix_layout;
+pub use matrix_layout::{
+    DiagonalProduct, InputMatrix, MatrixLayout, MatrixLayoutError, MatrixStorage, ProductCell,
+    RegisterMatrix, SparseProduct,
+};
+mod affine_layout;
+pub use affine_layout::{AffineFamily, AffineLoop, combined_index_terms};
 mod dispatch_geometry;
 mod matrix_inputs;
 pub use matrix_inputs::MatrixInputView;
 mod matrix_pullback;
 pub use matrix_pullback::{AdjointMatrixProduct, DirectMatrixPullback, MatrixPullbackLayout};
+mod ordinal_image;
+pub use ordinal_image::AffineOutputOrdinalImage;
 mod source_view;
 
 pub use dispatch_geometry::{
@@ -94,6 +103,24 @@ impl TensorOutputMap {
             start,
             strides: dense_domain_output_strides(domain)?,
         })
+    }
+
+    /// The consecutive output rows in domain order for a canonical dense map.
+    pub fn dense_ordered_range(
+        &self,
+        domain: &StructuredIndexDomain,
+    ) -> Result<Option<std::ops::Range<usize>>, TensorOutputMapError> {
+        if *self != Self::dense_contiguous(self.start, domain)? {
+            return Ok(None);
+        }
+        let count = domain
+            .scalar_count()
+            .map_err(|error| TensorOutputMapError::StructuredIndexDomain { error })?;
+        let end = self
+            .start
+            .checked_add(count)
+            .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
+        Ok(Some(self.start..end))
     }
 
     /// The affine map whose row-major enumeration of `domain` writes exactly
@@ -192,28 +219,9 @@ impl TensorOutputMap {
         extents: &[usize],
         domain_rank: usize,
     ) -> Result<(i128, i128), TensorOutputMapError> {
-        let start =
-            i128::try_from(self.start).map_err(|_| TensorOutputMapError::OutputIndexOverflow)?;
-        let mut minimum = start;
-        let mut maximum = start;
-        let dimension_strides = aggregate_affine_index_strides(&self.strides, domain_rank)?;
-        for (extent, stride) in extents.iter().copied().zip(dimension_strides) {
-            let last_position = i128::try_from(extent - 1)
-                .map_err(|_| TensorOutputMapError::OutputIndexOverflow)?;
-            let offset = last_position
-                .checked_mul(stride)
-                .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
-            if offset < 0 {
-                minimum = minimum
-                    .checked_add(offset)
-                    .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
-            } else {
-                maximum = maximum
-                    .checked_add(offset)
-                    .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
-            }
-        }
-        Ok((minimum, maximum))
+        let strides = aggregate_affine_index_strides(&self.strides, domain_rank)?;
+        affine_index_bounds(self.start, &strides, extents)
+            .ok_or(TensorOutputMapError::OutputIndexOverflow)
     }
 
     fn output_index(
@@ -738,7 +746,7 @@ fn validate_affine_compute_node(
     };
     validate_tensor_domain(context, node_index, dimension, domain, span)?;
     validate_tensor_output_map(context, node_index, dimension, domain, output_map, span)?;
-    validate_affine_stride_metadata(&validation, load_strides, const_strides)
+    validate_affine_stride_metadata(&validation, load_strides, const_strides).map(drop)
 }
 
 struct AffineValidationContext<'a> {
@@ -755,10 +763,10 @@ fn validate_affine_stride_metadata(
     validation: &AffineValidationContext<'_>,
     load_strides: &[AffineStencilLoadStride],
     const_strides: &[AffineStencilConstStride],
-) -> Result<(), SolveProblemShapeContractError> {
+) -> Result<Vec<Option<LoadAddress>>, SolveProblemShapeContractError> {
     validate_affine_load_strides(validation, load_strides)?;
     validate_affine_constant_strides(validation, const_strides)?;
-    validate_affine_load_index_ranges(validation, load_strides)
+    checked_load_strides(validation, load_strides)
 }
 
 fn validate_affine_load_strides(
@@ -908,10 +916,15 @@ fn invalid_affine_stride_operation(
     }
 }
 
-fn validate_affine_load_index_ranges(
+struct LoadAddress {
+    strides: Vec<i128>,
+    maximum: usize,
+}
+
+fn checked_load_strides(
     validation: &AffineValidationContext<'_>,
     load_strides: &[AffineStencilLoadStride],
-) -> Result<(), SolveProblemShapeContractError> {
+) -> Result<Vec<Option<LoadAddress>>, SolveProblemShapeContractError> {
     let extents = validation.domain.extents().map_err(|error| {
         SolveProblemShapeContractError::StructuredIndexDomain {
             context: validation.context.to_string(),
@@ -921,12 +934,19 @@ fn validate_affine_load_index_ranges(
             span: validation.span,
         }
     })?;
-    let mut by_op = vec![None::<Vec<i128>>; validation.base_ops.len()];
+    let mut by_op: Vec<Option<LoadAddress>> = std::iter::repeat_with(|| None)
+        .take(validation.base_ops.len())
+        .collect();
     for load_stride in load_strides {
         let Some(strides) = by_op.get_mut(load_stride.op_position) else {
             continue;
         };
-        let strides = strides.get_or_insert_with(|| vec![0i128; validation.domain.binders.len()]);
+        let strides = &mut strides
+            .get_or_insert_with(|| LoadAddress {
+                strides: vec![0i128; extents.len()],
+                maximum: 0,
+            })
+            .strides;
         for term in &load_stride.terms {
             let Some(stride) = strides.get_mut(term.dimension) else {
                 continue;
@@ -942,7 +962,7 @@ fn validate_affine_load_index_ranges(
             })?;
         }
     }
-    for (op_position, strides) in by_op.into_iter().enumerate() {
+    for (op_position, strides) in by_op.iter_mut().enumerate() {
         let Some(strides) = strides else {
             continue;
         };
@@ -953,7 +973,7 @@ fn validate_affine_load_index_ranges(
             _ => continue,
         };
         let (minimum, maximum) =
-            affine_index_bounds(base, &strides, &extents).ok_or_else(|| {
+            affine_index_bounds(base, &strides.strides, &extents).ok_or_else(|| {
                 affine_load_index_overflow(
                     validation.context,
                     validation.node_index,
@@ -962,7 +982,7 @@ fn validate_affine_load_index_ranges(
                     validation.span,
                 )
             })?;
-        if minimum < 0 || usize::try_from(maximum).is_err() {
+        let Some(upper) = usize::try_from(maximum).ok().filter(|_| minimum >= 0) else {
             return Err(SolveProblemShapeContractError::AffineLoadIndexRange {
                 context: validation.context.to_string(),
                 node_index: validation.node_index,
@@ -972,9 +992,10 @@ fn validate_affine_load_index_ranges(
                 maximum,
                 span: validation.span,
             });
-        }
+        };
+        strides.maximum = upper;
     }
-    Ok(())
+    Ok(by_op)
 }
 
 fn affine_index_bounds(base: usize, strides: &[i128], extents: &[usize]) -> Option<(i128, i128)> {
@@ -1033,7 +1054,7 @@ fn validate_tensor_output_map(
     domain: &StructuredIndexDomain,
     output_map: &TensorOutputMap,
     span: Span,
-) -> Result<(), SolveProblemShapeContractError> {
+) -> Result<usize, SolveProblemShapeContractError> {
     for term in &output_map.strides {
         if term.dimension >= domain.binders.len() {
             return Err(SolveProblemShapeContractError::TensorOutputMapDimension {
@@ -1051,8 +1072,7 @@ fn validate_tensor_output_map(
     // cardinality, defeating the stage's compact-domain guarantee.
     output_map
         .output_count(domain)
-        .map_err(|error| tensor_output_map_error(context, node_index, dimension, error, span))?;
-    Ok(())
+        .map_err(|error| tensor_output_map_error(context, node_index, dimension, error, span))
 }
 
 impl Serialize for ComputeBlock {

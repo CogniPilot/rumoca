@@ -162,3 +162,149 @@ fn enclosing_scope_modification_compacts_exactly_as_scalar_expansion_does() {
         assert_eq!(rendered(&compact), rendered(&scalar), "{path} differs");
     }
 }
+
+#[test]
+fn an_overloaded_product_can_return_an_array_from_two_vectors() {
+    // Flatten resolves the overload. Instantiation must not impose the
+    // scalar result of a numeric dot product on these record vectors.
+    const SOURCE: &str = r"
+        package AliasProductReview
+          operator record CellValue
+            Real x;
+            encapsulated operator function '*'
+              import AliasProductReview.CellValue;
+              input CellValue a[3];
+              input CellValue b[3];
+              output Real y[3];
+            algorithm
+              for i in 1:3 loop
+                y[i] := a[i].x * b[i].x;
+              end for;
+            end '*';
+          end CellValue;
+          model Cell
+            Real k;
+          end Cell;
+          model Overloaded
+            CellValue a[3] = {CellValue(time + 1), CellValue(2), CellValue(3)};
+            CellValue b[3] = {CellValue(2), CellValue(3), CellValue(4)};
+            Cell c[3](k = a * b);
+          end Overloaded;
+        end AliasProductReview;
+    ";
+    let model = "AliasProductReview.Overloaded";
+    let compact = instantiate(SOURCE, model, true);
+    let scalar = instantiate(SOURCE, model, false);
+    assert_overlays_equivalent(&compact, &scalar);
+    assert_product_selectors(&compact);
+    assert_product_selectors(&scalar);
+}
+
+fn assert_product_selectors(overlay: &rumoca_ir_ast::InstanceOverlay) {
+    for index in 1..=3 {
+        let path = format!("c[{index}].k");
+        let binding = overlay
+            .components
+            .values()
+            .find(|data| data.qualified_name.to_flat_string() == path)
+            .and_then(|data| data.binding.as_ref());
+        let Some(rumoca_ir_ast::Expression::ArrayIndex {
+            base, subscripts, ..
+        }) = binding
+        else {
+            panic!("expected a projected product at {path}, got {binding:?}");
+        };
+        assert!(matches!(
+            base.as_ref(),
+            rumoca_ir_ast::Expression::Binary {
+                op: rumoca_core::OpBinary::Mul,
+                ..
+            }
+        ));
+        let [
+            rumoca_ir_ast::Subscript::Expression(rumoca_ir_ast::Expression::Terminal {
+                terminal_type: rumoca_ir_ast::TerminalType::UnsignedInteger,
+                token,
+                ..
+            }),
+        ] = subscripts.as_slice()
+        else {
+            panic!("expected one integer selector at {path}, got {subscripts:?}");
+        };
+        assert_eq!(token.text.as_ref(), index.to_string(), "{path}");
+    }
+}
+
+#[test]
+fn numeric_array_producers_keep_the_selector_on_the_product() {
+    for expr in [
+        "identity(3) * v",
+        "[1,0,0;0,2,0;0,0,3] * v",
+        "v * transpose(m)",
+        "diagonal(v) * v",
+        "v * outerProduct(v,v)",
+        "skew(v) * v",
+        "symmetric(m) * v",
+        "cat(1,m[1:1,:],m[2:3,:]) * v",
+        "zeros(3,3) * v",
+        "v * ones(3,3)",
+        "fill(1.0,3,3) * v",
+        "m * {time+i for i in 1:3}",
+        "m * array(time+i for i in 1:3)",
+        "transpose(array(v)) * {time}",
+        "m * v[1:3]",
+        "m * sin(v)",
+        "m * twice(v)",
+        "m * linspace(1,3,3)",
+        "m * (1:3)",
+        "(if time > 1 then m else identity(3)) * v",
+        "(m + m) * v",
+        "m * (m * v)",
+        "m * cross(v,v)",
+        "m * {v[1], v[2], v[3]}",
+        "{{1,0,0},{0,2,0},{0,0,3}} * v",
+        "2 * bank.cells.R",
+        "2 * bank.cells[1:3].R",
+        "2 * banks.cells[1].R",
+    ] {
+        let source = format!(
+            r"
+            function twice
+                input Real x;
+                output Real y;
+            algorithm
+                y := 2*x;
+            end twice;
+            model Cell
+                Real k;
+            end Cell;
+            type Ohm = Real;
+            record Resistance
+                Ohm R;
+            end Resistance;
+            record BankBase
+                parameter Real scale = 1;
+            end BankBase;
+            record BankIcon
+            end BankIcon;
+            record Bank
+                extends BankBase;
+                extends BankIcon;
+                parameter Resistance cells[3] =
+                    {{Resistance(scale), Resistance(2 * scale), Resistance(3 * scale)}};
+            end Bank;
+            record BankArray = Bank[3];
+            model Top
+                parameter Bank bank;
+                parameter BankArray banks;
+                parameter Real m[3,3] = [1,0,0;0,2,0;0,0,3];
+                Real v[3] = {{time+1, time+2, time+3}};
+                Cell c[3](k = {expr});
+            end Top;
+        "
+        );
+        for compact in [true, false] {
+            assert_product_selectors(&instantiate(&source, "Top", compact));
+        }
+    }
+}

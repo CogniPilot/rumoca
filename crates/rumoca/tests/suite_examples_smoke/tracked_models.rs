@@ -6,24 +6,43 @@ use rumoca::{CompilationResult, Compiler};
 use rumoca_sim::{SimOptions, SimResult, SimSolverMode, SimulationSession, simulate_dae};
 use rumoca_solver::SimExecutionPolicy;
 
-// File, standalone demo entrypoint, required MSL. Circuit's component models
+#[derive(Copy, Clone)]
+enum DemoLibrary {
+    Msl,
+    Rumoca,
+}
+
+// File, standalone demo entrypoint, optional source root. Circuit's component models
 // are exercised by Circuit.Test; they are not standalone connected circuits.
-const EXAMPLES: &[(&str, &str, bool)] = &[
-    ("Ball.mo", "Ball", false),
-    ("Circuit.mo", "Circuit.Test", false),
-    ("FmiTensorDecay.mo", "FmiTensorDecay", false),
-    ("GalecCounter.mo", "GalecCounter", false),
-    ("KalmanFilterStepTest.mo", "KalmanFilterStepTest", true),
-    ("NeuralLatentOscillator.mo", "NeuralLatentOscillator", false),
-    ("NeuralODEBackprop.mo", "NeuralODEBackprop", false),
-    ("NeuralODEBackprop.mo", "NeuralODEBackprop1k", false),
-    ("NeuralODETensor.mo", "NeuralODETensor", false),
-    ("NeuralODETensor.mo", "NeuralODETensor100k", false),
-    ("NeuralPredatorPrey.mo", "NeuralPredatorPrey", false),
-    ("PIDMSL.mo", "PIDMSL", true),
-    ("SwitchedRLC.mo", "SwitchedRLC", false),
-    ("SwitchedRLC_MSL.mo", "SwitchedRLC_MSL", true),
-    ("SympyDecay.mo", "SympyDecay", false),
+const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
+    ("ACA01.mo", "ACA01", Some(DemoLibrary::Rumoca)),
+    ("ACA01Guide.mo", "ACA01Guide", None),
+    ("ACA02.mo", "ACA02", Some(DemoLibrary::Rumoca)),
+    ("ACA05.mo", "ACA05", None),
+    ("Ball.mo", "Ball", None),
+    ("CantileverBuckling.mo", "CantileverBuckling", None),
+    ("Circuit.mo", "Circuit.Test", None),
+    ("FmiTensorDecay.mo", "FmiTensorDecay", None),
+    ("GalecCounter.mo", "GalecCounter", None),
+    (
+        "KalmanFilterStepTest.mo",
+        "KalmanFilterStepTest",
+        Some(DemoLibrary::Msl),
+    ),
+    ("NeuralLatentOscillator.mo", "NeuralLatentOscillator", None),
+    ("NeuralODEBackprop.mo", "NeuralODEBackprop", None),
+    ("NeuralODEBackprop.mo", "NeuralODEBackprop1k", None),
+    ("NeuralODETensor.mo", "NeuralODETensor", None),
+    ("NeuralODETensor.mo", "NeuralODETensor100k", None),
+    ("NeuralPredatorPrey.mo", "NeuralPredatorPrey", None),
+    ("PIDMSL.mo", "PIDMSL", Some(DemoLibrary::Msl)),
+    ("SwitchedRLC.mo", "SwitchedRLC", None),
+    (
+        "SwitchedRLC_MSL.mo",
+        "SwitchedRLC_MSL",
+        Some(DemoLibrary::Msl),
+    ),
+    ("SympyDecay.mo", "SympyDecay", None),
 ];
 
 fn repository_root() -> PathBuf {
@@ -53,14 +72,17 @@ fn required_msl_root() -> PathBuf {
 }
 
 fn compile(name: &str) -> Result<CompilationResult, String> {
-    let &(file, _, needs_msl) = EXAMPLES
+    let &(file, _, library) = EXAMPLES
         .iter()
         .find(|(_, model, _)| *model == name)
         .expect("the requested model belongs to the explicit tracked roster");
     let mut compiler = Compiler::new().model(name);
-    if needs_msl {
-        let msl = required_msl_root();
-        compiler = compiler.source_root(msl.to_str().expect("MSL path is UTF-8"));
+    if let Some(library) = library {
+        let root = match library {
+            DemoLibrary::Msl => required_msl_root(),
+            DemoLibrary::Rumoca => repository_root().join("modelica/Rumoca"),
+        };
+        compiler = compiler.source_root(root.to_str().expect("library root path is UTF-8"));
     }
     let path = repository_root().join("examples/models").join(file);
     assert!(path.is_file(), "required tracked source {}", path.display());
@@ -88,8 +110,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 13);
-    assert_eq!(EXAMPLES.len(), 15);
+    assert_eq!(expected.len(), 18);
+    assert_eq!(EXAMPLES.len(), 20);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {

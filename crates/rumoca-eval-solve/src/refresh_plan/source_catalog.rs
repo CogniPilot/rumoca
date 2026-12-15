@@ -11,7 +11,7 @@ pub(super) struct CanonicalScalarProgram<'a> {
     pub(super) span: rumoca_core::Span,
 }
 
-pub(super) struct CanonicalScalarProgramCatalog<'a> {
+pub(crate) struct CanonicalScalarProgramCatalog<'a> {
     programs: Vec<CanonicalScalarProgram<'a>>,
     positions: IndexMap<usize, OutputRowPosition>,
     output_ranges: Vec<Range<usize>>,
@@ -19,7 +19,7 @@ pub(super) struct CanonicalScalarProgramCatalog<'a> {
 }
 
 impl<'a> CanonicalScalarProgramCatalog<'a> {
-    pub(super) fn construct(block: &'a solve::ComputeBlock) -> Result<Self, EvalSolveError> {
+    pub(crate) fn construct(block: &'a solve::ComputeBlock) -> Result<Self, EvalSolveError> {
         let first_span = block.nodes.iter().find_map(compute_node_span);
         let mut programs = Vec::new();
         let mut positions = IndexMap::new();
@@ -59,6 +59,19 @@ impl<'a> CanonicalScalarProgramCatalog<'a> {
         &self.positions
     }
 
+    pub(crate) fn output_position(&self, output: usize) -> Option<(usize, usize)> {
+        let position = self.positions.get(&output)?;
+        Some((position.program_index, position.output_offset))
+    }
+
+    pub(crate) fn program_with_span(
+        &self,
+        index: usize,
+    ) -> (&[solve::LinearOp], rumoca_core::Span) {
+        let program = &self.programs[index];
+        (program.operations, program.span)
+    }
+
     pub(super) fn produces_output(&self, output: usize) -> bool {
         self.output_ranges
             .iter()
@@ -69,7 +82,7 @@ impl<'a> CanonicalScalarProgramCatalog<'a> {
         self.first_span
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.programs.len()
     }
 }
@@ -153,31 +166,23 @@ fn append_compact_output_range(
     output_map: &solve::TensorOutputMap,
     span: rumoca_core::Span,
 ) -> Result<usize, EvalSolveError> {
-    let dense =
-        solve::TensorOutputMap::dense_contiguous(output_map.start, domain).map_err(|error| {
+    let range = output_map
+        .dense_ordered_range(domain)
+        .map_err(|error| {
             source_error(
                 format!("compact tensor output map is invalid: {error:?}"),
                 Some(span),
             )
+        })?
+        .ok_or_else(|| {
+            source_error(
+                "continuous refresh ownership requires a dense compact tensor output projection",
+                Some(span),
+            )
         })?;
-    if dense != *output_map {
-        return Err(source_error(
-            "continuous refresh ownership requires a dense compact tensor output projection",
-            Some(span),
-        ));
-    }
-    let count = domain.scalar_count().map_err(|error| {
-        source_error(
-            format!("compact tensor domain is invalid: {error:?}"),
-            Some(span),
-        )
-    })?;
-    let end = output_map
-        .start
-        .checked_add(count)
-        .ok_or_else(|| source_error("compact tensor output range overflows", Some(span)))?;
-    push_output_range(output_ranges, output_map.start..end);
-    Ok(output_cursor.max(end))
+    let next = output_cursor.max(range.end);
+    push_output_range(output_ranges, range);
+    Ok(next)
 }
 
 fn append_scalar_programs<'a>(

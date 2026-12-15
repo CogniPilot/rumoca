@@ -46,7 +46,7 @@ pub(super) use model_events::lower_model_event_transactions;
 use regions::{
     EnvironmentLayout, RegionAssignmentChain, RegionConditional, RegionContext, RegionValues,
     function_value_type, load_region_lowerer, lower_region_assignment_chain,
-    lower_region_conditional, lower_region_values,
+    lower_region_conditional, lower_region_values, value_region,
 };
 use registration::register_call;
 pub(crate) use scalar_expansion::{
@@ -633,6 +633,22 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let true_pending = pending.clone();
         let false_pending = pending.clone();
         let states = self.state_captures(&environment, provenance)?;
+        if states.is_empty() && operands.len() > 3 {
+            let destinations = self.conditional_arms(
+                condition,
+                &captures,
+                (&environment, &context),
+                output_types,
+                (value_type, operands, &pending),
+                provenance,
+            )?;
+            return self.settle_conditional(
+                value_type,
+                destinations,
+                (value_leaf_count, pending),
+                provenance,
+            );
+        }
         let destinations = self.conditional_with_states(
             condition,
             (&captures, &states),
@@ -679,6 +695,87 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 },
             ),
         )?;
+        self.settle_conditional(
+            value_type,
+            destinations,
+            (value_leaf_count, pending),
+            provenance,
+        )
+    }
+
+    /// `if c then v elseif c1 then v1 .. else w` over stateless captures as
+    /// one conditional: each `elseif` condition is the transparent guard of
+    /// its arm, lowered only when every earlier test failed.
+    fn conditional_arms(
+        &mut self,
+        condition: solve::ProgramRegister<'program>,
+        captures: &[solve::ProgramRegister<'program>],
+        (environment, context): (&EnvironmentLayout<'dae>, &RegionContext<'dae>),
+        output_types: Vec<solve::SolveValueType>,
+        (value_type, operands, pending): (dae::ValueTypeId<'dae>, &[dae::ExprId<'dae>], &[usize]),
+        provenance: rumoca_core::Span,
+    ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
+        let region_of = |operand| {
+            value_region(
+                (environment.clone(), context.clone()),
+                RegionConditional {
+                    value_type,
+                    operands: vec![operand],
+                    pending: pending.to_vec(),
+                    provenance,
+                },
+            )
+        };
+        let (last, chain) = operands
+            .split_last()
+            .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
+        let arms = chain[2..]
+            .chunks_exact(2)
+            .map(|arm| {
+                let (test, environment, context) = (arm[0], environment.clone(), context.clone());
+                self.builder.conditional_arm(
+                    captures,
+                    // The guard only decides: it rebinds no capture.
+                    &[],
+                    output_types.clone(),
+                    provenance,
+                    move |builder, inputs, outputs| {
+                        // As the nested false region it replaces did, the
+                        // guard plans the demand its condition roots.
+                        let mut lowerer = load_region_lowerer(
+                            builder,
+                            inputs,
+                            &environment,
+                            &context,
+                            provenance,
+                        )?;
+                        lowerer.plan_eager_demand(Some(test));
+                        let taken = lowerer.expression(test)?.only_register(provenance)?;
+                        outputs.decide(lowerer.builder, taken, provenance)
+                    },
+                    region_of(arm[1]),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.builder.conditional_chain(
+            condition,
+            captures,
+            (arms, output_types),
+            provenance,
+            region_of(chain[1]),
+            region_of(*last),
+        )
+    }
+
+    /// Record a conditional's pending assertion slots as unselected and
+    /// return its value leaves.
+    fn settle_conditional(
+        &mut self,
+        value_type: dae::ValueTypeId<'dae>,
+        destinations: Vec<solve::ProgramRegister<'program>>,
+        (value_leaf_count, pending): (usize, Vec<usize>),
+        provenance: rumoca_core::Span,
+    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         for slot in pending {
             let predicate = self.inactive_slot(slot, provenance)?;
             let value = self

@@ -55,7 +55,13 @@ fn program_pass_through(
     let operations = program.get("operations")?.as_array()?;
     for (index, issued) in operations.iter().enumerate() {
         let operation = &issued["operation"];
-        if operation["operation"] != "conditional" {
+        // Only a two-way conditional's arms both read the captures; in a
+        // chain the regions after a guard read the guard's tuple.
+        if operation["operation"] != "conditional"
+            || operation["else_ifs"]
+                .as_array()
+                .is_some_and(|arms| !arms.is_empty())
+        {
             continue;
         }
         let (Some(captures), Some(destinations)) = (
@@ -66,7 +72,7 @@ fn program_pass_through(
         };
         let arms = [
             arm_pass_through(&operation["if_true"]["body"], destinations.len()),
-            arm_pass_through(&operation["if_false"]["body"], destinations.len()),
+            arm_pass_through(&operation["otherwise"]["body"], destinations.len()),
         ];
         for (k, destination) in destinations.iter().copied().enumerate() {
             let (Some((j, true_store)), Some((other, false_store))) = (arms[0][k], arms[1][k])
@@ -87,7 +93,7 @@ fn program_pass_through(
                 let root = pass[capture].as_u64().unwrap_or(capture as u64);
                 pass[destination] = serde_json::Value::from(root);
                 flagged.push((index, "if_true", true_store));
-                flagged.push((index, "if_false", false_store));
+                flagged.push((index, "otherwise", false_store));
             }
         }
     }
@@ -276,13 +282,13 @@ mod tests {
         json!({ "operation": "store", "slot": slot, "source": source })
     }
 
-    fn parent(if_true: Value, if_false: Value, types: Vec<Value>) -> Value {
+    fn parent(if_true: Value, otherwise: Value, types: Vec<Value>) -> Value {
         json!({
             "register_types": types,
             "operations": [op(json!({
                 "operation": "conditional", "condition": 4,
                 "captures": [0, 1], "destinations": [2, 3],
-                "if_true": { "body": if_true }, "if_false": { "body": if_false },
+                "if_true": { "body": if_true }, "otherwise": { "body": otherwise },
             }))],
         })
     }
@@ -328,7 +334,7 @@ mod tests {
             vec![false, true, false, false]
         );
         assert_eq!(
-            flagged(&program, "if_false"),
+            flagged(&program, "otherwise"),
             vec![false, true, false, false]
         );
     }
@@ -376,7 +382,7 @@ mod tests {
             op(json!({
                 "operation": "conditional", "condition": 9,
                 "captures": captures, "destinations": destinations,
-                "if_true": { "body": copy() }, "if_false": { "body": copy() },
+                "if_true": { "body": copy() }, "otherwise": { "body": copy() },
             }))
         };
         let mut program = json!({
