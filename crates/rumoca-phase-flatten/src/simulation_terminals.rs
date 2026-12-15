@@ -60,15 +60,18 @@ pub(super) fn collect(
                     let variable_path =
                         ComponentPath::from_component_reference(variable.component_ref.as_ref()?);
                     let name = variable_path.strip_prefix(&path)?;
-                    (!name.is_empty()).then(|| TerminalMemberDeclaration {
-                        variable: variable.name.clone(),
-                        name,
-                        causality: variable.causality.clone(),
-                        span: variable.source_span,
+                    // The FMI inventory has no variable for a zero-extent signal.
+                    (!name.is_empty() && !matches!(variable.shape_size(), Ok(0))).then(|| {
+                        TerminalMemberDeclaration {
+                            variable: variable.name.clone(),
+                            name,
+                            causality: variable.causality.clone(),
+                            span: variable.source_span,
+                        }
                     })
                 })
-                .collect();
-            Some(TerminalDeclaration {
+                .collect::<Vec<_>>();
+            (!members.is_empty()).then_some(TerminalDeclaration {
                 path,
                 component,
                 version,

@@ -267,6 +267,79 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
 }
 
 #[test]
+fn fmi_terminal_files_include_only_nonempty_signals() {
+    use rumoca_core::VarName;
+    use rumoca_core::simulation_terminal::TERMINALS_FILE;
+
+    let source = r#"
+        package Rumoca
+          package Simulation
+            package Core
+              partial connector PartialComponent
+                constant Integer version;
+              end PartialComponent;
+
+              connector CommandedSlot
+                extends PartialComponent(version=1);
+                parameter Integer n=0;
+                input Real u[n];
+              end CommandedSlot;
+
+              connector RenderedPort
+                extends PartialComponent(version=2);
+                parameter Integer maxLinks=0;
+                output Real position[3];
+                output Real linkPose[maxLinks,7];
+              end RenderedPort;
+            end Core;
+          end Simulation;
+        end Rumoca;
+
+        model EmptyCommand
+          Rumoca.Simulation.Core.CommandedSlot commanded;
+          output Real y;
+        equation
+          der(y) = -y;
+        end EmptyCommand;
+
+        model EmptyLinks
+          Rumoca.Simulation.Core.RenderedPort rendered;
+          Real x(start=1, fixed=true);
+        equation
+          der(x) = -x;
+          rendered.position = {x, 0, 0};
+        end EmptyLinks;
+    "#;
+    let empty = compile_fixture("EmptyCommand", source);
+    let mut mixed = compile_fixture("EmptyLinks", source);
+    let targets = ["fmi3", "fmi-ls-wasm"];
+    for target in targets {
+        let empty_files = render_target_files(&empty.compiled, empty.model_name, target, None)
+            .unwrap_or_else(|err| panic!("{target} should export empty command: {err:#}"));
+        assert!(!empty_files.iter().any(|file| file.path == TERMINALS_FILE));
+
+        let mixed_files = render_target_files(&mixed.compiled, mixed.model_name, target, None)
+            .unwrap_or_else(|err| panic!("{target} should export empty links: {err:#}"));
+        let xml = &mixed_files
+            .iter()
+            .find(|file| file.path == TERMINALS_FILE)
+            .expect("nonempty terminal file")
+            .content;
+        assert!(xml.contains("variableName=\"rendered.position\""), "{xml}");
+        assert!(!xml.contains("linkPose"), "{xml}");
+    }
+
+    let terminal = &mut mixed.compiled.flat.terminal_declarations[0];
+    assert_eq!(terminal.members.len(), 1);
+    terminal.members[0].variable = VarName::new("missing_position");
+    for target in targets {
+        let err = render_target_files(&mixed.compiled, mixed.model_name, target, None)
+            .expect_err("a missing nonempty member must be refused");
+        assert!(format!("{err:#}").contains("member `position` has no FMI variable"));
+    }
+}
+
+#[test]
 fn removed_targets_are_rejected_before_rendering() {
     let fixture = compile_fixture(SMOKE_MODEL, SMOKE_SOURCE);
     for target in [
@@ -858,6 +931,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi3-rmc_isolators.c.jinja <- fmi3/rmc_isolators.c.jinja".to_string(),
             "fmi3-rmc_jacobian.c.jinja <- fmi3/rmc_jacobian.c.jinja".to_string(),
             "fmi3-rmc_rows.c.jinja <- fmi3/rmc_rows.c.jinja".to_string(),
+            "fmi3-terminalsAndIcons.xml.jinja <- fmi3/terminalsAndIcons.xml.jinja".to_string(),
             "galec-c-symbols.jinja <- embedded-c-galec/symbols.jinja".to_string(),
             "galec-clang-format.jinja <- embedded-c-galec/clang_format.jinja".to_string(),
             "galec-kernels.c.jinja <- embedded-c-galec/kernels.c.jinja".to_string(),
