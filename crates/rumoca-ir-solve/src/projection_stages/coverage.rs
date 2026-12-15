@@ -1,10 +1,11 @@
 //! Root coverage follows ordered correlated stages, never parallel row/Y sets.
 
 use super::*;
+use crate::scalar_output_placements::ScalarOutputSegmentRef;
 use crate::{
-    AlgebraicProjectionPlan, ComputeOutputImage, IndexIntervals, ScalarOutputSegment,
-    ScalarProgramOutputPlacement, SolveProblem, validate_indices, validate_projection_block_shape,
-    validate_unique_indices,
+    AlgebraicProjectionPlan, ComputeBlock, ComputeNode, ComputeOutputImage, ComputeOutputPlacement,
+    IndexIntervals, ScalarProgramOutputPlacement, SolveProblem, validate_indices,
+    validate_projection_block_shape, validate_unique_indices,
 };
 use std::ops::ControlFlow;
 
@@ -45,27 +46,19 @@ pub(crate) fn compact_source_rows(
 }
 
 fn placement_rows(entry: &ScalarProgramOutputPlacement) -> IndexIntervals {
-    match entry {
-        ScalarProgramOutputPlacement::Range(range) => IndexIntervals::range(range.start, range.end),
-        ScalarProgramOutputPlacement::Explicit(indices) => {
-            IndexIntervals::of(indices.iter().copied())
-        }
-        ScalarProgramOutputPlacement::Segments(segments) => {
-            segments
-                .iter()
-                .fold(IndexIntervals::default(), |rows, segment| {
-                    let image = match segment {
-                        ScalarOutputSegment::Range(range) => {
-                            IndexIntervals::range(range.start, range.end)
-                        }
-                        ScalarOutputSegment::Explicit(indices) => {
-                            IndexIntervals::of(indices.iter().copied())
-                        }
-                    };
-                    rows.union(&image)
-                })
-        }
-    }
+    entry
+        .segments()
+        .fold(IndexIntervals::default(), |rows, segment| {
+            let image = match segment {
+                ScalarOutputSegmentRef::Range(range) => {
+                    IndexIntervals::range(range.start, range.end)
+                }
+                ScalarOutputSegmentRef::Explicit(indices) => {
+                    IndexIntervals::of(indices.iter().copied())
+                }
+            };
+            rows.union(&image)
+        })
 }
 
 pub(crate) fn validate_root_inventory(
@@ -77,10 +70,22 @@ pub(crate) fn validate_root_inventory(
         .shares_projection_owner(&system.algebraic_projection_plan.blocks);
     let mut rows = IndexIntervals::default();
     let mut targets = IndexIntervals::default();
+    let mut affine_rows = IndexIntervals::default();
     for stage in system.algebraic_projection_plan.blocks.stages() {
         let (stage_rows, stage_targets) = checked_stage_inventory(problem, stage, shared)?;
+        if matches!(stage, ProjectionStage::SingletonAffineRun { .. }) {
+            affine_rows = affine_rows.union(&stage_rows);
+        }
         rows = rows.union(&stage_rows);
         targets = targets.union(&stage_targets);
+    }
+    if !affine_rows.is_empty() {
+        check_affine_writers(&system.residual, "continuous.residual", &affine_rows)?;
+        check_affine_writers(
+            &system.implicit_rhs,
+            "continuous.implicit_rhs",
+            &affine_rows,
+        )?;
     }
     if !shared {
         for row in 0..system.implicit_row_targets.len() {
@@ -128,6 +133,132 @@ pub(crate) fn validate_root_inventory(
         )));
     }
     Ok(())
+}
+
+fn check_affine_writers(
+    source: &ComputeBlock,
+    context: &'static str,
+    affine_rows: &IndexIntervals,
+) -> Result<(), SolveProblemShapeContractError> {
+    let mut claimed = IndexIntervals::default();
+    let result = source
+        .checked_source_view(context)?
+        .visit_output_placements(|placement| {
+            match claim_placement(placement.image(), affine_rows, &mut claimed, context) {
+                Ok(None) => ControlFlow::Continue(()),
+                Ok(Some(index)) => {
+                    ControlFlow::Break(SolveProblemShapeContractError::DuplicateIndex {
+                        context,
+                        index,
+                        span: placement_span(&placement, index),
+                    })
+                }
+                Err(error) => ControlFlow::Break(error),
+            }
+        })?;
+    match result {
+        ControlFlow::Continue(()) => Ok(()),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
+fn claim_placement(
+    image: &ComputeOutputImage<'_>,
+    affine_rows: &IndexIntervals,
+    claimed: &mut IndexIntervals,
+    context: &'static str,
+) -> Result<Option<usize>, SolveProblemShapeContractError> {
+    let mut claim_segment = |segment: ScalarOutputSegmentRef<'_>| match segment {
+        ScalarOutputSegmentRef::Range(range) => claim_rows(
+            claimed,
+            IndexIntervals::range(range.start, range.end),
+            affine_rows,
+        ),
+        ScalarOutputSegmentRef::Explicit(indices) => indices.iter().copied().find(|&row| {
+            if !affine_rows.contains(row) {
+                return false;
+            }
+            let duplicate = claimed.contains(row);
+            claimed.insert(row);
+            duplicate
+        }),
+    };
+    Ok(match image {
+        ComputeOutputImage::Contiguous(range) => {
+            claim_segment(ScalarOutputSegmentRef::Range(range))
+        }
+        ComputeOutputImage::Explicit(indices) => {
+            claim_segment(ScalarOutputSegmentRef::Explicit(indices))
+        }
+        ComputeOutputImage::ProgramRanges(entries) => entries
+            .iter()
+            .flat_map(|entry| entry.segments())
+            .find_map(claim_segment),
+        ComputeOutputImage::Affine {
+            domain,
+            output_map,
+            span,
+            ..
+        } => {
+            let unproved = || {
+                stage_error(&format!(
+                    "cannot prove disjoint {context} affine projection writes at {span:?}"
+                ))
+            };
+            if let Some(range) = output_map
+                .dense_ordered_range(domain)
+                .map_err(|_| unproved())?
+            {
+                return Ok(claim_segment(ScalarOutputSegmentRef::Range(&range)));
+            }
+            let bounds = output_map.output_span(domain).map_err(|_| unproved())?;
+            if IndexIntervals::range(bounds.start, bounds.end)
+                .intersection(affine_rows)
+                .is_empty()
+            {
+                return Ok(None);
+            }
+            let image = output_map
+                .checked_ordinal_image(domain)
+                .map_err(|_| unproved())?
+                .ok_or_else(unproved)?;
+            claim_rows(
+                claimed,
+                IndexIntervals::of_intervals(image.intervals()),
+                affine_rows,
+            )
+        }
+    })
+}
+
+fn claim_rows(
+    claimed: &mut IndexIntervals,
+    image: IndexIntervals,
+    affine_rows: &IndexIntervals,
+) -> Option<usize> {
+    let image = image.intersection(affine_rows);
+    let overlap = claimed.intersection(&image);
+    *claimed = claimed.union(&image);
+    overlap.iter().next()
+}
+
+fn placement_span(
+    placement: &ComputeOutputPlacement<'_>,
+    index: usize,
+) -> Option<rumoca_core::Span> {
+    match placement.node() {
+        ComputeNode::ScalarPrograms(block) => {
+            let local = match placement.image() {
+                ComputeOutputImage::Contiguous(range) => index - range.start,
+                _ => index,
+            };
+            block.span_for_output(local)
+        }
+        ComputeNode::Map { span, .. }
+        | ComputeNode::AffineStencil { span, .. }
+        | ComputeNode::MatMul { span, .. }
+        | ComputeNode::LinSolve { span, .. } => Some(*span),
+    }
 }
 
 fn checked_stage_inventory(

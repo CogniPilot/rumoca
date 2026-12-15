@@ -56,7 +56,7 @@ enum PlacementKind {
 }
 
 impl ScalarProgramOutputPlacement {
-    fn segments(&self) -> impl Iterator<Item = ScalarOutputSegmentRef<'_>> {
+    pub(crate) fn segments(&self) -> impl Iterator<Item = ScalarOutputSegmentRef<'_>> {
         let (single, multiple): (Option<ScalarOutputSegmentRef<'_>>, &[ScalarOutputSegment]) =
             match self {
                 Self::Range(range) => (Some(ScalarOutputSegmentRef::Range(range)), &[]),
@@ -180,7 +180,7 @@ impl ScalarProgramOutputPlacement {
 }
 
 #[derive(Clone, Copy)]
-enum ScalarOutputSegmentRef<'a> {
+pub(crate) enum ScalarOutputSegmentRef<'a> {
     Range(&'a Range<usize>),
     Explicit(&'a [usize]),
 }
