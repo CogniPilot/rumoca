@@ -510,9 +510,8 @@ fn element_variable(variable: &flat::Variable, element: ElementOf<'_>) -> flat::
     }
 }
 
-/// The element at `indices` of an array-valued `expression`: an element of
-/// an array constructor, the value itself for a scalar (an `each`
-/// modification), or the expression indexed.
+/// Select the leading axes of a `fill` before indexing its value:
+/// `fill(v, n)[i, j]` selects `v[j]` (MLS §10.3.3).
 fn element_of(expression: &Expression, indices: &[i64], span: Span) -> Expression {
     match (expression, indices) {
         (_, []) => expression.clone(),
@@ -523,6 +522,22 @@ fn element_of(expression: &Expression, indices: &[i64], span: Span) -> Expressio
                 || indexed(expression, indices, span),
                 |element| element_of(element, rest, span),
             ),
+        (
+            Expression::BuiltinCall {
+                function: BuiltinFunction::Fill,
+                args,
+                ..
+            },
+            _,
+        ) if args.len() > 1 => {
+            let (outer, inner) = indices.split_at(indices.len().min(args.len() - 1));
+            let subscripts: Vec<_> = outer.iter().map(|&i| Subscript::index(i, span)).collect();
+            match super::index_collapse::fill_element(expression, &subscripts, span) {
+                Some(value) if inner.is_empty() => value,
+                Some(value) => element_of(&value, inner, span),
+                None => indexed(expression, indices, span),
+            }
+        }
         (Expression::Literal { .. }, _) => expression.clone(),
         _ => indexed(expression, indices, span),
     }

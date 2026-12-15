@@ -72,7 +72,8 @@ struct ModifierEvalContext<'a> {
 #[derive(Clone, Copy, Default)]
 struct ModifierPrefixes {
     final_: bool,
-    each: bool,
+    /// Number of path parts after the innermost `each`, if any.
+    each_tail: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -136,7 +137,7 @@ pub(super) fn populate_modification_environment(
     for (target_name, mod_expr) in &comp.modifications {
         let prefixes = ModifierPrefixes {
             final_: comp.final_attributes.contains(target_name),
-            each: comp.each_modifications.contains(target_name),
+            each_tail: comp.each_modifications.contains(target_name).then_some(0),
         };
         let mut owners = class_overrides
             .values()
@@ -230,7 +231,7 @@ fn attach_extends_redeclare_class_modifiers(
             NestedModificationFlags {
                 prefixes: ModifierPrefixes {
                     final_: redeclaration.prefixes.final_,
-                    each: redeclaration.prefixes.each,
+                    each_tail: redeclaration.prefixes.each.then_some(0),
                 },
                 each_flags: redeclaration.each_flags,
                 final_flags: redeclaration.final_flags,
@@ -653,7 +654,7 @@ fn insert_scoped_modifier_binding(
             value,
             source,
             source_scope,
-            prefixes.each,
+            prefixes.each_tail.is_some(),
             prefixes.final_,
             level,
         ),
@@ -1191,10 +1192,6 @@ fn process_nested_modifications_recursive(
     mut selected: Option<&mut ClassModifierValues>,
 ) -> InstantiateResult<()> {
     for (idx, nested_mod) in modifications.iter().enumerate() {
-        let nested_prefixes = ModifierPrefixes {
-            each: flags.prefixes.each || flags.each_flags.get(idx).copied().unwrap_or(false),
-            final_: flags.prefixes.final_ || flags.final_flags.get(idx).copied().unwrap_or(false),
-        };
         let (target, nested, value) = match nested_mod {
             ast::Expression::Modification { target, value, .. } => {
                 (target, None, Some(value.as_ref()))
@@ -1212,6 +1209,17 @@ fn process_nested_modifications_recursive(
                 (target, Some(lhs.as_ref()), Some(rhs.as_ref()))
             }
             _ => continue,
+        };
+        let nested_prefixes = ModifierPrefixes {
+            each_tail: if flags.each_flags.get(idx).copied().unwrap_or(false) {
+                Some(0)
+            } else {
+                flags
+                    .prefixes
+                    .each_tail
+                    .map(|tail| tail + target.parts.len())
+            },
+            final_: flags.prefixes.final_ || flags.final_flags.get(idx).copied().unwrap_or(false),
         };
         let mut path = prefix.clone();
         path.parts
@@ -1243,7 +1251,9 @@ fn process_nested_modifications_recursive(
             )?;
         }
         if let Some(value) = value {
-            let binding = nested_modifier_binding(ctx, target, value, nested_ctx, nested_prefixes)?;
+            let mut binding =
+                nested_modifier_binding(ctx, target, value, nested_ctx, nested_prefixes)?;
+            binding.each_tail = nested_prefixes.each_tail.unwrap_or_default();
             if let Some(selection) = selected.as_deref_mut() {
                 selection.bindings.entry(path).or_insert(binding);
             } else {
@@ -1280,7 +1290,7 @@ fn nested_modifier_binding(
         resolved,
         Some(value.clone()),
         nested_ctx.source_scope.clone(),
-        prefixes.each,
+        prefixes.each_tail.is_some(),
         prefixes.final_,
         nested_ctx.level,
     ))

@@ -414,6 +414,12 @@ pub struct ModificationValue {
     pub level: u32,
     /// True if the modification has `each` prefix.
     pub each: bool,
+    /// Number of target parts inside the innermost `each` (MLS §7.2.5).
+    /// In `each c(Q(nominal = m))` this is two, in `c(each Q(nominal = v))`
+    /// one, and in `c(Q(each nominal = s))` zero. This suffix stays the same
+    /// as instantiation strips enclosing components from the target path.
+    #[serde(default)]
+    pub each_tail: usize,
     /// True if the modification has `final` prefix.
     pub final_: bool,
 }
@@ -430,6 +436,7 @@ impl ModificationValue {
             source_scope: None,
             level,
             each: false,
+            each_tail: 0,
             final_: false,
         }
     }
@@ -445,6 +452,7 @@ impl ModificationValue {
             source_scope: None,
             level,
             each,
+            each_tail: 0,
             final_,
         }
     }
@@ -479,8 +487,15 @@ impl ModificationValue {
             source_scope,
             level,
             each,
+            each_tail: 0,
             final_,
         }
+    }
+
+    /// Does `each` inhibit splitting at the first component of this path?
+    /// A prefix on that component itself only covers its enclosing array.
+    pub fn applies_each_at(&self, path: &QualifiedName) -> bool {
+        self.each && self.each_tail < path.parts.len().saturating_sub(1)
     }
 }
 
@@ -606,6 +621,11 @@ pub struct InstanceData {
     pub max: Option<Expression>,
     /// Nominal value attribute.
     pub nominal: Option<Expression>,
+    /// Rank of the attribute value before broadcasting (MLS §7.2.5).
+    /// Absent entries already have the component shape. An `each` value has
+    /// rank zero, and an array type can supply a value of intermediate rank.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub attribute_ranks: IndexMap<String, usize>,
     /// Quantity string attribute.
     pub quantity: Option<String>,
     /// Unit string attribute.
@@ -717,6 +737,7 @@ impl Default for InstanceData {
             min: None,
             max: None,
             nominal: None,
+            attribute_ranks: IndexMap::default(),
             quantity: None,
             unit: None,
             display_unit: None,

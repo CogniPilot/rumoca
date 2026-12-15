@@ -61,12 +61,22 @@ fn public_nested_record_causality_survives_dae_lowering() {
         } else {
             1.25
         };
-        assert!(
-            matches!(flat.variables[&VarName::new("incoming.leaf.values")].start,
+        // The shared start of the array is `fill(value, n)`.
+        let start = flat.variables[&VarName::new("incoming.leaf.values")]
+            .start
+            .as_ref();
+        let Some(rumoca_core::Expression::BuiltinCall {
+            function: rumoca_core::BuiltinFunction::Fill,
+            args,
+            ..
+        }) = start
+        else {
+            panic!("{model}: the start should be a fill: {start:?}");
+        };
+        assert!(matches!(args.first(),
             Some(rumoca_core::Expression::Literal {
                 value: rumoca_core::Literal::Real(value), ..
-            }) if value == expected)
-        );
+            }) if *value == expected));
     }
 }
 

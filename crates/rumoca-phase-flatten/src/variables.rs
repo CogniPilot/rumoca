@@ -439,7 +439,7 @@ fn qualify_variable_attribute(
         .get(attr_name)
         .map(String::as_str)
         .or(ctx.imports.declaration_function_scope.as_deref());
-    Ok(Some(canonicalize_function_calls(
+    let value = canonicalize_function_calls(
         ast_lower::expression_from_ast_with_context(
             &qualified,
             ast_lower::LoweringContext {
@@ -454,7 +454,35 @@ fn qualify_variable_attribute(
         source_scope,
         ctx.tree,
         ctx.class_index,
-    )))
+    );
+    let Some(&rank) = ctx.instance.attribute_ranks.get(attr_name) else {
+        return Ok(Some(value));
+    };
+    let dims = &ctx.instance.dims;
+    let leading = &dims[..dims.len().saturating_sub(rank)];
+    Ok(Some(broadcast_attribute(value, leading, expr.span())))
+}
+
+/// MLS §7.2.5 and §10.3.3: `each` repeats a scalar over every axis.
+/// A value inherited from an array type keeps its own trailing axes.
+fn broadcast_attribute(
+    value: rumoca_core::Expression,
+    leading: &[i64],
+    span: rumoca_core::Span,
+) -> rumoca_core::Expression {
+    use rumoca_core::{BuiltinFunction, Expression, Literal};
+    if leading.is_empty() {
+        return value;
+    }
+    let extents = leading.iter().map(|&dim| Expression::Literal {
+        value: Literal::Integer(dim),
+        span,
+    });
+    Expression::BuiltinCall {
+        function: BuiltinFunction::Fill,
+        args: std::iter::once(value).chain(extents).collect(),
+        span,
+    }
 }
 
 fn qualify_variable_binding(

@@ -60,6 +60,29 @@ fn targets_round_trip_through_the_compiler() {
 }
 
 #[test]
+fn array_attributes_are_broadcast_once_in_every_modelica_target() {
+    let source = "model Scaled
+  parameter Real p = -2;
+  Real x[2](each nominal = abs(p));
+equation
+  der(x) = -x;
+end Scaled;";
+    let compiled = Compiler::new()
+        .model("Scaled")
+        .compile_str(source, "Scaled.mo")
+        .expect("compile");
+    for target in ["flat-modelica", "base-modelica", "dae-modelica"] {
+        let files = render_target_files(&compiled, "Scaled", target, None).expect("render");
+        let text = &files[0].content;
+        assert!(text.contains("nominal = fill("), "{target}: {text}");
+        assert!(
+            !text.contains("each nominal") && !text.contains("fill(fill("),
+            "{target}: {text}"
+        );
+    }
+}
+
+#[test]
 fn targets_are_accepted_by_required_omc() {
     let omc_available = Command::new("omc").arg("--version").output().is_ok();
     if !super::template_runtime_policy::prerequisites_are_available(

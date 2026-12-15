@@ -746,7 +746,7 @@ impl StatementRewriter for CollapseIndexRewriter<'_> {}
 /// the selection is `s` itself when `j = k` and `fill(s, n(j+1), ..., nk)`
 /// otherwise. The selection is exact, so the element of a record array
 /// declared `Complex k[n] = fill(Complex(1, 0), n)` is the constructor call.
-fn fill_element(
+pub(super) fn fill_element(
     base: &rumoca_core::Expression,
     subscripts: &[rumoca_core::Subscript],
     span: rumoca_core::Span,

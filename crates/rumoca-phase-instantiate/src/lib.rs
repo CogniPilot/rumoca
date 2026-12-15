@@ -160,6 +160,8 @@ pub struct ExtractedAttributes {
     pub min: Option<ast::Expression>,
     pub max: Option<ast::Expression>,
     pub nominal: Option<ast::Expression>,
+    /// Rank before broadcasting over the component’s leading dimensions.
+    pub ranks: IndexMap<String, usize>,
     pub source_scopes: IndexMap<String, ast::QualifiedName>,
     pub quantity: Option<String>,
     pub unit: Option<String>,
@@ -1274,6 +1276,7 @@ fn build_instance_data(
         min: args.attrs.min,
         max: args.attrs.max,
         nominal: args.attrs.nominal,
+        attribute_ranks: args.attrs.ranks,
         quantity: args.attrs.quantity,
         unit: args.attrs.unit,
         display_unit: args.attrs.display_unit,
@@ -1426,7 +1429,6 @@ fn instantiate_component(
     validate_final_type_attribute_overrides(tree, type_info.class_def, comp, ctx.mod_env())?;
     let ComponentBindingInfo {
         mut attrs,
-        type_attribute_shapes,
         binding,
         binding_source,
         binding_source_scope,
@@ -1448,7 +1450,7 @@ fn instantiate_component(
     } = type_info;
     let (flow, stream) = component_flow_stream(comp, ctx);
     let (dims, dims_expr) = resolve_component_shape(tree, comp, ctx, overlay, class_def, &scope)?;
-    broadcast_type_attribute_values(&type_attribute_shapes, &dims, &mut attrs);
+    prepare_attribute_broadcasts(&dims, &dims_expr, &mut attrs);
     let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
     let declaration_source_scope = component_declaration_source_scope(ctx, comp);
     let binding_scope_for_record_expansion = binding_scope_for_record_expansion(
@@ -1634,7 +1636,6 @@ fn resolve_component_shape(
 
 struct ComponentBindingInfo {
     attrs: ExtractedAttributes,
-    type_attribute_shapes: TypeAttributeShapes,
     binding: Option<ast::Expression>,
     binding_source: Option<ast::Expression>,
     binding_source_scope: Option<ast::QualifiedName>,
@@ -1666,17 +1667,15 @@ fn prepare_component_binding_info(
         binding_from_modification,
         binding_is_each,
     } = extract_component_attrs_and_binding(comp, ctx.mod_env(), &eval_ctx, imports)?;
-    let type_attribute_shapes = if type_info.is_primitive {
+    if type_info.is_primitive {
         let merge = TypeAttributeMerge {
             ctx,
             comp,
             class_def: type_info.class_def,
             eval_ctx: &eval_ctx,
         };
-        merge_type_hierarchy_attributes(&merge, &mut attrs)?
-    } else {
-        TypeAttributeShapes::default()
-    };
+        merge_type_hierarchy_attributes(&merge, &mut attrs)?;
+    }
     // Sibling component occurrences of this class are still being materialized,
     // so only class-alias selections can be proved for declaration-side
     // expressions here. A member that stays unproven keeps its absent identity
@@ -1722,7 +1721,6 @@ fn prepare_component_binding_info(
     }
     Ok(ComponentBindingInfo {
         attrs,
-        type_attribute_shapes,
         binding,
         binding_source,
         binding_source_scope,
