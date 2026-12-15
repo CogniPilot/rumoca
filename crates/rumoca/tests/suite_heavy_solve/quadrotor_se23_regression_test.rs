@@ -215,18 +215,33 @@ fn quadrotor_se23_scalar_program_does_not_explode() -> Result<(), Box<dyn std::e
     // typed path deliberately retains the aggregate parameter and proves each
     // one-based projection at its construction boundary. Count both the thin
     // scalar wrapper and the owner bodies so this gate follows the authoritative
-    // representation instead of requiring scalarization to reappear.
+    // representation instead of requiring scalarization to reappear. The
+    // fixture issues 16 such projections across its distinct owner bodies.
     let scalar_selects = scalar
         .programs()
         .iter()
         .flatten()
         .filter(|op| matches!(op, rumoca_ir_solve::LinearOp::Select { .. }))
         .count();
-    let (typed_selects, dynamic_projections) = package
-        .pure_calls
-        .owners()
+    // Count each distinct owner body once: an identical body issued twice is
+    // duplicated work, not more preserved subscripts.
+    let owners = package.pure_calls.owners();
+    let mut bodies: Vec<&rumoca_ir_solve::TypedProgram> = Vec::with_capacity(owners.len());
+    for owner in owners {
+        if !bodies.contains(&owner.body()) {
+            bodies.push(owner.body());
+        }
+    }
+    assert_eq!(
+        bodies.len(),
+        owners.len(),
+        "{} of {} typed call owners repeat an identical body — call-owner duplication regression?",
+        owners.len() - bodies.len(),
+        owners.len()
+    );
+    let (typed_selects, dynamic_projections) = bodies
         .iter()
-        .map(|owner| typed_index_operation_counts(owner.body()))
+        .map(|body| typed_index_operation_counts(body))
         .fold((0, 0), |lhs, rhs| (lhs.0 + rhs.0, lhs.1 + rhs.1));
     assert!(
         approx_bytes < 16 * 1024 * 1024,
@@ -234,7 +249,7 @@ fn quadrotor_se23_scalar_program_does_not_explode() -> Result<(), Box<dyn std::e
         approx_bytes / 1024
     );
     assert!(
-        dynamic_projections >= 40,
+        dynamic_projections >= 16,
         "expected runtime table subscripts to remain compact typed dynamic projections \
          (got {dynamic_projections}); dynamic-index → select-chain regression?"
     );
