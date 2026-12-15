@@ -7,7 +7,7 @@
 //! | Structural closure | `structure` | EG001, EG004–EG009 |
 //! | Name | `names` | EG002/EG003, EG010–EG013 |
 //! | Type | `types` | EG014–EG021 |
-//! | Dimensionality | `dims` | EG022–EG025, EG040 |
+//! | Dimensionality | `dims` | EG022–EG025, EG040–EG042 |
 //! | Termination | `termination` | EG026–EG028 |
 //! | Side-effect | `effects` | EG029–EG033 |
 //! | Signals | `signals` | EG034–EG039 |
@@ -55,7 +55,7 @@ pub use navigate::{SymbolInfo, symbol_at};
 ///
 /// # Errors
 ///
-/// Returns the non-empty list of [`GalecError`] findings (codes EG001–EG040)
+/// Returns the non-empty list of [`GalecError`] findings (codes EG001–EG042)
 /// when the block violates structural closure or any semantic analysis.
 pub fn validate(block: &Block) -> Result<(), Vec<GalecError>> {
     let ctx = context::BlockContext::new(block);

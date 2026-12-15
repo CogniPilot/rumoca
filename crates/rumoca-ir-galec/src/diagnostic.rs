@@ -129,7 +129,7 @@ impl std::fmt::Display for TypeMismatchDetail {
 /// GALEC language errors with stable `EG0xx` codes.
 ///
 /// Structural closure emits EG001–EG009 before the six semantic analyses add
-/// EG010–EG040. Every finding reuses [`Location`].
+/// EG010–EG042. Every finding reuses [`Location`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum GalecError {
     /// GAL-019 / trap T7: only finite Real literals have a conformant
