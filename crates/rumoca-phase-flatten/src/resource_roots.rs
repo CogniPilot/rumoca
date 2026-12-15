@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rumoca_eval_flat::translation_reads::ResourceRoots;
+use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_ir_ast as ast;
 
 /// The resource directory of every package of the class tree.

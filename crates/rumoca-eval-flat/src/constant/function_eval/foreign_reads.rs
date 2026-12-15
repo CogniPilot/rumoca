@@ -1,11 +1,13 @@
 //! Executing a cataloged foreign file reader as a function body (SPEC_0040
 //! FLAT-C06).
 
+use rumoca_core::foreign_read::{ReadArgument, ReadElement};
+use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{Expression, Function};
 
 use super::{EvalError, EvalState, FunctionEnv, Value, eval_expr_in_function};
 use crate::constant::EvalEnvironment;
-use crate::translation_reads::{ReadArgument, ReadElement, ResourceRoots, TranslationRead};
+use crate::translation_reads::TranslationRead;
 
 /// The catalog row an external function's body is, when the environment
 /// evaluates parameter bindings at translation.

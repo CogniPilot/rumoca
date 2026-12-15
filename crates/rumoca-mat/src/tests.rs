@@ -210,3 +210,42 @@ fn hdf5_files_are_refused() {
     file[124..126].copy_from_slice(&0x0200_u16.to_le_bytes());
     assert_eq!(read_matrix(&file, NAME), Err(MatError::Hdf5));
 }
+
+#[test]
+fn level4_writer_stores_non_square_real_matrices_in_column_order() {
+    use crate::level4_write::encode_level4_matrix;
+
+    let bytes = encode_level4_matrix("velocity", 2, 3, &[1.0, -0.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    let header: Vec<_> = [0_i32, 2, 3, 0, 9]
+        .into_iter()
+        .flat_map(i32::to_le_bytes)
+        .collect();
+    assert_eq!(&bytes[..20], header.as_slice());
+    assert_eq!(&bytes[20..29], b"velocity\0");
+    let result = read_matrix(&bytes, "velocity").unwrap();
+    assert_eq!((result.rows(), result.cols()), (2, 3));
+    assert_eq!(result.column_major(), [1.0, 4.0, -0.0, 5.0, 3.0, 6.0]);
+    assert_eq!(result.column_major()[2].to_bits(), (-0.0_f64).to_bits());
+}
+
+#[test]
+fn level4_writer_checks_name_shape_and_file_header_extents() {
+    use crate::level4_write::{MatEncodeError, encode_level4_matrix};
+
+    assert_eq!(
+        encode_level4_matrix("bad\0name", 1, 1, &[0.0]),
+        Err(MatEncodeError::InvalidName),
+    );
+    assert_eq!(
+        encode_level4_matrix("velocity", 1, 2, &[0.0]),
+        Err(MatEncodeError::ShapeMismatch),
+    );
+    assert_eq!(
+        encode_level4_matrix("velocity", i32::MAX as usize + 1, 0, &[]),
+        Err(MatEncodeError::TooLarge),
+    );
+    let empty = encode_level4_matrix("empty", 0, 3, &[]).unwrap();
+    let result = read_matrix(&empty, "empty").unwrap();
+    assert_eq!((result.rows(), result.cols()), (0, 3));
+    assert!(result.column_major().is_empty());
+}

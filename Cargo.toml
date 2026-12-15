@@ -17,6 +17,7 @@ members = [
     "crates/rumoca-test-msl",
     "crates/rumoca-msl-quality",
     "crates/rumoca-core",
+    "crates/rumoca-mat",
     "crates/rumoca-contracts",
     # Executable reference semantics (SPEC_0037 verification track)
     "crates/rumoca-reference",
@@ -102,6 +103,7 @@ rumoca = { path = "crates/rumoca", default-features = false }
 rumoca-worker = { path = "crates/rumoca-worker" }
 rumoca-allocator = { path = "crates/rumoca-allocator" }
 rumoca-core = { path = "crates/rumoca-core" }
+rumoca-mat = { path = "crates/rumoca-mat" }
 rumoca-contracts = { path = "crates/rumoca-contracts" }
 rumoca-reference = { path = "crates/rumoca-reference" }
 rumoca-ir-dae = { path = "crates/rumoca-ir-dae" }

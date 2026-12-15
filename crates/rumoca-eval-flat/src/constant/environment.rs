@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::{DeferredParameterSource, EvalContext, Function, Value};
-use crate::translation_reads::ResourceRoots;
+use rumoca_core::resource_roots::ResourceRoots;
 
 /// Values and definitions available to constant expression evaluation.
 ///

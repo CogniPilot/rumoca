@@ -4564,10 +4564,10 @@ dependencies = [
 name = "rumoca-eval-flat"
 version = "0.11.1"
 dependencies = [
- "flate2",
  "indexmap 2.14.0",
  "rumoca-core",
  "rumoca-ir-flat",
+ "rumoca-mat",
  "rustc-hash 2.1.3",
  "thiserror 2.0.18",
  "tracing",
@@ -4747,6 +4747,13 @@ dependencies = [
 [[package]]
 name = "rumoca-macros"
 version = "0.11.1"
+
+[[package]]
+name = "rumoca-mat"
+version = "0.11.1"
+dependencies = [
+ "flate2",
+]
 
 [[package]]
 name = "rumoca-msl-quality"

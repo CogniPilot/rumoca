@@ -33,7 +33,7 @@ Each row requires `external "C"`, its exact symbol, the ordered argument types a
 | `ModelicaIO_writeRealMatrix` | Accept the Boolean return form `success = symbol(fileName, matrixName, matrix, size(matrix, 1), size(matrix, 2), append, format)`. Admit proved `append=false` and `format="4"`. Encode one named rank-two Real matrix at the evaluated path in MAT v4 overwrite mode. The row and column operands agree with the actual descriptor, and data is written in MAT column order. Return `true` on success. If the destination cannot be created or its matrix cannot be written, fail initialization at the writer call, matching MSL 4.1.0's fatal error. | Failure belongs to the writer operation. |
 | `ModelicaInternal_print` | Accept the existing two-String interface with the empty filename, including its declared default. Render the typed message at the operation and report it once in the run's timed diagnostics. | The print follows preceding operations and their assertions. |
 
-The current reader interface is defined by `TranslationRead::interface`, `TranslationRead::returns` and `TranslationRead::from_external` in `crates/rumoca-eval-flat/src/translation_reads/mod.rs`. The current decoder is `read_matrix(bytes: &[u8], name: &str) -> Result<MatMatrix, MatError>` in `crates/rumoca-eval-flat/src/translation_reads/mat.rs`.
+The MAT reader interface is shared by translation and DAE through `rumoca_core::foreign_read::MatRead`. DAE construction checks the ordered argument types, output shapes and return form, and derives the checked reader identity again on wire replay. The phase-independent codec is `rumoca_mat`, and `rumoca_core::resource_roots::ResourceRoots` resolves the caller's loaded package roots. The caller owns file access.
 
 ### Acceptance evidence
 

@@ -11,10 +11,11 @@
 //! MLS §13.5 URI names the resource the URI resolves to, as the tool's
 //! `ModelicaServices` resolves it; any other name has the C meaning.
 
-mod mat;
 mod resources;
 
-pub use resources::ResourceRoots;
+use rumoca_core::foreign_read::{MatRead, ReadArgument, ReadElement};
+use rumoca_core::resource_roots::ResourceRoots;
+use rumoca_mat as mat;
 
 use crate::constant::Value;
 
@@ -32,28 +33,6 @@ pub enum TranslationRead {
     StringsCompare,
     /// `result = ModelicaStrings_length(string)`: `strlen`, the number of bytes.
     StringsLength,
-}
-
-/// The Modelica type of one value crossing a reader's interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadElement {
-    String,
-    Integer,
-    Real,
-    Boolean,
-    /// An enumeration, by its literals in ordinal order; the value crosses the
-    /// interface as its one-based ordinal.
-    Enumeration(&'static [&'static str]),
-}
-
-/// One ordered external argument position of a reader's interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadArgument {
-    /// An argument expression the reader reads.
-    Input(ReadElement),
-    /// An output formal of the function the reader writes, of the element
-    /// type and rank given.
-    Output(ReadElement, usize),
 }
 
 /// Why a reader produced no result.
@@ -85,8 +64,8 @@ impl std::fmt::Display for TranslationReadError {
 
 impl std::error::Error for TranslationReadError {}
 
-use ReadArgument::{Input, Output};
-use ReadElement::{Boolean, Integer, Real};
+use ReadArgument::Input;
+use ReadElement::{Boolean, Integer};
 
 impl TranslationRead {
     /// The catalog row of an external declaration, identified by its exact
@@ -95,10 +74,14 @@ impl TranslationRead {
         if language != "C" {
             return None;
         }
+        if let Some(read) = MatRead::from_external(language, entry_point) {
+            return Some(match read {
+                MatRead::MatrixSizes => Self::ReadMatrixSizes,
+                MatRead::RealMatrix => Self::ReadRealMatrix,
+            });
+        }
         [
             Self::FullPathName,
-            Self::ReadMatrixSizes,
-            Self::ReadRealMatrix,
             Self::StringsCompare,
             Self::StringsLength,
         ]
@@ -110,8 +93,8 @@ impl TranslationRead {
     pub const fn entry_point(self) -> &'static str {
         match self {
             Self::FullPathName => "ModelicaInternal_fullPathName",
-            Self::ReadMatrixSizes => "ModelicaIO_readMatrixSizes",
-            Self::ReadRealMatrix => "ModelicaIO_readRealMatrix",
+            Self::ReadMatrixSizes => MatRead::MatrixSizes.entry_point(),
+            Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",
             Self::StringsLength => "ModelicaStrings_length",
         }
@@ -122,15 +105,8 @@ impl TranslationRead {
         const STRING: ReadArgument = Input(ReadElement::String);
         match self {
             Self::FullPathName => &[STRING],
-            Self::ReadMatrixSizes => &[STRING, STRING, Output(Integer, 1)],
-            Self::ReadRealMatrix => &[
-                STRING,
-                STRING,
-                Output(Real, 2),
-                Input(Integer),
-                Input(Integer),
-                Input(Boolean),
-            ],
+            Self::ReadMatrixSizes => MatRead::MatrixSizes.interface(),
+            Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
             Self::StringsCompare => &[STRING, STRING, Input(Boolean)],
             Self::StringsLength => &[STRING],
         }
@@ -167,8 +143,8 @@ impl TranslationRead {
             (Self::ReadMatrixSizes, [Value::String(file), Value::String(name)]) => {
                 let matrix = self.read(file, name, resources)?;
                 Ok(vec![Value::Array(vec![
-                    Value::Integer(extent(matrix.rows)),
-                    Value::Integer(extent(matrix.cols)),
+                    Value::Integer(extent(matrix.rows())),
+                    Value::Integer(extent(matrix.cols())),
                 ])])
             }
             (
@@ -182,13 +158,13 @@ impl TranslationRead {
                 ],
             ) => {
                 let matrix = self.read(file, name, resources)?;
-                let shape = format!("\"{name}({},{})\"", matrix.rows, matrix.cols);
-                if usize::try_from(*rows).ok() != Some(matrix.rows) {
+                let shape = format!("\"{name}({},{})\"", matrix.rows(), matrix.cols());
+                if usize::try_from(*rows).ok() != Some(matrix.rows()) {
                     return Err(failure(format!(
                         "Cannot read {rows} rows of array {shape} from file \"{file}\""
                     )));
                 }
-                if usize::try_from(*cols).ok() != Some(matrix.cols) {
+                if usize::try_from(*cols).ok() != Some(matrix.cols()) {
                     return Err(failure(format!(
                         "Cannot read {cols} columns of array {shape} from file \"{file}\""
                     )));
@@ -285,11 +261,11 @@ fn extent(value: usize) -> i64 {
 /// The Modelica row-major array of a column-major matrix.
 fn row_major(matrix: &mat::MatMatrix) -> Value {
     Value::Array(
-        (0..matrix.rows)
+        (0..matrix.rows())
             .map(|row| {
                 Value::Array(
-                    (0..matrix.cols)
-                        .map(|col| Value::Real(matrix.column_major[col * matrix.rows + row]))
+                    (0..matrix.cols())
+                        .map(|col| Value::Real(matrix.column_major()[col * matrix.rows() + row]))
                         .collect(),
                 )
             })

@@ -332,7 +332,7 @@ Tier 6 — Binary & bindings: rumoca, bind-python, bind-wasm, contracts; std-onl
 Tier 5 — Integration/runtime: codec/input/solver/sim/opt/viz/tool-lsp families; std-only tool-build-info
 Tier 4 — Orchestration: rumoca-compile, tool-fmt, tool-lint
 Tier 3 — Phases & evaluation: rumoca-phase-*, rumoca-eval-*
-Tier 2 — IR data: rumoca-ir-*
+Tier 2 — IR and data formats: rumoca-ir-*, rumoca-mat
 Tier 1 — Foundation: rumoca-core
 ```
 

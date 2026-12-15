@@ -14,7 +14,7 @@ use super::errors::EvalError;
 use super::expr_eval::eval_expr_with_span;
 use super::value::Value;
 use super::{DeferredParameterSource, EvalEnvironment, Expression, Function};
-use crate::translation_reads::ResourceRoots;
+use rumoca_core::resource_roots::ResourceRoots;
 
 /// One comprehension iterator bound to its current value over an outer scope.
 struct BinderScope<'scope> {

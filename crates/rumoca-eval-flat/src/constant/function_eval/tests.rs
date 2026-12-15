@@ -1674,7 +1674,7 @@ fn full_path_name_function() -> Function {
 /// An environment of a translation that evaluates parameter bindings.
 struct TranslationEnvironment {
     values: EvalContext,
-    resources: crate::translation_reads::ResourceRoots,
+    resources: rumoca_core::resource_roots::ResourceRoots,
 }
 
 impl EvalEnvironment for TranslationEnvironment {
@@ -1698,7 +1698,7 @@ impl EvalEnvironment for TranslationEnvironment {
         self.values.deferred_parameter(name)
     }
 
-    fn translation_resources(&self) -> Option<&crate::translation_reads::ResourceRoots> {
+    fn translation_resources(&self) -> Option<&rumoca_core::resource_roots::ResourceRoots> {
         Some(&self.resources)
     }
 }
@@ -1721,7 +1721,7 @@ fn a_cataloged_reader_runs_only_in_a_translation_environment() {
     );
     let translation = TranslationEnvironment {
         values: EvalContext::new(),
-        resources: crate::translation_reads::ResourceRoots::new(),
+        resources: rumoca_core::resource_roots::ResourceRoots::new(),
     };
     // Apart from its resource roots, the translation environment reads the
     // inventories of its evaluation context.
