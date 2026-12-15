@@ -6,6 +6,7 @@ mod dependent_formals;
 mod derivatives;
 mod expression_rules;
 mod integer_bounds;
+pub(in crate::construction) mod mat_read;
 mod record_fields;
 mod runtime_record_fields;
 mod specialization_key;

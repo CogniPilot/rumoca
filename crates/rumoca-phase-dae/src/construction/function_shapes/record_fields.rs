@@ -76,7 +76,13 @@ pub(super) fn bind_record_fields(
         })?;
         let argument = if parent == record {
             field_ordinal += 1;
-            arguments.and_then(|args| args.get(field_ordinal - 1))
+            arguments
+                .and_then(|args| args.get(field_ordinal - 1))
+                .or_else(|| {
+                    sources
+                        .filter(|_| !declaration_value && has_colon(field))
+                        .and_then(|source| assigned_field_operand(source.body, value, field))
+                })
         } else {
             None
         };
@@ -158,15 +164,20 @@ fn field_waits_for_local(
     constructor: Option<ConstructorFieldSources<'_>>,
     sources: Option<RecordFieldSources<'_>>,
 ) -> bool {
-    let Some((_, Some(assignments), ordinal)) = constructor.filter(|_| has_colon(field)) else {
+    let Some((argument, assignments, ordinal)) = constructor.filter(|_| has_colon(field)) else {
         return false;
     };
     let Some(pending) = sources.and_then(|source| source.pending_locals) else {
         return false;
     };
-    assignments
-        .iter()
-        .filter_map(|arguments| arguments.get(ordinal - 1))
+    argument
+        .into_iter()
+        .chain(
+            assignments
+                .into_iter()
+                .flatten()
+                .filter_map(|arguments| arguments.get(ordinal - 1)),
+        )
         .flat_map(constructor_operand_parts)
         .filter_map(whole_value_reference)
         .filter_map(rumoca_core::Reference::root_def_id)
@@ -242,6 +253,57 @@ pub(super) fn has_colon(field: &rumoca_core::FunctionParam) -> bool {
         .shape_expr
         .iter()
         .any(|axis| matches!(axis, Subscript::Colon { .. }))
+}
+
+/// A single top-level whole-field write can size that field. Flat reconstructs
+/// a record after its member temporaries have been assigned, so writes to
+/// sibling fields do not invalidate the checked extent of this member.
+fn assigned_field_operand<'a>(
+    statements: &'a [rumoca_core::Statement],
+    record: &rumoca_core::FunctionParam,
+    field: &rumoca_core::FunctionParam,
+) -> Option<&'a Expression> {
+    use rumoca_core::Statement;
+
+    // A declaration binding is another producer of the whole record.
+    if record.default.is_some() {
+        return None;
+    }
+    let record_id = record.def_id?;
+    let field_id = field.def_id?;
+    let operand = statements.iter().find_map(|statement| {
+        let Statement::Assignment { comp, value, .. } = statement else {
+            return None;
+        };
+        let [owner, member] = comp.parts() else {
+            return None;
+        };
+        (owner.def_id == record_id
+            && member.def_id == field_id
+            && owner.subs.is_empty()
+            && member.subs.is_empty())
+        .then_some(value)
+    })?;
+    let can_write_field = |target: &rumoca_core::ComponentReference| match target.parts() {
+        [owner] => owner.def_id == record_id,
+        [owner, member, ..] => owner.def_id == record_id && member.def_id == field_id,
+        [] => false,
+    };
+    let mut writes = 0;
+    super::value_relevance::for_each_statement(statements, &mut |statement| {
+        writes += match statement {
+            Statement::Assignment { comp, .. } | Statement::Reinit { variable: comp, .. } => {
+                usize::from(can_write_field(comp))
+            }
+            Statement::FunctionCall { outputs, .. } => outputs
+                .iter()
+                .flatten()
+                .filter(|target| can_write_field(target))
+                .count(),
+            _ => 0,
+        };
+    });
+    (writes == 1).then_some(operand)
 }
 
 /// Use operands from the declared constructor. A nested writer or a field
@@ -321,4 +383,67 @@ fn assigned_field_shape(
         shape = Some(actual);
     }
     Ok(shape)
+}
+
+#[cfg(test)]
+mod assignment_tests {
+    use super::*;
+    use rumoca_core::{
+        ComponentRefPart, ComponentReference, EffectiveType, SourceMap, Statement, TypeId,
+    };
+
+    #[test]
+    fn a_single_field_assignment_sizes_only_its_own_record_member() {
+        let mut sources = SourceMap::new();
+        let source = sources.add("mesh_fields.mo", "mesh.points := data;");
+        let span = Span::from_offsets(source, 0, 20);
+        let parameter = |name, id: u64| {
+            let value_type =
+                EffectiveType::new(TypeId::new(1), TypeId::new(1), Vec::new()).unwrap();
+            let mut value = rumoca_core::FunctionParam::new(name, "Real", value_type, span);
+            value.def_id = Some(DefId::new(id));
+            value
+        };
+        let record = parameter("mesh", 1);
+        let points = parameter("points", 2);
+        let sibling = parameter("faces", 3);
+        let data = Expression::VarRef {
+            name: rumoca_core::Reference::new("data"),
+            subscripts: Vec::new(),
+            span,
+        };
+        let assignment = |target: &rumoca_core::FunctionParam| Statement::Assignment {
+            comp: ComponentReference::construct(
+                false,
+                span,
+                [&record, target]
+                    .into_iter()
+                    .map(|part| ComponentRefPart {
+                        ident: part.name.clone(),
+                        span,
+                        subs: Vec::new(),
+                        def_id: part.def_id.unwrap(),
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+            value: data.clone(),
+            span,
+        };
+        let mut body = vec![
+            assignment(&points),
+            Statement::For {
+                indices: Vec::new(),
+                equations: vec![assignment(&sibling)],
+                span,
+            },
+        ];
+        assert_eq!(assigned_field_operand(&body, &record, &points), Some(&data));
+        assert!(assigned_field_operand(&body, &record, &sibling).is_none());
+        let mut initialized = record.clone();
+        initialized.default = Some(data.clone());
+        assert!(assigned_field_operand(&body, &initialized, &points).is_none());
+        body.push(assignment(&points));
+        assert!(assigned_field_operand(&body, &record, &points).is_none());
+    }
 }

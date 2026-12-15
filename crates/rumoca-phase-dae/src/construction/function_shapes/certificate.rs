@@ -104,6 +104,9 @@ fn runtime_result_axes(
     assigned: &HashSet<String>,
     values: &ShapeEnvironment,
 ) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+    if let Some(axes) = super::mat_read::reader_result_axes(flat, function, output, values)? {
+        return Ok(Some(axes));
+    }
     let matched =
         runtime_record_fields::matching_fill_result_axes(flat, function, output, assigned, values)?;
     if matched.is_some() {

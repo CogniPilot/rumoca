@@ -19,6 +19,8 @@ pub(in crate::construction) struct ExternalFunctionPlan {
 pub(in crate::construction) enum ExternalArgumentPlan {
     /// Ordinal into `Function::external.args` of a closed input expression.
     Input(usize),
+    /// A MAT reader ABI size taken from the checked output declaration.
+    MatExtent(Expression),
     /// Declared output the foreign body writes at this ABI position.
     Output(VarName),
 }
@@ -52,27 +54,8 @@ pub(super) fn validate_external_function(
         )
     })?;
     let symbol = external_symbol(function, external)?;
-    let input_roles = external_input_roles(function, context.flat);
-    let mut produced: HashMap<VarName, Span> = HashMap::new();
-    let mut arguments = Vec::with_capacity(external.args.len());
-    for (ordinal, argument) in external.args.iter().enumerate() {
-        match declared_output(function, argument) {
-            Some(output) => {
-                record_produced_output(&mut produced, &output, function, function.span)?;
-                arguments.push(ExternalArgumentPlan::Output(output));
-            }
-            None => {
-                reject_mutable_value_argument(function, argument)?;
-                validate_function_expression_with_roles(
-                    argument,
-                    &input_roles,
-                    context.flat,
-                    context.shapes,
-                )?;
-                arguments.push(ExternalArgumentPlan::Input(ordinal));
-            }
-        }
-    }
+    let mut produced = HashMap::new();
+    let arguments = validate_external_arguments(function, external, context, &mut produced)?;
     let result = match &external.output_name {
         Some(name) => {
             let output = VarName::new(name);
@@ -129,6 +112,50 @@ pub(super) fn validate_external_function(
         result,
         linkage: external_linkage(function, external)?,
     })
+}
+
+fn validate_external_arguments(
+    function: &rumoca_core::Function,
+    external: &rumoca_core::ExternalFunction,
+    context: FunctionValidationContext<'_>,
+    produced: &mut HashMap<VarName, Span>,
+) -> Result<Vec<ExternalArgumentPlan>, ToDaeError> {
+    let input_roles = external_input_roles(function, context.flat);
+    let mut arguments = Vec::with_capacity(external.args.len());
+    let mat_extents =
+        super::super::function_shapes::mat_read::mat_output_extents(context.flat, function);
+    for (ordinal, argument) in external.args.iter().enumerate() {
+        if let Some(extent) = mat_extents
+            .as_ref()
+            .and_then(|extents| ordinal.checked_sub(3).and_then(|axis| extents.get(axis)))
+        {
+            validate_function_expression_with_roles(
+                extent,
+                &input_roles,
+                context.flat,
+                context.shapes,
+            )?;
+            arguments.push(ExternalArgumentPlan::MatExtent((*extent).clone()));
+            continue;
+        }
+        match declared_output(function, argument) {
+            Some(output) => {
+                record_produced_output(produced, &output, function, function.span)?;
+                arguments.push(ExternalArgumentPlan::Output(output));
+            }
+            None => {
+                reject_mutable_value_argument(function, argument)?;
+                validate_function_expression_with_roles(
+                    argument,
+                    &input_roles,
+                    context.flat,
+                    context.shapes,
+                )?;
+                arguments.push(ExternalArgumentPlan::Input(ordinal));
+            }
+        }
+    }
+    Ok(arguments)
 }
 
 /// MLS §12.9: the entry point is the exact declared external name.

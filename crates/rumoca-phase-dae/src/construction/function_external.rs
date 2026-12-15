@@ -23,30 +23,33 @@ pub(super) fn define_external_function<'dae>(
     let provenance = dae::DaeProvenance::source(function.span)?;
     let mut arguments = Vec::with_capacity(plan.arguments.len());
     for argument in &plan.arguments {
-        arguments.push(match argument {
-            ExternalArgumentPlan::Input(ordinal) => {
-                let source = &external.args[*ordinal];
-                let lowered = lower_expression_scoped(
-                    construction,
-                    LoweringSymbols {
-                        coordinates,
-                        functions,
-                        shapes,
-                        function_body: None,
-                        values: None,
-                        owner_clock: None,
-                        source_comprehension_binders: None,
-                    },
-                    &HashMap::new(),
-                    source,
-                    None,
-                )?;
-                dae::ExternalArgument::Input(lowered)
-            }
+        let source = match argument {
+            ExternalArgumentPlan::Input(ordinal) => &external.args[*ordinal],
+            ExternalArgumentPlan::MatExtent(expression) => expression,
             ExternalArgumentPlan::Output(name) => {
-                dae::ExternalArgument::Output(function_value_coordinate(coordinates, name))
+                arguments.push(dae::ExternalArgument::Output(function_value_coordinate(
+                    coordinates,
+                    name,
+                )));
+                continue;
             }
-        });
+        };
+        let lowered = lower_expression_scoped(
+            construction,
+            LoweringSymbols {
+                coordinates,
+                functions,
+                shapes,
+                function_body: None,
+                values: None,
+                owner_clock: None,
+                source_comprehension_binders: None,
+            },
+            &HashMap::new(),
+            source,
+            None,
+        )?;
+        arguments.push(dae::ExternalArgument::Input(lowered));
     }
     let result = plan
         .result
