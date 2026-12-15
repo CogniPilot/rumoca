@@ -50,11 +50,14 @@ pub(super) fn lower_expression<'p>(
             lower_binary(builder, scope, env, *op, lhs, rhs, span)
         }
         // GAL-033: a bounded selection is GALEC's static-subscript spelling of
-        // one runtime element read. Solve keeps that read, not the chain.
-        Expression::If(if_expression) => match if_expression.bounded_selection_correlation() {
-            Some(selection) => {
-                lower_bounded_selection(builder, scope, env, selection, if_expression, span)
-            }
+        // one runtime element read. Solve keeps that read, not the chain. A
+        // one-candidate selection has no branch and never reaches Solve: the
+        // package refuses a branchless if-expression (EG009).
+        Expression::If(if_expression) => match if_expression
+            .bounded_selection_correlation()
+            .and_then(|selection| whole_aggregate_selection(scope, selection))
+        {
+            Some(place) => lower_bounded_selection(builder, scope, env, place, if_expression, span),
             None => lower_if_expression(builder, scope, env, if_expression, span),
         },
         Expression::Call(call) => lower_call(builder, scope, env, call, span),
@@ -107,21 +110,35 @@ fn lower_reference<'p>(
     builder.project_element_dynamic(value, &indices, span)
 }
 
-/// A bounded selection as one `select_element`: the selected element when
-/// every runtime coordinate is in range, and otherwise the selection's
-/// fallback (its `else` value), exactly as the checked GALEC chain answers
-/// for every coordinate, in range or not, without a fault.
+/// The variable a bounded selection reads when its extents are exactly the
+/// variable's declared dimensions, so the selection covers every element
+/// and no other. Only then is "the element at the runtime coordinates, else
+/// the fallback" the chain's answer for every coordinate: with smaller
+/// extents an in-range coordinate past them selects the fallback in the
+/// chain but a real element of the variable.
+fn whole_aggregate_selection<'r>(
+    scope: &MethodScope<'_>,
+    selection: &'r BoundedSelection,
+) -> Option<(VarId, &'r [Expression])> {
+    let place = scope.resolve_place(selection.reference()).ok()?;
+    (scope.value_type(place.0).dimensions() == selection.extents()).then_some(place)
+}
+
+/// A bounded selection over a whole aggregate as one `select_element`: the
+/// selected element when every runtime coordinate is in range, and otherwise
+/// the selection's fallback (its `else` value), exactly as the checked GALEC
+/// chain answers for every coordinate, in range or not, without a fault. The
+/// chain's first condition already compares every runtime subscript (Solve's
+/// `and` is not short-circuit), so reading them once evaluates nothing the
+/// chain did not.
 fn lower_bounded_selection<'p>(
     builder: &mut TypedProgramBuilder<'p>,
     scope: &MethodScope<'_>,
     env: &mut Env<'p>,
-    selection: &BoundedSelection,
+    (id, subscripts): (VarId, &[Expression]),
     if_expression: &IfExpression,
     span: Span,
 ) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
-    let (id, subscripts) = scope
-        .resolve_place(selection.reference())
-        .map_err(|_| SolveProgramConstructionError::InvalidRegion { provenance: span })?;
     let aggregate = env.read(builder, scope, id, span)?;
     let indices = lower_indices(builder, scope, env, subscripts, span)?;
     let fallback = lower_expression(builder, scope, env, &if_expression.else_value, span)?;

@@ -1,3 +1,4 @@
+mod bounded_selection;
 mod coverage_regressions;
 
 use super::*;
@@ -1192,106 +1193,6 @@ fn an_unselected_integer_arm_does_not_overflow() {
         rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
             .is_err()
     );
-}
-
-/// `y := table[k]` for an unguarded runtime `k`, spelled as GALEC's bounded
-/// selection: an out-of-range `k` selects the fallback, the last element.
-fn table_lookup() -> Block {
-    let mut block = Block::new(n("TableLookup"));
-    let k = VariableDeclaration::scalar(ScalarType::Integer, n("k"));
-    block.interface = vec![
-        InterfaceVariable {
-            kind: InterfaceKind::Input,
-            decl: k,
-            start: None,
-        },
-        InterfaceVariable {
-            kind: InterfaceKind::Output,
-            decl: real_decl(n("y")),
-            start: None,
-        },
-        InterfaceVariable {
-            kind: InterfaceKind::TunableParameter,
-            decl: real_decl(n("period")),
-            start: Some(r(0.01)),
-        },
-    ];
-    block.protected = vec![ProtectedEntity {
-        kind: ProtectedKind::State,
-        decl: dims(real_decl(n("table")), &[3]),
-        start: None,
-    }];
-    block.startup.statements = vec![
-        plain(
-            state("table"),
-            Expression::Array(vec![r(10.0), r(20.0), r(30.0)]),
-        ),
-        plain(state("y"), r(0.0)),
-    ];
-    let selection = IfExpression::bounded_selection(element("table", vec![sref("k")]), vec![3])
-        .expect("a one-axis runtime selection");
-    block.do_step.statements = vec![plain(state("y"), Expression::If(selection))];
-    respan(&mut block);
-    block
-}
-
-#[test]
-fn a_bounded_selection_lowers_to_one_element_selection() {
-    use rumoca_eval_galec::{Evaluator, IntegerDomain, Value};
-    use rumoca_ir_solve::SolveBlockMethodKind;
-
-    let package = AlgorithmCodePackage::construct(table_lookup(), vec![None; 4], "period")
-        .expect("the lookup validates");
-    let solve = lower_algorithm_block(&package, binary64()).expect("refined");
-    let program = format!("{:?}", solve.do_step().program());
-    // One selection; the only other element read is the fallback `table[3]`.
-    assert_eq!(program.matches("SelectElement").count(), 1, "{program}");
-    assert_eq!(
-        program.matches("ProjectElementDynamic").count(),
-        1,
-        "{program}"
-    );
-    assert!(!program.contains("Conditional"), "{program}");
-    assert!(!program.contains("Compare"), "{program}");
-
-    let checked =
-        rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
-            .unwrap();
-    let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
-    let names = ["k", "y", "period"];
-    let mut state = vec![None; solve.slots().len()];
-    let set_k = |state: &mut Vec<Option<rumoca_eval_solve::TypedValue>>,
-                 oracle: &mut Evaluator<'_>,
-                 k: i64| {
-        let value = SolveValue::integer(binary64(), k).unwrap();
-        oracle.set_state("k", Value::Integer(k)).unwrap();
-        state[0] = Some(
-            rumoca_eval_solve::TypedValue::construct(
-                value.value_type().clone(),
-                vec![value.kind()],
-            )
-            .unwrap(),
-        );
-    };
-    set_k(&mut state, &mut oracle, 1);
-    oracle.set_state("period", Value::Real(0.01)).unwrap();
-    state[2] = Some(real64(0.01));
-    oracle.startup().unwrap();
-    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
-        .unwrap();
-    for k in [1, 2, 3, 0, 4, -7] {
-        set_k(&mut state, &mut oracle, k);
-        oracle.do_step().unwrap();
-        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
-            .unwrap();
-        for (slot, name) in names.iter().enumerate() {
-            assert_eq!(
-                solve_bits(state[slot].as_ref()),
-                oracle_bits(oracle.state(name).unwrap()),
-                "k = {k}: {name}"
-            );
-        }
-    }
 }
 
 #[test]
