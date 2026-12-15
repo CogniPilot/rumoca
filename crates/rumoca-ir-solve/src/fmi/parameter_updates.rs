@@ -388,19 +388,71 @@ pub fn initial_rows_read_settled_view(problem: &SolveProblem) -> bool {
     })
 }
 
-/// Whether every initialization residual row is a scalar program reading no
-/// continuous algebraic (a solver coordinate past the states), so its value
-/// on the instance coordinates is the one the runtime evaluates.
+/// Whether no initialization residual row reads a continuous algebraic (a
+/// solver coordinate past the states), so its value on the instance
+/// coordinates is the one the runtime evaluates. A tensor node is read
+/// through the rows it expands to: an elementwise map loads each coordinate
+/// of its base row, moved by its strides over the domain.
 fn residuals_read_no_algebraic(problem: &SolveProblem) -> bool {
     let state_count = problem.solve_layout.state_scalar_count();
-    problem.initialization.residual().nodes.iter().all(|node| {
-        let crate::ComputeNode::ScalarPrograms(block) = node else {
+    let reads = |ops: &[crate::LinearOp]| reads_algebraic(ops, state_count);
+    problem
+        .initialization
+        .residual()
+        .nodes
+        .iter()
+        .all(|node| match node {
+            crate::ComputeNode::ScalarPrograms(block) => {
+                block.programs().iter().all(|program| !reads(program))
+            }
+            crate::ComputeNode::MatMul {
+                lhs_ops, rhs_ops, ..
+            } => !reads(lhs_ops) && !reads(rhs_ops),
+            crate::ComputeNode::LinSolve { setup_ops, .. } => !reads(setup_ops),
+            crate::ComputeNode::Map {
+                domain,
+                base_ops,
+                load_strides,
+                ..
+            }
+            | crate::ComputeNode::AffineStencil {
+                domain,
+                base_ops,
+                load_strides,
+                ..
+            } => {
+                !reads(base_ops)
+                    && !strided_loads_reach(domain, base_ops, load_strides, state_count)
+            }
+        })
+}
+
+/// Whether a strided `LoadY` of an elementwise node loads a solver
+/// coordinate at or past `state_count` at some point of `domain`. A domain
+/// or an address that cannot be bounded counts as reaching it.
+fn strided_loads_reach(
+    domain: &crate::StructuredIndexDomain,
+    base_ops: &[crate::LinearOp],
+    load_strides: &[crate::AffineStencilLoadStride],
+    state_count: usize,
+) -> bool {
+    let Ok(extents) = domain.extents() else {
+        return true;
+    };
+    load_strides.iter().any(|load| {
+        let Some(crate::LinearOp::LoadY { index, .. }) = base_ops.get(load.op_position) else {
             return false;
         };
-        block
-            .programs()
-            .iter()
-            .all(|program| !reads_algebraic(program, state_count))
+        // The furthest coordinate the load reaches: each stride that moves it
+        // up, over the whole extent of its dimension.
+        let furthest = load.terms.iter().try_fold(*index, |furthest, term| {
+            let steps = extents.get(term.dimension)?.saturating_sub(1);
+            match usize::try_from(term.stride) {
+                Ok(stride) => furthest.checked_add(stride.checked_mul(steps)?),
+                Err(_) => Some(furthest),
+            }
+        });
+        furthest.is_none_or(|furthest| furthest >= state_count)
     })
 }
 
@@ -473,5 +525,39 @@ mod tests {
             ],
             0
         ));
+    }
+
+    /// A map over three points whose load starts at coordinate 0 and moves
+    /// one coordinate a point reads coordinates 0 to 2: states alone when
+    /// there are three states, an algebraic when there are two.
+    #[test]
+    fn a_strided_load_is_followed_to_the_furthest_point_of_its_domain() {
+        let domain = crate::StructuredIndexDomain {
+            binders: vec![rumoca_core::StructuredIndexBinder {
+                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".to_string(),
+                lower: 1,
+                upper: 3,
+                step: 1,
+            }],
+        };
+        let base_ops = [
+            LinearOp::LoadY { dst: 0, index: 0 },
+            LinearOp::StoreOutput { src: 0 },
+        ];
+        let strides = |stride| {
+            [crate::AffineStencilLoadStride {
+                op_position: 0,
+                terms: vec![crate::AffineStencilIndexStrideTerm {
+                    dimension: 0,
+                    stride,
+                }],
+            }]
+        };
+        assert!(!strided_loads_reach(&domain, &base_ops, &strides(1), 3));
+        assert!(strided_loads_reach(&domain, &base_ops, &strides(1), 2));
+        assert!(!strided_loads_reach(&domain, &base_ops, &strides(-1), 1));
+        assert!(!strided_loads_reach(&domain, &base_ops, &[], 1));
     }
 }
