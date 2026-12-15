@@ -317,7 +317,10 @@ fn fmi_targets_render_the_checked_continuous_fixture() {
 fn modelica_targets_print_the_value_of_fixed() {
     let fixture = compile_fixture(FIXED_MODEL, FIXED_SOURCE);
     for (target, all_elements) in [
-        ("flat-modelica", "a(each start = 1, each fixed = false);"),
+        (
+            "flat-modelica",
+            "a(start = fill(1, 2), each fixed = false);",
+        ),
         (
             "base-modelica",
             "a[2](start = fill(1, 2), fixed = fill(false, 2));",

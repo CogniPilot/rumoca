@@ -67,6 +67,7 @@ mod tests {
             max: None,
             nominal: None,
             quantity: None,
+            attribute_ranks: ast::AstIndexMap::default(),
             unit: None,
             display_unit: None,
             description: None,

@@ -140,7 +140,7 @@ fn test_nested_modification_preserves_final_prefix() {
         NestedModificationFlags {
             prefixes: ModifierPrefixes {
                 final_: true,
-                each: false,
+                each_tail: None,
             },
             each_flags: &[],
             final_flags: &[],

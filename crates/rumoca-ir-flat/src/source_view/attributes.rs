@@ -144,7 +144,25 @@ impl<'model> SourceAttributeCatalog<'model> {
                     .collect::<Option<Vec<_>>>()?;
                 kind.checked_signed_dimensions(&operands)
             }
-            // Calls, selections and compound expressions need their own retained
+            Expression::BuiltinCall {
+                function: rumoca_core::BuiltinFunction::Fill,
+                args,
+                ..
+            } if args.len() > 1 => {
+                let mut dims = Vec::new();
+                for extent in &args[1..] {
+                    match extent {
+                        Expression::Literal {
+                            value: rumoca_core::Literal::Integer(n),
+                            ..
+                        } if *n >= 0 => dims.push(*n),
+                        _ => return None,
+                    }
+                }
+                dims.extend(self.dimensions(&args[0])?);
+                Some(dims)
+            }
+            // Other calls, selections and compound expressions need their own retained
             // canonical shape facts. Unknown is never treated as scalar here.
             _ => None,
         }

@@ -345,3 +345,258 @@ end P;
         );
     }
 }
+
+/// Whether an attribute value selects an element: `v[2]` or `(2 * v)[2]`.
+fn selects_an_element(value: &rumoca_core::Expression) -> bool {
+    match value {
+        rumoca_core::Expression::Index { .. } => true,
+        rumoca_core::Expression::VarRef { subscripts, .. } => !subscripts.is_empty(),
+        _ => false,
+    }
+}
+
+fn variable<'a>(
+    compiled: &'a rumoca::CompilationResult,
+    name: &str,
+) -> &'a rumoca_ir_flat::Variable {
+    &compiled.flat.variables[&rumoca_core::VarName::new(name)]
+}
+
+fn nominal<'a>(compiled: &'a rumoca::CompilationResult, name: &str) -> &'a rumoca_core::Expression {
+    variable(compiled, name)
+        .nominal
+        .as_ref()
+        .unwrap_or_else(|| panic!("`{name}` should have a nominal"))
+}
+
+/// An attribute written with `each` is the value of each element (MLS 3.7
+/// §7.2.5), so each element variable takes it whole: `abs(qn)`, not
+/// `abs(qn)[2]`, which is no value at all (it was ED020).
+#[test]
+fn an_each_attribute_is_the_value_of_each_element() {
+    let compiled = Compiler::new()
+        .model("A")
+        .compile_str(
+            "model A
+  parameter Real qn = -2;
+  parameter Real s = 0.25;
+  parameter Integer n = 3;
+  Real Q[n](each start = 2 * s, each nominal = abs(qn), fixed = {false, true, false});
+  Real H(start = 1, fixed = true);
+equation
+  Q[1] = 1;
+  der(Q[2]) = H - Q[2];
+  Q[3] = 2 * Q[2];
+  der(H) = Q[1] - Q[3];
+end A;
+",
+            "each_attribute.mo",
+        )
+        .unwrap_or_else(|error| panic!("A should compile: {error:#}"));
+    assert!(!selects_an_element(nominal(&compiled, "Q[2]")));
+    let sim = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.1,
+            dt: Some(0.05),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("A should simulate: {error:#}"));
+    let got = value_at(&sim, "Q[2]", 0.0);
+    assert!((got - 0.5).abs() < 1.0e-9, "Q[2](0) = {got}");
+}
+
+/// Where the `each` is written decides: on the attribute, or in a scalar
+/// type, the value is that of each element; on a modifier that encloses the
+/// attribute, the value has the shape of the array and each element variable
+/// takes its element.
+#[test]
+fn the_place_of_each_decides_whether_an_attribute_is_one_value() {
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(
+            "model M
+  model C
+    input Real u;
+    Real Q[3];
+    Real H(start = 1, fixed = true);
+  equation
+    Q[1] = u;
+    der(Q[2]) = H - Q[2];
+    Q[3] = 2 * Q[2];
+    der(H) = Q[1] - Q[3];
+  end C;
+  model Derived extends C; end Derived;
+  parameter Real qn = -2;
+  parameter Real qv[3] = {1, 2, 3};
+  type Flow = Real(nominal = abs(qn));
+  input Real u;
+  C on_attribute(Q(each nominal = abs(qn), each start = qn + 3), u = u);
+  C dotted(each Q.nominal = abs(qn), u = u);
+  Derived inherited(each Q.nominal = abs(qn), u = u);
+  C explicitFill(Q(nominal = fill(abs(qn), 3)), u = u);
+  C enclosing[2](each Q(nominal = qv, each start = qn + 3), each u = u);
+  C both[2](each Q(each nominal = abs(qn)), each u = u);
+  Flow Q[3];
+  Real H(start = 1, fixed = true);
+equation
+  Q[1] = u;
+  der(Q[2]) = H - Q[2];
+  Q[3] = 2 * Q[2];
+  der(H) = Q[1] - Q[3];
+end M;
+",
+            "each_place.mo",
+        )
+        .unwrap_or_else(|error| panic!("M should compile: {error:#}"));
+    let scalar = nominal(&compiled, "on_attribute.Q[2]");
+    assert!(!selects_an_element(scalar));
+    for name in [
+        "dotted.Q[2]",
+        "inherited.Q[2]",
+        "explicitFill.Q[2]",
+        "both[1].Q[2]",
+        "both[2].Q[2]",
+    ] {
+        assert!(
+            scalar.semantically_eq_ignoring_spans(nominal(&compiled, name)),
+            "{name}"
+        );
+    }
+    let start = variable(&compiled, "on_attribute.Q[2]").start.as_ref();
+    assert!(start.is_some_and(|start| !selects_an_element(start)));
+    assert!(!selects_an_element(nominal(&compiled, "Q[2]")));
+    for name in ["enclosing[1].Q[2]", "enclosing[2].Q[2]"] {
+        assert!(selects_an_element(nominal(&compiled, name)));
+        let shared_start = variable(&compiled, name).start.as_ref().expect("start");
+        assert!(shared_start.semantically_eq_ignoring_spans(start.expect("start")));
+    }
+}
+
+/// Fully differentiated arrays keep compact broadcasts. Only the leading
+/// axis repeats the vector inherited from Row.
+#[test]
+fn each_and_explicit_fill_have_the_same_flat_attributes() {
+    use rumoca_core::{BuiltinFunction, Expression, Literal};
+    let compiled = Compiler::new()
+        .model("Broadcast")
+        .compile_str(
+            "model Broadcast
+  type Row = Real[3](start = {1, 2, 3});
+  parameter Real p = -2;
+  Row z[2];
+  Row x[2](each min = p, each max = -p, each nominal = abs(p));
+  Real y[2,3](start = fill({1, 2, 3}, 2), min = fill(p, 2, 3),
+              max = fill(-p, 2, 3), nominal = fill(abs(p), 2, 3));
+equation
+  der(x) = -x;
+  der(y) = -y;
+  z[1,1] = time;
+  der(z[1,2]) = -z[1,2];
+  z[1,3] = 2 * z[1,2];
+  z[2,1] = time;
+  der(z[2,2]) = -z[2,2];
+  z[2,3] = 2 * z[2,2];
+end Broadcast;
+",
+            "broadcast.mo",
+        )
+        .expect("broadcast attributes should compile");
+    for (name, expected) in [("z[1,2]", 2), ("z[2,3]", 3)] {
+        assert!(
+            matches!(
+                variable(&compiled, name).start.as_ref(),
+                Some(Expression::Literal { value: Literal::Integer(n), .. }) if *n == expected
+            ),
+            "{name}"
+        );
+    }
+    let x = variable(&compiled, "x");
+    let y = variable(&compiled, "y");
+    for (attribute, explicit, expected) in [
+        (&x.start, &y.start, &[2][..]),
+        (&x.min, &y.min, &[2, 3][..]),
+        (&x.max, &y.max, &[2, 3][..]),
+        (&x.nominal, &y.nominal, &[2, 3][..]),
+    ] {
+        let value = attribute.as_ref().expect("attribute");
+        assert!(value.semantically_eq_ignoring_spans(explicit.as_ref().expect("explicit fill")));
+        let Expression::BuiltinCall {
+            function: BuiltinFunction::Fill,
+            args,
+            ..
+        } = value
+        else {
+            panic!("expected a compact fill, got {value:?}");
+        };
+        assert_eq!(args.len(), 1 + expected.len());
+        for (extent, n) in args[1..].iter().zip(expected) {
+            assert!(
+                matches!(extent, Expression::Literal { value: Literal::Integer(d), .. } if d == n)
+            );
+        }
+    }
+}
+
+/// Repeating the modifier over banks must still split its rows over cells.
+#[test]
+fn an_outer_each_leaves_inner_component_and_variable_axes_to_split() {
+    let source = "model Nested
+  model C
+    Real Q[3](fixed = {false, true, false});
+  equation
+    Q[1] = time;
+    der(Q[2]) = -Q[2];
+    Q[3] = 2 * Q[2];
+  end C;
+  model Bank
+    C c[2];
+  end Bank;
+  parameter Real m[2,3] = {{1,2,3},{4,5,6}};
+  Bank b[2](each c(Q(start = m)));
+end Nested;
+";
+    let compiled = Compiler::new()
+        .model("Nested")
+        .compile_str(source, "nested.mo")
+        .expect("compile nested arrays");
+    let sim = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.1,
+            dt: Some(0.05),
+            ..SimOptions::default()
+        },
+    )
+    .expect("simulate nested arrays");
+    for bank in 1..=2 {
+        for (cell, expected) in [(1, 2.0), (2, 5.0)] {
+            let name = format!("b[{bank}].c[{cell}].Q[2]");
+            let actual = value_at(&sim, &name, 0.0);
+            assert!((actual - expected).abs() < 1e-9, "{name} = {actual}");
+        }
+    }
+}
+
+#[test]
+fn dotted_each_still_requires_an_array_parent() {
+    let error = Compiler::new()
+        .model("Scalar")
+        .compile_str(
+            "model Scalar
+  model C
+    Real Q;
+  equation
+    der(Q) = -Q;
+  end C;
+  C c(each Q.nominal = 2);
+end Scalar;",
+            "scalar.mo",
+        )
+        .expect_err("neither c nor Q is an array");
+    assert!(
+        format!("{error:#}").contains("non-array component"),
+        "{error:#}"
+    );
+}

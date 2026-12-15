@@ -18,14 +18,12 @@
   "modelica_builtins": true
 } -%}
 {#- Macro: a flattened hierarchical name as a quoted Modelica identifier -#}
-{#- Macro: one scalar attribute modifier; `each` on an array variable unless
-    the value is itself an array literal (MLS 7.2.5) -#}
-{#- Whether `expr` is an unsubscripted reference to an array variable, an
-    array value that must not take `each`. -#}
-{%- macro array_ref(expr) -%}
-{%- if expr is mapping and "VarRef" in expr and not expr.VarRef.subscripts and expr.VarRef.name.name in flat.variables and flat.variables[expr.VarRef.name.name].dims | length > 0 -%}yes{%- endif -%}
+{#- A fill or a whole array reference already supplies all elements (MLS §7.2.5). -#}
+{%- macro array_value(expr) -%}
+{%- if expr is mapping and "BuiltinCall" in expr and expr.BuiltinCall.function == "Fill" -%}yes
+{%- elif expr is mapping and "VarRef" in expr and not expr.VarRef.subscripts and expr.VarRef.name.name in flat.variables and flat.variables[expr.VarRef.name.name].dims | length > 0 -%}yes{%- endif -%}
 {%- endmacro -%}
-{%- macro scalar_mod(var, key, value, expr=none) -%}{{ ("each " if var.dims | length > 0 and value[:1] not in ["{", "["] and not array_ref(expr) else "") ~ key ~ " = " ~ value }}{%- endmacro -%}
+{%- macro scalar_mod(var, key, value, expr=none) -%}{{ ("each " if var.dims | length > 0 and value[:1] not in ["{", "["] and not array_value(expr) else "") ~ key ~ " = " ~ value }}{%- endmacro -%}
 {#- fixed holds one value for every element, or one value per element. -#}
 {%- macro fixed_value(var) -%}
 {%- if false not in var.fixed -%}true

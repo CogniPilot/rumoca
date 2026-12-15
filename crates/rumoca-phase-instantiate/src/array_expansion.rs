@@ -338,7 +338,7 @@ fn projected_source_scoped_modifiers(
                 projected_value,
                 projected_source,
                 projection.original.source_scope.clone(),
-                projection.original.each,
+                false, // Any enclosing `each` has already been consumed.
                 projection.original.final_,
                 projection.original.level,
             ),
@@ -375,8 +375,8 @@ fn source_scoped_modifier_projections(
 ) -> InstantiateResult<Vec<SourceScopedModifierProjection>> {
     let probe = vec![1; rank];
     let candidates = ctx.mod_env().active.iter().filter(|(key, value)| {
-        !value.each
-            && key.parts.len() > 1
+        key.parts.len() > 1
+            && !value.applies_each_at(key)
             && key
                 .parts
                 .first()

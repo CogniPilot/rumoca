@@ -218,6 +218,20 @@ fn source_attributes_array_construction_reuses_canonical_shape_algebra() {
     };
     for (expression, dimensions) in [
         (vector(&[]), vec![0]),
+        (
+            Expression::BuiltinCall {
+                function: rumoca_core::BuiltinFunction::Fill,
+                args: vec![
+                    vector(&[1.0, 2.0]),
+                    Expression::Literal {
+                        value: Literal::Integer(3),
+                        span: span(),
+                    },
+                ],
+                span: span(),
+            },
+            vec![3, 2],
+        ),
         (vector(&[1.0, 2.0]), vec![2]),
         (
             Expression::Array {

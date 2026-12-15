@@ -124,9 +124,10 @@ pub(super) fn optional_real<'dae>(
     evaluator: &mut NumericEvaluator<'dae>,
     expression: Option<dae::ExprId<'dae>>,
 ) -> Result<Option<f64>, GalecTargetError> {
-    expression
-        .map(|expression| scalar_numeric(evaluator, expression))
-        .transpose()
+    Ok(expression
+        .map(|expression| shared_numeric(evaluator, expression))
+        .transpose()?
+        .flatten())
 }
 
 pub(super) fn optional_integer<'dae>(
@@ -134,18 +135,22 @@ pub(super) fn optional_integer<'dae>(
     evaluator: &mut NumericEvaluator<'dae>,
     expression: Option<dae::ExprId<'dae>>,
 ) -> Result<Option<i64>, GalecTargetError> {
-    expression
-        .map(|expression| {
-            let span = expression_span(view, expression);
-            exact_integer(scalar_numeric(evaluator, expression)?, span)
-        })
+    let Some(expression) = expression else {
+        return Ok(None);
+    };
+    let span = expression_span(view, expression);
+    shared_numeric(evaluator, expression)?
+        .map(|value| exact_integer(value, span))
         .transpose()
 }
 
-fn scalar_numeric<'dae>(
+/// The one value of an attribute: a scalar, or the value an array attribute
+/// shares among its elements (`each min = 0` is `fill(0, n)`); `None` for an
+/// array without elements. Values that differ by element are refused.
+fn shared_numeric<'dae>(
     evaluator: &mut NumericEvaluator<'dae>,
     expression: dae::ExprId<'dae>,
-) -> Result<f64, GalecTargetError> {
+) -> Result<Option<f64>, GalecTargetError> {
     let values = evaluator.expression(expression).map_err(|error| {
         GalecTargetError::AttributeNotEvaluable {
             variable: "<checked variable>".to_owned(),
@@ -155,7 +160,10 @@ fn scalar_numeric<'dae>(
         }
     })?;
     match values.as_slice() {
-        [value] => Ok(*value),
+        [] => Ok(None),
+        [value, rest @ ..] if rest.iter().all(|other| other.to_bits() == value.to_bits()) => {
+            Ok(Some(*value))
+        }
         _ => Err(GalecTargetError::AttributeNotEvaluable {
             variable: "<checked variable>".to_owned(),
             attribute: "bound",
