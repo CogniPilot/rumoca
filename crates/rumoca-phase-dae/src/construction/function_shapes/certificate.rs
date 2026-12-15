@@ -81,7 +81,7 @@ pub(super) fn resolve_certificate(
         results.push(FunctionValueShape::Fixed(shape));
     }
     for local in &function.locals {
-        bind_local(flat, analysis, local, record_sources, &mut values)?;
+        bind_local(flat, analysis, function, local, record_sources, &mut values)?;
     }
     for result in deferred_records {
         bind_record_value(flat, analysis, result, record_sources, &mut values)?;
@@ -104,6 +104,9 @@ fn runtime_result_axes(
     assigned: &HashSet<String>,
     values: &ShapeEnvironment,
 ) -> Result<Option<Box<[ExtentConstraint]>>, CertificateError> {
+    if let Some(axes) = super::mat_read::reader_result_axes(flat, function, output, values)? {
+        return Ok(Some(axes));
+    }
     let matched =
         runtime_record_fields::matching_fill_result_axes(flat, function, output, assigned, values)?;
     if matched.is_some() {
@@ -191,12 +194,20 @@ fn bind_parameters(
 fn bind_local(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
+    function: &rumoca_core::Function,
     local: &rumoca_core::FunctionParam,
     sources: RecordFieldSources<'_>,
     values: &mut ShapeEnvironment,
 ) -> Result<(), CertificateError> {
     let name = VarName::new(&local.name);
     if let Some(axes) = runtime_value_axes(flat, analysis, local, sources.body, values)? {
+        values.bind_runtime_axes(name, axes);
+        return Ok(());
+    }
+    if let Some((axes, checks)) =
+        tuple_extents::tuple_local_axes(flat, function, local, sources.assigned, values)
+    {
+        values.tuple_extents.insert(name.clone(), checks);
         values.bind_runtime_axes(name, axes);
         return Ok(());
     }

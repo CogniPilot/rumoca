@@ -505,3 +505,156 @@ fn an_interface_outside_its_catalog_row_has_no_native_body() {
         assert_eq!(native_binding(&dae), None, "{purity:?} {symbol} {extent}");
     }
 }
+
+fn mat_external_fixture(
+    read: rumoca_core::foreign_read::MatRead,
+    output_type: ValueType,
+    return_form: bool,
+) -> Dae {
+    use rumoca_core::foreign_read::MatRead;
+
+    let source = TestSource::new(EXTERNAL_SOURCE);
+    let at = source.source(EXTERNAL_SOURCE, 0);
+    Dae::construct(source.map, |dae| {
+        let (string, integer, boolean, output) = dae.types(|types| {
+            Ok((
+                types.derived(ValueType::scalar(ScalarType::String), at)?,
+                types.derived(ValueType::scalar(ScalarType::Integer), at)?,
+                types.derived(ValueType::scalar(ScalarType::Boolean), at)?,
+                types.derived(output_type, at)?,
+            ))
+        })?;
+        let inputs = match read {
+            MatRead::MatrixSizes => vec![string, string],
+            MatRead::RealMatrix => vec![string, string, integer, integer, boolean],
+        };
+        dae.function(
+            FunctionSignature::new(VarName::new("reader"), inputs.iter().copied(), [output], at),
+            |dae, reservation| {
+                define_mat_external_body(dae, reservation, read, inputs.len(), return_form, at)
+            },
+        )
+        .map(|_| ())
+    })
+    .expect("the test declares one checked external body")
+}
+
+fn define_mat_external_body<'dae>(
+    dae: &mut DaeConstruction<'dae>,
+    reservation: FunctionReservation<'_, 'dae>,
+    read: rumoca_core::foreign_read::MatRead,
+    input_count: usize,
+    return_form: bool,
+    at: DaeProvenance,
+) -> Result<(), DaeConstructionError> {
+    use rumoca_core::foreign_read::ReadArgument;
+
+    let (parameters, output) = dae.functions(|functions| {
+        let names = ["fileName", "matrixName", "nrow", "ncol", "verboseRead"];
+        let parameters = names
+            .iter()
+            .take(input_count)
+            .enumerate()
+            .map(|(ordinal, name)| {
+                functions.parameter(&reservation, VarName::new(*name), ordinal, at)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let output = functions.output(&reservation, VarName::new("data"), 0, at)?;
+        Ok((parameters, output))
+    })?;
+    let mut parameters = parameters.into_iter();
+    let arguments = dae.expressions(|expressions| {
+        let mut arguments = Vec::new();
+        for role in read.interface() {
+            match role {
+                ReadArgument::Input(_) => {
+                    let expression = expressions.at(at).function_parameter(
+                        parameters.next().expect("one parameter for each input"),
+                    )?;
+                    arguments.push(ExternalArgument::Input(expression));
+                }
+                ReadArgument::Output(..) if !return_form => {
+                    arguments.push(ExternalArgument::Output(output));
+                }
+                ReadArgument::Output(..) => {}
+            }
+        }
+        Ok(arguments)
+    })?;
+    let body = ExternalFunctionBody::new(
+        FunctionPurity::Impure,
+        ExternalLanguage::C,
+        VarName::new(read.entry_point()),
+        arguments,
+        return_form.then_some(output),
+        ExternalLinkage::default(),
+    );
+    dae.functions(|functions| functions.define_external(reservation, body, at))
+}
+
+fn mat_reader(dae: &Dae) -> Option<rumoca_core::foreign_read::MatRead> {
+    dae.inspect(|view| {
+        let function = view.function(view.function_id(0).unwrap()).unwrap();
+        let external = function.external().unwrap();
+        assert_eq!(external.purity(), FunctionPurity::Impure);
+        external.mat_read()
+    })
+}
+
+#[test]
+fn checked_mat_reader_identity_is_derived_again_on_wire_replay() {
+    use rumoca_core::ExtentConstraint;
+    use rumoca_core::foreign_read::MatRead;
+
+    for (kind, output) in [
+        (
+            MatRead::MatrixSizes,
+            ValueType::array(ScalarType::Integer, [2]),
+        ),
+        (
+            MatRead::RealMatrix,
+            ValueType::runtime_tensor(ScalarType::Real, [ExtentConstraint::Flexible; 2])
+                .expect("a checked rank-two Real descriptor"),
+        ),
+    ] {
+        let dae = mat_external_fixture(kind, output, false);
+        assert_eq!(mat_reader(&dae), Some(kind));
+        let encoded = serde_json::to_string(&dae).unwrap();
+        let replayed: Dae = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(mat_reader(&replayed), Some(kind));
+        assert_eq!(serde_json::to_string(&replayed).unwrap(), encoded);
+    }
+}
+
+#[test]
+fn a_mat_symbol_alone_does_not_prove_its_reader_interface() {
+    use rumoca_core::foreign_read::MatRead;
+
+    for (kind, shape, return_form) in [
+        (
+            MatRead::MatrixSizes,
+            ValueType::array(ScalarType::Integer, [3]),
+            false,
+        ),
+        (
+            MatRead::MatrixSizes,
+            ValueType::array(ScalarType::Integer, [2]),
+            true,
+        ),
+        (
+            MatRead::RealMatrix,
+            ValueType::array(ScalarType::Integer, [1, 5]),
+            false,
+        ),
+        (
+            MatRead::RealMatrix,
+            ValueType::array(ScalarType::Real, [5]),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            mat_reader(&mat_external_fixture(kind, shape, return_form)),
+            None
+        );
+    }
+}

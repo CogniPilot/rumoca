@@ -1,7 +1,9 @@
 //! SPEC_0007 / SOLVE-C56: refresh follows the issued assignment projection.
 use rumoca::Compiler;
+use rumoca_eval_solve::PreparedComputeBlock;
+use rumoca_ir_solve::ProjectionStage;
 use rumoca_sim::{SimOptions, lower_dae_for_simulation};
-use rumoca_solver::{AlgebraicLinearization, AlgebraicSettle, SolveRuntime};
+use rumoca_solver::{AlgebraicLinearization, AlgebraicSettle, RuntimeSolveError, SolveRuntime};
 
 fn lower(equations: &str) -> rumoca_ir_solve::SolveModel {
     let source = format!(
@@ -93,4 +95,108 @@ fn assignment_coefficients_and_coupled_blocks_retain_their_dependencies() {
             y
         ));
     }
+}
+
+#[test]
+fn full_refresh_reports_the_first_nonfinite_lane_outside_derivative_demand() {
+    let source = "
+model RefreshFault
+  Real x(start = 0, fixed = true);
+  output Real f[5];
+equation
+  for i in 1:4 loop
+    f[i] = sqrt(x + 5 - i);
+  end for;
+  f[5] = exp(x);
+  der(x) = -f[1];
+end RefreshFault;
+";
+    let compiled = Compiler::new()
+        .model("RefreshFault")
+        .compile_str(source, "RefreshFault.mo")
+        .unwrap();
+    let model = lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+    let problem = &model.problem;
+    let continuous = &problem.continuous;
+    let affine = continuous
+        .algebraic_projection_plan
+        .blocks
+        .stages()
+        .iter()
+        .find(|stage| matches!(stage, ProjectionStage::SingletonAffineRun { .. }))
+        .unwrap();
+    let assignment = affine
+        .checked_native_run(&continuous.residual, &problem.solve_layout, &problem.layout)
+        .unwrap()
+        .unwrap();
+    assert_eq!(assignment.target_count(), 4);
+
+    let runtime = SolveRuntime::new(&model).unwrap();
+    let mut guess = model.initial_y.to_vec();
+    let mut output = [0.0];
+    let undemanded = model.problem.solver_index("f[3]").unwrap();
+    let untouched = guess[undemanded];
+    runtime
+        .eval_state_derivatives_with_guess_into(
+            0.0,
+            &[-2.5],
+            &model.parameters,
+            &mut guess,
+            1e-10,
+            20,
+            &mut output,
+        )
+        .unwrap();
+    assert_eq!(output, [-1.5_f64.sqrt()]);
+    runtime
+        .eval_state_jacobian_v_ad_with_guess_into(
+            AlgebraicLinearization {
+                t: 0.0,
+                params: &model.parameters,
+                settle: AlgebraicSettle {
+                    tol: 1e-10,
+                    max_iters: 20,
+                },
+            },
+            &[-2.5],
+            &[1.0],
+            &mut guess,
+            &mut output,
+        )
+        .unwrap();
+    assert_eq!(output, [-0.5 / 1.5_f64.sqrt()]);
+    assert_eq!(guess[undemanded], untouched);
+
+    let kernel = PreparedComputeBlock::new(assignment.value_kernel()).unwrap();
+    let mut values = [0.0; 4];
+    kernel
+        .eval_with_context(
+            &guess,
+            &model.parameters,
+            0.0,
+            runtime.row_eval_context(),
+            &mut values,
+        )
+        .unwrap();
+    assert_eq!(values[..2], [1.5_f64.sqrt(), 0.5_f64.sqrt()]);
+    assert!(values[2..].iter().all(|value| value.is_nan()));
+
+    let before = guess.clone();
+    let fault = runtime
+        .refresh_algebraic_and_output_slots(0.0, &mut guess, &model.parameters, 1e-10, 20)
+        .unwrap_err();
+    let visible = model.visible_projection();
+    let expected_span = visible
+        .metadata(visible.index("f[3]").unwrap())
+        .unwrap()
+        .source_span;
+    assert!(
+        matches!(
+            fault,
+            RuntimeSolveError::NonFiniteValue { ref name, kind: "NaN", span: Some(span) }
+                if name == "f[3]" && span == expected_span
+        ),
+        "{fault:?}"
+    );
+    assert_eq!(guess, before);
 }

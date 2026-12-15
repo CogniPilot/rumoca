@@ -94,6 +94,10 @@ pub enum TensorOutputMapError {
     OutputIndexOverflow,
 }
 
+fn domain_error(error: rumoca_core::StructuredIndexDomainError) -> TensorOutputMapError {
+    TensorOutputMapError::StructuredIndexDomain { error }
+}
+
 impl TensorOutputMap {
     pub fn dense_contiguous(
         start: usize,
@@ -192,9 +196,7 @@ impl TensorOutputMap {
         &self,
         domain: &StructuredIndexDomain,
     ) -> Result<std::ops::Range<usize>, TensorOutputMapError> {
-        let extents = domain
-            .extents()
-            .map_err(|error| TensorOutputMapError::StructuredIndexDomain { error })?;
+        let extents = domain.extents().map_err(domain_error)?;
         if extents.contains(&0) {
             return Ok(0..0);
         }

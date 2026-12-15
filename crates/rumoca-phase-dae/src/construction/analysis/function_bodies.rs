@@ -1243,7 +1243,17 @@ fn plan_multi_output_receiver(
     // MLS §12.4.3: "The type of each component reference in the list must agree
     // with the type of the corresponding output component." (SPEC_0022
     // FUNC-025). The proven result shape is the one the constructed callee
-    // actually returns.
+    // actually returns. A certified whole runtime receiver keeps its
+    // descriptor, with DAE checking both value types before the group commits.
+    if plan.subscripts().is_empty()
+        && !context.shapes.tuple_extent_checks(plan.target()).is_empty()
+        && matches!(
+            certificate.results.get(ordinal),
+            Some(function_shapes::FunctionValueShape::Runtime(_))
+        )
+    {
+        return Ok(plan);
+    }
     let Some(declared) = call_free_target_shape(target, context.shapes) else {
         return Err(ToDaeError::unsupported_flat(
             "function call statement",

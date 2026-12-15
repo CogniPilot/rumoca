@@ -423,7 +423,7 @@ fn visit_expression_tree(expression: &Expression, visit: &mut impl FnMut(&Expres
 }
 
 /// Visit every statement of `statements`, including nested bodies.
-fn for_each_statement<'a>(
+pub(super) fn for_each_statement<'a>(
     statements: &'a [rumoca_core::Statement],
     visit: &mut impl FnMut(&'a rumoca_core::Statement),
 ) {

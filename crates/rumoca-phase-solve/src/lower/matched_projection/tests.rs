@@ -458,3 +458,51 @@ fn partitioned_permuted_residual_maps_preserve_the_refresh_row_pairs() {
         assert_eq!(actual, order.map(|target| y[target]));
     }
 }
+
+#[test]
+fn paired_affine_projection_refuses_second_writers_in_each_source() {
+    let original = crate::lower_solve_problem(&partitioned_array()).unwrap();
+    let row = 1;
+    let span = solve::source_span_from_offsets(123, 83, 89);
+    let shadow = solve::ComputeNode::ScalarPrograms(
+        solve::ScalarProgramBlock::with_output_indices(
+            vec![vec![
+                solve::LinearOp::Const {
+                    dst: 0,
+                    value: 42.0,
+                },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ]],
+            vec![span],
+            vec![row],
+        )
+        .unwrap(),
+    );
+
+    let wire = serde_json::to_vec(&original).unwrap();
+    serde_json::from_slice::<solve::SolveProblem>(&wire).unwrap();
+    for context in ["continuous.residual", "continuous.implicit_rhs"] {
+        let mut problem = original.clone();
+        let source = match context {
+            "continuous.residual" => &mut problem.continuous.residual,
+            _ => &mut problem.continuous.implicit_rhs,
+        };
+        source.nodes.push(shadow.clone());
+
+        assert!(matches!(
+            problem.validate(),
+            Err(solve::SolveProblemShapeContractError::DuplicateIndex {
+                context: actual,
+                index: 1,
+                span: Some(actual_span),
+            }) if actual == context && actual_span == span
+        ));
+        let wire = serde_json::to_vec(&problem).unwrap();
+        let error = serde_json::from_slice::<solve::SolveProblem>(&wire).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("{context} contains duplicate index {row}"))
+        );
+    }
+}

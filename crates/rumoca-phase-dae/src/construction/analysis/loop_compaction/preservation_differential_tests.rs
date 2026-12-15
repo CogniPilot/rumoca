@@ -930,3 +930,35 @@ fn compaction_preserves_meaning_over_the_generated_corpus() {
     );
     ledger.assert_sound();
 }
+
+/// ```text
+/// if u > 0 then t := r; w := t; y := t * s; end if;
+/// ```
+///
+/// A branch array local read twice keeps its one definition: substituting `r`
+/// into both reads would evaluate the tensor once per read.
+#[test]
+fn a_branch_array_local_keeps_its_definition() {
+    let body = vec![branch(
+        vec![(
+            binary(OpBinary::Gt, var("u"), real(0.0)),
+            vec![
+                assign("t", var("r")),
+                assign("w", var("t")),
+                assign("y", binary(OpBinary::Mul, var("t"), var("s"))),
+            ],
+        )],
+        None,
+    )];
+    let compacted = compact(&body).expect("the branch compacts");
+    let rumoca_core::Statement::If { cond_blocks, .. } = &compacted[0] else {
+        panic!("the conditional is kept: {compacted:#?}");
+    };
+    assert!(
+        cond_blocks[0].stmts.iter().any(|statement| matches!(
+            statement,
+            rumoca_core::Statement::Assignment { comp, .. } if comp.to_var_name().as_str() == "t"
+        )),
+        "the array local keeps its assignment: {compacted:#?}"
+    );
+}

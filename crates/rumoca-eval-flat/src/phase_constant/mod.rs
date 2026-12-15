@@ -19,7 +19,7 @@ mod function_dimensions;
 use rustc_hash::FxHashMap;
 
 use crate::constant::Value;
-use crate::translation_reads::ResourceRoots;
+use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_ir_flat as flat;
 
 use rumoca_core::{ComponentPath, ExpressionVisitor, scoped_component_path_candidates};

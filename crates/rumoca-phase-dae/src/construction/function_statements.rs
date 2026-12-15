@@ -463,7 +463,7 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
         provenance,
     )?;
     let mut assignments = Vec::with_capacity(selected.len());
-    for ((_, plan), mut value) in selected.into_iter().zip(results) {
+    for ((_, plan), mut value) in selected.iter().zip(results) {
         let target = function_value_coordinate(symbols.coordinates, plan.target());
         if !plan.subscripts().is_empty() {
             value = lower_function_array_update(
@@ -489,7 +489,18 @@ pub(in crate::construction) fn lower_function_multi_output_call<'dae>(
         }
         assignments.push((target, value));
     }
-    construction.functions(|owner| owner.assign_all(body, &assignments, provenance))
+    construction.functions(|owner| owner.assign_all(body, &assignments, provenance))?;
+    for ((_, plan), &(target, _)) in selected.iter().zip(&assignments) {
+        function_formal_extents::lower_tuple_extent_checks(
+            construction,
+            symbols,
+            body,
+            plan.target(),
+            target,
+            provenance,
+        )?;
+    }
+    Ok(())
 }
 
 pub(in crate::construction) fn lower_function_record_multi_output_assembly<'dae>(

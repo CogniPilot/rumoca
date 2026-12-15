@@ -1,13 +1,19 @@
 use super::*;
+use std::ops::Range;
+
+#[derive(Clone)]
+pub(super) struct PreparedAffineConstAdjustment {
+    pub(super) op_position: usize,
+    pub(super) strides: Vec<f64>,
+}
 
 pub(super) fn eval_prepared_affine_node(
     node: &PreparedComputeNode,
-    y: &[f64],
-    p: &[f64],
-    t: f64,
+    inputs: (&[f64], &[f64], f64),
     context: RowEvalContext<'_>,
     out: &mut [f64],
     scratch: &mut RowEvalScratch,
+    output_range: Option<Range<usize>>,
 ) -> Result<(), EvalSolveError> {
     let PreparedComputeNode::Affine {
         program,
@@ -26,10 +32,16 @@ pub(super) fn eval_prepared_affine_node(
             "prepared affine evaluator received a non-affine node",
         ));
     };
+    // The range caller has checked dense, domain-ordered placement and full
+    // containment, so its output offsets are the exact domain ordinals.
+    let ordinals = output_range.map_or(0..*scalar_count, |outputs| {
+        outputs.start - *output_start..outputs.end - *output_start
+    });
+    let (y, p, t) = inputs;
     eval_prepared_affine(
         PreparedAffineEval {
             program,
-            scalar_count: *scalar_count,
+            ordinals,
             extents,
             ordinal_strides,
             output_start: *output_start,
@@ -49,7 +61,7 @@ pub(super) fn eval_prepared_affine_node(
 
 struct PreparedAffineEval<'a> {
     program: &'a PreparedLinearOps,
-    scalar_count: usize,
+    ordinals: Range<usize>,
     extents: &'a [usize],
     ordinal_strides: &'a [usize],
     output_start: usize,
@@ -72,7 +84,7 @@ fn eval_prepared_affine(
     ops.clear();
     ops.extend_from_slice(&affine.program.ops);
     let result = (|| {
-        for ordinal in 0..affine.scalar_count {
+        for ordinal in affine.ordinals.clone() {
             apply_prepared_affine_adjustments(&affine, ordinal, &mut ops)?;
             let output_index = prepared_affine_output_index(&affine, ordinal)?;
             let output_indices = [output_index];

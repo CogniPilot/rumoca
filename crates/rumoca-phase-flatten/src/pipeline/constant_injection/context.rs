@@ -35,7 +35,7 @@ pub(crate) struct Context {
         rustc_hash::FxHashMap<String, rumoca_eval_flat::constant::Value>,
     /// The directory of each loaded top-level package, against which a
     /// foreign file reader resolves MLS §13.5 URIs (SPEC_0040 FLAT-C06).
-    pub(crate) resource_roots: rumoca_eval_flat::translation_reads::ResourceRoots,
+    pub(crate) resource_roots: rumoca_core::resource_roots::ResourceRoots,
     /// Every enumeration literal the tree declares, by its canonical path
     /// (MLS §4.9.5), which a translation evaluation resolves a literal
     /// reference through.

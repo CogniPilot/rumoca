@@ -6,7 +6,7 @@ use rumoca_core::Function;
 use rustc_hash::FxHashMap;
 
 use crate::constant::{DeferredParameterSource, EvalContext, EvalEnvironment, Value};
-use crate::translation_reads::ResourceRoots;
+use rumoca_core::resource_roots::ResourceRoots;
 
 use super::ParamEvalContext;
 use super::enum_identity::EnumCanonicalizer;

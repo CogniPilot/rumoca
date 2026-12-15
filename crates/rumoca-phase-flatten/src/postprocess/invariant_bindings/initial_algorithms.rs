@@ -21,6 +21,7 @@
 
 use std::borrow::Cow;
 
+use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     Expression, ExpressionRewriter as _, ExpressionVisitor, Function, FunctionParam, Statement,
     VarName, Variability,
@@ -28,7 +29,6 @@ use rumoca_core::{
 use rumoca_eval_flat::constant::{
     DeferredParameterSource, EvalEnvironment, EvalLimits, Value, eval_expr, eval_function,
 };
-use rumoca_eval_flat::translation_reads::ResourceRoots;
 use rumoca_ir_flat as flat;
 
 use super::{FunctionInventory, value_expression};

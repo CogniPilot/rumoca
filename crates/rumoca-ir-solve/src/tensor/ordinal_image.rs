@@ -2,6 +2,7 @@
 
 use super::{
     StructuredIndexDomain, TensorOutputMap, TensorOutputMapError, aggregate_affine_index_strides,
+    domain_error,
 };
 
 /// An injective output image ordered by the source domain, including gaps and
@@ -67,10 +68,6 @@ impl TensorOutputMap {
             axes: axes.into_boxed_slice(),
         }))
     }
-}
-
-fn domain_error(error: rumoca_core::StructuredIndexDomainError) -> TensorOutputMapError {
-    TensorOutputMapError::StructuredIndexDomain { error }
 }
 
 impl AffineOutputOrdinalImage {
@@ -231,5 +228,35 @@ mod tests {
         assert_eq!(image.output_at(9), None);
         map.strides[1].stride = 2;
         assert!(map.checked_ordinal_image(&domain).unwrap().is_none());
+    }
+
+    #[test]
+    fn ordinal_image_refuses_an_invalid_domain_with_its_binder_identity() {
+        let domain = StructuredIndexDomain {
+            binders: vec![StructuredIndexBinder {
+                provenance: IndexBinderProvenance::Generated,
+                id: 7,
+                display_name: "lane".into(),
+                lower: 1,
+                upper: 3,
+                step: 0,
+            }],
+        };
+        let map = TensorOutputMap {
+            start: 0,
+            strides: vec![AffineStencilIndexStrideTerm {
+                dimension: 0,
+                stride: 1,
+            }],
+        };
+        assert!(matches!(
+            map.checked_ordinal_image(&domain),
+            Err(TensorOutputMapError::StructuredIndexDomain {
+                error: rumoca_core::StructuredIndexDomainError::ZeroStep {
+                    binder_id: 7,
+                    display_name,
+                },
+            }) if display_name == "lane"
+        ));
     }
 }

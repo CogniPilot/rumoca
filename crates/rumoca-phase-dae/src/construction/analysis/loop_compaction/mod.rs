@@ -97,9 +97,13 @@ pub(super) fn compact_function_loops(
         })
         .map(|local| VarName::new(&local.name))
         .collect::<HashSet<_>>();
+    // Straight-line branch substitution copies a definition's value into each
+    // later read. For a scalar that is one value; for an array it re-evaluates
+    // the whole tensor expression at every read (and at every element of a
+    // read inside a product), so an array local keeps its one definition.
+    let branch_local_names = names_never_read_after_a_loop(statements, &scalar_local_names);
     let mut local_value_names = scalar_local_names;
     local_value_names.extend(array_local_names.iter().cloned());
-    let branch_local_names = names_never_read_after_a_loop(statements, &local_value_names);
     let statements = prefix_breaks::truncate_prefix_breaks(statements);
     let affine_slices = AffineSliceRanges::new(shapes).rewrite_statements(&statements);
     let settled = inline_settled_shape_integer_locals(

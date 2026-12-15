@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
+use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     ArrayConstructor, BuiltinFunction, Expression, ExpressionVisitor, FallibleExpressionRewriter,
     Function, InstanceId, Literal, Reference, Span, Subscript, Variability,
 };
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
 use rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals;
-use rumoca_eval_flat::translation_reads::ResourceRoots;
 use rumoca_ir_flat as flat;
 
 use crate::Context;

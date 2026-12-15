@@ -1325,6 +1325,7 @@ impl PreparedComputeBlock {
                 out,
                 scratch: &mut scratch,
                 block_label: self.label,
+                output_range: None,
             })?;
         }
         Ok(())
@@ -1368,6 +1369,7 @@ impl PreparedComputeBlock {
             out: request.out,
             scratch: &mut scratch,
             block_label: self.label,
+            output_range: Some(request.start..end),
         })?;
         Ok(true)
     }
@@ -1423,12 +1425,6 @@ struct PreparedAffineLoadAdjustment {
     strides: Vec<i128>,
 }
 
-#[derive(Clone)]
-struct PreparedAffineConstAdjustment {
-    op_position: usize,
-    strides: Vec<f64>,
-}
-
 struct ComputeNodeEvalRequest<'a> {
     y: &'a [f64],
     p: &'a [f64],
@@ -1437,6 +1433,7 @@ struct ComputeNodeEvalRequest<'a> {
     out: &'a mut [f64],
     scratch: &'a mut RowEvalScratch,
     block_label: &'static str,
+    output_range: Option<std::ops::Range<usize>>,
 }
 
 struct PreparedMatMulInput<'a> {
@@ -2027,12 +2024,15 @@ impl PreparedComputeNode {
             out,
             scratch,
             block_label,
+            output_range,
         } = request;
         match self {
             Self::ScalarPrograms(block) => {
                 block.eval_rows_unchecked(y, p, t, context, out, scratch)
             }
-            Self::Affine { .. } => eval_prepared_affine_node(self, y, p, t, context, out, scratch),
+            Self::Affine { .. } => {
+                eval_prepared_affine_node(self, (y, p, t), context, out, scratch, output_range)
+            }
             Self::MatMul {
                 setup,
                 lhs_start,

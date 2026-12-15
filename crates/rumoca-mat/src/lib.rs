@@ -9,18 +9,36 @@
 
 use std::io::Read;
 
+pub mod level4_write;
+
 /// One rank-2 real numeric MAT variable.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MatMatrix {
-    pub(crate) rows: usize,
-    pub(crate) cols: usize,
+pub struct MatMatrix {
+    rows: usize,
+    cols: usize,
+    column_major: Vec<f64>,
+}
+
+impl MatMatrix {
+    /// Number of rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Number of columns.
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
     /// The elements in the file's column-major order.
-    pub(crate) column_major: Vec<f64>,
+    pub fn column_major(&self) -> &[f64] {
+        &self.column_major
+    }
 }
 
 /// Why a variable could not be read, in the terms `ModelicaIO.c` reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MatError {
+pub enum MatError {
     /// No variable of the name is stored.
     NotFound,
     /// The variable is not a rank-2 array.
@@ -38,7 +56,7 @@ pub(crate) enum MatError {
 const HEADER_LEN: usize = 128;
 
 /// Read the variable `name` from the bytes of a MAT file.
-pub(crate) fn read_matrix(bytes: &[u8], name: &str) -> Result<MatMatrix, MatError> {
+pub fn read_matrix(bytes: &[u8], name: &str) -> Result<MatMatrix, MatError> {
     match level5_endian(bytes) {
         Some(Level5::V5(endian)) => read_level5(&bytes[HEADER_LEN..], endian, name),
         Some(Level5::Hdf5) => Err(MatError::Hdf5),
