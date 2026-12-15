@@ -1425,12 +1425,6 @@ struct PreparedAffineLoadAdjustment {
     strides: Vec<i128>,
 }
 
-#[derive(Clone)]
-struct PreparedAffineConstAdjustment {
-    op_position: usize,
-    strides: Vec<f64>,
-}
-
 struct ComputeNodeEvalRequest<'a> {
     y: &'a [f64],
     p: &'a [f64],

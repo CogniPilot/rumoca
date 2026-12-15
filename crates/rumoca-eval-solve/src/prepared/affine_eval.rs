@@ -1,6 +1,12 @@
 use super::*;
 use std::ops::Range;
 
+#[derive(Clone)]
+pub(super) struct PreparedAffineConstAdjustment {
+    pub(super) op_position: usize,
+    pub(super) strides: Vec<f64>,
+}
+
 pub(super) fn eval_prepared_affine_node(
     node: &PreparedComputeNode,
     inputs: (&[f64], &[f64], f64),
