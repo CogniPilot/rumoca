@@ -2926,9 +2926,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
 
-      # The Pages site is assembled and smoke-tested on every push and tag, and on a
-      # pull request that changes what the site is built from, so a PR that would
-      # break /sim in a browser is caught before merge.
+      # Assemble the complete Pages site on pushes and tags and on pull requests
+      # that change its inputs. The /sim world smoke also runs on other PRs.
       - name: Decide whether the site is assembled
         id: site
         shell: bash
@@ -3037,7 +3036,7 @@ jobs:
           test -f "$msl_dir/Complex.mo"
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
 
-      - name: Build City's and MicroDuck's runtimes for /sim from the library
+      - name: Check library Scenarios and build City and MicroDuck runtimes
         # The same commands the Template Runtime (wasm) job checks the runtime
         # with: /sim publishes what was built from this commit's Modelica.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
@@ -3050,6 +3049,9 @@ jobs:
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f packages/sim/check-library-scenarios.mjs ]]; then
+            node packages/sim/check-library-scenarios.mjs target/release/rumoca
+          fi
           work="${RUNNER_TEMP:?}/sim-runtime"
           target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
@@ -3161,13 +3163,26 @@ jobs:
       # page checks start and drive the worlds: the built site as Pages serves it
       # (check-static), and the development server, which says where each file came
       # from (check-shell, check-city, check-city-rooms).
-      - name: Smoke-test /sim's worlds in Chromium and Firefox before deploy
-        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
+      - name: Smoke-test /sim's worlds in Chromium and Firefox
+        if: hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        env:
+          FULL_PAGES_STAGE: ${{ steps.site.outputs.assemble }}
         run: |
           nix develop .#ci-sim-smoke --command bash <<'EOF'
           set -euo pipefail
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          if [[ "$FULL_PAGES_STAGE" != true ]]; then
+            cp packages/playground/coi-serviceworker.js packages/playground/wasm-gzip.js gh-pages/
+            node packages/sim/precompress-wasm.mjs gh-pages/sim
+          fi
           node packages/sim/check-worlds-open.mjs gh-pages
+          EOF
+
+      - name: Smoke-test the complete Pages site and development server
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
           # The pages draw with WebGL; the headless browser draws it with SwiftShader.
           export PLAYWRIGHT_MODULE="$PWD/packages/sim/node_modules/playwright-core"
           export PLAYWRIGHT_CHROMIUM_ARGS="--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
