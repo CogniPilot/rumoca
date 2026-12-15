@@ -478,15 +478,20 @@ impl<'dae> Projection<'_, 'dae> {
     fn expression_uncached(
         &mut self,
         expression: dae::ExprId<'dae>,
+        node: dae::ExpressionView<'dae>,
         scalar_index: usize,
     ) -> Result<(), ProjectionError> {
-        if self.expression_is_query_free(expression) {
+        self.expect_scalar_index(node, scalar_index)?;
+        let operation = node.operation();
+        let is_fold_boundary = matches!(
+            operation,
+            dae::ExpressionOperation::FunctionFoldParameter { .. }
+                | dae::ExpressionOperation::FunctionFoldOutput { .. }
+        );
+        if !is_fold_boundary && !self.visit_expression_once(expression, None, scalar_index) {
             return Ok(());
         }
-        let Some(node) = self.expression_to_project(expression, scalar_index)? else {
-            return Ok(());
-        };
-        match node.operation() {
+        match operation {
             dae::ExpressionOperation::Literal(_) => Ok(()),
             dae::ExpressionOperation::AssignedParameter { parameter, .. } => {
                 self.function_parameter(parameter, scalar_index, node.provenance().span())
@@ -574,24 +579,6 @@ impl<'dae> Projection<'_, 'dae> {
                 self.expression(source, scalar_index)
             }
         }
-    }
-
-    fn expression_to_project(
-        &mut self,
-        expression: dae::ExprId<'dae>,
-        scalar_index: usize,
-    ) -> Result<Option<dae::ExpressionView<'dae>>, ProjectionError> {
-        let node = self.node(expression);
-        self.expect_scalar_index(node, scalar_index)?;
-        let is_fold_boundary = matches!(
-            node.operation(),
-            dae::ExpressionOperation::FunctionFoldParameter { .. }
-                | dae::ExpressionOperation::FunctionFoldOutput { .. }
-        );
-        Ok(
-            (is_fold_boundary || self.visit_expression_once(expression, None, scalar_index))
-                .then_some(node),
-        )
     }
 
     /// Visit the coordinates one carried loop value depends on.
