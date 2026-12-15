@@ -21,7 +21,9 @@ articulation helpers used to place the robot on the ground at start.</p>
 advances the 15-hinge robot every 5 ms. A scene supplies gravity, applied loads and
 surface contacts for the current state. A scene that batches multiple physics steps
 can call <code>ArticulatedMechanics.motionSystem</code>, query contacts and loads
-at the returned body poses, and call <code>ContactDynamics.advance</code> at each step.</p>
+at the returned body poses, and call <code>ContactDynamics.advance</code> at each step.
+<a href=\"modelica://Rumoca.Systems.Humanoid.Microduck.ContinuousArticulatedPlant\">ContinuousArticulatedPlant</a>
+exposes the reduced-coordinate position and velocity equations for a solver selected by the host.</p>
 <p>Perception converts sixty-four beam intersections into simulated head ToF ranges and classifies
 short microphone level events. Singalong estimates major and minor keys from a semitone spectrum
 and voices a diatonic triad for four robots. MicrophoneTick, RangeTick and SingalongTick wrap
