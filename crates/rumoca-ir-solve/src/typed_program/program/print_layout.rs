@@ -54,18 +54,14 @@ impl PrintLayout {
         );
         let alias_of = aliased_loads(slots, register_types, operations);
         let region_links = region_links(operations)?;
-        let storage_layout = serde_json::to_value(&program.assigned_states)
-            .and_then(|assigned_states| {
-                StorageLayout::of(&StorageInputs {
-                    slots,
-                    register_types,
-                    operations,
-                    assigned_states,
-                    alias_of: &alias_of,
-                    static_offsets: program.storage_plan().element_offsets(),
-                })
-            })
-            .map_err(|error| format!("print layout: {error}"))?;
+        let storage_layout = StorageLayout::of(&StorageInputs {
+            slots,
+            register_types,
+            operations,
+            alias_of: &alias_of,
+            static_offsets: program.storage_plan().element_offsets(),
+        })
+        .map_err(|error| format!("print layout: {error}"))?;
         Ok(Self {
             alias_of,
             region_links,
