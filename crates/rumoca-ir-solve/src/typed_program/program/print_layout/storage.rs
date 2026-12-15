@@ -5,16 +5,16 @@
 //!
 //! These decisions are issued with the program, once, and a printer reads
 //! them. They count the registers the C reads: each operation's operands as
-//! [`SolveOperation::visit_input_registers`] visits them, once per occurrence,
-//! except the indices of an element access placed at a static offset, which
-//! the C never prints. A region reads its parent's registers only through its
-//! operation's captures.
+//! [`crate::SolveOperation::visit_input_registers`] visits them, once per
+//! occurrence, except the indices of an element access placed at a static
+//! offset, which the C never prints. A region reads its parent's registers
+//! only through its operation's captures.
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::super::register_uses::RegisterUses;
-use super::super::{SolveSlot, SolveSpannedOperation, SolveValueType};
+use super::super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
 
 /// Whether the C reads a register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +52,10 @@ pub(in crate::typed_program::program) struct StorageLayout {
     loaded_slots: Box<[usize]>,
     /// Per register: the index of the operation printed at its one use.
     inline_of: Box<[Option<usize>]>,
+    /// Per operation: for a fold, whether each carried output is written in
+    /// place, straight into its carried register's storage, with no staged
+    /// copy (see [`fold_in_place`]).
+    fold_in_place: Box<[Option<Box<[bool]>>]>,
 }
 
 impl StorageLayout {
@@ -69,6 +73,15 @@ impl StorageLayout {
     pub(in crate::typed_program::program) fn unread(&self) -> &[ReadState] {
         &self.unread
     }
+
+    /// For the fold at `operation`: whether each carried output is written
+    /// in place, with no staged copy; `None` for any other operation.
+    pub(in crate::typed_program::program) fn fold_in_place(
+        &self,
+        operation: usize,
+    ) -> Option<&[bool]> {
+        self.fold_in_place.get(operation)?.as_deref()
+    }
 }
 
 /// The program as its printer reads it: serialized operations, register types
@@ -79,6 +92,9 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
     pub operations: &'a [SolveSpannedOperation],
     pub alias_of: &'a [Option<usize>],
     pub static_offsets: &'a [Option<u32>],
+    /// For the fold at an operation: the carried outputs its transition
+    /// keeps in the carry's own storage (`SolvePrintPlan::fold_carry_registers`).
+    pub fold_carries: &'a dyn Fn(usize) -> Vec<(usize, Vec<usize>)>,
 }
 
 impl StorageLayout {
@@ -140,12 +156,14 @@ impl StorageLayout {
             },
             unread: &unread,
         });
+        let fold_in_place = fold_in_place(inputs, &forward_to, &same_as);
         Ok(Self {
             forward_to,
             same_as,
             unread,
             loaded_slots,
             inline_of,
+            fold_in_place,
         })
     }
 }
@@ -331,6 +349,62 @@ fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) 
         }
     }
     (unread.into_boxed_slice(), loaded)
+}
+
+/// Per operation: for a fold, whether each carried output is written in
+/// place. An output qualifies when its transition keeps the carry in the
+/// carry's own storage (a Direct fold edit: the transition consumes the last
+/// read of the carried value before it writes the result) and the carried
+/// register is ordinary storage of its own: not a slot read in place,
+/// computed into a slot, or updated in another register's storage, and no
+/// initial value or capture of the fold resolves to it through shared update
+/// storage. The frame pools cannot share it either: a fold's captures,
+/// initial values and destinations stay live for the fold's whole span, and
+/// only disjoint intervals share a pool. The transition then reads each
+/// carried value from the carried register and writes its result there, with
+/// no staged copy and no copy back.
+fn fold_in_place(
+    inputs: &StorageInputs<'_>,
+    forward_to: &[Option<usize>],
+    same_as: &[Option<usize>],
+) -> Box<[Option<Box<[bool]>>]> {
+    let bound =
+        |table: &[Option<usize>], register: usize| table.get(register).is_some_and(Option::is_some);
+    // `same_as` already names each register's root, not the next link.
+    let root = |register: usize| same_as.get(register).copied().flatten().unwrap_or(register);
+    inputs
+        .operations
+        .iter()
+        .enumerate()
+        .map(|(index, spanned)| {
+            let SolveOperation::Fold {
+                initial,
+                captures,
+                destinations,
+                ..
+            } = &spanned.operation
+            else {
+                return None;
+            };
+            let carried = (inputs.fold_carries)(index);
+            let placed = destinations
+                .iter()
+                .enumerate()
+                .map(|(output, destination)| {
+                    let register = destination.index();
+                    carried.iter().any(|(edited, _)| *edited == output)
+                        && !bound(inputs.alias_of, register)
+                        && !bound(forward_to, register)
+                        && !bound(same_as, register)
+                        && !initial
+                            .iter()
+                            .chain(captures)
+                            .any(|read| root(read.index()) == register)
+                })
+                .collect();
+            Some(placed)
+        })
+        .collect()
 }
 
 mod inline;

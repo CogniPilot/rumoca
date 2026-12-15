@@ -60,6 +60,7 @@ impl PrintLayout {
             operations,
             alias_of: &alias_of,
             static_offsets: program.storage_plan().element_offsets(),
+            fold_carries: &|operation| program.print_plan().fold_carry_registers(operation),
         })
         .map_err(|error| format!("print layout: {error}"))?;
         Ok(Self {

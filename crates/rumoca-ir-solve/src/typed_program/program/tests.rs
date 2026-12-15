@@ -3,6 +3,7 @@ mod assigned_state;
 mod boolean_extrema;
 mod fault_flow;
 mod finite_multiply;
+mod fold_in_place;
 mod frame_members;
 mod frame_pools;
 mod integer_quotients;

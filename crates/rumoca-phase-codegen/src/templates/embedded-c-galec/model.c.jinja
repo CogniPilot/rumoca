@@ -477,7 +477,8 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_g
 {% elif kind == "fold" -%}
 {% call scope() -%}
 {%- set names = namespace(carried=[], staged=[], captured=[], binders=[]) -%}
-{%- for destination in op.destinations -%}{%- set names.carried = names.carried + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- set names.staged = names.staged + [child ~ "n" ~ loop.index0] -%}{%- endfor -%}
+{#- A carry Solve writes in place (`in_place`) is its own staged name. -#}
+{%- for destination in op.destinations -%}{%- set names.carried = names.carried + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- set names.staged = names.staged + [names.carried[-1] if op.in_place is defined and op.in_place[loop.index0] else child ~ "n" ~ loop.index0] -%}{%- endfor -%}
 {%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
 {%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [child ~ "b" ~ loop.index0] -%}{%- endfor %}
 {% for destination in op.destinations -%}
@@ -501,9 +502,11 @@ if (!{{ child }}done) {
 {% set transition -%}
 {{ program(op.transition.body, child ~ "s", "region", names.carried + names.captured + names.binders, names.staged, fault, run) -}}
 {% for destination in op.destinations -%}
+{% if not (op.in_place is defined and op.in_place[loop.index0]) -%}
 {% call each(prog.register_types[destination]) -%}
 {{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(prog.register_types[destination]) }} = {{ child }}n{{ loop.index0 }}{{ ix(prog.register_types[destination]) }};
 {% endcall %}
+{% endif -%}
 {% endfor -%}
 {% endset -%}
 {{ transition | trim | indent(4 if op.continuation else 0, true) }}
