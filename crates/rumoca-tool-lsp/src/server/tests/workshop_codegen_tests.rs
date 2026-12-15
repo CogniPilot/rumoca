@@ -1,6 +1,7 @@
 //! Replay tracked workshop scenarios through the editor's Generate Code command.
 
 use super::*;
+use rumoca_core::simulation_terminal::TERMINALS_FILE;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn repository_root() -> PathBuf {
@@ -337,6 +338,7 @@ fn assert_fmi_preview(target: &str, files: &BTreeMap<String, String>) {
         .as_array()
         .expect("manifest file list")
         .iter()
+        .filter(|file| file.get("omit_if_empty").and_then(toml::Value::as_bool) != Some(true))
         .map(|file| {
             format!(
                 "FmiTensorDecay/{}",
@@ -347,8 +349,9 @@ fn assert_fmi_preview(target: &str, files: &BTreeMap<String, String>) {
     assert_eq!(
         files.keys().cloned().collect::<BTreeSet<_>>(),
         expected,
-        "every manifest-declared FMI source file"
+        "every required FMI source file"
     );
+    assert!(!files.contains_key(&format!("FmiTensorDecay/{TERMINALS_FILE}")));
     let description = &files["FmiTensorDecay/modelDescription.xml"];
     for marker in [
         "modelName=\"FmiTensorDecay\"",
@@ -435,6 +438,49 @@ fn actual_tensor_decay_fmi2_and_fmi3_editor_exports_include_entire_source_projec
             let response = render_workshop_request(&path, "FmiTensorDecay", target).await;
             assert_fmi_preview(target, &rendered_files(&response));
         }
+    });
+}
+
+#[test]
+fn fmi3_editor_export_keeps_populated_terminal_members() {
+    run_async_test(async {
+        let dir = new_temp_dir("editor-fmi-terminals");
+        let path = dir.join("TerminalModel.mo");
+        std::fs::write(
+            &path,
+            r#"
+package Rumoca
+  package Simulation
+    package Core
+      partial connector PartialComponent
+        constant Integer version;
+      end PartialComponent;
+      connector RenderedPort
+        extends PartialComponent(version=2);
+        output Real position[3];
+        output Real linkPose[0, 7];
+      end RenderedPort;
+    end Core;
+  end Simulation;
+end Rumoca;
+
+model TerminalModel
+  Rumoca.Simulation.Core.RenderedPort rendered;
+  Real x(start=1, fixed=true);
+equation
+  der(x) = -x;
+  rendered.position = {x, 0, 0};
+end TerminalModel;
+"#,
+        )
+        .expect("write terminal fixture");
+
+        let response = render_workshop_request(&path, "TerminalModel", "fmi3").await;
+        let files = rendered_files(&response);
+        let xml = &files[&format!("TerminalModel/{TERMINALS_FILE}")];
+        assert!(xml.contains("terminalKind=\"org.cognipilot.rumoca.simulation.Rendered.v2\""));
+        assert!(xml.contains("variableName=\"rendered.position\""));
+        assert!(!xml.contains("linkPose"));
     });
 }
 
