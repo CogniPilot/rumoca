@@ -1691,11 +1691,11 @@ pub(super) fn push_trace_regression_reasons(
     }
 }
 
-pub(super) fn msl_quality_gate_failure_message(
+pub(super) fn msl_quality_gate_failure_reasons(
     gate_input: MslQualityGateInput<'_>,
     baseline: &MslQualityBaseline,
     measurement: &MslParityMeasurement,
-) -> Option<String> {
+) -> Vec<String> {
     let parity_input = measurement.gate_input();
     // SPEC 0033: a Tier 2 run whose comparator did not execute reports "parity
     // unmeasured", and unmeasured fails the gate. This reason is checked BEFORE
@@ -1703,25 +1703,16 @@ pub(super) fn msl_quality_gate_failure_message(
     // moved" is a symptom of the missing comparator, not an independent finding,
     // and reporting the symptom would bury the cause.
     if let Some(reason) = measurement.gate_failure_reason() {
-        return Some(reason);
+        return vec![reason];
     }
     if let Some(reason) = msl_quality_context_mismatch_reason(gate_input, baseline, parity_input) {
-        return Some(format!(
+        return vec![format!(
             "MSL quality baseline context mismatch: {reason}. Update {} only with explicit review approval",
             MSL_QUALITY_BASELINE_FILE_REL
-        ));
+        )];
     }
 
-    let mut reasons = Vec::new();
-    reasons.extend(msl_quality_regression_reasons(
-        gate_input,
-        baseline,
-        parity_input,
-    ));
-    if reasons.is_empty() {
-        return None;
-    }
-    Some(reasons.join("; "))
+    msl_quality_regression_reasons(gate_input, baseline, parity_input)
 }
 
 pub(super) fn enforce_msl_quality_gate(
@@ -1772,55 +1763,35 @@ pub(super) fn enforce_msl_quality_gate(
         return Ok(());
     }
 
-    assert_msl_run_is_measurable(summary);
+    require_measurable_msl_run(summary)?;
 
     let gate_input = MslQualityGateInput::from(summary);
     let baseline_path = msl_quality_baseline_path();
     let baseline = load_msl_quality_baseline(&baseline_path)?;
     let parity_input = measurement.gate_input();
     let per_model = per_model_verdict(&baseline_path)?;
-    let mut gate_failure = match &per_model {
+    let mut failures = match &per_model {
         Some(verdict) => {
-            per_model_gate_failure_message(gate_input, &baseline, &measurement, verdict)
+            per_model_gate_failure_reasons(gate_input, &baseline, &measurement, verdict)
         }
-        None => msl_quality_gate_failure_message(gate_input, &baseline, &measurement),
+        None => msl_quality_gate_failure_reasons(gate_input, &baseline, &measurement),
     };
-    if let Some(floor) = strict_high_hard_floor_reason(summary, &measurement) {
-        gate_failure = Some(match gate_failure {
-            Some(existing) => format!("{existing}; {floor}"),
-            None => floor,
-        });
-    }
+    failures.extend(strict_high_hard_floor_reason(summary, &measurement));
     // A departure out of the strict-high band is invisible to every aggregate:
     // one model leaving and another entering holds `agreement_high` flat. The
     // resolved baseline owns the certified identities, and the current table
     // proves each one is still strict-high. Workflow history is diagnostic only.
     // A completion that is neither strict-high nor typed-excepted must already
     // be on the baseline roster: the roster only shrinks toward empty.
-    for reason in exception_file_reasons(&measurement)
-        .into_iter()
-        .chain(unexcepted_roster_growth_reasons(&baseline, &measurement))
-    {
-        gate_failure = Some(match gate_failure {
-            Some(existing) => format!("{existing}; {reason}"),
-            None => reason,
-        });
-    }
+    failures.extend(exception_file_reasons(&measurement));
+    failures.extend(unexcepted_roster_growth_reasons(&baseline, &measurement));
     // Per-model transitions judge certification model by model.
-    let certified_reasons = if per_model.is_some() {
-        Vec::new()
-    } else {
-        certified_cohort_regression_reasons(&baseline, &measurement)
-    };
-    for reason in certified_reasons {
-        gate_failure = Some(match gate_failure {
-            Some(existing) => format!("{existing}; {reason}"),
-            None => reason,
-        });
+    if per_model.is_none() {
+        failures.extend(certified_cohort_regression_reasons(&baseline, &measurement));
     }
 
-    if let Some(message) = gate_failure {
-        panic!("MSL quality gate: {message}.");
+    if !failures.is_empty() {
+        return Err(io::Error::other(failures.join("\n")));
     }
 
     print_compile_and_sim_gate_pass(gate_input, &baseline);
@@ -1910,17 +1881,19 @@ pub(super) fn should_skip_msl_quality_gate() -> bool {
 /// gate evaluates after the comparator: a floor that aborts the run before the
 /// comparator destroys the very measurement it is meant to judge, which is how
 /// the `results-wave3` sweep published `sim_ok` with no bands behind it.
-pub(super) fn assert_msl_run_is_measurable(summary: &MslSummary) {
-    assert_ne!(
-        summary.total_models, 0,
-        "MSL quality gate: invalid run (total_models == 0). \
-         Compile/balance KPIs are not measurable; fix model selection before accepting this run."
-    );
-    assert_eq!(
-        summary.resolve_errors, 0,
-        "MSL quality gate: invalid run (resolve_errors > 0). \
-         The typed-tree/session build failed before model compilation; fix resolve errors before accepting this run."
-    );
+pub(super) fn require_measurable_msl_run(summary: &MslSummary) -> io::Result<()> {
+    if summary.total_models == 0 {
+        return Err(io::Error::other(
+            "MSL quality gate: invalid run (total_models == 0). Fix model selection to measure the compile and balance results.",
+        ));
+    }
+    if summary.resolve_errors > 0 {
+        return Err(io::Error::other(format!(
+            "MSL quality gate: invalid run (resolve_errors > 0). Session construction reported {} resolve errors before model compilation.",
+            summary.resolve_errors,
+        )));
+    }
+    Ok(())
 }
 
 /// Structural floor on the *measured* cohort.
