@@ -18,6 +18,73 @@ fn test_domain() -> StructuredIndexDomain {
     }
 }
 
+#[test]
+fn prepared_affine_output_range_does_not_execute_an_unrequested_faulting_lane() {
+    let domain = test_domain();
+    let span = test_span("affine_range_index.mo");
+    let compute = ComputeBlock {
+        nodes: vec![ComputeNode::Map {
+            output_map: rumoca_ir_solve::TensorOutputMap::dense_contiguous(4, &domain).unwrap(),
+            domain,
+            base_ops: vec![
+                LinearOp::Const {
+                    dst: 0,
+                    value: 17.0,
+                },
+                LinearOp::Const {
+                    dst: 1,
+                    value: -0.0,
+                },
+                LinearOp::LoadY { dst: 2, index: 0 },
+                LinearOp::LoadIndexedRegister {
+                    dst: 3,
+                    base: 0,
+                    stride: 1,
+                    dimensions: Box::new([2]),
+                    indices: Box::new([rumoca_ir_solve::TensorIndex::Runtime(2)]),
+                },
+                LinearOp::StoreOutput { src: 3 },
+            ],
+            load_strides: vec![AffineStencilLoadStride {
+                op_position: 2,
+                terms: vec![rumoca_ir_solve::AffineStencilIndexStrideTerm {
+                    dimension: 0,
+                    stride: 1,
+                }],
+            }],
+            const_strides: Vec::new(),
+            metadata: TensorNodeMetadata::default(),
+            span,
+        }],
+    };
+    let prepared = PreparedComputeBlock::new(&compute).unwrap();
+    let y = [1.0, 9.0, 2.0];
+    let mut out = vec![83.0; 7];
+    let covered = prepared
+        .eval_node_covering_output_range_with_context(ComputeNodeOutputRangeRequest {
+            start: 6,
+            len: 1,
+            y: &y,
+            p: &[],
+            t: 0.0,
+            context: RowEvalContext::default(),
+            out: &mut out,
+        })
+        .unwrap();
+    assert!(covered);
+    assert_eq!(out[..6], [83.0; 6]);
+    assert_eq!(out[6].to_bits(), (-0.0_f64).to_bits());
+
+    let error = prepared
+        .eval_with_context(&y, &[], 0.0, RowEvalContext::default(), &mut out)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        EvalSolveError::TensorIndexOutOfBounds { index: 9, .. }
+    ));
+    assert_eq!(error.source_span(), Some(span));
+}
+
 fn matmul_node(lhs: f64, rhs: &[f64]) -> ComputeNode {
     let mut rhs_ops = Vec::with_capacity(rhs.len());
     for (offset, value) in rhs.iter().copied().enumerate() {
