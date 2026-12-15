@@ -157,6 +157,12 @@ impl NativeRefreshAssignmentSchedule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeRefreshAssignmentRefusal(pub(super) &'static str);
 
+impl NativeRefreshAssignmentRefusal {
+    pub(crate) const fn new(reason: &'static str) -> Self {
+        Self(reason)
+    }
+}
+
 impl std::fmt::Display for NativeRefreshAssignmentRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
@@ -200,16 +206,17 @@ fn refused<T>(reason: &'static str) -> Checked<T> {
     Err(NativeRefreshAssignmentRefusal(reason))
 }
 
-pub(crate) fn check_affine_projection_source(
+pub(crate) fn derive_affine_projection_run(
     stage: crate::ProjectionStage,
     node: usize,
     source: &ComputeNode,
     layout: &VarLayout,
-) -> Checked<()> {
+) -> Checked<NativeRefreshAssignmentStage> {
     let blocks = crate::ProjectionBlocks::from_stages(vec![stage])
         .map_err(|_| NativeRefreshAssignmentRefusal("invalid affine projection stage"))?;
     let targets = crate::ImplicitRowTargets::from_projection(&blocks);
-    derive_family(node, source, TargetInventory::Projection(&targets), layout).map(|_| ())
+    derive_family(node, source, TargetInventory::Projection(&targets), layout)
+        .map(|family| family.stage)
 }
 
 struct Family {

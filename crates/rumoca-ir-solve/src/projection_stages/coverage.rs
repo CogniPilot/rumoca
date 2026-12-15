@@ -135,7 +135,7 @@ pub(crate) fn validate_root_inventory(
     Ok(())
 }
 
-fn check_affine_writers(
+pub(super) fn check_affine_writers(
     source: &ComputeBlock,
     context: &'static str,
     affine_rows: &IndexIntervals,
@@ -317,34 +317,20 @@ fn checked_stage_inventory(
                     "affine targets do not share their projection owner",
                 ));
             }
-            let range = target.range();
-            let row_end = first_row
-                .checked_add(target.row_count())
-                .ok_or_else(stage_overflow)?;
-            let storage = problem
-                .solve_layout
-                .variable_storage_runs
-                .get(*declaration)
-                .ok_or_else(|| stage_error("affine projection declaration is absent"))?;
-            let ScalarSlot::Y { index, byte_offset } = storage.base else {
-                return Err(stage_error("affine projection storage is not Y"));
-            };
-            let end = index
-                .checked_add(storage.scalar_count)
-                .ok_or_else(stage_overflow)?;
-            if index.checked_mul(8) != Some(byte_offset) || range.start < index || range.end > end {
-                return Err(stage_error(
-                    "affine projection does not match its source and declaration",
-                ));
-            }
-            target.bind_source(
-                *first_row..row_end,
-                *declaration,
-                &system.residual,
-                &problem.layout,
-            )?;
+            let rows = target
+                .source_rows(*first_row)
+                .map_err(|_| stage_overflow())?;
+            target
+                .bind_declared_source(
+                    rows.clone(),
+                    *declaration,
+                    &system.residual,
+                    &problem.solve_layout,
+                    &problem.layout,
+                )
+                .map_err(|error| stage_error(&error.to_string()))?;
             (
-                IndexIntervals::range(*first_row, row_end),
+                IndexIntervals::range(rows.start, rows.end),
                 target.target_indices(),
             )
         }

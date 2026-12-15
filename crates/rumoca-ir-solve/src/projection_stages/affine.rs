@@ -7,7 +7,10 @@ use rumoca_core::StructuredIndexDomain;
 use serde::{Deserialize, Serialize};
 
 use super::{ProjectionStage, SolveProblemShapeContractError, stage_error};
-use crate::{AffineOutputOrdinalImage, ComputeBlock, ComputeNode, TensorOutputMap, VarLayout};
+use crate::{
+    AffineOutputOrdinalImage, ComputeBlock, ComputeNode, NativeRefreshAssignmentRefusal,
+    NativeRefreshAssignmentStage, ScalarSlot, SolveLayout, TensorOutputMap, VarLayout,
+};
 
 /// One target per source row, in the order issued by the matching family.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,18 +112,63 @@ impl AffineProjectionTarget {
         declaration: usize,
         source: &ComputeBlock,
         layout: &VarLayout,
-    ) -> Result<(), SolveProblemShapeContractError> {
+    ) -> Result<NativeRefreshAssignmentStage, NativeRefreshAssignmentRefusal> {
         let first_row = rows.start;
         let node = self.source_node(source, rows).ok_or_else(|| {
-            stage_error("affine projection is not paired to its complete residual source")
+            NativeRefreshAssignmentRefusal::new(
+                "affine projection is not paired to its complete residual source",
+            )
         })?;
         let stage = ProjectionStage::SingletonAffineRun {
             first_row,
             declaration,
             target: self.clone(),
         };
-        crate::refresh::check_affine_projection_source(stage, node, &source.nodes[node], layout)
-            .map_err(|error| stage_error(&error.to_string()))
+        crate::refresh::derive_affine_projection_run(stage, node, &source.nodes[node], layout)
+    }
+
+    pub(super) fn bind_declared_source(
+        &self,
+        rows: Range<usize>,
+        declaration: usize,
+        source: &ComputeBlock,
+        declarations: &SolveLayout,
+        layout: &VarLayout,
+    ) -> Result<NativeRefreshAssignmentStage, NativeRefreshAssignmentRefusal> {
+        let invalid_target = || {
+            NativeRefreshAssignmentRefusal::new(
+                "affine projection does not match its source and declaration",
+            )
+        };
+        let storage = declarations
+            .variable_storage_runs
+            .get(declaration)
+            .ok_or_else(|| {
+                NativeRefreshAssignmentRefusal::new("affine projection declaration is absent")
+            })?;
+        let ScalarSlot::Y { index, byte_offset } = storage.base else {
+            return Err(NativeRefreshAssignmentRefusal::new(
+                "affine projection storage is not Y",
+            ));
+        };
+        let end = index
+            .checked_add(storage.scalar_count)
+            .ok_or_else(invalid_target)?;
+        let range = self.range();
+        if index.checked_mul(8) != Some(byte_offset) || range.start < index || range.end > end {
+            return Err(invalid_target());
+        }
+        self.bind_source(rows, declaration, source, layout)
+    }
+
+    pub(super) fn source_rows(
+        &self,
+        first_row: usize,
+    ) -> Result<Range<usize>, NativeRefreshAssignmentRefusal> {
+        let end = first_row
+            .checked_add(self.row_count())
+            .ok_or_else(|| NativeRefreshAssignmentRefusal::new("affine source rows overflow"))?;
+        Ok(first_row..end)
     }
 
     fn source_node(&self, source: &ComputeBlock, rows: Range<usize>) -> Option<usize> {

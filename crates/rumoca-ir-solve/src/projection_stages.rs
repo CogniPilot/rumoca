@@ -76,7 +76,8 @@ impl ProjectionStage {
         crate::refresh::projection_run_source(source, rows)
     }
     /// Bind this run to the actual source and canonical declaration layout.
-    /// The value kernel is issued by the existing native ranged isolator.
+    /// Pass the retained residual source for an affine run, or the implicit
+    /// source for a declaration run. The ranged isolator issues the kernel.
     pub fn checked_native_run(
         &self,
         source: &crate::ComputeBlock,
@@ -85,9 +86,29 @@ impl ProjectionStage {
     ) -> Result<Option<crate::NativeRefreshAssignmentStage>, crate::NativeRefreshAssignmentRefusal>
     {
         match self {
-            Self::Explicit(_) | Self::SingletonAffineRun { .. } => Ok(None),
+            Self::Explicit(_) => Ok(None),
             Self::SingletonDeclarationRun { .. } => {
                 crate::refresh::derive_projection_run(self, source, declarations, layout).map(Some)
+            }
+            Self::SingletonAffineRun {
+                first_row,
+                declaration,
+                target,
+            } => {
+                let rows = target.source_rows(*first_row)?;
+                coverage::check_affine_writers(
+                    source,
+                    "singleton affine projection source",
+                    &crate::IndexIntervals::range(rows.start, rows.end),
+                )
+                .map_err(|_| {
+                    crate::NativeRefreshAssignmentRefusal::new(
+                        "affine projection source must have one checked writer per row",
+                    )
+                })?;
+                target
+                    .bind_declared_source(rows, *declaration, source, declarations, layout)
+                    .map(Some)
             }
         }
     }
