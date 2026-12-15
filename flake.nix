@@ -127,6 +127,88 @@
           ps.sympy
           ps.virtualenv
         ]);
+        # SymForce is not in nixpkgs. These are the upstream 0.12.0 wheels,
+        # pinned by hash; its pip-only `ruff` and `clang-format` pins are
+        # replaced by the nixpkgs binaries, so its code formatter still runs.
+        symforcePython = pkgs.python312.override {
+          packageOverrides = self: super: {
+            skymarshal = self.buildPythonPackage rec {
+              pname = "skymarshal";
+              version = "0.12.0";
+              format = "wheel";
+              src = pkgs.fetchurl {
+                url = "https://files.pythonhosted.org/packages/ed/7f/79f9547adb0642f01a44d651e4d50300cd96e31921af4d1c9ab5db9dc3dc/skymarshal-${version}-py3-none-any.whl";
+                hash = "sha256-cn4U51/OjX4d0Fcny3geiOnqLTErcnYWHW2gs8AIxjU=";
+              };
+              dependencies = with self; [
+                argh
+                jinja2
+                numpy
+                ply
+              ];
+            };
+            symforce-sym = self.buildPythonPackage rec {
+              pname = "symforce_sym";
+              version = "0.12.0";
+              format = "wheel";
+              src = pkgs.fetchurl {
+                url = "https://files.pythonhosted.org/packages/69/eb/3e30c45f6026cd16247a9a3683fc333987904bd8ec7f571a774794a3a660/symforce_sym-${version}-py3-none-any.whl";
+                hash = "sha256-3C2uPOGkg7jCQFjZ31qyPB5ZL0lRi+dU0f4N38SCFEk=";
+              };
+              dependencies = [ self.numpy ];
+            };
+            symforce = self.buildPythonPackage rec {
+              pname = "symforce";
+              version = "0.12.0";
+              format = "wheel";
+              src = pkgs.fetchurl {
+                url = "https://files.pythonhosted.org/packages/53/9f/9ea38d637d0ff2f05fc325002ae6dc02963d136e9e239c7bfde62553a877/symforce-${version}-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl";
+                hash = "sha256-hri/x28oApvd0e4pVgx2QAzHe8KzUalgPnhK3+U3/98=";
+              };
+              nativeBuildInputs = [
+                pkgs.autoPatchelfHook
+                self.pythonRelaxDepsHook
+              ];
+              buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+              pythonRemoveDeps = [
+                "ruff"
+                "clang-format"
+              ];
+              dependencies = with self; [
+                graphviz
+                jinja2
+                numpy
+                scipy
+                skymarshal
+                sortedcontainers
+                symforce-sym
+                sympy
+              ];
+              makeWrapperArgs = [
+                "--prefix PATH : ${
+                  pkgs.lib.makeBinPath [
+                    pkgs.ruff
+                    pkgs.clang-tools
+                  ]
+                }"
+              ];
+              pythonImportsCheck = [
+                "symforce"
+                "symforce.symbolic"
+                "sym"
+              ];
+            };
+          };
+        };
+        # The matched-filter generator comparison: Rumoca against CasADi and
+        # SymForce on the same math, measured with the embedded gate's ARM
+        # toolchain. The CasADi is the one `ciPython` pins.
+        codegenComparisonPython = symforcePython.withPackages (ps: [
+          ps.casadi
+          ps.numpy
+          ps.symforce
+          ps.sympy
+        ]);
         openModelicaCli = openmodelica.packages.${system}.default;
         mlirCpuTools = pkgs.symlinkJoin {
           name = "rumoca-mlir-cpu-tools-18";
@@ -505,6 +587,16 @@
             KANI_HOME = kaniHome;
           }
         );
+        devShells.${
+          if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then "codegen-comparison" else null
+        } =
+          templateRuntimeShell [
+            codegenComparisonPython
+            pkgs.clang-tools
+            pkgs.gcc-arm-embedded
+            pkgs.ruff
+            pkgs.time
+          ];
         devShells.ci-template-core = templateRuntimeShell [ ];
         devShells.ci-template-cuda = templateRuntimeShell (
           pkgs.lib.optionals pkgs.stdenv.isLinux [
