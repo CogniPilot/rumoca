@@ -63,7 +63,7 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 22,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership and initialization parameter identity; retire downstream recovery during Solve Algorithm Block cutover |
+| `dae-core-loc` | 11,000 | 22,500 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
 | `dae-total-loc` | 14,250 | 29,000 | Both items above; total follows their sum |
 
@@ -72,6 +72,14 @@ The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-15 MAT interface acknowledgment (#1033):** the §1a measurement
+on `ab3b9bb5` is 22,263 core + 6,630 wire = 28,893 production lines.
+Relative to `fded6960`, #1033 adds 49 core lines to check MAT reader call
+form, ordered argument roles, scalar types, ranks and the size-query extent
+in the external-body constructor, plus five lines to expose the checked
+identity. Wire replay uses the same constructor. The §1b rounding raises
+only the core ceiling to 22,500. The module review remains required.
 
 **2026-12-13 runtime-record acknowledgment (#998):** the §1a measurement
 is 22,183 core + 6,630 wire = 28,813 production lines. Against the receiving
