@@ -145,7 +145,7 @@ int main(void) {
 
 #[test]
 fn modelica_solver_trials_preserve_hybrid_fmi_lifecycle() {
-    for solver in ["dormandPrinceStep", "bogackiShampineStep"] {
+    for solver in ["DormandPrince.step", "BogackiShampine.step", "RK4.step"] {
         check_modelica_solver_lifecycle(solver);
     }
 }
@@ -159,9 +159,10 @@ package Modelica
   end Icons;
 end Modelica;
 
-model FmiHybridCompositionProbe
+partial model FmiHybridComposition
   import Fmi = Rumoca.Simulation.FMI3;
   import Solver = Rumoca.DifferentialEquations;
+  replaceable function step = Solver.DormandPrince.step constrainedby Solver.AcceptedStep;
   function derivative
     extends Fmi.ModelExchange.GetContinuousStateDerivatives;
     input Real rate;
@@ -186,8 +187,12 @@ equation
     reinit(x, 0.01);
   end when;
   (prediction,reached,,,) = Fmi.CoSimulation.proposeStep(
-    function derivative(rate=rate), function Solver.@SOLVER@(),
+    function derivative(rate=rate), function step(),
     0, {x}, 0.01, 0.01, {1e-9}, 1e-6);
+end FmiHybridComposition;
+
+model FmiHybridCompositionProbe
+  extends FmiHybridComposition(redeclare function step = Rumoca.DifferentialEquations.@SOLVER@);
 end FmiHybridCompositionProbe;
 "#;
     let model = "FmiHybridCompositionProbe";
@@ -205,6 +210,7 @@ end FmiHybridCompositionProbe;
         .expect("package the hybrid Modelica solver probe");
     let root = work.path().join(model);
     let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    assert_eq!(xml.matches("<ContinuousStateDerivative ").count(), 1);
     assert_eq!(xml.matches("<EventIndicator ").count(), 1);
     let mut driver_source = HYBRID_LIFECYCLE_DRIVER
         .replace(

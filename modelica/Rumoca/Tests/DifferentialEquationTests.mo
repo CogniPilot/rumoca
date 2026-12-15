@@ -5,7 +5,7 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   function polynomial
     extends DE.RightHandSide;
   algorithm
-    dx := {3*t^2, x[1]};
+    dx := {3 * t ^ 2, x[1]};
   end polynomial;
 
   function decay
@@ -13,14 +13,6 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   algorithm
     dx := -x;
   end decay;
-
-  function fixedStep
-    extends DE.AcceptedStep;
-  algorithm
-    (xNext,dense) := DE.rk4Step(f,t,x,h);
-    acceptedStep := h;
-    suggestedStep := h;
-  end fixedStep;
 
   Real rk[2];
   Real rkDense[2, 4];
@@ -54,41 +46,41 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   Real fixedState[2];
   Boolean fixedAccepted;
 equation
-  (rk, rkDense) = DE.rk4Step(polynomial, 1, {1, 0.25}, 0.5);
-  (dp, embeddedError, dpDense) = DE.dormandPrinceTrial(polynomial, 1, {1, 0.25}, 0.5);
-  (bs,bsError,bsDense) = DE.bogackiShampineTrial(polynomial,1,{1,0.25},0.5);
+  (rk, , , rkDense) = DE.RK4.step(polynomial, 1, {1, 0.25}, 0.5, {1e-10, 1e-10}, 1e-10);
+  (dp, embeddedError, dpDense) = DE.DormandPrince.trial(polynomial, 1, {1, 0.25}, 0.5);
+  (bs,bsError,bsDense) = DE.BogackiShampine.trial(polynomial,1,{1,0.25},0.5);
   bsMiddle = DE.interpolateStep({1,0.25},0.5,bsDense,0.4);
   (bsBounded,bsTime,,,bsAccepted) = CS.proposeStep(
-      function decay(),function DE.bogackiShampineStep(),0,{2},0.2,0.05,{1e-4},1e-6);
+      function decay(),function DE.BogackiShampine.step(),0,{2},0.2,0.05,{1e-4},1e-6);
   middle = DE.interpolateStep({1, 0.25}, 0.5, dpDense, 0.4);
   rkMiddle = DE.interpolateStep({1, 0.25}, 0.5, rkDense, 0.4);
-  (adaptive, accepted, nextStep, adaptiveDense) = DE.dormandPrinceStep(
+  (adaptive, accepted, nextStep, adaptiveDense) = DE.DormandPrince.step(
       decay, 0, {1, 100}, 1, {1e-10, 1e-8}, 1e-10);
   (bounded,boundedTime,,boundedDense,boundedAccepted) = CS.proposeStep(
-      function decay(),function DE.dormandPrinceStep(),0,{2},0.2,0.05,{1e-9},1e-6);
+      function decay(),function DE.DormandPrince.step(),0,{2},0.2,0.05,{1e-9},1e-6);
   (rejected,rejectedTime,rejectedStep,rejectedDense,rejectedAccepted) = CS.proposeStep(
-      function decay(),function DE.dormandPrinceStep(),0,{2},1,1,{1e-10},1e-10,1);
+      function decay(),function DE.DormandPrince.step(),0,{2},1,1,{1e-10},1e-10,1);
   (fixedState,fixedTime,,,fixedAccepted) = CS.proposeStep(
-      function polynomial(),function fixedStep(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
+      function polynomial(),function DE.RK4.step(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
   boundedMiddle = DE.interpolateStep({2},boundedTime,boundedDense,0.5);
-  assert(abs(rk[1] - 1.5^3) < 1e-12 and abs(rk[2] - 1.5^4/4) < 1e-12, "RK4 endpoint");
-  assert(abs(rkMiddle[1] - 1.2^3) < 1e-12, "RK4 cubic extension at interior time");
+  assert(abs(rk[1] - 1.5 ^ 3) < 1e-12 and abs(rk[2] - 1.5 ^ 4 / 4) < 1e-12, "RK4 endpoint");
+  assert(abs(rkMiddle[1] - 1.2 ^ 3) < 1e-12, "RK4 cubic extension at interior time");
   assert(max(abs(dp - rk)) < 1e-12 and max(abs(embeddedError)) < 1e-12, "Embedded pair endpoint");
-  assert(abs(middle[1] - 1.2^3) < 1e-12 and abs(middle[2] - 1.2^4/4) < 1e-12,
+  assert(abs(middle[1] - 1.2 ^ 3) < 1e-12 and abs(middle[2] - 1.2 ^ 4 / 4) < 1e-12,
       "Shampine quartic extension at interior time");
-  assert(abs(bs[1] - 1.5^3) < 1e-12 and abs(bsError[1] + 1/64) < 1e-12
-      and abs(bsMiddle[1] - 1.2^3) < 1e-12,
+  assert(abs(bs[1] - 1.5 ^ 3) < 1e-12 and abs(bsError[1] + 1 / 64) < 1e-12
+      and abs(bsMiddle[1] - 1.2 ^ 3) < 1e-12,
       "Bogacki-Shampine third-order endpoint, second-order estimate and cubic extension");
-  assert(bsAccepted and bsTime == 0.05 and abs(bsBounded[1] - 2*(1 - 0.05 + 0.05^2/2 - 0.05^3/6)) < 1e-12,
+  assert(bsAccepted and bsTime == 0.05 and abs(bsBounded[1] - 2 * (1 - 0.05 + 0.05 ^ 2 / 2 - 0.05 ^ 3 / 6)) < 1e-12,
       "The Bogacki-Shampine method composes with the Co-Simulation boundary");
   assert(accepted > 0 and accepted < 1 and nextStep > 0, "Retry from the initial point");
   assert(abs(adaptive[1] - exp(-accepted)) < 1e-10
-      and abs(adaptive[2] - 100*exp(-accepted)) < 1e-8, "Accepted trajectory after rejection");
-  assert(boundedAccepted and boundedTime == 0.05 and abs(bounded[1] - 2*exp(-0.05)) < 1e-9
-      and abs(boundedMiddle[1] - 2*exp(-0.025)) < 1e-9, "FMI Co-Simulation hard stop and dense output");
+      and abs(adaptive[2] - 100 * exp(-accepted)) < 1e-8, "Accepted trajectory after rejection");
+  assert(boundedAccepted and boundedTime == 0.05 and abs(bounded[1] - 2 * exp(-0.05)) < 1e-9
+      and abs(boundedMiddle[1] - 2 * exp(-0.025)) < 1e-9, "FMI Co-Simulation hard stop and dense output");
   assert(not rejectedAccepted and rejectedTime == 0 and rejected[1] == 2
       and rejectedStep > 0 and rejectedStep < 1 and max(abs(rejectedDense)) == 0,
       "A rejected FMI candidate leaves the accepted state and time intact");
-  assert(fixedAccepted and fixedTime == 1.5 and max(abs(fixedState-rk)) < 1e-12,
+  assert(fixedAccepted and fixedTime == 1.5 and max(abs(fixedState - rk)) < 1e-12,
       "An FMI composition uses the supplied integrator");
 end DifferentialEquationTests;
