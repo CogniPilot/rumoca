@@ -22,6 +22,7 @@
 //! - each method clears the error-signal status on entry, and a Real
 //!   relational comparison on a NaN operand evaluates to false and raises NAN.
 
+mod bounded_store;
 mod check;
 mod conditional;
 mod definedness;
@@ -52,8 +53,8 @@ use functions::{
 
 use rumoca_core::{IndexBinderProvenance, Span, StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_ir_galec::ast::{
-    BinaryOp, Block, BlockMethod, BoundedSelection, Condition, Dimension, Expression, ForLoop,
-    FunctionCall, IfBranch, IfExpression, IfStatement, InterfaceKind, LimitTarget,
+    BinaryOp, Block, BlockMethod, BoundedSelection, BoundedStore, Condition, Dimension, Expression,
+    ForLoop, FunctionCall, IfBranch, IfExpression, IfStatement, InterfaceKind, LimitTarget,
     PredefinedSignal, ProtectedKind, RefPart, Reference, ScalarType, Spanned, Statement, TypeRef,
     VariableDeclaration,
 };
@@ -1097,6 +1098,14 @@ fn lower_statement<'p>(
             lower_assignment(builder, scope, env, target, value, span)
         }
         Statement::For(for_loop) => lower_for(builder, scope, env, for_loop, span),
+        // GAL-033: a bounded store is GALEC's static-subscript spelling of one
+        // runtime element write. Solve keeps that write, not the chain.
+        Statement::If(if_statement)
+            if let Some(store) = if_statement.bounded_store_correlation()
+                && let Some(place) = bounded_store::whole_axis_store(scope, store) =>
+        {
+            bounded_store::lower_bounded_store(builder, scope, env, store, place, span)
+        }
         // At a method's top level an `if` splits into one region per
         // statement, so each statement's stores are visible before a later
         // statement can fault.

@@ -350,14 +350,14 @@ fn guarded_domain(
         gast::Expression::Integer(0),
     );
     gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(condition),
                 body,
                 span,
             }],
-            else_body: None,
-        }),
+            None,
+        )),
         span,
     )
 }

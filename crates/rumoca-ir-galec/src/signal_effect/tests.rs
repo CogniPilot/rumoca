@@ -103,19 +103,19 @@ fn a_signal_statement_accumulates_and_limit_is_inert() {
 fn a_conditional_joins_its_condition_and_every_arm() {
     // The condition is inert but an arm raises, so the statement accumulates:
     // the effect is the join over the whole construct, not the head alone.
-    let statement = Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    let statement = Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(local("flag")),
             body: vec![spanned(Statement::Signal(vec![Identifier::new("NAN")]))],
             span: Span::DUMMY,
         }],
-        else_body: Some(Vec::new()),
-    });
+        Some(Vec::new()),
+    ));
     assert_eq!(statement_effect(&statement), StatusEffect::AccumulateOr);
 
     // An arm holding a user call drags the whole statement to `Opaque`.
-    let opaque = Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    let opaque = Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(local("flag")),
             body: vec![spanned(Statement::Call(FunctionCall {
                 function: Name::ident("myHelper"),
@@ -123,8 +123,8 @@ fn a_conditional_joins_its_condition_and_every_arm() {
             }))],
             span: Span::DUMMY,
         }],
-        else_body: Some(Vec::new()),
-    });
+        Some(Vec::new()),
+    ));
     assert_eq!(statement_effect(&opaque), StatusEffect::Opaque);
 }
 
@@ -152,8 +152,8 @@ fn a_loop_cannot_hide_raising_consuming_or_opaque_body_effects() {
 
     // SPEC_0034 GAL-040: the body can end the repeatable signal region,
     // even though every bound is inert and the loop is statically bounded.
-    let consuming = Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    let consuming = Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::SignalCheck(SignalCheck {
                 closure: None,
                 test: None,
@@ -162,8 +162,8 @@ fn a_loop_cannot_hide_raising_consuming_or_opaque_body_effects() {
             body: Vec::new(),
             span: Span::DUMMY,
         }],
-        else_body: None,
-    });
+        None,
+    ));
     for (body, expected) in [
         (Statement::Limit(Vec::new()), StatusEffect::Inert),
         (

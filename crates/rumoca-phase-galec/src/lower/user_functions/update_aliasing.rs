@@ -588,6 +588,13 @@ impl SnapshotRewrite<'_> {
     }
 
     fn rewrite_if_statement(&self, value: &mut gast::IfStatement, snapshot: &gast::Name) {
+        // A bounded store restates its target and value, expansion included.
+        if value.rewrite_bounded_store(|target, stored| {
+            self.rewrite_subscripts(target, snapshot);
+            self.rewrite_expression(stored, snapshot);
+        }) {
+            return;
+        }
         for branch in &mut value.branches {
             if let gast::Condition::Expression(condition) = &mut branch.condition {
                 self.rewrite_expression(condition, snapshot);

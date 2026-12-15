@@ -275,10 +275,10 @@ fn rate_controller_do_step() -> BlockMethod {
                 local("trackingError"),
                 bin(BinaryOp::Sub, sref("speedSetpoint"), sref("speedMeasured")),
             ),
-            Spanned::dummy(Statement::If(IfStatement {
-                branches: vec![first_tick_branch],
-                else_body: Some(integrate),
-            })),
+            Spanned::dummy(Statement::If(IfStatement::new(
+                vec![first_tick_branch],
+                Some(integrate),
+            ))),
             Spanned::dummy(Statement::Limit(vec![LimitTarget::Reference(state(
                 "integralState",
             ))])),
@@ -535,8 +535,8 @@ fn classify_function() -> UserFunction {
             },
         ],
         locals: vec![],
-        statements: vec![Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        statements: vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(
                     BinaryOp::Gt,
                     Expression::Call(call("absolute", vec![lref("v")])),
@@ -548,8 +548,8 @@ fn classify_function() -> UserFunction {
                 ],
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![assign(local("ok"), Expression::Bool(true))]),
-        }))],
+            Some(vec![assign(local("ok"), Expression::Bool(true))]),
+        )))],
         span: Span::DUMMY,
     }
 }
@@ -565,8 +565,8 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
         Expression::Array(vec![r(2.0), r(0.0)]),
         Expression::Array(vec![r(0.0), r(4.0)]),
     ]);
-    let nan_raise = IfStatement {
-        branches: vec![IfBranch {
+    let nan_raise = IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(Expression::Call(call(
                 "isNaN",
                 vec![Expression::Ref(local_idx("solution", 1))],
@@ -574,10 +574,10 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
             body: vec![Spanned::dummy(Statement::Signal(vec![id("NAN")]))],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    };
-    let guard = IfStatement {
-        branches: vec![
+        None,
+    );
+    let guard = IfStatement::new(
+        vec![
             IfBranch {
                 condition: Condition::SignalCheck(SignalCheck {
                     closure: Some(id("s")),
@@ -606,7 +606,7 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
                 span: Span::DUMMY,
             },
         ],
-        else_body: Some(vec![assign(
+        Some(vec![assign(
             state("filtered"),
             bin(
                 BinaryOp::Div,
@@ -614,9 +614,9 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
                 r(2.0),
             ),
         )]),
-    };
-    let final_catch = IfStatement {
-        branches: vec![IfBranch {
+    );
+    let final_catch = IfStatement::new(
+        vec![IfBranch {
             condition: Condition::SignalCheck(SignalCheck {
                 closure: None,
                 test: None,
@@ -628,8 +628,8 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
             ],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    };
+        None,
+    );
     vec![
         assign(
             local("ok"),
@@ -805,18 +805,18 @@ fn empty_signal_statement_is_a_stable_error() {
 
 #[test]
 fn if_statement_without_branches_is_a_stable_error() {
-    let block = minimal_block(vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![],
-        else_body: None,
-    }))]);
+    let block = minimal_block(vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![],
+        None,
+    )))]);
     let error = render_block(&block).expect_err("branchless if must fail");
     assert!(error.contains("[EG006]"), "{error}");
 }
 
 #[test]
 fn empty_signal_test_list_is_a_stable_error() {
-    let block = minimal_block(vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    let block = minimal_block(vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::SignalCheck(SignalCheck {
                 closure: None,
                 test: Some(SignalTest {
@@ -828,8 +828,8 @@ fn empty_signal_test_list_is_a_stable_error() {
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))]);
+        None,
+    )))]);
     let error = render_block(&block).expect_err("empty signal test list must fail");
     assert!(error.contains("[EG008]"), "{error}");
 }

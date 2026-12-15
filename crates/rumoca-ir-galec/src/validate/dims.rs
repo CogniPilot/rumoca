@@ -173,6 +173,11 @@ impl<'a> DimChecker<'a, '_> {
     }
 
     fn if_statement(&mut self, if_statement: &'a crate::ast::IfStatement) {
+        if !if_statement.correlation_is_exact() {
+            self.diags.push(GalecError::InvalidBoundedStoreCorrelation {
+                location: self.cursor.here(),
+            });
+        }
         for (index, branch) in if_statement.branches.iter().enumerate() {
             self.cursor.push(PathSegment::Branch(index));
             self.condition(&branch.condition);

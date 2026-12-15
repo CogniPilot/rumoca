@@ -39,14 +39,14 @@ fn local_reader(statements: Vec<Spanned<Statement>>) -> Block {
 }
 
 fn when_flag(body: Vec<Spanned<Statement>>) -> Spanned<Statement> {
-    Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(sref("flag")),
             body,
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))
+        None,
+    )))
 }
 
 fn refine(block: Block) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
@@ -103,14 +103,14 @@ fn a_function_output_unassigned_on_some_path_is_refused() {
             },
         ],
         locals: Vec::new(),
-        statements: vec![Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        statements: vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(BinaryOp::Gt, lsref("a"), r(0.0))),
                 body: vec![plain(local("b"), lsref("a"))],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        }))],
+            None,
+        )))],
         span: Span::DUMMY,
     }];
     respan(&mut block);
@@ -123,25 +123,25 @@ fn a_function_output_unassigned_on_some_path_is_refused() {
 /// `if flag then <name> := <value>; else <name> := false; end if;`: the
 /// short-circuit select a projection emits for `flag and <value>`.
 fn short_circuit(name: &str, value: Expression) -> Spanned<Statement> {
-    Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(sref("flag")),
             body: vec![plain(local(name), value)],
             span: Span::DUMMY,
         }],
-        else_body: Some(vec![plain(local(name), Expression::Bool(false))]),
-    }))
+        Some(vec![plain(local(name), Expression::Bool(false))]),
+    )))
 }
 
 fn when_local(name: &str, body: Vec<Spanned<Statement>>) -> Spanned<Statement> {
-    Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(lsref(name)),
             body,
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))
+        None,
+    )))
 }
 
 /// z is assigned under `a` and read under `b`, two locals the same select
@@ -207,23 +207,23 @@ fn a_limit_between_two_guards_forgets_the_guard() {
     let guard = || Condition::Expression(bin(BinaryOp::Lt, lsref("g"), r(1.5)));
     let mut block = local_reader(vec![
         plain(local("g"), r(2.0)),
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: guard(),
                 body: vec![plain(local("z"), r(7.0))],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        })),
+            None,
+        ))),
         Spanned::dummy(Statement::Limit(vec![LimitTarget::Reference(local("g"))])),
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: guard(),
                 body: vec![plain(state("y"), lref("z"))],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        })),
+            None,
+        ))),
     ]);
     block
         .do_step
@@ -270,8 +270,8 @@ fn a_guard_on_a_rebound_iterator_proves_nothing() {
     // { y := z } }. The first loop never assigns z.
     use rumoca_ir_galec::ast::ForLoop;
     let on_two = |body| {
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(
                     BinaryOp::Eq,
                     lsref("i"),
@@ -280,8 +280,8 @@ fn a_guard_on_a_rebound_iterator_proves_nothing() {
                 body,
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        }))
+            None,
+        )))
     };
     let over = |from: i64, body| {
         Spanned::dummy(Statement::for_loop(ForLoop::new(
@@ -454,14 +454,14 @@ fn literal_element_writes_on_every_arm_define_the_array() {
     let a = |index: i64| element_ref("a", Expression::Integer(index));
     let a_read = |index: i64| Expression::Ref(a(index));
     let chain = |else_body| {
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(sref("flag")),
                 body: vec![plain(a(1), sref("v")), plain(a(2), sref("v"))],
                 span: Span::DUMMY,
             }],
-            else_body: Some(else_body),
-        }))
+            Some(else_body),
+        )))
     };
     refine(array_reader(vec![
         chain(vec![plain(a(2), r(1.0)), plain(a(1), r(0.0))]),
@@ -863,8 +863,8 @@ fn a_raise_a_function_loop_region_still_holds_at_a_fault_is_refused() {
                 Expression::Integer(1),
                 None,
                 Expression::Integer(1),
-                vec![Spanned::dummy(Statement::If(IfStatement {
-                    branches: vec![IfBranch {
+                vec![Spanned::dummy(Statement::If(IfStatement::new(
+                    vec![IfBranch {
                         condition: Condition::Expression(bin(BinaryOp::Gt, lsref("a"), r(0.0))),
                         body: vec![
                             Spanned::dummy(Statement::Signal(vec![Identifier::new("NAN")])),
@@ -878,8 +878,8 @@ fn a_raise_a_function_loop_region_still_holds_at_a_fault_is_refused() {
                         ],
                         span: Span::DUMMY,
                     }],
-                    else_body: None,
-                }))],
+                    None,
+                )))],
             ))),
         ],
     );
@@ -930,8 +930,8 @@ fn a_refused_reference_is_located_at_its_first_part_or_reported_unlocated() {
 #[test]
 fn a_reversed_guard_proves_only_the_selected_array_indices_safe() {
     let guarded = |op| {
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(op, Expression::Integer(0), lsref("i"))),
                 body: vec![
                     plain(state("y"), r(1.0)),
@@ -939,8 +939,8 @@ fn a_reversed_guard_proves_only_the_selected_array_indices_safe() {
                 ],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        }))
+            None,
+        )))
     };
     let reader = |op| {
         array_reader(vec![

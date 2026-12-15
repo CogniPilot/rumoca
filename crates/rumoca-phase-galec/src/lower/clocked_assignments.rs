@@ -443,14 +443,14 @@ fn lower_discrete_real_group<'dae>(
         Some(condition) => {
             let mut statements = guard_prefix;
             statements.push(gast::Spanned::new(
-                gast::Statement::If(gast::IfStatement {
-                    branches: vec![gast::IfBranch {
+                gast::Statement::If(gast::IfStatement::new(
+                    vec![gast::IfBranch {
                         condition: gast::Condition::Expression(condition),
                         body,
                         span,
                     }],
-                    else_body: None,
-                }),
+                    None,
+                )),
                 span,
             ));
             statements
@@ -861,14 +861,14 @@ fn lower_event_actions<'dae>(
         let mut statements = lowerer.take_prefix_statements();
         statements.extend(match guard {
             Some(condition) => vec![gast::Spanned::new(
-                gast::Statement::If(gast::IfStatement {
-                    branches: vec![gast::IfBranch {
+                gast::Statement::If(gast::IfStatement::new(
+                    vec![gast::IfBranch {
                         condition: gast::Condition::Expression(condition),
                         body: vec![signal],
                         span,
                     }],
-                    else_body: None,
-                }),
+                    None,
+                )),
                 span,
             )],
             None => vec![signal],
@@ -1139,13 +1139,13 @@ fn compose_discrete_value_branches(
         .all(|branch| branch.condition_prefix.is_empty())
     {
         return vec![gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: conditional
+            gast::Statement::If(gast::IfStatement::new(
+                conditional
                     .into_iter()
                     .map(|branch| branch.branch)
                     .collect(),
-                else_body: unconditional,
-            }),
+                unconditional,
+            )),
             span,
         )];
     }
@@ -1153,10 +1153,10 @@ fn compose_discrete_value_branches(
     for guarded in conditional.into_iter().rev() {
         let mut statements = guarded.condition_prefix;
         statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![guarded.branch],
-                else_body: (!tail.is_empty()).then_some(tail),
-            }),
+            gast::Statement::If(gast::IfStatement::new(
+                vec![guarded.branch],
+                (!tail.is_empty()).then_some(tail),
+            )),
             span,
         ));
         tail = statements;

@@ -80,14 +80,14 @@ fn block() -> Block {
         assign("w2", sref("c"), &mut spans),
     ];
     let branch = Spanned {
-        node: Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        node: Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(BinaryOp::Gt, sref("a"), sref("b"))),
                 body,
                 span: spans.next(),
             }],
-            else_body: Some(else_body),
-        }),
+            Some(else_body),
+        )),
         span: spans.next(),
     };
     block.do_step.statements = vec![
