@@ -4,16 +4,21 @@ use super::*;
 use rumoca_ir_galec::ast::ForLoop;
 
 /// A row-major nested array literal of `grid`'s start values, element `e`
-/// (zero-based ordinal) holding `10 * (e + 1)`.
-fn grid_literal(dimensions: &[i64], offset: &mut i64) -> Expression {
+/// (zero-based ordinal) holding `10 * (e + 1)` of `element_type`.
+fn grid_literal(element_type: ScalarType, dimensions: &[i64], offset: &mut i64) -> Expression {
     match dimensions.split_first() {
         None => {
             *offset += 1;
-            r(10.0 * *offset as f64)
+            match element_type {
+                ScalarType::Integer => Expression::Integer(10 * *offset),
+                _ => r(10.0 * *offset as f64),
+            }
         }
-        Some((extent, rest)) => {
-            Expression::Array((0..*extent).map(|_| grid_literal(rest, offset)).collect())
-        }
+        Some((extent, rest)) => Expression::Array(
+            (0..*extent)
+                .map(|_| grid_literal(element_type, rest, offset))
+                .collect(),
+        ),
     }
 }
 
@@ -26,6 +31,31 @@ fn grid_store(
     extents: Vec<Option<u32>>,
     subscripts: Vec<Expression>,
     looped: bool,
+) -> Block {
+    let first = Expression::Ref(element(
+        "grid",
+        vec![Expression::Integer(1); declared.len()],
+    ));
+    grid_store_of(
+        ScalarType::Real,
+        declared,
+        extents,
+        subscripts,
+        bin(BinaryOp::Add, first, r(1.0)),
+        looped.then_some((1, 2)),
+    )
+}
+
+/// `grid[subscripts] := value` over an `element_type` grid, inside
+/// `for i in first:last loop … end for` when `range` is `(first, last)`;
+/// otherwise as [`grid_store`].
+fn grid_store_of(
+    element_type: ScalarType,
+    declared: &[i64],
+    extents: Vec<Option<u32>>,
+    subscripts: Vec<Expression>,
+    value: Expression,
+    range: Option<(i64, i64)>,
 ) -> Block {
     let integer_input = |name: &str| InterfaceVariable {
         kind: InterfaceKind::Input,
@@ -44,37 +74,38 @@ fn grid_store(
     ];
     block.protected = vec![ProtectedEntity {
         kind: ProtectedKind::State,
-        decl: dims(real_decl(n("grid")), declared),
+        decl: dims(
+            VariableDeclaration::scalar(element_type, n("grid")),
+            declared,
+        ),
         start: None,
     }];
-    block.startup.statements = vec![plain(state("grid"), grid_literal(declared, &mut 0))];
+    block.startup.statements = vec![plain(
+        state("grid"),
+        grid_literal(element_type, declared, &mut 0),
+    )];
     respan(&mut block);
-    let first = Expression::Ref(element(
-        "grid",
-        vec![Expression::Integer(1); declared.len()],
-    ));
     let store = IfStatement::bounded_store(
         element("grid", subscripts),
         extents,
-        bin(BinaryOp::Add, first, r(1.0)),
+        value,
         span(9000),
         4096,
     )
     .expect("a runtime element store");
     let store = Spanned::new(Statement::If(store), span(9000));
-    block.do_step.statements = vec![if looped {
-        Spanned::new(
+    block.do_step.statements = vec![match range {
+        Some((first, last)) => Spanned::new(
             Statement::for_loop(ForLoop::new(
                 Some(n("i")),
-                Expression::Integer(1),
+                Expression::Integer(first),
                 None,
-                Expression::Integer(2),
+                Expression::Integer(last),
                 vec![store],
             )),
             span(9100),
-        )
-    } else {
-        store
+        ),
+        None => store,
     }];
     block
 }
@@ -187,4 +218,73 @@ fn a_bounded_store_over_part_of_an_axis_keeps_the_checked_chain() {
     let block = grid_store(&[5], vec![Some(4)], vec![sref("k")], false);
     let program = lower_matching_the_checked_chain(block, &[(1, 0), (4, 0), (5, 0), (0, 0)]);
     assert!(program.contains("Conditional"), "{program}");
+}
+
+/// The checked chain's selected branch evaluates its stored value before the
+/// untouched subscripts of its target, so Solve must too. In
+/// `grid[2 * 2147483647, k] := divisionTowardsZero(1, j)` at `k = 1, j = 0`
+/// the value divides by zero and the untouched subscript overflows; the
+/// checked chain raises the division. Solve reports both as the same
+/// Integer-arithmetic fault, so the order is checked in the program: the
+/// value's quotient precedes the untouched subscript's product. (Inside a
+/// loop such a store faults after the loop's earlier stores, which Solve
+/// refuses before this order matters.)
+#[test]
+fn a_bounded_store_evaluates_its_value_before_its_untouched_subscripts() {
+    use rumoca_eval_galec::{EvaluationError, Evaluator, IntegerDomain, Value};
+    use rumoca_ir_solve::SolveBlockMethodKind;
+
+    let block = grid_store_of(
+        ScalarType::Integer,
+        &[2, 2],
+        vec![None, Some(2)],
+        vec![
+            bin(
+                BinaryOp::Mul,
+                Expression::Integer(2),
+                Expression::Integer(2147483647),
+            ),
+            sref("k"),
+        ],
+        builtin_call(
+            "divisionTowardsZero",
+            vec![Expression::Integer(1), sref("j")],
+        ),
+        None,
+    );
+    let package = AlgorithmCodePackage::construct(block, vec![None; 4], "period")
+        .expect("the store validates");
+    let solve = lower_algorithm_block(&package, binary64()).expect("refined");
+    let program = format!("{:?}", solve.do_step().program());
+    assert_one_update(&program);
+    let quotient = program
+        .find("IntegerQuotient")
+        .expect("the value's division");
+    let product = program
+        .find("Mul")
+        .expect("the untouched subscript's product");
+    assert!(quotient < product, "{program}");
+
+    let checked =
+        rumoca_ir_galec::package::CheckedAlgorithmBlock::construct(package.block().clone())
+            .unwrap();
+    let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32()).unwrap();
+    let mut state = vec![None; solve.slots().len()];
+    for (slot, name, value) in [(0, "k", 1), (1, "j", 0)] {
+        oracle.set_state(name, Value::Integer(value)).unwrap();
+        state[slot] = Some(integer(value));
+    }
+    oracle.set_state("period", Value::Real(0.01)).unwrap();
+    state[2] = Some(real64(0.01));
+    oracle.startup().unwrap();
+    rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::Startup, &mut state)
+        .unwrap();
+    assert_eq!(
+        oracle.do_step(),
+        Err(EvaluationError::IntegerDivisionByZero)
+    );
+    assert!(
+        rumoca_eval_solve::eval_algorithm_method(&solve, SolveBlockMethodKind::DoStep, &mut state)
+            .is_err()
+    );
 }

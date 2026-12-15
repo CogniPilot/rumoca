@@ -28,14 +28,15 @@ pub(super) fn whole_axis_store<'r>(
     enumerated_axes_match.then_some(place)
 }
 
-/// Lower a bounded store over whole axes as one element update.
+/// Lower a bounded store over whole axes as one element update, evaluating
+/// in the checked chain's order so the first fault is the chain's:
 ///
-/// The chain's first condition compares every enumerated subscript (Solve's
-/// `and` evaluates both operands), and its branches evaluate every other
-/// subscript, so evaluating each subscript once evaluates nothing the chain
-/// did not, and any fault a subscript expression raises is raised here too.
-/// The stored value is a local the GALEC lowering bound before the chain, so
-/// reading it after the subscripts reads the value computed before them.
+/// 1. the enumerated subscripts, in axis order (the chain's first condition
+///    compares every one of them; Solve's `and` evaluates both operands);
+/// 2. the stored value (the selected branch's right-hand side);
+/// 3. the remaining subscripts, in axis order (the selected branch's store
+///    target, evaluated after its value as every assignment is).
+///
 /// An enumerated subscript outside `1..=extent` on any enumerated axis sends
 /// every enumerated axis to its extent, the residual element.
 pub(super) fn lower_bounded_store<'p>(
@@ -46,15 +47,15 @@ pub(super) fn lower_bounded_store<'p>(
     (id, subscripts): (VarId, &[Expression]),
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
-    let indices = lower_indices(builder, scope, env, subscripts, span)?;
     let one = lower_expression(builder, scope, env, &Expression::Integer(1), span)?;
+    let mut indices = vec![None; subscripts.len()];
+    let mut enumerated = Vec::new();
     let mut in_range = None;
-    let mut extents = Vec::with_capacity(indices.len());
-    for (index, extent) in indices.iter().zip(store.extents()) {
+    for (axis, (subscript, extent)) in subscripts.iter().zip(store.extents()).enumerate() {
         let Some(extent) = extent else {
-            extents.push(None);
             continue;
         };
+        let index = lower_expression(builder, scope, env, subscript, span)?;
         let extent = lower_expression(
             builder,
             scope,
@@ -62,26 +63,30 @@ pub(super) fn lower_bounded_store<'p>(
             &Expression::Integer(i64::from(*extent)),
             span,
         )?;
-        let low = builder.compare(SolveCompareOperator::GreaterEqual, *index, one, span)?;
-        let high = builder.compare(SolveCompareOperator::LessEqual, *index, extent, span)?;
-        let axis = builder.binary(SolveBinaryOperator::And, low, high, span)?;
+        let low = builder.compare(SolveCompareOperator::GreaterEqual, index, one, span)?;
+        let high = builder.compare(SolveCompareOperator::LessEqual, index, extent, span)?;
+        let inside = builder.binary(SolveBinaryOperator::And, low, high, span)?;
         in_range = Some(match in_range {
-            Some(previous) => builder.binary(SolveBinaryOperator::And, previous, axis, span)?,
-            None => axis,
+            Some(previous) => builder.binary(SolveBinaryOperator::And, previous, inside, span)?,
+            None => inside,
         });
-        extents.push(Some(extent));
+        enumerated.push((axis, index, extent));
     }
     let in_range =
         in_range.ok_or(SolveProgramConstructionError::InvalidRegion { provenance: span })?;
+    let value = lower_expression(builder, scope, env, store.value(), span)?;
+    for (axis, (subscript, extent)) in subscripts.iter().zip(store.extents()).enumerate() {
+        if extent.is_none() {
+            indices[axis] = Some(lower_expression(builder, scope, env, subscript, span)?);
+        }
+    }
+    for (axis, index, extent) in enumerated {
+        indices[axis] = Some(builder.select(in_range, index, extent, span)?);
+    }
     let indices = indices
         .into_iter()
-        .zip(extents)
-        .map(|(index, extent)| match extent {
-            Some(extent) => builder.select(in_range, index, extent, span),
-            None => Ok(index),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let value = lower_expression(builder, scope, env, store.value(), span)?;
+        .collect::<Option<Vec<_>>>()
+        .ok_or(SolveProgramConstructionError::InvalidRegion { provenance: span })?;
     let current = env.read(builder, scope, id, span)?;
     let updated = builder.update_element(current, value, &indices, span)?;
     env.write(builder, scope, id, updated, span)
