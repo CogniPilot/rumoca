@@ -265,6 +265,7 @@ fn numeric_array_producers_keep_the_selector_on_the_product() {
         "{{1,0,0},{0,2,0},{0,0,3}} * v",
         "2 * bank.cells.R",
         "2 * bank.cells[1:3].R",
+        "2 * banks.cells[1].R",
     ] {
         let source = format!(
             r"
@@ -277,15 +278,25 @@ fn numeric_array_producers_keep_the_selector_on_the_product() {
             model Cell
                 Real k;
             end Cell;
+            type Ohm = Real;
             record Resistance
-                Real R;
+                Ohm R;
             end Resistance;
+            record BankBase
+                parameter Real scale = 1;
+            end BankBase;
+            record BankIcon
+            end BankIcon;
             record Bank
+                extends BankBase;
+                extends BankIcon;
                 parameter Resistance cells[3] =
-                    {{Resistance(1), Resistance(2), Resistance(3)}};
+                    {{Resistance(scale), Resistance(2 * scale), Resistance(3 * scale)}};
             end Bank;
+            record BankArray = Bank[3];
             model Top
                 parameter Bank bank;
+                parameter BankArray banks;
                 parameter Real m[3,3] = [1,0,0;0,2,0;0,0,3];
                 Real v[3] = {{time+1, time+2, time+3}};
                 Cell c[3](k = {expr});
