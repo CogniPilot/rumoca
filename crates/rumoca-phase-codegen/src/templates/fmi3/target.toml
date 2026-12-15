@@ -60,6 +60,12 @@ shared_as = "fmi3-modelDescription.xml.jinja"
 id = "fmu"
 
 [[files]]
+path = "terminalsAndIcons/terminalsAndIcons.xml"
+template = "terminalsAndIcons.xml.jinja"
+shared_as = "fmi3-terminalsAndIcons.xml.jinja"
+omit_if_empty = true
+
+[[files]]
 path = "sources/buildDescription.xml"
 template = "buildDescription.xml.jinja"
 

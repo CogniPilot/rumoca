@@ -272,8 +272,10 @@ async function compileVerified(fetchFile, url, sha256, compileTimes, onBytes = (
  * that resumes the old timeline.
  */
 export async function openFmuSession({index, base, parameters = {}, instanceName = 'sim', console: log = globalThis.console,
- fetch: fetchFile = globalThis.fetch, downloadFirst = false, fixedValues = {}, onProgress = () => {}} = {}) {
+ fetch: fetchFile = globalThis.fetch, downloadFirst = false, fixedValues = {}, onProgress = () => {},
+ startTime = index?.defaultExperiment?.startTime ?? 0} = {}) {
  checkIndex(index);
+ if (!Number.isFinite(startTime)) throw new RangeError('FMU start time must be finite.');
  // Load phases on the worker clock, carried in the receipt: where the page's load time goes.
  const opened = performance.now(), phases = {}, compileTimes = [];
  const phase = name => { phases[name] = performance.now() - opened; };
@@ -338,7 +340,6 @@ export async function openFmuSession({index, base, parameters = {}, instanceName
  };
 
  let component, wasi, fmu, time, fault, generation = 0, closed = false;
- const startTime = index.defaultExperiment?.startTime ?? 0;
  const describe = error => {
   const stderr = wasi?.lines.length ? ' (guest stderr: ' + wasi.lines.slice(-3).join(' | ') + ')' : '';
   return `${error?.name ?? typeof error}: ${error?.message ?? error}${stderr}`;

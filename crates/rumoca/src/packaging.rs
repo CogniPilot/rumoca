@@ -307,9 +307,7 @@ pub(crate) fn render_web_with_session(
     let order = topo_sort(files)?;
 
     let mut digests: HashMap<(String, ChecksumAlgorithm), String> = HashMap::new();
-    // Render into `order` positions but return in declaration order, so the
-    // in-memory caller sees files in the same order the `target.toml` declares
-    // them (`render_target_files` asserts a 1:1 file-count match).
+    // Render into `order` positions but return present files in declaration order.
     let mut rendered: Vec<Option<(String, Vec<u8>)>> = (0..files.len()).map(|_| None).collect();
     for &index in &order {
         let file = &files[index];
@@ -334,9 +332,12 @@ pub(crate) fn render_web_with_session(
             .with_context(|| format!("Render target output path '{}'", file.path))?
             .trim()
             .to_string();
-        let bytes = render(&file.template, &context)
-            .with_context(|| format!("Render target template '{}'", file.template))?
-            .into_bytes();
+        let content = render(&file.template, &context)
+            .with_context(|| format!("Render target template '{}'", file.template))?;
+        if !file.emits(&content) {
+            continue;
+        }
+        let bytes = content.into_bytes();
         // Hash the exact bytes that will be written; hashing and writing share
         // this one buffer with no intervening reformat.
         if let Some(id) = &file.id {
@@ -355,10 +356,7 @@ pub(crate) fn render_web_with_session(
         rendered[index] = Some((path, bytes));
     }
 
-    Ok(rendered
-        .into_iter()
-        .map(|entry| entry.expect("every file rendered exactly once in topological order"))
-        .collect())
+    Ok(rendered.into_iter().flatten().collect())
 }
 
 /// SHA-1 digest of exact artifact bytes as lowercase hexadecimal.

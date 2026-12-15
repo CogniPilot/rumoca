@@ -673,6 +673,9 @@ fn render_manifest_files(
                 model_identifier,
             )
             .with_context(|| format!("Render target template '{}'", file.template))?;
+            if !file.emits(&content) {
+                continue;
+            }
             files.push(RenderedTargetFile {
                 path: path.trim().to_string(),
                 content,
@@ -1011,7 +1014,7 @@ fn write_manifest_files(
     let mut rendered = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
         for binding in manifest_file_bindings(source, renderer, file, model_identifier)? {
-            rendered.push(render_manifest_file(
+            let entry = render_manifest_file(
                 source,
                 renderer,
                 bundle,
@@ -1019,7 +1022,10 @@ fn write_manifest_files(
                 &binding,
                 out_dir,
                 model_identifier,
-            )?);
+            )?;
+            if file.emits(&entry.2) {
+                rendered.push(entry);
+            }
         }
     }
     ensure_distinct_output_paths(rendered.iter().map(|(_, path, _)| path))?;
@@ -1182,6 +1188,15 @@ fn resolve_manifest_renderer(
                 .with_co_simulation_accuracy(
                     manifest.fmi_co_simulation_accuracy.unwrap_or_default(),
                 );
+            let c_profile = if manifest
+                .files
+                .iter()
+                .any(|file| file.path == rumoca_core::simulation_terminal::TERMINALS_FILE)
+            {
+                c_profile.with_terminal_declarations(&result.flat.terminal_declarations)?
+            } else {
+                c_profile
+            };
             let renderer =
                 rumoca_phase_codegen::SolveTemplateRenderer::new_owned_with_fmi(c_profile)?;
             let artifact = crate::packaging::ArtifactSession::new(&manifest.files)?;
