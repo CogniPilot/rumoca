@@ -438,6 +438,21 @@ if (!(rumoca_galec_value >= -9223372036854775808.0 && rumoca_galec_value < 92233
 {{ offset(prog, P, op.indices, prog.register_types[op.aggregate].dimensions, fault, mode, inputs, outputs) -}}
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}[0] = {{ rn(prog, P, op.aggregate, mode, inputs, outputs) }}[rumoca_galec_offset];
 {% endcall %}
+{% elif kind == "select_element" -%}
+{#- Dynamic one-based element read that yields the fallback instead of
+    faulting when any coordinate is out of range. -#}
+{%- set dims = prog.register_types[op.aggregate].dimensions -%}
+{% call scope() -%}
+size_t rumoca_galec_offset = 0;
+bool rumoca_galec_in_range = true;
+{% for index in op.indices -%}
+if ({{ rn(prog, P, index, mode, inputs, outputs) }}[0] < 1 || {{ rn(prog, P, index, mode, inputs, outputs) }}[0] > {{ dims[loop.index0] }}) {
+    rumoca_galec_in_range = false;
+}
+rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_galec_in_range ? (size_t)({{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1) : 0u);
+{% endfor -%}
+{{ rn(prog, P, op.destination, mode, inputs, outputs) }}[0] = rumoca_galec_in_range ? {{ rn(prog, P, op.aggregate, mode, inputs, outputs) }}[rumoca_galec_offset] : {{ rn(prog, P, op.out_of_range, mode, inputs, outputs) }}[0];
+{% endcall %}
 {% elif kind == "update_element" and op.static_offset is defined -%}
 {%- set ty = prog.register_types[op.destination] -%}
 {% if prog.same_as[op.destination] is none -%}

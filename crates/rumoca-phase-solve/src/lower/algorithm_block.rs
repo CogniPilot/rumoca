@@ -52,9 +52,9 @@ use functions::{
 
 use rumoca_core::{IndexBinderProvenance, Span, StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_ir_galec::ast::{
-    BinaryOp, Block, BlockMethod, Condition, Dimension, Expression, ForLoop, FunctionCall,
-    IfBranch, IfExpression, IfStatement, InterfaceKind, LimitTarget, PredefinedSignal,
-    ProtectedKind, RefPart, Reference, ScalarType, Spanned, Statement, TypeRef,
+    BinaryOp, Block, BlockMethod, BoundedSelection, Condition, Dimension, Expression, ForLoop,
+    FunctionCall, IfBranch, IfExpression, IfStatement, InterfaceKind, LimitTarget,
+    PredefinedSignal, ProtectedKind, RefPart, Reference, ScalarType, Spanned, Statement, TypeRef,
     VariableDeclaration,
 };
 use rumoca_ir_galec::package::{AlgorithmCodePackage, CheckedAlgorithmBlock};

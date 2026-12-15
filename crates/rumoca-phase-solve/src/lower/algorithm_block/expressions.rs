@@ -49,9 +49,14 @@ pub(super) fn lower_expression<'p>(
             let rhs = lower_expression(builder, scope, env, rhs, span)?;
             lower_binary(builder, scope, env, *op, lhs, rhs, span)
         }
-        Expression::If(if_expression) => {
-            lower_if_expression(builder, scope, env, if_expression, span)
-        }
+        // GAL-033: a bounded selection is GALEC's static-subscript spelling of
+        // one runtime element read. Solve keeps that read, not the chain.
+        Expression::If(if_expression) => match if_expression.bounded_selection_correlation() {
+            Some(selection) => {
+                lower_bounded_selection(builder, scope, env, selection, if_expression, span)
+            }
+            None => lower_if_expression(builder, scope, env, if_expression, span),
+        },
         Expression::Call(call) => lower_call(builder, scope, env, call, span),
         // The pre-pass refused every other expression.
         _ => Err(SolveProgramConstructionError::InvalidRegion { provenance: span }),
@@ -100,6 +105,27 @@ fn lower_reference<'p>(
     }
     let indices = lower_indices(builder, scope, env, subscripts, span)?;
     builder.project_element_dynamic(value, &indices, span)
+}
+
+/// A bounded selection as one `select_element`: the selected element when
+/// every runtime coordinate is in range, and otherwise the selection's
+/// fallback (its `else` value), exactly as the checked GALEC chain answers
+/// for every coordinate, in range or not, without a fault.
+fn lower_bounded_selection<'p>(
+    builder: &mut TypedProgramBuilder<'p>,
+    scope: &MethodScope<'_>,
+    env: &mut Env<'p>,
+    selection: &BoundedSelection,
+    if_expression: &IfExpression,
+    span: Span,
+) -> Result<ProgramRegister<'p>, SolveProgramConstructionError> {
+    let (id, subscripts) = scope
+        .resolve_place(selection.reference())
+        .map_err(|_| SolveProgramConstructionError::InvalidRegion { provenance: span })?;
+    let aggregate = env.read(builder, scope, id, span)?;
+    let indices = lower_indices(builder, scope, env, subscripts, span)?;
+    let fallback = lower_expression(builder, scope, env, &if_expression.else_value, span)?;
+    builder.select_element(aggregate, &indices, fallback, span)
 }
 
 fn lower_if_expression<'p>(
