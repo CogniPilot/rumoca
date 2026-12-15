@@ -13,6 +13,7 @@ mod specialization_key;
 mod specialization_schedule;
 #[cfg(test)]
 mod tests;
+mod tuple_extents;
 mod value_relevance;
 
 use super::expression::conditional_guards::retains_flat_guard;
@@ -36,6 +37,7 @@ use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment};
 pub(super) use runtime_record_fields::FunctionValueShape;
 use runtime_record_fields::call_result_shape;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
+pub(super) use tuple_extents::TupleExtentCheck;
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{function_expressions, statement_expression_roots};
 
@@ -104,9 +106,10 @@ const SPECIALIZATION_DEPTH_LIMIT: usize = 256;
 /// **Typed-rejected.** A dimension whose value operand is genuinely not
 /// evaluable — a non-evaluable parameter settled only by the initialization
 /// problem (MLS §4.5), a discrete-time or continuous-time variable, a loop
-/// index, a runtime function result — keeps the existing `ED019`
-/// `function shape proof` rejection naming the scalar whose value is missing.
-/// Such a shape is never silently defaulted, widened, or guessed.
+/// index, a runtime function result — needs either an independent runtime
+/// extent certificate or a spanned `ED019` rejection naming the missing value.
+/// Whole tuple receivers can check a declared axis against the returned
+/// descriptor after the assignment group commits.
 ///
 /// **Owner.** `rumoca_phase_dae::construction::function_shapes`, which is the
 /// only producer of `FunctionShapeCertificate` and therefore the only place a
@@ -116,6 +119,7 @@ const SPECIALIZATION_DEPTH_LIMIT: usize = 256;
 #[derive(Clone, Debug, Default)]
 pub(super) struct ShapeEnvironment {
     shapes: HashMap<VarName, FunctionValueShape>,
+    tuple_extents: HashMap<VarName, Vec<TupleExtentCheck>>,
     source_comprehension_binders: HashSet<DefId>,
     /// Conservative finite bounds for scalar Integer values whose exact value
     /// is not fixed at translation time (most notably compact loop binders).
@@ -197,6 +201,7 @@ impl ShapeEnvironment {
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self {
             shapes: HashMap::with_capacity(capacity),
+            tuple_extents: HashMap::new(),
             source_comprehension_binders: HashSet::new(),
             integer_bounds: HashMap::with_capacity(capacity),
             slice_binders: HashMap::new(),
@@ -257,6 +262,10 @@ impl ShapeEnvironment {
     /// the model scope.
     pub(in crate::construction) fn is_specialization(&self) -> bool {
         self.specialized
+    }
+
+    pub(super) fn tuple_extent_checks(&self, target: &VarName) -> &[TupleExtentCheck] {
+        self.tuple_extents.get(target).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn get(&self, name: &VarName) -> Option<&ValueShape> {

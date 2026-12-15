@@ -1342,3 +1342,73 @@ fn runtime_record_fields_take_a_primitive_runtime_result() {
         );
     assert_runtime_record_results(&source, [15.0, 22.0]);
 }
+
+const RUNTIME_TUPLE_RECEIVER: &str = r"
+record TupleCount
+  Integer cells;
+end TupleCount;
+
+function tuplePair
+  input Integer n;
+  output Real matrix[:, 3];
+  output Real coupled;
+algorithm
+  matrix := fill(2.0, n, 3);
+  coupled := sum(matrix);
+end tuplePair;
+
+function tupleConsume
+  input Integer n;
+  output Real y;
+protected
+  TupleCount count = TupleCount(n);
+  Real matrix[count.cells, 3];
+  Real coupled;
+algorithm
+  (matrix, coupled) := tuplePair(n);
+  y := sum(matrix) + coupled;
+end tupleConsume;
+
+model TupleDynamic
+  Real y = tupleConsume(integer(time) + 2);
+end TupleDynamic;
+";
+
+#[test]
+fn tuple_receiver_checks_runtime_extent_before_later_function_statements() {
+    let compiler = Compiler::new().model("TupleDynamic");
+    let valid = compiler
+        .compile_str(RUNTIME_TUPLE_RECEIVER, "TupleDynamic.mo")
+        .expect("a whole runtime tuple receiver retains its tensor descriptor");
+    let source = RUNTIME_TUPLE_RECEIVER.replace("TupleCount(n)", "TupleCount(n + 1)");
+    let mismatch = compiler
+        .compile_str(&source, "TupleDynamic.mo")
+        .expect("the record field extent is known only when the function runs");
+    let wire = serde_json::to_string(&valid.dae).expect("serialize checked tuple");
+    let replayed: rumoca_ir_dae::Dae = serde_json::from_str(&wire).expect("replay checked tuple");
+    assert_eq!(serde_json::to_string(&replayed).unwrap(), wire);
+    for execution_policy in [
+        rumoca_sim::SimExecutionPolicy::Interpreter,
+        rumoca_sim::SimExecutionPolicy::NativeRequired,
+    ] {
+        let options = SimOptions {
+            t_end: 0.125,
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let result = rumoca_sim::simulate_dae_with_diagnostics(&replayed, &options)
+            .unwrap_or_else(|error| panic!("{execution_policy:?}: {error}"));
+        let observed = result.names.iter().position(|name| name == "y").unwrap();
+        let observed = &result.data[observed];
+        assert_eq!(observed.first(), Some(&24.0), "{execution_policy:?}");
+        assert_eq!(observed.last(), Some(&24.0), "{execution_policy:?}");
+
+        let error = rumoca_sim::simulate_dae_with_diagnostics(&mismatch.dae, &options)
+            .expect_err("the tuple extent differs from its declared record field extent");
+        assert!(
+            format!("{error:?}")
+                .contains("Tuple receiver matrix has an unexpected extent on axis 1"),
+            "{execution_policy:?}: {error}"
+        );
+    }
+}
