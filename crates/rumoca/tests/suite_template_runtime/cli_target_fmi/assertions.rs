@@ -805,6 +805,32 @@ end RefreshAssertion;
     }
 }
 
+#[test]
+fn fmi3_exact_refresh_reuses_assertions_with_literal_tensor_arguments() {
+    const SOURCE: &str = r#"
+model LiteralTensorAssertion
+  function scaledReciprocal
+    input Real x;
+    input Real weights[2];
+    output Real y;
+  algorithm
+    assert(x >= 0, "Nonnegative input required");
+    y := weights[1] / x + weights[2];
+  end scaledReciprocal;
+  input Real x = 1;
+  output Real y = scaledReciprocal(x, {1, 2});
+end LiteralTensorAssertion;
+"#;
+    let work = tempdir().unwrap();
+    let compiled = rumoca::Compiler::new()
+        .model("LiteralTensorAssertion")
+        .compile_str(SOURCE, "LiteralTensorAssertion.mo")
+        .unwrap();
+    let fmu = build_named_fmu(work.path(), &compiled, "fmi3", "LiteralTensorAssertion");
+    let code = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
+    assert_public_refresh_coverage(&code, 1, "literal tensor");
+}
+
 fn assert_public_refresh_coverage(code: &str, covered_programs: usize, case: &str) {
     let public_read = code
         .split_once("Status settle_public_values(")

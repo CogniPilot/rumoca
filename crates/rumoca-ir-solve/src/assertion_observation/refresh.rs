@@ -123,7 +123,7 @@ fn record_discharged(
 #[derive(Debug, PartialEq, Eq)]
 enum Argument {
     Parameters { start: usize, count: usize },
-    Literal(u64),
+    Literals(Box<[u64]>),
 }
 
 #[derive(PartialEq, Eq)]
@@ -217,29 +217,89 @@ fn direct_argument(
     count: usize,
 ) -> Option<Argument> {
     let start = start as usize;
-    let version = versions.operations()[call]
+    let range = start..start.checked_add(count)?;
+    let pieces = versions.operations()[call]
         .operands()
         .iter()
-        .find(|piece| {
-            piece.selection() == (start, 1) && piece.registers() == (start..start + count)
-        })?;
-    match operations[version.producer()] {
-        LinearOp::LoadP { index, .. } if count == 1 => Some(Argument::Parameters {
-            start: index,
-            count,
-        }),
-        LinearOp::TensorLoad {
-            input: TensorInputKind::P,
-            input_start,
-            count: width,
-            lanes: 1,
-            seed_start: None,
-            ..
-        } if width == count => Some(Argument::Parameters {
-            start: input_start,
-            count,
-        }),
-        LinearOp::Const { value, .. } if count == 1 => Some(Argument::Literal(value.to_bits())),
-        _ => None,
+        .filter(|piece| piece.selection() == (start, 1));
+    let first = pieces.clone().next()?;
+    if first.registers() == range {
+        match operations[first.producer()] {
+            LinearOp::LoadP { index, .. } if count == 1 => {
+                return Some(Argument::Parameters {
+                    start: index,
+                    count,
+                });
+            }
+            LinearOp::TensorLoad {
+                input: TensorInputKind::P,
+                input_start,
+                count: width,
+                lanes: 1,
+                seed_start: None,
+                ..
+            } if width == count => {
+                return Some(Argument::Parameters {
+                    start: input_start,
+                    count,
+                });
+            }
+            _ => {}
+        }
+    }
+    // Each element must already be an explicit literal definition. Never
+    // expand a compact tensor producer to establish invocation equality.
+    let mut literals = Vec::new();
+    for (piece, register) in pieces.zip(range) {
+        let LinearOp::Const { dst, value } = operations[piece.producer()] else {
+            return None;
+        };
+        if piece.registers() != (register..register + 1) || dst as usize != register {
+            return None;
+        }
+        literals.push(value.to_bits());
+    }
+    (literals.len() == count).then(|| Argument::Literals(literals.into_boxed_slice()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BinaryOp;
+
+    #[test]
+    fn literal_tensor_argument_uses_every_latest_definition_in_order() {
+        let mut row = vec![
+            LinearOp::Const {
+                dst: 0,
+                value: -0.0,
+            },
+            LinearOp::Const {
+                dst: 1,
+                value: 15.0,
+            },
+            LinearOp::Const { dst: 1, value: 2.0 },
+            LinearOp::TensorBinary {
+                dst_start: 2,
+                op: BinaryOp::Add,
+                lhs_start: 0,
+                rhs_start: 0,
+                count: 2,
+                lhs_stride: 1,
+                rhs_stride: 1,
+                lanes: 1,
+            },
+        ];
+        let proof = RegisterVersionProgram::derive(&row).unwrap();
+        assert_eq!(
+            direct_argument(&row, &proof, 3, 0, 2),
+            Some(Argument::Literals(Box::new([
+                (-0.0_f64).to_bits(),
+                2.0_f64.to_bits()
+            ])))
+        );
+        row[2] = LinearOp::LoadP { dst: 1, index: 0 };
+        let proof = RegisterVersionProgram::derive(&row).unwrap();
+        assert!(direct_argument(&row, &proof, 3, 0, 2).is_none());
     }
 }
