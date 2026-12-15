@@ -61,13 +61,15 @@ void rmc_fmi3_step_resident_v1(void *instances, double current, double dt, int *
         statuses[lane] = fmi3Error;
         return;
     }
-    fmi3Status written = rmc_cuda_write_inputs(instance, buffers, lane);
-    if (written > fmi3Warning) {
-        statuses[lane] = written;
-        return;
+    rmc_cuda_bind_workspace(instances, (size_t)count, lane);
+    const fmi3Status written = rmc_cuda_write_inputs(instance, buffers, lane);
+    fmi3Status status = written;
+    if (status <= fmi3Warning) {
+        status = rmc_cuda_do_step(instance, current, dt);
+        if (status <= fmi3Warning) {
+            status = rmc_cuda_read_outputs(instance, buffers, lane, status > written ? status : written);
+        }
     }
-    rmc_step_lane(instances, current, dt, statuses, count, (unsigned)lane);
-    fmi3Status status = statuses[lane];
-    if (status > fmi3Warning) return;
-    statuses[lane] = rmc_cuda_read_outputs(instance, buffers, lane, status > written ? status : written);
+    instance->rmc_workspace = NULL;
+    statuses[lane] = status;
 }

@@ -83,6 +83,11 @@ Upload a `RmcFmi3CudaBuffers` descriptor from [resident.h](resident.h). It conta
 
 The kernel applies the generated FMI setters, advances the existing solver, and calls the generated getters. Queue a policy kernel on the same stream to read the observations and write the next actions. State and port buffers can stay on the GPU between calls. The caller supplies the shared communication time for each launch. Check the status per lane before using its observation. A status more severe than `fmi3Warning` disables that lane on subsequent launches. After a failed step or port access, reinitialize its instance and status before resuming it. An unsuccessful read may leave an earlier output group populated.
 
+Resident and packet entries bind each component's checked workspace through
+its input writes, step, and output reads. FMI getters can refresh values
+before reading them. The entry clears the workspace pointer before returning
+the transferable instance.
+
 Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
 
 Use `--packet-buffers` when the input or output references vary by lane.
