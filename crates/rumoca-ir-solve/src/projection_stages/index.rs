@@ -353,6 +353,12 @@ mod tests {
             declaration: 0,
             target,
         };
+        let replayed: ProjectionStage =
+            serde_json::from_str(&serde_json::to_string(&stage).unwrap()).unwrap();
+        assert_eq!(
+            stage, replayed,
+            "wire replay preserves the checked affine target"
+        );
         let blocks = ProjectionBlocks::from_stages(vec![stage.clone()]).unwrap();
         let targets = ImplicitRowTargets::from_projection(&blocks);
         assert!(targets.affine_target(2..5).is_some());

@@ -1277,7 +1277,8 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           # libxml2-utils provides xmllint for rumoca-efmi XSD validation tests
-          packages: libudev-dev libxml2-utils
+          # LLVM 18 executes the native MLIR test fixtures under coverage.
+          packages: libudev-dev libxml2-utils clang-18 llvm-18 mlir-18-tools
 
       - name: Install Rust
         run: |

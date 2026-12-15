@@ -522,6 +522,50 @@ fn select_table(tests: usize, as_arms: bool) -> SolvePureCallTable {
     .unwrap()
 }
 
+#[test]
+fn scalar_pure_call_expansion_selects_each_transparent_elseif_arm() {
+    use rumoca_ir_solve::{LinearOp, ScalarProgramBlock};
+
+    let table = select_table(3, true);
+    let mut row = (0..4)
+        .map(|dst| LinearOp::LoadP {
+            dst,
+            index: dst as usize,
+        })
+        .collect::<Vec<_>>();
+    row.extend([
+        LinearOp::PureCall {
+            dst_start: 4,
+            input_starts: vec![0, 1, 2, 3].into(),
+            site: table.owners()[0].call_site(),
+        },
+        LinearOp::StoreOutput { src: 4 },
+    ]);
+    let lowered = crate::lower_scalar_ops(&row, Some(&table), crate::AssertionLowering::TypedCall)
+        .expect("transparent guards can be projected to scalar predicates");
+    assert!(lowered.iter().any(|op| matches!(
+        op,
+        LinearOp::FunctionConditional { program, .. } if program.arms.len() == 3
+    )));
+    assert!(
+        !lowered
+            .iter()
+            .any(|op| matches!(op, LinearOp::PureCall { .. }))
+    );
+    let block = ScalarProgramBlock::with_output_indices(vec![lowered], vec![span(107)], vec![0])
+        .expect("the expanded scalar row is computable");
+    for (parameters, expected) in [
+        ([1.0, 1.0, 1.0, 2.0], 2.0),
+        ([0.0, 1.0, 1.0, 2.0], 4.0),
+        ([0.0, 0.0, 1.0, 2.0], 6.0),
+        ([0.0, 0.0, 0.0, 2.0], -2.0),
+    ] {
+        let mut output = [f64::NAN];
+        crate::eval_scalar_program_block(&block, &[], &parameters, 0.0, None, &mut output).unwrap();
+        assert_eq!(output, [expected]);
+    }
+}
+
 proptest::proptest! {
     /// An N-arm conditional selects what the nested binary conditionals it
     /// replaces select, for every chain length and every assignment of its

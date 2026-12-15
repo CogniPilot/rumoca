@@ -302,11 +302,6 @@ impl CompiledMlirResidual {
     /// The real format the module's rows were issued and compiled in. The host
     /// API is binary64 either way; a binary32 module is fed rounded inputs and
     /// returns its outputs widened.
-    ///
-    /// Coverage exemption: it needs a module built and loaded by the MLIR CPU toolchain
-    /// (clang-18, mlir-opt-18, llc-18), which the coverage run lacks; the `mlir-cpu`
-    /// check of the "Nix flake checks (Linux)" job runs it (suite_mlir `cpu::`).
-    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn real_format(&self) -> SolveRealFormat {
         self.functions.format()
     }
@@ -393,10 +388,6 @@ impl CompiledMlirResidual {
     }
 
     /// Whether the module has an `eval_implicit_rhs` entry point.
-    /// Coverage exemption: it needs a module built and loaded by the MLIR CPU toolchain
-    /// (clang-18, mlir-opt-18, llc-18), which the coverage run lacks; the `mlir-cpu`
-    /// check of the "Nix flake checks (Linux)" job runs it (suite_mlir `cpu::`).
-    #[cfg_attr(coverage_nightly, coverage(off))]
     fn has_implicit_rhs(&self) -> bool {
         match &self.functions {
             IssuedFunctions::Binary64(f) => f.implicit.is_some(),
@@ -405,10 +396,6 @@ impl CompiledMlirResidual {
     }
 
     /// Whether the module has an `eval_jacobian_v` entry point.
-    /// Coverage exemption: it needs a module built and loaded by the MLIR CPU toolchain
-    /// (clang-18, mlir-opt-18, llc-18), which the coverage run lacks; the `mlir-cpu`
-    /// check of the "Nix flake checks (Linux)" job runs it (suite_mlir `cpu::`).
-    #[cfg_attr(coverage_nightly, coverage(off))]
     fn has_jacobian_v(&self) -> bool {
         match &self.functions {
             IssuedFunctions::Binary64(f) => f.jvp.is_some(),
