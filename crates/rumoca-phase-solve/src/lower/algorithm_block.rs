@@ -63,9 +63,9 @@ use rumoca_ir_solve::{
     ProgramRegister, ProgramSlot, SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError,
     SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef, SolveArithmeticProfile,
     SolveBinaryOperator, SolveBlockFunctions, SolveBlockMethodKind, SolveBlockSlotDeclaration,
-    SolveCompareOperator, SolveConversionOperator, SolveProgramConstructionError, SolveRealFormat,
-    SolveScalarType, SolveSlotAccess, SolveStorageClass, SolveUnaryOperator, SolveValue,
-    SolveValueType, TypedProgramBuilder,
+    SolveCompareOperator, SolveConversionOperator, SolveProgramConstructionError,
+    SolvePureCallForms, SolveRealFormat, SolveScalarType, SolveSlotAccess, SolveStorageClass,
+    SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
 use crate::diagnostic_codes::EL007_UNSUPPORTED_ALGORITHM_CODE;
@@ -453,10 +453,23 @@ fn reference_subscripts(reference: &Reference) -> bool {
     }
 }
 
-/// Refine `package`'s checked block into a Solve block typed under `arithmetic`.
+/// Refine `package`'s checked block into a Solve block typed under
+/// `arithmetic`, its functions in both forms: for consumers that may
+/// differentiate them.
 pub fn lower_algorithm_block(
     package: &AlgorithmCodePackage,
     arithmetic: SolveArithmeticProfile,
+) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
+    lower_algorithm_block_with_forms(package, arithmetic, SolvePureCallForms::default())
+}
+
+/// [`lower_algorithm_block`] with the block's functions derived in `forms`.
+/// A consumer that only prints the block, such as its production C, asks for
+/// [`SolvePureCallForms::Primal`].
+pub fn lower_algorithm_block_with_forms(
+    package: &AlgorithmCodePackage,
+    arithmetic: SolveArithmeticProfile,
+    forms: SolvePureCallForms,
 ) -> Result<SolveAlgorithmBlock, AlgorithmBlockLowerError> {
     let block = package.block();
     require_supported_block(block)?;
@@ -488,7 +501,7 @@ pub fn lower_algorithm_block(
             )
         })
         .collect::<Vec<_>>();
-    let (functions, function_sources, status_bindings) = lower_functions(block, &scope)?;
+    let (functions, function_sources, status_bindings) = lower_functions(block, &scope, forms)?;
     for (scope, body) in [
         (&startup, &block.startup),
         (&recalibrate, &block.recalibrate),

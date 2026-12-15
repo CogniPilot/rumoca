@@ -808,10 +808,27 @@ impl SolvePureCallOwner {
     }
 }
 
+/// Which forms of each owner a table derives, chosen by the consumer the
+/// table is built for. A consumer that never differentiates a call asks for
+/// `Primal` and pays for no forward directional owner; every other consumer
+/// keeps the default. The choice is part of the table: it is serialized,
+/// compared and replayed, so a wire replay derives exactly the forms the
+/// construction did. Recursive owners are primal in either case.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SolvePureCallForms {
+    /// Primal owners only: no owner carries a directional form.
+    Primal,
+    /// Primal owners and, where the body admits one, a forward directional
+    /// owner.
+    #[default]
+    PrimalAndDirectional,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SolvePureCallTable {
     arithmetic: SolveArithmeticProfile,
     recursion: SolveRecursionProfile,
+    forms: SolvePureCallForms,
     groups: Arc<[SolveRecursiveGroup]>,
     owners: Arc<[SolvePureCallOwner]>,
     // Only Clone shares this witness. Every checked construction and wire replay
@@ -825,6 +842,7 @@ impl PartialEq for SolvePureCallTable {
         self.arithmetic == other.arithmetic
             && (Arc::ptr_eq(&self.immutable_lineage, &other.immutable_lineage)
                 || (self.recursion == other.recursion
+                    && self.forms == other.forms
                     && self.groups == other.groups
                     && self.owners == other.owners))
     }
@@ -874,6 +892,7 @@ impl Default for SolvePureCallTable {
                 super::types::SolveIntegerDomain::FULL,
             ),
             recursion: SolveRecursionProfile::HOSTED,
+            forms: SolvePureCallForms::default(),
             groups: Arc::from([]),
             owners: Arc::from([]),
             immutable_lineage: Arc::new(()),
@@ -886,7 +905,16 @@ impl SolvePureCallTable {
         arithmetic: SolveArithmeticProfile,
         build: impl FnOnce(&mut SolvePureCallTableBuilder) -> Result<(), SolveProgramConstructionError>,
     ) -> Result<Self, SolveProgramConstructionError> {
-        let mut builder = Self::builder(arithmetic);
+        Self::construct_with_forms(arithmetic, SolvePureCallForms::default(), build)
+    }
+
+    /// [`Self::construct`] deriving owners in `forms`.
+    pub fn construct_with_forms(
+        arithmetic: SolveArithmeticProfile,
+        forms: SolvePureCallForms,
+        build: impl FnOnce(&mut SolvePureCallTableBuilder) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<Self, SolveProgramConstructionError> {
+        let mut builder = Self::builder(arithmetic).with_forms(forms);
         build(&mut builder)?;
         Ok(builder.finish())
     }
@@ -896,9 +924,16 @@ impl SolvePureCallTable {
         SolvePureCallTableBuilder {
             arithmetic,
             recursion: SolveRecursionProfile::HOSTED,
+            forms: SolvePureCallForms::default(),
             groups: Vec::new(),
             owners: Vec::new(),
         }
+    }
+
+    /// The forms this table's owners were derived in.
+    #[must_use]
+    pub const fn forms(&self) -> SolvePureCallForms {
+        self.forms
     }
 
     /// Every SOLVE-C62 recursive owner group, in owner order.
@@ -968,6 +1003,7 @@ impl SolvePureCallTable {
 pub struct SolvePureCallTableBuilder {
     arithmetic: SolveArithmeticProfile,
     recursion: SolveRecursionProfile,
+    forms: SolvePureCallForms,
     groups: Vec<SolveRecursiveGroup>,
     owners: Vec<SolvePureCallOwner>,
 }
@@ -994,11 +1030,21 @@ impl SolvePureCallTableBuilder {
         static_assertions::always_pass(&self.owners, &self.groups, site)
     }
 
+    /// Derive owners in `forms` from here on. Set it before the first
+    /// owner: a table holds one choice for all of its owners.
+    #[must_use]
+    pub fn with_forms(mut self, forms: SolvePureCallForms) -> Self {
+        debug_assert!(self.owners.is_empty(), "forms are chosen before any owner");
+        self.forms = forms;
+        self
+    }
+
     #[must_use]
     pub fn finish(self) -> SolvePureCallTable {
         SolvePureCallTable {
             arithmetic: self.arithmetic,
             recursion: self.recursion,
+            forms: self.forms,
             groups: self.groups.into(),
             owners: self.owners.into(),
             immutable_lineage: Arc::new(()),
@@ -1179,9 +1225,13 @@ impl SolvePureCallTableBuilder {
             return Err(SolveProgramConstructionError::InvalidCallOutput { provenance });
         }
         let input_coordinate = validate_owner_body(&body, &inputs, &outputs, provenance)?;
-        let directional_interfaces = SolvePureCallTableView::directional(&self.owners);
-        let directional =
-            body.derive_directional_owner(&inputs, &outputs, directional_interfaces, provenance)?;
+        let directional = derive_directional_form(
+            self.forms,
+            &body,
+            (&inputs, &outputs),
+            &self.owners,
+            provenance,
+        )?;
         let dependency::Execution {
             dependencies,
             execution_reads,
@@ -1472,9 +1522,29 @@ fn replay_group(
     })
 }
 
+/// An owner's directional form in `forms`: derived against the directional
+/// forms of the owners before it, or none for a primal table.
+fn derive_directional_form(
+    forms: SolvePureCallForms,
+    body: &TypedProgram,
+    (inputs, outputs): (&[SolveValueType], &[SolvePureCallOutput]),
+    prior: &[SolvePureCallOwner],
+    provenance: Span,
+) -> Result<Option<SolvePureCallDirectionalOwner>, SolveProgramConstructionError> {
+    match forms {
+        SolvePureCallForms::Primal => Ok(None),
+        SolvePureCallForms::PrimalAndDirectional => body.derive_directional_owner(
+            inputs,
+            outputs,
+            SolvePureCallTableView::directional(prior),
+            provenance,
+        ),
+    }
+}
+
 /// Rebuild one nonrecursive owner and re-derive its facts against prior owners.
 fn replay_single_owner(
-    arithmetic: SolveArithmeticProfile,
+    (arithmetic, forms): (SolveArithmeticProfile, SolvePureCallForms),
     owner: OwnerWire,
     prior: &[SolvePureCallOwner],
 ) -> Result<SolvePureCallOwner, SolveProgramConstructionError> {
@@ -1488,11 +1558,11 @@ fn replay_single_owner(
     )?;
     let input_coordinate =
         validate_owner_body(&body, &owner.inputs, &owner.outputs, owner.provenance)?;
-    let directional_interfaces = SolvePureCallTableView::directional(prior);
-    let directional = body.derive_directional_owner(
-        &owner.inputs,
-        &owner.outputs,
-        directional_interfaces,
+    let directional = derive_directional_form(
+        forms,
+        &body,
+        (&owner.inputs, &owner.outputs),
+        prior,
         owner.provenance,
     )?;
     let execution = dependency::derive_with_execution(
@@ -1534,6 +1604,7 @@ impl<'de> Deserialize<'de> for SolvePureCallTable {
         struct Wire {
             arithmetic: SolveArithmeticProfile,
             recursion: SolveRecursionProfile,
+            forms: SolvePureCallForms,
             groups: Vec<SolveRecursiveGroup>,
             owners: Vec<OwnerWire>,
         }
@@ -1569,7 +1640,7 @@ impl<'de> Deserialize<'de> for SolvePureCallTable {
                     SolveProgramConstructionError::WireMismatch,
                 ));
             }
-            let replayed = replay_single_owner(wire.arithmetic, owner, &owners)
+            let replayed = replay_single_owner((wire.arithmetic, wire.forms), owner, &owners)
                 .map_err(serde::de::Error::custom)?;
             owners.push(replayed);
         }
@@ -1581,6 +1652,7 @@ impl<'de> Deserialize<'de> for SolvePureCallTable {
         Ok(Self {
             arithmetic: wire.arithmetic,
             recursion: wire.recursion,
+            forms: wire.forms,
             groups: groups.into(),
             owners: owners.into(),
             immutable_lineage: Arc::new(()),

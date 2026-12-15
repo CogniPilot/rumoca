@@ -756,6 +756,106 @@ fn golden_signal_machinery_block() {
     assert_eq!(printed, SIGNAL_GUARD_ALG);
 }
 
+/// The C targets refine a block's functions primal. Printing never reads a
+/// directional owner, so a function's block prints the C the default
+/// refinement, which derives one, would print, apart from the digest of the
+/// refinement it names.
+#[test]
+fn primal_function_refinement_prints_the_default_refinements_c() {
+    use rumoca_ir_solve::SolvePureCallForms;
+    let scale = UserFunction {
+        kind: FunctionKind::Stateless,
+        name: n("scale"),
+        signals: vec![],
+        parameters: vec![
+            Parameter {
+                direction: Direction::Input,
+                decl: real_decl(n("v")),
+            },
+            Parameter {
+                direction: Direction::Output,
+                decl: real_decl(n("y")),
+            },
+        ],
+        locals: vec![],
+        statements: vec![assign(local("y"), bin(BinaryOp::Mul, r(2.0), lref("v")))],
+        span: Span::DUMMY,
+    };
+    let block = Block {
+        interface: vec![
+            interface(InterfaceKind::Input, real_decl(n("reading")), None),
+            interface(InterfaceKind::Output, real_decl(n("scaled")), Some(r(0.0))),
+        ],
+        protected_functions: vec![scale],
+        startup: BlockMethod {
+            statements: vec![assign(state("scaled"), r(0.0))],
+            ..Default::default()
+        },
+        do_step: BlockMethod {
+            statements: vec![assign(
+                state("scaled"),
+                Expression::Call(call("scale", vec![sref("reading")])),
+            )],
+            ..Default::default()
+        },
+        ..Block::new(n("Scaler"))
+    };
+    let checked = CheckedAlgorithmBlock::construct(block).expect("scaler fixture");
+    let template = crate::templates::builtin_template_source("embedded-c-galec", "model.c.jinja")
+        .expect("built-in C template");
+    let render = |forms| {
+        let (package, refined) =
+            super::solve_render_fixture_tests::refine_with_forms(&checked, forms)
+                .expect("the fixture refines");
+        let table = refined.functions();
+        assert_eq!(table.forms(), forms);
+        assert!(!table.owners().is_empty());
+        let directional = table
+            .owners()
+            .iter()
+            .any(|owner| owner.directional().is_some());
+        assert_eq!(
+            directional,
+            forms == SolvePureCallForms::PrimalAndDirectional
+        );
+        crate::AlgorithmCodeTemplateRenderer::with_solve_block(
+            &package,
+            &refined,
+            &rumoca_core::SourceMap::new(),
+        )
+        .and_then(|renderer| {
+            renderer.render_with_name_and_artifact(
+                template,
+                "Scaler",
+                &super::solve_render_fixture_tests::fixture_facts(),
+            )
+        })
+        .expect("the fixture renders")
+    };
+    // The refinement's digest covers its forms, so the header names which
+    // refinement printed the file; every other line is the same.
+    let digest = |line: &&str| line.contains("Solve program digest");
+    let (primal, both) = (
+        render(SolvePureCallForms::Primal),
+        render(SolvePureCallForms::PrimalAndDirectional),
+    );
+    let without = |text: &str| {
+        text.lines()
+            .filter(|line| !digest(line))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(without(&primal), without(&both));
+    let digests = |text: &str| {
+        text.lines()
+            .filter(digest)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(digests(&primal).len(), 1);
+    assert_ne!(digests(&primal), digests(&both));
+}
+
 #[test]
 fn golden_signal_machinery_block_validates() {
     rumoca_ir_galec::validate(&signal_guard()).expect("signal fixture must validate");

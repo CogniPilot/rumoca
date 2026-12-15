@@ -52,9 +52,18 @@ pub(crate) fn fixture_facts() -> serde_json::Value {
 }
 
 /// A fixture block's package and its refinement under the C targets'
-/// binary32/signed32 profile.
+/// binary32/signed32 profile, its functions primal as the C targets refine
+/// them.
 pub(crate) fn refine(
     block: &CheckedAlgorithmBlock,
+) -> Result<(AlgorithmCodePackage, rumoca_ir_solve::SolveAlgorithmBlock), String> {
+    refine_with_forms(block, rumoca_ir_solve::SolvePureCallForms::Primal)
+}
+
+/// [`refine`] with the block's functions derived in `forms`.
+pub(crate) fn refine_with_forms(
+    block: &CheckedAlgorithmBlock,
+    forms: rumoca_ir_solve::SolvePureCallForms,
 ) -> Result<(AlgorithmCodePackage, rumoca_ir_solve::SolveAlgorithmBlock), String> {
     let package = package(block)?;
     let profile = SolveArithmeticProfile::construct(
@@ -62,7 +71,7 @@ pub(crate) fn refine(
         SolveIntegerDomain::construct(i32::MIN.into(), i32::MAX.into())
             .expect("the signed32 domain is valid"),
     );
-    let refined = rumoca_phase_solve::lower_algorithm_block(&package, profile)
+    let refined = rumoca_phase_solve::lower_algorithm_block_with_forms(&package, profile, forms)
         .map_err(|error| error.to_string())?;
     Ok((package, refined))
 }

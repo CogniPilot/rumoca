@@ -418,6 +418,7 @@ pub(super) fn lower_user_call<'p>(
 pub(super) fn lower_functions(
     block: &Block,
     scope: &BlockScope,
+    forms: SolvePureCallForms,
 ) -> Result<
     (
         SolvePureCallTable,
@@ -449,7 +450,7 @@ pub(super) fn lower_functions(
         splits.push(split);
     }
     let mut failure = None;
-    let table = SolvePureCallTable::construct(scope.arithmetic, |table| {
+    let table = SolvePureCallTable::construct_with_forms(scope.arithmetic, forms, |table| {
         for (index, (((function, function_scope), split), &provenance)) in order
             .iter()
             .zip(&scopes)
