@@ -92,13 +92,14 @@ fn component_classes(index: &ClassDefIndex<'_>, root: DefId, marker: DefId) -> H
         if !seen.insert(id) {
             continue;
         }
-        if let Some(class) = index.get(id) {
-            for base in class.extends.iter().filter_map(|base| base.base_def_id) {
-                if base == marker {
-                    classes.insert(id);
-                } else {
-                    pending.push(base);
-                }
+        let Some(class) = index.get(id) else {
+            continue;
+        };
+        for base in class.extends.iter().filter_map(|base| base.base_def_id) {
+            if base == marker {
+                classes.insert(id);
+            } else {
+                pending.push(base);
             }
         }
     }

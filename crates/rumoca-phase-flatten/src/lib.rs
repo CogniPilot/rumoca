@@ -543,9 +543,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.component_type_alias_packages =
         pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx.package_def_ids);
     let mut flat = flat::Model::new();
-    flat.predefined_string_declaration = tree
-        .scope_tree
-        .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String"));
+    flat.predefined_string_declaration = ctx.predefined_string_declaration;
     flat.predefined_types = flat::PredefinedTypeIds {
         real: tree.type_table.real(),
         integer: tree.type_table.integer(),
