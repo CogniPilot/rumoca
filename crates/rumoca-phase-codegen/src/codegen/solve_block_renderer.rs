@@ -15,7 +15,7 @@ mod frame_member_tests;
 mod nan_payload_tests;
 mod pass_through;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use minijinja::Value;
 use rumoca_ir_galec::package::AlgorithmCodePackage;
@@ -450,10 +450,11 @@ pub(super) fn drop_needless_void_uses(text: &str) -> String {
 
 fn flush_function(lines: &mut Vec<&str>, out: &mut String) {
     let body = without_comments_or_literals(&lines.concat());
+    let read = read_locals(&body);
     for line in lines.drain(..) {
         match void_candidate(line) {
-            Some((name, unread, read)) => {
-                out.push_str(if is_read(&body, name) { &read } else { &unread });
+            Some((name, unread, used)) => {
+                out.push_str(if read.contains(name) { &used } else { &unread });
             }
             None => out.push_str(line),
         }
@@ -519,34 +520,48 @@ fn literal_end(bytes: &[u8], start: usize, quote: u8) -> usize {
 
 /// Whether `name` occurs anywhere in `body` except its declaration, its
 /// `(void)` use and the target of a plain assignment.
-fn is_read(body: &str, name: &str) -> bool {
-    let mut rest = body;
-    let mut offset = 0;
-    while let Some(found) = rest.find(name) {
-        let start = offset + found;
-        let end = start + name.len();
-        offset = end;
-        rest = &body[end..];
-        let before = body[..start].chars().next_back();
-        let after = body[end..].chars().next();
-        let identifier = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-        if identifier(before) || identifier(after) || body[..start].ends_with("(void)") {
+/// The generated locals `body` reads, in one pass over its identifiers: an
+/// identifier is a maximal run of ASCII letters, digits and `_`, and an
+/// occurrence is a read unless it is the `(void)` use itself, the
+/// declaration `name[1] = {0};`, or the left-hand side of a plain `=`.
+fn read_locals(body: &str) -> HashSet<&str> {
+    let bytes = body.as_bytes();
+    let identifier = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut read = HashSet::new();
+    let mut start = 0;
+    while start < bytes.len() {
+        if !identifier(bytes[start]) {
+            start += 1;
             continue;
         }
-        let tail = &body[end..];
-        if tail.starts_with("[1] = {0};") {
-            continue;
+        let end = bytes[start..]
+            .iter()
+            .position(|&byte| !identifier(byte))
+            .map_or(bytes.len(), |length| start + length);
+        let name = &body[start..end];
+        if name.starts_with("rumoca_galec_") && reads_occurrence(body, start, end) {
+            read.insert(name);
         }
-        let assigned = tail
-            .strip_prefix('[')
-            .and_then(|index| index.split_once(']'))
-            .map(|(_, after)| after.trim_start())
-            .is_some_and(|after| after.starts_with('=') && !after.starts_with("=="));
-        if !assigned {
-            return true;
-        }
+        start = end;
     }
-    false
+    read
+}
+
+/// Whether the identifier at `start..end` of `body` is read there.
+fn reads_occurrence(body: &str, start: usize, end: usize) -> bool {
+    if body[..start].ends_with("(void)") {
+        return false;
+    }
+    let tail = &body[end..];
+    if tail.starts_with("[1] = {0};") {
+        return false;
+    }
+    let assigned = tail
+        .strip_prefix('[')
+        .and_then(|index| index.split_once(']'))
+        .map(|(_, after)| after.trim_start())
+        .is_some_and(|after| after.starts_with('=') && !after.starts_with("=="));
+    !assigned
 }
 
 #[cfg(test)]
@@ -612,6 +627,44 @@ mod void_use_tests {
             drop_needless_void_uses(&text).contains("(void)rumoca_galec_r0;\n"),
             "a read in another function must not drop the marker"
         );
+    }
+
+    /// A local whose name prefixes a read local is not read by that read.
+    #[test]
+    fn a_longer_name_is_not_a_read_of_its_prefix() {
+        let text = format!(
+            "void f(void) {{\n{}{}    rumoca_galec_r1[0] = 1.0f;\n    g(rumoca_galec_r10);\n}}\n",
+            candidate("rumoca_galec_r1"),
+            candidate("rumoca_galec_r10")
+        );
+        let out = drop_needless_void_uses(&text);
+        assert!(out.contains("(void)rumoca_galec_r1;\n"), "{out}");
+        assert!(!out.contains("(void)rumoca_galec_r10;"), "{out}");
+    }
+
+    /// One function with thousands of candidates resolves in one pass over
+    /// its body: every even local is read, every odd one only assigned.
+    #[test]
+    fn a_long_function_resolves_every_candidate() {
+        let count = 20_000;
+        let mut text = String::from("void f(void) {\n");
+        for k in 0..count {
+            text.push_str(&candidate(&format!("rumoca_galec_r{k}")));
+        }
+        for k in 0..count {
+            if k % 2 == 0 {
+                text.push_str(&format!("    g(rumoca_galec_r{k});\n"));
+            } else {
+                text.push_str(&format!("    rumoca_galec_r{k}[0] = 1.0f;\n"));
+            }
+        }
+        text.push_str("}\n");
+        let out = drop_needless_void_uses(&text);
+        assert!(!out.contains(VOID_CANDIDATE));
+        for k in [0, 1, 2, 9_999, 19_998, 19_999] {
+            let kept = out.contains(&format!("(void)rumoca_galec_r{k};\n"));
+            assert_eq!(kept, k % 2 == 1, "rumoca_galec_r{k}");
+        }
     }
 
     #[test]
