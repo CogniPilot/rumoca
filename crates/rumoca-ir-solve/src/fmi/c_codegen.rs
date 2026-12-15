@@ -47,6 +47,7 @@ pub struct FmiCCodegenView {
     discrete_order: super::static_assertions::DiscreteOrder,
     /// The fmi-ls-dae DAE mode of the component, or why it has none.
     dae_mode: std::sync::Arc<super::FmiDaeModeOutcome>,
+    terminals: Vec<super::terminal_plan::TerminalPlan>,
 }
 
 impl FmiCodegenView {
@@ -115,6 +116,15 @@ impl FmiWorkspace {
 }
 
 impl FmiCCodegenView {
+    /// Bind authored terminal members to this view's checked FMI inventory.
+    pub fn with_terminal_declarations(
+        mut self,
+        declarations: &[rumoca_core::simulation_terminal::TerminalDeclaration],
+    ) -> Result<Self, super::FmiTerminalError> {
+        self.terminals = super::terminal_plan::lower(declarations, self.variables())?;
+        Ok(self)
+    }
+
     /// Address ranges for the instance-owned C workspace. Event snapshots
     /// and a typed call may be live simultaneously.
     pub fn workspace(
@@ -199,6 +209,7 @@ impl FmiCCodegenView {
             state_reinitializations,
             discrete_order,
             dae_mode,
+            terminals: Vec::new(),
         })
     }
 }
@@ -232,6 +243,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             update_levels,
             state_reinitializations,
             discrete_order: super::static_assertions::DiscreteOrder::default(),
+            terminals: Vec::new(),
         })
     }
 }
@@ -544,6 +556,7 @@ impl FmiCCodegenView {
     /// The single field inventory for serde and read-only template projections.
     pub fn serialize_entries<M: SerializeMap>(&self, entries: &mut M) -> Result<(), M::Error> {
         let metadata = self.metadata();
+        entries.serialize_entry("terminals", &self.terminals)?;
         entries.serialize_entry("deployment", &self.deployment)?;
         for buffer in FmiInstantiationBuffer::ALL {
             entries.serialize_entry(buffer.name(), self.instantiation_values(buffer))?;
@@ -668,7 +681,7 @@ impl FmiCCodegenView {
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(25))?;
+        let mut entries = serializer.serialize_map(Some(26))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }

@@ -570,11 +570,16 @@ fn render_manifest_target_files(
                 target.name, fixture.model_name
             )
         });
+    let omitted = manifest
+        .files
+        .iter()
+        .filter(|entry| entry.omit_if_empty && !files.iter().any(|file| file.path == entry.path))
+        .count();
     assert_eq!(
-        files.len(),
+        files.len() + omitted,
         manifest.files.len(),
         "target {} rendered a different file count than its manifest declares",
-        target.name
+        target.name,
     );
     for file in &files {
         assert!(

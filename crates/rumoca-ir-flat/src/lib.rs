@@ -117,6 +117,10 @@ pub struct Model {
     /// preserves the compact type identity discarded when containers expand.
     #[serde(default)]
     pub record_instances: VarNameIndexMap<RecordInstance>,
+    /// Public Simulation component connectors, identified before class
+    /// containers are erased and retained for FMI export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_declarations: Vec<rumoca_core::simulation_terminal::TerminalDeclaration>,
     /// Resolved field layout for each record declaration used by an instance.
     ///
     /// This is type metadata, not callable-function reachability. Record

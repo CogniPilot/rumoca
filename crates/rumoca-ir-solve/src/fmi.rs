@@ -81,6 +81,8 @@ mod time_events;
 
 pub use binding_execution::{FmiBindingProgram, SolveBindingExecution};
 pub use c_codegen::{FmiCCodegenError, FmiCCodegenView, FmiInstantiationBuffer, FmiWorkspace};
+pub use terminal_plan::FmiTerminalError;
+mod terminal_plan;
 pub use co_simulation::{
     CoSimulationController, CoSimulationMethod, CoSimulationStepPlan, CoSimulationSubstep,
     FixedCoSimulationStep, FixedCoSimulationStepError,
