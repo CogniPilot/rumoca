@@ -511,7 +511,7 @@ fn mat_external_fixture(
     output_type: ValueType,
     return_form: bool,
 ) -> Dae {
-    use rumoca_core::foreign_read::{MatRead, ReadArgument};
+    use rumoca_core::foreign_read::MatRead;
 
     let source = TestSource::new(EXTERNAL_SOURCE);
     let at = source.source(EXTERNAL_SOURCE, 0);
@@ -531,52 +531,65 @@ fn mat_external_fixture(
         dae.function(
             FunctionSignature::new(VarName::new("reader"), inputs.iter().copied(), [output], at),
             |dae, reservation| {
-                let (parameters, output) = dae.functions(|functions| {
-                    let names = ["fileName", "matrixName", "nrow", "ncol", "verboseRead"];
-                    let parameters = names
-                        .iter()
-                        .take(inputs.len())
-                        .enumerate()
-                        .map(|(ordinal, name)| {
-                            functions.parameter(&reservation, VarName::new(*name), ordinal, at)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let output = functions.output(&reservation, VarName::new("data"), 0, at)?;
-                    Ok((parameters, output))
-                })?;
-                let mut parameters = parameters.into_iter();
-                let arguments = dae.expressions(|expressions| {
-                    let mut arguments = Vec::new();
-                    for role in read.interface() {
-                        match role {
-                            ReadArgument::Input(_) => {
-                                let expression = expressions.at(at).function_parameter(
-                                    parameters.next().expect("one parameter for each input"),
-                                )?;
-                                arguments.push(ExternalArgument::Input(expression));
-                            }
-                            ReadArgument::Output(..) if !return_form => {
-                                arguments.push(ExternalArgument::Output(output));
-                            }
-                            ReadArgument::Output(..) => {}
-                        }
-                    }
-                    Ok(arguments)
-                })?;
-                let body = ExternalFunctionBody::new(
-                    FunctionPurity::Impure,
-                    ExternalLanguage::C,
-                    VarName::new(read.entry_point()),
-                    arguments,
-                    return_form.then_some(output),
-                    ExternalLinkage::default(),
-                );
-                dae.functions(|functions| functions.define_external(reservation, body, at))
+                define_mat_external_body(dae, reservation, read, inputs.len(), return_form, at)
             },
         )
         .map(|_| ())
     })
     .expect("the test declares one checked external body")
+}
+
+fn define_mat_external_body<'dae>(
+    dae: &mut DaeConstruction<'dae>,
+    reservation: FunctionReservation<'_, 'dae>,
+    read: rumoca_core::foreign_read::MatRead,
+    input_count: usize,
+    return_form: bool,
+    at: DaeProvenance,
+) -> Result<(), DaeConstructionError> {
+    use rumoca_core::foreign_read::ReadArgument;
+
+    let (parameters, output) = dae.functions(|functions| {
+        let names = ["fileName", "matrixName", "nrow", "ncol", "verboseRead"];
+        let parameters = names
+            .iter()
+            .take(input_count)
+            .enumerate()
+            .map(|(ordinal, name)| {
+                functions.parameter(&reservation, VarName::new(*name), ordinal, at)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let output = functions.output(&reservation, VarName::new("data"), 0, at)?;
+        Ok((parameters, output))
+    })?;
+    let mut parameters = parameters.into_iter();
+    let arguments = dae.expressions(|expressions| {
+        let mut arguments = Vec::new();
+        for role in read.interface() {
+            match role {
+                ReadArgument::Input(_) => {
+                    let expression = expressions.at(at).function_parameter(
+                        parameters.next().expect("one parameter for each input"),
+                    )?;
+                    arguments.push(ExternalArgument::Input(expression));
+                }
+                ReadArgument::Output(..) if !return_form => {
+                    arguments.push(ExternalArgument::Output(output));
+                }
+                ReadArgument::Output(..) => {}
+            }
+        }
+        Ok(arguments)
+    })?;
+    let body = ExternalFunctionBody::new(
+        FunctionPurity::Impure,
+        ExternalLanguage::C,
+        VarName::new(read.entry_point()),
+        arguments,
+        return_form.then_some(output),
+        ExternalLinkage::default(),
+    );
+    dae.functions(|functions| functions.define_external(reservation, body, at))
 }
 
 fn mat_reader(dae: &Dae) -> Option<rumoca_core::foreign_read::MatRead> {
