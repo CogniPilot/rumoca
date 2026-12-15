@@ -231,7 +231,19 @@ end FmiHybridCompositionProbe;
     }
     let driver = root.join("driver.c");
     fs::write(&driver, driver_source).unwrap();
-    run_fmi_driver(&root, &driver, solver);
+    // Exercise inlined tensor copies with the wrapping pointer arithmetic
+    // used by the hardened Linux build, even outside its development shell.
+    let flags: &[&str] = if cfg!(target_os = "linux") {
+        &[
+            "-O2",
+            "-fno-strict-overflow",
+            "-U_FORTIFY_SOURCE",
+            "-D_FORTIFY_SOURCE=3",
+        ]
+    } else {
+        &[]
+    };
+    run_fmi_driver_with_flags(&root, &driver, solver, flags);
 }
 
 const HYBRID_LIFECYCLE_DRIVER: &str = r#"
@@ -484,12 +496,17 @@ int main(void) {
 "#;
 
 fn run_fmi_driver(root: &Path, driver: &Path, model: &str) {
+    run_fmi_driver_with_flags(root, driver, model, &[]);
+}
+
+fn run_fmi_driver_with_flags(root: &Path, driver: &Path, model: &str, flags: &[&str]) {
     let binary = root.join("driver");
     let headers =
         workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
     checked_output(
         Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .args(flags)
             .arg(format!("-I{}", headers.display()))
             .args(lifecycle::source_units(root))
             .arg(driver)

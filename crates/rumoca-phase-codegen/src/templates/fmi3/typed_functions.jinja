@@ -328,7 +328,7 @@ size_t map_point=0;
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
@@ -380,12 +380,15 @@ size_t map_point=0;
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
 {% set private = op.operation == "assigned_conditional" and not direct -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
+{#- Ordinary arms without an unread mask receive a register for every result.
+    A fold edit can instead forward the caller's output pointers. -#}
+{% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct -%}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound) -}}
 {% for arm in conditional.else_ifs|default([]) -%}
 {{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
-{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
+{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace, bound_outputs=bound) -}}
 {% endfor -%}
-{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace) -}}
+{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" -%}
@@ -491,8 +494,8 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% if not (slot.omitted|default(false)) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
 {% if publication -%}
-if (out[{{ publication.output }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
-{% elif slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
+{% elif slot.id not in edited_slots %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
 {% endif -%}
 {% set output.index = output.index + 1 -%}
