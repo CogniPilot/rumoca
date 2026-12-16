@@ -282,15 +282,24 @@ pub(super) fn guarded_statement(
     statement: &rumoca_core::Statement,
     condition: Expression,
 ) -> rumoca_core::Statement {
+    guarded_sequence(vec![statement.clone()], condition)
+}
+
+fn guarded_sequence(
+    statements: Vec<rumoca_core::Statement>,
+    condition: Expression,
+) -> rumoca_core::Statement {
+    let span = statements
+        .first()
+        .and_then(rumoca_core::Statement::source_span)
+        .expect("an active sequence preserves its first statement's provenance");
     rumoca_core::Statement::If {
         cond_blocks: vec![rumoca_core::StatementBlock {
             cond: condition,
-            stmts: vec![statement.clone()],
+            stmts: statements,
         }],
         else_block: None,
-        span: statement
-            .source_span()
-            .expect("a guarded statement preserves its source provenance"),
+        span,
     }
 }
 
