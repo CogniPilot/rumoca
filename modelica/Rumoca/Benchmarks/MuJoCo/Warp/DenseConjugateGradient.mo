@@ -129,7 +129,7 @@ protected
     for axis in 1:size(x, 1) loop
       lanes[axis, 1] := x[axis]*y[axis];
     end for;
-    sums := Reduction.sumLanes(lanes);
+    sums := Reduction.sumFullLanes(lanes);
     value := sums[1];
   end dot;
 
@@ -149,7 +149,7 @@ protected
       lanes[axis, :] := {direction[axis]*difference, difference*preconditionedDifference,
         difference*preconditioned[axis], direction[axis]*gradient[axis], gradient[axis]*gradient[axis]};
     end for;
-    sums := Reduction.sumLanes(lanes);
+    sums := Reduction.sumFullLanes(lanes);
   end directionTerms;
 
   function updateDirection "Apply the nonnegative Hager–Zhang coefficient"

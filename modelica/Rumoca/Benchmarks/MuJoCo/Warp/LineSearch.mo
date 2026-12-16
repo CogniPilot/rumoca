@@ -429,7 +429,7 @@ protected
       terms[lane, :] := gaussLane(massAcceleration, smoothForce, direction, massDirection, residual, rowDirection,
         inverseRegularization, equalities, lane);
     end for;
-    gauss := Reduction.sumLanes(terms);
+    gauss := Reduction.sumFullLanes(terms);
   end gaussTerms;
 
   function gaussLane "Accumulate the smooth and equality terms of one lane"
@@ -516,7 +516,7 @@ protected
       lanes[lane, :] := bracketLane(alpha, residual, direction, inverseRegularization, activeRows,
         coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound, lane);
     end for;
-    sums := Reduction.sumLanes(lanes);
+    sums := Reduction.sumFullLanes(lanes);
     for trial in 1:3 loop
       first := 3*(trial - 1) + 1;
       weightedAlpha := alpha[trial]*gauss[2];
@@ -614,7 +614,7 @@ protected
       lanes[lane, :] := rowLane(residual, direction, inverseRegularization, activeRows, alpha, evaluation, atZero,
         coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound, lane);
     end for;
-    sums := Reduction.sumLanes(lanes);
+    sums := Reduction.sumFullLanes(lanes);
   end rowTerms;
 
   function rowLane "Accumulate the row terms of one lane"

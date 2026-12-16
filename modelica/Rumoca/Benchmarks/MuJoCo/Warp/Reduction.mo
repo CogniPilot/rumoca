@@ -3,6 +3,22 @@ within Rumoca.Benchmarks.MuJoCo.Warp;
 package Reduction "Ordered arithmetic for one NVIDIA warp"
   constant Integer lanes = 32 "Number of lanes in one NVIDIA warp";
 
+  function sumFullLanes "Sum each column in descending offset order"
+    input Real values[lanes, :];
+    output Real total[size(values, 2)];
+  protected
+    Real half[16, size(values, 2)];
+    Real quarter[8, size(values, 2)];
+    Real eighth[4, size(values, 2)];
+    Real sixteenth[2, size(values, 2)];
+  algorithm
+    half := values[1:16, :] + values[17:32, :];
+    quarter := half[1:8, :] + half[9:16, :];
+    eighth := quarter[1:4, :] + quarter[5:8, :];
+    sixteenth := eighth[1:2, :] + eighth[3:4, :];
+    total := sixteenth[1, :] + sixteenth[2, :];
+  end sumFullLanes;
+
   function sumLanes "Sum each column with offsets 16, 8, 4, 2 and 1"
     input Real values[lanes, :];
     input Integer activeLanes = lanes "Number of participating lanes, starting at lane one";
