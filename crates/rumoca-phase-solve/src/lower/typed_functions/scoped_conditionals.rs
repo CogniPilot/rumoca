@@ -160,54 +160,53 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         plan.source.branches[first..]
             .iter()
             .chain(std::iter::once(&plan.source.fallback))
-            .map(|source| {
-                let scope = source.branch.body_scope();
-                let mut expressions =
-                    statement_roots(source.branch.statements(), &|owner, value| {
-                        self.assigned_values.contains_key(&(owner, value))
-                    });
-                let mut enclosing_outputs = Vec::new();
-                // This guard was evaluated in the parent. Only later guards
-                // belong to the false continuation; arm reads remain roots.
-                expressions.extend(plan.conditions.iter().skip(first + 1).copied());
-                for index in source.assertions.clone() {
-                    expressions.extend(
-                        self.direct_assertions[index]
-                            .message_values
-                            .iter()
-                            .map(|(value, _)| *value),
-                    );
-                }
-                for definition in &plan.outputs {
-                    let outgoing = self.scoped_branch_definition(
-                        source,
-                        definition.target(),
-                        plan.provenance,
-                    )?;
-                    // A branch can publish a definition already evaluated by
-                    // its enclosing scope. Capture that value by definition
-                    // identity, including when its RHS is a call.
-                    match scope.relation(outgoing.id()) {
-                        Some(dae::FunctionScopeRelation::Enclosing) => {
-                            enclosing_outputs.push(outgoing)
-                        }
-                        Some(dae::FunctionScopeRelation::Region) => {
-                            expressions.push(outgoing.rhs())
-                        }
-                        _ => {
-                            return Err(solve::SolveProgramConstructionError::InvalidRegion {
-                                provenance: outgoing.provenance().span(),
-                            });
-                        }
-                    }
-                }
-                Ok(BranchEnvironment {
-                    expressions,
-                    enclosing_outputs,
-                    scope,
-                })
-            })
+            .map(|source| self.scoped_branch_environment(plan, first, source))
             .collect()
+    }
+
+    fn scoped_branch_environment(
+        &self,
+        plan: &ScopedConditionalPlan<'dae>,
+        first: usize,
+        source: &BranchStatements<'dae>,
+    ) -> Result<BranchEnvironment<'dae>, solve::SolveProgramConstructionError> {
+        let scope = source.branch.body_scope();
+        let mut expressions = statement_roots(source.branch.statements(), &|owner, value| {
+            self.assigned_values.contains_key(&(owner, value))
+        });
+        let mut enclosing_outputs = Vec::new();
+        // This guard was evaluated in the parent. Only later guards
+        // belong to the false continuation; arm reads remain roots.
+        expressions.extend(plan.conditions.iter().skip(first + 1).copied());
+        for index in source.assertions.clone() {
+            expressions.extend(
+                self.direct_assertions[index]
+                    .message_values
+                    .iter()
+                    .map(|(value, _)| *value),
+            );
+        }
+        for definition in &plan.outputs {
+            let outgoing =
+                self.scoped_branch_definition(source, definition.target(), plan.provenance)?;
+            // A branch can publish a definition already evaluated by
+            // its enclosing scope. Capture that value by definition
+            // identity, including when its RHS is a call.
+            match scope.relation(outgoing.id()) {
+                Some(dae::FunctionScopeRelation::Enclosing) => enclosing_outputs.push(outgoing),
+                Some(dae::FunctionScopeRelation::Region) => expressions.push(outgoing.rhs()),
+                _ => {
+                    return Err(solve::SolveProgramConstructionError::InvalidRegion {
+                        provenance: outgoing.provenance().span(),
+                    });
+                }
+            }
+        }
+        Ok(BranchEnvironment {
+            expressions,
+            enclosing_outputs,
+            scope,
+        })
     }
 
     fn scoped_branch_definition(
