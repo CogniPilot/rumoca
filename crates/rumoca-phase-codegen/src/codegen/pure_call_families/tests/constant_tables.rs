@@ -179,3 +179,36 @@ fn pure_calls_borrow_literal_arguments_unless_another_use_needs_storage() {
         assert_eq!(render(&serde_json::from_slice(&wire).unwrap()), source);
     }
 }
+
+#[test]
+fn eager_selection_needs_bitwise_equal_tables_before_using_static_storage() {
+    let p = profile();
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let scalar = solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
+    for (other, equal) in [(-0.0, true), (0.0, false)] {
+        let table = solve::SolvePureCallTable::construct(p, |table| {
+            table.add_owner(
+                identity(1930),
+                vec![boolean.clone()],
+                vec![solve::SolvePureCallOutput::result(scalar.clone())],
+                span(1930),
+                |b, inputs, outputs| {
+                    let choice = b.load(inputs[0], span(1931))?;
+                    let left = b.constant(solve::SolveValue::real(p, -0.0), span(1932))?;
+                    let right = b.constant(solve::SolveValue::real(p, other), span(1933))?;
+                    let yes = b.construct_aggregate(&[left; 16], vec![16], span(1934))?;
+                    let no = b.construct_aggregate(&[right; 16], vec![16], span(1935))?;
+                    let selected = b.select(choice, yes, no, span(1936))?;
+                    let value = b.project_element(selected, vec![0], span(1937))?;
+                    b.store(outputs[0], value, span(1938))
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let source = render(&table);
+        assert_eq!(source.contains("static const double"), equal, "{source}");
+        let wire = serde_json::to_vec(&table).unwrap();
+        assert_eq!(render(&serde_json::from_slice(&wire).unwrap()), source);
+    }
+}

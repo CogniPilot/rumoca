@@ -1592,6 +1592,7 @@ impl<'de> Deserialize<'de> for SolvePureCallTable {
 mod tests {
     mod affinity;
     mod aggregate_logarithms;
+    mod ancestry;
     mod assertion_flow;
     mod assertion_forwarding;
     mod assertion_roles;

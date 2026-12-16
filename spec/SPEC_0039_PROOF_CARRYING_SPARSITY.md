@@ -140,6 +140,15 @@ issues this order once, because every off-chain descendant inherits the
 tail's complete prefix. Distinct destinations can run concurrently when
 their arithmetic and failure contracts are preserved.
 
+A typed call can also supply an explicit packed layout through its one-based
+Integer vectors of row offsets and column indices. Admission checks the exact
+argument definitions, the initial and final offsets, each row range and its
+strictly increasing columns, then applies the same parent-prefix check.
+An eager selection between bitwise identical literal tensors preserves
+their value. Computing the condition retains its original effects and faults.
+An explicit layout certifies addresses only. It cannot supply a derivative
+pattern or certify zeros outside its stored entries.
+
 The schedule only proves dependencies in that pattern. An execution plan
 must tie the pattern to the original operations and prove their arithmetic,
 reads, writes, and fault order before using the schedule. Lane count and

@@ -54,14 +54,29 @@ impl AncestryElimination {
         if pattern.rows() == 0 || pattern.rows() != pattern.columns() || pattern.contains(0, 1) {
             return None;
         }
-        let levels = checked_levels(pattern)?;
-        let layout = CompactPatternLayout::of(pattern);
+        let levels = checked_levels(pattern.rows() as usize, |row, visit| {
+            pattern.visit_row_columns(row, visit);
+        })?;
+        Some(Self::new(CompactPatternLayout::of(pattern), levels))
+    }
+
+    pub(crate) fn from_packed(layout: CompactPatternLayout) -> Option<Self> {
+        if layout.rows() == 0 || layout.rows() != layout.columns() {
+            return None;
+        }
+        let levels = checked_levels(layout.rows(), |row, visit| {
+            layout.row(row).1.iter().copied().for_each(visit);
+        })?;
+        Some(Self::new(layout, levels))
+    }
+
+    fn new(layout: CompactPatternLayout, levels: Vec<Vec<usize>>) -> Self {
         let contributions = ordered_contributions(&layout);
-        Some(Self {
+        Self {
             layout,
             levels,
             contributions,
-        })
+        }
     }
 
     pub const fn layout(&self) -> &CompactPatternLayout {
@@ -82,15 +97,18 @@ impl AncestryElimination {
     }
 }
 
-fn checked_levels(pattern: &StructuralPattern) -> Option<Vec<Vec<usize>>> {
+fn checked_levels(
+    rows: usize,
+    visit_row: impl Fn(usize, &mut dyn FnMut(usize)),
+) -> Option<Vec<Vec<usize>>> {
     let mut parents = Vec::new();
     let mut levels = Vec::<Vec<usize>>::new();
-    for row in 0..pattern.rows() as usize {
+    for row in 0..rows {
         let mut previous = None;
         let mut parent = None;
         let mut depth = 0;
         let mut complete_path = true;
-        pattern.visit_row_columns(row, &mut |column| {
+        visit_row(row, &mut |column| {
             // Every ancestor must have exactly the preceding column as its
             // parent. This compares prefixes without materializing the row.
             if let Some(&ancestor_parent) = parents.get(column) {
