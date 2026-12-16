@@ -3,15 +3,12 @@
 within Rumoca.Benchmarks.MuJoCo.Warp;
 partial package DenseNewton "Dense Newton solver with a one-warp factor"
   import Arithmetic = Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
   replaceable partial function solveHessian
     extends Rumoca.Benchmarks.MuJoCo.Warp.Cholesky.solveInterface;
   end solveHessian;
-
-  replaceable partial function chooseStep
-    extends Rumoca.Benchmarks.MuJoCo.Warp.LineSearch.searchInterface;
-  end chooseStep;
 
   replaceable partial function chooseContactStep
     extends Rumoca.Benchmarks.MuJoCo.Warp.LineSearch.contactSearchInterface;
@@ -38,6 +35,9 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     input Integer iterationLimit;
     input Integer lineIterationLimit;
     input Boolean warmStart = true;
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(jacobian, 1)] = zeros(size(jacobian, 1));
+    input Integer sweepCapacity = iterationLimit "Structural upper bound for the iteration limit";
     output Real acceleration[size(massDiagonal, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massDiagonal, 1)];
@@ -67,9 +67,11 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     Real improvement;
     Boolean exhausted;
     Boolean refreshDirection;
+    Boolean stateChanged;
   algorithm
     assert(n <= padded and padded <= Reduction.lanes, "The padded system must fit one warp");
     assert(activeRows >= 0 and activeRows <= rows and rowTileWidth > 0, "Invalid constraint tile");
+    assert(iterationLimit >= 0 and iterationLimit <= sweepCapacity, "Newton iteration limit exceeds the sweep capacity");
     iterations := 0;
     force := zeros(rows);
     generalizedForce := zeros(n);
@@ -81,7 +83,8 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
 
     ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
     residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
-    (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, zeros(rows), 0, 0, activeRows);
+    (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, frictionLoss, equalities,
+      frictionRows, activeRows);
     (, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
     H := Arithmetic.hessian(mass, massRow, massColumn, jacobian, inverseRegularization, state, n, activeRows, rowTileWidth);
     inertia := Arithmetic.inertiaScale(mass, massDiagonal);
@@ -92,20 +95,25 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     massDirection := zeros(n);
     rowDirection := zeros(rows);
 
-    for iteration in 1:iterationLimit loop
+    for iteration in 1:sweepCapacity loop
+      if iteration > iterationLimit then
+        break;
+      end if;
       if refreshDirection then
         massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
         rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
       end if;
-      (alpha, improvement, exhausted) := chooseStep(ma, smoothForce, direction, massDirection,
+      (alpha, improvement, exhausted) := chooseContactStep(ma, smoothForce, direction, massDirection,
         residual, rowDirection, inverseRegularization, activeRows, gradScale, decrement,
-        directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit);
+        directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, equalities = equalities,
+        frictionRows = frictionRows, frictionLoss = frictionLoss);
       (acceleration, ma, residual) := Arithmetic.advance(acceleration, ma, residual,
         direction, massDirection, rowDirection, activeRows, alpha);
       previousState := state;
-      (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, zeros(rows), 0, 0, activeRows);
-      (changes, changedRows) := changedConstraints(previousState, state, activeRows);
-      refreshDirection := changedRows > 0 or exhausted;
+      (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, frictionLoss, equalities,
+        frictionRows, activeRows);
+      (changes, changedRows, stateChanged) := changedConstraints(previousState, state, activeRows);
+      refreshDirection := stateChanged or exhausted;
       if refreshDirection then
         H := Arithmetic.updateHessian(H, jacobian, inverseRegularization, state, changes, changedRows, n);
         (, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
@@ -149,6 +157,8 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     input Real coneFriction[size(jacobian, 1), 5];
     input Real muScale = 1 "Reciprocal square root of the impedance ratio";
     input Integer sweepCapacity = iterationLimit "Structural upper bound for the iteration limit";
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(jacobian, 1)] = zeros(size(jacobian, 1));
     output Real acceleration[size(massDiagonal, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massDiagonal, 1)];
@@ -176,10 +186,11 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
       return;
     end if;
 
-    layout := EllipticCone.checkedLayout(coneWidth, activeRows);
+    layout := EllipticCone.checkedLayout(coneWidth, activeRows, equalities + frictionRows);
     residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
     (force, state, coefficients, coneWeight) :=
-      Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale);
+      Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale,
+        equalities, frictionRows, frictionLoss);
     (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
     H := coneHessian(mass, massRow, massColumn, jacobian, inverseRegularization, state,
       coefficients, coneWeight, layout, n, activeRows, rowTileWidth);
@@ -194,11 +205,13 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
       rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
       (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection, residual,
         rowDirection, inverseRegularization, activeRows, 1, decrement, directionSquared, inertia, tolerance,
-        lineTolerance, lineIterationLimit, coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale);
+        lineTolerance, lineIterationLimit, coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale,
+        equalities = equalities, frictionRows = frictionRows, frictionLoss = frictionLoss);
       (acceleration, ma, residual) := Arithmetic.advance(acceleration, ma, residual,
         direction, massDirection, rowDirection, activeRows, alpha);
       (force, state, coefficients, coneWeight) :=
-        Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale);
+        Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale,
+          equalities, frictionRows, frictionLoss);
       (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
       H := coneHessian(mass, massRow, massColumn, jacobian, inverseRegularization, state,
         coefficients, coneWeight, layout, n, activeRows, rowTileWidth);
@@ -260,20 +273,23 @@ protected
     end for;
   end searchDirection;
 
-  function changedConstraints "Record changes of unilateral state in row order"
+  function changedConstraints "Record changes of quadratic membership and any state change"
     input Integer previousState[:];
     input Integer nextState[size(previousState, 1)];
     input Integer activeRows;
     output Integer changes[size(previousState, 1)];
     output Integer count;
+    output Boolean stateChanged;
   algorithm
     changes := fill(0, size(previousState, 1));
     count := 0;
+    stateChanged := false;
     for row in 1:size(previousState, 1) loop
       if row > activeRows then
         break;
       end if;
-      if previousState[row] <> nextState[row] then
+      stateChanged := stateChanged or previousState[row] <> nextState[row];
+      if (previousState[row] == ConstraintState.Quadratic) <> (nextState[row] == ConstraintState.Quadratic) then
         count := count + 1;
         changes[count] := row;
       end if;
@@ -291,13 +307,12 @@ protected
   end orderedSquaredNorm;
 
   annotation(Documentation(info = "<html>
-<p>Solves the dense unilateral constraint problem using the Warp
-Newton iteration, from prepared mass, Jacobian, references and smooth
-dynamics. The padded system fits one warp and the constraint rows have
-quadratic penalties only on negative residuals. With unchanged
-constraint states, the stored direction and its two matrix products
-are reused until a constraint changes or the line search exhausts the
-ray's precision.</p>
+<p>Solves prepared dense equality, dry-friction, and contact rows using
+the Warp Newton iteration. Supply the mass, Jacobian, references, and
+smooth dynamics for a padded system that fits one warp. For pyramidal
+contacts, the stored direction and its two matrix products are reused
+until a constraint changes state or the line search exhausts the ray's
+precision. Only changes in quadratic membership update the Hessian.</p>
 <p>The concrete package selects the factor and line-search arithmetic.
 Constraint-state updates and the gradient norm use ascending index order.
 Bitwise comparison with a parallel execution requires matching its

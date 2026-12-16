@@ -10,17 +10,20 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
   function checkedLayout "Mark the normal and tangent rows of complete, nonoverlapping cones"
     input Integer widths[:] "Cone width at each normal row, zero at other rows";
     input Integer activeRows;
+    input Integer scalarPrefix = 0 "Number of equality and dry-friction rows";
     output Integer layout[size(widths, 1)];
   protected
     Integer target;
   algorithm
     assert(activeRows >= 0 and activeRows <= size(widths, 1), "Invalid active constraint prefix");
+    assert(scalarPrefix >= 0 and scalarPrefix <= activeRows, "Invalid equality and friction prefix");
     layout := fill(0, size(widths, 1));
     for row in 1:size(widths, 1) loop
       if row > activeRows then
         break;
       end if;
       if widths[row] <> 0 then
+        assert(row > scalarPrefix, "An elliptic cone overlaps the equality and friction prefix");
         assert((widths[row] == 3 or widths[row] == 4 or widths[row] == 6) and widths[row] <= activeRows - row + 1,
           "Invalid elliptic contact width");
         layout[row] := widths[row];

@@ -143,6 +143,12 @@ replays the complete bracket search from a prepared Newton or CG ray.
 Compare its accepted step, improvement, and exhaustion flag with
 `alpha`, `improvement`, and `ls_exhausted` in the Warp solver context.
 
+[`WarpDenseLineSearchCuda`](Examples/WarpDenseLineSearchCuda.mo) replays
+that search over a prepared constraint system. Give the counts of the
+leading equality and dry-friction rows in `equalities` and `frictionRows`,
+and supply the friction-loss limits in row order. Set `elliptic = false`
+for pyramidal contacts. Both cone modes use the same Warp row arithmetic.
+
 [`WarpDenseEllipticConjugateGradientCuda`](Examples/WarpDenseEllipticConjugateGradientCuda.mo)
 and [`WarpDenseEllipticNewtonCuda`](Examples/WarpDenseEllipticNewtonCuda.mo)
 replay the prepared dense MicroDuck constraint solves. Enter each
@@ -239,6 +245,9 @@ an integer. To check an intermediate iterate, set the runtime
 `iterationLimit` on a fixture that exposes it and compare with the
 corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
+The four dense Newton and CG fixtures accept leading equality and dry-friction
+rows through `equalities`, `frictionRows`, and `frictionLoss`. Compare
+`iterationLimit` prefixes to locate the first difference in a solve.
 For the Euler replays, set `fixture` to `WarpDenseEulerCuda`,
 `WarpSpatialEulerCuda`, `WarpFrameEulerCuda`, `WarpPositionEulerCuda`,
 `WarpContactEulerCuda`, or `WarpPlaneSphereEulerCuda`.

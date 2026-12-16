@@ -90,6 +90,8 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     Real limit;
     Real D;
   algorithm
+    assert(equalities >= 0 and frictionRows >= 0 and equalities + frictionRows <= activeRows
+      and activeRows <= size(residual, 1), "Invalid active constraint row prefix");
     force := zeros(size(residual, 1));
     state := fill(ConstraintState.Satisfied, size(residual, 1));
     for row in 1:size(residual, 1) loop
@@ -120,11 +122,14 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Real residual[:], inverseRegularization[size(residual, 1)];
     input Integer activeRows, coneLayout[:];
     input Real coneFriction[size(coneLayout, 1), 5], muScale;
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(residual, 1)] = zeros(size(residual, 1));
     output Real force[size(residual, 1)];
     output Integer state[size(residual, 1)];
     output Real coefficients[size(residual, 1), 6], coneWeight[size(residual, 1)];
   algorithm
-    (force, state) := scalarConstraints(residual, inverseRegularization, zeros(size(residual, 1)), 0, 0, activeRows);
+    (force, state) := scalarConstraints(residual, inverseRegularization, frictionLoss, equalities,
+      frictionRows, activeRows);
     if size(coneLayout, 1) > 0 then
       (force, state, coefficients, coneWeight) := EllipticCone.evaluateRows(residual, inverseRegularization, force, state,
         coneLayout, coneFriction, muScale);

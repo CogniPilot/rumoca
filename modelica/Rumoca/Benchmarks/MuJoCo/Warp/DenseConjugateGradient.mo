@@ -10,10 +10,6 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
     extends Cholesky.solveInterface;
   end precondition;
 
-  replaceable partial function chooseStep
-    extends LineSearch.searchInterface;
-  end chooseStep;
-
   replaceable partial function chooseContactStep
     extends LineSearch.contactSearchInterface;
   end chooseContactStep;
@@ -42,6 +38,8 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
     input Real coneFriction[size(coneWidth, 1), 5] = zeros(size(coneWidth, 1), 5);
     input Real muScale = 1 "Reciprocal square root of the impedance ratio";
     input Integer sweepCapacity = iterationLimit "Structural upper bound for the iteration limit";
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(jacobian, 1)] = zeros(size(jacobian, 1));
     output Real acceleration[size(massDiagonal, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massDiagonal, 1)];
@@ -73,10 +71,11 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
       coneLayout := fill(0, 0);
     else
       assert(size(coneWidth, 1) == rows, "The cone layout must cover the constraint rows");
-      coneLayout := EllipticCone.checkedLayout(coneWidth, activeRows);
+      coneLayout := EllipticCone.checkedLayout(coneWidth, activeRows, equalities + frictionRows);
     end if;
     residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
-    (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction, muScale);
+    (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction,
+      muScale, equalities, frictionRows, frictionLoss);
     (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
     inertia := Arithmetic.inertiaScale(mass, massDiagonal);
     preconditioned := precondition(upper, gradient);
@@ -91,20 +90,16 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
       end if;
       massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
       rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
-      if size(coneWidth, 1) == 0 then
-        (alpha, improvement,) := chooseStep(ma, smoothForce, direction, massDirection,
-          residual, rowDirection, inverseRegularization, activeRows, 0, 0,
-          directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, false);
-      else
-        (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection,
-          residual, rowDirection, inverseRegularization, activeRows, 0, 0,
-          directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, false, coneWidth, coneFriction, muScale);
-      end if;
+      (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection,
+        residual, rowDirection, inverseRegularization, activeRows, 0, 0, directionSquared, inertia, tolerance,
+        lineTolerance, lineIterationLimit, false, coneWidth, coneFriction, muScale, equalities, frictionRows,
+        frictionLoss);
       (acceleration, ma, residual) := Arithmetic.advance(acceleration, ma, residual,
         direction, massDirection, rowDirection, activeRows, alpha);
       previousGradient := gradient;
       previousPreconditioned := preconditioned;
-      (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction, muScale);
+      (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction,
+        muScale, equalities, frictionRows, frictionLoss);
       (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
       preconditioned := precondition(upper, gradient);
       sums := directionTerms(direction, gradient, preconditioned, previousGradient, previousPreconditioned);

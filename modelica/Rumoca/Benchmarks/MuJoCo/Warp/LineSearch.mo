@@ -51,6 +51,9 @@ partial package LineSearch "One-warp constraint line search"
     input Integer coneWidth[:] = fill(0, 0) "Width at each cone's normal row, zero at other rows";
     input Real coneFriction[size(coneWidth, 1), 5] = zeros(size(coneWidth, 1), 5);
     input Real muScale = 1 "Reciprocal square root of the impedance ratio";
+    input Integer equalities = 0 "Number of leading equality rows";
+    input Integer frictionRows = 0 "Number of dry-friction rows after the equalities";
+    input Real frictionLoss[size(residual, 1)] = zeros(size(residual, 1));
   end contactSearchInterface;
 
   function search "Choose a step from the shifted constraint objective"
@@ -59,6 +62,7 @@ partial package LineSearch "One-warp constraint line search"
     Integer rows = size(residual, 1);
     Real coneQuad[rows, 3, 3], coneMu[rows], coneOrigin[rows, 3];
     Integer coneRegion[rows];
+    Real frictionBound[rows];
     Real gauss[2];
     Real firstAlpha;
     Real trial[1, 4];
@@ -80,7 +84,12 @@ partial package LineSearch "One-warp constraint line search"
     Integer accepted;
     Boolean changed;
   algorithm
-    gauss := gaussTerms(massAcceleration, smoothForce, direction, massDirection);
+    assert(equalities >= 0 and frictionRows >= 0 and equalities + frictionRows <= activeRows
+      and activeRows <= rows, "Invalid active constraint row prefix");
+    gauss := gaussTerms(massAcceleration, smoothForce, direction, massDirection, residual, rowDirection,
+      inverseRegularization, equalities);
+    frictionBound := {if row > equalities and row <= equalities + frictionRows then
+      safeDivide(frictionLoss[row], inverseRegularization[row]) else 0 for row in 1:rows};
     if size(coneWidth, 1) == 0 then
       coneQuad := zeros(rows, 3, 3);
       coneMu := zeros(rows);
@@ -89,18 +98,19 @@ partial package LineSearch "One-warp constraint line search"
     else
       assert(size(coneWidth, 1) == rows, "The cone layout must cover the constraint rows");
       (coneQuad, coneMu, coneOrigin, coneRegion) :=
-        prepareCones(residual, rowDirection, inverseRegularization, activeRows, coneWidth, coneFriction, muScale);
+        prepareCones(residual, rowDirection, inverseRegularization, activeRows, coneWidth, coneFriction, muScale,
+          equalities + frictionRows);
     end if;
     if useNewton then
       firstAlpha := gradScale;
       trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.SolverFirst,
-        coneQuad, coneMu, coneOrigin, coneRegion);
+        coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
       atZero := {0, -safeDivide(decrement, gradScale), safeDivide(decrement, gradScale*gradScale)};
       rowCurvature := fusedMultiplyAdd(-2, gauss[2], atZero[curvature]);
       rowCost := trial[1, 4];
     else
       initialRows := rowTerms(residual, rowDirection, inverseRegularization, activeRows, 0, Trial.SolverFirst, true,
-        coneQuad, coneMu, coneOrigin, coneRegion);
+        coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
       trial := zeros(1, 4);
       rowCost := initialRows[cost];
       rowCurvature := initialRows[curvature];
@@ -117,7 +127,7 @@ partial package LineSearch "One-warp constraint line search"
     if abs(atZero[slope]) >= noise then
       if not useNewton then
         trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.SolverFirst,
-          coneQuad, coneMu, coneOrigin, coneRegion);
+          coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
       end if;
       point := {trial[1, cost], trial[1, slope], trial[1, curvature]};
       if accepts(point[cost], point[slope], acceptTolerance) then
@@ -140,7 +150,7 @@ partial package LineSearch "One-warp constraint line search"
             subtractQuotient(rightAlpha, right[slope], nonzero(right[curvature])),
             0.5*(leftAlpha + rightAlpha)};
           candidates := evaluate(interval, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.Bracket,
-            coneQuad, coneMu, coneOrigin, coneRegion);
+            coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
           accepted := bestCandidate(candidates, acceptTolerance);
           if accepted > 0 then
             alpha := interval[accepted];
@@ -251,6 +261,7 @@ protected
     input Real residual[:], direction[size(residual, 1)], inverseRegularization[size(residual, 1)];
     input Integer activeRows, widths[size(residual, 1)];
     input Real friction[size(residual, 1), 5], muScale;
+    input Integer scalarPrefix = 0 "Number of equality and dry-friction rows";
     output Real quad[size(residual, 1), 3, 3], mu[size(residual, 1)], origin[size(residual, 1), 3];
     output Integer region[size(residual, 1)];
   protected
@@ -259,7 +270,7 @@ protected
     Real packed[3, 3], coneSlope, cost0, tangent0, residual0;
     Integer region0;
   algorithm
-    layout := EllipticCone.checkedLayout(widths, activeRows);
+    layout := EllipticCone.checkedLayout(widths, activeRows, scalarPrefix);
     quad := zeros(rows, 3, 3);
     mu := zeros(rows);
     origin := zeros(rows, 3);
@@ -401,15 +412,20 @@ protected
     end if;
   end ellipticShifted;
 
-  function gaussTerms "Reduce the slope and quadratic coefficient of the smooth objective"
+  function gaussTerms "Reduce the smooth and equality terms in lane order"
     input Real massAcceleration[:];
     input Real smoothForce[size(massAcceleration, 1)];
     input Real direction[size(massAcceleration, 1)];
     input Real massDirection[size(massAcceleration, 1)];
+    input Real residual[:] = zeros(0);
+    input Real rowDirection[size(residual, 1)] = zeros(size(residual, 1));
+    input Real inverseRegularization[size(residual, 1)] = zeros(size(residual, 1));
+    input Integer equalities = 0;
     output Real gauss[2];
   protected
     Real terms[Reduction.lanes, 2];
-    Integer axis;
+    Integer axis, row;
+    Real jD, jv;
   algorithm
     terms := zeros(Reduction.lanes, 2);
     for lane in 1:Reduction.lanes loop
@@ -421,6 +437,16 @@ protected
         terms[lane, 1] := fusedMultiplyAdd(direction[axis], massAcceleration[axis] - smoothForce[axis],
           terms[lane, 1]);
         terms[lane, 2] := fusedMultiplyAdd(0.5*direction[axis], massDirection[axis], terms[lane, 2]);
+      end for;
+      for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
+        row := lane + (batch - 1)*Reduction.lanes;
+        if row > equalities then
+          break;
+        end if;
+        jv := rowDirection[row];
+        jD := jv*inverseRegularization[row];
+        terms[lane, 1] := fusedMultiplyAdd(jD, residual[row], terms[lane, 1]);
+        terms[lane, 2] := fusedMultiplyAdd(0.5*jv, jD, terms[lane, 2]);
       end for;
     end for;
     gauss := Reduction.sumLanes(terms);
@@ -436,6 +462,9 @@ protected
     input Trial evaluation;
     input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
     input Integer coneRegion[size(residual, 1)];
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(residual, 1)] = zeros(size(residual, 1));
+    input Real frictionBound[size(residual, 1)] = zeros(size(residual, 1));
     output Real result[size(alpha, 1), 4];
   protected
     Real sumTerms[4];
@@ -443,7 +472,7 @@ protected
   algorithm
     for trial in 1:size(alpha, 1) loop
       sumTerms := rowTerms(residual, direction, inverseRegularization, activeRows, alpha[trial], evaluation, false,
-        coneQuad, coneMu, coneOrigin, coneRegion);
+        coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
       weightedAlpha := alpha[trial]*gauss[2];
       result[trial, cost] := (fusedMultiplyAdd(gauss[1], alpha[trial], alpha[trial]*weightedAlpha) + 0)
         + sumTerms[cost];
@@ -463,22 +492,35 @@ protected
     input Boolean atZero;
     input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
     input Integer coneRegion[size(residual, 1)];
+    input Integer equalities = 0, frictionRows = 0;
+    input Real frictionLoss[size(residual, 1)] = zeros(size(residual, 1));
+    input Real frictionBound[size(residual, 1)] = zeros(size(residual, 1));
     output Real sums[4];
   protected
     Real lanes[Reduction.lanes, 4];
     Real terms[4];
     Real jD;
-    Real point[3];
+    Real point[3], origin[3];
     Integer row;
   algorithm
     lanes := zeros(Reduction.lanes, 4);
     for lane in 1:Reduction.lanes loop
       for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
-        row := lane + (batch - 1)*Reduction.lanes;
+        row := equalities + lane + (batch - 1)*Reduction.lanes;
         if row > activeRows or row > size(residual, 1) then
           break;
         end if;
-        if coneRegion[row] == secondary then
+        if row <= equalities + frictionRows then
+          origin := FrictionLine.origin(residual[row], direction[row], frictionLoss[row], frictionBound[row],
+            inverseRegularization[row]);
+          if atZero then
+            terms := {origin[1], origin[2], origin[3], 0};
+          else
+            point := FrictionLine.shifted(residual[row], direction[row], frictionLoss[row], frictionBound[row],
+              inverseRegularization[row], alpha);
+            terms := {point[1], point[2], point[3], origin[1]};
+          end if;
+        elseif coneRegion[row] == secondary then
           terms := zeros(4);
         elseif coneRegion[row] <> unilateral then
           if atZero then
@@ -640,7 +682,9 @@ protected
 
   annotation(Documentation(info = "<html>
 <p>Uses the one-warp Newton and conjugate-gradient bracketing order of MuJoCo Warp
-4.1 for a unilateral constraint objective. Each row has a quadratic penalty
+4.1 for the prepared constraint objective. Equality rows enter the smooth
+quadratic in lane order. Dry-friction rows use a shifted cost across their
+quadratic and linear regions. Each unilateral row has a quadratic penalty
 on its negative residual and zero penalty elsewhere. The first trial and
 the three bracket candidates have distinct fusion orders.</p>
 <p>A concrete package supplies division, square root and subtraction

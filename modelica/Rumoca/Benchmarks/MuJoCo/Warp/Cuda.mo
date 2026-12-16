@@ -3,7 +3,6 @@ within Rumoca.Benchmarks.MuJoCo.Warp;
 package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
   extends DenseNewton(
     redeclare function solveHessian = Cuda.solveCudaHessian,
-    redeclare function chooseStep = Cuda.chooseCudaStep,
     redeclare function chooseContactStep = Cuda.chooseCudaContactStep);
 
   type Method = enumeration(
@@ -14,7 +13,6 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
   package ConjugateGradient "Use the CUDA arithmetic for the dense CG benchmark"
     extends DenseConjugateGradient(
       redeclare function precondition = Cuda.solveCudaInertiaFactor,
-      redeclare function chooseStep = Cuda.chooseCudaStep,
       redeclare function chooseContactStep = Cuda.chooseCudaContactStep);
   end ConjugateGradient;
 
@@ -114,21 +112,13 @@ protected
     x := DeviceFactorization.solveFactored(A, b);
   end solveCudaInertiaFactor;
 
-  function chooseCudaStep "Use the Warp line search with NVIDIA arithmetic"
-    extends LineSearch.searchInterface;
-  algorithm
-    (alpha, improvement, exhausted) := DeviceLineSearch.search(massAcceleration, smoothForce,
-      direction, massDirection, residual, rowDirection, inverseRegularization, activeRows,
-      gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations, useNewton);
-  end chooseCudaStep;
-
   function chooseCudaContactStep "Use NVIDIA arithmetic and the prepared contact layout"
     extends LineSearch.contactSearchInterface;
   algorithm
     (alpha, improvement, exhausted) := DeviceLineSearch.search(massAcceleration, smoothForce,
       direction, massDirection, residual, rowDirection, inverseRegularization, activeRows,
       gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations, useNewton,
-      coneWidth, coneFriction, muScale);
+      coneWidth, coneFriction, muScale, equalities, frictionRows, frictionLoss);
   end chooseCudaContactStep;
 
   annotation(Documentation(info = "<html>

@@ -21,3 +21,4 @@ WarpPlaneSphereEulerCuda
 WarpEllipticContactCuda
 WarpEllipticLineCuda
 WarpEllipticSearchCuda
+WarpDenseLineSearchCuda
