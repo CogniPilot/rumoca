@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
-within Rumoca.Collision;
-package MuJoCoPrimal "Native primal solver operations for scalar constraint rows"
-  import Rumoca.LinearAlgebra.MuJoCoBLAS;
-  import Rumoca.LinearAlgebra.MuJoCoCholesky;
-  import Rumoca.Collision.MuJoCoLineSearch;
+within Rumoca.Benchmarks.MuJoCo.Native;
+package Primal "Native primal solver operations for scalar constraint rows"
+  import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
+  import Rumoca.Benchmarks.MuJoCo.Native.Cholesky;
+  import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
 
   constant Integer Satisfied = 0 "Satisfied unilateral row";
   constant Integer Quadratic = 1 "Quadratic cost region";
@@ -74,7 +74,7 @@ package MuJoCoPrimal "Native primal solver operations for scalar constraint rows
   algorithm
     (force, state, cost) := constraints(residual, inverseRegularization, regularization,
       frictionLoss, equalities, frictionRows);
-    generalizedForce := MuJoCoBLAS.transposeMultiply(jacobian, force);
+    generalizedForce := BLAS.transposeMultiply(jacobian, force);
     gaussCost := 0;
     for axis in 1:size(acceleration, 1) loop
       correction := massAcceleration[axis] - smoothForce[axis];
@@ -109,12 +109,12 @@ package MuJoCoPrimal "Native primal solver operations for scalar constraint rows
   algorithm
     acceleration := smoothAcceleration;
     if enabled then
-      residual := MuJoCoBLAS.multiply(jacobian, previousAcceleration) - reference;
+      residual := BLAS.multiply(jacobian, previousAcceleration) - reference;
       (,, warmCost) := constraints(residual, inverseRegularization, regularization,
         frictionLoss, equalities, frictionRows);
       change := previousAcceleration - smoothAcceleration;
-      massChange := MuJoCoBLAS.symmetricMultiply(massValues, massColumns, massRowEnd, change);
-      warmCost := warmCost + 0.5*MuJoCoBLAS.dot(change, massChange, size(change, 1));
+      massChange := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, change);
+      warmCost := warmCost + 0.5*BLAS.dot(change, massChange, size(change, 1));
       (,, smoothCost) := constraints(smoothResidual, inverseRegularization, regularization,
         frictionLoss, equalities, frictionRows);
       if not (warmCost > smoothCost) then
@@ -217,8 +217,8 @@ package MuJoCoPrimal "Native primal solver operations for scalar constraint rows
       acceleration := warmStart(massValues, massColumns, massRowEnd, jacobian,
         smoothAcceleration, previousAcceleration, reference, smoothResidual,
         inverseRegularization, regularization, frictionLoss, 0, 0, enableWarmStart);
-      ma := MuJoCoBLAS.symmetricMultiply(massValues, massColumns, massRowEnd, acceleration);
-      residual := MuJoCoBLAS.multiply(jacobian, acceleration) - reference;
+      ma := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, acceleration);
+      residual := BLAS.multiply(jacobian, acceleration) - reference;
       (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
         smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
         regularization, frictionLoss, 0, 0);
@@ -228,26 +228,26 @@ package MuJoCoPrimal "Native primal solver operations for scalar constraint rows
         trace := trace + massValues[massRowEnd[axis]];
       end for;
       scale := 1/max(1e-15, trace);
-      preconditioned := MuJoCoBLAS.solveLD(massFactor, massColumns, massRowEnd, inverseMassDiagonal, gradient);
-      smallGradient := scale*sqrt(MuJoCoBLAS.dot(gradient, gradient, n)) < tolerance;
-      decrement := max(0, 0.5*scale*MuJoCoBLAS.dot(gradient, preconditioned, n));
+      preconditioned := BLAS.solveLD(massFactor, massColumns, massRowEnd, inverseMassDiagonal, gradient);
+      smallGradient := scale*sqrt(BLAS.dot(gradient, gradient, n)) < tolerance;
+      decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
       if not (decrement < tolerance and smallGradient) then
-        (factor,) := MuJoCoCholesky.factor(hessian(massValues, massColumns, massRowEnd,
+        (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
           jacobian, inverseRegularization, state));
-        preconditioned := MuJoCoCholesky.solveFactored(factor, gradient);
-        decrement := max(0, 0.5*scale*MuJoCoBLAS.dot(gradient, preconditioned, n));
+        preconditioned := Cholesky.solveFactored(factor, gradient);
+        decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
         if not (smallGradient and decrement < tolerance) then
           for iteration in 1:iterationLimit loop
             direction := preconditioned*(-1);
-            searchNorm := sqrt(MuJoCoBLAS.dot(direction, direction, n));
+            searchNorm := sqrt(BLAS.dot(direction, direction, n));
             if searchNorm < 1e-15 then
               break;
             end if;
-            md := MuJoCoBLAS.symmetricMultiply(massValues, massColumns, massRowEnd, direction);
-            jd := MuJoCoBLAS.multiply(jacobian, direction);
-            (alpha, improvement,) := MuJoCoLineSearch.minimize(residual, jd, inverseRegularization,
-              MuJoCoBLAS.dot(direction, ma, n) - MuJoCoBLAS.dot(smoothForce, direction, n),
-              0.5*MuJoCoBLAS.dot(direction, md, n),
+            md := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, direction);
+            jd := BLAS.multiply(jacobian, direction);
+            (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization,
+              BLAS.dot(direction, ma, n) - BLAS.dot(smoothForce, direction, n),
+              0.5*BLAS.dot(direction, md, n),
               (tolerance*searchTolerance)*searchNorm/scale, evaluationLimit);
             if alpha == 0 then
               break;
@@ -262,19 +262,19 @@ package MuJoCoPrimal "Native primal solver operations for scalar constraint rows
               regularization, frictionLoss, 0, 0);
             for row in 1:rows loop
               if (oldState[row] == Quadratic) <> (state[row] == Quadratic) then
-                (factor, rank) := MuJoCoCholesky.update(factor,
+                (factor, rank) := Cholesky.update(factor,
                   jacobian[row, :]*sqrt(inverseRegularization[row]), state[row] == Quadratic);
                 if rank < n then
-                  (factor,) := MuJoCoCholesky.factor(hessian(massValues, massColumns, massRowEnd,
+                  (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
                     jacobian, inverseRegularization, state));
                   break;
                 end if;
               end if;
             end for;
-            preconditioned := MuJoCoCholesky.solveFactored(factor, gradient);
+            preconditioned := Cholesky.solveFactored(factor, gradient);
             improvement := scale*improvement;
-            scaledGradient := scale*sqrt(MuJoCoBLAS.dot(gradient, gradient, n));
-            decrement := max(0, 0.5*scale*MuJoCoBLAS.dot(gradient, preconditioned, n));
+            scaledGradient := scale*sqrt(BLAS.dot(gradient, gradient, n));
+            decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
             iterations := iteration;
             if (improvement > 0 and improvement < tolerance)
               or scaledGradient < tolerance or decrement < tolerance then
@@ -301,4 +301,4 @@ preparation. The solver uses both values directly.</p>
 <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_solver.c\">the native solver</a>
 with binary64 arithmetic and separate product and sum rounding.</p>
 </html>"));
-end MuJoCoPrimal;
+end Primal;

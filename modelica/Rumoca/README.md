@@ -36,6 +36,7 @@ end Example;
 | Package | |
 |---|---|
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
+| `Benchmarks` | Reference implementations for performance benchmarks |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
 | `Control` | Reusable control algorithms |

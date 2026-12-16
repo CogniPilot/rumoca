@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
-within Rumoca.Collision;
-package MuJoCoLineSearch "Native Newton line search for unilateral rows"
+within Rumoca.Benchmarks.MuJoCo.Native;
+package LineSearch "Native Newton line search for unilateral rows"
   function minimize "Search along a primal direction using a shifted objective"
     input Real residual[:];
     input Real direction[size(residual, 1)] "Change in residual per unit step";
@@ -356,4 +356,4 @@ search. The slope tolerance is in search-coordinate units. The inertial
 coefficients exclude the constant term of the objective.</p>
 <p>See <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_solver.c\">the native solver</a>.</p>
 </html>"));
-end MuJoCoLineSearch;
+end LineSearch;

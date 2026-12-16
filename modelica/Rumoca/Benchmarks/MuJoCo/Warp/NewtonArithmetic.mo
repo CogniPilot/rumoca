@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
-within Rumoca.Collision;
-package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
+within Rumoca.Benchmarks.MuJoCo.Warp;
+package NewtonArithmetic "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
-  import Rumoca.Collision.MuJoCoPrimal;
+  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
     input Real smooth[:];
@@ -75,7 +75,7 @@ package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
     Real D;
   algorithm
     force := zeros(size(residual, 1));
-    state := fill(MuJoCoPrimal.Satisfied, size(residual, 1));
+    state := fill(Primal.Satisfied, size(residual, 1));
     for row in 1:size(residual, 1) loop
       if row > activeRows then
         break;
@@ -84,17 +84,17 @@ package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
       if row > equalities and row <= equalities + frictionRows then
         limit := frictionLoss[row]/(if D <> 0 then D else minimum);
         if residual[row] <= -limit then
-          state[row] := MuJoCoPrimal.LinearNegative;
+          state[row] := Primal.LinearNegative;
           force[row] := frictionLoss[row];
         elseif residual[row] >= limit then
-          state[row] := MuJoCoPrimal.LinearPositive;
+          state[row] := Primal.LinearPositive;
           force[row] := -frictionLoss[row];
         else
-          state[row] := MuJoCoPrimal.Quadratic;
+          state[row] := Primal.Quadratic;
           force[row] := (-D)*residual[row];
         end if;
       elseif row <= equalities or not (residual[row] >= 0) then
-        state[row] := MuJoCoPrimal.Quadratic;
+        state[row] := Primal.Quadratic;
         force[row] := (-D)*residual[row];
       end if;
     end for;
@@ -168,7 +168,7 @@ package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
       H[massColumn[entry], massRow[entry]] := mass[entry];
     end for;
     for row in 1:rows loop
-      weight := if row <= activeRows and state[row] == MuJoCoPrimal.Quadratic
+      weight := if row <= activeRows and state[row] == Primal.Quadratic
         then inverseRegularization[row] else 0;
       for axis in 1:axes loop
         weighted[row, axis] := jacobian[row, axis]*weight;
@@ -245,7 +245,7 @@ package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
             right := jacobian[constraint, column];
             if left <> 0 and right <> 0 then
               weight := inverseRegularization[constraint]*left;
-              if state[constraint] == MuJoCoPrimal.Quadratic then
+              if state[constraint] == Primal.Quadratic then
                 delta := fusedMultiplyAdd(weight, right, delta);
               else
                 delta := fusedMultiplyAdd(-weight, right, delta);
@@ -331,4 +331,4 @@ constraint-update operation. If the constraint states are unchanged, the
 gradient and direction can be kept at their last rebuilt values. The
 gradient scale tracks the remaining distance along that direction.</p>
 </html>"));
-end MuJoCoWarpNewton;
+end NewtonArithmetic;

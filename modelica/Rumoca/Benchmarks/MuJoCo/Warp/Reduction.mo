@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-within Rumoca.MathUtilities;
-package WarpReduction "Ordered arithmetic for one NVIDIA warp"
+within Rumoca.Benchmarks.MuJoCo.Warp;
+package Reduction "Ordered arithmetic for one NVIDIA warp"
   constant Integer lanes = 32 "Number of lanes in one NVIDIA warp";
 
   function sumLanes "Sum each column with offsets 16, 8, 4, 2 and 1"
     input Real values[lanes, :];
+    input Integer activeLanes = lanes "Number of participating lanes, starting at lane one";
     output Real total[size(values, 2)];
   protected
     Real work[lanes, size(values, 2)];
@@ -18,9 +19,11 @@ package WarpReduction "Ordered arithmetic for one NVIDIA warp"
         if lane > offset then
           break;
         end if;
-        for column in 1:size(values, 2) loop
-          work[lane, column] := work[lane, column] + work[lane + offset, column];
-        end for;
+        if lane + offset <= activeLanes then
+          for column in 1:size(values, 2) loop
+            work[lane, column] := work[lane, column] + work[lane + offset, column];
+          end for;
+        end if;
       end for;
     end for;
     for column in 1:size(values, 2) loop
@@ -29,8 +32,8 @@ package WarpReduction "Ordered arithmetic for one NVIDIA warp"
   end sumLanes;
 
   annotation(Documentation(info = "<html>
-<p>Matches the reduction tree of the full NVIDIA warp. The caller
-supplies the identity element for inactive lanes. Columns have distinct
-accumulators and the tree order is part of each result's arithmetic.</p>
+<p>Matches the reduction tree of one NVIDIA warp. The active lanes
+form a nonempty prefix. Columns have distinct accumulators and the
+tree order is part of each result's arithmetic.</p>
 </html>"));
-end WarpReduction;
+end Reduction;

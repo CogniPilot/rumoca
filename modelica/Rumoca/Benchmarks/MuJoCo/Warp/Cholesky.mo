@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from NVIDIA Warp 1.20.1.
-within Rumoca.LinearAlgebra;
-partial package MuJoCoWarpCholesky "Ordered upper Cholesky with a supplied reciprocal square root"
+within Rumoca.Benchmarks.MuJoCo.Warp;
+partial package Cholesky "Ordered upper Cholesky with a supplied reciprocal square root"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
   replaceable partial function inverseSquareRoot "Reciprocal square root of a positive pivot"
@@ -64,6 +64,12 @@ partial package MuJoCoWarpCholesky "Ordered upper Cholesky with a supplied recip
     end for;
   end solveFactored;
 
+  partial function solveInterface "Input and solution of the symmetric system"
+    input Real A[:, size(A, 1)];
+    input Real b[size(A, 1)];
+    output Real x[size(b, 1)];
+  end solveInterface;
+
   annotation(Documentation(info = "<html>
 <p>Each upper entry subtracts the completed row products in ascending
 pivot order, with one rounding per subtraction. The reciprocal square
@@ -77,4 +83,4 @@ that tile on the selected device. The input is finite and positive
 definite. These operations apply to the padded matrix and right-hand side
 when the caller uses a padded tile.</p>
 </html>"));
-end MuJoCoWarpCholesky;
+end Cholesky;

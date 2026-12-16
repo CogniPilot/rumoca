@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
-within Rumoca.MultiBodyLie;
-package MuJoCoWarpIntegration "Quaternion propagation in MuJoCo Warp arithmetic order"
+within Rumoca.Benchmarks.MuJoCo.Warp;
+package Integration "Quaternion propagation in MuJoCo Warp arithmetic order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
   function integrateQuaternion "Advance a scalar-first quaternion using local angular velocity"
@@ -71,4 +71,4 @@ for this typed function when matching that execution path.</p>
 <p>The quaternion vector layout is scalar-first. The zero-length quaternion
 case follows the four-component fallback returned by Warp normalization.</p>
 </html>"));
-end MuJoCoWarpIntegration;
+end Integration;

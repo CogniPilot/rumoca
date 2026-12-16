@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-within Rumoca.MultiBodyLie;
-package MuJoCoIntegration "Coordinate updates in MuJoCo arithmetic order"
+within Rumoca.Benchmarks.MuJoCo.Native;
+package Integration "Coordinate updates in MuJoCo arithmetic order"
   function angularStep "Advance a scalar-first quaternion with MuJoCo 4.1 native arithmetic"
     input Real orientation[4] "Current orientation";
     input Real angularVelocity[3](each unit = "rad/s") "Angular velocity in body coordinates";
@@ -112,4 +112,4 @@ protected
     q[3] := (left[1]*right[3] - left[2]*right[4]) + (left[3]*right[1] + left[4]*right[2]);
     q[4] := (left[1]*right[4] + left[2]*right[3]) + (-left[3]*right[2] + left[4]*right[1]);
   end product;
-end MuJoCoIntegration;
+end Integration;

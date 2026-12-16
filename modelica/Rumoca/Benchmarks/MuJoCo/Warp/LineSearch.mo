@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
-within Rumoca.Collision;
-partial package MuJoCoWarpLineSearch "One-warp Newton line search for unilateral rows"
+within Rumoca.Benchmarks.MuJoCo.Warp;
+partial package LineSearch "One-warp Newton line search for unilateral rows"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
-  import Rumoca.MathUtilities.WarpReduction;
+  import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
   replaceable partial function divide "Division for the selected arithmetic"
     input Real numerator;
@@ -23,7 +23,7 @@ partial package MuJoCoWarpLineSearch "One-warp Newton line search for unilateral
     output Real difference;
   end subtractQuotient;
 
-  function search "Choose a Newton step from the shifted scalar objective"
+  partial function searchInterface "Inputs and result of the line search"
     input Real massAcceleration[:];
     input Real smoothForce[size(massAcceleration, 1)];
     input Real direction[size(massAcceleration, 1)];
@@ -42,6 +42,10 @@ partial package MuJoCoWarpLineSearch "One-warp Newton line search for unilateral
     output Real alpha;
     output Real improvement;
     output Boolean exhausted "The accepted step is below the arithmetic noise floor";
+  end searchInterface;
+
+  function search "Choose a Newton step from the shifted scalar objective"
+    extends searchInterface;
   protected
     Real gauss[2];
     Real trial[1, 4];
@@ -128,13 +132,13 @@ protected
     input Real massDirection[size(massAcceleration, 1)];
     output Real gauss[2];
   protected
-    Real terms[WarpReduction.lanes, 2];
+    Real terms[Reduction.lanes, 2];
     Integer axis;
   algorithm
-    terms := zeros(WarpReduction.lanes, 2);
-    for lane in 1:WarpReduction.lanes loop
-      for batch in 1:div(size(direction, 1) + WarpReduction.lanes - 1, WarpReduction.lanes) loop
-        axis := lane + (batch - 1)*WarpReduction.lanes;
+    terms := zeros(Reduction.lanes, 2);
+    for lane in 1:Reduction.lanes loop
+      for batch in 1:div(size(direction, 1) + Reduction.lanes - 1, Reduction.lanes) loop
+        axis := lane + (batch - 1)*Reduction.lanes;
         if axis > size(direction, 1) then
           break;
         end if;
@@ -143,7 +147,7 @@ protected
         terms[lane, 2] := fusedMultiplyAdd(0.5*direction[axis], massDirection[axis], terms[lane, 2]);
       end for;
     end for;
-    gauss := WarpReduction.sumLanes(terms);
+    gauss := Reduction.sumLanes(terms);
   end gaussTerms;
 
   function evaluate "Evaluate the shifted objective, slope, curvature and initial row cost"
@@ -156,17 +160,17 @@ protected
     input Boolean shared "Use the rounding of the jointly evaluated bracket candidates";
     output Real result[size(alpha, 1), 4];
   protected
-    Real lanes[WarpReduction.lanes, 4];
+    Real lanes[Reduction.lanes, 4];
     Real terms[4];
     Real sumTerms[4];
     Real weightedAlpha;
     Integer row;
   algorithm
     for trial in 1:size(alpha, 1) loop
-      lanes := zeros(WarpReduction.lanes, 4);
-      for lane in 1:WarpReduction.lanes loop
-        for batch in 1:div(size(residual, 1) + WarpReduction.lanes - 1, WarpReduction.lanes) loop
-          row := lane + (batch - 1)*WarpReduction.lanes;
+      lanes := zeros(Reduction.lanes, 4);
+      for lane in 1:Reduction.lanes loop
+        for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
+          row := lane + (batch - 1)*Reduction.lanes;
           if row > activeRows or row > size(residual, 1) then
             break;
           end if;
@@ -176,7 +180,7 @@ protected
           end for;
         end for;
       end for;
-      sumTerms := WarpReduction.sumLanes(lanes);
+      sumTerms := Reduction.sumLanes(lanes);
       weightedAlpha := alpha[trial]*gauss[2];
       result[trial, cost] := (fusedMultiplyAdd(gauss[1], alpha[trial], alpha[trial]*weightedAlpha) + 0)
         + sumTerms[cost];
@@ -326,4 +330,4 @@ flushing. Its compiler can contract the subtraction with the final
 multiply of approximate division, so bracketing supplies that
 expression as a single operation.</p>
 </html>"));
-end MuJoCoWarpLineSearch;
+end LineSearch;

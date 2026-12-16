@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
-within Rumoca.LinearAlgebra;
-package MuJoCoCholesky "Dense lower Cholesky operations in MuJoCo 4.1 native order"
-  import Rumoca.LinearAlgebra.MuJoCoBLAS;
+within Rumoca.Benchmarks.MuJoCo.Native;
+package Cholesky "Dense lower Cholesky operations in MuJoCo 4.1 native order"
+  import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
 
   function factor "Factor the lower triangle with MuJoCo's pivot floor"
     input Real A[:, size(A, 1)] "Matrix with the lower triangle populated";
@@ -43,7 +43,7 @@ package MuJoCoCholesky "Dense lower Cholesky operations in MuJoCo 4.1 native ord
         if row >= first and row <= last then
           entry := x[row];
           if first > 1 then
-            entry := entry - MuJoCoBLAS.groupedDot(lower[row, :], x, div(first - 1, 4), true);
+            entry := entry - BLAS.groupedDot(lower[row, :], x, div(first - 1, 4), true);
           end if;
           for column in 1:n loop
             if column >= first and column < row then
@@ -244,7 +244,7 @@ protected
     lower := A;
     pivot := A[column, column];
     if column > 1 then
-      pivot := pivot - MuJoCoBLAS.dot(A[column, :], A[column, :], column - 1);
+      pivot := pivot - BLAS.dot(A[column, :], A[column, :], column - 1);
     end if;
     deficient := if pivot >= minimumDiagonal then 0 else 1;
     lower[column, column] := sqrt(if deficient == 0 then pivot else minimumDiagonal);
@@ -253,7 +253,7 @@ protected
       if row > column then
         lower[row, column] := if deficient <> 0 then 0 else
           if column == 1 then A[row, column]*inverse else
-            (A[row, column] - MuJoCoBLAS.dot(A[row, :], A[column, :], column - 1))*inverse;
+            (A[row, column] - BLAS.dot(A[row, :], A[column, :], column - 1))*inverse;
       end if;
     end for;
   end factorColumn;
@@ -270,7 +270,7 @@ protected
     Integer prefix = 4*groups;
     Real tail;
   algorithm
-    result := MuJoCoBLAS.groupedDot(a, b, groups, false);
+    result := BLAS.groupedDot(a, b, groups, false);
     if mod(first - 1, 4) == 2 then
       tail := a[prefix + 1]*b[prefix + 1] + a[prefix + 2]*b[prefix + 2];
       result := result + (if hasPanelEntry then tail + panelEntry else tail);
@@ -286,4 +286,4 @@ The reduction tree, two-column panels, single-column fallback, reciprocal
 scaling, and four-row substitution blocks are expressed in Modelica.
 The operation order is intended for binary64 with separate product and sum rounding.</p>
 </html>"));
-end MuJoCoCholesky;
+end Cholesky;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
-within Rumoca.LinearAlgebra;
-package MuJoCoBLAS "Linear algebra in MuJoCo 4.1 native reduction order"
+within Rumoca.Benchmarks.MuJoCo.Native;
+package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
   function dot "Evaluate a prefix dot product with a separately grouped tail"
     input Real a[:];
     input Real b[size(a, 1)];
@@ -192,4 +192,4 @@ sum rounding to match the native arithmetic.</p>
 <p>See <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_util_blas.c\">dense operations</a>
 and <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_util_sparse.c\">sparse operations</a>.</p>
 </html>"));
-end MuJoCoBLAS;
+end BLAS;
