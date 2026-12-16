@@ -250,6 +250,42 @@ end NestedArrayFault;
     );
 }
 
+#[test]
+fn shadowed_loop_binders_do_not_cover_the_whole_array() {
+    let source = r#"
+function updateDiagonal
+  input Real values[2];
+  output Real total;
+protected
+  Real scratch[2, 2];
+algorithm
+  total := 0.0;
+  for step in 1:2 loop
+    scratch := fill(10.0, 2, 2);
+    for j in 1:2 loop
+      for j in 1:2 loop
+        scratch[j, j] := values[j];
+      end for;
+    end for;
+    total := total + sum(scratch);
+  end for;
+end updateDiagonal;
+
+model ShadowedBinders
+  Real state(start = 0.0, fixed = true);
+equation
+  der(state) = updateDiagonal({1.0, 2.0});
+end ShadowedBinders;
+"#;
+    let compiled = Compiler::new()
+        .model("ShadowedBinders")
+        .compile_str(source, "ShadowedBinders.mo")
+        .expect("the two loop indices have distinct scopes");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0).unwrap();
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    assert_eq!(probe.report.derivatives[0].value, 46.0);
+}
+
 /// Refusing the slice rewrite must not cost the function its compact owner.
 ///
 /// The whole point of `compact_function_loops` is that a function loop never

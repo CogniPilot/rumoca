@@ -299,6 +299,15 @@ fn loop_is_ordered_total_array_definitions(
     shapes: &ShapeEnvironment,
     targets: &[VarName],
 ) -> bool {
+    // The coverage and dependency checks below identify binders by name.
+    // A shadowed name denotes only its innermost binder in the loop body.
+    let mut binder_names = HashSet::with_capacity(indices.len());
+    if !indices
+        .iter()
+        .all(|index| binder_names.insert(index.ident.as_str()))
+    {
+        return false;
+    }
     let assignment_count = plans
         .iter()
         .filter(|plan| matches!(plan, FunctionStatementPlan::Assignment(_)))
