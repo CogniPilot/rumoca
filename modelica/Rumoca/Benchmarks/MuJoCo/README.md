@@ -26,6 +26,11 @@ matrix, bias and damping forces, and smooth acceleration before invoking
 Newton and Euler. This replay takes applied joint forces and prepared
 constraint rows as inputs.
 
+[`WarpFrameEulerCuda`](Examples/WarpFrameEulerCuda.mo) starts from world
+body and joint frames. It computes subtree centers, shifted spatial
+inertias, and motion axes before the smooth dynamics. It publishes these
+intermediate results for bit-pattern comparisons.
+
 Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
 and set these entries in its `target.toml`.
 
@@ -56,8 +61,8 @@ patterns and the iteration count as an integer. To check an intermediate
 Newton iteration, cap the Modelica call at that iteration and compare with
 the corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
-For the Euler replays, set `fixture=WarpDenseEulerCuda` or
-`fixture=WarpSpatialEulerCuda`. In a chained check, feed the preceding
-generated position, velocity, and acceleration back as the next state
-and warm start. Supply the freshly prepared inputs for the selected
-replay at each step.
+For the Euler replays, set `fixture` to `WarpDenseEulerCuda`,
+`WarpSpatialEulerCuda`, or `WarpFrameEulerCuda`. In a chained check, feed
+the preceding generated position, velocity, and acceleration back as the
+next state and warm start. Supply the freshly prepared inputs for the
+selected replay at each step.

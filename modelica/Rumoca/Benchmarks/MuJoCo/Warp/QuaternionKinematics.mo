@@ -2,6 +2,8 @@
 // Portions Copyright 2025 The Newton Developers
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package QuaternionKinematics "Kinematics of a free root with one revolute joint per child"
+  import Rumoca.MathUtilities.fusedMultiplyAdd;
+
   function treePose "Evaluate body and joint frames in parent-first order"
     input Integer parent[:] "Parent of each body, starting with zero for the free root";
     input Real mountPosition[size(parent, 1) - 1, 3](each unit = "m");
@@ -53,6 +55,38 @@ The inherited quaternion operation order is retained for floating-point
 comparison with that implementation.</p>
 </html>"));
   end treePose;
+
+  function rotationMatrix "Convert a scalar-first quaternion in Warp CUDA operation order"
+    input Real orientation[4];
+    output Real rotation[3, 3];
+  protected
+    Real w;
+    Real x;
+    Real y;
+    Real z;
+    Real wx;
+    Real wy;
+    Real wz;
+    Real wMinusX;
+  algorithm
+    w := orientation[1];
+    x := orientation[2];
+    y := orientation[3];
+    z := orientation[4];
+    wx := w*x;
+    wy := w*y;
+    wz := w*z;
+    wMinusX := fusedMultiplyAdd(w, w, -x*x);
+    rotation[1, 1] := fusedMultiplyAdd(-z, z, fusedMultiplyAdd(-y, y, fusedMultiplyAdd(w, w, x*x)));
+    rotation[1, 2] := 2*fusedMultiplyAdd(x, y, -wz);
+    rotation[1, 3] := 2*fusedMultiplyAdd(x, z, wy);
+    rotation[2, 1] := 2*fusedMultiplyAdd(x, y, wz);
+    rotation[2, 2] := fusedMultiplyAdd(-z, z, fusedMultiplyAdd(y, y, wMinusX));
+    rotation[2, 3] := 2*fusedMultiplyAdd(y, z, -wx);
+    rotation[3, 1] := 2*fusedMultiplyAdd(x, z, -wy);
+    rotation[3, 2] := 2*fusedMultiplyAdd(y, z, wx);
+    rotation[3, 3] := fusedMultiplyAdd(z, z, fusedMultiplyAdd(-y, y, wMinusX));
+  end rotationMatrix;
 
 protected
   function compose "Compose two scalar-first quaternions in the reference operation order"

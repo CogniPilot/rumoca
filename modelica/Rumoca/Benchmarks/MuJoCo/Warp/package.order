@@ -3,6 +3,7 @@ Cholesky
 UpperCholesky
 FusedUpperCholesky
 QuaternionKinematics
+SpatialGeometry
 RigidBody
 Integration
 NewtonArithmetic

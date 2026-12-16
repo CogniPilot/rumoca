@@ -3,3 +3,4 @@ MicroDuckLayout
 WarpDenseCuda
 WarpDenseEulerCuda
 WarpSpatialEulerCuda
+WarpFrameEulerCuda

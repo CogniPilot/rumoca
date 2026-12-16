@@ -3,6 +3,7 @@
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package RigidBody "Smooth dynamics of an awake rigid-body tree in Warp arithmetic order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
+  import Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry.crossProduct;
 
   function velocityKinematics "Propagate body velocities and differentiate the motion axes"
     input Real axes[:, 6] "Angular components followed by linear components";
@@ -239,16 +240,6 @@ protected
     p[5] := fusedMultiplyAdd(i[10], v[5], fusedMultiplyAdd(i[7], v[3], -(i[9]*v[1])));
     p[6] := fusedMultiplyAdd(i[10], v[6], fusedMultiplyAdd(i[8], v[1], -(i[7]*v[2])));
   end inertiaProduct;
-
-  function crossProduct
-    input Real a[3];
-    input Real b[3];
-    output Real c[3];
-  algorithm
-    c := {fusedMultiplyAdd(a[2], b[3], -(a[3]*b[2])),
-      fusedMultiplyAdd(a[3], b[1], -(a[1]*b[3])),
-      fusedMultiplyAdd(a[1], b[2], -(a[2]*b[1]))};
-  end crossProduct;
 
   function motionCross
     input Real a[6];
