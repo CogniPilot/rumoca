@@ -333,6 +333,7 @@ size_t map_point=0;
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
+{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs else [] -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
 {% set edited_stores = (carries + publications)|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
@@ -447,6 +448,9 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string]) -}}
 {% elif id|string in unused_literals -%}
+{% elif id in bound_tensors|map(attribute="source")|list -%}
+{% set tensor = bound_tensors|selectattr("source", "equalto", id)|first -%}
+{{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})))
 {% elif id in state_publications|map(attribute="register")|list -%}
 {% set publication = state_publications|selectattr("register", "equalto", id)|first -%}
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ publication.output }}+1], {{ ctype(ty) }}); (void)r{{ id }};
@@ -494,7 +498,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% if slot.storage == "output" -%}
 {% if not (slot.omitted|default(false)) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
-{% if publication -%}
+{% if publication and publication not in bound_tensors -%}
 {% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
 {% elif slot.id not in edited_slots %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
@@ -517,6 +521,8 @@ return 0;
 {% endif -%}
 {% endfor -%}
 {% endif -%}
+{% for tensor in bound_tensors %}#undef r{{ tensor.source }}
+{% endfor -%}
 {% for home in homes %}{% if register_root(homes, loop.index0) != loop.index0|string %}#undef r{{ loop.index0 }}
 {% endif %}{% endfor -%}
 }

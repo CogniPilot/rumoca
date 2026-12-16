@@ -16,6 +16,7 @@ pub(super) struct TensorPublication {
     store: usize,
     source: usize,
     private_outputs_only: bool,
+    bind_private: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -109,6 +110,10 @@ pub(super) fn plan(
                 store,
                 source: source.index(),
                 private_outputs_only,
+                // A private destination can back the producer itself. Keep
+                // borrowed inputs and consumed registers in their own homes.
+                bind_private: !private_outputs_only
+                    && matches!(homes[source.index()], SolveRegisterHome::OutputSlot { .. }),
             })
         })
         .collect()

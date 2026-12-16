@@ -72,7 +72,14 @@ fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases
         .lines()
         .filter(|line| line.contains("memcpy(RMC_TYPED_OUTPUT(out[0], double), r"))
         .count();
-    assert_eq!(direct_publications, 3, "{source}");
+    // The true arm forwards a borrowed input. The false arm builds
+    // directly into the private destination. The outer result remains
+    // staged until the assertion succeeds.
+    assert_eq!(direct_publications, 2, "{source}");
+    assert!(
+        source.contains("(*)[3])RMC_TYPED_OUTPUT(out[0], double)"),
+        "{source}"
+    );
     source.push_str(
         r#"
 static int observe(void* context, size_t predicate, const void* const captures[], size_t count) {
