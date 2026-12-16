@@ -31,14 +31,14 @@ acceleration. The fixture supplies linear damping and external
 generalized forces as inputs.
 
 [`NativeEulerReplay`](Examples/NativeEulerReplay.mo) feeds those dynamics
-into the native Newton and Euler ports. The replay accepts either no
+into the native primal solver and Euler ports. The replay accepts either no
 constraints or the four prepared rows of the MicroDuck pyramidal contact.
 It computes the smooth constraint residual, solves for acceleration and
 constraint forces, and advances the joint state and simulation time.
 
 [`NativePlaneSphereEuler`](Examples/NativePlaneSphereEuler.mo) takes the fixed plane, attached sphere, and
 resolved contact material as inputs. It detects the contact and assembles
-its dense contact rows before running Newton and Euler. Set the structural
+its dense contact rows before the primal solve and Euler update. Set the structural
 parameter `contactDimension` to MuJoCo's `condim` of 1, 3, 4, or 6.
 The default produces one normal row or four, six, or ten pyramidal rows
 at contact. Set `elliptic = true` to use the native elliptic cone, with
@@ -47,6 +47,11 @@ The fixture publishes
 the contact frame and point, row count, Jacobian, row velocities,
 reference accelerations, and regularization. Contacts inside the gap
 appear in the contact count and contribute zero rows.
+
+Both Euler fixtures default to `Primal.Method.Newton`. Set `solver` to
+`Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ConjugateGradient` to
+compare the native preconditioned Hager–Zhang CG method. The methods
+share the same constraint, warm-start, and line-search arithmetic.
 
 [`NativeEllipticContact`](Examples/NativeEllipticContact.mo) replays an
 active elliptic contact of dimension 3, 4, or 6 from its geometric contact

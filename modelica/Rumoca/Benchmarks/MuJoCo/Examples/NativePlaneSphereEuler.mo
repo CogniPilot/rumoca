@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plane and an attached sphere"
+  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+
   function evaluateStep
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Native.Kinematics;
@@ -20,7 +22,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17], sphereBody, sphereAlignment, contactDimension;
     input Integer iterationLimit, evaluationLimit;
-    input Boolean collisionEnabled, referenceSafe, implicitDamping, elliptic;
+    input Boolean collisionEnabled, referenceSafe, implicitDamping, elliptic, useNewton;
     output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
     output Integer contactCount, activeRows;
     output Real jacobian[ContactRows.rowCount(contactDimension, elliptic), 21];
@@ -77,7 +79,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
         searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping,
-        elliptic and contactDimension > 1, coneFriction, mu);
+        elliptic and contactDimension > 1, coneFriction, mu, useNewton);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -99,6 +101,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     annotation(Evaluate = true);
   parameter Integer iterationLimit = 24 annotation(Evaluate = true);
   parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
+  parameter Primal.Method solver = Primal.Method.Newton annotation(Evaluate = true);
   input Boolean collisionEnabled(start = false), referenceSafe(start = true), implicitDamping(start = true);
   output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
   output Integer contactCount, activeRows;
@@ -109,6 +112,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
+  final parameter Boolean useNewton = solver == Primal.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -124,6 +128,6 @@ equation
         sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio), sample(solrefFriction),
         sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
         sphereBody, sample(sphereAlignment), contactDimension, iterationLimit, evaluationLimit, sample(collisionEnabled),
-        sample(referenceSafe), sample(implicitDamping), elliptic);
+        sample(referenceSafe), sample(implicitDamping), elliptic, useNewton);
   end when;
 end NativePlaneSphereEuler;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramidal contact"
+  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+
   function advance
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
@@ -17,17 +19,18 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Boolean elliptic = false;
     input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
     input Real mu = 0;
+    input Boolean useNewton = true;
     output Real smoothResidual[size(jacobian, 1)], acceleration[21], force[size(jacobian, 1)], generalizedForce[21];
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   algorithm
     if contactActive then
       smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
-      (acceleration, force, generalizedForce, iterations) := Primal.solveNewton(
+      (acceleration, force, generalizedForce, iterations) := Primal.solve(
         mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
         previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
         tolerance, searchTolerance, iterationLimit, evaluationLimit, elliptic = elliptic,
-        friction = friction, mu = mu);
+        friction = friction, mu = mu, useNewton = useNewton);
     else
       smoothResidual := zeros(size(jacobian, 1));
       acceleration := smoothAcceleration;
@@ -51,7 +54,7 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17];
     input Integer iterationLimit, evaluationLimit;
-    input Boolean contactActive, implicitDamping;
+    input Boolean contactActive, implicitDamping, useNewton;
     output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
     output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
     output Integer iterations;
@@ -64,7 +67,8 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
       advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
-        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping);
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping,
+        useNewton = useNewton);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -78,12 +82,14 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
   input Integer frameAlignment[17];
   parameter Integer iterationLimit = 24 annotation(Evaluate = true);
   parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
+  parameter Primal.Method solver = Primal.Method.Newton annotation(Evaluate = true);
   input Boolean contactActive(start = false), implicitDamping(start = true);
   output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
   output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
+  final parameter Boolean useNewton = solver == Primal.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -95,6 +101,6 @@ equation
         sample(armature), sample(gravity), sample(damping), sample(applied), sample(actuator), sample(jacobian),
         sample(referenceAcceleration), sample(inverseRegularization), sample(regularization), sample(tolerance),
         sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
-        iterationLimit, evaluationLimit, sample(contactActive), sample(implicitDamping));
+        iterationLimit, evaluationLimit, sample(contactActive), sample(implicitDamping), useNewton);
   end when;
 end NativeEulerReplay;

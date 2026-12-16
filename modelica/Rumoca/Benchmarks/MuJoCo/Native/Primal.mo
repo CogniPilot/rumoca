@@ -12,6 +12,8 @@ package Primal "Native primal solver operations for scalar constraint rows"
   constant Integer LinearPositive = 3 "Positive linear friction region";
   constant Integer Cone = 4 "Elliptic friction cone surface region";
 
+  type Method = enumeration(Newton, ConjugateGradient) "Native primal solver method";
+
   function constraints "Compute row force, state, and cost in native constraint order"
     input Real residual[:] "Constraint acceleration minus reference";
     input Real inverseRegularization[size(residual, 1)] "Native D";
@@ -260,7 +262,36 @@ package Primal "Native primal solver operations for scalar constraint rows"
     end if;
   end updateEllipticFactor;
 
-  function solveNewton "Run native dense Newton for unilateral rows or one elliptic cone"
+  function conjugateDirection "Apply the native preconditioned Hager-Zhang direction update"
+    input Real direction[:];
+    input Real gradient[size(direction, 1)], previousGradient[size(direction, 1)];
+    input Real preconditioned[size(direction, 1)], previousPreconditioned[size(direction, 1)];
+    output Real nextDirection[size(direction, 1)];
+  protected
+    Real change[size(direction, 1)];
+    Real preconditionedChange[size(direction, 1)];
+    Real directionChange, changeSquared, changeGradient, directionGradient;
+    Real betaHZ, directionNorm, gradientNorm, lowerBound, beta;
+  algorithm
+    change := gradient - previousGradient;
+    preconditionedChange := preconditioned - previousPreconditioned;
+    directionChange := BLAS.dot(direction, change);
+    if directionChange < 1e-15 then
+      beta := 0;
+    else
+      changeSquared := BLAS.dot(change, preconditionedChange);
+      changeGradient := BLAS.dot(change, preconditioned);
+      directionGradient := BLAS.dot(direction, gradient);
+      betaHZ := (changeGradient - 2*(changeSquared/directionChange)*directionGradient)/directionChange;
+      directionNorm := sqrt(BLAS.dot(direction, direction));
+      gradientNorm := sqrt(BLAS.dot(gradient, gradient));
+      lowerBound := -1.0/max(1e-15, directionNorm*min(0.01, gradientNorm));
+      beta := max(lowerBound, betaHZ);
+    end if;
+    nextDirection := (-preconditioned) + direction*beta;
+  end conjugateDirection;
+
+  function solve "Run native dense Newton or conjugate gradient for the selected rows"
     input Real massValues[:] "Packed lower-triangle inertia";
     input Integer massColumns[size(massValues, 1)];
     input Integer massRowEnd[:];
@@ -282,6 +313,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Boolean elliptic = false;
     input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
     input Real mu = 0;
+    input Boolean useNewton = true;
     output Real acceleration[size(massRowEnd, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massRowEnd, 1)];
@@ -298,6 +330,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     Real trace;
     Real scale;
     Real preconditioned[n];
+    Real previousGradient[n], previousPreconditioned[n];
     Real direction[n];
     Real md[n];
     Real jd[rows];
@@ -306,14 +339,14 @@ package Primal "Native primal solver operations for scalar constraint rows"
     Real improvement;
     Real scaledGradient;
     Real decrement;
-    Real factor[n, n];
-    Real H[n, n];
-    Real baseFactor[n, n];
+    Real factor[n, n] = zeros(n, n);
+    Real H[n, n] = zeros(n, n);
+    Real baseFactor[n, n] = zeros(n, n);
     Integer rank;
-    Boolean smallGradient;
+    Boolean smallGradient, converged;
     Real linearCoefficient, quadraticCoefficient, slopeTolerance;
-    Integer factorCost, quadraticCost, downdates;
-    Boolean foldCone, fold;
+    Integer factorCost = 0, quadraticCost = 0, downdates = 0;
+    Boolean foldCone = false, fold = false;
   algorithm
     iterations := 0;
     acceleration := smoothAcceleration;
@@ -337,11 +370,10 @@ package Primal "Native primal solver operations for scalar constraint rows"
       preconditioned := BLAS.solveLD(massFactor, massColumns, massRowEnd, inverseMassDiagonal, gradient);
       smallGradient := scale*sqrt(BLAS.dot(gradient, gradient, n)) < tolerance;
       decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
-      if not (decrement < tolerance and smallGradient) then
+      converged := decrement < tolerance and (not useNewton or smallGradient);
+      if useNewton and not converged then
         H := hessian(massValues, massColumns, massRowEnd, jacobian, inverseRegularization, state);
         factorCost := div(n*(n + 1)*(2*n + 1), 6);
-        quadraticCost := 0;
-        foldCone := false;
         if elliptic then
           foldCone := 10*(rows - 1)*DenseConeHessian.updateCost(jacobian) > factorCost;
           for row in 1:rows loop
@@ -349,45 +381,48 @@ package Primal "Native primal solver operations for scalar constraint rows"
           end for;
         end if;
         fold := foldCone and state[1] == Cone;
-        baseFactor := zeros(n, n);
         if not fold then
           (baseFactor,) := Cholesky.factor(H);
         end if;
         (factor,) := newtonFactor(H, baseFactor, jacobian, residual, friction, mu,
           inverseRegularization, state, elliptic, fold);
-        downdates := 0;
         preconditioned := Cholesky.solveFactored(factor, gradient);
         decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
-        if not (smallGradient and decrement < tolerance) then
-          for iteration in 1:iterationLimit loop
-            direction := preconditioned*(-1);
-            searchNorm := sqrt(BLAS.dot(direction, direction, n));
-            if searchNorm < 1e-15 then
-              break;
-            end if;
-            md := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, direction);
-            jd := BLAS.multiply(jacobian, direction);
-            linearCoefficient := BLAS.dot(direction, ma, n) - BLAS.dot(smoothForce, direction, n);
-            quadraticCoefficient := 0.5*BLAS.dot(direction, md, n);
-            slopeTolerance := (tolerance*searchTolerance)*searchNorm/scale;
-            if elliptic then
-              (alpha, improvement,) := LineSearch.minimizeElliptic(residual, jd, inverseRegularization, friction,
-                mu, linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit);
-            else
-              (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization, linearCoefficient,
-                quadraticCoefficient, slopeTolerance, evaluationLimit);
-            end if;
-            if alpha == 0 then
-              break;
-            end if;
+        converged := smallGradient and decrement < tolerance;
+      end if;
+      if not converged then
+        direction := preconditioned*(-1);
+        for iteration in 1:iterationLimit loop
+          searchNorm := sqrt(BLAS.dot(direction, direction, n));
+          if searchNorm < 1e-15 then
+            break;
+          end if;
+          md := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, direction);
+          jd := BLAS.multiply(jacobian, direction);
+          linearCoefficient := BLAS.dot(direction, ma, n) - BLAS.dot(smoothForce, direction, n);
+          quadraticCoefficient := 0.5*BLAS.dot(direction, md, n);
+          slopeTolerance := (tolerance*searchTolerance)*searchNorm/scale;
+          if elliptic then
+            (alpha, improvement,) := LineSearch.minimizeElliptic(residual, jd, inverseRegularization, friction,
+              mu, linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit);
+          else
+            (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization, linearCoefficient,
+              quadraticCoefficient, slopeTolerance, evaluationLimit);
+          end if;
+          if alpha == 0 then
+            break;
+          end if;
 
-            acceleration := acceleration + direction*alpha;
-            ma := ma + md*alpha;
-            residual := residual + jd*alpha;
-            oldState := state;
-            (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
-              smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
-              regularization, frictionLoss, 0, 0, elliptic, friction, mu);
+          acceleration := acceleration + direction*alpha;
+          ma := ma + md*alpha;
+          residual := residual + jd*alpha;
+          oldState := state;
+          previousGradient := gradient;
+          previousPreconditioned := preconditioned;
+          (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
+            smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
+            regularization, frictionLoss, 0, 0, elliptic, friction, mu);
+          if useNewton then
             if elliptic then
               (H, baseFactor, factor, fold, downdates) := updateEllipticFactor(H, baseFactor,
                 massValues, massColumns, massRowEnd, jacobian, residual, friction, mu, inverseRegularization,
@@ -406,16 +441,23 @@ package Primal "Native primal solver operations for scalar constraint rows"
               end for;
             end if;
             preconditioned := Cholesky.solveFactored(factor, gradient);
-            improvement := scale*improvement;
-            scaledGradient := scale*sqrt(BLAS.dot(gradient, gradient, n));
             decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
-            iterations := iteration;
-            if (improvement > 0 and improvement < tolerance)
-              or scaledGradient < tolerance or decrement < tolerance then
-              break;
-            end if;
-          end for;
-        end if;
+          else
+            preconditioned := BLAS.solveLD(massFactor, massColumns, massRowEnd, inverseMassDiagonal, gradient);
+          end if;
+          improvement := scale*improvement;
+          scaledGradient := scale*sqrt(BLAS.dot(gradient, gradient, n));
+          iterations := iteration;
+          if (improvement > 0 and improvement < tolerance) or scaledGradient < tolerance
+            or (useNewton and decrement < tolerance) then
+            break;
+          end if;
+          if useNewton then
+            direction := preconditioned*(-1);
+          else
+            direction := conjugateDirection(direction, gradient, previousGradient, preconditioned, previousPreconditioned);
+          end if;
+        end for;
       end if;
     end if;
     annotation(Documentation(info = "<html>
@@ -424,7 +466,7 @@ elliptic cone. Packed inertia rows and their factor are the inputs
 from smooth dynamics. The acceleration, mass product and constraint
 residual advance together after every accepted line search.</p>
 </html>"));
-  end solveNewton;
+  end solve;
 
   annotation(Documentation(info = "<html>
 <p>Primal arithmetic for equality, dry-friction and unilateral rows in
