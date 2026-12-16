@@ -69,3 +69,54 @@ fn forged_real_integer_quotient_cannot_enter_through_wire() {
         assert!(serde_json::from_str::<TypedProgram>(&forged).is_err());
     }
 }
+
+#[test]
+fn integer_arithmetic_width_covers_operands_and_successful_results() {
+    use crate::{SolveIntegerDeployment as Target, SolveIntegerWidth as Width};
+    use SolveBinaryOperator::{Add, IntegerQuotient, Subtract};
+
+    let arithmetic = SolveArithmeticProfile::BINARY64;
+    for (operator, alternatives, rhs, expected) in [
+        (Add, [i64::from(i32::MIN), 4], 1, Some(Width::I32)),
+        (Add, [i64::from(i32::MAX), 4], 1, Some(Width::I64)),
+        (Add, [i64::MAX, 4], 1, None),
+        (
+            Subtract,
+            [1 << 42, (1 << 42) + 1],
+            1 << 42,
+            Some(Width::I64),
+        ),
+        (
+            IntegerQuotient,
+            [i64::from(i32::MIN), 4],
+            2,
+            Some(Width::I32),
+        ),
+        (IntegerQuotient, [1, 4], 0, None),
+    ] {
+        let program = TypedProgram::construct(arithmetic, |b| {
+            let input = b.declare_slot(
+                SolveValueType::scalar(SolveScalarType::Boolean),
+                SolveStorageClass::Input,
+                SolveSlotAccess::ReadOnly,
+                span(0),
+            )?;
+            let flag = b.load(input, span(1))?;
+            let [first, second] = alternatives.map(|i| SolveValue::integer(arithmetic, i).unwrap());
+            let first = b.constant(first, span(2))?;
+            let second = b.constant(second, span(3))?;
+            let lhs = b.select(flag, first, second, span(4))?;
+            let rhs = b.constant(SolveValue::integer(arithmetic, rhs).unwrap(), span(5))?;
+            b.binary(operator, lhs, rhs, span(6))?;
+            Ok(())
+        })
+        .unwrap();
+        let index = program.operations().len() - 1;
+        let facts = program.integer_intervals();
+        assert_eq!(facts.integer_binary_width(index, Target::Compact), expected);
+        assert_eq!(
+            facts.integer_binary_width(index, Target::Wide),
+            expected.map(|_| Width::I64),
+        );
+    }
+}

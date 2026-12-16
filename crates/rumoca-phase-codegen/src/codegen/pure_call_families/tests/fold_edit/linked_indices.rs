@@ -71,6 +71,7 @@ fn index_calls() -> solve::SolvePureCallTable {
 fn bounded_integer_return_only_proves_the_entered_call() {
     let table = index_calls();
     let mut families = PureCallFamilies::new(&table).unwrap();
+    families.integer_deployment = solve::SolveIntegerDeployment::Word;
     families
         .link_demands(&table, [], Default::default())
         .unwrap();
@@ -83,6 +84,7 @@ fn bounded_integer_return_only_proves_the_entered_call() {
         .unwrap();
     assert_eq!(source.matches("[0]>5) return 1;").count(), 1);
     assert_eq!(source.matches("INT64_MAX-").count(), 1);
+    assert_eq!(source.matches("(int32_t)(r").count(), 2);
     source.push_str(
         r#"
 int main(void) {

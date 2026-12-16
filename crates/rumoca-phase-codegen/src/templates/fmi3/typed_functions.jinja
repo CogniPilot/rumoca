@@ -26,8 +26,8 @@ if (i{{ axis }}) b{{ axis }}[0]+={{ integer(binder.step) }};
     through unconverted (nonempty; an empty type keeps its one-element local). -#}
 {%- macro direct(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" and ty.scalar_count > 0 %}1{% endif %}{%- endmacro %}
 
-{%- macro constant_table(id, ty, values) -%}
-static const {{ ctype(ty) }} r{{ id }}[{{ values|length }}]={
+{%- macro constant_table(id, ty, values, width) -%}
+static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {% for value in values -%}
 {% if value.kind == "integer" %}{{ integer(value.bits) }}
 {%- elif value.kind == "boolean" %}{{ "true" if value.bits else "false" }}
@@ -342,12 +342,12 @@ size_t map_point=0;
 {% endif -%}
 {% endmacro %}
 
-{%- macro frame_declaration(name, ty, placement) -%}
+{%- macro frame_declaration(name, ty, placement, width="i64") -%}
 {% set budget = fmi.local_tensor_bytes|default(0) if fmi is defined else 0 -%}
 {% if placement is not none and placement.local_bytes > budget -%}
-{{ "\n" }}#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ placement.offset }})))
+{{ "\n" }}#define {{ name }} (*(({{ ctype(ty, width) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ placement.offset }})))
 {% else -%}
-{{ declaration(name, ty) -}}
+{{ declaration(name, ty, width) -}}
 {% endif -%}
 {%- endmacro %}
 
@@ -467,8 +467,9 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
 {% set root = register_root(homes, id) -%}
+{% set width = (program.integer_frame|default({}))[id|string]|default("i64") -%}
 {% if id|string in static_tables -%}
-{{ constant_table(id, ty, static_tables[id|string]) -}}
+{{ constant_table(id, ty, static_tables[id|string], width) -}}
 {% elif id|string in unused_literals -%}
 {% elif id in bound_tensors|map(attribute="source")|list -%}
 {% set tensor = bound_tensors|selectattr("source", "equalto", id)|first -%}
@@ -485,7 +486,7 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ frame_declaration("r" ~ id, ty, frame.registers[id] if frame else none) }}
+{{ frame_declaration("r" ~ id, ty, frame.registers[id] if frame else none, width) }}
 {% if id in row_registers %}
 #endif
 {% endif -%}

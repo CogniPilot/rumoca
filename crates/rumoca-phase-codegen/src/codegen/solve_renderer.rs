@@ -229,6 +229,7 @@ impl SolveTemplateRenderer {
                 component.problem(),
                 component.artifacts(),
                 &fixed_booleans,
+                component.integer_deployment(),
             )?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;

@@ -134,6 +134,7 @@ impl FaultFlow {
 /// [`super::TypedProgram::integer_intervals`]).
 #[derive(Debug, Clone, Copy)]
 pub struct SolveIntegerIntervals<'a> {
+    pub(super) body: &'a super::TypedProgram,
     pub(super) flow: &'a FaultFlow,
 }
 
@@ -149,22 +150,12 @@ impl<'a> SolveIntegerIntervals<'a> {
         self.flow.intervals.iter().copied()
     }
 
-    /// A scalar Integer operation whose checked interval permits direct
-    /// machine arithmetic without an overflow branch.
-    #[must_use]
-    pub fn direct_integer_binary(self, op: &SolveOperation) -> bool {
-        matches!(op, SolveOperation::Binary {
-            destination,
-            operator: SolveBinaryOperator::Add | SolveBinaryOperator::Subtract | SolveBinaryOperator::Multiply,
-            ..
-        } if self.register(*destination).is_some())
-    }
-
     /// The zero-based axes guaranteed inside the tensor by this entered
     /// region. Each dynamic subscript is a one-based Modelica coordinate.
     #[must_use]
-    pub fn proven_subscript_axes(self, program: &super::TypedProgram, index: usize) -> Vec<usize> {
+    pub fn proven_subscript_axes(self, index: usize) -> Vec<usize> {
         use SolveOperation as O;
+        let program = self.body;
         let Some(operation) = program.operations().get(index) else {
             return vec![];
         };
@@ -203,10 +194,10 @@ impl<'a> SolveIntegerIntervals<'a> {
     /// assertion its message 0.
     #[must_use]
     pub fn region(self, operation: usize, index: usize) -> Option<Self> {
-        self.flow
-            .regions(operation)
-            .get(index)
-            .map(|flow| Self { flow })
+        let flow = self.flow.regions(operation).get(index)?;
+        let op = self.body.operations().get(operation)?.operation();
+        let body = *crate::typed_program::target_admission::regions(op).get(index)?;
+        Some(Self { body, flow })
     }
 }
 

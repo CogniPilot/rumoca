@@ -27,7 +27,7 @@ impl SolvePureCallTable {
             &[],
             Some(self),
         );
-        Some(read(SolveIntegerIntervals { flow: &flow }))
+        Some(read(SolveIntegerIntervals { body, flow: &flow }))
     }
 }
 

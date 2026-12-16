@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, SolvePureCallTable};
+use super::{
+    MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, SolveIntegerDeployment, SolvePureCallTable,
+};
 
 mod materialize;
 pub use materialize::SolveMaterializedJacobian;
@@ -28,6 +30,7 @@ pub struct SolveTargetProfile {
     admits_nested_map_frames: bool,
     max_call_partition_operations: u32,
     local_budget_bytes: u32,
+    integer_deployment: SolveIntegerDeployment,
 }
 
 /// The only target specialization schema this implementation accepts.
@@ -61,6 +64,8 @@ struct Declaration {
     /// Required by version two, with no default.
     #[serde(default)]
     local_budget_bytes: Option<u32>,
+    #[serde(default)]
+    integer_deployment: SolveIntegerDeployment,
 }
 
 /// The declaration cannot be honored by this specialization implementation.
@@ -125,6 +130,7 @@ impl TryFrom<Declaration> for SolveTargetProfile {
             admits_nested_map_frames: value.admits_nested_map_frames,
             max_call_partition_operations,
             local_budget_bytes,
+            integer_deployment: value.integer_deployment,
         })
     }
 }
@@ -158,6 +164,7 @@ impl SolveTargetProfile {
             admits_nested_map_frames: false,
             max_call_partition_operations: 256,
             local_budget_bytes: 1 << 20,
+            integer_deployment: SolveIntegerDeployment::Wide,
         }
     }
 
@@ -195,6 +202,12 @@ impl SolveTargetSelection<'_> {
     #[must_use]
     pub const fn local_budget_bytes(&self) -> u32 {
         self.profile.local_budget_bytes
+    }
+
+    /// Physical Integer widths this target can consume from Solve.
+    #[must_use]
+    pub const fn integer_deployment(&self) -> SolveIntegerDeployment {
+        self.profile.integer_deployment
     }
 
     /// Bind the complete call owner table, not a detached operation count or
