@@ -1161,11 +1161,6 @@ impl BoundedStore {
     pub const fn value(&self) -> &Expression {
         &self.value
     }
-
-    #[must_use]
-    pub const fn span(&self) -> Span {
-        self.span
-    }
 }
 
 /// `for i in start[:step]:stop loop … end for;` with statically-evaluated

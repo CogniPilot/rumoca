@@ -20,6 +20,8 @@
 //! any machine: see [`OBJDUMP_FIXTURE`].
 
 mod cargo_artifacts;
+#[cfg(unix)]
+mod run;
 
 use std::path::{Path, PathBuf};
 
