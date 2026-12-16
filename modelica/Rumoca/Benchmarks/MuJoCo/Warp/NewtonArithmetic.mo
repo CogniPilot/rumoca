@@ -287,9 +287,10 @@ package NewtonArithmetic "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
     input Integer activeRows;
     output Real force[size(massAcceleration, 1)];
   algorithm
-    force := if activeRows > 0
-      then (massAcceleration - smoothForce) - gradientScale*gradientValue
-      else zeros(size(massAcceleration, 1));
+    for axis in 1:size(massAcceleration, 1) loop
+      force[axis] := if activeRows > 0 then fusedMultiplyAdd(
+        -gradientScale, gradientValue[axis], massAcceleration[axis] - smoothForce[axis]) else 0;
+    end for;
   end recoverForce;
 
   function converged "Check Warp's Newton stopping criteria after a line-search step"

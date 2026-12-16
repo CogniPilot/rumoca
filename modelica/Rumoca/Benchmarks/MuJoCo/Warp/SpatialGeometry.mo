@@ -4,6 +4,19 @@ within Rumoca.Benchmarks.MuJoCo.Warp;
 package SpatialGeometry "Spatial inertias and motion axes at the root subtree centers"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
+  function ancestorAxes "Mark which motion axes reach each body"
+    input Integer parent[:] "Body 1 is the world, each child follows its parent";
+    input Integer axisBody[:];
+    output Boolean affects[size(parent, 1), size(axisBody, 1)];
+  algorithm
+    affects := fill(false, size(parent, 1), size(axisBody, 1));
+    for body in 2:size(parent, 1) loop
+      for axis in 1:size(axisBody, 1) loop
+        affects[body, axis] := axisBody[axis] == body or affects[parent[body], axis];
+      end for;
+    end for;
+  end ancestorAxes;
+
   function subtreeCenters "Sum mass-weighted positions in Warp body order"
     input Real inertialPosition[:, 3] "World positions of the body centers of mass";
     input Real mass[size(inertialPosition, 1)];

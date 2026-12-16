@@ -4,6 +4,7 @@ UpperCholesky
 FusedUpperCholesky
 QuaternionKinematics
 SpatialGeometry
+PyramidalContact
 RigidBody
 Integration
 NewtonArithmetic

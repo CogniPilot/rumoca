@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model WarpPositionEulerCuda "MicroDuck Euler replay from joint state and constraint rows"
-  function evaluateStep
+  function evaluateFrames "Calculate world body, joint, and inertial frames"
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
 
+    input Real localPosition[17, 3], localOrientation[17, 4];
+    input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
+    input Real localAnchor[16, 3], localAxis[16, 3], referencePosition[22];
+    input Real position[22];
+    output Real bodyPosition[17, 3], bodyOrientation[17, 4], jointAnchor[16, 3], jointAxis[16, 3];
+    output Real inertialPosition[17, 3], inertialOrientation[17, 4];
+  algorithm
+    (bodyPosition, bodyOrientation, jointAnchor, jointAxis) := QuaternionKinematics.worldFrames(position,
+      referencePosition, Layout.bodyParent, Layout.bodyFirstJoint, Layout.bodyJointCount, Layout.jointType,
+      Layout.positionStart, localPosition, localOrientation, localAnchor, localAxis);
+    (inertialPosition, inertialOrientation) := QuaternionKinematics.inertialFrames(bodyPosition,
+      bodyOrientation, localCenter, localPrincipalOrientation);
+  end evaluateFrames;
+
+  function evaluateStep
     input Real localPosition[17, 3], localOrientation[17, 4];
     input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
     input Real localAnchor[16, 3], localAxis[16, 3], referencePosition[22];
@@ -23,11 +38,9 @@ model WarpPositionEulerCuda "MicroDuck Euler replay from joint state and constra
     output Integer iterations;
     output Real massAcceleration[21], nextPosition[22], nextVelocity[21], stepAcceleration[21];
   algorithm
-    (bodyPosition, bodyOrientation, jointAnchor, jointAxis) := QuaternionKinematics.worldFrames(position,
-      referencePosition, Layout.bodyParent, Layout.bodyFirstJoint, Layout.bodyJointCount, Layout.jointType,
-      Layout.positionStart, localPosition, localOrientation, localAnchor, localAxis);
-    (inertialPosition, inertialOrientation) := QuaternionKinematics.inertialFrames(bodyPosition,
-      bodyOrientation, localCenter, localPrincipalOrientation);
+    (bodyPosition, bodyOrientation, jointAnchor, jointAxis, inertialPosition, inertialOrientation) :=
+      evaluateFrames(localPosition, localOrientation, localCenter, localPrincipalOrientation,
+        localAnchor, localAxis, referencePosition, position);
     (center, axes, bodyInertia, mass, bias, passive, smoothForce, smoothAcceleration, acceleration, force,
       generalizedForce, iterations, massAcceleration, nextPosition, nextVelocity, stepAcceleration) :=
       WarpFrameEulerCuda.evaluateStep(inertialPosition, inertialOrientation, bodyOrientation, jointAnchor,

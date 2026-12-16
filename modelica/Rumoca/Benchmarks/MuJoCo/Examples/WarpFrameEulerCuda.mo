@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model WarpFrameEulerCuda "MicroDuck Euler replay from world frames and constraint rows"
-  function evaluateStep
+  function evaluateSpatial "Calculate the inertias and motion axes in subtree coordinates"
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry;
 
+    input Real inertialPosition[17, 3], inertialOrientation[17, 4];
+    input Real bodyOrientation[17, 4], jointAnchor[16, 3], jointAxis[16, 3];
+    input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3];
+    output Real center[17, 3], axes[21, 6], bodyInertia[17, 10];
+  algorithm
+    center := SpatialGeometry.subtreeCenters(inertialPosition, bodyMass, subtreeMass, Layout.subtreeSize);
+    bodyInertia := SpatialGeometry.bodyInertias(inertialPosition, inertialOrientation, bodyMass,
+      principalInertia, center, Layout.bodyRoot);
+    axes := SpatialGeometry.motionAxes(bodyOrientation, jointAnchor, jointAxis, center, Layout.bodyRoot,
+      Layout.jointBody, Layout.jointType, Layout.velocityStart, 21);
+  end evaluateSpatial;
+
+  function evaluateStep
     input Real inertialPosition[17, 3], inertialOrientation[17, 4];
     input Real bodyOrientation[17, 4], jointAnchor[16, 3], jointAxis[16, 3];
     input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3];
@@ -20,11 +33,8 @@ model WarpFrameEulerCuda "MicroDuck Euler replay from world frames and constrain
     output Integer iterations;
     output Real massAcceleration[21], nextPosition[22], nextVelocity[21], stepAcceleration[21];
   algorithm
-    center := SpatialGeometry.subtreeCenters(inertialPosition, bodyMass, subtreeMass, Layout.subtreeSize);
-    bodyInertia := SpatialGeometry.bodyInertias(inertialPosition, inertialOrientation, bodyMass,
-      principalInertia, center, Layout.bodyRoot);
-    axes := SpatialGeometry.motionAxes(bodyOrientation, jointAnchor, jointAxis, center, Layout.bodyRoot,
-      Layout.jointBody, Layout.jointType, Layout.velocityStart, size(velocity, 1));
+    (center, axes, bodyInertia) := evaluateSpatial(inertialPosition, inertialOrientation, bodyOrientation,
+      jointAnchor, jointAxis, bodyMass, subtreeMass, principalInertia);
     (mass, bias, passive, smoothForce, smoothAcceleration, acceleration, force, generalizedForce, iterations,
       massAcceleration, nextPosition, nextVelocity, stepAcceleration) :=
       WarpSpatialEulerCuda.evaluateStep(axes, bodyInertia, armature, gravity, applied, jacobian,

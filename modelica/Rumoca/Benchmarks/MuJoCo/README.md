@@ -36,6 +36,12 @@ world frames from the joint positions and fixed body and joint data. It
 also publishes the body, inertial, and joint frames. The applied joint
 forces and constraint rows are inputs to this replay.
 
+[`WarpContactEulerCuda`](Examples/WarpContactEulerCuda.mo) assembles the
+rigid pyramidal constraint rows from a geometric contact. Its outputs
+include the Jacobian, row velocities, reference accelerations, and
+inverse regularization. The replay takes the contact geometry and
+applied joint forces as inputs.
+
 Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
 and set these entries in its `target.toml`.
 
@@ -67,7 +73,8 @@ Newton iteration, cap the Modelica call at that iteration and compare with
 the corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
 For the Euler replays, set `fixture` to `WarpDenseEulerCuda`,
-`WarpSpatialEulerCuda`, `WarpFrameEulerCuda`, or `WarpPositionEulerCuda`.
+`WarpSpatialEulerCuda`, `WarpFrameEulerCuda`, `WarpPositionEulerCuda`,
+or `WarpContactEulerCuda`.
 In a chained check, feed the preceding generated position, velocity, and
 acceleration back as the next state and warm start. Supply the freshly
 prepared inputs for the selected replay at each step.

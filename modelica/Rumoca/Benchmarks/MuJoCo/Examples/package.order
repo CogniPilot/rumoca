@@ -5,3 +5,4 @@ WarpDenseEulerCuda
 WarpSpatialEulerCuda
 WarpFrameEulerCuda
 WarpPositionEulerCuda
+WarpContactEulerCuda

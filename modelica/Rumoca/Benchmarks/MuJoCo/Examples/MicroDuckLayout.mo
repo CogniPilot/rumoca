@@ -85,5 +85,7 @@ package MicroDuckLayout "Packed inertia and joint indexing in the prepared Micro
   constant Integer bodyRoot[17] = cat(1, {1}, fill(2, 16));
   constant Integer jointBody[16] = 2:17;
   constant Integer axisBody[21] = {2, 2, 2, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
+  constant Boolean bodyAffects[17, 21] =
+    Rumoca.Benchmarks.MuJoCo.Warp.SpatialGeometry.ancestorAxes(bodyParent, axisBody);
   constant Integer packedStart[22] = cat(1, {1}, diagonal + fill(1, 21));
 end MicroDuckLayout;
