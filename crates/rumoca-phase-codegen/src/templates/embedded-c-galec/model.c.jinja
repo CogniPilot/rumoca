@@ -480,16 +480,23 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_g
 {#- A carry Solve writes in place (`in_place`) is its own staged name. -#}
 {%- for destination in op.destinations -%}{%- set names.carried = names.carried + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- set names.staged = names.staged + [names.carried[-1] if op.in_place is defined and op.in_place[loop.index0] else child ~ "n" ~ loop.index0] -%}{%- endfor -%}
 {%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
-{%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [child ~ "b" ~ loop.index0] -%}{%- endfor %}
+{#- A binder Solve places in the fold's scope (`binder_local`) is a C local there. -#}
+{%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [(child | replace("ctx->", "") if op.binder_local is defined and op.binder_local[loop.index0] else child) ~ "b" ~ loop.index0] -%}{%- endfor %}
 {% for destination in op.destinations -%}
 {%- set ty = prog.register_types[destination] -%}
 {% call each(ty) -%}
 {{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(ty) }} = {{ rn(prog, P, op.initial[loop.index0], mode, inputs, outputs) }}{{ ix(ty) }};
 {% endcall %}
 {% endfor -%}
+{% for binder in op.domain.binders -%}
+{% if op.binder_local is defined and op.binder_local[loop.index0] -%}
+int64_t {{ names.binders[loop.index0] }}[1];
+{% endif -%}
+{% endfor -%}
 {{ child }}done = false;
 {% for binder in op.domain.binders -%}
-{{ " " * (4 * loop.index0) }}for ({{ child }}b{{ loop.index0 }}[0] = {{ int64(binder.lower) }}; {{ "!" ~ child ~ "done && " }}({{ int64(binder.step) }} > 0 ? {{ child }}b{{ loop.index0 }}[0] <= {{ int64(binder.upper) }} : {{ child }}b{{ loop.index0 }}[0] >= {{ int64(binder.upper) }}); {{ child }}b{{ loop.index0 }}[0] += {{ int64(binder.step) }}) {
+{%- set b = names.binders[loop.index0] -%}
+{{ " " * (4 * loop.index0) }}for ({{ b }}[0] = {{ int64(binder.lower) }}; {{ "!" ~ child ~ "done && " }}({{ int64(binder.step) }} > 0 ? {{ b }}[0] <= {{ int64(binder.upper) }} : {{ b }}[0] >= {{ int64(binder.upper) }}); {{ b }}[0] += {{ int64(binder.step) }}) {
 {% endfor -%}
 {% set iteration -%}
 {% if op.continuation -%}

@@ -4,8 +4,8 @@
 //! keeps in the frame under its own name: an array register no other
 //! decision serves, a method-local array slot, and the working storage of a
 //! fold (the staged next value of each carried register, its early-exit
-//! flag, its binders and its continuation's answer). The members of a
-//! program come first, then those of its operations in order, each fold's
+//! flag, any binder not local to its scope and its continuation's answer).
+//! The members of a program come first, then those of its operations in order, each fold's
 //! own before its continuation's and its pass's.
 //!
 //! The list is flat: a printer declares the frame with one loop, however
@@ -304,7 +304,15 @@ impl Walk<'_> {
             SolveElementToken::Boolean,
             None,
         );
+        let local = layout
+            .storage_layout
+            .fold_binder_local(operation)
+            .unwrap_or(&[]);
         for position in 0..domain.binders.len() {
+            // A binder local to the fold's scope has no frame member.
+            if local.get(position) == Some(&true) {
+                continue;
+            }
             self.push(
                 SolveFrameMemberKind::FoldBinder {
                     operation,

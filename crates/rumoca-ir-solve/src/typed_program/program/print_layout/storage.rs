@@ -73,6 +73,10 @@ pub(in crate::typed_program::program) struct StorageLayout {
     /// `same_as` table, in which each homed register names the carry's
     /// storage (see [`fold_transition_same_as`]).
     fold_transition_same_as: Box<[Option<SameAs>]>,
+    /// Per operation: for a fold, per binder axis, whether the binder is a C
+    /// local of the fold's own scope instead of a frame member (see
+    /// [`fold_binder_local`]).
+    fold_binder_local: Box<[Option<Box<[bool]>>]>,
 }
 
 /// For one fold, per carried output, its transition's update chain in the
@@ -110,6 +114,15 @@ impl StorageLayout {
         operation: usize,
     ) -> Option<&[bool]> {
         self.fold_in_place.get(operation)?.as_deref()
+    }
+
+    /// For the fold at `operation`: whether each binder axis is a local of
+    /// the fold's scope; `None` for any other operation.
+    pub(in crate::typed_program::program) fn fold_binder_local(
+        &self,
+        operation: usize,
+    ) -> Option<&[bool]> {
+        self.fold_binder_local.get(operation)?.as_deref()
     }
 }
 
@@ -207,6 +220,7 @@ impl StorageLayout {
         let fold_homes = fold_homes(inputs, &fold_in_place);
         let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place, &fold_homes);
         let fold_transition_same_as = fold_transition_same_as(inputs.operations, &fold_homes);
+        let fold_binder_local = fold_binder_local(inputs.operations);
         Ok(Self {
             forward_to,
             same_as,
@@ -217,6 +231,7 @@ impl StorageLayout {
             fold_unchanged,
             fold_homes,
             fold_transition_same_as,
+            fold_binder_local,
         })
     }
 }
@@ -470,6 +485,33 @@ fn fold_in_place(
                 })
                 .collect();
             Some(placed)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold, per binder axis of its domain, whether the
+/// binder is a C local of the fold's own scope.
+///
+/// A binder qualifies when its value, and any address of it, stays within
+/// the generated invocation of that scope. The fold's loop header is the
+/// binder's only writer. Its only readers are the fold's continuation and
+/// transition, which take it as a region input: it is no register of the
+/// program the fold belongs to, and no operation outside the fold can name
+/// it. Those regions belong to the same frame owner as the fold, so they
+/// print inline inside the fold's scope in the owner's one invocation. A
+/// region that passes the binder's address to a call does so inside that
+/// scope, and the call returns before the scope ends. Its value is never
+/// read after a fault exit or across invocations, which is why the frame
+/// kept it only by habit. Every axis of every fold qualifies, each nested
+/// fold's binders included: they are locals of their own nested scope.
+fn fold_binder_local(operations: &[SolveSpannedOperation]) -> Box<[Option<Box<[bool]>>]> {
+    operations
+        .iter()
+        .map(|spanned| {
+            let SolveOperation::Fold { domain, .. } = &spanned.operation else {
+                return None;
+            };
+            Some(vec![true; domain.binders.len()].into_boxed_slice())
         })
         .collect()
 }
