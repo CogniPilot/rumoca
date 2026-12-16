@@ -15,7 +15,7 @@ model WarpDenseEllipticConjugateGradientCuda "MicroDuck prepared Warp CG solve w
     output Real massAcceleration[21];
   algorithm
     (acceleration, force, generalizedForce, iterations, massAcceleration) := Cuda.ConjugateGradient.solve(
-      mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.diagonal, upper, jacobian,
+      mass, Layout.warpRowOffset, Layout.warpGather, Layout.diagonal, upper, jacobian,
       smooth, smoothForce, previous, reference, inverseRegularization, activeRows, tolerance, lineTolerance,
       iterationLimit, lineIterationLimit, coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale,
       sweepCapacity = sweepCapacity, equalities = equalities, frictionRows = frictionRows, frictionLoss = frictionLoss);

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
-model ArithmeticChecks "Check factorization, kinematics, and primal line search"
+model ArithmeticChecks "Check packed inertia, factorization, kinematics, and primal line search"
   import Rumoca.Benchmarks.MuJoCo.Native.ConeLayout;
   import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
+  import Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
   import Rumoca.Benchmarks.MuJoCo.Warp.UpperCholesky;
 
@@ -27,6 +28,8 @@ model ArithmeticChecks "Check factorization, kinematics, and primal line search"
     1.0, 0.5, 2.0];
   constant Real b[3] = {1.0, -1.0, 3.0};
   constant Real tolerance = 1.0e-10;
+  constant Integer word = NewtonArithmetic.massIndexRadix;
+  Real packedProduct[3];
   Real upper[3, 3];
   Real upperSolution[3];
   Real position[4, 3];
@@ -36,6 +39,11 @@ model ArithmeticChecks "Check factorization, kinematics, and primal line search"
   Real lineAlpha, lineImprovement;
   Integer lineEvaluations;
 equation
+  packedProduct = NewtonArithmetic.massProduct(
+    {2, 3, 5}, {0, 2, 4, 4}, {0, word + 1, word, 2*word + 1}, {4, 7, 9});
+  assert(packedProduct[1] == 29 and packedProduct[2] == 47 and packedProduct[3] == 0,
+    "The packed product must decode both words and preserve an empty row");
+
   upper = UpperCholesky.factor([4.0, 1.0, 1.0; -99.0, 3.0, 0.5; -99.0, -99.0, 2.0]);
   upperSolution = UpperCholesky.solveFactored(upper, b);
   assert(max(abs(transpose(upper) * upper - A3)) < tolerance

@@ -46,7 +46,7 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
     (smoothAcceleration, upper) := Cuda.smoothAcceleration(mass, Layout.massRow, Layout.massColumn, smoothForce);
     if elliptic and useNewton then
       (acceleration, force, generalizedForce, iterations, massAcceleration) := Cuda.solveElliptic(
-        mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.massRow, Layout.massColumn,
+        mass, Layout.warpRowOffset, Layout.warpGather, Layout.massRow, Layout.massColumn,
         Layout.diagonal, jacobian, smoothAcceleration, smoothForce, previous, aref, D, activeRows,
         rowTileWidth, tolerance, lineTolerance, Layout.warpIterations, Layout.warpLineIterations,
         coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale);
@@ -54,8 +54,9 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
       (acceleration, force, generalizedForce, iterations, massAcceleration) :=
         WarpDenseEllipticConjugateGradientCuda.evaluate(mass, upper, jacobian[:, 1:size(velocity, 1)],
           smoothAcceleration, smoothForce, previous, aref, D, coneFriction, muScale, tolerance,
-          lineTolerance, activeRows, coneWidth, Layout.warpIterations, Layout.warpIterations,
-          Layout.warpLineIterations);
+          lineTolerance, frictionLoss = zeros(16), activeRows = activeRows, coneWidth = coneWidth,
+          iterationLimit = Layout.warpIterations, sweepCapacity = Layout.warpIterations,
+          lineIterationLimit = Layout.warpLineIterations, equalities = 0, frictionRows = 0);
     elseif useNewton then
       (acceleration, force, generalizedForce, iterations, massAcceleration) :=
         WarpDenseCuda.evaluateSolve(mass, jacobian, smoothAcceleration, smoothForce, previous, aref, D,

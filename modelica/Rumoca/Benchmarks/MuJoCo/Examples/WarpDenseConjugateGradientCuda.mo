@@ -19,7 +19,7 @@ model WarpDenseConjugateGradientCuda "MicroDuck prepared dense Warp conjugate-gr
     output Real massAcceleration[21];
   algorithm
     (acceleration, force, generalizedForce, iterations, massAcceleration) := ConjugateGradient.solve(
-      mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.diagonal, upper, jacobian,
+      mass, Layout.warpRowOffset, Layout.warpGather, Layout.diagonal, upper, jacobian,
       smooth, smoothForce, previous, aref, D, activeRows, tolerance, lineTolerance, iterationLimit, lineIterationLimit,
       sweepCapacity = sweepCapacity, equalities = equalities, frictionRows = frictionRows, frictionLoss = frictionLoss);
   end evaluateSolve;

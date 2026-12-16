@@ -16,10 +16,9 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
 
   function solve "Solve the prepared constraint problem with a dense inertia factor"
     input Real mass[:];
-    input Integer rowStart[:] "One-based starts of the mass product gathers, including the end";
-    input Integer massEntry[:] "Packed mass index for each gather term";
-    input Integer vectorColumn[size(massEntry, 1)] "Vector index for each gather term";
-    input Integer massDiagonal[min(Reduction.lanes, size(rowStart, 1) - 1)]
+    input Integer rowOffset[:] "Zero-based starts of the mass product gathers, including the end";
+    input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
+    input Integer massDiagonal[min(Reduction.lanes, size(rowOffset, 1) - 1)]
       "Packed diagonal entries for the one-warp coordinate domain";
     input Real upper[size(massDiagonal, 1), size(massDiagonal, 1)] "Upper Cholesky factor of the inertia";
     input Real jacobian[:, size(massDiagonal, 1)];
@@ -61,7 +60,7 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
     force := zeros(rows);
     generalizedForce := zeros(n);
     acceleration := Arithmetic.initialAcceleration(smoothAcceleration, previousAcceleration, activeRows, warmStart, true);
-    ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
+    ma := Arithmetic.massProduct(mass, rowOffset, gather, acceleration);
     if activeRows == 0 or n == 0 then
       massAcceleration := ma;
       return;
@@ -88,7 +87,7 @@ partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp 
       if converged or iteration > iterationLimit then
         break;
       end if;
-      massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
+      massDirection := Arithmetic.massProduct(mass, rowOffset, gather, direction);
       rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
       (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection,
         residual, rowDirection, inverseRegularization, activeRows, 0, 0, directionSquared, inertia, tolerance,

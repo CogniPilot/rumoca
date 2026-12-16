@@ -15,7 +15,7 @@ model WarpDenseEllipticNewtonCuda "MicroDuck prepared Warp Newton solve with ell
     output Real massAcceleration[21];
   algorithm
     (acceleration, force, generalizedForce, iterations, massAcceleration) := Cuda.solveElliptic(
-      mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.massRow, Layout.massColumn,
+      mass, Layout.warpRowOffset, Layout.warpGather, Layout.massRow, Layout.massColumn,
       Layout.diagonal, jacobian, smooth, smoothForce, previous, reference, inverseRegularization,
       activeRows, rowTileWidth, tolerance, lineTolerance, iterationLimit, lineIterationLimit,
       coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale, sweepCapacity = sweepCapacity,

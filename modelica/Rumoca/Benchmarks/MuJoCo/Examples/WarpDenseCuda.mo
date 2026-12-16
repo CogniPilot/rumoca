@@ -18,7 +18,7 @@ model WarpDenseCuda "MicroDuck prepared dense Newton replay"
   algorithm
     // Warp uses up to 16 constraint rows per tile. This fixture has one full tile.
     (acceleration, force, generalizedForce, iterations, massAcceleration) := Cuda.solve(
-      mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.massRow, Layout.massColumn,
+      mass, Layout.warpRowOffset, Layout.warpGather, Layout.massRow, Layout.massColumn,
       Layout.diagonal, jacobian,
       smooth, smoothForce, previous, aref, D, activeRows, size(jacobian, 1), tolerance, lineTolerance,
       iterationLimit, Layout.warpLineIterations, equalities = equalities, frictionRows = frictionRows,

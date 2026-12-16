@@ -16,12 +16,11 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
 
   function solve "Compute acceleration and constraint forces from prepared dynamics"
     input Real mass[:];
-    input Integer rowStart[:] "One-based starts of the mass product gathers, including the end";
-    input Integer massEntry[:] "Packed mass index for each gather term";
-    input Integer vectorColumn[size(massEntry, 1)] "Vector index for each gather term";
+    input Integer rowOffset[:] "Zero-based starts of the mass product gathers, including the end";
+    input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
     input Integer massRow[size(mass, 1)] "Row of each packed lower-triangle entry";
     input Integer massColumn[size(mass, 1)] "Column of each packed lower-triangle entry";
-    input Integer massDiagonal[size(rowStart, 1) - 1] "Packed diagonal entries in DOF order";
+    input Integer massDiagonal[size(rowOffset, 1) - 1] "Packed diagonal entries in DOF order";
     input Real jacobian[:, :] "Dense Jacobian with the selected padded shape";
     input Real smoothAcceleration[size(massDiagonal, 1)];
     input Real smoothForce[size(massDiagonal, 1)];
@@ -77,11 +76,11 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     generalizedForce := zeros(n);
     acceleration := Arithmetic.initialAcceleration(smoothAcceleration, previousAcceleration, activeRows, warmStart, true);
     if activeRows == 0 or n == 0 then
-      massAcceleration := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
+      massAcceleration := Arithmetic.massProduct(mass, rowOffset, gather, acceleration);
       return;
     end if;
 
-    ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
+    ma := Arithmetic.massProduct(mass, rowOffset, gather, acceleration);
     residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
     (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, frictionLoss, equalities,
       frictionRows, activeRows);
@@ -100,7 +99,7 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
         break;
       end if;
       if refreshDirection then
-        massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
+        massDirection := Arithmetic.massProduct(mass, rowOffset, gather, direction);
         rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
       end if;
       (alpha, improvement, exhausted) := chooseContactStep(ma, smoothForce, direction, massDirection,
@@ -134,12 +133,11 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
 
   function solveElliptic "Run the full-rebuild Newton solve for an elliptic constraint layout"
     input Real mass[:];
-    input Integer rowStart[:] "One-based starts of the mass product gathers, including the end";
-    input Integer massEntry[:] "Packed mass index for each gather term";
-    input Integer vectorColumn[size(massEntry, 1)] "Vector index for each gather term";
+    input Integer rowOffset[:] "Zero-based starts of the mass product gathers, including the end";
+    input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
     input Integer massRow[size(mass, 1)] "Row of each packed lower-triangle entry";
     input Integer massColumn[size(mass, 1)] "Column of each packed lower-triangle entry";
-    input Integer massDiagonal[size(rowStart, 1) - 1] "Packed diagonal entries in DOF order";
+    input Integer massDiagonal[size(rowOffset, 1) - 1] "Packed diagonal entries in DOF order";
     input Real jacobian[:, :] "Dense Jacobian with the selected padded shape";
     input Real smoothAcceleration[size(massDiagonal, 1)];
     input Real smoothForce[size(massDiagonal, 1)];
@@ -180,7 +178,7 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
     force := zeros(rows);
     generalizedForce := zeros(n);
     acceleration := Arithmetic.initialAcceleration(smoothAcceleration, previousAcceleration, activeRows, warmStart, true);
-    ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
+    ma := Arithmetic.massProduct(mass, rowOffset, gather, acceleration);
     if activeRows == 0 or n == 0 then
       massAcceleration := ma;
       return;
@@ -201,7 +199,7 @@ partial package DenseNewton "Dense Newton solver with a one-warp factor"
       if iteration > iterationLimit then
         break;
       end if;
-      massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
+      massDirection := Arithmetic.massProduct(mass, rowOffset, gather, direction);
       rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
       (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection, residual,
         rowDirection, inverseRegularization, activeRows, 1, decrement, directionSquared, inertia, tolerance,

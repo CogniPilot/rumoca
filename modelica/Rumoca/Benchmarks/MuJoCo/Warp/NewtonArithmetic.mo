@@ -5,6 +5,9 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.ConstraintState;
 
+  constant Integer massIndexRadix = 4294967296
+    "Places the packed inertia address above the 32-bit vector coordinate";
+
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
     input Real smooth[:];
     input Real previous[size(smooth, 1)];
@@ -18,24 +21,29 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
 
   function massProduct "Gather the packed symmetric inertia product in row order"
     input Real mass[:];
-    input Integer rowStart[:] "One-based starts of the gather lists, including the final end";
-    input Integer massEntry[:] "Packed mass entry for each term, in gather order";
-    input Integer column[size(massEntry, 1)] "One-based vector coordinate for each term";
-    input Real x[size(rowStart, 1) - 1];
+    input Integer rowOffset[:] "Zero-based starts of the gather lists, including the final end";
+    input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
+    input Real x[size(rowOffset, 1) - 1];
     output Real product[size(x, 1)];
   protected
     Real value;
-    Integer term;
+    Integer point;
+    Integer pastLast;
+    Integer entry;
+    Integer column;
+    Integer address;
   algorithm
     for row in 1:size(x, 1) loop
       value := 0;
-      for offset in 1:size(x, 1) loop
-        term := rowStart[row] + offset - 1;
-        if term >= rowStart[row + 1] then
-          break;
-        end if;
-        value := fusedMultiplyAdd(mass[massEntry[term]], x[column[term]], value);
-      end for;
+      point := rowOffset[row];
+      pastLast := rowOffset[row + 1];
+      while point < pastLast loop
+        entry := gather[point + 1];
+        column := mod(entry, massIndexRadix);
+        address := div(entry, massIndexRadix);
+        value := fusedMultiplyAdd(mass[address + 1], x[column + 1], value);
+        point := point + 1;
+      end while;
       product[row] := value;
     end for;
   end massProduct;

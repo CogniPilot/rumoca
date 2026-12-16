@@ -49,6 +49,13 @@ package MicroDuckLayout "Packed inertia and joint indexing in the prepared Micro
     19, 20, 21, 1, 2, 3, 4, 5, 6, 17, 18, 19, 20, 21, 1,
     2, 3, 4, 5, 6, 17, 18, 19, 20, 21, 1, 2, 3, 4, 5,
     6, 17, 18, 19, 20, 21};
+  constant Integer warpRowOffset[size(rowStart, 1)] =
+    {rowStart[row] - 1 for row in 1:size(rowStart, 1)}
+    "Zero-based offsets for the Warp gather";
+  constant Integer warpGather[size(massEntry, 1)] =
+    {(massEntry[term] - 1)*Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic.massIndexRadix
+      + columns[term] - 1 for term in 1:size(massEntry, 1)}
+    "Warp words with zero-based mass address in the high word and coordinate in the low word";
   constant Integer massRow[156] = {
     1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
     6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 8, 8,
