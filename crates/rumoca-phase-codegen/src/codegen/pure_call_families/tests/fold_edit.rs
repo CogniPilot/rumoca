@@ -1,6 +1,7 @@
 //! Execute generated C with an incoming array that is also a read-only capture.
 use super::*;
 mod assigned_payloads;
+mod cursor;
 mod direct;
 mod limits;
 mod matrix_rows;

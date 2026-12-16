@@ -97,7 +97,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: integer binary " ~ operator) }}{% endif -%}
 {% endmacro %}
 
-{%- macro arithmetic(op, program) -%}
+{%- macro arithmetic(op, program, checked_span=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation == "constant" -%}
@@ -136,7 +136,7 @@ if ({{ a }} == INT64_MIN) return 1;
 {% set broadcast = "r" ~ op.scalar ~ "[0]" if op.operation == "broadcast_binary" else "" -%}
 {% set a = "r" ~ op.lhs ~ "[k]" if op.operation == "binary" else (broadcast if op.scalar_on_lhs else element) -%}
 {% set b = "r" ~ op.rhs ~ "[k]" if op.operation == "binary" else (element if op.scalar_on_lhs else broadcast) -%}
-{% if ty.scalar.kind == "integer" -%}
+{% if ty.scalar.kind == "integer" and not checked_span -%}
 {{ integer_binary(op.operator, dst ~ "[k]", a, b) -}}
 {% else -%}
 {{ dst }}[k] = {{ binary(op.operator, a, b, ty) }};

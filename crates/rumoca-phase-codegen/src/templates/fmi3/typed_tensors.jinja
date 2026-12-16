@@ -45,7 +45,7 @@ RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
 {% endmacro %}
 
-{%- macro tensor(op, program, edit=none, consumed=false) -%}
+{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation in ["scale", "matrix_multiply", "cross"] and ty.scalar.kind != "real" %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
@@ -150,7 +150,7 @@ for (size_t k=1; k<{{ count }}; ++k) {
 {% if op.operation == "project_element" -%}
 index=index*{{ shape[loop.index0] }}+{{ index }};
 {% else -%}
-{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}{% endif -%}
+{% if not checked_span and loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}{% endif -%}
 index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 {% endif -%}
 {% endfor -%}
