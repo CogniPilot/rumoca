@@ -1,0 +1,2 @@
+residency blocks=16 shared=5148 registers=128 carveout=-1
+parallel inertia, factors, and solver consumption score 79872 for 1024 worlds
