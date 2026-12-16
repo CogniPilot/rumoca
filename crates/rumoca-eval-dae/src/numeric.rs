@@ -919,10 +919,10 @@ where
                     ..
                 } => match self.source_expression(condition)?.as_slice() {
                     [Scalar::Boolean(true)] => {}
+                    [Scalar::Boolean(false)] if self.discrete_folding_budget.is_some() => {
+                        return Err(discrete_folding_refusal(self.expression_span(condition)));
+                    }
                     [Scalar::Boolean(false)] => {
-                        if self.discrete_folding_budget.is_some() {
-                            return Err(discrete_folding_refusal(self.expression_span(condition)));
-                        }
                         self.assertion_message(message)?;
                     }
                     _ => {
