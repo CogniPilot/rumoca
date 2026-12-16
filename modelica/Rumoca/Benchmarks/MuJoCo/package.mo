@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks;
-package MuJoCo "Reference arithmetic for MuJoCo comparisons"
+package MuJoCo "Reference solvers and replay fixtures for MuJoCo benchmarks"
   annotation(Documentation(info = "<html>
-<p>Use <code>Native</code> for CPU comparisons and <code>Warp</code>
-for CUDA comparisons against MuJoCo 4.1. The replay models and
-arithmetic checks in <code>Examples</code> select the reference
-implementation explicitly.</p>
+<p><code>Native</code> supplies the CPU reference arithmetic for MuJoCo 4.1.0.
+<code>Warp</code> supplies the CUDA reference arithmetic for MuJoCo Warp 4.1.0.
+<code>Examples</code> contains the benchmark entry points, model layout data,
+and arithmetic checks. These entry points select their reference solver
+explicitly.</p>
 </html>"));
 end MuJoCo;

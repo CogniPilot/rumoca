@@ -57,25 +57,49 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
   function multiply "Multiply a dense matrix by a vector in row dot-product order"
     input Real A[:, :];
     input Real x[size(A, 2)];
+    input Integer activeRows = size(A, 1) "Length of the active row prefix";
     output Real y[size(A, 1)];
   protected
     Real products[size(A, 1), size(A, 2)];
   algorithm
+    products := zeros(size(A, 1), size(A, 2));
     for row in 1:size(A, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       for column in 1:size(A, 2) loop
         products[row, column] := A[row, column]*x[column];
       end for;
     end for;
-    y := sumProducts(products, size(A, 2), false);
+    y := sumProducts(products, size(A, 2), false, activeRows = activeRows);
   end multiply;
+
+  function residual "Subtract the reference over the active rows of a matrix-vector product"
+    input Real A[:, :];
+    input Real x[size(A, 2)], reference[size(A, 1)];
+    input Integer activeRows = size(A, 1);
+    output Real y[size(A, 1)];
+  algorithm
+    y := multiply(A, x, activeRows);
+    for row in 1:size(A, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      y[row] := y[row] - reference[row];
+    end for;
+  end residual;
 
   function transposeMultiply "Multiply by the transpose in ascending order of nonzero vector entries"
     input Real A[:, :];
     input Real x[size(A, 1)];
+    input Integer activeRows = size(A, 1);
     output Real y[size(A, 2)];
   algorithm
     y := zeros(size(A, 2));
     for row in 1:size(A, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       if x[row] <> 0 then
         for column in 1:size(A, 2) loop
           y[column] := y[column] + A[row, column]*x[row];
@@ -174,6 +198,7 @@ protected
     input Integer count;
     input Boolean startAtZero;
     input Boolean groupedTail = true "Combine the tail before adding it to the lane sum";
+    input Integer activeRows = size(products, 1);
     output Real sums[size(products, 1)];
   protected
     Integer groups = div(count, 4);
@@ -183,7 +208,11 @@ protected
     Real tail;
     Integer offset;
   algorithm
+    sums := zeros(size(products, 1));
     for row in 1:size(products, 1) loop
+      if row > activeRows then
+        break;
+      end if;
       lanes := zeros(4);
       for group in 1:div(size(products, 2), 4) loop
         if group > groups then

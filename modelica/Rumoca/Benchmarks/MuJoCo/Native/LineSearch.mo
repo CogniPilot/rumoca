@@ -10,13 +10,14 @@ package LineSearch "Native primal line search"
     input Real quadraticCoefficient "Second-order inertial cost coefficient";
     input Real slopeTolerance;
     input Integer evaluationLimit;
+    input Integer activeRows = size(residual, 1) "Length of the unilateral row prefix";
     output Real alpha;
     output Real improvement;
     output Integer evaluations;
   algorithm
     (alpha, improvement, evaluations) := search(function evaluateUnilateral(residual = residual,
       direction = direction, inverseRegularization = inverseRegularization,
-      linearCoefficient = linearCoefficient, quadraticCoefficient = quadraticCoefficient),
+      linearCoefficient = linearCoefficient, quadraticCoefficient = quadraticCoefficient, activeRows = activeRows),
       slopeTolerance, evaluationLimit);
   end minimize;
 
@@ -126,10 +127,11 @@ protected
     input Real inverseRegularization[:];
     input Real linearCoefficient;
     input Real quadraticCoefficient;
+    input Integer activeRows;
     output Real point[4];
   protected
     Integer n = size(residual, 1);
-    Integer groups = div(n, 4);
+    Integer groups = div(activeRows, 4);
     Integer prefix = 4*groups;
     Real linear;
     Real quadratic;
@@ -140,6 +142,7 @@ protected
     Real slopes[4];
     Real curvatures[4];
     Integer row;
+    Integer k;
     Real start;
     Real step;
     Real x;
@@ -157,7 +160,10 @@ protected
       costs := zeros(4);
       slopes := fill(0.25*(2*alpha*quadratic + linear), 4);
       curvatures := zeros(4);
-      for group in 1:groups loop
+      for group in 1:div(n, 4) loop
+        if group > groups then
+          break;
+        end if;
         for lane in 1:4 loop
           row := 4*(group - 1) + lane;
           start := residual[row];
@@ -179,18 +185,21 @@ protected
       quadratic := 0;
     end if;
 
-    for k in prefix + 1:n loop
-      start := residual[k];
-      step := alpha*direction[k];
-      x := start + step;
-      d := inverseRegularization[k];
-      if x < 0 then
-        djv := d*direction[k];
-        slope := slope + x*djv;
-        curvature := curvature + direction[k]*djv;
-        cost := cost + (if start < 0 then 0.5*d*step*(start + x) else 0.5*d*x*x);
-      elseif start < 0 then
-        cost := cost - 0.5*d*start*start;
+    for tail in 1:3 loop
+      k := prefix + tail;
+      if k <= activeRows then
+        start := residual[k];
+        step := alpha*direction[k];
+        x := start + step;
+        d := inverseRegularization[k];
+        if x < 0 then
+          djv := d*direction[k];
+          slope := slope + x*djv;
+          curvature := curvature + direction[k]*djv;
+          cost := cost + (if start < 0 then 0.5*d*step*(start + x) else 0.5*d*x*x);
+        elseif start < 0 then
+          cost := cost - 0.5*d*start*start;
+        end if;
       end if;
     end for;
     cost := cost + (alpha*alpha*quadratic + alpha*linear);

@@ -15,7 +15,8 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Real inverseRegularization[size(jacobian, 1)], regularization[size(jacobian, 1)];
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer iterationLimit, evaluationLimit;
-    input Boolean contactActive, implicitDamping;
+    input Integer activeRows;
+    input Boolean implicitDamping;
     input Boolean elliptic = false;
     input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
     input Real mu = 0;
@@ -24,13 +25,13 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   algorithm
-    if contactActive then
-      smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
+    if activeRows > 0 then
+      smoothResidual := BLAS.residual(jacobian, smoothAcceleration, referenceAcceleration, activeRows);
       (acceleration, force, generalizedForce, iterations) := Primal.solve(
         mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
         previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
         tolerance, searchTolerance, iterationLimit, evaluationLimit, elliptic = elliptic,
-        friction = friction, mu = mu, useNewton = useNewton);
+        friction = friction, mu = mu, useNewton = useNewton, activeRows = activeRows);
     else
       smoothResidual := zeros(size(jacobian, 1));
       acceleration := smoothAcceleration;
@@ -67,7 +68,8 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
       advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
-        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping,
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit,
+        if contactActive then size(jacobian, 1) else 0, implicitDamping,
         useNewton = useNewton);
   end evaluateStep;
 

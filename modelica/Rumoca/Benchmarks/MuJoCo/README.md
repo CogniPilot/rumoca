@@ -1,7 +1,9 @@
 # MuJoCo solver comparisons
 
-This package contains the MuJoCo reference ports and their benchmark fixtures.
-Select them explicitly when comparing against MuJoCo.
+`Rumoca.Benchmarks.MuJoCo` is the entry point for the MuJoCo 4.1.0 and
+MuJoCo Warp 4.1.0 comparisons. The Modelica reference solvers, replay
+models, and MicroDuck fixture data live here. The replay models select their
+solver explicitly.
 
 `Native` contains the Float64 CPU reference arithmetic. `Warp` contains the
 Float32 CUDA reference arithmetic. Select `Warp.Cuda.solve` for the NVIDIA
@@ -40,15 +42,24 @@ constraint forces, and advances the joint state and simulation time.
 resolved contact material as inputs. It detects the contact and assembles
 its dense contact rows before the primal solve and Euler update. Set the structural
 parameter `contactDimension` to MuJoCo's `condim` of 1, 3, 4, or 6.
-The default produces one normal row or four, six, or ten pyramidal rows
-at contact. Set `elliptic = true` to use the native elliptic cone, with
+An active contact produces one normal row or four, six, or ten pyramidal
+rows. Set `elliptic = true` to use the native elliptic cone, with
 one row per contact dimension and an optional `solrefFriction` input.
 The fixture publishes
 the contact frame and point, row count, Jacobian, row velocities,
 reference accelerations, and regularization. Contacts inside the gap
 appear in the contact count and contribute zero rows.
 
-Both Euler fixtures default to `Primal.Method.Newton`. Set `solver` to
+[`NativePyramidalContactsEuler`](Examples/NativePyramidalContactsEuler.mo)
+replays an ordered list of plane–sphere pairs with a common `contactDimension`.
+Set `sphereBody` in native pair order, and supply the geometry and material
+arrays in that same order. `contactCount` gives the populated prefix of the
+contact geometry outputs, and `activeRows` gives the populated prefix of the
+constraint arrays. A detected contact inside the gap contributes only to
+`contactCount`. The solver uses `activeRows` to reproduce MuJoCo's reduction
+order as the number of active contacts changes.
+
+The native Euler fixtures default to `Primal.Method.Newton`. Set `solver` to
 `Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ConjugateGradient` to
 compare the native preconditioned Hager–Zhang CG method. The methods
 share the same constraint, warm-start, and line-search arithmetic.
@@ -61,11 +72,21 @@ direction, and trial step, it also evaluates the shifted line objective
 and its first two derivatives. Use this fixture to inspect a trial point
 and `NativePlaneSphereEuler` to compare the solved steps.
 
-Export these fixtures with the default `fmi3` target. For bit-pattern
-comparison with native MuJoCo 4.1.0, compile the sources with
-Float64 arithmetic and floating-point contraction disabled. In a chained
-replay, feed the previous generated position, velocity, acceleration, and
-time back as the next step's inputs.
+Export a native replay with the default `fmi3` target.
+
+```sh
+benchmark=modelica/Rumoca/Benchmarks/MuJoCo
+fixture=NativePyramidalContactsEuler
+rumoca compile "$benchmark/Examples/$fixture.mo" \
+  --model "Rumoca.Benchmarks.MuJoCo.Examples.$fixture" \
+  --source-root modelica/Rumoca --source-root "$MSL_ROOT" \
+  --target fmi3 -o build/mujoco-native
+```
+
+For bit-pattern comparison with native MuJoCo 4.1.0, compile the exported
+sources with Float64 arithmetic and floating-point contraction disabled.
+In a chained replay, feed the previous generated position, velocity,
+acceleration, and time back as the next step's inputs.
 
 ## MicroDuck CUDA replay
 

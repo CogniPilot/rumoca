@@ -78,7 +78,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
-        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping,
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, activeRows, implicitDamping,
         elliptic and contactDimension > 1, coneFriction, mu, useNewton);
   end evaluateStep;
 
