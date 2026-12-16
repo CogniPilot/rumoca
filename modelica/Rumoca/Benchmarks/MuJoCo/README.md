@@ -67,11 +67,12 @@ The native Euler fixtures default to `Primal.Method.Newton`. Set `solver` to
 `Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ConjugateGradient` to
 compare the native preconditioned Hager–Zhang CG method. The methods
 share the same constraint, warm-start, and line-search arithmetic.
-For scalar rows, set `solver` to
+Set `solver` to
 `Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ProjectedGaussSeidel`
-to select the native dual projected Gauss–Seidel solver. The Euler
-fixtures form the dense projected metric from the packed inertia
-factor used by smooth dynamics.
+to select the native dual projected Gauss–Seidel solver. The
+`NativePlaneSphereEuler` fixture accepts this solver with both cone
+options. The Euler fixtures form the dense projected metric from the
+packed inertia factor used by smooth dynamics.
 
 [`NativeDensePGS`](Examples/NativeDensePGS.mo) exposes the dense
 projected metric, initial force, final dual state, and scaled improvement.

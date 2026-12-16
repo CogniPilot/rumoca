@@ -26,17 +26,32 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   protected
+    Integer rows = size(jacobian, 1);
+    Integer coneRows = if elliptic then rows else 0;
+    Integer coneDimensions[rows];
+    Real coneFriction[rows, 5], coneMu[rows];
     Real metric[size(jacobian, 1), size(jacobian, 1)];
   algorithm
     if activeRows > 0 then
       smoothResidual := BLAS.residual(jacobian, smoothAcceleration, referenceAcceleration, activeRows);
       if solver == Primal.Method.ProjectedGaussSeidel then
-        assert(not elliptic, "The native PGS replay requires scalar constraint rows");
+        coneDimensions := fill(0, rows);
+        coneFriction := zeros(rows, 5);
+        coneMu := zeros(rows);
+        if elliptic then
+          coneDimensions[1] := activeRows;
+          coneMu[1] := mu;
+          for tangent in 1:min(size(friction, 1), 5) loop
+            coneFriction[1, tangent] := friction[tangent];
+          end for;
+        end if;
         metric := PGS.projectMetric(factor, Layout.massColumn, Layout.diagonal, jacobian, regularization, activeRows);
         (, force,, iterations, generalizedForce, acceleration,) := PGS.solvePrepared(
           metric, jacobian, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
           zeros(size(jacobian, 1)), mass, factor, inverseDiagonal, Layout.massColumn, Layout.diagonal,
-          smoothAcceleration, previous, tolerance, activeRows, 0, 0, iterationLimit, sweepCapacity = iterationLimit);
+          smoothAcceleration, previous, tolerance, activeRows, 0, 0, iterationLimit, sweepCapacity = iterationLimit,
+          coneDimensions = coneDimensions[1:coneRows], coneFriction = coneFriction[1:coneRows, :],
+          coneMu = coneMu[1:coneRows]);
       else
         (acceleration, force, generalizedForce, iterations) := Primal.solve(
           mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
