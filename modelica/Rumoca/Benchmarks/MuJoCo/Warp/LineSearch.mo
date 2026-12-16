@@ -429,25 +429,21 @@ protected
   algorithm
     terms := zeros(Reduction.lanes, 2);
     for lane in 1:Reduction.lanes loop
-      for batch in 1:div(size(direction, 1) + Reduction.lanes - 1, Reduction.lanes) loop
-        axis := lane + (batch - 1)*Reduction.lanes;
-        if axis > size(direction, 1) then
-          break;
-        end if;
+      axis := lane;
+      while axis <= size(direction, 1) loop
         terms[lane, 1] := fusedMultiplyAdd(direction[axis], massAcceleration[axis] - smoothForce[axis],
           terms[lane, 1]);
         terms[lane, 2] := fusedMultiplyAdd(0.5*direction[axis], massDirection[axis], terms[lane, 2]);
-      end for;
-      for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
-        row := lane + (batch - 1)*Reduction.lanes;
-        if row > equalities then
-          break;
-        end if;
+        axis := axis + Reduction.lanes;
+      end while;
+      row := lane;
+      while row <= size(residual, 1) and row <= equalities loop
         jv := rowDirection[row];
         jD := jv*inverseRegularization[row];
         terms[lane, 1] := fusedMultiplyAdd(jD, residual[row], terms[lane, 1]);
         terms[lane, 2] := fusedMultiplyAdd(0.5*jv, jD, terms[lane, 2]);
-      end for;
+        row := row + Reduction.lanes;
+      end while;
     end for;
     gauss := Reduction.sumLanes(terms);
   end gaussTerms;
@@ -505,11 +501,8 @@ protected
   algorithm
     lanes := zeros(Reduction.lanes, 4);
     for lane in 1:Reduction.lanes loop
-      for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
-        row := equalities + lane + (batch - 1)*Reduction.lanes;
-        if row > activeRows or row > size(residual, 1) then
-          break;
-        end if;
+      row := equalities + lane;
+      while row <= size(residual, 1) and row <= activeRows loop
         if row <= equalities + frictionRows then
           origin := FrictionLine.origin(residual[row], direction[row], frictionLoss[row], frictionBound[row],
             inverseRegularization[row]);
@@ -546,7 +539,8 @@ protected
         for item in 1:4 loop
           lanes[lane, item] := lanes[lane, item] + terms[item];
         end for;
-      end for;
+        row := row + Reduction.lanes;
+      end while;
     end for;
     sums := Reduction.sumLanes(lanes);
   end rowTerms;
