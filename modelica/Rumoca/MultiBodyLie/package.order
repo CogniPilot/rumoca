@@ -10,5 +10,6 @@ Contact
 Collision
 Geometry
 Integration
+MuJoCoIntegration
 TreeInertia
 QuaternionKinematics
