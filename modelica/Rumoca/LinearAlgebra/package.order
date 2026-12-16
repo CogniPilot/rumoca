@@ -2,6 +2,7 @@ SymmetricMatrix
 LowerTriangular
 UpperTriangular
 UpperCholesky
+MuJoCoCholesky
 FusedUpperCholesky
 symmetrize
 quadraticForm
