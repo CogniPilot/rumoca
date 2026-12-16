@@ -2081,6 +2081,14 @@ pub(super) fn partition_tensor_prefixes(
 /// dependent name, and its own targets become dependent in turn, so an
 /// accumulator reset whose value is a literal still travels with the loop that
 /// updates the accumulator.
+///
+/// It also joins when hoisting it would move its write across a dependent
+/// access: a dependent statement placed ahead of it reads or writes a name it
+/// defines (`selected := held; held := 7.0` would read 7.0 on the first
+/// iteration), or any dependent statement writes one (each later iteration
+/// would see that overwrite instead of its value). A dependent statement after
+/// it that only reads its value keeps the same value hoisted, so a producer
+/// still leaves the loop its consumer stays in.
 pub(super) fn partition_by_dependence(
     statements: Vec<gast::Spanned<gast::Statement>>,
     outer_indices: &[gast::Name],
@@ -2093,7 +2101,10 @@ pub(super) fn partition_by_dependence(
     loop {
         let mut changed = false;
         for (index, statement) in statements.iter().enumerate() {
-            if dependent[index] || !statement_depends_on(statement, &dependent_names) {
+            if dependent[index]
+                || !(statement_depends_on(statement, &dependent_names)
+                    || hoisting_crosses_a_dependent_access(index, &statements, &dependent))
+            {
                 continue;
             }
             dependent[index] = true;
@@ -2114,6 +2125,37 @@ pub(super) fn partition_by_dependence(
         }
     }
     (before, body)
+}
+
+/// Whether hoisting `statements[index]` out of the loop would move its write
+/// across an access on the dependent side: a dependent statement before it
+/// that reads or writes a name it defines, or any dependent statement that
+/// writes one.
+fn hoisting_crosses_a_dependent_access(
+    index: usize,
+    statements: &[gast::Spanned<gast::Statement>],
+    dependent: &[bool],
+) -> bool {
+    let mut defined = Vec::new();
+    collect_defined_names(&statements[index], &mut defined);
+    if defined.is_empty() {
+        return false;
+    }
+    statements
+        .iter()
+        .zip(dependent)
+        .enumerate()
+        .any(|(position, (other, &is_dependent))| {
+            if !is_dependent {
+                return false;
+            }
+            if position < index {
+                return statement_depends_on(other, &defined);
+            }
+            let mut written = Vec::new();
+            collect_defined_names(other, &mut written);
+            written.iter().any(|name| defined.contains(name))
+        })
 }
 
 fn split_loop_invariant_guards(

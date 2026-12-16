@@ -41,7 +41,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             };
             !self.view.expression(expression).is_some_and(|node| {
                 matches!(node.operation(), dae::ExpressionOperation::Range(range)
-                    if range.effective_step() == 1)
+                    if range.unit_interval().is_some_and(|interval| !interval.reversed))
             })
         })
     }

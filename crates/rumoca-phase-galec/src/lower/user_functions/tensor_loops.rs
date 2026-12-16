@@ -242,4 +242,21 @@ mod tests {
             "the whole body stays innermost"
         );
     }
+
+    /// A loop-invariant write after a dependent read of the same name stays in
+    /// the loop: hoisting `held := 7.0` ahead of the nest would make the first
+    /// iteration's `out[row, column] := held` read 7.0 instead of the value
+    /// `held` had before the loop.
+    #[test]
+    fn an_invariant_write_never_moves_ahead_of_an_earlier_read() {
+        let body = vec![
+            write(element("out", &["row", "column"]), local("held")),
+            write(local("held"), gast::Expression::Real(7.0)),
+        ];
+        let nest = nest_tensor_loops(body, &iterators(), &bounds(), Span::DUMMY);
+        assert!(
+            matches!(nest.as_slice(), [statement] if matches!(statement.node, gast::Statement::For(_))),
+            "the write to held left the loop ahead of the read:\n{nest:#?}"
+        );
+    }
 }

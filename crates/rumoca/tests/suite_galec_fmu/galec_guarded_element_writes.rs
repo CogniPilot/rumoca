@@ -223,3 +223,70 @@ fn the_packed_psd_factorization_refines_and_matches_the_oracle() {
         (&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0], false),
     );
 }
+
+/// A region store evaluates its value in value order whichever way the range
+/// runs, as the DAE evaluates the value before it stores.
+///
+/// Value element 1, `a + 1`, overflows at the Integer maximum, and element 2,
+/// `integer(probe)`, raises NAN on a NaN probe. Evaluated in value order the
+/// step faults on the overflow before element 2 runs, so NAN is never raised,
+/// on the reversed range `y[3:-1:2]` exactly as on `y[2:3]`. Visiting the
+/// reversed range in ascending target order would evaluate element 2 first and
+/// leave NAN set.
+const REGION_FAULT_ORDER: &str = r#"
+function regionFaultOrder
+  input Integer a;
+  input Real probe;
+  input Boolean reverseRange;
+  output Integer y[3];
+algorithm
+  y := fill(-1, 3);
+  if reverseRange then
+    y[3:-1:2] := {a + 1, integer(probe)};
+  else
+    y[2:3] := {a + 1, integer(probe)};
+  end if;
+end regionFaultOrder;
+
+model RegionFaultOrder
+  constant Real samplePeriod = 0.1;
+  input Integer maximum;
+  input Real probe;
+  input Boolean reverseRange;
+  discrete output Integer y[3](each start = -1);
+equation
+  when sample(0, samplePeriod) then
+    y = regionFaultOrder(maximum, probe, reverseRange);
+  end when;
+end RegionFaultOrder;
+"#;
+
+#[test]
+fn a_reversed_region_store_evaluates_its_value_in_value_order() {
+    let package = project(REGION_FAULT_ORDER).unwrap_or_else(|error| panic!("{error}"));
+    let checked = CheckedAlgorithmBlock::construct(package.block().clone())
+        .unwrap_or_else(|error| panic!("checked block: {error:?}"));
+    for reverse in [false, true] {
+        let mut oracle = Evaluator::new(&checked, IntegerDomain::signed_32())
+            .unwrap_or_else(|error| panic!("oracle: {error:?}"));
+        oracle.startup().expect("oracle Startup");
+        oracle
+            .set_state("maximum", Value::Integer(i64::from(i32::MAX)))
+            .unwrap();
+        oracle.set_state("probe", Value::Real(f64::NAN)).unwrap();
+        oracle
+            .set_state("reverseRange", Value::Boolean(reverse))
+            .unwrap();
+        let result = oracle.do_step();
+        assert_eq!(
+            result,
+            Err(rumoca_eval_galec::EvaluationError::IntegerOverflow),
+            "reverse={reverse}: element 1 overflows first"
+        );
+        assert!(
+            oracle.active_signals().is_empty(),
+            "reverse={reverse}: element 2 never ran, so NAN stays clear: {:?}",
+            oracle.active_signals()
+        );
+    }
+}

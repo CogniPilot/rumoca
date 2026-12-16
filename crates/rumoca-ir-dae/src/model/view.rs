@@ -1658,6 +1658,32 @@ impl<'dae> RangeBoundView<'dae> {
     }
 }
 
+/// The coordinates of a unit-stride range, `first..=last` ascending, and
+/// whether the range runs from `last` down to `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitInterval {
+    pub first: i64,
+    pub last: i64,
+    pub reversed: bool,
+}
+
+impl UnitInterval {
+    /// The range's first coordinate in its own order.
+    pub const fn start(self) -> i64 {
+        if self.reversed { self.last } else { self.first }
+    }
+
+    /// Whether the interval is non-empty and lies inside `1..=extent`.
+    pub fn within(self, extent: u32) -> bool {
+        1 <= self.first && self.first <= self.last && self.last <= i64::from(extent)
+    }
+
+    /// Whether `coordinate` is one of the interval's coordinates.
+    pub const fn contains(self, coordinate: i64) -> bool {
+        self.first <= coordinate && coordinate <= self.last
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct RangeView<'dae> {
     dae: &'dae Dae,
@@ -1681,6 +1707,32 @@ impl<'dae> RangeView<'dae> {
 
     pub fn effective_step(self) -> i64 {
         self.explicit_step().map_or(1, |step| step.value())
+    }
+
+    /// The coordinates a unit-stride range names, as one interval: the
+    /// checked fact both lowering routes read a slice's region from.
+    ///
+    /// `None` for a stride other than 1 or -1. An empty range is an interval
+    /// with `first > last`, which contains no coordinate. The interval says
+    /// nothing about the declared extent; a caller that writes through it
+    /// still owes the bounds check.
+    pub fn unit_interval(self) -> Option<UnitInterval> {
+        let (start, stop) = (self.start().value(), self.stop().value());
+        let reversed = match self.effective_step() {
+            1 => false,
+            -1 => true,
+            _ => return None,
+        };
+        let (first, last) = if reversed {
+            (stop, start)
+        } else {
+            (start, stop)
+        };
+        Some(UnitInterval {
+            first,
+            last,
+            reversed,
+        })
     }
 
     fn bound(self, raw: u32) -> RangeBoundView<'dae> {

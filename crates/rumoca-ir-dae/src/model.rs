@@ -235,7 +235,8 @@ pub use view::{
     FunctionView, InitializationOwnerView, ModelConditionalView, NativeBodyView, RangeBoundView,
     RangeView, RecordFieldLayout, ResidualEquationView, RuntimeQuotientOwnerKind,
     RuntimeQuotientOwnerView, StringConversionFormatView, StructuredFamilyView, SubscriptView,
-    SubscriptsView, ValueTypeOperands, VariableIdentity, VariableView, broadcast_scalar_values,
+    SubscriptsView, UnitInterval, ValueTypeOperands, VariableIdentity, VariableView,
+    broadcast_scalar_values,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

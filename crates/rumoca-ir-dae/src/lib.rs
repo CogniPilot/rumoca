@@ -185,7 +185,7 @@ pub use model::{
     InputVariability, ModelArm, ModelConditional, ModelConditionalView, NativeBodyView,
     PartialRoot, PhysicalAttributes, QuotientReplayToken, RangeBoundView, RangeView,
     RecordFieldLayout, ResidualEquationView, RuntimeQuotientOwnerKind, RuntimeQuotientOwnerView,
-    StringConversionFormatView, StructuredFamilyView, SubscriptView, SubscriptsView,
+    StringConversionFormatView, StructuredFamilyView, SubscriptView, SubscriptsView, UnitInterval,
     ValueTypeOperands, ValueTypes, VariableAttributes, VariableCausality, VariableIdentity,
     VariableOrigin, VariableReservation, VariableRole, VariableView, Variables,
     broadcast_scalar_values,
