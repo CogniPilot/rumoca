@@ -28,6 +28,7 @@ mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
 mod register_uses;
+mod row_contraction;
 mod runtime_tensor;
 mod storage_class;
 mod storage_plan;
@@ -83,6 +84,7 @@ use value_numbering::ValueKey;
 
 pub use loop_flow::{MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, invariant_guard};
 pub use pass_flow::index_forms;
+pub use row_contraction::SolveRowContraction;
 pub use tensor::promoted_concatenate_dimensions;
 
 use std::marker::PhantomData;
@@ -654,6 +656,8 @@ pub struct SolveSpannedOperation {
     /// issued to keep that carry in its own storage ([`SolveFoldHome`]).
     #[serde(skip)]
     fold_homes: Option<Box<[Option<SolveFoldHome>]>>,
+    #[serde(skip)]
+    row_contraction: Option<Box<SolveRowContraction>>,
 }
 
 impl SolveSpannedOperation {
@@ -672,6 +676,12 @@ impl SolveSpannedOperation {
     #[must_use]
     pub fn fold_homes(&self) -> Option<&[Option<SolveFoldHome>]> {
         self.fold_homes.as_deref()
+    }
+
+    /// The checked source refinement of this ordinary fold, if present.
+    #[must_use]
+    pub fn row_contraction(&self) -> Option<&SolveRowContraction> {
+        self.row_contraction.as_deref()
     }
 }
 
@@ -1899,6 +1909,7 @@ impl<'program> TypedProgramBuilder<'program> {
             operation,
             provenance,
             fold_homes: None,
+            row_contraction: None,
         });
     }
 }

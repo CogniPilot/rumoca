@@ -28,6 +28,7 @@ tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
+rumoca-phase-parse-galec = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]
