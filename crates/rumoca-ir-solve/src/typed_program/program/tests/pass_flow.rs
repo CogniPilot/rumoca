@@ -154,6 +154,56 @@ fn a_loop_reading_the_element_it_writes_is_independent() {
 }
 
 #[test]
+fn a_pass_can_read_another_row_at_its_own_binder() {
+    // The second axis ties any collision to one column pass, regardless
+    // of which row is selected for the read.
+    let arithmetic = profile();
+    let program = array_fold(&[("column", 1, 2)], vec![2, 2], |region, y, _, at| {
+        let write_row = region.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(11))?;
+        let value = region.project_element_dynamic(y, &[at[0], at[0]], span(12))?;
+        region.update_element(y, value, &[write_row, at[0]], span(13))
+    });
+    assert!(passes_of_fold(&program).unwrap().admits_lanes());
+}
+
+#[test]
+fn index_intervals_separate_a_read_from_every_write() {
+    // Read the cell at column 1, then update columns 2 to 8. Moving the
+    // lower bound back to 1 introduces a cross-pass dependence.
+    for (start, independent) in [(2, true), (1, false)] {
+        let program = array_fold(&[("column", start, 8)], vec![8], |region, y, _, at| {
+            let value = region.project_element(y, vec![0], span(10))?;
+            region.update_element(y, value, at, span(11))
+        });
+        assert_eq!(
+            passes_of_fold(&program).is_some_and(|p| p.admits_lanes()),
+            independent
+        );
+    }
+}
+
+#[test]
+fn two_writes_per_pass_must_be_pass_local_to_each_other() {
+    let arithmetic = profile();
+    for (row, independent) in [(2, true), (1, false)] {
+        let program = array_fold(&[("column", 1, 7)], vec![2, 8], |region, y, source, at| {
+            let first_row =
+                region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(10))?;
+            let second_row =
+                region.constant(SolveValue::integer(arithmetic, row).unwrap(), span(11))?;
+            let next = region.binary(SolveBinaryOperator::Add, at[0], first_row, span(12))?;
+            let value = region.project_element_dynamic(source, &[first_row, at[0]], span(13))?;
+            let y = region.update_element(y, value, &[first_row, at[0]], span(14))?;
+            region.update_element(y, value, &[second_row, next], span(15))
+        });
+        assert_eq!(
+            passes_of_fold(&program).is_some_and(|p| p.admits_lanes()),
+            independent
+        );
+    }
+}
+
+#[test]
 fn a_write_at_an_offset_of_the_binder_is_disjoint_but_a_shared_element_is_not() {
     let arithmetic = profile();
     // y[i + 1] := source[i] writes distinct elements.

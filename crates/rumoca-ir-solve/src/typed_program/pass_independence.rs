@@ -16,7 +16,7 @@ pub enum LaneExactness {
     /// Every operation of a pass is pure, cannot fault and is one of the
     /// operations whose result for a pass is a function of that pass's
     /// operands alone, under the lane forms the SOLVE-C104 table states
-    /// (IEEE 754 Binary64 `+ - * /`, `sqrt`, negation, absolute value, the
+    /// (IEEE 754 `+ - * /`, `sqrt`, negation, absolute value, the
     /// comparisons, selection, the extrema of `real_extremum`, exact Integer
     /// arithmetic proven inside its domain, element access proven inside its
     /// extent). Passes may be evaluated in any order or in lanes.

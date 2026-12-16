@@ -8,8 +8,8 @@
 //! passes through each pass unchanged except for arrays whose elements each
 //! pass overwrites at an index that is a function of the pass's own binders
 //! (the index tuple determines the binder tuple, so no two passes write the
-//! same element), and no pass reads a carried element other than the one it
-//! writes. The analysis walks the transition once, tracking for each register
+//! same element), and every potentially overlapping access belongs to the same
+//! pass. The analysis walks the transition once, tracking for each register
 //! whether it is a carried value, a carried array with the pass's element
 //! written, an Integer whose form over the binders is known, or anything else.
 //! A read or write it cannot place disqualifies the loop; nothing is assumed.
@@ -39,7 +39,8 @@ impl PassFlow {
             .enumerate()
             .map(|(index, operation)| {
                 let exactness = faults.pass_lanes(index)?;
-                independent(operation.operation()).then(|| IndependentPasses::new(exactness))
+                independent(operation.operation(), faults.regions(index))
+                    .then(|| IndependentPasses::new(exactness))
             })
             .collect();
         Self { passes }
@@ -51,7 +52,7 @@ impl PassFlow {
 }
 
 /// Whether the passes of loop `operation` are independent.
-fn independent(operation: &SolveOperation) -> bool {
+fn independent(operation: &SolveOperation, regions: &[FaultFlow]) -> bool {
     match operation {
         SolveOperation::Map { .. } => true,
         SolveOperation::Fold {
@@ -65,7 +66,9 @@ fn independent(operation: &SolveOperation) -> bool {
         } => {
             state_captures.is_empty()
                 && (continuation.is_none() || invariant_guard(operation).is_some())
-                && fold_is_independent(domain, (initial.len(), captures.len()), transition)
+                && regions.first().is_some_and(|faults| {
+                    fold_is_independent(domain, (initial.len(), captures.len()), transition, faults)
+                })
         }
         _ => false,
     }
@@ -85,7 +88,22 @@ enum Value {
     Plain,
 }
 
-type Key = Box<[SolveIndexForm]>;
+#[derive(Clone, Copy)]
+struct Coordinate {
+    form: SolveIndexForm,
+    bounds: Option<(i64, i64)>,
+}
+
+impl Coordinate {
+    fn literal(index: i64) -> Self {
+        Self {
+            form: SolveIndexForm::Invariant(Some(index)),
+            bounds: Some((index, index)),
+        }
+    }
+}
+
+type Key = Box<[Coordinate]>;
 
 /// The element accesses of carried arrays seen while walking one transition.
 #[derive(Default)]
@@ -101,12 +119,14 @@ struct Accesses {
 struct Frame<'a> {
     program: &'a TypedProgram,
     inputs: &'a [Value],
+    faults: &'a FaultFlow,
 }
 
 fn fold_is_independent(
     domain: &StructuredIndexDomain,
     (carried, captures): (usize, usize),
     transition: &SolveProgramRegion,
+    faults: &FaultFlow,
 ) -> bool {
     let mut inputs = Vec::new();
     inputs.extend((0..carried).map(Value::Carried));
@@ -128,6 +148,7 @@ fn fold_is_independent(
     let Some(outputs) = accesses.run(&Frame {
         program: transition.body(),
         inputs: &inputs,
+        faults,
     }) else {
         return false;
     };
@@ -148,22 +169,25 @@ impl Accesses {
     /// `ordinal` at pairwise distinct elements and read no element another
     /// pass writes.
     fn disjoint(&self, ordinal: usize, binders: usize) -> bool {
-        let mut writes = self
+        let writes: Vec<_> = self
             .writes
             .iter()
             .filter(|(carried, _)| *carried == ordinal)
-            .map(|(_, key)| key);
-        let Some(key) = writes.next() else {
+            .map(|(_, key)| key)
+            .collect();
+        if writes.is_empty() {
             return true;
-        };
-        writes.all(|other| other == key)
-            && !self.whole_reads.contains(&ordinal)
-            && self
-                .reads
-                .iter()
-                .filter(|(carried, _)| *carried == ordinal)
-                .all(|(_, read)| read == key)
-            && determines_binders(key, binders)
+        }
+        !self.whole_reads.contains(&ordinal)
+            && writes.iter().enumerate().all(|(index, write)| {
+                determines_binders(write, binders)
+                    && writes[..index].iter().all(|other| pass_local(write, other))
+                    && self
+                        .reads
+                        .iter()
+                        .filter(|(carried, _)| *carried == ordinal)
+                        .all(|(_, read)| pass_local(write, read))
+            })
     }
 
     /// Walk `frame`'s program, returning the value stored to each of its
@@ -173,8 +197,13 @@ impl Accesses {
         let program = frame.program;
         let mut values = vec![Value::Plain; program.register_types().len()];
         let mut outputs = vec![Value::Plain; count_slots(program, SolveStorageClass::Output)];
-        for operation in program.operations() {
-            self.step(frame, operation.operation(), (&mut values, &mut outputs))?;
+        for (index, operation) in program.operations().iter().enumerate() {
+            self.step(
+                frame,
+                index,
+                operation.operation(),
+                (&mut values, &mut outputs),
+            )?;
         }
         Some(outputs)
     }
@@ -182,6 +211,7 @@ impl Accesses {
     fn step(
         &mut self,
         frame: &Frame,
+        position: usize,
         operation: &SolveOperation,
         (values, outputs): (&mut [Value], &mut [Value]),
     ) -> Option<()> {
@@ -222,7 +252,13 @@ impl Accesses {
                     .iter()
                     .map(|capture| values[capture.index()])
                     .collect();
-                let merged = self.conditional(entered, if_true, else_ifs, otherwise)?;
+                let merged = self.conditional(
+                    entered,
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    frame.faults.regions(position),
+                )?;
                 for (destination, value) in destinations.iter().zip(merged) {
                     values[destination.index()] = value;
                 }
@@ -236,7 +272,8 @@ impl Accesses {
                 self.consume(&[*value], values)?;
                 values[destination.index()] = match values[aggregate.index()] {
                     Value::Carried(ordinal) | Value::Written(ordinal) => {
-                        self.writes.push((ordinal, key_of(indices, values)));
+                        self.writes
+                            .push((ordinal, key_of(indices, values, frame.faults)));
                         Value::Written(ordinal)
                     }
                     _ => Value::Plain,
@@ -246,18 +283,19 @@ impl Accesses {
                 destination,
                 aggregate,
                 indices,
-            } => {
-                self.read(values[aggregate.index()], key_of(indices, values));
-                values[destination.index()] = plain_result(frame.program, *destination, false);
             }
-            O::SelectElement {
+            | O::SelectElement {
                 destination,
                 aggregate,
                 indices,
-                out_of_range,
+                ..
             } => {
-                self.consume(&[*out_of_range], values)?;
-                self.read(values[aggregate.index()], key_of(indices, values));
+                if let O::SelectElement { out_of_range, .. } = operation {
+                    self.consume(&[*out_of_range], values)?;
+                }
+                self.read(values[aggregate.index()], || {
+                    key_of(indices, values, frame.faults)
+                });
                 values[destination.index()] = plain_result(frame.program, *destination, false);
             }
             O::ProjectElement {
@@ -265,11 +303,12 @@ impl Accesses {
                 aggregate,
                 indices,
             } => {
-                let key = indices
-                    .iter()
-                    .map(|index| SolveIndexForm::Invariant(Some(i64::from(*index) + 1)))
-                    .collect();
-                self.read(values[aggregate.index()], key);
+                self.read(values[aggregate.index()], || {
+                    indices
+                        .iter()
+                        .map(|index| Coordinate::literal(i64::from(*index) + 1))
+                        .collect()
+                });
                 values[destination.index()] = plain_result(frame.program, *destination, false);
             }
             O::AssignedConditional { .. } | O::AssignedState { .. } => return None,
@@ -284,11 +323,14 @@ impl Accesses {
         if_true: &SolveProgramRegion,
         else_ifs: &[SolveConditionalArm],
         otherwise: &SolveProgramRegion,
+        faults: &[FaultFlow],
     ) -> Option<Vec<Value>> {
-        let arm = |this: &mut Self, region: &SolveProgramRegion, inputs: &[Value]| {
+        let mut faults = faults.iter();
+        let mut arm = |this: &mut Self, region: &SolveProgramRegion, inputs: &[Value]| {
             this.run(&Frame {
                 program: region.body(),
                 inputs,
+                faults: faults.next()?,
             })
         };
         let mut merged = arm(self, if_true, &entered)?;
@@ -363,9 +405,9 @@ impl Accesses {
         Some(())
     }
 
-    fn read(&mut self, aggregate: Value, key: Key) {
+    fn read(&mut self, aggregate: Value, key: impl FnOnce() -> Key) {
         if let Value::Carried(ordinal) | Value::Written(ordinal) = aggregate {
-            self.reads.push((ordinal, key));
+            self.reads.push((ordinal, key()));
         }
     }
 }
@@ -392,11 +434,31 @@ fn form_of(value: Value) -> SolveIndexForm {
     }
 }
 
-fn key_of(indices: &[SolveRegisterId], values: &[Value]) -> Key {
+fn key_of(indices: &[SolveRegisterId], values: &[Value], faults: &FaultFlow) -> Key {
     indices
         .iter()
-        .map(|index| form_of(values[index.index()]))
+        .map(|index| Coordinate {
+            form: form_of(values[index.index()]),
+            bounds: faults
+                .interval(*index)
+                .map(|bound| (bound.low(), bound.high())),
+        })
         .collect()
+}
+
+/// Two accesses are independent across passes if one axis separates their
+/// intervals. Otherwise their addresses can be equal only in the same pass
+/// when every binder-determining axis of the write has the same affine form.
+fn pass_local(write: &[Coordinate], other: &[Coordinate]) -> bool {
+    write.len() == other.len()
+        && (write.iter().zip(other).any(|(write, other)| {
+            write
+                .bounds
+                .zip(other.bounds)
+                .is_some_and(|((a, b), (c, d))| b < c || d < a)
+        }) || write.iter().zip(other).all(|(write, other)| {
+            !matches!(write.form, SolveIndexForm::Binder { .. }) || write.form == other.form
+        }))
 }
 
 /// The value that is `first` on some paths and `second` on the others.
@@ -418,12 +480,12 @@ fn merge(first: Value, second: Value) -> Option<Value> {
 }
 
 /// Whether an index tuple of forms determines the binder tuple: every binder
-/// of the loop appears, each in one index, and every other index is a constant.
-fn determines_binders(key: &[SolveIndexForm], binders: usize) -> bool {
+/// of the loop appears, each in one index, and every other index is invariant.
+fn determines_binders(key: &[Coordinate], binders: usize) -> bool {
     let mut seen = vec![false; binders];
     for form in key {
-        match form {
-            SolveIndexForm::Invariant(Some(_)) => {}
+        match &form.form {
+            SolveIndexForm::Invariant(_) => {}
             SolveIndexForm::Binder { ordinal, .. } => {
                 if std::mem::replace(&mut seen[*ordinal], true) {
                     return false;
