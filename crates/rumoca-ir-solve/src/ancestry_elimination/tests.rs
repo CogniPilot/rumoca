@@ -73,9 +73,9 @@ fn chain_stages_preserve_all_forward_dependencies_at_nested_forks() {
             for (position, &row) in chain.rows().iter().enumerate() {
                 let columns = plan.layout().row(row).1;
                 assert!(!completed[row] && !written.contains(&row));
-                assert!(columns[..columns.len() - 1].iter().all(|ancestor| {
-                    completed[*ancestor] || chain.rows()[..position].contains(ancestor)
-                }));
+                let prior = &chain.rows()[..position];
+                let available = |a: &usize| completed[*a] || prior.contains(a);
+                assert!(columns[..columns.len() - 1].iter().all(available));
                 written.push(row);
             }
         }
@@ -211,8 +211,8 @@ fn descending_factor(plan: &AncestryElimination, source: &[f64]) -> Vec<f64> {
                 values[target] += strength * values[source];
             }
         }
-        for slot in slots.start..diagonal {
-            values[slot] *= inverse;
+        for value in &mut values[slots.start..diagonal] {
+            *value *= inverse;
         }
     }
     values
@@ -223,21 +223,19 @@ fn row_owned_factor(plan: &AncestryElimination, source: &[f64]) -> Vec<f64> {
     let mut unnormalized = source.to_vec();
     let mut result = source.to_vec();
     let mut inverse = vec![0.0; layout.rows()];
-    for level in plan.levels().iter().rev() {
-        for &row in level {
-            let (slots, _) = layout.row(row);
-            for update in plan.contributions(row) {
-                let strength = -unnormalized[update.coefficient()] * inverse[update.pivot()];
-                for (target, source) in slots.clone().zip(update.prefix()) {
-                    unnormalized[target] += strength * unnormalized[source];
-                }
+    for &row in plan.levels().iter().rev().flatten() {
+        let (slots, _) = layout.row(row);
+        for update in plan.contributions(row) {
+            let strength = -unnormalized[update.coefficient()] * inverse[update.pivot()];
+            for (target, source) in slots.clone().zip(update.prefix()) {
+                unnormalized[target] += strength * unnormalized[source];
             }
-            let diagonal = slots.end - 1;
-            inverse[row] = 1.0 / unnormalized[diagonal];
-            result[diagonal] = unnormalized[diagonal];
-            for slot in slots.start..diagonal {
-                result[slot] = unnormalized[slot] * inverse[row];
-            }
+        }
+        let diagonal = slots.end - 1;
+        inverse[row] = 1.0 / unnormalized[diagonal];
+        result[diagonal] = unnormalized[diagonal];
+        for slot in slots.start..diagonal {
+            result[slot] = unnormalized[slot] * inverse[row];
         }
     }
     result
@@ -259,8 +257,9 @@ fn row_ownership_preserves_every_destination_rows_arithmetic_order() {
         let mut source = vec![0.0; layout.len()];
         for row in 0..layout.rows() {
             let (slots, _) = layout.row(row);
-            for slot in slots.start..slots.end - 1 {
-                source[slot] = (((31 * slot + 13 * seed) % 127) as f64 - 58.0) / 256.0;
+            for (offset, value) in source[slots.start..slots.end - 1].iter_mut().enumerate() {
+                let slot = slots.start + offset;
+                *value = (((31 * slot + 13 * seed) % 127) as f64 - 58.0) / 256.0;
             }
             source[slots.end - 1] = 2.0 + row as f64;
         }
