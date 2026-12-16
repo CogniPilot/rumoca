@@ -135,14 +135,14 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         ));
         let else_body = self.lower_materialized_conditional_branch(conditional, ordinal + 2)?;
         statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition: gast::Condition::Expression(condition.expression),
                     body,
                     span: conditional.span,
                 }],
-                else_body: Some(else_body),
-            }),
+                Some(else_body),
+            )),
             conditional.span,
         ));
         Ok(statements)

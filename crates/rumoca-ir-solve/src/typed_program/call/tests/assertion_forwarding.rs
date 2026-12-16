@@ -365,3 +365,67 @@ fn every_child_predicate_requires_exactly_one_forwarded_parent_role() {
     assert!(table.owners()[1].assertion_flow().is_none());
     assert!(table.owners()[2].assertion_flow().is_some());
 }
+
+/// The same nested chain built in both forms: the primal table derives no
+/// directional owner, and every primal fact a call reads (output
+/// dependencies, execution reads, the checked assertion flow and the call
+/// site's primal interface) is the one the default table derives. The forms
+/// are part of the table, so a wire replay derives the same forms and the two
+/// tables never compare or serialize equal.
+#[test]
+fn a_primal_table_keeps_every_primal_fact_of_a_nested_call() {
+    let chain = |forms| {
+        let mut builder = SolvePureCallTable::builder_with_forms(profile(), forms);
+        let child = assertion_child(&mut builder, true);
+        let parent = forwarder(&mut builder, child, 852, false);
+        forwarder(&mut builder, parent, 853, false);
+        builder.finish()
+    };
+    let both = chain(SolvePureCallForms::PrimalAndDirectional);
+    let primal = chain(SolvePureCallForms::Primal);
+    assert_eq!(both.forms(), SolvePureCallForms::PrimalAndDirectional);
+    assert_eq!(primal.forms(), SolvePureCallForms::Primal);
+    assert_eq!(primal.owners().len(), both.owners().len());
+    for (primal_owner, owner) in primal.owners().iter().zip(both.owners()) {
+        assert!(
+            owner.directional().is_some(),
+            "the default derives a directional owner"
+        );
+        assert!(primal_owner.directional().is_none());
+        assert!(primal_owner.assertion_flow().is_some());
+        assert_eq!(primal_owner.assertion_flow(), owner.assertion_flow());
+        assert_eq!(primal_owner.body(), owner.body());
+        let (primal_site, site) = (primal_owner.call_site(), owner.call_site());
+        assert!(primal_site.directional().is_none());
+        assert_eq!(primal_site.inputs(), site.inputs());
+        assert_eq!(primal_site.outputs(), site.outputs());
+        assert_eq!(
+            primal_site.output_dependencies(),
+            site.output_dependencies()
+        );
+        assert_eq!(primal_site.execution_reads(), site.execution_reads());
+    }
+    assert_ne!(primal, both);
+    // Both forms are written explicitly and replay to the table they came
+    // from, with the derived bodies that table's forms call for.
+    for (table, written) in [(&primal, "Primal"), (&both, "PrimalAndDirectional")] {
+        let encoded = serde_json::to_value(table).unwrap();
+        assert_eq!(encoded["forms"], written);
+        let replayed: SolvePureCallTable = serde_json::from_value(encoded).unwrap();
+        assert_eq!(&replayed, table);
+    }
+    // A wire without forms is refused, not read as either one.
+    let mut missing = serde_json::to_value(&both).unwrap();
+    missing.as_object_mut().unwrap().remove("forms");
+    let error = serde_json::from_value::<SolvePureCallTable>(missing).unwrap_err();
+    assert!(
+        error.to_string().contains("missing field `forms`"),
+        "{error}"
+    );
+    // Directional bodies are derived and never on the wire, so the forms a
+    // wire records select what replay derives.
+    let mut edited = serde_json::to_value(&both).unwrap();
+    edited["forms"] = "Primal".into();
+    let replayed: SolvePureCallTable = serde_json::from_value(edited).unwrap();
+    assert_eq!(replayed, primal);
+}

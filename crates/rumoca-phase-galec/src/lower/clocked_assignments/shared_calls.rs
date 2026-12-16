@@ -357,14 +357,14 @@ fn lower_conditional_branch_body<'dae>(
         return Ok(None);
     }
     statements.push(gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(condition.expression),
                 body,
                 span: branch.span,
             }],
-            else_body: None,
-        }),
+            None,
+        )),
         branch.span,
     ));
     Ok(Some(statements))
@@ -555,14 +555,14 @@ fn lower_guarded_shared_calls<'dae>(
         reads.extend(trial.take_consumed_scheduled_calls());
         let mut statements = lowered.prefix;
         statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition: gast::Condition::Expression(lowered.condition),
                     body,
                     span,
                 }],
-                else_body: None,
-            }),
+                None,
+            )),
             span,
         ));
         shared

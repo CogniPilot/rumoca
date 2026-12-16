@@ -106,7 +106,6 @@ fn the_frame_declares_each_issued_member_under_its_dereferenced_name() {
         declared(serde_json::to_value(issued.members()).unwrap()),
         "
     float rumoca_galec_s0[3];
-    int64_t rumoca_galec_x1_tx2_n0[1];
     bool rumoca_galec_x1_tx2_done;
     int64_t rumoca_galec_x1_tx2_b0[1];
     bool rumoca_galec_x1_tx2_more[1];"
@@ -114,8 +113,9 @@ fn the_frame_declares_each_issued_member_under_its_dereferenced_name() {
 }
 
 /// The member kinds and regions the program above does not issue, written in
-/// the issued form: an array register of its own, and members below the
-/// false arm, a fold's continuation and a fold's pass.
+/// the issued form: an array register of its own, members below the false
+/// arm, a fold's continuation and a fold's pass, and a staged carry (the sum
+/// above is written in place).
 #[test]
 fn every_member_kind_and_region_has_a_name() {
     let members = serde_json::json!([
@@ -124,12 +124,15 @@ fn every_member_kind_and_region_has_a_name() {
          "kind": "fold_done", "operation": 5, "element": "boolean", "extent": null},
         {"path": [{"operation": 2, "region": "transition"}],
          "kind": "slot", "slot": 9, "element": "int64", "extent": 2},
+        {"path": [{"operation": 1, "region": "if_true"}],
+         "kind": "fold_staged", "operation": 2, "position": 0, "element": "int64", "extent": 1},
     ]);
     assert_eq!(
         declared(members),
         "
     double rumoca_galec_r7[4];
     bool rumoca_galec_x3_fx0_cx5_done;
-    int64_t rumoca_galec_x2_ss9[2];"
+    int64_t rumoca_galec_x2_ss9[2];
+    int64_t rumoca_galec_x1_tx2_n0[1];"
     );
 }

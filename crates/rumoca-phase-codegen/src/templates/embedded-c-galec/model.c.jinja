@@ -438,6 +438,21 @@ if (!(rumoca_galec_value >= -9223372036854775808.0 && rumoca_galec_value < 92233
 {{ offset(prog, P, op.indices, prog.register_types[op.aggregate].dimensions, fault, mode, inputs, outputs) -}}
 {{ rn(prog, P, op.destination, mode, inputs, outputs) }}[0] = {{ rn(prog, P, op.aggregate, mode, inputs, outputs) }}[rumoca_galec_offset];
 {% endcall %}
+{% elif kind == "select_element" -%}
+{#- Dynamic one-based element read that yields the fallback instead of
+    faulting when any coordinate is out of range. -#}
+{%- set dims = prog.register_types[op.aggregate].dimensions -%}
+{% call scope() -%}
+size_t rumoca_galec_offset = 0;
+bool rumoca_galec_in_range = true;
+{% for index in op.indices -%}
+if ({{ rn(prog, P, index, mode, inputs, outputs) }}[0] < 1 || {{ rn(prog, P, index, mode, inputs, outputs) }}[0] > {{ dims[loop.index0] }}) {
+    rumoca_galec_in_range = false;
+}
+rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_galec_in_range ? (size_t)({{ rn(prog, P, index, mode, inputs, outputs) }}[0] - 1) : 0u);
+{% endfor -%}
+{{ rn(prog, P, op.destination, mode, inputs, outputs) }}[0] = rumoca_galec_in_range ? {{ rn(prog, P, op.aggregate, mode, inputs, outputs) }}[rumoca_galec_offset] : {{ rn(prog, P, op.out_of_range, mode, inputs, outputs) }}[0];
+{% endcall %}
 {% elif kind == "update_element" and op.static_offset is defined -%}
 {%- set ty = prog.register_types[op.destination] -%}
 {% if prog.same_as[op.destination] is none -%}
@@ -462,7 +477,8 @@ if (!(rumoca_galec_value >= -9223372036854775808.0 && rumoca_galec_value < 92233
 {% elif kind == "fold" -%}
 {% call scope() -%}
 {%- set names = namespace(carried=[], staged=[], captured=[], binders=[]) -%}
-{%- for destination in op.destinations -%}{%- set names.carried = names.carried + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- set names.staged = names.staged + [child ~ "n" ~ loop.index0] -%}{%- endfor -%}
+{#- A carry Solve writes in place (`in_place`) is its own staged name. -#}
+{%- for destination in op.destinations -%}{%- set names.carried = names.carried + [rn(prog, P, destination, mode, inputs, outputs)] -%}{%- set names.staged = names.staged + [names.carried[-1] if op.in_place is defined and op.in_place[loop.index0] else child ~ "n" ~ loop.index0] -%}{%- endfor -%}
 {%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
 {%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [child ~ "b" ~ loop.index0] -%}{%- endfor %}
 {% for destination in op.destinations -%}
@@ -486,9 +502,11 @@ if (!{{ child }}done) {
 {% set transition -%}
 {{ program(op.transition.body, child ~ "s", "region", names.carried + names.captured + names.binders, names.staged, fault, run) -}}
 {% for destination in op.destinations -%}
+{% if not (op.in_place is defined and op.in_place[loop.index0]) -%}
 {% call each(prog.register_types[destination]) -%}
 {{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(prog.register_types[destination]) }} = {{ child }}n{{ loop.index0 }}{{ ix(prog.register_types[destination]) }};
 {% endcall %}
+{% endif -%}
 {% endfor -%}
 {% endset -%}
 {{ transition | trim | indent(4 if op.continuation else 0, true) }}

@@ -37,14 +37,14 @@ fn assign(target: &str, value: gast::Expression) -> gast::Spanned<gast::Statemen
 fn element_body(condition: gast::Condition) -> Vec<gast::Spanned<gast::Statement>> {
     vec![
         gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition,
                     body: vec![assign("t", local("i"))],
                     span: Span::DUMMY,
                 }],
-                else_body: Some(vec![assign("t", gast::Expression::Real(0.0))]),
-            }),
+                Some(vec![assign("t", gast::Expression::Real(0.0))]),
+            )),
             Span::DUMMY,
         ),
         assign("argument", local("t")),

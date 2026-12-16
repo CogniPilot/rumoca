@@ -991,16 +991,16 @@ fn generated_c_exposes_and_resets_the_standard_error_signal_status() {
     )];
     block.do_step.signals = vec![galec::PredefinedSignal::InvalidArgument];
     block.do_step.statements = vec![galec::Spanned::dummy(galec::Statement::If(
-        galec::IfStatement {
-            branches: vec![galec::IfBranch {
+        galec::IfStatement::new(
+            vec![galec::IfBranch {
                 condition: galec::Condition::Expression(expression("raise_error")),
                 body: vec![galec::Spanned::dummy(galec::Statement::Signal(vec![
                     galec::Identifier::new("INVALID_ARGUMENT"),
                 ]))],
                 span: rumoca_core::Span::DUMMY,
             }],
-            else_body: None,
-        },
+            None,
+        ),
     ))];
     let checked = CheckedAlgorithmBlock::construct(block).expect("valid signaling GALEC block");
     let header = render(&checked, "model.h.jinja").expect("checked header");

@@ -174,14 +174,14 @@ fn catch_cond(signals: &[&str]) -> Condition {
 }
 
 fn catch_stmt(signals: &[&str], body: Vec<Spanned<Statement>>) -> Spanned<Statement> {
-    Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: catch_cond(signals),
             body,
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))
+        None,
+    )))
 }
 
 #[track_caller]
@@ -227,14 +227,14 @@ fn classify_fn(declared: bool, raises: bool) -> UserFunction {
             .collect(),
         parameters: vec![in_real("v"), out_real("w")],
         locals: Vec::new(),
-        statements: vec![Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        statements: vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(BinaryOp::Gt, lref("v"), r(100.0))),
                 body: then_body,
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![assign(local("w"), lref("v"))]),
-        }))],
+            Some(vec![assign(local("w"), lref("v"))]),
+        )))],
         span: Span::DUMMY,
     }
 }
@@ -326,16 +326,10 @@ fn malformed_structural_shapes_fail_at_checked_construction_boundary() {
     };
     expect_statement(Statement::Signal(vec![]), "EG004");
     expect_statement(Statement::Limit(vec![]), "EG005");
+    expect_statement(Statement::If(IfStatement::new(vec![], None)), "EG006");
     expect_statement(
-        Statement::If(IfStatement {
-            branches: vec![],
-            else_body: None,
-        }),
-        "EG006",
-    );
-    expect_statement(
-        Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::SignalCheck(SignalCheck {
                     closure: None,
                     test: Some(SignalTest {
@@ -347,8 +341,8 @@ fn malformed_structural_shapes_fail_at_checked_construction_boundary() {
                 body: vec![],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        }),
+            None,
+        )),
         "EG008",
     );
 
@@ -517,14 +511,14 @@ fn if_expression_branches_must_be_equally_typed() {
 #[test]
 fn conditions_must_be_boolean() {
     let mut block = minimal();
-    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(sref("u")),
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))];
+        None,
+    )))];
     expect_codes(&block, &["EG017"]);
 }
 
@@ -600,14 +594,14 @@ fn relational_operators_are_scalar_only() {
     block
         .protected
         .push(protected_entity(ProtectedKind::State, arr_decl("v", &[3])));
-    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(bin(BinaryOp::Lt, sref("v"), sref("v"))),
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))];
+        None,
+    )))];
     expect_codes(&block, &["EG016"]);
 }
 
@@ -1076,8 +1070,8 @@ fn testing_an_unsettable_signal_rejected() {
 fn testing_an_already_caught_signal_rejected() {
     let mut block = estimator();
     // Second branch re-tests a signal the first branch already caught.
-    block.do_step.statements[1] = Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![
+    block.do_step.statements[1] = Spanned::dummy(Statement::If(IfStatement::new(
+        vec![
             IfBranch {
                 condition: catch_cond(&["probeFault", "NAN"]),
                 body: vec![assign(local("w"), r(0.0))],
@@ -1089,22 +1083,22 @@ fn testing_an_already_caught_signal_rejected() {
                 span: Span::DUMMY,
             },
         ],
-        else_body: None,
-    }));
+        None,
+    )));
     expect_codes(&block, &["EG038"]);
 }
 
 #[test]
 fn real_comparisons_require_nan_in_the_escape_clause() {
     let mut block = minimal();
-    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(bin(BinaryOp::Eq, sref("u"), r(0.0))),
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))];
+        None,
+    )))];
     expect_codes(&block, &["EG036"]);
 
     block.do_step.signals = vec![PredefinedSignal::Nan];
@@ -1115,14 +1109,14 @@ fn real_comparisons_require_nan_in_the_escape_clause() {
 fn integer_comparisons_do_not_spuriously_signal_nan() {
     let mut block = minimal();
     block.do_step.locals = vec![int_decl("k")];
-    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(bin(BinaryOp::Lt, lref("k"), int(4))),
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))];
+        None,
+    )))];
     expect_valid(&block);
 
     block.do_step.signals = vec![PredefinedSignal::Nan];
@@ -1132,8 +1126,8 @@ fn integer_comparisons_do_not_spuriously_signal_nan() {
 #[test]
 fn unrestricted_check_needs_a_settable_signal() {
     let mut block = minimal();
-    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement {
-        branches: vec![IfBranch {
+    block.do_step.statements = vec![Spanned::dummy(Statement::If(IfStatement::new(
+        vec![IfBranch {
             condition: Condition::SignalCheck(SignalCheck {
                 closure: None,
                 test: None,
@@ -1142,8 +1136,8 @@ fn unrestricted_check_needs_a_settable_signal() {
             body: vec![],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }))];
+        None,
+    )))];
     expect_codes(&block, &["EG039"]);
 }
 
@@ -1172,8 +1166,8 @@ fn signal_closure_reraise_is_accounted() {
         "relabel",
         vec![
             Spanned::dummy(Statement::Signal(vec![id("probeFault")])),
-            Spanned::dummy(Statement::If(IfStatement {
-                branches: vec![IfBranch {
+            Spanned::dummy(Statement::If(IfStatement::new(
+                vec![IfBranch {
                     condition: Condition::SignalCheck(SignalCheck {
                         closure: Some(id("c")),
                         test: None,
@@ -1182,8 +1176,8 @@ fn signal_closure_reraise_is_accounted() {
                     body: vec![Spanned::dummy(Statement::Signal(vec![id("c")]))],
                     span: Span::DUMMY,
                 }],
-                else_body: None,
-            })),
+                None,
+            ))),
         ],
     );
     relabel.signals = vec![id("probeFault")];

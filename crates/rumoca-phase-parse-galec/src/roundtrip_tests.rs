@@ -663,10 +663,10 @@ fn pid_do_step() -> BlockMethod {
                 local("trackingError"),
                 bin(BinaryOp::Sub, sref("speedSetpoint"), sref("speedMeasured")),
             ),
-            Spanned::dummy(Statement::If(IfStatement {
-                branches: vec![first_tick_branch],
-                else_body: Some(integrate),
-            })),
+            Spanned::dummy(Statement::If(IfStatement::new(
+                vec![first_tick_branch],
+                Some(integrate),
+            ))),
             Spanned::dummy(Statement::Limit(vec![LimitTarget::Reference(state(
                 "integralState",
             ))])),
@@ -895,8 +895,8 @@ fn classify_function() -> UserFunction {
             },
         ],
         locals: vec![],
-        statements: vec![Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        statements: vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(
                     BinaryOp::Gt,
                     ecall("absolute", vec![lref("v")]),
@@ -908,8 +908,8 @@ fn classify_function() -> UserFunction {
                 ],
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![assign(local("ok"), Expression::Bool(true))]),
-        }))],
+            Some(vec![assign(local("ok"), Expression::Bool(true))]),
+        )))],
         span: Span::DUMMY,
     }
 }
@@ -919,8 +919,8 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
         Expression::Array(vec![r(2.0), r(0.0)]),
         Expression::Array(vec![r(0.0), r(4.0)]),
     ]);
-    let nan_raise = IfStatement {
-        branches: vec![IfBranch {
+    let nan_raise = IfStatement::new(
+        vec![IfBranch {
             condition: Condition::Expression(ecall(
                 "isNaN",
                 vec![Expression::Ref(local_idx("solution", 1))],
@@ -928,10 +928,10 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
             body: vec![Spanned::dummy(Statement::Signal(vec![id("NAN")]))],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    };
-    let guard = IfStatement {
-        branches: vec![
+        None,
+    );
+    let guard = IfStatement::new(
+        vec![
             IfBranch {
                 condition: Condition::SignalCheck(SignalCheck {
                     closure: Some(id("s")),
@@ -960,7 +960,7 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
                 span: Span::DUMMY,
             },
         ],
-        else_body: Some(vec![assign(
+        Some(vec![assign(
             state("filtered"),
             bin(
                 BinaryOp::Div,
@@ -968,9 +968,9 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
                 r(2.0),
             ),
         )]),
-    };
-    let final_catch = IfStatement {
-        branches: vec![IfBranch {
+    );
+    let final_catch = IfStatement::new(
+        vec![IfBranch {
             condition: Condition::SignalCheck(SignalCheck {
                 closure: None,
                 test: None,
@@ -982,8 +982,8 @@ fn signal_guard_statements() -> Vec<Spanned<Statement>> {
             ],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    };
+        None,
+    );
     vec![
         assign(local("ok"), ecall("classify", vec![sref("reading")])),
         Spanned::dummy(Statement::MultiAssignment {
@@ -1181,8 +1181,8 @@ fn canonical_classify() -> UserFunction {
         signals: vec![id("probeFault"), id("NAN")],
         parameters: vec![in_real("v"), out_real("w")],
         locals: vec![],
-        statements: vec![Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        statements: vec![Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(bin(BinaryOp::Gt, lref("v"), r(100.0))),
                 body: vec![
                     Spanned::dummy(Statement::Signal(vec![id("probeFault")])),
@@ -1190,8 +1190,8 @@ fn canonical_classify() -> UserFunction {
                 ],
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![assign(local("w"), lref("v"))]),
-        }))],
+            Some(vec![assign(local("w"), lref("v"))]),
+        )))],
         span: Span::DUMMY,
     }
 }
@@ -1245,8 +1245,8 @@ fn canonical_estimator() -> Block {
     block.do_step.locals = vec![real_decl(n("w"))];
     block.do_step.statements = vec![
         assign(local("w"), ecall("classify", vec![sref("u")])),
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::SignalCheck(SignalCheck {
                     closure: None,
                     test: Some(SignalTest {
@@ -1258,8 +1258,8 @@ fn canonical_estimator() -> Block {
                 body: vec![assign(local("w"), r(0.0))],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        })),
+            None,
+        ))),
         call_stmt("accumulate", vec![lref("w")]),
         assign(
             state("y"),

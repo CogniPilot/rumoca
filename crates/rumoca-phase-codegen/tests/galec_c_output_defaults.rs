@@ -94,8 +94,8 @@ fn assign(target: galec::Reference, value: galec::Expression) -> galec::Spanned<
 /// return is a conditional store over it. Every path that does not take the
 /// guard keeps the declared value, so the default is live, not dead.
 fn defaulted_function(name: &str, output: &str) -> galec::UserFunction {
-    let guarded = galec::Spanned::dummy(galec::Statement::If(galec::IfStatement {
-        branches: vec![galec::IfBranch {
+    let guarded = galec::Spanned::dummy(galec::Statement::If(galec::IfStatement::new(
+        vec![galec::IfBranch {
             condition: galec::Condition::Expression(galec::Expression::binary(
                 galec::BinaryOp::Gt,
                 local("x"),
@@ -104,8 +104,8 @@ fn defaulted_function(name: &str, output: &str) -> galec::UserFunction {
             body: vec![assign(local_ref(output), local("x"))],
             span: rumoca_core::Span::DUMMY,
         }],
-        else_body: None,
-    }));
+        None,
+    )));
     galec::UserFunction {
         kind: galec::FunctionKind::Stateless,
         name: galec::Name::ident(name),

@@ -1,8 +1,86 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "ceiling_policy": "A ceiling is a statement about one artifact built by one cross toolchain, and the toolchain it was taken with is named in each row's budget.measured.comment. `text_bytes` is the summed .text of every emitted translation unit; `state_bytes` is sizeof(<Model>State) for the target ABI; both are bytes. Ceilings are fall-only in spirit: when size work lands, lower the ceiling in the same change that lands the saving, so the saving cannot be quietly spent again. Raising a ceiling is not forbidden but is never routine, and needs a reviewed justification recorded in the row's comment saying what grew and why the growth is worth the flash. The initial ceilings sit about four percent above the measurement recorded beside them: real headroom for ordinary churn, still tight enough that a five percent regression is red.",
   "fp_ops_policy": "`fp_ops` is the number of single-precision floating-point arithmetic instructions in a row's compiled objects, read from `arm-none-eabi-objdump -d` and summed over every emitted translation unit. It counts work, not traffic: the products and fused products, the sums, and the divide and square root. Moves, loads, stores, compares, conversions, sign flips, selections and roundings are excluded. The exact counted set has one owner, the gate's `fp_ops` module, and a single-precision mnemonic in neither its counted nor its excluded list fails the row rather than being counted as free. Bytes say whether the artifact fits; this number is what says whether the step makes its rate on a 600 MHz Cortex-M7 against a 1 ms period, so it is fall-only in the same sense as the size ceilings and for a sharper reason: when contraction work lands, these ceilings come down severalfold in the same change, and a later lowering that reintroduces quartic arithmetic is then red here instead of on the vehicle. The initial ceilings sit about four percent above the measurement recorded beside them.",
   "entries": [
+    {
+      "id": "generator-comparison/discrete-process-covariance",
+      "model": "GeneratorComparison.DiscreteProcessCovariance",
+      "entry_point": "infra/verification/fixtures/generator-comparison/GeneratorComparison/package.mo",
+      "entry_root": "repository",
+      "target": "galec-production",
+      "why": "The matched comparison with other code generators: the 15-state discrete process covariance step of the RDD2 navigation filter (Estimation.StrapdownINS.ESKF.discreteProcessCovariance, dense 15x15 products), the same equations in the same operation order as CasADi and SymForce were given. Small enough to run on every change, it pins that this compiler's embedded C stays below the sizes recorded as bounds, reports the size ratio to CasADi MX on every run, and fails if the results stop being bit-identical.",
+      "budget": {
+        "text_bytes": 4650,
+        "state_bytes": 43100,
+        "fp_ops": 21,
+        "measured": {
+          "text_bytes": 4452,
+          "state_bytes": 41408,
+          "fp_ops": 20,
+          "comment": "Measured 2026-12-15 with gcc-arm-embedded-15.2.rel1 under the gate's own flags, modelica_models 4e0c758617f6226d70072bdcfef024a1877dcd1c: text 4452 B (4284 B block + 168 B shared kernels), state 41408 B (of which the block's working memory is 38296 B; CasADi MX asks its caller for 2504 floats, 10016 B), fp_ops 20 (the products run in loops; CasADi MX's object holds 30 single-precision arithmetic instructions counted the same way, SX 34273, SymForce 37611). Ceilings about four percent above the measurement, fall-only. Reference generators weighed once from the generated sources named in the comparison, under the profile each names; their numbers change only by weighing them again, with new hashes. Behaviour: the parity driver's 64 runs produce the pinned 57600 bytes, and the CasADi MX code for the same equations reproduces them bit for bit."
+        }
+      },
+      "parity": {
+        "driver": "infra/verification/fixtures/generator-comparison/parity.c",
+        "driver_sha256": "e032db66d8508916d4fe05d5541a64b41c0f443168f16bbd0b3271715c53870b",
+        "output_sha256": "421e067d1b0eb7919ea0cb15f3cbb2ea3234c67c008f8c8c3e810330dbb40480",
+        "reference": "CasADi 3.7.2 MX code generated from the same equations (casadi_mx_dpc.c, SHA-256 b10bf034...), compiled on the host with the same flags and fed the same 64 input sets, produces these 57,600 bytes exactly: all 225 outputs of all 64 runs bit-identical"
+      },
+      "comparison": {
+        "fixture_sha256": "733de3326e1754f053d447614781fe6ded1195e0587005837760e8cee9db9c67",
+        "arithmetic": "IEEE 754 binary32 throughout (casadi_real float, SymForce float)",
+        "measure": "Berkeley object text: the first column of arm-none-eabi-size over every compiled object, which is code plus read-only data, everything that occupies flash. code_bytes is the .text sections alone, kept as a diagnostic: CasADi MX holds about 1.9 KB of sparsity tables in read-only data, so its code alone is about half its flash.",
+        "references": [
+          {
+            "generator": "symforce",
+            "version": "0.12.0 (C++17, Eigen 3.4.1, float)",
+            "artifact_sha256": [
+              [
+                "symforce_dpc.h",
+                "307e3673bae1dd5efec527df1ceded5b0308ca1a760dcb0049292dbc951a7dec"
+              ],
+              [
+                "sf_inst.cc",
+                "287b97d86dbb7ec00c6fcc882e3512a8b3f046de81da243eba116b05f081e85b"
+              ]
+            ],
+            "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-g++ -Os -std=c++17 -fno-exceptions -fno-rtti -DEIGEN_NO_DEBUG -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
+            "text_bytes": 647356,
+            "code_bytes": 647356,
+            "gate": "bound"
+          },
+          {
+            "generator": "casadi-sx",
+            "version": "3.7.2 (casadi_real float)",
+            "artifact_sha256": [
+              [
+                "casadi_sx_dpc.c",
+                "e71629d506786875c97230657fdec7e61a4baff427e3028f4a80bf4e6efe9487"
+              ]
+            ],
+            "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-gcc -Os -std=c99 -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
+            "text_bytes": 572369,
+            "code_bytes": 572226,
+            "gate": "bound"
+          },
+          {
+            "generator": "casadi-mx",
+            "version": "3.7.2 (casadi_real float)",
+            "artifact_sha256": [
+              [
+                "casadi_mx_dpc.c",
+                "b10bf03427b986375e6f0a487a9de80c3ceef8020b298bae161f0922dc440830"
+              ]
+            ],
+            "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-gcc -Os -std=c99 -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
+            "text_bytes": 3843,
+            "code_bytes": 1900,
+            "gate": "target"
+          }
+        ]
+      }
+    },
     {
       "id": "navigation-estimator/embedded-c-galec",
       "model": "Vehicles.Rdd2.NavigationEstimator",

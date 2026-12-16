@@ -262,7 +262,16 @@ impl Walk<'_> {
         else {
             return Ok(());
         };
+        let layout = program.print_layout()?;
+        let in_place = layout
+            .storage_layout
+            .fold_in_place(operation)
+            .unwrap_or(&[]);
         for (position, destination) in destinations.iter().enumerate() {
+            // A carry written in place has no staged copy.
+            if in_place.get(position) == Some(&true) {
+                continue;
+            }
             let value_type = program
                 .register_types()
                 .get(destination.index())

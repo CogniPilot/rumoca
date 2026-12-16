@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::{ReadState, count_uses, index};
+use super::{ReadState, Reads, index};
 
 /// The deepest expression an inlined register may expand to: deeper
 /// definitions keep their temporary.
@@ -15,12 +15,12 @@ const INLINE_DEPTH: usize = 3;
 const INLINE_OPERATORS: usize = 4;
 
 /// What inlining reads: the program's serialized operations (constant-index
-/// accesses carrying their direct offset) and register types, its assigned
-/// states, and the decisions issued before it.
+/// accesses carrying their direct offset), register types and reads, and the
+/// decisions issued before it.
 pub(super) struct Inlining<'a> {
     pub issued: &'a [Value],
     pub register_types: &'a [Value],
-    pub assigned_states: &'a Value,
+    pub reads: &'a Reads,
     /// Whether a register is already served without a temporary (`alias_of`,
     /// `forward_to` or `same_as`).
     pub served: &'a dyn Fn(usize) -> bool,
@@ -33,37 +33,6 @@ fn arithmetic(operation: &Value) -> usize {
         operation["operation"].as_str(),
         Some("constant" | "load" | "store")
     ))
-}
-
-/// The registers below `count` that `value` reads, once each, found by the
-/// same walk as [`count_uses`]; `work` counts the nodes visited.
-fn operand_registers(value: &Value, count: usize, work: &mut usize) -> Vec<usize> {
-    fn walk(value: &Value, count: usize, found: &mut Vec<usize>, work: &mut usize) {
-        *work += 1;
-        match value {
-            Value::Number(_) => {
-                if let Some(id) = index(value).filter(|id| *id < count) {
-                    found.push(id);
-                }
-            }
-            Value::Array(items) => items.iter().for_each(|item| walk(item, count, found, work)),
-            Value::Object(fields) if !fields.contains_key("operations") => fields
-                .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.as_str(),
-                        "destination" | "destinations" | "slot" | "owner"
-                    )
-                })
-                .for_each(|(_, field)| walk(field, count, found, work)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    walk(value, count, &mut found, work);
-    found.sort_unstable();
-    found.dedup();
-    found
 }
 
 fn is_real_scalar(register_types: &[Value], register: usize) -> bool {
@@ -132,25 +101,17 @@ pub(super) fn inlines(program: &Inlining<'_>) -> Box<[Option<usize>]> {
     inlines_counted(program, &mut 0)
 }
 
-/// [`inlines`], with `work` counting every JSON node and operand visited.
+/// [`inlines`], with `work` counting every operand visited.
 fn inlines_counted(program: &Inlining<'_>, work: &mut usize) -> Box<[Option<usize>]> {
     let Inlining {
         issued,
         register_types,
-        assigned_states,
+        reads,
         served,
         unread,
     } = program;
     let count = register_types.len();
-    let operand_lists: Vec<Vec<usize>> = issued
-        .iter()
-        .map(|issued| operand_registers(&issued["operation"], count, work))
-        .collect();
-    let mut uses = vec![0usize; count];
-    for issued in *issued {
-        count_uses(&issued["operation"], &mut uses);
-    }
-    count_uses(assigned_states, &mut uses);
+    let (uses, operand_lists) = (&reads.count, &reads.operands);
     let mut consumer_of = vec![None; count];
     for (index, operands) in operand_lists.iter().enumerate() {
         for operand in operands {

@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use rumoca_ir_galec::ast::{Direction, FunctionKind, UserFunction};
 use rumoca_ir_solve::{
-    SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallOwnerId, SolvePureCallTable,
-    SolveSlot, SolveStatusBinding,
+    SolvePureCallForms, SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallOwnerId,
+    SolvePureCallTable, SolveSlot, SolveStatusBinding,
 };
 
 use super::*;
@@ -449,7 +449,8 @@ pub(super) fn lower_functions(
         splits.push(split);
     }
     let mut failure = None;
-    let table = SolvePureCallTable::construct(scope.arithmetic, |table| {
+    let primal = SolvePureCallForms::Primal;
+    let table = SolvePureCallTable::construct_with_forms(scope.arithmetic, primal, |table| {
         for (index, (((function, function_scope), split), &provenance)) in order
             .iter()
             .zip(&scopes)

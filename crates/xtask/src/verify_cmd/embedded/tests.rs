@@ -20,19 +20,23 @@
 //! any machine: see [`OBJDUMP_FIXTURE`].
 
 mod cargo_artifacts;
+#[cfg(unix)]
+mod run;
 
 use std::path::{Path, PathBuf};
 
 use super::emit::{artifact_stem, state_type_names, strip_ansi};
 use super::fp_ops::{self, COUNTED_ARITHMETIC, Class, EXCLUDED_TRAFFIC};
 use super::manifest::{
-    Budget, BudgetEntry, BudgetManifest, MANIFEST_SCHEMA_VERSION, Measured, validate,
+    self, Budget, BudgetEntry, BudgetManifest, Comparison, EntryRoot, MANIFEST_SCHEMA_VERSION,
+    Measured, Parity, ReferenceGate, ReferenceGenerator, validate,
 };
 use super::symbols::{
     DOUBLE_LIBM_FUNCTIONS, ObjectSymbols, Reason, classify, parse_undefined, scan,
 };
 use super::toolchain::{ArmToolchain, REQUIRED_TOOLS, TOOLCHAIN_UNUSABLE_HEADLINE};
 use super::verdict::{Metrics, judge};
+use super::{comparison, parity};
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -62,8 +66,155 @@ fn entry(budget: Budget) -> BudgetEntry {
         entry_point: "Vehicles/package.mo".to_string(),
         target: "embedded-c-galec".to_string(),
         why: "coverage".to_string(),
+        entry_root: EntryRoot::Models,
         budget,
+        parity: None,
+        comparison: None,
     }
+}
+
+fn manifest_with(entries: Vec<BudgetEntry>) -> BudgetManifest {
+    BudgetManifest {
+        schema_version: MANIFEST_SCHEMA_VERSION,
+        ceiling_policy: "fall-only".to_string(),
+        fp_ops_policy: "counts arithmetic, fall-only".to_string(),
+        entries,
+    }
+}
+
+const DIGEST_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DIGEST_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn pin() -> Parity {
+    Parity {
+        driver: "infra/verification/fixtures/dpc/parity.c".to_string(),
+        driver_sha256: DIGEST_A.to_string(),
+        output_sha256: DIGEST_B.to_string(),
+        reference: "casadi-mx 3.7.2 reproduces these bytes".to_string(),
+    }
+}
+
+fn observed(driver_sha256: &str, output_sha256: &str) -> parity::Observed {
+    parity::Observed {
+        driver_sha256: driver_sha256.to_string(),
+        output_sha256: output_sha256.to_string(),
+        command_line: "cc driver.c".to_string(),
+    }
+}
+
+fn reference_generator(
+    generator: &str,
+    text_bytes: u64,
+    gate: ReferenceGate,
+) -> ReferenceGenerator {
+    ReferenceGenerator {
+        generator: generator.to_string(),
+        version: "1".to_string(),
+        artifact_sha256: vec![("generated.c".to_string(), DIGEST_A.to_string())],
+        profile: "gcc -Os".to_string(),
+        text_bytes,
+        code_bytes: text_bytes,
+        gate,
+    }
+}
+
+fn compared(references: Vec<ReferenceGenerator>) -> Comparison {
+    Comparison {
+        fixture_sha256: DIGEST_A.to_string(),
+        arithmetic: "binary32".to_string(),
+        measure: "Berkeley object text".to_string(),
+        references,
+    }
+}
+
+/// The pin passes when both digests match what the driver produced.
+#[test]
+fn matching_results_pass_the_parity_pin() {
+    assert!(parity::judge(&pin(), &observed(DIGEST_A, DIGEST_B)).is_empty());
+}
+
+/// Red control: different output bits fail the row, naming both digests.
+#[test]
+fn different_binary32_results_fail_the_parity_pin() {
+    let findings = parity::judge(&pin(), &observed(DIGEST_A, DIGEST_A));
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].contains("binary32 results differ"));
+    assert!(findings[0].contains(DIGEST_B));
+}
+
+/// Red control: an edited driver is an edited pin, not a passing run.
+#[test]
+fn an_edited_driver_fails_the_parity_pin() {
+    let findings = parity::judge(&pin(), &observed(DIGEST_B, DIGEST_B));
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.contains("parity driver"))
+    );
+}
+
+/// A held bound passes and reports the size ratio; an open target is printed
+/// but does not fail the row.
+#[test]
+fn a_held_bound_passes_and_an_open_target_is_reported() {
+    let judged = comparison::judge(
+        &compared(vec![
+            reference_generator("symforce", 647_356, ReferenceGate::Bound),
+            reference_generator("casadi-mx", 3_843, ReferenceGate::Target),
+        ]),
+        4_452,
+    );
+    assert!(judged.findings.is_empty());
+    assert!(judged.notes[0].starts_with("below symforce"));
+    assert!(judged.notes[0].contains("size ratio 0.0069"));
+    assert!(judged.notes[1].starts_with("target: casadi-mx"));
+    assert!(judged.notes[1].contains("size ratio 1.1585"));
+}
+
+/// Red control: an artifact that grows to a bound's size fails the row.
+#[test]
+fn reaching_a_bound_fails_the_row() {
+    let judged = comparison::judge(
+        &compared(vec![reference_generator(
+            "casadi-sx",
+            4_000,
+            ReferenceGate::Bound,
+        )]),
+        4_452,
+    );
+    assert_eq!(judged.findings.len(), 1);
+    assert!(judged.findings[0].contains("at or above the recorded size of casadi-sx"));
+}
+
+/// A reached target asks to be recorded as a bound rather than passing silently.
+#[test]
+fn a_reached_target_asks_to_be_recorded() {
+    let judged = comparison::judge(
+        &compared(vec![reference_generator(
+            "casadi-mx",
+            5_000,
+            ReferenceGate::Target,
+        )]),
+        4_452,
+    );
+    assert!(judged.findings.is_empty());
+    assert!(judged.notes[0].starts_with("target reached, record it as `bound`"));
+}
+
+/// A comparison row must pin its results and name a repository fixture.
+#[test]
+fn a_comparison_without_a_parity_pin_is_refused() {
+    let mut row = entry(budget(66_000, 61_900, 1_200));
+    row.entry_root = EntryRoot::Repository;
+    row.comparison = Some(compared(vec![reference_generator(
+        "casadi-mx",
+        1,
+        ReferenceGate::Target,
+    )]));
+    let error = manifest::validate(&manifest_with(vec![row.clone()])).unwrap_err();
+    assert!(format!("{error:#}").contains("must also pin its binary32 results"));
+    row.parity = Some(pin());
+    manifest::validate(&manifest_with(vec![row])).unwrap();
 }
 
 /// One translation unit weighing `text_bytes` and carrying `fp_ops` arithmetic

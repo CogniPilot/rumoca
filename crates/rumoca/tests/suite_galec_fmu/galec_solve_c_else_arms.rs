@@ -61,10 +61,10 @@ fn block() -> Block {
         &mut spans,
     );
     let inner = Spanned {
-        node: Statement::If(IfStatement {
-            branches: vec![inner_first, inner_elseif],
-            else_body: Some(vec![assign("w", Expression::Real(4.0), &mut spans)]),
-        }),
+        node: Statement::If(IfStatement::new(
+            vec![inner_first, inner_elseif],
+            Some(vec![assign("w", Expression::Real(4.0), &mut spans)]),
+        )),
         span: spans.next(),
     };
     let outer_first = branch(
@@ -73,10 +73,7 @@ fn block() -> Block {
         &mut spans,
     );
     let outer = Spanned {
-        node: Statement::If(IfStatement {
-            branches: vec![outer_first],
-            else_body: Some(vec![inner]),
-        }),
+        node: Statement::If(IfStatement::new(vec![outer_first], Some(vec![inner]))),
         span: spans.next(),
     };
     let once = Spanned {

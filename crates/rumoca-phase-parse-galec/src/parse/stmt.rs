@@ -143,10 +143,7 @@ fn if_statement(ast: &g::IfStatement) -> anyhow::Result<IfStatement> {
         .if_statement_opt
         .as_ref()
         .map(|opt| statements(opt.if_statement_opt_list.iter().map(|s| &s.statement)));
-    Ok(IfStatement {
-        branches,
-        else_body,
-    })
+    Ok(IfStatement::new(branches, else_body))
 }
 
 /// `for_loop : 'for' bounded_iteration 'loop' { stmt } 'end' 'for'`.

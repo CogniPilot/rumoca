@@ -19,7 +19,8 @@ fn block(edges: &[&[usize]], roots: &[usize]) -> solve::SolveAlgorithmBlock {
         solve::SolveRealFormat::Binary32,
         solve::SolveIntegerDomain::construct(i32::MIN.into(), i32::MAX.into()).unwrap(),
     );
-    let mut table = solve::SolvePureCallTable::builder(profile);
+    let mut table =
+        solve::SolvePureCallTable::builder_with_forms(profile, solve::SolvePureCallForms::Primal);
     let mut ids = Vec::new();
     for (index, callees) in edges.iter().enumerate() {
         let id = table

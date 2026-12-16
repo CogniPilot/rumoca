@@ -22,9 +22,9 @@ pub(super) use digest::content_digest;
 mod tests;
 
 use super::{
-    ProgramSlot, SolveArithmeticProfile, SolveProgramConstructionError, SolvePureCallOwnerId,
-    SolvePureCallTable, SolveScalarType, SolveSlotAccess, SolveSlotId, SolveStorageClass,
-    SolveValueType, TypedProgram, TypedProgramBuilder,
+    ProgramSlot, SolveArithmeticProfile, SolveProgramConstructionError, SolvePureCallForms,
+    SolvePureCallOwnerId, SolvePureCallTable, SolveScalarType, SolveSlotAccess, SolveSlotId,
+    SolveStorageClass, SolveValueType, TypedProgram, TypedProgramBuilder,
 };
 use rumoca_core::Span;
 use serde::Serialize;
@@ -262,6 +262,11 @@ pub enum SolveAlgorithmBlockConstructionError {
     DuplicateSource { provenance: Span },
     /// The function table's arithmetic is not the block's.
     FunctionTableProfile,
+    /// The function table derives directional owners. A block's functions
+    /// are issued primal: nothing that executes or prints a block
+    /// differentiates them, so the same package and profile always issue
+    /// the same block and digest.
+    FunctionTableForms,
     /// Function sources do not pair one-to-one with the table's owners, or one
     /// names something other than a function.
     FunctionSources,
@@ -281,6 +286,7 @@ impl SolveAlgorithmBlockConstructionError {
             | Self::StatusBindingUnknownOwner { .. }
             | Self::LocalSourceCount { .. }
             | Self::FunctionTableProfile
+            | Self::FunctionTableForms
             | Self::FunctionSources
             | Self::EscapeNotSignalStatus { .. } => None,
             Self::UnsupportedBlockStorage { provenance }
@@ -324,6 +330,9 @@ impl std::fmt::Display for SolveAlgorithmBlockConstructionError {
             }
             Self::FunctionTableProfile => {
                 formatter.write_str("function table arithmetic differs from the block's")
+            }
+            Self::FunctionTableForms => {
+                formatter.write_str("a block's function table derives directional owners")
             }
             Self::StatusBinding { .. } => formatter
                 .write_str("a function status binding does not match its owner's status channels"),
@@ -377,7 +386,11 @@ impl SolveAlgorithmBlock {
             arithmetic,
             slots,
             SolveBlockFunctions {
-                table: SolvePureCallTable::builder(arithmetic).finish(),
+                table: SolvePureCallTable::builder_with_forms(
+                    arithmetic,
+                    SolvePureCallForms::Primal,
+                )
+                .finish(),
                 sources: Vec::new(),
                 status_bindings: Vec::new(),
             },
@@ -422,6 +435,9 @@ impl SolveAlgorithmBlock {
         } = functions;
         if functions.arithmetic() != arithmetic {
             return Err(SolveAlgorithmBlockConstructionError::FunctionTableProfile);
+        }
+        if functions.forms() != SolvePureCallForms::Primal {
+            return Err(SolveAlgorithmBlockConstructionError::FunctionTableForms);
         }
         if function_sources.len() != functions.owners().len()
             || function_sources

@@ -129,7 +129,7 @@ impl std::fmt::Display for TypeMismatchDetail {
 /// GALEC language errors with stable `EG0xx` codes.
 ///
 /// Structural closure emits EG001–EG009 before the six semantic analyses add
-/// EG010–EG040. Every finding reuses [`Location`].
+/// EG010–EG042. Every finding reuses [`Location`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum GalecError {
     /// GAL-019 / trap T7: only finite Real literals have a conformant
@@ -346,6 +346,11 @@ pub enum GalecError {
     #[error("{location}: bounded-selection correlation differs from its GALEC expansion [EG041]")]
     InvalidBoundedSelectionCorrelation { location: Location },
 
+    /// A bounded-store correlation must remain exactly equivalent to the
+    /// conforming GALEC if-statement owned by the checked block.
+    #[error("{location}: bounded-store correlation differs from its GALEC expansion [EG042]")]
+    InvalidBoundedStoreCorrelation { location: Location },
+
     /// Control-inputs, input parameters, and loop iterators are read-only.
     #[error("{location}: illegal assignment to {kind} `{name}` [EG033]")]
     WriteToReadOnly {
@@ -434,6 +439,7 @@ impl GalecError {
             Self::StatefulCallNotIsolated { .. } => "EG031",
             Self::StatefulCallInIfExpression { .. } => "EG032",
             Self::InvalidBoundedSelectionCorrelation { .. } => "EG041",
+            Self::InvalidBoundedStoreCorrelation { .. } => "EG042",
             Self::WriteToReadOnly { .. } => "EG033",
             Self::UnknownSignal { .. } => "EG034",
             Self::TooManyUserSignals { .. } => "EG035",
@@ -482,6 +488,7 @@ impl GalecError {
             | Self::StatefulCallNotIsolated { location, .. }
             | Self::StatefulCallInIfExpression { location, .. }
             | Self::InvalidBoundedSelectionCorrelation { location }
+            | Self::InvalidBoundedStoreCorrelation { location }
             | Self::WriteToReadOnly { location, .. }
             | Self::UnknownSignal { location, .. }
             | Self::TooManyUserSignals { location, .. }

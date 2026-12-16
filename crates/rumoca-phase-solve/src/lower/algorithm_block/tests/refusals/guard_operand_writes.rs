@@ -17,8 +17,8 @@ fn chain(
     branches: Vec<(Expression, Vec<Spanned<Statement>>)>,
     else_body: Option<Vec<Spanned<Statement>>>,
 ) -> Spanned<Statement> {
-    Spanned::dummy(Statement::If(IfStatement {
-        branches: branches
+    Spanned::dummy(Statement::If(IfStatement::new(
+        branches
             .into_iter()
             .map(|(condition, body)| IfBranch {
                 condition: Condition::Expression(condition),
@@ -27,7 +27,7 @@ fn chain(
             })
             .collect(),
         else_body,
-    }))
+    )))
 }
 
 fn int(value: i64) -> Expression {

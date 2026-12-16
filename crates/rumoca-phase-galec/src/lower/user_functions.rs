@@ -641,14 +641,14 @@ fn nest_function_conditional_branches(
     for branch in branches.into_iter().rev() {
         let mut statements = branch.prefix;
         statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition: gast::Condition::Expression(branch.condition),
                     body: branch.body,
                     span: branch.span,
                 }],
-                else_body: Some(fallback),
-            }),
+                Some(fallback),
+            )),
             branch.span,
         ));
         fallback = statements;
@@ -1604,10 +1604,7 @@ pub(super) fn fuse_guarded_tensor_loop(
         span,
     );
     Some(vec![gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches,
-            else_body: Some(else_body),
-        }),
+        gast::Statement::If(gast::IfStatement::new(branches, Some(else_body))),
         span,
     )])
 }
@@ -1867,6 +1864,8 @@ fn coalesce_nested_correlated_guards(
     mut statement: gast::Spanned<gast::Statement>,
 ) -> gast::Spanned<gast::Statement> {
     match &mut statement.node {
+        // A bounded store's branches are its checked expansion.
+        gast::Statement::If(value) if value.bounded_store_correlation().is_some() => {}
         gast::Statement::If(value) => {
             for branch in &mut value.branches {
                 branch.body = coalesce_correlated_guards(std::mem::take(&mut branch.body));
@@ -1917,10 +1916,10 @@ fn merge_total_guard(
         destination.body.extend(source.body);
     }
     destination_guard.fallback.extend(source_guard.fallback);
-    destination.node = gast::Statement::If(gast::IfStatement {
-        branches: destination_guard.branches,
-        else_body: Some(destination_guard.fallback),
-    });
+    destination.node = gast::Statement::If(gast::IfStatement::new(
+        destination_guard.branches,
+        Some(destination_guard.fallback),
+    ));
 }
 
 fn statements_commute(
@@ -2019,10 +2018,10 @@ fn merge_guarded_tensor_loop(
     destination_guard
         .fallback
         .push(wrap_tensor_loop(&shells, fallback));
-    destination.node = gast::Statement::If(gast::IfStatement {
-        branches: destination_guard.branches,
-        else_body: Some(destination_guard.fallback),
-    });
+    destination.node = gast::Statement::If(gast::IfStatement::new(
+        destination_guard.branches,
+        Some(destination_guard.fallback),
+    ));
     true
 }
 
@@ -2211,17 +2210,11 @@ fn split_loop_invariant_guard(
         return None;
     }
     let before = gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: before_branches,
-            else_body: before_else,
-        }),
+        gast::Statement::If(gast::IfStatement::new(before_branches, before_else)),
         statement.span,
     );
     let body = gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: body_branches,
-            else_body: body_else,
-        }),
+        gast::Statement::If(gast::IfStatement::new(body_branches, body_else)),
         statement.span,
     );
     Some(GuardPartition {

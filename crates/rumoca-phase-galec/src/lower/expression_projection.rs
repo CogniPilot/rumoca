@@ -222,14 +222,14 @@ fn selection_statements(
     let branch = branches.remove(0);
     let mut statements = branch.condition_prefix;
     statements.push(gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(branch.condition),
                 body: selection_assignment(branch.value, target, span),
                 span,
             }],
-            else_body: Some(selection_statements(branches, fallback, target, span)),
-        }),
+            Some(selection_statements(branches, fallback, target, span)),
+        )),
         span,
     ));
     statements
@@ -289,10 +289,10 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         fallback.prefix = guarded;
         if has_hoisted_statements {
             self.pending_prefix_statements.push(gast::Spanned::new(
-                gast::Statement::If(gast::IfStatement {
-                    branches: hoisted_branches,
-                    else_body: Some(fallback_before),
-                }),
+                gast::Statement::If(gast::IfStatement::new(
+                    hoisted_branches,
+                    Some(fallback_before),
+                )),
                 span,
             ));
         }
@@ -1342,8 +1342,8 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             .reduce(|lhs, rhs| gast::Expression::binary(gast::BinaryOp::Or, lhs, rhs))
             .expect("a dynamic local reference has at least one runtime index");
         self.pending_prefix_statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition: gast::Condition::Expression(invalid),
                     body: vec![gast::Spanned::new(
                         gast::Statement::Signal(vec![gast::Identifier::new(
@@ -1353,8 +1353,8 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
                     )],
                     span,
                 }],
-                else_body: None,
-            }),
+                None,
+            )),
             span,
         ));
     }

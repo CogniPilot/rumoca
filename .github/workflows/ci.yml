@@ -818,6 +818,38 @@ jobs:
       - name: Build all binaries
         run: cargo xtask verify binaries
 
+      # The embedded comparison pin: one small fixture, the same equations as
+      # CasADi and SymForce were given, compiled by the compiler this job just
+      # built and weighed by the exact cross toolchain its frozen numbers came
+      # from. Blocking: it fails when the binary32 results change, when the
+      # emitted C grows past its ceiling, or when it reaches a recorded bound
+      # size. The flight models stay off this path; the full gate takes minutes.
+      # The immutable v0.10.3 recovery checkout predates this row and its gate.
+      - name: Install the pinned ARM cross toolchain (Linux)
+        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$archive"
+          echo "597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16  $RUNNER_TEMP/$archive" |
+            sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/arm-toolchain"
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/arm-toolchain" --strip-components=1
+          rm -f -- "$RUNNER_TEMP/$archive"
+          echo "ARM_TOOLCHAIN_ROOT=$RUNNER_TEMP/arm-toolchain" >> "$GITHUB_ENV"
+
+      - name: Embedded comparison pin (Linux)
+        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask verify embedded \
+            --arm-toolchain "$ARM_TOOLCHAIN_ROOT" \
+            --only generator-comparison/discrete-process-covariance
+
       - name: Run tensor compile-scaling ratchet
         if: runner.os == 'Linux'
         run: |
