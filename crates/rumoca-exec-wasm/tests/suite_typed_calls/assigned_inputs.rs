@@ -50,19 +50,7 @@ fn state_fold(
                                 r.binary(solve::SolveBinaryOperator::Add, sum, bonus, span(1113))?;
                         }
                         if nested {
-                            // Forwarding the capture alone should cost no memory access
-                            // in either frame when the inner loop ignores it.
-                            sum = r.fold_with_assigned(
-                                domain(1, 2, 1),
-                                &[sum],
-                                &[],
-                                inputs,
-                                span(1116),
-                                |inner, _, values, _, _, results| {
-                                    let value = inner.load(values[0], span(1117))?;
-                                    inner.store(results[0], value, span(1118))
-                                },
-                            )?[0];
+                            sum = forward_state_through_nested_fold(r, sum, inputs)?;
                         }
                         r.store(outputs[0], sum, span(1114))
                     },
@@ -73,6 +61,27 @@ fn state_fold(
         .unwrap();
     let site = table.call_site(owner).unwrap();
     (table.finish(), site)
+}
+
+// Forwarding the capture alone should cost no memory access in either frame
+// when the inner loop ignores it.
+fn forward_state_through_nested_fold<'region>(
+    builder: &mut solve::TypedProgramBuilder<'region>,
+    sum: solve::ProgramRegister<'region>,
+    states: &[solve::ProgramAssignedState<'region>],
+) -> Result<solve::ProgramRegister<'region>, solve::SolveProgramConstructionError> {
+    let result = builder.fold_with_assigned(
+        domain(1, 2, 1),
+        &[sum],
+        &[],
+        states,
+        span(1116),
+        |inner, _, values, _, _, results| {
+            let value = inner.load(values[0], span(1117))?;
+            inner.store(results[0], value, span(1118))
+        },
+    )?;
+    Ok(result[0])
 }
 
 /// Loads, stores and bulk memory operations of every function of `module`.
