@@ -145,7 +145,7 @@ int main(void) {
 
 #[test]
 fn modelica_solver_trials_preserve_hybrid_fmi_lifecycle() {
-    for solver in ["dormandPrinceStep", "bogackiShampineStep"] {
+    for solver in ["DormandPrince.step", "BogackiShampine.step", "RK4.step"] {
         check_modelica_solver_lifecycle(solver);
     }
 }
@@ -159,9 +159,10 @@ package Modelica
   end Icons;
 end Modelica;
 
-model FmiHybridCompositionProbe
+partial model FmiHybridComposition
   import Fmi = Rumoca.Simulation.FMI3;
   import Solver = Rumoca.DifferentialEquations;
+  replaceable function step = Solver.DormandPrince.step constrainedby Solver.AcceptedStep;
   function derivative
     extends Fmi.ModelExchange.GetContinuousStateDerivatives;
     input Real rate;
@@ -186,8 +187,12 @@ equation
     reinit(x, 0.01);
   end when;
   (prediction,reached,,,) = Fmi.CoSimulation.proposeStep(
-    function derivative(rate=rate), function Solver.@SOLVER@(),
+    function derivative(rate=rate), function step(),
     0, {x}, 0.01, 0.01, {1e-9}, 1e-6);
+end FmiHybridComposition;
+
+model FmiHybridCompositionProbe
+  extends FmiHybridComposition(redeclare function step = Rumoca.DifferentialEquations.@SOLVER@);
 end FmiHybridCompositionProbe;
 "#;
     let model = "FmiHybridCompositionProbe";
@@ -205,6 +210,7 @@ end FmiHybridCompositionProbe;
         .expect("package the hybrid Modelica solver probe");
     let root = work.path().join(model);
     let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    assert_eq!(xml.matches("<ContinuousStateDerivative ").count(), 1);
     assert_eq!(xml.matches("<EventIndicator ").count(), 1);
     let mut driver_source = HYBRID_LIFECYCLE_DRIVER
         .replace(
@@ -225,7 +231,19 @@ end FmiHybridCompositionProbe;
     }
     let driver = root.join("driver.c");
     fs::write(&driver, driver_source).unwrap();
-    run_fmi_driver(&root, &driver, solver);
+    // Exercise inlined tensor copies with the wrapping pointer arithmetic
+    // used by the hardened Linux build, even outside its development shell.
+    let flags: &[&str] = if cfg!(target_os = "linux") {
+        &[
+            "-O2",
+            "-fno-strict-overflow",
+            "-U_FORTIFY_SOURCE",
+            "-D_FORTIFY_SOURCE=3",
+        ]
+    } else {
+        &[]
+    };
+    run_fmi_driver_with_flags(&root, &driver, solver, flags);
 }
 
 const HYBRID_LIFECYCLE_DRIVER: &str = r#"
@@ -478,12 +496,17 @@ int main(void) {
 "#;
 
 fn run_fmi_driver(root: &Path, driver: &Path, model: &str) {
+    run_fmi_driver_with_flags(root, driver, model, &[]);
+}
+
+fn run_fmi_driver_with_flags(root: &Path, driver: &Path, model: &str, flags: &[&str]) {
     let binary = root.join("driver");
     let headers =
         workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
     checked_output(
         Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .args(flags)
             .arg(format!("-I{}", headers.display()))
             .args(lifecycle::source_units(root))
             .arg(driver)

@@ -8,7 +8,6 @@ mod runtime_evidence;
 mod timing_margin;
 use serde_json::Value;
 use serde_json::json;
-use std::any::Any;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -98,16 +97,6 @@ fn runtime_ratio_stats(system_median: f64, wall_median: f64) -> MslRuntimeRatioS
             max: wall_median * 1.5,
         },
     }
-}
-
-fn panic_message(payload: &Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    if let Some(message) = payload.downcast_ref::<&'static str>() {
-        return (*message).to_string();
-    }
-    "<non-string panic payload>".to_string()
 }
 
 fn configured_phase_budgets() -> PhaseBudgets {
@@ -975,12 +964,12 @@ fn full_run_stage_gate_rejects_two_lost_compiles() {
 #[test]
 fn measurability_check_rejects_zero_total_models() {
     let summary = super::super::empty_summary(1, 0);
-    let panic = std::panic::catch_unwind(|| assert_msl_run_is_measurable(&summary))
-        .expect_err("zero-model summary must panic");
-    let message = panic_message(&panic);
+    let message = require_measurable_msl_run(&summary)
+        .unwrap_err()
+        .to_string();
     assert!(
         message.contains("total_models == 0"),
-        "unexpected panic message: {message}"
+        "unexpected error message: {message}"
     );
 }
 
@@ -988,12 +977,12 @@ fn measurability_check_rejects_zero_total_models() {
 fn measurability_check_rejects_resolve_errors() {
     let mut summary = valid_summary_template();
     summary.resolve_errors = 1;
-    let panic = std::panic::catch_unwind(|| assert_msl_run_is_measurable(&summary))
-        .expect_err("resolve-error summary must panic");
-    let message = panic_message(&panic);
+    let message = require_measurable_msl_run(&summary)
+        .unwrap_err()
+        .to_string();
     assert!(
         message.contains("resolve_errors > 0"),
-        "unexpected panic message: {message}"
+        "unexpected error message: {message}"
     );
 }
 
@@ -1012,7 +1001,7 @@ fn the_pre_comparator_check_never_aborts_on_a_simulation_collapse() {
         .map(|idx| format!("Model{idx}"))
         .collect();
 
-    assert_msl_run_is_measurable(&summary);
+    assert!(require_measurable_msl_run(&summary).is_ok());
 
     // The collapse is still rejected — by the post-comparator floor, which
     // reads the band the comparator produced rather than `sim_ok`.
@@ -1034,7 +1023,7 @@ fn the_strict_high_floor_accepts_the_transitional_architecture_reset_level() {
         .map(|idx| format!("Model{idx}"))
         .collect();
 
-    assert_msl_run_is_measurable(&summary);
+    assert!(require_measurable_msl_run(&summary).is_ok());
     assert_eq!(
         strict_high_hard_floor_reason_for(SIM_SET_LIMIT_DEFAULT, 109),
         None,

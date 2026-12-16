@@ -51,6 +51,20 @@ const LIBRARY: &str = "package P
   model UseM2 \"a start that is a parameter has that parameter's confidence\"
     M2 m(xStart = 3.0);
   end UseM2;
+  model M2Each
+    parameter Real xStart = 4.0;
+    parameter Real yStart = 5.0;
+    Real x[2](each start = xStart);
+    Real y[2](each start = yStart);
+  initial equation
+    x = y;
+  equation
+    der(x) = zeros(2);
+    der(y) = zeros(2);
+  end M2Each;
+  model UseM2Each \"the same for a start shared by the elements of an array\"
+    M2Each m(xStart = 3.0);
+  end UseM2Each;
   model UseM2Default \"left at its class defaults, the two starts tie and the first slot is solved\"
     M2 m;
   end UseM2Default;
@@ -238,6 +252,10 @@ fn a_top_level_start_modifier_is_kept_over_a_declared_start() {
 #[test]
 fn a_start_that_is_a_parameter_has_the_confidence_of_its_binding() {
     assert_eq!(initial_values("UseM2", &["m.x", "m.y"]), [3.0, 3.0]);
+    assert_eq!(
+        initial_values("UseM2Each", &["m.x[1]", "m.y[1]", "m.x[2]", "m.y[2]"]),
+        [3.0; 4]
+    );
 }
 
 #[test]

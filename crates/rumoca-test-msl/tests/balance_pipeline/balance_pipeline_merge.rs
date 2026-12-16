@@ -1330,12 +1330,21 @@ fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), St
 /// actually runs).
 #[cfg(feature = "msl-full-test")]
 #[test]
-fn test_msl_merge_and_gate() {
-    let dir = merge_shards_dir()
-        .expect("test_msl_merge_and_gate requires --merge-shards <dir> in the parity config");
-    let shards = load_shard_summaries(&dir).expect("load shard summaries");
+fn test_msl_merge_and_gate() -> Result<(), &'static str> {
+    run_msl_merge_and_gate().map_err(|error| {
+        report_merge_failure(&format!("{error:#}"));
+        "MSL merge and quality gate failed"
+    })
+}
+
+#[cfg(feature = "msl-full-test")]
+fn run_msl_merge_and_gate() -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
+    let dir = merge_shards_dir().context("MSL merge requires --merge-shards <dir>")?;
+    let shards = load_shard_summaries(&dir).map_err(anyhow::Error::msg)?;
     println!("Merging {} shards from {}", shards.len(), dir.display());
-    let merged = merge_shard_summaries(shards).expect("merge shard summaries");
+    let merged = merge_shard_summaries(shards).map_err(anyhow::Error::msg)?;
     println!(
         "Merged full set: {} models, {} sim targets, total_models {}",
         merged.model_results.len(),
@@ -1344,26 +1353,90 @@ fn test_msl_merge_and_gate() {
     );
 
     // Reuse the un-sharded write + validate + snapshot + gate sequence.
-    write_msl_results(&merged).expect("write merged msl_results.json + reports");
+    write_msl_results(&merged).context("write merged MSL results")?;
     // The comparator ran per shard; this job's comparator stage is the merge of
     // those bands. `MergedShardArtifacts` says so, so the gate reads the merged
     // reference instead of reporting "the stage never executed" — and a merge
     // that produced no readable reference still lands as "parity unmeasured".
     let parity_stage = MslParityStageOutcome::MergedShardArtifacts;
-    merge_shard_parity_artifacts(&dir, &msl_results_dir())
-        .expect("write merged OMC parity artifacts");
+    merge_shard_parity_artifacts(&dir, &msl_results_dir()).map_err(anyhow::Error::msg)?;
     write_msl_package_trace_accuracy_report(&merged)
-        .expect("write merged package trace accuracy report");
-    assert_msl_run_is_measurable(&merged);
+        .context("write merged trace accuracy report")?;
+    require_measurable_msl_run(&merged)?;
     if merged.sim_attempted > 0 {
         write_current_msl_quality_snapshot(&merged, &parity_stage)
-            .expect("write merged quality snapshot");
+            .context("write merged quality snapshot")?;
     }
-    enforce_msl_quality_gate(&merged, &parity_stage).expect("merged MSL quality gate");
+    enforce_msl_quality_gate(&merged, &parity_stage)?;
     println!(
         "Merged MSL quality gate passed ({} sim_ok / {} attempted; sim_ok is completion, never parity)",
         merged.sim_ok, merged.sim_attempted
     );
+    Ok(())
+}
+
+#[cfg(feature = "msl-full-test")]
+fn report_merge_failure(message: &str) {
+    eprintln!("\nMSL merge and quality gate failed\n{message}");
+    let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
+        return;
+    };
+    if let Some(first_reason) = message.lines().next() {
+        let first_reason = first_reason.replace('%', "%25").replace('\r', "%0D");
+        println!("::error title=MSL merge and quality gate::{first_reason}");
+    }
+    if let Err(error) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| {
+            std::io::Write::write_all(&mut file, merge_failure_summary(message).as_bytes())
+        })
+    {
+        eprintln!("Could not write the MSL failure to the GitHub Actions summary: {error}");
+    }
+}
+
+#[cfg(feature = "msl-full-test")]
+fn merge_failure_summary(message: &str) -> String {
+    let reasons: String = message
+        .lines()
+        .map(|line| {
+            let escaped = line
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!("<li>{escaped}</li>\n")
+        })
+        .collect();
+    format!(
+        "\n### MSL merge and quality gate failed\n\n<ul>\n{reasons}</ul>\n\nSee the merge step log and the MSL compatibility report artifact for the full evidence.\n"
+    )
+}
+
+#[cfg(feature = "msl-full-test")]
+#[test]
+fn merge_failure_summary_shows_every_reason_as_text() {
+    let summary = merge_failure_summary("A: share 0.53 > 0.50\nB: lost <trace> & status");
+    assert!(summary.contains("### MSL merge and quality gate failed"));
+    assert!(
+        summary.contains(
+            "<li>A: share 0.53 &gt; 0.50</li>\n<li>B: lost &lt;trace&gt; &amp; status</li>"
+        )
+    );
+}
+
+#[cfg(feature = "msl-full-test")]
+#[test]
+fn merge_failure_summary_reports_unmeasurable_runs() {
+    let mut merged = super::empty_summary(1, 0);
+    let error = require_measurable_msl_run(&merged).unwrap_err();
+    assert!(merge_failure_summary(&error.to_string()).contains("total_models == 0"));
+
+    merged.total_models = 1;
+    merged.resolve_errors = 3;
+    let error = require_measurable_msl_run(&merged).unwrap_err();
+    assert!(merge_failure_summary(&error.to_string()).contains("3 resolve errors"));
 }
 
 /// After `verify msl-remeasure` replaced re-measured rows in a shard's

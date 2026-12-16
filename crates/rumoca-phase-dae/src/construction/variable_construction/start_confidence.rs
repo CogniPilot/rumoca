@@ -43,10 +43,20 @@ fn parameter_chain_level(flat: &flat::Model, expression: &Expression) -> Option<
 }
 
 /// The parameter or constant `expression` names, when it is nothing else.
+/// A start shared by the elements of an array, `each start = p`, is
+/// `fill(p, n)` in Flat and names `p` the same way.
 fn exact_parameter<'flat>(
     flat: &'flat flat::Model,
     expression: &Expression,
 ) -> Option<&'flat flat::Variable> {
+    let expression = match expression {
+        Expression::BuiltinCall {
+            function: rumoca_core::BuiltinFunction::Fill,
+            args,
+            ..
+        } => args.first()?,
+        _ => expression,
+    };
     let Expression::VarRef {
         name, subscripts, ..
     } = expression

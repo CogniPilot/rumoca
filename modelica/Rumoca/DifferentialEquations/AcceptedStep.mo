@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.DifferentialEquations;
 partial function AcceptedStep "One accepted numerical step and its continuous extension"
-  input RightHandSide f;
-  input Real t(unit="s");
-  input Real x[:];
+  input RightHandSide f "Derivative function supplied by the caller";
+  input Real t(unit="s") "Time at the last accepted state";
+  input Real x[:] "Last accepted state";
   input Real h(unit="s") "Positive trial duration bounded by the next hard stop";
   input Real atol[size(x,1)] "Absolute tolerances in the respective state units";
   input Real rtol "Relative tolerance";
-  input Integer maxTrials(min=1)=32;
-  output Real xNext[size(x,1)];
+  input Integer maxTrials(min=1) = 32;
+  output Real xNext[size(x, 1)] "Candidate endpoint, or x when the step fails";
   output Real acceptedStep(unit="s") "Zero when no trial was accepted";
-  output Real suggestedStep(unit="s");
+  output Real suggestedStep(unit="s") "Suggested duration of the next trial";
   output Real dense[size(x,1),4] "Coefficients for interpolateStep";
 end AcceptedStep;

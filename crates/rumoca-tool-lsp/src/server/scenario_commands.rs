@@ -570,9 +570,7 @@ fn render_manifest_target(
         TargetTemplateIr::AlgorithmCode | TargetTemplateIr::AlgorithmBlock => {
             render_algorithm_code_source_files(bundle, manifest, compiled, model)
         }
-        TargetTemplateIr::Fmi => {
-            render_fmi_target_files(bundle, manifest, compiled.dae.as_ref(), model)
-        }
+        TargetTemplateIr::Fmi => render_fmi_target_files(bundle, manifest, compiled, model),
         TargetTemplateIr::Flat | TargetTemplateIr::Ast => {
             return Err(format!("{:?} IR", manifest.ir));
         }
@@ -597,7 +595,7 @@ struct FmiArtifact {
 fn render_fmi_target_files(
     source: &impl TargetTemplateSource,
     manifest: &TargetManifest,
-    dae: &rumoca_compile::compile::Dae,
+    compiled: &rumoca_compile::compile::DaeCompilationResult,
     model_name: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
     ensure_target_has_rendered_files(manifest)?;
@@ -605,13 +603,22 @@ fn render_fmi_target_files(
         .capabilities
         .as_ref()
         .context("FMI target manifest must declare a [capabilities] table")?;
-    let component =
-        rumoca_sim::lower_fmi_component(dae).context("Construct checked FMI component")?;
+    let component = rumoca_sim::lower_fmi_component(compiled.dae.as_ref())
+        .context("Construct checked FMI component")?;
     validate_solve_target_capabilities(component.problem(), manifest, capabilities)?;
     let c_profile = component
         .into_codegen_view()
         .try_c()
         .context("Project checked FMI component for a storage-backed target")?;
+    let c_profile = if manifest
+        .files
+        .iter()
+        .any(|file| file.path == rumoca_core::simulation_terminal::TERMINALS_FILE)
+    {
+        c_profile.with_terminal_declarations(&compiled.flat.terminal_declarations)?
+    } else {
+        c_profile
+    };
     let renderer = SolveTemplateRenderer::new_owned_with_fmi(c_profile)?;
     let artifact = FmiArtifact {
         generated_at: time::OffsetDateTime::now_utc()
@@ -631,26 +638,27 @@ fn render_fmi_target_files(
         Some(package) => render(&package.root)?.trim().to_string(),
         None => String::new(),
     };
-    manifest
-        .files
-        .iter()
-        .map(|file| {
-            let path = render(&file.path)
-                .with_context(|| format!("Render target output path '{}'", file.path))?;
-            let template = source.template_source(&file.template)?;
-            let content = render(template.as_ref())
-                .with_context(|| format!("Render target template '{}'", file.template))?;
-            let path = path.trim();
-            Ok(RenderedTargetFile {
-                path: if root.is_empty() {
-                    path.to_string()
-                } else {
-                    format!("{root}/{path}")
-                },
-                content,
-            })
-        })
-        .collect()
+    let mut files = Vec::with_capacity(manifest.files.len());
+    for file in &manifest.files {
+        let path = render(&file.path)
+            .with_context(|| format!("Render target output path '{}'", file.path))?;
+        let template = source.template_source(&file.template)?;
+        let content = render(template.as_ref())
+            .with_context(|| format!("Render target template '{}'", file.template))?;
+        if !file.emits(&content) {
+            continue;
+        }
+        let path = path.trim();
+        files.push(RenderedTargetFile {
+            path: if root.is_empty() {
+                path.to_string()
+            } else {
+                format!("{root}/{path}")
+            },
+            content,
+        });
+    }
+    Ok(files)
 }
 
 fn scenario_task_from_json(value: Option<&Value>) -> Option<ScenarioTask> {

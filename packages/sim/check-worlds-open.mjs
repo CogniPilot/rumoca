@@ -13,14 +13,16 @@ import {stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {extname, join, normalize, resolve, sep} from 'node:path';
+import {generatedRoots} from './site.mjs';
 
 const {chromium, firefox} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const target = process.argv[2];
 if (!target) throw new Error('Usage: node packages/sim/check-worlds-open.mjs SITE_FOLDER|SITE_URL');
 const bound = Number(process.env.SIM_SMOKE_TIMEOUT_MS ?? 60000);
 const engines = (process.env.SIM_SMOKE_BROWSERS ?? 'chromium,firefox').split(',');
-// Ocean's worlds by their runtime; `city` opens City's runtime and steps it.
-const worlds = (process.env.SIM_SMOKE_WORLDS ?? 'sailing,flight,city').split(',');
+// These archive entries use separate viewers or contain no world worker.
+const oceanWorlds = generatedRoots.filter(root => !['microduck', 'electrode', 'network-config.json'].includes(root));
+const worlds = (process.env.SIM_SMOKE_WORLDS ?? [...oceanWorlds, 'city'].join(',')).split(',');
 const launch = {chromium: () => chromium.launch(), firefox: () => firefox.launch()};
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
@@ -63,9 +65,19 @@ async function visit(context, page, label) {
     results[world] = await tab.evaluate(async ([world, bound]) => {
       const abort = new AbortController();
       const started = performance.now();
-      const opening = world === 'city'
-        ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(city => city.openRuntime()).then(({session}) => session.step(0.02))
-        : import(new URL('world-view.mjs', location.href).href).then(view => view.openWorld(world, 0.45, 0, 1, {signal: abort.signal}));
+      const raceCourse = world.startsWith('race-');
+      const mode = raceCourse ? world.slice(5) : world;
+      const opening = mode === 'city'
+        ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(async city => {
+          const {session} = await city.openRuntime();
+          try {
+            session.step(0.02);
+          } finally {
+            session.free();
+          }
+        })
+        : import(new URL('world-view.mjs', location.href).href).then(view =>
+          view.openWorld(mode, 0.45, 0, 1, {signal: abort.signal, raceCourse}));
       const outcome = await Promise.race([
         opening.then(() => 'open', error => `error: ${error?.message ?? error}`),
         new Promise(done => setTimeout(() => done('timeout'), bound)),

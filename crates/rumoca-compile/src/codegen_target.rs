@@ -279,6 +279,9 @@ pub struct TargetFile {
     /// documented on [`TargetPartial`].
     pub shared_as: Option<String>,
     pub mode: Option<String>,
+    /// An empty content render means the optional package entry is absent.
+    #[serde(default)]
+    pub omit_if_empty: bool,
     /// Stable logical identity of this rendered file within the target
     /// (contract §4a). Only files a checksum edge points at (`of = <id>`)
     /// need one; the identity is keyed off `id`, never the templated `path`,
@@ -295,6 +298,12 @@ pub struct TargetFile {
     /// Render this entry once per item of a template-context collection
     /// instead of once ([`TargetFileEach`]); `ir = "dae"` targets only.
     pub each: Option<TargetFileEach>,
+}
+
+impl TargetFile {
+    pub fn emits(&self, content: &str) -> bool {
+        !self.omit_if_empty || !content.is_empty()
+    }
 }
 
 /// One consumer-declared checksum edge: "embed the producer `of`'s SHA-1
@@ -843,6 +852,9 @@ pub fn render_dae_target_files(
             let content =
                 render_dae_target_str(dae, &bind_template(&binding, template.as_ref()), model_name)
                     .with_context(|| format!("Render target template '{}'", file.template))?;
+            if !file.emits(&content) {
+                continue;
+            }
             files.push(RenderedTargetFile {
                 path: path.trim().to_string(),
                 content,

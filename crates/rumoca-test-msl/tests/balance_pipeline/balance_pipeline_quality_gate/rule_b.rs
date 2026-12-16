@@ -148,11 +148,12 @@ pub(super) fn normalize_certification(
     shards: &BTreeMap<String, u32>,
     budgets: PhaseBudgets,
     runners: &ShardRunners,
-) {
+) -> HashMap<String, TimingMarginEntry> {
     let results = results
         .iter()
         .map(|result| (result.model_name.as_str(), result))
         .collect::<HashMap<_, _>>();
+    let mut measured = HashMap::new();
     for (model, state) in states.iter_mut() {
         // Every Simulated model carries its shard's speed, so its Sim time can
         // be read in the frame whatever its band; only a strict-high one is
@@ -171,6 +172,10 @@ pub(super) fn normalize_certification(
         match speed {
             Ok(speed) => {
                 state.stage_seconds.speed = Some(speed);
+                if !strict_high {
+                    state.certified = false;
+                    continue;
+                }
                 let result = results.get(model.as_str()).copied();
                 // A Sim stage judged on its charge-free time (its run's
                 // control held on a charging class) is certified on it too:
@@ -184,10 +189,14 @@ pub(super) fn normalize_certification(
                 });
                 let budgets =
                     slowdown.map_or(budgets, |slowdown| budgets.with_simulation_factor(slowdown));
-                state.certified = strict_high
-                    && result
-                        .and_then(|result| budgets.worst_share_at(result, speed))
-                        .is_some_and(|worst| worst.budget_share <= CERTIFICATION_TIMING_MARGIN);
+                let worst = result.and_then(|result| budgets.worst_share_at(result, speed));
+                state.certified = worst
+                    .as_ref()
+                    .is_some_and(|worst| worst.budget_share <= CERTIFICATION_TIMING_MARGIN);
+                if let Some(mut worst) = worst {
+                    worst.speed = Some(speed);
+                    measured.insert(model.clone(), worst);
+                }
             }
             Err(why) => {
                 state.certified = false;
@@ -195,6 +204,7 @@ pub(super) fn normalize_certification(
             }
         }
     }
+    measured
 }
 
 /// The certified roster and the timing-margin roster, derived from the
@@ -204,6 +214,7 @@ fn rosters_from_states(
     states: &ModelStates,
     results: &[MslModelResult],
     budgets: PhaseBudgets,
+    measured: &HashMap<String, TimingMarginEntry>,
 ) -> (IndexSet<String>, IndexMap<String, TimingMarginEntry>) {
     let results = results
         .iter()
@@ -220,9 +231,11 @@ fn rosters_from_states(
             continue;
         }
         let timing = &state.stage_seconds;
-        let worst = results
-            .get(model.as_str())
-            .and_then(|result| budgets.worst_share_at(result, timing.speed.unwrap_or(1.0)));
+        let worst = measured.get(model).cloned().or_else(|| {
+            results
+                .get(model.as_str())
+                .and_then(|result| budgets.worst_share_at(result, timing.speed.unwrap_or(1.0)))
+        });
         let (phase, budget_share) = worst.map_or(("unmeasured".to_string(), 0.0), |worst| {
             (worst.phase, worst.budget_share)
         });
@@ -279,6 +292,7 @@ fn decided_states_and_rosters(
     current: &serde_json::Value,
     judged_against: &serde_json::Value,
     evidence_root: &Path,
+    measured: &HashMap<String, TimingMarginEntry>,
 ) -> io::Result<(
     ModelStates,
     IndexSet<String>,
@@ -287,7 +301,7 @@ fn decided_states_and_rosters(
     let states = carried_states(current, judged_against, &states, evidence_root)
         .map_err(io::Error::other)?
         .unwrap_or(states);
-    let (certified, held) = rosters_from_states(&states, results, budgets);
+    let (certified, held) = rosters_from_states(&states, results, budgets, measured);
     Ok((states, certified, held))
 }
 
@@ -335,11 +349,11 @@ pub(super) fn insert_normalized_certification(
         budgets,
         &runners,
     );
-    normalize_certification(
+    let measured = normalize_certification(
         &mut states,
         &summary.model_results,
         gauge.as_ref().map_err(|why| why.as_str()),
-        &model_shards(&reference),
+        &shards,
         budgets,
         &runners,
     );
@@ -352,6 +366,7 @@ pub(super) fn insert_normalized_certification(
         &serde_json::Value::Object(root.clone()),
         promoted.as_ref().unwrap_or(&own),
         &msl_workspace_root(),
+        &measured,
     )?;
     let to_value = |value: serde_json::Result<serde_json::Value>| {
         value.map_err(|error| {
@@ -489,7 +504,7 @@ mod tests {
         timings: &[OmcTiming],
         references: &BTreeMap<String, f64>,
         shards: &[(&str, u32)],
-    ) {
+    ) -> HashMap<String, TimingMarginEntry> {
         let shards = shards.iter().map(|(m, s)| (m.to_string(), *s)).collect();
         let gauge = SpeedGauge::new(timings, references);
         normalize_certification(
@@ -499,7 +514,7 @@ mod tests {
             &shards,
             budgets(),
             &ShardRunners::default(),
-        );
+        )
     }
 
     #[test]
@@ -686,14 +701,14 @@ mod tests {
             ("Slow".to_string(), strict_high()),
         ]);
         let results = [result("Cauer", 42.9), result("Slow", 80.0)];
-        judged(
+        let measured = judged(
             &mut states,
             &results,
             &calibrated(3, 2.46),
             &references,
             &[("Cauer", 3), ("Slow", 3)],
         );
-        let (certified, held) = rosters_from_states(&states, &results, budgets());
+        let (certified, held) = rosters_from_states(&states, &results, budgets(), &measured);
         let expected = states
             .iter()
             .filter(|(_, state)| state.certified)
@@ -722,7 +737,7 @@ mod tests {
         let results = [result("Cauer", 42.9), result("Slow", 80.0)];
         // Shard 3 ran at 2.46 of the frame: Cauer is within its margin there
         // and Slow is not.
-        judged(
+        let measured = judged(
             &mut states,
             &results,
             &calibrated(3, 2.46),
@@ -755,6 +770,7 @@ mod tests {
             &snapshot(&states),
             &baseline,
             Path::new("."),
+            &measured,
         )
         .unwrap();
         assert_eq!(certified, IndexSet::from(["Slow".to_string()]));
@@ -925,7 +941,11 @@ mod tests {
     fn lightning_on_the_xeon(
         control: Result<rumoca_msl_quality::class_cost::FlushedControl, &str>,
         runners: &ShardRunners,
-    ) -> (rumoca_msl_quality::Transition, Option<String>) {
+    ) -> (
+        rumoca_msl_quality::Transition,
+        Option<String>,
+        Option<TimingMarginEntry>,
+    ) {
         use rumoca_msl_quality::{ReviewedChanges, transitions};
         let timings = calibrated(1, 1.0);
         let references = bootstrap_references(&timings).unwrap();
@@ -958,7 +978,7 @@ mod tests {
             budgets(),
             runners,
         );
-        normalize_certification(
+        let measured = normalize_certification(
             &mut states,
             &results,
             Ok(&gauge),
@@ -966,6 +986,7 @@ mod tests {
             budgets(),
             runners,
         );
+        let (_, mut held) = rosters_from_states(&states, &results, budgets(), &measured);
         let mut before = strict_high();
         before.certified_at = Some(1.0);
         let before = ModelStates::from([("M".to_string(), before)]);
@@ -975,6 +996,7 @@ mod tests {
         (
             transition,
             states["M"].stage_seconds.timing_inconclusive.clone(),
+            held.shift_remove("M"),
         )
     }
 
@@ -991,6 +1013,18 @@ mod tests {
             lightning_on_the_xeon(Ok(flushed(67_526, 20.0)), &runners(245.0)).0,
             Transition::Unchanged
         );
+    }
+
+    #[test]
+    fn timing_margin_reports_the_same_charge_free_share_that_certification_used() {
+        use rumoca_msl_quality::Transition;
+        let (transition, _, margin) =
+            lightning_on_the_xeon(Ok(flushed(67_526, 24.0)), &runners(245.0));
+        assert_eq!(transition, Transition::Regressed(Regression::Uncertified));
+        let margin = margin.unwrap();
+        assert_eq!(margin.phase, "Sim");
+        let expected = 24.0 * 68_244.0 / 67_526.0 / 45.0;
+        assert!((margin.budget_share - expected).abs() < 1e-12);
     }
 
     /// A slowdown of rumoca shows in the flushed time too: the stage drops.
@@ -1015,7 +1049,7 @@ mod tests {
                 "did not run: the deadline passed",
             ),
         ] {
-            let (transition, why) = lightning_on_the_xeon(control, &runners(245.0));
+            let (transition, why, _) = lightning_on_the_xeon(control, &runners(245.0));
             assert_eq!(transition, Transition::Inconclusive("watchdog kill"));
             // The state names why, so the reason reaches the output.
             let why = why.expect("an inconclusive stage says why");

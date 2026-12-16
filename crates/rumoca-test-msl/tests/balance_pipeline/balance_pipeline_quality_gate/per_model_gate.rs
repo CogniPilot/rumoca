@@ -12,7 +12,9 @@
 //! and exception-file checks still apply.
 
 use super::*;
-use rumoca_msl_quality::snapshot::{crossed_links, has_old_side, judge_snapshot};
+use rumoca_msl_quality::snapshot::{
+    crossed_links, has_old_side, judge_snapshot_with_certification_detail,
+};
 use rumoca_msl_quality::{
     ACCURACY_STATEMENT_FILE, ModelStates, PerModelVerdict, ReviewedChanges, sha256_hex,
     stale_stage_drops, statement_baseline_key,
@@ -95,13 +97,14 @@ pub(super) fn per_model_verdict_at(
         )));
     }
     let statement = read_accuracy_statement(statement_path)?;
-    let mut verdict = judge_snapshot(
+    let mut verdict = judge_snapshot_with_certification_detail(
         &current,
         &baseline,
         &sha256_hex(&baseline_bytes),
         &crossed,
         statement.as_deref(),
         evidence_root,
+        |model| certification_timing_detail(&current, model),
     )
     .map_err(io::Error::other)?;
     if let Some(verdict) = verdict.as_mut() {
@@ -120,23 +123,36 @@ pub(super) fn per_model_verdict_at(
     Ok(verdict)
 }
 
+fn certification_timing_detail(current: &serde_json::Value, model: &str) -> Option<String> {
+    let timing: TimingMarginEntry =
+        serde_json::from_value(current.get("timing_margin_models")?.get(model)?.clone()).ok()?;
+    let speed = timing.speed?;
+    (timing.inconclusive.is_none() && timing.budget_share > CERTIFICATION_TIMING_MARGIN).then(|| {
+        let phase = if timing.phase == "Sim" { "Simulation" } else { &timing.phase };
+        format!(
+            "{phase} exceeded the certification timing margin (normalized budget share {:.6}, allowed at most {CERTIFICATION_TIMING_MARGIN:.2}, runner speed {speed:.6})",
+            timing.budget_share
+        )
+    })
+}
+
 /// The gate's failure under the per-model rule, after the parity and context
 /// checks every run must pass, and with the checks transitions do not replace.
-pub(super) fn per_model_gate_failure_message(
+pub(super) fn per_model_gate_failure_reasons(
     gate_input: MslQualityGateInput<'_>,
     baseline: &MslQualityBaseline,
     measurement: &MslParityMeasurement,
     verdict: &PerModelVerdict,
-) -> Option<String> {
+) -> Vec<String> {
     if let Some(reason) = measurement.gate_failure_reason() {
-        return Some(reason);
+        return vec![reason];
     }
     let parity_input = measurement.gate_input();
     if let Some(reason) = msl_quality_context_mismatch_reason(gate_input, baseline, parity_input) {
-        return Some(format!(
+        return vec![format!(
             "MSL quality baseline context mismatch: {reason}. Update {} only with explicit review approval",
             MSL_QUALITY_BASELINE_FILE_REL
-        ));
+        )];
     }
     for line in verdict.report.iter().chain(&verdict.improvements) {
         println!("MSL per-model: {line}");
@@ -151,7 +167,7 @@ pub(super) fn per_model_gate_failure_message(
     push_tensor_preservation_regression_reasons(&mut reasons, gate_input, baseline);
     push_trace_soundness_reasons(&mut reasons, gate_input, baseline, parity_input);
     push_runtime_ratio_regression_reasons(&mut reasons, baseline, parity_input);
-    (!reasons.is_empty()).then(|| reasons.join("; "))
+    reasons
 }
 
 #[cfg(test)]
@@ -256,6 +272,29 @@ mod tests {
         files.write("current.json", &snapshot(None));
         let error = files.verdict().unwrap_err().to_string();
         assert!(error.contains("records no model_states"), "{error}");
+    }
+
+    #[test]
+    fn an_uncertified_model_reports_the_measured_phase_and_margin() {
+        let files = Files::new("timing-detail");
+        let mut before = snapshot(Some(json!({ "SMEE_Rectifier": simulated(1.0e-5) })));
+        before["model_states"]["SMEE_Rectifier"]["certified"] = json!(true);
+        before["model_states"]["SMEE_Rectifier"]["stage_seconds"]["speed"] = json!(1.0);
+        before["model_states"]["SMEE_Rectifier"]["certified_at"] = json!(1.0);
+        let mut current = before.clone();
+        current["model_states"]["SMEE_Rectifier"]["certified"] = json!(false);
+        current["timing_margin_models"] = json!({
+            "SMEE_Rectifier": {"phase": "Sim", "budget_share": 0.527685, "speed": 1.0}
+        });
+        files.write("baseline.json", &before);
+        files.write("current.json", &current);
+        let reasons = files.verdict().unwrap().unwrap().regressions;
+        assert_eq!(
+            reasons,
+            [
+                "SMEE_Rectifier: Simulation exceeded the certification timing margin (normalized budget share 0.527685, allowed at most 0.50, runner speed 1.000000)"
+            ]
+        );
     }
 
     #[test]

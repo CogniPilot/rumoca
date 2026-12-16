@@ -1136,12 +1136,31 @@ pub fn judge(
     stated: Option<&AccuracyChange>,
     omc_context_changed: bool,
 ) -> PerModelVerdict {
+    judge_with_certification_detail(before, after, reviewed, stated, omc_context_changed, |_| {
+        None
+    })
+}
+
+fn judge_with_certification_detail(
+    before: &ModelStates,
+    after: &ModelStates,
+    reviewed: &ReviewedChanges,
+    stated: Option<&AccuracyChange>,
+    omc_context_changed: bool,
+    certification_detail: impl Fn(&str) -> Option<String>,
+) -> PerModelVerdict {
     let mut verdict = PerModelVerdict::default();
     for (model, transition) in transitions(before, after, reviewed) {
         match transition {
             Transition::Regressed(why) => {
                 if !(omc_context_changed && why.depends_on_omc()) {
-                    verdict.regressions.push(format!("{model}: {why}"));
+                    let detail = (why == Regression::Uncertified)
+                        .then(|| certification_detail(&model))
+                        .flatten();
+                    verdict.regressions.push(format!(
+                        "{model}: {}",
+                        detail.unwrap_or_else(|| why.to_string())
+                    ));
                 }
             }
             Transition::Inconclusive(why) => verdict.inconclusive.push(format!("{model}: {why}")),

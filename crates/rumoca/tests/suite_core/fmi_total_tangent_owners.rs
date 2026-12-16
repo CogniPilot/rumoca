@@ -210,7 +210,23 @@ fn optional_initialization_tangent_admission_preserves_both_primal_c_exports() {
 /// Co-Simulation, FMI 2 and FMI 3.
 #[test]
 fn a_declared_state_initializes_from_its_initial_equation_in_the_fmi_c_component() {
-    let source = "model DeclaredState\nReal x(start=0,fixed=false);\ninitial equation\nx=1;\nequation\nder(x)=-x;\nend DeclaredState;";
+    declared_state_initializes_to_one(
+        "model DeclaredState\nReal x(start=0,fixed=false);\ninitial equation\nx=1;\nequation\nder(x)=-x;\nend DeclaredState;",
+    );
+}
+
+/// The same when the initial equation is an array equation, whose residual
+/// row is an elementwise map and not a scalar program: it reads the state
+/// alone, so the C component admits it (it was refused as a row reading a
+/// continuous algebraic).
+#[test]
+fn a_declared_state_initializes_from_an_array_initial_equation_in_the_fmi_c_component() {
+    declared_state_initializes_to_one(
+        "model DeclaredState\nReal x(start=0,fixed=false);\ninitial equation\n{x}=fill(1,1);\nequation\nder(x)=-x;\nend DeclaredState;",
+    );
+}
+
+fn declared_state_initializes_to_one(source: &str) {
     let compiled = Compiler::new()
         .model("DeclaredState")
         .compile_str(source, "DeclaredState.mo")

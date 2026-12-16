@@ -137,6 +137,11 @@ path = "modelDescription.xml"
 template = "modelDescription.xml.jinja"
 
 [[files]]
+path = "terminalsAndIcons/terminalsAndIcons.xml"
+template = "terminalsAndIcons.xml.jinja"
+omit_if_empty = true
+
+[[files]]
 path = "extra/org.modelica.fmi-ls-wasm/manifest.xml"
 template = "manifest.xml.jinja"
 

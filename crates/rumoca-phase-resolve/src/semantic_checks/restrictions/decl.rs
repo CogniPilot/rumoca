@@ -397,6 +397,61 @@ pub(super) fn connect_endpoint_is_source(
     Some(inside && matches!(causality, Causality::Output(_)))
 }
 
+fn component_is_array(comp: &ast::Component, def: &StoredDefinition) -> bool {
+    !comp.shape.is_empty() || !comp.shape_expr.is_empty() || type_alias_is_array(comp, def)
+}
+
+/// MLS §7.2.5: `C c(each Q.nominal = v)` is `C c(Q(each nominal = v))`.
+/// On a scalar component, look for an array in the dotted target's parents.
+/// A parent can be inherited, so follow the bases of its declaring class.
+fn has_array_parent(
+    component: &ast::Component,
+    modifier: &Expression,
+    def: &StoredDefinition,
+) -> bool {
+    let Some((_, parents)) = modifier
+        .modification_target()
+        .and_then(|t| t.parts.split_last())
+    else {
+        return false;
+    };
+    let mut component = component;
+    for part in parents {
+        let Some(member) = modifier_member(component, part.ident.text.as_ref(), def) else {
+            return false;
+        };
+        if component_is_array(member, def) {
+            return true;
+        }
+        component = member;
+    }
+    false
+}
+
+fn modifier_member<'a>(
+    component: &ast::Component,
+    name: &str,
+    def: &'a StoredDefinition,
+) -> Option<&'a ast::Component> {
+    let mut pending = vec![find_class_by_def_id(def, component.type_def_id?)?];
+    let mut seen = HashSet::new();
+    while let Some(class) = pending.pop() {
+        if let Some(member) = class.components.get(name) {
+            return Some(member);
+        }
+        for ext in &class.extends {
+            if !ext.break_names.iter().any(|n| n == name)
+                && let Some(id) = ext.base_def_id
+                && seen.insert(id)
+                && let Some(base) = find_class_by_def_id(def, id)
+            {
+                pending.push(base);
+            }
+        }
+    }
+    None
+}
+
 /// MLS §7.2.5 / INST-040, INST-041: `each` requires an array target, and
 /// array modification values must match the component array size when `each`
 /// is absent.
@@ -406,11 +461,12 @@ pub(super) fn check_modification_restrictions(
     diags: &mut Vec<Diagnostic>,
 ) {
     for (name, comp) in &class.components {
-        // Arrays may also come from a type alias (`type Vector3 = Real[3]`);
-        // walk the alias chain before deciding the component is scalar.
-        let is_array =
-            !comp.shape.is_empty() || !comp.shape_expr.is_empty() || type_alias_is_array(comp, def);
-        if !is_array && comp.source_modification_each_flags.iter().any(|&f| f) {
+        let mut each = comp
+            .source_modifications
+            .iter()
+            .zip(&comp.source_modification_each_flags)
+            .filter_map(|(modifier, &each)| each.then_some(modifier));
+        if !component_is_array(comp, def) && each.any(|m| !has_array_parent(comp, m, def)) {
             diags.push(semantic_error(
                 ER104_EACH_ON_SCALAR,
                 format!("'each' modification on non-array component '{name}' (MLS §7.2.5)"),

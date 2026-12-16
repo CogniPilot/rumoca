@@ -177,16 +177,6 @@ pub(super) struct TypeAttributeMerge<'a, 'e> {
     pub(super) eval_ctx: &'a InstantiateEvalCtx<'e>,
 }
 
-/// Array ranks of attribute values taken from an array type.
-///
-/// A value written in `type V = Real[3](start = {1, 2, 3})` has the shape of
-/// `V`, so a component `V w[2]` repeats it over its own leading dimensions.
-/// Values written with `each`, or in a scalar type, broadcast unchanged.
-#[derive(Debug, Default)]
-pub(super) struct TypeAttributeShapes {
-    ranks: IndexMap<String, usize>,
-}
-
 /// Fill the attributes that neither an outer modification nor the component
 /// declaration sets from the declared type chain (MLS §4.8.1, §4.9).
 ///
@@ -198,13 +188,12 @@ pub(super) struct TypeAttributeShapes {
 pub(super) fn merge_type_hierarchy_attributes(
     merge: &TypeAttributeMerge<'_, '_>,
     attrs: &mut ExtractedAttributes,
-) -> InstantiateResult<TypeAttributeShapes> {
+) -> InstantiateResult<()> {
     let state_select_path = ast::QualifiedName::from_ident(&merge.comp.name).child("stateSelect");
     let mut state_select_set = merge.comp.modifications.contains_key("stateSelect")
         || merge.eval_ctx.mod_env.get(&state_select_path).is_some();
     let declaration_scope = component_declaration_source_scope(merge.ctx, merge.comp);
     let chain = type_chain(merge.eval_ctx.tree, merge.class_def);
-    let mut shapes = TypeAttributeShapes::default();
     // A value's rank is the dimension count of the class that wrote it: its
     // own subscripts plus those of its bases.
     let modifications = chain.iter().enumerate().flat_map(|(index, class)| {
@@ -242,14 +231,12 @@ pub(super) fn merge_type_hierarchy_attributes(
             written_scope: written_scope.as_ref(),
             declaration_scope: declaration_scope.as_ref(),
         };
-        if merge_type_attribute(merge.eval_ctx, attrs, &value)?
-            && !modification.each
-            && value_rank > 0
-        {
-            shapes.ranks.insert(name.to_string(), value_rank);
+        if merge_type_attribute(merge.eval_ctx, attrs, &value)? {
+            let rank = if modification.each { 0 } else { value_rank };
+            attrs.ranks.insert(name.to_string(), rank);
         }
     }
-    Ok(shapes)
+    Ok(())
 }
 
 struct TypeAttributeValue<'a> {
@@ -313,56 +300,28 @@ fn merge_type_attribute(
     Ok(true)
 }
 
-/// Repeat array-type attribute values over the component's own leading
-/// dimensions (see [`TypeAttributeShapes`]).
-pub(super) fn broadcast_type_attribute_values(
-    shapes: &TypeAttributeShapes,
+/// Keep only broadcasts. Flat lowers expression attributes to `fill`.
+/// `fixed` is already a Boolean vector, with length one for a shared value.
+pub(super) fn prepare_attribute_broadcasts(
     dims: &[i64],
+    dims_expr: &[ast::Subscript],
     attrs: &mut ExtractedAttributes,
 ) {
-    for (name, &rank) in &shapes.ranks {
-        let Some(leading) = dims.len().checked_sub(rank).map(|count| &dims[..count]) else {
-            continue;
-        };
-        let Some(leading) = leading
-            .iter()
-            .map(|&dim| usize::try_from(dim).ok())
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        if leading.is_empty() {
-            continue;
-        }
-        if name == "fixed" {
-            if let Some(fixed) = attrs.fixed.as_mut() {
-                *fixed = fixed.repeat(leading.iter().product());
-            }
-            continue;
-        }
-        let slot = match name.as_str() {
-            "start" => &mut attrs.start,
-            "min" => &mut attrs.min,
-            "max" => &mut attrs.max,
-            "nominal" => &mut attrs.nominal,
-            _ => continue,
-        };
-        if let Some(value) = slot.take() {
-            *slot = Some(repeat_over_dims(value, &leading));
-        }
+    // Symbolic dimensions are resolved by instanced type checking. An empty
+    // dims vector here can still mean an array, e.g. Q[n].
+    if dims_expr.is_empty() {
+        attrs.ranks.retain(|_, rank| *rank < dims.len());
     }
-}
-
-fn repeat_over_dims(value: ast::Expression, leading: &[usize]) -> ast::Expression {
-    let span = value.span();
-    leading
-        .iter()
-        .rev()
-        .fold(value, |element, &count| ast::Expression::Array {
-            elements: vec![element; count],
-            kind: rumoca_core::ArrayConstructor::Array,
-            span,
-        })
+    if let Some(rank) = attrs.ranks.shift_remove("fixed")
+        && rank > 0
+        && rank < dims.len()
+        && let Some(fixed) = attrs.fixed.as_mut()
+        && let Some(count) = dims[..dims.len() - rank]
+            .iter()
+            .try_fold(1usize, |n, &dim| n.checked_mul(usize::try_from(dim).ok()?))
+    {
+        *fixed = fixed.repeat(count);
+    }
 }
 
 pub(super) fn validate_final_type_attribute_overrides(
@@ -511,21 +470,37 @@ pub(super) fn extract_attributes(
     let mut source_scopes = IndexMap::default();
     let start_path = ast::QualifiedName::from_ident(comp_name).child("start");
     let start_modification = mod_env.get(&start_path);
-    let start_from_mod_env = start_modification.map(|value| {
-        if let Some(scope) = value.source_scope.clone() {
-            source_scopes.insert("start".to_string(), scope);
+    let mut ranks = IndexMap::default();
+    // Pick the value and its rank together. An outer modifier overrides
+    // both the declaration expression and its `each` (MLS §7.2.3).
+    let mut attribute = |name: &str| {
+        let path = ast::QualifiedName::from_ident(comp_name).child(name);
+        let (expr, each) = if let Some(value) = mod_env.get(&path) {
+            if let Some(scope) = &value.source_scope {
+                source_scopes.insert(name.to_string(), scope.clone());
+            }
+            // Dotted modifiers may also carry a pre-evaluated structural
+            // value. Preserve their parameter dependencies like Q(each ...).
+            let each = value.applies_each_at(&path);
+            let expr = if each { value.source.as_ref() } else { None };
+            (expr.unwrap_or(&value.value), each)
+        } else {
+            (
+                comp.modifications.get(name)?,
+                comp.each_modifications.contains(name),
+            )
+        };
+        if each {
+            ranks.insert(name.to_string(), 0);
         }
-        value.value.clone()
-    });
-    let mut attr_from_mod_env = |attr_name: &str| {
-        let path = ast::QualifiedName::from_ident(comp_name).child(attr_name);
-        let value = mod_env.get(&path)?;
-        if let Some(scope) = value.source_scope.clone() {
-            source_scopes.insert(attr_name.to_string(), scope);
-        }
-        Some(value.value.clone())
+        Some(expr.clone())
     };
-
+    let start = attribute("start");
+    let start_source = match start_modification {
+        Some(value) => StartSource::Modifier(value.level),
+        None if start.is_some() => StartSource::Declaration,
+        None => StartSource::Unwritten,
+    };
     let state_select_path = ast::QualifiedName::from_ident(comp_name).child("stateSelect");
     let outer_state_select = mod_env.get(&state_select_path);
     let outer_state_select = match outer_state_select {
@@ -539,16 +514,15 @@ pub(super) fn extract_attributes(
     };
     let has_outer_state_select = outer_state_select.is_some();
     let mut attrs = ExtractedAttributes {
-        start_is_explicit: start_from_mod_env.is_some(),
-        start_source: start_modification.map_or(StartSource::Unwritten, |value| {
-            StartSource::Modifier(value.level)
-        }),
+        start_is_explicit: start.is_some(),
+        start_source,
         binding_modifier_level: None,
-        start: start_from_mod_env,
+        start,
         fixed: extract_fixed_attribute(comp, comp_name, eval_ctx, imports)?,
-        min: attr_from_mod_env("min"),
-        max: attr_from_mod_env("max"),
-        nominal: attr_from_mod_env("nominal"),
+        min: attribute("min"),
+        max: attribute("max"),
+        nominal: attribute("nominal"),
+        ranks,
         source_scopes,
         quantity: mod_env
             .get_attr(comp_name, "quantity")
@@ -562,14 +536,6 @@ pub(super) fn extract_attributes(
 
     for (name, value) in &comp.modifications {
         match name.as_str() {
-            "start" if attrs.start.is_none() => {
-                attrs.start = Some(value.clone());
-                attrs.start_is_explicit = true;
-                attrs.start_source = StartSource::Declaration;
-            }
-            "min" if attrs.min.is_none() => attrs.min = Some(value.clone()),
-            "max" if attrs.max.is_none() => attrs.max = Some(value.clone()),
-            "nominal" if attrs.nominal.is_none() => attrs.nominal = Some(value.clone()),
             "quantity" if attrs.quantity.is_none() => attrs.quantity = expr_to_string(value),
             "unit" if attrs.unit.is_none() => attrs.unit = expr_to_string(value),
             "displayUnit" if attrs.display_unit.is_none() => {
@@ -584,6 +550,9 @@ pub(super) fn extract_attributes(
 
     if attrs.start.is_none() && !matches!(comp.start, ast::Expression::Empty { .. }) {
         attrs.start = Some(comp.start.clone());
+        if comp.start_has_each {
+            attrs.ranks.insert("start".to_string(), 0);
+        }
         attrs.start_is_explicit = comp.start_is_modification;
         if comp.start_is_modification {
             attrs.start_source = StartSource::Declaration;

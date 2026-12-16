@@ -1,0 +1,14 @@
+{%- if fmi.terminals -%}
+<?xml version="1.0" encoding="UTF-8"?>
+<fmiTerminalsAndIcons fmiVersion="3.0">
+  <Terminals>
+{% for terminal in fmi.terminals %}
+    <Terminal name="{{ terminal.name | xml_escape }}" matchingRule="plug" terminalKind="{{ terminal.kind | xml_escape }}">
+{% for member in terminal.members %}
+      <TerminalMemberVariable variableName="{{ member.variable | xml_escape }}" memberName="{{ member.name | xml_escape }}" variableKind="signal"/>
+{% endfor %}
+    </Terminal>
+{% endfor %}
+  </Terminals>
+</fmiTerminalsAndIcons>
+{%- endif -%}

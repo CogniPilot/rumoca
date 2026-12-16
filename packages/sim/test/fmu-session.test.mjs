@@ -186,6 +186,28 @@ const ulp = (x, n) => { const view = new DataView(new ArrayBuffer(8)); view.setF
 const scalarModel = [{name: 'time', vr: 0, type: 'Float64', causality: 'independent'}, {name: 'y', vr: 1, type: 'Float64', causality: 'output'}];
 const reachedBy = 'doStep(current, step) { const r = super.doStep(current, step); r.lastSuccessfulTime = globalThis.fakeFmu.reached?.(current, step) ?? r.lastSuccessfulTime; return r; }';
 
+test('late join initializes and resets at its requested FMI communication time', async () => {
+  const fake = await fakeFmuDirectory({variables: scalarModel, instance:
+    "enterInitializationMode(_tolerance, time) { this.log(['start', time]); return 'ok'; }"});
+  try {
+    await assert.rejects(open(fake, {startTime: Infinity}), /start time must be finite/);
+    assert.deepEqual(globalThis.fakeFmu.calls, []);
+    const session = await open(fake, {startTime: 12.25});
+    try {
+      assert.equal(session.time(), 12.25);
+      session.step(0.25);
+      assert.equal(session.time(), 12.5);
+      session.reset();
+      assert.equal(session.time(), 12.25);
+      assert.deepEqual(globalThis.fakeFmu.calls, [['start', 12.25], ['doStep', 12.25, 0.25], ['start', 12.25]]);
+    } finally {
+      session.free();
+    }
+  } finally {
+    await rm(fake.dir, {recursive: true, force: true});
+  }
+});
+
 test('do-step time: 4 ordered-binary64 ULP of current + size, finite advancing target (H4)', async () => {
   const fake = await fakeFmuDirectory({variables: scalarModel, instance: reachedBy});
   const fresh = async reached => { globalThis.fakeFmu.reached = reached; globalThis.fakeFmu.calls = []; return open(fake); };
