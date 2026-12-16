@@ -242,6 +242,7 @@ protected
     H := Arithmetic.weightedHessian(mass, massRow, massColumn, effectiveJacobian, weights, activeAxes, activeRows, rowTileWidth);
   end coneHessian;
 
+public
   function searchDirection "Solve for the Newton direction and use the Warp tile reduction"
     input Real H[:, size(H, 1)];
     input Real gradient[:];
@@ -273,6 +274,7 @@ protected
     end for;
   end searchDirection;
 
+protected
   function changedConstraints "Record changes of quadratic membership and any state change"
     input Integer previousState[:];
     input Integer nextState[size(previousState, 1)];

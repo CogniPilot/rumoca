@@ -1,4 +1,6 @@
 Reduction
+BinnedRounding
+BinnedSum
 Cholesky
 UpperCholesky
 FusedUpperCholesky
@@ -9,6 +11,7 @@ ContactRows
 RigidBody
 Integration
 NewtonArithmetic
+SparseHessian
 EllipticCone
 FrictionLine
 LineSearch

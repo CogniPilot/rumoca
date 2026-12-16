@@ -149,6 +149,14 @@ leading equality and dry-friction rows in `equalities` and `frictionRows`,
 and supply the friction-loss limits in row order. Set `elliptic = false`
 for pyramidal contacts. Both cone modes use the same Warp row arithmetic.
 
+[`WarpSparseNewtonHessianCuda`](Examples/WarpSparseNewtonHessianCuda.mo)
+replays the deterministic sparse Hessian with a prepared packed Jacobian,
+its reference groups, and the unit DOF friction row for each axis. It uses
+Warp's three exponent bins to reduce contributions to each upper entry.
+Set `factor = true` and supply the gradient to compare the first Newton
+direction and its reductions. This fixture covers the assembled matrix and
+factorization at a prepared iterate.
+
 [`WarpDenseEllipticConjugateGradientCuda`](Examples/WarpDenseEllipticConjugateGradientCuda.mo)
 and [`WarpDenseEllipticNewtonCuda`](Examples/WarpDenseEllipticNewtonCuda.mo)
 replay the prepared dense MicroDuck constraint solves. Enter each

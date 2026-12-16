@@ -22,3 +22,4 @@ WarpEllipticContactCuda
 WarpEllipticLineCuda
 WarpEllipticSearchCuda
 WarpDenseLineSearchCuda
+WarpSparseNewtonHessianCuda
