@@ -5,6 +5,10 @@ MuJoCo Warp 4.1.0 comparisons. The Modelica reference solvers, replay
 models, and MicroDuck fixture data live here. The replay models select their
 solver explicitly.
 
+Use this package for reference comparisons and regression replays. Keep
+new reference methods and their fixture data alongside the existing
+benchmarks here.
+
 `Native` contains the Float64 CPU reference arithmetic. `Warp` contains the
 Float32 CUDA reference arithmetic. Select `Warp.Cuda.solve` for the NVIDIA
 benchmark. The solver itself uses the same Modelica implementation across
@@ -133,7 +137,11 @@ MicroDuck benchmark from joint state, a servo action, and the fixed model
 and resolved contact-pair parameters. It computes the applied forces,
 detects contact between a fixed plane and the attached sphere, and
 advances the state and simulation time. Use nominal damping 0.053 and
-stop damping 0.9 for the reference servo.
+stop damping 0.9 for the reference servo. The default solver is
+`Warp.Cuda.Method.Newton`. For CG, extend the fixture with
+`solver = Rumoca.Benchmarks.MuJoCo.Warp.Cuda.Method.ConjugateGradient`.
+The smooth solve and conjugate-gradient preconditioner share the same
+inertia factor.
 
 Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
 and set these entries in its `target.toml`.

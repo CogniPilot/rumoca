@@ -14,7 +14,8 @@ model WarpDenseCuda "MicroDuck prepared dense Newton replay"
     (acceleration, force, generalizedForce, iterations, massAcceleration) := Rumoca.Benchmarks.MuJoCo.Warp.Cuda.solve(
       mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.massRow, Layout.massColumn,
       Layout.diagonal, jacobian,
-      smooth, smoothForce, previous, aref, D, activeRows, size(jacobian, 1), tolerance, lineTolerance, 24, 56);
+      smooth, smoothForce, previous, aref, D, activeRows, size(jacobian, 1), tolerance, lineTolerance,
+      Layout.warpIterations, Layout.warpLineIterations);
   end evaluateSolve;
 
   input Real mass[156], jacobian[16, 24], smooth[21], smoothForce[21], previous[21];

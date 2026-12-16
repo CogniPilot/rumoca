@@ -5,6 +5,11 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
     redeclare function solveHessian = Cuda.solveCudaHessian,
     redeclare function chooseStep = Cuda.chooseCudaStep);
 
+  type Method = enumeration(
+      Newton "Dense Newton",
+      ConjugateGradient "Dense preconditioned conjugate gradient")
+    "Constraint solver for the Warp replay";
+
   package ConjugateGradient "Use the CUDA arithmetic for the dense CG benchmark"
     extends DenseConjugateGradient(
       redeclare function precondition = Cuda.solveCudaInertiaFactor,
@@ -17,11 +22,10 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
     input Integer massColumn[size(mass, 1)];
     input Real smoothForce[:];
     output Real acceleration[size(smoothForce, 1)];
-  protected
-    Real upper[size(smoothForce, 1), size(smoothForce, 1)];
+    output Real upper[size(smoothForce, 1), size(smoothForce, 1)] "Upper inertia factor";
   algorithm
-    upper := RigidBody.upperInertia(mass, massRow, massColumn, size(smoothForce, 1));
-    acceleration := solveCudaHessian(upper, smoothForce);
+    upper := DeviceFactorization.factor(RigidBody.upperInertia(mass, massRow, massColumn, size(smoothForce, 1)));
+    acceleration := solveCudaInertiaFactor(upper, smoothForce);
   end smoothAcceleration;
 
   function euler "Advance an awake dense inertia block after the constraint solve"
@@ -30,8 +34,8 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
     input Integer jointType[:];
     input Integer positionStart[size(jointType, 1)];
     input Integer velocityStart[size(jointType, 1)];
-    input Real acceleration[size(velocity, 1)] "Final Newton acceleration";
-    input Real massAcceleration[size(velocity, 1)] "Inertia product carried by the final Newton iterate";
+    input Real acceleration[size(velocity, 1)] "Final acceleration from the constraint solve";
+    input Real massAcceleration[size(velocity, 1)] "Inertia product carried by the final iterate";
     input Real mass[:] "Packed symmetric inertia";
     input Integer massRow[size(mass, 1)];
     input Integer massColumn[size(mass, 1)];

@@ -15,6 +15,7 @@ model WarpContactEulerCuda "MicroDuck Euler replay from joint state and geometri
     input Real position[22], velocity[21], damping[21], stepSize;
     input Integer body1, body2, contactDimension;
     input Boolean eligible, referenceSafe, damped;
+    input Boolean useNewton = true;
     output Real jacobian[16, 24], rowVelocity[16], aref[16], D[16];
     output Integer activeRows;
     output Real mass[156], bias[21], passive[21], smoothForce[21], smoothAcceleration[21];
@@ -33,7 +34,7 @@ model WarpContactEulerCuda "MicroDuck Euler replay from joint state and geometri
     (mass, bias, passive, smoothForce, smoothAcceleration, acceleration, force, generalizedForce, iterations,
       massAcceleration, nextPosition, nextVelocity, stepAcceleration) :=
       WarpSpatialEulerCuda.evaluateStep(axes, bodyInertia, armature, gravity, applied, jacobian,
-        previous, aref, D, tolerance, lineTolerance, position, velocity, damping, stepSize, activeRows, damped);
+        previous, aref, D, tolerance, lineTolerance, position, velocity, damping, stepSize, activeRows, damped, useNewton);
   end evaluateWithFrames;
 
   function evaluateStep

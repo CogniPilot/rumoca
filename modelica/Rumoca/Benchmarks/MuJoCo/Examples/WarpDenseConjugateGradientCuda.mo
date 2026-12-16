@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model WarpDenseConjugateGradientCuda "MicroDuck prepared dense Warp conjugate-gradient replay"
+  import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
+
   function evaluateSolve "Solve one prepared constraint system with the reference inertia factor"
-    import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Warp.Cuda.ConjugateGradient;
     input Real mass[156], upper[21, 21], jacobian[16, 21];
     input Real smooth[21], smoothForce[21], previous[21];
     input Real aref[16], D[16], tolerance, lineTolerance;
-    input Integer activeRows, iterationLimit, lineIterationLimit;
+    input Integer activeRows;
+    input Integer iterationLimit = Layout.warpIterations;
+    input Integer lineIterationLimit = Layout.warpLineIterations;
     output Real acceleration[21], force[16], generalizedForce[21];
     output Integer iterations;
     output Real massAcceleration[21];
@@ -21,8 +24,8 @@ model WarpDenseConjugateGradientCuda "MicroDuck prepared dense Warp conjugate-gr
   input Real smooth[21], smoothForce[21], previous[21];
   input Real aref[16], D[16], tolerance, lineTolerance;
   input Integer activeRows(start = 0);
-  parameter Integer iterationLimit = 24 annotation(Evaluate = true);
-  parameter Integer lineIterationLimit = 56 annotation(Evaluate = true);
+  parameter Integer iterationLimit = Layout.warpIterations annotation(Evaluate = true);
+  parameter Integer lineIterationLimit = Layout.warpLineIterations annotation(Evaluate = true);
   output Real acceleration[21], force[16], generalizedForce[21];
   output Integer iterations;
   output Real massAcceleration[21];

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and servo action"
+  import Rumoca.Benchmarks.MuJoCo.Warp.Cuda;
+
   function evaluateStep
     import Rumoca.Benchmarks.MuJoCo.Warp.PlaneSphere;
     import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
@@ -17,6 +19,7 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
     input Real position[22], velocity[21], stepSize, simulationTime;
     input Integer sphereBody, contactDimension;
     input Boolean collisionEnabled, referenceSafe, damped;
+    input Boolean useNewton = true;
     output Real applied[21], damping[21];
     output Real sphereCenter[3], contactPoint[3], contactFrame[3, 3], distance;
     output Boolean detected;
@@ -52,7 +55,7 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
         inertialPosition, inertialOrientation, bodyMass, subtreeMass, principalInertia, inverseWeight, armature,
         gravity, applied, contactPoint, contactFrame, distance, margin, friction, solref, solimp, inverseSqrtRatio,
         previous, tolerance, lineTolerance, position, velocity, damping, stepSize, 1, sphereBody,
-        contactDimension, detected, referenceSafe, damped);
+        contactDimension, detected, referenceSafe, damped, useNewton);
     nextTime := simulationTime + stepSize;
   end evaluateStep;
 
@@ -68,6 +71,7 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
   input Real position[22], velocity[21], stepSize, simulationTime;
   input Integer sphereBody(start = 1), contactDimension(start = 1);
   input Boolean collisionEnabled(start = false), referenceSafe(start = true), damped(start = true);
+  parameter Cuda.Method solver = Cuda.Method.Newton annotation(Evaluate = true);
   output Real applied[21], damping[21];
   output Real sphereCenter[3], contactPoint[3], contactFrame[3, 3], distance;
   output Boolean detected;
@@ -77,6 +81,7 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
   output Real acceleration[21], force[16], generalizedForce[21];
   output Real massAcceleration[21], nextPosition[22], nextVelocity[21], stepAcceleration[21], nextTime;
 protected
+  final parameter Boolean useNewton = solver == Cuda.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -91,6 +96,6 @@ equation
         sample(sphereOffset), sample(radius), sample(margin), sample(gap), sample(friction), sample(solref),
         sample(solimp), sample(inverseSqrtRatio), sample(previous), sample(tolerance), sample(lineTolerance),
         sample(position), sample(velocity), sample(stepSize), sample(simulationTime), sample(sphereBody),
-        sample(contactDimension), sample(collisionEnabled), sample(referenceSafe), sample(damped));
+        sample(contactDimension), sample(collisionEnabled), sample(referenceSafe), sample(damped), useNewton);
   end when;
 end WarpPlaneSphereEulerCuda;

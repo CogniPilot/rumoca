@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 package MicroDuckLayout "Packed inertia and joint indexing in the prepared MicroDuck replay"
+  constant Integer warpIterations = 24 "Constraint iterations in the Warp fixture";
+  constant Integer warpLineIterations = 56 "Line search iterations in the Warp fixture";
+
   constant Integer rowStart[22] = {
     1, 22, 43, 64, 85, 106, 127, 138, 149, 160, 171, 182, 193, 204, 215,
     226, 237, 248, 259, 270, 281, 292};

@@ -16,6 +16,7 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
     input Real position[22], velocity[21], damping[21], stepSize;
     input Integer activeRows;
     input Boolean damped;
+    input Boolean useNewton = true;
     output Real mass[156], bias[21], passive[21], smoothForce[21], smoothAcceleration[21];
     output Real acceleration[21], force[16], generalizedForce[21];
     output Integer iterations;
@@ -25,6 +26,7 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
     Real axisRate[21, 6];
     Real bodyAcceleration[17, 6];
     Real bodyWrench[17, 6];
+    Real upper[21, 21];
   algorithm
     (bodyVelocity, axisRate) := RigidBody.velocityKinematics(axes, velocity, Layout.bodyParent,
       Layout.bodyFirstJoint, Layout.bodyJointCount, Layout.jointType, Layout.velocityStart);
@@ -36,10 +38,19 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
       armature, Layout.packedStart, Layout.massColumn);
     passive := RigidBody.linearDamping(velocity, damping);
     smoothForce := RigidBody.smoothForce(passive, bias, zeros(21), applied);
-    smoothAcceleration := Cuda.smoothAcceleration(mass, Layout.massRow, Layout.massColumn, smoothForce);
-    (acceleration, force, generalizedForce, iterations, massAcceleration, nextPosition, nextVelocity, stepAcceleration) :=
-      WarpDenseEulerCuda.evaluateStep(mass, jacobian, smoothAcceleration, smoothForce, previous, aref, D,
-        tolerance, lineTolerance, position, velocity, damping, stepSize, activeRows, damped);
+    (smoothAcceleration, upper) := Cuda.smoothAcceleration(mass, Layout.massRow, Layout.massColumn, smoothForce);
+    if useNewton then
+      (acceleration, force, generalizedForce, iterations, massAcceleration) :=
+        WarpDenseCuda.evaluateSolve(mass, jacobian, smoothAcceleration, smoothForce, previous, aref, D,
+          tolerance, lineTolerance, activeRows);
+    else
+      (acceleration, force, generalizedForce, iterations, massAcceleration) :=
+        WarpDenseConjugateGradientCuda.evaluateSolve(mass, upper, jacobian[:, 1:size(velocity, 1)], smoothAcceleration,
+          smoothForce, previous, aref, D, tolerance, lineTolerance, activeRows);
+    end if;
+    (nextPosition, nextVelocity, stepAcceleration) := Cuda.euler(
+      position, velocity, Layout.jointType, Layout.positionStart, Layout.velocityStart, acceleration,
+      massAcceleration, mass, Layout.massRow, Layout.massColumn, damping, stepSize, damped);
   end evaluateStep;
 
   input Real axes[21, 6];
