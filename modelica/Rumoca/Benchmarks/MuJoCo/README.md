@@ -78,8 +78,13 @@ projected metric, initial force, final dual state, and scaled improvement.
 Supply the Jacobian, prepared row data, and inertia factor. Set
 `usePreparedMetric = true` to supply a captured `efc_AR` directly.
 The active row prefix supports equalities, dry friction, and scalar
-unilateral rows. Change the run-time `iterationLimit` to compare individual
-sweeps up to the structural `sweepCapacity`.
+unilateral rows. Set `elliptic = true` to include elliptic contact blocks of
+3, 4, or 6 consecutive rows. At the first row of each block, supply its
+width in `coneDimensions`, its tangent coefficients in `coneFriction`,
+and its resolved cone slope in `coneMu`. Set `coneDimensions` to zero at
+scalar rows and at the remaining rows of each block. Change the run-time
+`iterationLimit` to compare individual sweeps up to the structural
+`sweepCapacity`.
 
 [`NativeEllipticContact`](Examples/NativeEllipticContact.mo) replays an
 active elliptic contact of dimension 3, 4, or 6 from its geometric contact

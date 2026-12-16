@@ -3,6 +3,7 @@ Cholesky
 LineSearch
 Primal
 PGS
+PGSCone
 Quaternion
 Kinematics
 SpatialGeometry

@@ -58,21 +58,36 @@ package PGS "Native projected Gauss–Seidel constraint solver"
     input Boolean warmStart = true;
     input Boolean momentum = true;
     input Integer sweepCapacity = 100;
+    input Integer coneDimensions[:] = fill(0, 0) "Cone width at its first row, zero at scalar and continuation rows";
+    input Real coneFriction[size(coneDimensions, 1), 5] = zeros(size(coneDimensions, 1), 5);
+    input Real coneMu[size(coneDimensions, 1)] = zeros(size(coneDimensions, 1));
     output Real initialForce[size(jacobian, 1)], force[size(jacobian, 1)];
     output Integer state[size(jacobian, 1)], iterations;
     output Real generalizedForce[size(jacobian, 2)], acceleration[size(jacobian, 2)], improvement;
   protected
     Real trace;
+    Integer starts[size(metric, 1)], count;
   algorithm
     trace := 0;
     for axis in 1:size(jacobian, 2) loop
       trace := trace + mass[rowEnd[axis]];
     end for;
-    initialForce := warmStartScalar(metric, jacobian, reference, smoothResidual, inverseRegularization,
-      regularization, previousAcceleration, frictionLoss, equalities, frictionRows, activeRows, warmStart);
-    (force, state, iterations, improvement) := solveScalar(metric, smoothResidual,
-      initialForce, frictionLoss, 1/max(1e-15, trace), tolerance, iterationLimit, equalities, frictionRows,
-      activeRows, momentum, sweepCapacity);
+    if size(coneDimensions, 1) == 0 then
+      initialForce := warmStartScalar(metric, jacobian, reference, smoothResidual, inverseRegularization,
+        regularization, previousAcceleration, frictionLoss, equalities, frictionRows, activeRows, warmStart);
+      (force, state, iterations, improvement) := solveScalar(metric, smoothResidual,
+        initialForce, frictionLoss, 1/max(1e-15, trace), tolerance, iterationLimit, equalities, frictionRows,
+        activeRows, momentum, sweepCapacity);
+    else
+      assert(size(coneDimensions, 1) == size(metric, 1), "The cone layout must cover the metric rows");
+      (starts, count) := blockStarts(coneDimensions, equalities + frictionRows, activeRows);
+      initialForce := warmStartCones(metric, jacobian, reference, smoothResidual, inverseRegularization,
+        regularization, previousAcceleration, frictionLoss, equalities, frictionRows, activeRows, warmStart,
+        starts, count, coneDimensions, coneFriction, coneMu);
+      (force, state, iterations, improvement) := solveBlocks(metric, smoothResidual,
+        initialForce, frictionLoss, 1/max(1e-15, trace), tolerance, iterationLimit, equalities, frictionRows,
+        activeRows, momentum, sweepCapacity, starts, count, coneDimensions, coneFriction, coneMu);
+    end if;
     generalizedForce := BLAS.transposeMultiply(jacobian, force, activeRows);
     acceleration := if activeRows == 0 then smoothAcceleration
       else BLAS.solveLD(factor, columns, rowEnd, inverseDiagonal, generalizedForce) + smoothAcceleration;
@@ -95,6 +110,65 @@ package PGS "Native projected Gauss–Seidel constraint solver"
     output Integer state[size(metric, 1)] "Native dual constraint states";
     output Integer iterations;
     output Real improvement "Scaled decrease from the final sweep";
+  algorithm
+    (force, state, iterations, improvement) := solveBlocks(metric, residual, initialForce, frictionLoss,
+      inertiaScale, tolerance, iterationLimit, equalities, frictionRows, activeRows, momentum, sweepCapacity,
+      1:size(metric, 1), activeRows, fill(0, size(metric, 1)), zeros(size(metric, 1), 5), zeros(size(metric, 1)));
+  end solveScalar;
+
+  function warmStartScalar "Accept the primal warm force when its dual cost is nonpositive"
+    input Real metric[:, size(metric, 1)];
+    input Real jacobian[size(metric, 1), :];
+    input Real reference[size(metric, 1)];
+    input Real residual[size(metric, 1)] "Smooth constraint residual";
+    input Real inverseRegularization[size(metric, 1)];
+    input Real regularization[size(metric, 1)];
+    input Real previousAcceleration[size(jacobian, 2)];
+    input Real frictionLoss[size(metric, 1)];
+    input Integer equalities, frictionRows, activeRows;
+    input Boolean enabled;
+    output Real force[size(metric, 1)];
+  protected
+    Real previousResidual[size(metric, 1)];
+  algorithm
+    force := zeros(size(metric, 1));
+    if enabled and activeRows > 0 then
+      previousResidual := BLAS.residual(jacobian, previousAcceleration, reference, activeRows);
+      (force,,) := Primal.constraints(previousResidual, inverseRegularization, regularization,
+        frictionLoss, equalities, frictionRows, activeRows = activeRows);
+      force := acceptWarmForce(metric, residual, force, activeRows);
+    end if;
+  end warmStartScalar;
+
+protected
+  constant Integer radix = 65536 "One unsigned 16-bit limb";
+  constant Integer multiplier[4] = {32557, 19605, 62509, 22609} "Little-endian PCG multiplier";
+  constant Integer powersOfTwo[33] = {
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768,
+    65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216,
+    33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648,
+    4294967296};
+
+  function solveBlocks "Solve a dense dual problem in native block order"
+    input Real metric[:, size(metric, 1)] "Projected inertia plus regularization";
+    input Real residual[size(metric, 1)] "Smooth constraint residual";
+    input Real initialForce[size(metric, 1)] "Warm force after dual cost selection";
+    input Real frictionLoss[size(metric, 1)] "Bounds on dry-friction rows";
+    input Real inertiaScale "Reciprocal of the clamped inertia trace";
+    input Real tolerance;
+    input Integer iterationLimit;
+    input Integer equalities = 0;
+    input Integer frictionRows = 0;
+    input Integer activeRows = size(metric, 1);
+    input Boolean momentum = true;
+    input Integer sweepCapacity = 100 "Structural bound for the run-time iteration limit";
+    input Integer starts[size(metric, 1)], blockCount;
+    input Integer coneDimensions[size(metric, 1)];
+    input Real coneFriction[size(metric, 1), 5], coneMu[size(metric, 1)];
+    output Real force[size(metric, 1)];
+    output Integer state[size(metric, 1)] "Native dual constraint states";
+    output Integer iterations;
+    output Real improvement "Scaled decrease from the final sweep";
   protected
     Integer rows = size(metric, 1);
     Real diagonalInverse[rows];
@@ -109,7 +183,7 @@ package PGS "Native projected Gauss–Seidel constraint solver"
     assert(iterationLimit >= 0 and iterationLimit <= sweepCapacity, "PGS iteration limit exceeds the sweep capacity");
     force := zeros(rows);
     diagonalInverse := zeros(rows);
-    order := 1:rows;
+    order := starts;
     for row in 1:rows loop
       if row > activeRows then
         break;
@@ -118,6 +192,7 @@ package PGS "Native projected Gauss–Seidel constraint solver"
       diagonalInverse[row] := 1/metric[row, row];
     end for;
     previous := force;
+    extrapolated := force;
     iterations := 0;
     improvement := 0;
     if activeRows > 0 then
@@ -129,20 +204,15 @@ package PGS "Native projected Gauss–Seidel constraint solver"
           beta := if iteration == 1 then 0 else (momentumStep - 1)/(momentumStep + 2);
           extrapolated := force;
           if beta > 0 then
-            for row in 1:rows loop
-              if row > activeRows then
-                break;
-              end if;
-              extrapolated[row] := project(force[row] + beta*(force[row] - previous[row]),
-                row, equalities, frictionRows, frictionLoss[row]);
-            end for;
+            extrapolated := projectMomentum(force, previous, beta, equalities, frictionRows, frictionLoss,
+              activeRows, starts, blockCount, coneDimensions, coneFriction);
           end if;
           previous := force;
           force := extrapolated;
         end if;
-        (order, randomState) := shuffle(order, activeRows, randomState);
-        (force, improvement) := sweepScalar(metric, residual, diagonalInverse,
-          force, order, equalities, frictionRows, frictionLoss, activeRows);
+        (order, randomState) := shuffle(order, blockCount, randomState);
+        (force, improvement) := sweep(metric, residual, diagonalInverse,
+          force, order, equalities, frictionRows, frictionLoss, activeRows, blockCount, coneDimensions, coneFriction);
         improvement := improvement*inertiaScale;
         if momentum then
           restartProduct := 0;
@@ -163,52 +233,109 @@ package PGS "Native projected Gauss–Seidel constraint solver"
         end if;
       end for;
     end if;
-    state := classifyScalar(force, frictionLoss, equalities, frictionRows, activeRows);
-  end solveScalar;
+    state := classify(force, frictionLoss, equalities, frictionRows, starts, blockCount, coneDimensions, coneFriction, coneMu);
+  end solveBlocks;
 
-  function warmStartScalar "Accept the primal warm force when its dual cost is nonpositive"
+  function blockStarts "Validate and pack the ordered scalar and cone block starts"
+    input Integer dimensions[:], scalarPrefix, activeRows;
+    output Integer starts[size(dimensions, 1)], count;
+  protected
+    Integer nextRow, width;
+  algorithm
+    assert(scalarPrefix >= 0 and activeRows >= scalarPrefix and activeRows <= size(dimensions, 1),
+      "Invalid PGS block prefix");
+    starts := fill(0, size(dimensions, 1));
+    count := 0;
+    nextRow := 1;
+    for row in 1:size(dimensions, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      width := dimensions[row];
+      if row < nextRow then
+        assert(width == 0, "Overlapping PGS cone blocks");
+      else
+        assert(width == 0 or ((width == 3 or width == 4 or width == 6)
+          and row > scalarPrefix and width <= activeRows - row + 1), "Invalid PGS cone block");
+        count := count + 1;
+        starts[count] := row;
+        nextRow := row + max(1, width);
+      end if;
+    end for;
+  end blockStarts;
+
+  function warmStartCones "Build candidate warm forces in the checked contact layout"
     input Real metric[:, size(metric, 1)];
     input Real jacobian[size(metric, 1), :];
-    input Real reference[size(metric, 1)];
-    input Real residual[size(metric, 1)] "Smooth constraint residual";
-    input Real inverseRegularization[size(metric, 1)];
-    input Real regularization[size(metric, 1)];
-    input Real previousAcceleration[size(jacobian, 2)];
-    input Real frictionLoss[size(metric, 1)];
+    input Real reference[size(metric, 1)], residual[size(metric, 1)];
+    input Real inverseRegularization[size(metric, 1)], regularization[size(metric, 1)];
+    input Real previousAcceleration[size(jacobian, 2)], frictionLoss[size(metric, 1)];
     input Integer equalities, frictionRows, activeRows;
     input Boolean enabled;
+    input Integer starts[size(metric, 1)], count, dimensions[size(metric, 1)];
+    input Real friction[size(metric, 1), 5], mu[size(metric, 1)];
     output Real force[size(metric, 1)];
   protected
-    Real previousResidual[size(metric, 1)], product[size(metric, 1)];
-    Real cost;
+    Real previousResidual[size(metric, 1)], coneResidual[6], weights[6], candidate[6], scalarForce[1];
+    Integer row, width, index;
   algorithm
     force := zeros(size(metric, 1));
     if enabled and activeRows > 0 then
       previousResidual := BLAS.residual(jacobian, previousAcceleration, reference, activeRows);
-      (force,,) := Primal.constraints(previousResidual, inverseRegularization, regularization,
-        frictionLoss, equalities, frictionRows, activeRows = activeRows);
-      product := zeros(size(metric, 1));
-      for row in 1:size(metric, 1) loop
-        if row > activeRows then
+      for blockIndex in 1:size(starts, 1) loop
+        if blockIndex > count then
           break;
         end if;
-        product[row] := BLAS.dot(metric[row, :], force, activeRows);
+        row := starts[blockIndex];
+        width := dimensions[row];
+        if width == 0 then
+          (scalarForce,,) := Primal.constraints({previousResidual[row]}, {inverseRegularization[row]},
+            {regularization[row]}, {frictionLoss[row]}, if row <= equalities then 1 else 0,
+            if row > equalities and row <= equalities + frictionRows then 1 else 0, friction = {0.0});
+          force[row] := scalarForce[1];
+        else
+          coneResidual := zeros(6);
+          weights := zeros(6);
+          for axis in 1:6 loop
+            if axis > width then
+              break;
+            end if;
+            index := row + axis - 1;
+            coneResidual[axis] := previousResidual[index];
+            weights[axis] := inverseRegularization[index];
+          end for;
+          candidate := PGSCone.warmForce(coneResidual, weights, friction[row, :], mu[row], width);
+          for axis in 1:6 loop
+            if axis > width then
+              break;
+            end if;
+            force[row + axis - 1] := candidate[axis];
+          end for;
+        end if;
       end for;
-      cost := BLAS.dot(force, residual, activeRows) + 0.5*BLAS.dot(force, product, activeRows);
-      if cost > 0 then
-        force := zeros(size(metric, 1));
-      end if;
+      force := acceptWarmForce(metric, residual, force, activeRows);
     end if;
-  end warmStartScalar;
+  end warmStartCones;
 
-protected
-  constant Integer radix = 65536 "One unsigned 16-bit limb";
-  constant Integer multiplier[4] = {32557, 19605, 62509, 22609} "Little-endian PCG multiplier";
-  constant Integer powersOfTwo[33] = {
-    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768,
-    65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216,
-    33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648,
-    4294967296};
+  function acceptWarmForce "Apply the native dual warm-start acceptance test"
+    input Real metric[:, size(metric, 1)];
+    input Real residual[size(metric, 1)], candidate[size(metric, 1)];
+    input Integer activeRows;
+    output Real force[size(metric, 1)];
+  protected
+    Real product[size(metric, 1)];
+    Real cost;
+  algorithm
+    product := zeros(size(metric, 1));
+    for row in 1:size(metric, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      product[row] := BLAS.dot(metric[row, :], candidate, activeRows);
+    end for;
+    cost := BLAS.dot(candidate, residual, activeRows) + 0.5*BLAS.dot(candidate, product, activeRows);
+    force := if cost > 0 then zeros(size(metric, 1)) else candidate;
+  end acceptWarmForce;
 
   function randomWord "Return the PCG32 word and advance the four unsigned limbs"
     input Integer state[4];
@@ -284,48 +411,155 @@ protected
     end if;
   end project;
 
-  function sweepScalar "Visit each selected scalar constraint and accept its cost decrease"
+  function projectMomentum "Extrapolate and project the force block by block"
+    input Real force[:], previous[size(force, 1)], beta;
+    input Integer equalities, frictionRows;
+    input Real frictionLoss[size(force, 1)];
+    input Integer activeRows, starts[size(force, 1)], blockCount, dimensions[size(force, 1)];
+    input Real friction[size(force, 1), 5];
+    output Real projected[size(force, 1)];
+  protected
+    Real candidate[6];
+    Integer row, width;
+  algorithm
+    projected := force;
+    for k in 1:size(force, 1) loop
+      if k > activeRows then
+        break;
+      end if;
+      projected[k] := force[k] + beta*(force[k] - previous[k]);
+    end for;
+    for blockIndex in 1:size(starts, 1) loop
+      if blockIndex > blockCount then
+        break;
+      end if;
+      row := starts[blockIndex];
+      width := dimensions[row];
+      if width == 0 then
+        projected[row] := project(projected[row], row, equalities, frictionRows, frictionLoss[row]);
+      else
+        candidate := PGSCone.project(readBlock(projected, row, width), friction[row, :], width);
+        for axis in 1:6 loop
+          if axis > width then
+            break;
+          end if;
+          projected[row + axis - 1] := candidate[axis];
+        end for;
+      end if;
+    end for;
+  end projectMomentum;
+
+  function readBlock "Copy the active part of an elliptic block into a fixed-width buffer"
+    input Real values[:];
+    input Integer first, width;
+    output Real entries[6];
+  algorithm
+    entries := zeros(6);
+    for axis in 1:6 loop
+      if axis > width then
+        break;
+      end if;
+      entries[axis] := values[first + axis - 1];
+    end for;
+  end readBlock;
+
+  function sweep "Visit each selected scalar or elliptic block and accept its cost decrease"
     input Real metric[:, size(metric, 1)];
     input Real residual[size(metric, 1)], diagonalInverse[size(metric, 1)];
     input Real initialForce[size(metric, 1)];
     input Integer order[size(metric, 1)], equalities, frictionRows;
     input Real frictionLoss[size(metric, 1)];
-    input Integer activeRows;
+    input Integer activeRows, blockCount, dimensions[size(metric, 1)];
+    input Real friction[size(metric, 1), 5];
     output Real force[size(metric, 1)];
     output Real improvement;
   protected
-    Integer row;
-    Real value, trial, delta, change;
+    Integer row, width;
+    Real value, trial, delta, change, candidate[6];
   algorithm
     force := initialForce;
     improvement := 0;
     for visit in 1:size(order, 1) loop
-      if visit > activeRows then
+      if visit > blockCount then
         break;
       end if;
       row := order[visit];
-      value := residual[row] + BLAS.dot(metric[row, :], force, activeRows);
-      trial := project(force[row] - value*diagonalInverse[row], row, equalities, frictionRows, frictionLoss[row]);
-      delta := trial - force[row];
-      change := 0.5*delta*delta*(1/diagonalInverse[row]) + delta*value;
-      if not (change > 1e-10) then
-        force[row] := trial;
-        improvement := improvement - change;
+      width := dimensions[row];
+      if width == 0 then
+        value := residual[row] + BLAS.dot(metric[row, :], force, activeRows);
+        trial := project(force[row] - value*diagonalInverse[row], row, equalities, frictionRows, frictionLoss[row]);
+        delta := trial - force[row];
+        change := 0.5*delta*delta*(1/diagonalInverse[row]) + delta*value;
+        if not (change > 1e-10) then
+          force[row] := trial;
+          improvement := improvement - change;
+        end if;
+      else
+        (candidate, change) := coneStep(metric, residual, force, activeRows, row, width,
+          diagonalInverse[row], friction[row, :]);
+        for axis in 1:6 loop
+          if axis > width then
+            break;
+          end if;
+          force[row + axis - 1] := candidate[axis];
+        end for;
+        improvement := improvement + change;
       end if;
     end for;
-  end sweepScalar;
+  end sweep;
 
-  function classifyScalar "Classify the final dual force for each scalar row"
-    input Real force[:], frictionLoss[size(force, 1)];
-    input Integer equalities, frictionRows, activeRows;
-    output Integer state[size(force, 1)];
+  function coneStep "Gather the dense local metric and residual for a cone visit"
+    input Real metric[:, size(metric, 1)], residual[size(metric, 1)], force[size(metric, 1)];
+    input Integer activeRows, first, width;
+    input Real diagonalInverse, friction[5];
+    output Real updated[6], improvement;
+  protected
+    Real blockMetric[6, 6], localResidual[6];
+    Integer row;
   algorithm
-    state := fill(Primal.Satisfied, size(force, 1));
-    for row in 1:size(force, 1) loop
-      if row > activeRows then
+    blockMetric := zeros(6, 6);
+    localResidual := zeros(6);
+    for axis in 1:6 loop
+      if axis > width then
         break;
       end if;
-      if row <= equalities then
+      row := first + axis - 1;
+      localResidual[axis] := residual[row] + BLAS.dot(metric[row, :], force, activeRows);
+      for column in 1:6 loop
+        if column > width then
+          break;
+        end if;
+        blockMetric[axis, column] := metric[row, first + column - 1];
+      end for;
+    end for;
+    (updated, improvement) := PGSCone.update(blockMetric, localResidual, readBlock(force, first, width),
+      diagonalInverse, friction, width);
+  end coneStep;
+
+  function classify "Classify the final dual forces over the populated blocks"
+    input Real force[:], frictionLoss[size(force, 1)];
+    input Integer equalities, frictionRows, starts[size(force, 1)], blockCount, dimensions[size(force, 1)];
+    input Real friction[size(force, 1), 5], mu[size(force, 1)];
+    output Integer state[size(force, 1)];
+  protected
+    Integer row, width, region;
+  algorithm
+    state := fill(Primal.Satisfied, size(force, 1));
+    for blockIndex in 1:size(starts, 1) loop
+      if blockIndex > blockCount then
+        break;
+      end if;
+      row := starts[blockIndex];
+      width := dimensions[row];
+      if width > 0 then
+        region := PGSCone.classify(readBlock(force, row, width), friction[row, :], mu[row], width);
+        for axis in 1:6 loop
+          if axis > width then
+            break;
+          end if;
+          state[row + axis - 1] := region;
+        end for;
+      elseif row <= equalities then
         state[row] := Primal.Quadratic;
       elseif row <= equalities + frictionRows then
         state[row] := if force[row] <= -frictionLoss[row] then Primal.LinearPositive
@@ -334,14 +568,16 @@ protected
         state[row] := Primal.Quadratic;
       end if;
     end for;
-  end classifyScalar;
+  end classify;
 
   annotation(Documentation(info = "<html>
-<p>Replays the dense, monolithic scalar-row path of
+<p>Replays the dense, monolithic constraint path of
 <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_solver.c\">MuJoCo 4.1.0 PGS</a>
 with binary64 arithmetic. Supply leading equality rows, then friction-loss
-rows, then unilateral rows. The iteration order follows the native seeded
-shuffle. Momentum follows the native scalar projection and restart rule.</p>
+rows, then unilateral rows or elliptic blocks. For a mixed problem,
+give dimensions and cone coefficients at the first row of each elliptic
+block. The seeded shuffle visits whole blocks. Momentum applies the
+projection and restart rule in the reference arithmetic order.</p>
 <p>Use <code>projectMetric</code> to form the metric from the inertia
 factor and the Jacobian. <code>solvePrepared</code> selects the initial
 force from the carried acceleration, runs the sweeps, and computes
