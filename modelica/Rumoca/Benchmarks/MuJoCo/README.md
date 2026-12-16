@@ -1,5 +1,8 @@
 # MuJoCo solver comparisons
 
+This package contains the MuJoCo reference ports and their benchmark fixtures.
+Select them explicitly when comparing against MuJoCo.
+
 `Native` contains the Float64 CPU reference arithmetic. `Warp` contains the
 Float32 CUDA reference arithmetic. Select `Warp.Cuda.solve` for the NVIDIA
 benchmark. The solver itself uses the same Modelica implementation across

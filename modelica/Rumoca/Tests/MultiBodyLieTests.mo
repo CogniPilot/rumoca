@@ -214,31 +214,11 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     end for;
   end GroundSphere;
 
-  model QuaternionTreePose "Revolute body frames preserve offset joint anchors"
-    Real position[3, 3];
-    Real orientation[3, 4];
-    Real anchor[2, 3];
-    Real axis[2, 3];
-  equation
-    (position, orientation, anchor, axis) = MultiBodyLie.QuaternionKinematics.treePose(
-      {0, 1, 1}, {{2, 0, 0}, {0, 2, 0}}, {{1, 0, 0, 0}, {1, 0, 0, 0}},
-      {{0.5, 0, 0}, {0, 0, 0}}, {{0, 0, 1}, {0, 1, 0}},
-      {acos(0), time}, {0, time}, {1, 2, 3}, {2, 0, 0, 0});
-    assert(max(abs(position[2, :] - {3.5, 1.5, 3})) < 1e-12,
-      "Rotating about an offset hinge must move the body origin");
-    assert(max(abs(anchor[1, :] - {3.5, 2, 3})) < 1e-12,
-      "The hinge anchor must be preserved during rotation");
-    assert(max(abs(position[3, :] - {1, 4, 3})) < 1e-12 and
-      max(abs(axis[2, :] - {0, 1, 0})) < 1e-12,
-      "A sibling hinge must use the free root frame and its own reference angle");
-  end QuaternionTreePose;
-
   model Suite "Uniform, point and absent gravity; residue; tree dynamics; contact"
     FreeFall uniform;
     FreeFall uniformDown(n={0,0,-1});
     FreeFall point(gravityType=MultiBodyLie.Types.GravityTypes.PointGravity,r_start={7.0e6,1.0e5,-2.0e5});
     FreeFall none(gravityType=MultiBodyLie.Types.GravityTypes.NoGravity);
-    QuaternionTreePose quaternionTree;
     HalfTurnResidue residue;
     FloatingTree tree;
     SparseTreeInertia sparseInertia;

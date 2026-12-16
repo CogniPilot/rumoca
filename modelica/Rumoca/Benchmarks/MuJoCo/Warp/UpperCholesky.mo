@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from Warp's Apache-2.0 scalar tile routines.
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-within Rumoca.LinearAlgebra;
+within Rumoca.Benchmarks.MuJoCo.Warp;
 package UpperCholesky "Upper Cholesky factorization with ordered scalar residuals"
   function factor "Factor a positive definite A as transpose(U)*U"
     input Real A[:, size(A, 1)] "Only the upper triangle is read";
@@ -80,7 +80,7 @@ subtracts the previously completed row products in increasing order.
 One reciprocal scales all off-diagonal entries in a row.
 The two triangular substitutions visit each inner product in increasing
 column order. The product and subtraction round separately.
-<a href=\"modelica://Rumoca.LinearAlgebra.FusedUpperCholesky\">FusedUpperCholesky</a>
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.FusedUpperCholesky\">FusedUpperCholesky</a>
 uses the same algorithm with one rounding per product subtraction.</p>
 <p>This order follows the scalar tile factorization and substitutions in
 <a href=\"https://github.com/NVIDIA/warp/tree/v1.20.1/warp/native\">Warp 1.20.1</a>

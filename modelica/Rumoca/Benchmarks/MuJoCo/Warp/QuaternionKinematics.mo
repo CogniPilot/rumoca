@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions Copyright 2025 The Newton Developers
-within Rumoca.MultiBodyLie;
+within Rumoca.Benchmarks.MuJoCo.Warp;
 package QuaternionKinematics "Kinematics of a free root with one revolute joint per child"
   function treePose "Evaluate body and joint frames in parent-first order"
     input Integer parent[:] "Parent of each body, starting with zero for the free root";

@@ -1,5 +1,8 @@
 Reduction
 Cholesky
+UpperCholesky
+FusedUpperCholesky
+QuaternionKinematics
 RigidBody
 Integration
 NewtonArithmetic
