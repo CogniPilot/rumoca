@@ -6,6 +6,7 @@ use super::{AncestryElimination, EliminationContribution};
 pub struct AncestryChain {
     parent: Option<usize>,
     rows: Vec<usize>,
+    tail: usize,
 }
 
 impl AncestryChain {
@@ -18,7 +19,7 @@ impl AncestryChain {
     }
 
     fn tail(&self) -> usize {
-        *self.rows.last().expect("a chain has a head")
+        self.tail
     }
 }
 
@@ -119,5 +120,5 @@ fn follow_chain(children: &[Vec<usize>], parent: Option<usize>, head: usize) -> 
         tail = *child;
         rows.push(tail);
     }
-    AncestryChain { parent, rows }
+    AncestryChain { parent, rows, tail }
 }

@@ -13,15 +13,66 @@ use std::cell::RefCell;
 
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
-use rumoca_phase_structural::UnknownId;
+use rumoca_phase_structural::{self as structural, UnknownId};
 use solve::fmi::{
     FmiAttributeInput, FmiAttributeKind, FmiDaeMode, FmiDaeModeError, FmiDaeResidual,
     FmiParameterAttributes,
 };
 
+use crate::LowerError;
+use crate::layout::lower_layout_with_arithmetic;
+
 use super::continuous_rows::family_row_sources;
 use super::scalar::{FunctionConditionalOwnerRegistry, ScalarCompiler};
 use super::{ContinuousRowIndex, LoweredLayout, MatchingRows, ScalarRowSource, scalar_count};
+use super::{index_continuous_rows, structural_matching};
+
+/// The fmi-ls-dae DAE mode of the primary `problem` lowered from `prepared`
+/// for the scalar profile. Only an fmi-ls-dae export asks for it: the layout,
+/// the matching and the row index are derived again from the same prepared
+/// system, and the residual owners are compiled here, not with every model.
+pub(crate) fn prepare_fmi_dae_mode(
+    prepared: structural::PreparedSystem<'_, '_>,
+    problem: &solve::SolveProblem,
+    call_arithmetic: solve::SolveArithmeticProfile,
+) -> solve::fmi::FmiDaeModeOutcome {
+    let structural::PreparedSystem {
+        view,
+        manifold,
+        structural,
+        ..
+    } = prepared;
+    let failed = |error: LowerError| solve::fmi::FmiDaeModeError::new(error.to_string());
+    let profile = crate::RefreshProfile::Scalar;
+    let mut lowered = lower_layout_with_arithmetic(
+        view,
+        crate::SolveModelArithmetic {
+            rows: problem.row_arithmetic,
+            calls: call_arithmetic,
+        },
+    )
+    .map_err(failed)?;
+    lowered.refresh_profile = profile;
+    lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
+        profile,
+        lowered.solve_layout.state_scalar_count(),
+    );
+    let structural = structural_matching(view, &lowered, structural.as_ref()).map_err(failed)?;
+    let derivatives = index_continuous_rows(
+        view,
+        &structural.rows,
+        &structural.algebraic_blocks,
+        &lowered,
+    )
+    .map_err(failed)?;
+    // What each state derivative reads, for the dependencies of the DAE mode.
+    let derivative_reads =
+        rumoca_eval_solve::to_scalar_program_block(&problem.continuous.derivative_rhs)
+            .ok()
+            .and_then(|block| solve::fmi::FmiDaeReads::of_block(&block));
+    lower_fmi_dae_mode(view, &lowered, &structural.rows, &derivatives, manifold)
+        .map(|mode| mode.with_derivative_reads(derivative_reads))
+}
 
 /// The scalar rows of one owner, its tensor shape and its span.
 struct OwnerRows<'dae> {
