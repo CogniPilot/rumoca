@@ -31,10 +31,12 @@ const HEADER: &str = "#ifndef DEMO_H\n#define DEMO_H\ntypedef struct {\n    floa
 const SOURCE: &str = "#include \"Demo.h\"\nfloat demo_step(float u) { return u * 2.0f + 0.5f; }\n";
 const DRIVER_SOURCE: &str = "#include <stdio.h>\n#include \"Demo.h\"\nint main(void) {\n    float y = demo_step(1.25f);\n    return fwrite(&y, sizeof y, 1, stdout) == 1 ? 0 : 1;\n}\n";
 
-/// The bytes the driver writes: `1.25 * 2 + 0.5` in binary32.
-fn driver_output() -> Vec<u8> {
-    3.0_f32.to_ne_bytes().to_vec()
-}
+/// SHA-256 of what the driver writes, `1.25 * 2 + 0.5 = 3.0` as little-endian
+/// binary32 (`00 00 40 40`), fixed here rather than computed by the test.
+const OUTPUT_SHA256: &str = "ea2845900b5856c9bf354b1aa9761b5aa6888e5ed61738fe9579ca42bc0f6054";
+/// SHA-256 of `01 00 40 40`: one bit away from what the driver writes.
+const OTHER_OUTPUT_SHA256: &str =
+    "8ec1c64375bfe96b720a5e4988fc4e38d20e97b1d6e2ede8c2ab18163aca293f";
 
 /// A temporary repository, models root and tool root for one gate run.
 struct Tree {
@@ -43,6 +45,8 @@ struct Tree {
     models: PathBuf,
     toolchain: PathBuf,
     rumoca: PathBuf,
+    /// One line per compiler invocation: the entry file and source root.
+    calls: PathBuf,
 }
 
 fn executable(path: &Path, script: &str) {
@@ -67,13 +71,23 @@ fn tree(output_sha256: &str) -> Tree {
     write(&emitted.join("Demo.h"), HEADER);
     write(&emitted.join("Demo.c"), SOURCE);
 
+    // The compiler stand-in accepts only the two rows' root contracts: a
+    // flight row compiles against the models root, a repository fixture
+    // against its own package directory. Anything else is a refusal.
     let rumoca = dir.path().join("rumoca");
+    let calls = dir.path().join("calls");
+    let flight = format!("{} {}", models.join(FLIGHT).display(), models.display());
+    let fixture = format!(
+        "{} {}",
+        repository.join(FIXTURE).display(),
+        repository.join("fixtures/demo").display()
+    );
     executable(
         &rumoca,
         &format!(
-            "#!/bin/sh\nwhile [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\nmkdir -p \"$out/Demo\" && cp '{}'/Demo.c '{}'/Demo.h \"$out/Demo/\"\n",
-            emitted.display(),
-            emitted.display()
+            "#!/bin/sh\nentry=$2\nwhile [ $# -gt 1 ]; do case $1 in --source-root) root=$2;; -o) out=$2;; esac; shift; done\necho \"$entry $root\" >> '{calls}'\ncase \"$entry $root\" in '{flight}'|'{fixture}') ;; *) echo \"unexpected row $entry $root\" >&2; exit 1;; esac\nmkdir -p \"$out/Demo\" && cp '{emitted}'/Demo.c '{emitted}'/Demo.h \"$out/Demo/\"\n",
+            calls = calls.display(),
+            emitted = emitted.display(),
         ),
     );
     let bin = toolchain.join("bin");
@@ -141,6 +155,7 @@ fn tree(output_sha256: &str) -> Tree {
         models,
         toolchain,
         rumoca,
+        calls,
     }
 }
 
@@ -193,8 +208,18 @@ fn summary(tree: &Tree) -> serde_json::Value {
 /// tools reported, the beaten competitor, and no finding.
 #[test]
 fn a_run_measures_both_roots_and_writes_the_summary() {
-    let tree = tree(&hex(&driver_output()));
+    let tree = tree(OUTPUT_SHA256);
     run(&tree.repository, &args(&tree, true)).unwrap();
+    assert_eq!(
+        fs::read_to_string(&tree.calls).unwrap(),
+        format!(
+            "{} {}\n{} {}\n",
+            tree.models.join(FLIGHT).display(),
+            tree.models.display(),
+            tree.repository.join(FIXTURE).display(),
+            tree.repository.join("fixtures/demo").display()
+        )
+    );
     let summary = summary(&tree);
     assert_eq!(summary["rows"], 2);
     assert_eq!(summary["failed"], 0);
@@ -227,9 +252,7 @@ fn a_run_measures_both_roots_and_writes_the_summary() {
 /// entry point, and the run is red.
 #[test]
 fn different_binary32_results_fail_the_run() {
-    let mut other = driver_output();
-    other[0] ^= 1;
-    let tree = tree(&hex(&other));
+    let tree = tree(OTHER_OUTPUT_SHA256);
     let error = run(&tree.repository, &args(&tree, true))
         .unwrap_err()
         .to_string();
@@ -240,17 +263,29 @@ fn different_binary32_results_fail_the_run() {
     );
     let summary = summary(&tree);
     assert_eq!(summary["failed"], 1);
-    assert_eq!(summary["entries"][0]["passed"], true);
-    assert_eq!(summary["entries"][1]["passed"], false);
+    let flight = &summary["entries"][0];
+    assert_eq!(flight["passed"], true, "{flight}");
+    assert_eq!(flight["findings"], serde_json::json!([]));
+    let fixture = &summary["entries"][1];
+    assert_eq!(fixture["passed"], false, "{fixture}");
+    let findings = fixture["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{fixture}");
+    assert!(
+        findings[0].as_str().unwrap().contains(&format!(
+            "hash to {OUTPUT_SHA256}, not {OTHER_OUTPUT_SHA256}"
+        )),
+        "{fixture}"
+    );
 }
 
-/// A flight row without a models root is refused before anything is measured.
+/// A flight row without a models root is refused before the compiler runs.
 #[test]
 fn a_flight_row_without_a_models_root_measures_nothing() {
-    let tree = tree(&hex(&driver_output()));
+    let tree = tree(OUTPUT_SHA256);
     let error = run(&tree.repository, &args(&tree, false))
         .unwrap_err()
         .to_string();
     assert!(error.contains("needs --models-root"), "{error}");
+    assert!(!tree.calls.exists(), "the compiler ran");
     assert!(!tree.repository.join(SUMMARY_PATH).exists());
 }
