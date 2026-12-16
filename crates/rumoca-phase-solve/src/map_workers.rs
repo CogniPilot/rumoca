@@ -4,7 +4,9 @@ mod ordered_reduction;
 #[cfg(test)]
 mod tests;
 
-pub use ordered_reduction::SolveOrderedLaneReduction;
+pub use ordered_reduction::{
+    SolveOrderedLaneReduction, SolveOrderedLaneStage, prove_ordered_lane_stages,
+};
 
 use rumoca_core::StructuredIndexDomain;
 use rumoca_core::native_body::NativeBody;
@@ -105,7 +107,13 @@ pub fn prove_map_workers<'table>(
     table: &'table SolvePureCallTable,
     target: &SolveTargetProfile,
 ) -> Vec<SolveMapWorkers<'table>> {
-    let arithmetic = target.device_arithmetic();
+    prove_workers_for_arithmetic(table, target.device_arithmetic())
+}
+
+fn prove_workers_for_arithmetic(
+    table: &SolvePureCallTable,
+    arithmetic: SolveDeviceArithmetic,
+) -> Vec<SolveMapWorkers<'_>> {
     if arithmetic == SolveDeviceArithmetic::NvptxF32
         && table.arithmetic().real_format() != SolveRealFormat::Binary32
     {

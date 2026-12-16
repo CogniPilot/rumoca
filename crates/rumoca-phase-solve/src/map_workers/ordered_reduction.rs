@@ -1,8 +1,8 @@
-use super::SolveMapWorkers;
+use super::{SolveMapWorkers, prove_workers_for_arithmetic};
 use rumoca_ir_solve::{
-    SolveBinaryOperator, SolveOperation as Op, SolvePureCallOutputKind, SolvePureCallOwner,
-    SolveRegisterId, SolveScalarType, SolveSpannedOperation, SolveTensorViewAxis, SolveValueKind,
-    TypedProgram,
+    SolveBinaryOperator, SolveDeviceArithmetic, SolveOperation as Op, SolvePureCallOutputKind,
+    SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType,
+    SolveSpannedOperation, SolveTensorViewAxis, SolveValueKind, TypedProgram,
 };
 
 const OFFSETS: [u32; 5] = [16, 8, 4, 2, 1];
@@ -36,6 +36,71 @@ impl<'table> SolveOrderedLaneReduction<'table> {
     pub const fn columns(&self) -> u32 {
         self.columns
     }
+}
+
+/// One callable fused stage. Its inputs are the exact map captures in the
+/// original capture order. Callers supply the captures for the original site.
+#[derive(Debug)]
+pub struct SolveOrderedLaneStage<'table> {
+    map: SolveMapWorkers<'table>,
+    reduction: SolveOrderedLaneReduction<'table>,
+    worker: &'table TypedProgram,
+    captures: &'table [SolveRegisterId],
+}
+
+impl<'table> SolveOrderedLaneStage<'table> {
+    /// A root operation of its exact primal owner, in table order.
+    pub const fn site(&self) -> (SolvePureCallOwnerId, usize) {
+        (self.map.owner, self.map.operation)
+    }
+
+    pub const fn map(&self) -> &SolveMapWorkers<'table> {
+        &self.map
+    }
+
+    pub const fn reduction(&self) -> &SolveOrderedLaneReduction<'table> {
+        &self.reduction
+    }
+
+    /// The original point body. Its last input is the one proved binder.
+    pub const fn worker(&self) -> &'table TypedProgram {
+        self.worker
+    }
+
+    /// Registers supplied as immutable captures before the binder input.
+    pub const fn captures(&self) -> &'table [SolveRegisterId] {
+        self.captures
+    }
+}
+
+/// Select callable root stages for the admitted warp arithmetic. The numeric
+/// entry can use this proof without re-discovering dependencies or the tree.
+pub fn prove_ordered_lane_stages(
+    table: &SolvePureCallTable,
+    arithmetic: SolveDeviceArithmetic,
+) -> Vec<SolveOrderedLaneStage<'_>> {
+    if arithmetic != SolveDeviceArithmetic::NvptxF32 {
+        return Vec::new();
+    }
+    prove_workers_for_arithmetic(table, arithmetic)
+        .into_iter()
+        .filter_map(|map| {
+            let (owner, body, ordinal) = map.site();
+            if !std::ptr::eq(table.owner(owner)?.body(), body) {
+                return None;
+            }
+            let Op::Map { body, captures, .. } = body.operations()[ordinal].operation() else {
+                return None;
+            };
+            let reduction = map.ordered_lane_reduction()?;
+            Some(SolveOrderedLaneStage {
+                map,
+                reduction,
+                worker: body.body(),
+                captures,
+            })
+        })
+        .collect()
 }
 
 impl<'table> SolveMapWorkers<'table> {

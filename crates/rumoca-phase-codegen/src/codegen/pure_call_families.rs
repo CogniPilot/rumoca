@@ -22,6 +22,7 @@ use crate::errors::CodegenError;
 
 mod demand;
 mod json_view;
+mod ordered_lanes;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value};
 
 /// Target-neutral view of a checked typed function owner (primal or

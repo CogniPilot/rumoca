@@ -19,6 +19,7 @@ rumoca-ir-flat = { workspace = true }
 rumoca-ir-galec = { workspace = true }
 rumoca-ir-solve = { workspace = true }
 rumoca-pass-workspace = { workspace = true }
+rumoca-phase-solve = { workspace = true }
 rumoca-eval-dae = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -34,6 +35,3 @@ tempfile = { workspace = true }
 # the feature here and nowhere else keeps it out of every production build of
 # this crate.
 rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
-# #483: the embedded C targets print from a Solve refinement, so the C
-# template tests refine their hand-built blocks the way the CLI does.
-rumoca-phase-solve = { workspace = true }

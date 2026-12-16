@@ -128,6 +128,10 @@ template = "typed_functions.jinja"
 name = "fmi-typed-functions.jinja"
 
 [[partials]]
+template = "ordered_lane_stages.jinja"
+name = "fmi-ordered-lane-stages.jinja"
+
+[[partials]]
 template = "typed_arithmetic.jinja"
 name = "fmi-typed-arithmetic.jinja"
 
@@ -154,3 +158,8 @@ name = "fmi-dae-mode.jinja"
 [[files]]
 path = "sources/rmc_cuda_step.c.inc"
 template = "cuda_step.c.jinja"
+
+[[files]]
+path = "sources/rmc_ordered_lane_stages.json"
+template = "ordered_lane_stages.json.jinja"
+omit_if_empty = true

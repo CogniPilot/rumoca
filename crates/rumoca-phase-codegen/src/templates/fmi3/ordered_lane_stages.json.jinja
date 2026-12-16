@@ -1,0 +1,25 @@
+{%- from "fmi-ordered-lane-stages.jinja" import stage_symbol -%}
+{%- if typed_ordered_lane_stages -%}
+{
+  "version": 1,
+  "stages": [
+{% for stage in typed_ordered_lane_stages -%}
+    {
+      "owner": {{ stage.owner }},
+      "operation": {{ stage.operation }},
+      "kernel": "{{ stage_symbol(stage) }}",
+      "threadsPerBlock": {{ stage.lanes }},
+      "columns": {{ stage.columns }},
+      "orderedFaults": {{ stage.ordered_faults|tojson }},
+      "captures": [
+{% for slot in stage.worker.slots if slot.storage == "input" -%}
+{% if loop.index0 < stage.captures -%}
+        {{ slot.value_type|tojson }}{% if loop.index0 + 1 < stage.captures %},{% endif %}
+{% endif -%}
+{% endfor -%}
+      ]
+    }{% if not loop.last %},{% endif %}
+{% endfor -%}
+  ]
+}
+{%- endif -%}

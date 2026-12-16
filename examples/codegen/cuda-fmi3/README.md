@@ -20,6 +20,32 @@ node "$example/build.mjs" /tmp/cuda-timed/TimedCrossing /tmp/cuda-timed/gpu
 
 The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token, workspace metadata and the precision of retained typed function calls (`callRealBits`). The built-in target uses 64 bits. Select 32 bits at FMI export time using the [target precision setting](../../../crates/rumoca-phase-codegen/src/templates/fmi3/README.md#internal-arithmetic-precision).
 
+## Ordered lane stages
+
+A Binary32 export with `device_arithmetic = "nvptx-f32"` lists checked stages in
+`sources/rmc_ordered_lane_stages.json` when the Solve pass proves an ordered
+Map and reduction. Build the stage identified by its owner and operation.
+
+```sh
+node "$example/build.mjs" EXTRACTED_FMU OUTPUT_DIRECTORY --ordered-lane=OWNER:OPERATION
+```
+
+Launch the kernel from `ensemble.json` with one block per world and
+`threadsPerBlock` threads. Its arguments, in order, are a device array of
+capture pointers, flattened Float32 results, signed 32-bit statuses,
+unsigned 32-bit fault ordinals, a device workspace, and the unsigned 32-bit
+world count. Supply each world's exact typed Map captures in manifest order.
+Allocate one result row of `columns` floats per world, one status and one
+fault ordinal per world, and `workspaceBytesPerWorker` bytes per thread in
+the active blocks. Align the workspace to 64 bytes. Keep captures, results,
+statuses, ordinals and workspace in disjoint storage.
+
+If a worker faults, its status and original zero-based domain ordinal are
+reported and that world's result row is untouched. Successful stages publish
+the checked ordered column sums and the fault ordinal is `UINT32_MAX`. This
+entry runs the selected stage from its prepared captures, separate from the
+co-simulation step.
+
 ## Hardware clock test
 
 ```sh

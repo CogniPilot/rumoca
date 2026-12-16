@@ -234,6 +234,8 @@ impl SolveTemplateRenderer {
                 &fixed_booleans,
                 component.integer_deployment(),
             )?;
+        let ordered_lane_stages = pure_calls
+            .ordered_lane_stages_value(component.pure_calls(), component.device_arithmetic())?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -276,6 +278,7 @@ impl SolveTemplateRenderer {
             fmi_constant_parameters => constant_parameters,
             fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
+            typed_ordered_lane_stages => ordered_lane_stages,
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),

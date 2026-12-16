@@ -403,6 +403,12 @@ impl FmiCCodegenView {
         Ok(self.device_arithmetic)
     }
 
+    /// Device arithmetic selection, including targets whose programs need no
+    /// explicit native arithmetic operation.
+    pub const fn device_arithmetic(&self) -> crate::SolveDeviceArithmetic {
+        self.device_arithmetic
+    }
+
     /// Deployment choice declared by the selected target.
     pub const fn integer_deployment(&self) -> crate::SolveIntegerDeployment {
         self.integer_deployment
