@@ -1356,6 +1356,39 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     if let Some(capabilities) = &manifest.capabilities {
         validate_target_capabilities(manifest, capabilities)?;
     }
+    validate_fmi_options(manifest)?;
+    for file in &manifest.files {
+        if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
+            bail!(
+                "[[files]] `each` (file '{}') is only valid for ir = \"dae\" targets",
+                file.path
+            );
+        }
+        if let Some(each) = file.each {
+            EachOutputPattern::of(&file.path, each)?;
+        }
+        if let Some(mode) = file.mode.as_deref() {
+            u32::from_str_radix(mode.trim_start_matches("0o"), 8)
+                .with_context(|| format!("Parse target file mode '{mode}'"))?;
+        }
+    }
+    validate_checksum_web(&manifest.files)?;
+    validate_shared_templates(manifest)?;
+    validate_asset_bundles(&manifest.assets)?;
+    validate_package(manifest.package.as_ref())?;
+    if let Some(integer) = manifest.integer
+        && integer.minimum > integer.maximum
+    {
+        bail!(
+            "[integer] minimum ({}) must not exceed maximum ({})",
+            integer.minimum,
+            integer.maximum
+        );
+    }
+    Ok(())
+}
+
+fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
         bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
     }
@@ -1388,34 +1421,6 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     {
         bail!(
             "device_arithmetic = \"nvptx-f32\" requires ir = \"fmi\" and fmi_call_precision = \"f32\""
-        );
-    }
-    for file in &manifest.files {
-        if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
-            bail!(
-                "[[files]] `each` (file '{}') is only valid for ir = \"dae\" targets",
-                file.path
-            );
-        }
-        if let Some(each) = file.each {
-            EachOutputPattern::of(&file.path, each)?;
-        }
-        if let Some(mode) = file.mode.as_deref() {
-            u32::from_str_radix(mode.trim_start_matches("0o"), 8)
-                .with_context(|| format!("Parse target file mode '{mode}'"))?;
-        }
-    }
-    validate_checksum_web(&manifest.files)?;
-    validate_shared_templates(manifest)?;
-    validate_asset_bundles(&manifest.assets)?;
-    validate_package(manifest.package.as_ref())?;
-    if let Some(integer) = manifest.integer
-        && integer.minimum > integer.maximum
-    {
-        bail!(
-            "[integer] minimum ({}) must not exceed maximum ({})",
-            integer.minimum,
-            integer.maximum
         );
     }
     Ok(())
