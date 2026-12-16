@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-partial package LineSearch "One-warp line search for unilateral rows"
+partial package LineSearch "One-warp constraint line search"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
+  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
   replaceable partial function divide "Division for the selected arithmetic"
@@ -45,9 +46,15 @@ partial package LineSearch "One-warp line search for unilateral rows"
     output Boolean exhausted "The accepted step is below the arithmetic noise floor";
   end searchInterface;
 
-  function search "Choose a step from the shifted scalar objective"
+  function search "Choose a step from the shifted constraint objective"
     extends searchInterface;
+    input Integer coneWidth[:] = fill(0, 0) "Width at each cone's normal row, zero at other rows";
+    input Real coneFriction[size(coneWidth, 1), 5] = zeros(size(coneWidth, 1), 5);
+    input Real muScale = 1 "Reciprocal square root of the impedance ratio";
   protected
+    Integer rows = size(residual, 1);
+    Real coneQuad[rows, 3, 3], coneMu[rows], coneOrigin[rows, 3];
+    Integer coneRegion[rows];
     Real gauss[2];
     Real firstAlpha;
     Real trial[1, 4];
@@ -70,14 +77,26 @@ partial package LineSearch "One-warp line search for unilateral rows"
     Boolean changed;
   algorithm
     gauss := gaussTerms(massAcceleration, smoothForce, direction, massDirection);
+    if size(coneWidth, 1) == 0 then
+      coneQuad := zeros(rows, 3, 3);
+      coneMu := zeros(rows);
+      coneOrigin := zeros(rows, 3);
+      coneRegion := fill(unilateral, rows);
+    else
+      assert(size(coneWidth, 1) == rows, "The cone layout must cover the constraint rows");
+      (coneQuad, coneMu, coneOrigin, coneRegion) :=
+        prepareCones(residual, rowDirection, inverseRegularization, activeRows, coneWidth, coneFriction, muScale);
+    end if;
     if useNewton then
       firstAlpha := gradScale;
-      trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, false);
+      trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.NewtonFirst,
+        coneQuad, coneMu, coneOrigin, coneRegion);
       atZero := {0, -safeDivide(decrement, gradScale), safeDivide(decrement, gradScale*gradScale)};
       rowCurvature := fusedMultiplyAdd(-2, gauss[2], atZero[curvature]);
       rowCost := trial[1, 4];
     else
-      initialRows := rowTerms(residual, rowDirection, inverseRegularization, activeRows, 0, false, true);
+      initialRows := rowTerms(residual, rowDirection, inverseRegularization, activeRows, 0, Trial.CgFirst, true,
+        coneQuad, coneMu, coneOrigin, coneRegion);
       trial := zeros(1, 4);
       rowCost := initialRows[cost];
       rowCurvature := initialRows[curvature];
@@ -87,12 +106,14 @@ partial package LineSearch "One-warp line search for unilateral rows"
     magnitude := squareRoot(2*max(rowCost, 0)*max(rowCurvature, 0)) + abs(gauss[1]);
     noise := noiseEpsilon*magnitude;
     acceptTolerance := max(divide((tolerance*lineTolerance)*squareRoot(directionSquared), inertiaScale), noise);
-    floor := if useNewton then noiseEpsilon*max(1, safeDivide(magnitude, atZero[curvature])) else 0;
+    floor := if useNewton and size(coneWidth, 1) == 0 then
+      noiseEpsilon*max(1, safeDivide(magnitude, atZero[curvature])) else 0;
     alpha := 0;
     improvement := 0;
     if abs(atZero[slope]) >= noise then
       if not useNewton then
-        trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, false);
+        trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.CgFirst,
+          coneQuad, coneMu, coneOrigin, coneRegion);
       end if;
       point := {trial[1, cost], trial[1, slope], trial[1, curvature]};
       if accepts(point[cost], point[slope], acceptTolerance) then
@@ -114,7 +135,8 @@ partial package LineSearch "One-warp line search for unilateral rows"
           interval := {subtractQuotient(leftAlpha, left[slope], nonzero(left[curvature])),
             subtractQuotient(rightAlpha, right[slope], nonzero(right[curvature])),
             0.5*(leftAlpha + rightAlpha)};
-          candidates := evaluate(interval, gauss, residual, rowDirection, inverseRegularization, activeRows, true);
+          candidates := evaluate(interval, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.Bracket,
+            coneQuad, coneMu, coneOrigin, coneRegion);
           accepted := bestCandidate(candidates, acceptTolerance);
           if accepted > 0 then
             alpha := interval[accepted];
@@ -136,12 +158,257 @@ partial package LineSearch "One-warp line search for unilateral rows"
     exhausted := abs(alpha) < floor;
   end search;
 
+  function prepareElliptic "Pack the scalar quadratic and the tangent projection of an elliptic contact"
+    input Real residual[6], direction[6], inverseRegularization[6], friction[5], muScale;
+    input Integer dimension;
+    output Real quad[3, 3];
+    output Real mu;
+  protected
+    Real u[5], v[5], uu, uv, vv, determinant, minor, weight, weightedResidual, weightedDirection;
+    Real normal, uParallel, vNorm, perpendicularSquared;
+    Real quadratic[3];
+  algorithm
+    assert(dimension == 3 or dimension == 4 or dimension == 6, "Unsupported elliptic contact dimension");
+    mu := friction[1]*muScale;
+    normal := residual[1];
+    weight := inverseRegularization[1];
+    weightedDirection := direction[1]*weight;
+    quadratic := {0.5*normal*normal*weight, weightedDirection*normal, 0.5*direction[1]*weightedDirection};
+    u := zeros(5);
+    v := zeros(5);
+    uu := 0;
+    uv := 0;
+    vv := 0;
+    determinant := 0;
+    for tangent in 1:5 loop
+      if tangent >= dimension then
+        break;
+      end if;
+      weight := inverseRegularization[tangent + 1];
+      weightedResidual := weight*residual[tangent + 1];
+      quadratic[1] := fusedMultiplyAdd(0.5*residual[tangent + 1], weightedResidual, quadratic[1]);
+      quadratic[2] := fusedMultiplyAdd(direction[tangent + 1], weightedResidual, quadratic[2]);
+      quadratic[3] := fusedMultiplyAdd((0.5*direction[tangent + 1])*weight, direction[tangent + 1], quadratic[3]);
+      u[tangent] := residual[tangent + 1]*friction[tangent];
+      v[tangent] := direction[tangent + 1]*friction[tangent];
+      for earlier in 1:tangent - 1 loop
+        minor := fusedMultiplyAdd(u[tangent], v[earlier], -u[earlier]*v[tangent]);
+        determinant := fusedMultiplyAdd(minor, minor, determinant);
+      end for;
+      uu := fusedMultiplyAdd(u[tangent], u[tangent], uu);
+      uv := fusedMultiplyAdd(u[tangent], v[tangent], uv);
+      vv := fusedMultiplyAdd(v[tangent], v[tangent], vv);
+    end for;
+    vNorm := 0;
+    uParallel := 0;
+    perpendicularSquared := uu;
+    if vv > 0 then
+      vNorm := squareRoot(vv);
+      uParallel := divide(uv, vNorm);
+      perpendicularSquared := divide(determinant, vv);
+    end if;
+    quad[1, :] := quadratic;
+    quad[2, :] := {normal*mu, direction[1]*mu, perpendicularSquared};
+    quad[3, :] := {uParallel, vNorm, divide(inverseRegularization[1], (mu*mu)*fusedMultiplyAdd(mu, mu, 1))};
+  end prepareElliptic;
+
+  function evaluateElliptic "Evaluate the origin and individual Newton trials for one elliptic cone"
+    input Real quad[3, 3], mu;
+    input Real alpha[:];
+    output Real atZero[3] "Cost, slope, and curvature at the origin";
+    output Real points[size(alpha, 1), 3] "Shifted cost, slope, and curvature at each trial";
+  protected
+    Real cost0, tangent0, residual0;
+    Integer region0;
+  algorithm
+    (cost0, tangent0, residual0, region0) := ellipticOrigin(quad, mu);
+    atZero := ellipticAtZero(quad, mu, cost0, tangent0, residual0, region0);
+    for i in 1:size(alpha, 1) loop
+      points[i, :] := ellipticShifted(quad, mu, alpha[i], cost0, tangent0, residual0, region0, Trial.NewtonFirst);
+    end for;
+  end evaluateElliptic;
+
 protected
+  // The CUDA reference contracts different products in the first-trial and bracket kernels.
+  type Trial = enumeration(NewtonFirst, CgFirst, Bracket) "CUDA evaluation sites with distinct contraction order";
+
   constant Integer cost = 1;
   constant Integer slope = 2;
   constant Integer curvature = 3;
+  constant Integer unilateral = -1;
+  constant Integer secondary = -2 "A continuation row of an elliptic contact";
   constant Real noiseEpsilon = 9.5367431640625e-7 "Eight times the binary32 epsilon";
   constant Real minimum = 1e-15 "Denominator used by MuJoCo Warp in place of zero";
+
+  function prepareCones "Check the cone layout and cache the line data at each normal row"
+    input Real residual[:], direction[size(residual, 1)], inverseRegularization[size(residual, 1)];
+    input Integer activeRows, widths[size(residual, 1)];
+    input Real friction[size(residual, 1), 5], muScale;
+    output Real quad[size(residual, 1), 3, 3], mu[size(residual, 1)], origin[size(residual, 1), 3];
+    output Integer region[size(residual, 1)];
+  protected
+    Integer rows = size(residual, 1);
+    Integer firstUncovered = 1;
+    Integer width, source;
+    Real blockResidual[6], blockDirection[6], blockWeight[6], packed[3, 3], coneSlope, cost0, tangent0, residual0;
+    Integer region0;
+  algorithm
+    assert(activeRows >= 0 and activeRows <= rows, "Invalid active line-search prefix");
+    quad := zeros(rows, 3, 3);
+    mu := zeros(rows);
+    origin := zeros(rows, 3);
+    region := fill(unilateral, rows);
+    for row in 1:rows loop
+      if row > activeRows then
+        break;
+      end if;
+      width := widths[row];
+      if row < firstUncovered then
+        assert(width == 0, "Overlapping elliptic contacts");
+        region[row] := secondary;
+      elseif width <> 0 then
+        assert((width == 3 or width == 4 or width == 6) and width <= activeRows - row + 1,
+          "Invalid elliptic contact width");
+        blockResidual := zeros(6);
+        blockDirection := zeros(6);
+        blockWeight := zeros(6);
+        for axis in 1:6 loop
+          if axis > width then
+            break;
+          end if;
+          source := row + axis - 1;
+          blockResidual[axis] := residual[source];
+          blockDirection[axis] := direction[source];
+          blockWeight[axis] := inverseRegularization[source];
+        end for;
+        (packed, coneSlope) :=
+          prepareElliptic(blockResidual, blockDirection, blockWeight, friction[row, :], muScale, width);
+        (cost0, tangent0, residual0, region0) := ellipticOrigin(packed, coneSlope);
+        quad[row, :, :] := packed;
+        mu[row] := coneSlope;
+        origin[row, :] := {cost0, tangent0, residual0};
+        region[row] := region0;
+        firstUncovered := row + width;
+      end if;
+    end for;
+  end prepareCones;
+
+  function ellipticOrigin "Classify the initial point in the packed cone coordinates"
+    input Real quad[3, 3], mu;
+    output Real cost0, tangent0, residual0;
+    output Integer region0;
+  protected
+    Real tangentSquared, normal, bound;
+  algorithm
+    normal := quad[2, 1];
+    tangentSquared := fusedMultiplyAdd(quad[3, 1], quad[3, 1], quad[2, 3]);
+    tangent0 := if tangentSquared > 0 then squareRoot(tangentSquared) else 0;
+    residual0 := 0;
+    cost0 := 0;
+    if tangentSquared <= 0 then
+      region0 := if normal < 0 then Primal.Quadratic else Primal.Satisfied;
+    else
+      bound := mu*tangent0;
+      if normal >= bound then
+        region0 := Primal.Satisfied;
+      elseif fusedMultiplyAdd(mu, normal, tangent0) <= 0 then
+        region0 := Primal.Quadratic;
+      else
+        region0 := Primal.Cone;
+        residual0 := normal - bound;
+        cost0 := 0.5*quad[3, 3]*residual0*residual0;
+      end if;
+    end if;
+    if region0 == Primal.Quadratic then
+      cost0 := quad[1, 1];
+    end if;
+  end ellipticOrigin;
+
+  function ellipticAtZero "Evaluate the unshifted cost and derivatives at the origin"
+    input Real quad[3, 3], mu, cost0, tangent0, residual0;
+    input Integer region0;
+    output Real values[3];
+  protected
+    Real tangentInverse, first, second, slope0;
+  algorithm
+    values := zeros(3);
+    if region0 == Primal.Quadratic then
+      values := {cost0, quad[1, 2], 2*quad[1, 3]};
+    elseif region0 == Primal.Cone then
+      tangentInverse := divide(1, tangent0);
+      first := quad[3, 1]*quad[3, 2]*tangentInverse;
+      second := divide(quad[2, 3], tangent0*tangent0)*(quad[3, 2]*quad[3, 2]*tangentInverse);
+      slope0 := fusedMultiplyAdd(-mu, first, quad[2, 2]);
+      values := {cost0, quad[3, 3]*residual0*slope0,
+        quad[3, 3]*fusedMultiplyAdd(slope0, slope0, -((mu*residual0)*second))};
+    end if;
+  end ellipticAtZero;
+
+  function ellipticShifted "Evaluate one shifted cost, slope, and curvature"
+    input Real quad[3, 3], mu, alpha, cost0, tangent0, residual0;
+    input Integer region0;
+    input Trial evaluation;
+    output Real values[3];
+  protected
+    Real normal, tangentParallel, tangentSquared, tangent, bound, dm, hAlpha;
+    Real tangentInverse, first, second, residual, residualSlope, residualChange, tangentChange, shift, boundary;
+    Integer region;
+  algorithm
+    if evaluation == Trial.CgFirst then
+      normal := quad[2, 1] + alpha*quad[2, 2];
+      tangentParallel := quad[3, 1] + alpha*quad[3, 2];
+    else
+      normal := fusedMultiplyAdd(alpha, quad[2, 2], quad[2, 1]);
+      tangentParallel := fusedMultiplyAdd(alpha, quad[3, 2], quad[3, 1]);
+    end if;
+    tangentSquared := fusedMultiplyAdd(tangentParallel, tangentParallel, quad[2, 3]);
+    tangent := if tangentSquared > 0 then squareRoot(tangentSquared) else 0;
+    dm := quad[3, 3];
+    bound := mu*tangent;
+    if normal >= bound then
+      region := Primal.Satisfied;
+    elseif tangentSquared <= 0 or fusedMultiplyAdd(mu, normal, tangent) <= 0 then
+      region := Primal.Quadratic;
+    else
+      region := Primal.Cone;
+    end if;
+
+    if region == Primal.Quadratic then
+      hAlpha := alpha*quad[1, 3];
+      shift := if evaluation == Trial.CgFirst then alpha*(hAlpha + quad[1, 2])
+        else alpha*fusedMultiplyAdd(alpha, quad[1, 3], quad[1, 2]);
+      if region0 == Primal.Cone then
+        boundary := fusedMultiplyAdd(mu, quad[2, 1], tangent0);
+        shift := fusedMultiplyAdd(boundary, (0.5*dm)*boundary, shift);
+      elseif region0 == Primal.Satisfied then
+        shift := 0.5*dm*fusedMultiplyAdd(mu, mu, 1)*fusedMultiplyAdd(normal, normal, max(tangentSquared, 0));
+      end if;
+      values := {shift, fusedMultiplyAdd(2, hAlpha, quad[1, 2]), 2*quad[1, 3]};
+    elseif region == Primal.Cone then
+      tangentInverse := divide(1, tangent);
+      first := tangentParallel*quad[3, 2]*tangentInverse;
+      second := divide(quad[2, 3], tangentSquared)*(quad[3, 2]*quad[3, 2]*tangentInverse);
+      residual := if evaluation == Trial.CgFirst then normal - bound else fusedMultiplyAdd(-mu, tangent, normal);
+      residualSlope := fusedMultiplyAdd(-mu, first, quad[2, 2]);
+      if region0 == Primal.Cone then
+        tangentChange := divide(alpha*quad[3, 2]*(quad[3, 1] +
+          (if evaluation == Trial.NewtonFirst then quad[3, 1] + alpha*quad[3, 2] else tangentParallel)), tangent + tangent0);
+        residualChange := if evaluation == Trial.CgFirst then fusedMultiplyAdd(-mu, tangentChange, alpha*quad[2, 2])
+          else fusedMultiplyAdd(alpha, quad[2, 2], -mu*tangentChange);
+        shift := 0.5*dm*residualChange*fusedMultiplyAdd(2, residual0, residualChange);
+      elseif region0 == Primal.Quadratic then
+        boundary := fusedMultiplyAdd(mu, normal, tangent);
+        shift := fusedMultiplyAdd(alpha, fusedMultiplyAdd(alpha, quad[1, 3], quad[1, 2]),
+          ((-0.5*dm)*boundary)*boundary);
+      else
+        shift := 0.5*dm*residual*residual;
+      end if;
+      values := {shift, dm*residual*residualSlope,
+        dm*fusedMultiplyAdd(residualSlope, residualSlope, residual*(-mu*second))};
+    else
+      values := {-cost0, 0, 0};
+    end if;
+  end ellipticShifted;
 
   function gaussTerms "Reduce the slope and quadratic coefficient of the smooth objective"
     input Real massAcceleration[:];
@@ -175,14 +442,17 @@ protected
     input Real direction[size(residual, 1)];
     input Real inverseRegularization[size(residual, 1)];
     input Integer activeRows;
-    input Boolean shared "Use the rounding of the jointly evaluated bracket candidates";
+    input Trial evaluation;
+    input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
+    input Integer coneRegion[size(residual, 1)];
     output Real result[size(alpha, 1), 4];
   protected
     Real sumTerms[4];
     Real weightedAlpha;
   algorithm
     for trial in 1:size(alpha, 1) loop
-      sumTerms := rowTerms(residual, direction, inverseRegularization, activeRows, alpha[trial], shared, false);
+      sumTerms := rowTerms(residual, direction, inverseRegularization, activeRows, alpha[trial], evaluation, false,
+        coneQuad, coneMu, coneOrigin, coneRegion);
       weightedAlpha := alpha[trial]*gauss[2];
       result[trial, cost] := (fusedMultiplyAdd(gauss[1], alpha[trial], alpha[trial]*weightedAlpha) + 0)
         + sumTerms[cost];
@@ -192,19 +462,22 @@ protected
     end for;
   end evaluate;
 
-  function rowTerms "Reduce the unilateral terms by lane in reference row order"
+  function rowTerms "Reduce row terms by lane in reference row order"
     input Real residual[:];
     input Real direction[size(residual, 1)];
     input Real inverseRegularization[size(residual, 1)];
     input Integer activeRows;
     input Real alpha;
-    input Boolean shared;
+    input Trial evaluation;
     input Boolean atZero;
+    input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
+    input Integer coneRegion[size(residual, 1)];
     output Real sums[4];
   protected
     Real lanes[Reduction.lanes, 4];
     Real terms[4];
     Real jD;
+    Real point[3];
     Integer row;
   algorithm
     lanes := zeros(Reduction.lanes, 4);
@@ -214,7 +487,19 @@ protected
         if row > activeRows or row > size(residual, 1) then
           break;
         end if;
-        if atZero then
+        if coneRegion[row] == secondary then
+          terms := zeros(4);
+        elseif coneRegion[row] <> unilateral then
+          if atZero then
+            point := ellipticAtZero(coneQuad[row, :, :], coneMu[row], coneOrigin[row, 1], coneOrigin[row, 2],
+              coneOrigin[row, 3], coneRegion[row]);
+            terms := {point[1], point[2], point[3], 0};
+          else
+            point := ellipticShifted(coneQuad[row, :, :], coneMu[row], alpha, coneOrigin[row, 1], coneOrigin[row, 2],
+              coneOrigin[row, 3], coneRegion[row], evaluation);
+            terms := {point[1], point[2], point[3], coneOrigin[row, 1]};
+          end if;
+        elseif atZero then
           if residual[row] < 0 then
             jD := direction[row]*inverseRegularization[row];
             terms := {((0.5*inverseRegularization[row])*residual[row])*residual[row],
@@ -223,7 +508,7 @@ protected
             terms := zeros(4);
           end if;
         else
-          terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha, shared);
+          terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha, evaluation == Trial.Bracket);
         end if;
         for item in 1:4 loop
           lanes[lane, item] := lanes[lane, item] + terms[item];

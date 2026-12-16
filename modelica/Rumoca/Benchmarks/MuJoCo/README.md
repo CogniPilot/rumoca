@@ -122,6 +122,13 @@ curvature into the Hessian. These outputs can be compared with
 `efc.force`, `efc.state`, `cone_coef`, `cone_weight`, and `h`
 from the Warp 4.1.0 solver context.
 
+[`WarpEllipticLineCuda`](Examples/WarpEllipticLineCuda.mo) exposes the
+packed cone quadratics, origin derivatives, and independent trial
+evaluations for a prepared contact. [`WarpEllipticSearchCuda`](Examples/WarpEllipticSearchCuda.mo)
+replays the complete bracket search from a prepared Newton or CG ray.
+Compare its accepted step, improvement, and exhaustion flag with
+`alpha`, `improvement`, and `ls_exhausted` in the Warp solver context.
+
 [`WarpDenseCuda`](Examples/WarpDenseCuda.mo) takes the prepared mass matrix,
 Jacobian, smooth dynamics, warm start, and scalar contact rows for one
 MicroDuck solve. It invokes the selected solver on the replay clock and

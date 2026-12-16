@@ -16,6 +16,13 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
       redeclare function chooseStep = Cuda.chooseCudaStep);
   end ConjugateGradient;
 
+  package DeviceLineSearch "Bind the Warp line search to NVIDIA arithmetic"
+    extends LineSearch(
+      redeclare function divide = Cuda.divide,
+      redeclare function squareRoot = Cuda.squareRoot,
+      redeclare function subtractQuotient = Cuda.subtractQuotient);
+  end DeviceLineSearch;
+
   function smoothAcceleration "Solve an awake dense inertia block against smooth generalized force"
     input Real mass[:];
     input Integer massRow[size(mass, 1)];
@@ -89,13 +96,6 @@ protected
   package DeviceFactorization "Bind the Warp pivot operation"
     extends Cholesky(redeclare function inverseSquareRoot = Cuda.inverseSquareRoot);
   end DeviceFactorization;
-
-  package DeviceLineSearch "Bind the approximate line-search operations"
-    extends LineSearch(
-      redeclare function divide = Cuda.divide,
-      redeclare function squareRoot = Cuda.squareRoot,
-      redeclare function subtractQuotient = Cuda.subtractQuotient);
-  end DeviceLineSearch;
 
   function solveCudaHessian "Apply the device factorization and ordered substitutions"
     extends Cholesky.solveInterface;
