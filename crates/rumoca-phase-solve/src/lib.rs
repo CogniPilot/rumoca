@@ -15,6 +15,7 @@ mod proven_tearing;
 mod sensitivity_parameters;
 mod state_selection;
 
+pub mod deferred_carries;
 pub mod diagnostic_codes;
 pub mod fmi;
 pub mod map_workers;

@@ -175,6 +175,13 @@ impl<'table> Entry<'_, 'table> {
         intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), CodegenError> {
         let live = SolveLiveness::of(body, demand);
+        let deferred = rumoca_phase_solve::deferred_carries::prove_deferred_fold_carries(body);
+        if !deferred.folds().is_empty() {
+            view["deferred_carries"] = serde_json::json!({
+                "folds": deferred.folds(),
+                "registers": deferred.registers(),
+            });
+        }
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);
         view["integer_frame"] = serde_json::to_value(frame)

@@ -107,6 +107,9 @@ return status;
 {%- macro fold_inputs(op) -%}
 (const void*[]){ {{ fold_items(op) }} }
 {%- endmacro %}
+{%- macro fold_target(output, position, deferred) -%}
+{{ "carry" if position in deferred else "r" }}{{ output }}
+{%- endmacro %}
 {%- macro register_root(homes, register) -%}
 {% set candidate = homes[register]|default(none) -%}
 {{ candidate.register if candidate and candidate.home == "register" and homes[candidate.register].home == "own" else register }}
@@ -173,7 +176,7 @@ if(!present{{ x.source }})return 1;
 #endif
 {% endif -%}
 {%- endmacro -%}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[]) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -284,7 +287,8 @@ const RmcAssertionObserver* observer=&forwarded;
 {
 {% for dst in op.destinations -%}
 {% set src = op.initial[loop.index0] -%}
-{% if dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
+{% if loop.index0 in deferred %}r{{ dst }}=r{{ src }};
+{% elif dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
 {% if limit -%}
 {{ counted_fold(op.domain.binders[0], limit, op.destinations) -}}
@@ -302,6 +306,16 @@ int fold_done=0; (void)fold_done;
 if (!fold_done)
 {% endif -%}
 {% endif -%}
+{% if deferred -%}
+{
+{% for carry in deferred -%}
+{% set dst = op.destinations[carry] -%}
+if (r{{ dst }}!=carry{{ dst }}) {
+{{ copy("carry" ~ dst, "r" ~ dst) -}}
+r{{ dst }}=carry{{ dst }};
+}
+{% endfor -%}
+{% endif -%}
 {% if fold_edit -%}
 {
 {% for e in fold_edit -%}
@@ -316,10 +330,10 @@ for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
 {% endif -%}
 {% endfor -%}
 const void* call_in[]={ {{ fold_items(op) }} };
-void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e or e.change.kind == "direct" %}r{{ output }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
+void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e or e.change.kind == "direct" %}{{ fold_target(output, loop.index0, deferred) }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
 int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status;
 {% for e in fold_edit -%}
-{% set dest="r" ~ op.destinations[e.output] -%}
+{% set dest=fold_target(op.destinations[e.output], e.output, deferred) -%}
 {% set delta="delta" ~ e.output -%}
 {% set span=e.change.span|default(none) -%}
 {% if span and span.step == 1 -%}
@@ -337,9 +351,10 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {% if device -%}
 { const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
 {% else -%}
-{ int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }, observer RMC_TYPED_CHILD); if (status) return status; }
+{ int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, observer RMC_TYPED_CHILD); if (status) return status; }
 {% endif -%}
 {% endif -%}
+{% if deferred %} } {% endif -%}
 {% for binder in op.domain.binders %} } {% endfor %}
 }
 {% elif op.operation == "map" -%}
@@ -376,6 +391,9 @@ size_t map_point=0;
 {%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
+{% set deferred = program.deferred_carries|default({}) if not device and not carries and not private_outputs else {} -%}
+{% set carry_views = deferred.registers|default([]) -%}
+{% set deferred_folds = deferred.folds|default({}) -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs else [] -%}
@@ -505,6 +523,9 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
 {% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
+{% elif id in carry_views -%}
+{{ frame_declaration("carry" ~ id, ty, frame.registers[id] if frame else none, width) }}
+const {{ ctype(ty, width) }}* r{{ id }};
 {% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections and id not in state_projections -%}
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
@@ -533,7 +554,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% elif row_omitted %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none), state_borrows, state_projections, axis_ends[loop.index0|string]|default([]), assigned_dispatches[loop.index0|string]|default(none), state_publications, checked_span) -}}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none), state_borrows, state_projections, axis_ends[loop.index0|string]|default([]), assigned_dispatches[loop.index0|string]|default(none), state_publications, checked_span, deferred_folds[loop.index0|string]|default([])) -}}
 {% if row_kernel or row_omitted %}
 #endif
 {% endif -%}
@@ -559,7 +580,7 @@ return 0;
 {% endif -%}
 {% endfor -%}
 {% for offset in frame.registers -%}
-{% if offset is not none %}#undef r{{ loop.index0 }}
+{% if offset is not none %}#undef {{ "carry" if loop.index0 in carry_views else "r" }}{{ loop.index0 }}
 {% endif -%}
 {% endfor -%}
 {% for offset in frame.payloads -%}
