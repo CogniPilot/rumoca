@@ -33,7 +33,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
   function update "Evaluate force and cost for one elliptic contact"
     input Real residual[:];
     input Real inverseRegularization[size(residual, 1)];
-    input Real friction[size(residual, 1) - 1];
+    input Real friction[max(1, size(residual, 1) - 1)];
     input Real mu;
     output Real force[size(residual, 1)];
     output Integer state;
@@ -46,9 +46,14 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     Real coefficient;
   algorithm
     normal := residual[1]*mu;
-    scaledTangent := residual[2:size(residual, 1)] .* friction;
+    scaledTangent := zeros(size(friction, 1));
+    for axis in 1:size(residual, 1) - 1 loop
+      scaledTangent[axis] := residual[axis + 1]*friction[axis];
+    end for;
     magnitude := sqrt(BLAS.dot(scaledTangent, scaledTangent));
-    state := region(normal, magnitude, mu);
+    state := if size(residual, 1) == 1 then
+      (if residual[1] < 0 then Primal.Quadratic else Primal.Satisfied)
+      else region(normal, magnitude, mu);
     force := zeros(size(residual, 1));
     cost := 0;
     if state == Primal.Quadratic then
@@ -61,7 +66,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
       distance := normal - mu*magnitude;
       cost := cost + 0.5*coefficient*distance*distance;
       force[1] := -coefficient*distance*mu;
-      for tangent in 1:size(friction, 1) loop
+      for tangent in 1:size(residual, 1) - 1 loop
         force[tangent + 1] := (-force[1])*(scaledTangent[tangent]/magnitude)*friction[tangent];
       end for;
     end if;
@@ -69,7 +74,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
 
   function factor "Factor the Hessian of one contact in the cone region"
     input Real residual[:];
-    input Real friction[size(residual, 1) - 1];
+    input Real friction[max(1, size(residual, 1) - 1)];
     input Real mu, normalWeight;
     output Real factorRows[size(friction, 1), size(residual, 1)];
     output Integer rank;
@@ -86,7 +91,10 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     Real scale;
   algorithm
     normal := residual[1]*mu;
-    tangent := residual[2:size(residual, 1)] .* friction;
+    tangent := zeros(size(friction, 1));
+    for axis in 1:size(residual, 1) - 1 loop
+      tangent[axis] := residual[axis + 1]*friction[axis];
+    end for;
     magnitude := sqrt(BLAS.dot(tangent, tangent));
     coefficient := coneWeight(normalWeight, mu);
     factorRows := zeros(size(friction, 1), size(residual, 1));
@@ -96,7 +104,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
       tangent := tangent/magnitude;
       normalWeightRoot := rootWeight*mu;
       factorRows[1, 1] := normalWeightRoot;
-      for axis in 1:size(friction, 1) loop
+      for axis in 1:size(residual, 1) - 1 loop
         factorRows[1, axis + 1] := (-normalWeightRoot)*tangent[axis]*friction[axis];
       end for;
       rank := 1;
@@ -104,20 +112,25 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
       if tangentialCurvature > 0 then
         rank := size(friction, 1);
         tangentWeightRoot := rootWeight*sqrt(tangentialCurvature);
-        if size(friction, 1) == 2 then
-          factorRows[2, 2] := (-tangentWeightRoot)*tangent[2]*friction[1];
-          factorRows[2, 3] := tangentWeightRoot*tangent[1]*friction[2];
-        else
+        inverseNorm := 0;
+        if size(friction, 1) <> 2 then
           tangent[1] := tangent[1] + (if tangent[1] >= 0 then 1 else -1);
           inverseNorm := 2/BLAS.dot(tangent, tangent);
-          for row in 2:size(friction, 1) loop
+        end if;
+        for row in 2:size(residual, 1) - 1 loop
+          if size(friction, 1) == 2 then
+            for axis in 1:size(residual, 1) - 1 loop
+              scale := if axis == 1 then -tangentWeightRoot else tangentWeightRoot;
+              factorRows[row, axis + 1] := scale*tangent[size(friction, 1) + 1 - axis]*friction[axis];
+            end for;
+          else
             scale := inverseNorm*tangent[row];
-            for axis in 1:size(friction, 1) loop
+            for axis in 1:size(residual, 1) - 1 loop
               factorRows[row, axis + 1] := tangentWeightRoot
                 *((if axis == row then 1 else 0) - scale*tangent[axis])*friction[axis];
             end for;
-          end for;
-        end if;
+          end if;
+        end for;
       end if;
     end if;
   end factor;
@@ -152,7 +165,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     input Real residual[:];
     input Real direction[size(residual, 1)];
     input Real inverseRegularization[size(residual, 1)];
-    input Real friction[size(residual, 1) - 1];
+    input Real friction[max(1, size(residual, 1) - 1)];
     input Real mu;
     output Real quadratic[3] "Constant, linear and quadratic coefficients in alpha";
     output Real normal, normalVelocity, magnitude, coefficient;
@@ -165,7 +178,9 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     quadratic := {residual[1]*weightedResidual, direction[1]*weightedResidual,
       direction[1]*inverseRegularization[1]*direction[1]};
     squaredMagnitude := 0;
-    for axis in 1:size(friction, 1) loop
+    tangent := zeros(size(friction, 1));
+    tangentVelocity := zeros(size(friction, 1));
+    for axis in 1:size(residual, 1) - 1 loop
       weightedResidual := inverseRegularization[axis + 1]*residual[axis + 1];
       quadratic[1] := quadratic[1] + residual[axis + 1]*weightedResidual;
       quadratic[2] := quadratic[2] + direction[axis + 1]*weightedResidual;

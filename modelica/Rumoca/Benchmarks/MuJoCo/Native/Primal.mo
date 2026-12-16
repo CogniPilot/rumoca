@@ -19,37 +19,46 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Real frictionLoss[size(residual, 1)];
     input Integer equalities "Number of leading equality rows";
     input Integer frictionRows "Number of friction rows after the equalities";
+    input Boolean elliptic = false;
+    input Real friction[max(1, size(residual, 1) - 1)] = zeros(max(1, size(residual, 1) - 1));
+    input Real mu = 0;
     output Real force[size(residual, 1)];
     output Integer state[size(residual, 1)];
     output Real cost;
   protected
     Real value;
     Real limit;
+    Integer coneState;
   algorithm
-    cost := 0;
-    force := zeros(size(residual, 1));
-    for row in 1:size(residual, 1) loop
-      value := residual[row];
-      state[row] := Quadratic;
-      if row > equalities + frictionRows and value >= 0 then
-        state[row] := Satisfied;
-      elseif row > equalities and row <= equalities + frictionRows then
-        limit := frictionLoss[row];
-        if value <= (-regularization[row])*limit then
-          cost := cost + ((-0.5*regularization[row])*limit*limit - limit*value);
-          force[row] := limit;
-          state[row] := LinearNegative;
-        elseif value >= regularization[row]*limit then
-          cost := cost + ((-0.5*regularization[row])*limit*limit + limit*value);
-          force[row] := -limit;
-          state[row] := LinearPositive;
+    if elliptic then
+      (force, coneState, cost) := EllipticCone.update(residual, inverseRegularization, friction, mu);
+      state := fill(coneState, size(residual, 1));
+    else
+      cost := 0;
+      force := zeros(size(residual, 1));
+      state := fill(Quadratic, size(residual, 1));
+      for row in 1:size(residual, 1) loop
+        value := residual[row];
+        if row > equalities + frictionRows and value >= 0 then
+          state[row] := Satisfied;
+        elseif row > equalities and row <= equalities + frictionRows then
+          limit := frictionLoss[row];
+          if value <= (-regularization[row])*limit then
+            cost := cost + ((-0.5*regularization[row])*limit*limit - limit*value);
+            force[row] := limit;
+            state[row] := LinearNegative;
+          elseif value >= regularization[row]*limit then
+            cost := cost + ((-0.5*regularization[row])*limit*limit + limit*value);
+            force[row] := -limit;
+            state[row] := LinearPositive;
+          end if;
         end if;
-      end if;
-      if state[row] == Quadratic then
-        force[row] := (-inverseRegularization[row])*value;
-        cost := cost + 0.5*inverseRegularization[row]*value*value;
-      end if;
-    end for;
+        if state[row] == Quadratic then
+          force[row] := (-inverseRegularization[row])*value;
+          cost := cost + 0.5*inverseRegularization[row]*value*value;
+        end if;
+      end for;
+    end if;
   end constraints;
 
   function point "Evaluate a primal point using the maintained mass and constraint products"
@@ -64,6 +73,9 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Real frictionLoss[size(residual, 1)];
     input Integer equalities;
     input Integer frictionRows;
+    input Boolean elliptic = false;
+    input Real friction[max(1, size(residual, 1) - 1)] = zeros(max(1, size(residual, 1) - 1));
+    input Real mu = 0;
     output Real force[size(residual, 1)];
     output Integer state[size(residual, 1)];
     output Real generalizedForce[size(acceleration, 1)];
@@ -74,7 +86,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     Real correction;
   algorithm
     (force, state, cost) := constraints(residual, inverseRegularization, regularization,
-      frictionLoss, equalities, frictionRows);
+      frictionLoss, equalities, frictionRows, elliptic, friction, mu);
     generalizedForce := BLAS.transposeMultiply(jacobian, force);
     gaussCost := 0;
     for axis in 1:size(acceleration, 1) loop
@@ -100,6 +112,9 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Integer equalities;
     input Integer frictionRows;
     input Boolean enabled = true;
+    input Boolean elliptic = false;
+    input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
+    input Real mu = 0;
     output Real acceleration[size(massRowEnd, 1)];
   protected
     Real residual[size(jacobian, 1)];
@@ -112,12 +127,12 @@ package Primal "Native primal solver operations for scalar constraint rows"
     if enabled then
       residual := BLAS.multiply(jacobian, previousAcceleration) - reference;
       (,, warmCost) := constraints(residual, inverseRegularization, regularization,
-        frictionLoss, equalities, frictionRows);
+        frictionLoss, equalities, frictionRows, elliptic, friction, mu);
       change := previousAcceleration - smoothAcceleration;
       massChange := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, change);
       warmCost := warmCost + 0.5*BLAS.dot(change, massChange, size(change, 1));
       (,, smoothCost) := constraints(smoothResidual, inverseRegularization, regularization,
-        frictionLoss, equalities, frictionRows);
+        frictionLoss, equalities, frictionRows, elliptic, friction, mu);
       if not (warmCost > smoothCost) then
         acceleration := previousAcceleration;
       end if;
@@ -163,7 +178,89 @@ package Primal "Native primal solver operations for scalar constraint rows"
     end for;
   end hessian;
 
-  function solveUnilateral "Run the native dense Newton iteration for unilateral rows"
+  function newtonFactor "Select the quadratic or cone-inclusive native Hessian factor"
+    input Real H[:, size(H, 1)];
+    input Real baseFactor[size(H, 1), size(H, 1)];
+    input Real jacobian[:, size(H, 1)];
+    input Real residual[size(jacobian, 1)], friction[max(1, size(jacobian, 1) - 1)], mu;
+    input Real inverseRegularization[size(jacobian, 1)];
+    input Integer state[size(jacobian, 1)];
+    input Boolean elliptic, fold;
+    output Real L[size(H, 1), size(H, 1)];
+    output Integer rank;
+  algorithm
+    if elliptic and state[1] == Cone then
+      (L, rank) := DenseConeHessian.factor(H, baseFactor, jacobian, residual, friction, mu,
+        inverseRegularization[1], fold);
+    else
+      L := baseFactor;
+      rank := size(H, 1);
+    end if;
+  end newtonFactor;
+
+  function updateEllipticFactor "Update the retained quadratic Hessian and current cone factor"
+    input Real H[:, size(H, 1)];
+    input Real baseFactor[size(H, 1), size(H, 1)];
+    input Real massValues[:];
+    input Integer massColumns[size(massValues, 1)], massRowEnd[size(H, 1)];
+    input Real jacobian[:, size(H, 1)];
+    input Real residual[size(jacobian, 1)], friction[max(1, size(jacobian, 1) - 1)], mu;
+    input Real inverseRegularization[size(jacobian, 1)];
+    input Integer state[size(jacobian, 1)], previousState;
+    input Integer factorCost, quadraticCost, priorDowndates;
+    input Boolean previouslyFolded, foldCone;
+    output Real updatedH[size(H, 1), size(H, 1)], updatedBaseFactor[size(H, 1), size(H, 1)];
+    output Real factor[size(H, 1), size(H, 1)];
+    output Boolean fold;
+    output Integer downdates;
+  protected
+    Boolean changedQuadratic, added, rebuild, refactor;
+    Integer rank;
+  algorithm
+    updatedH := H;
+    updatedBaseFactor := baseFactor;
+    changedQuadratic := (previousState == Quadratic) <> (state[1] == Quadratic);
+    added := state[1] == Quadratic;
+    downdates := priorDowndates + (if changedQuadratic and not added then size(jacobian, 1) else 0);
+    rebuild := downdates >= 32;
+    refactor := previouslyFolded or (changedQuadratic and 10*quadraticCost > factorCost);
+    fold := foldCone and state[1] == Cone;
+    if changedQuadratic and not rebuild then
+      for row in 1:size(jacobian, 1) loop
+        updatedH := DenseConeHessian.addQuadraticRow(updatedH, jacobian[row, :],
+          if added then inverseRegularization[row] else -inverseRegularization[row]);
+        if not fold and not refactor then
+          (updatedBaseFactor, rank) := Cholesky.update(updatedBaseFactor,
+            jacobian[row, :]*sqrt(inverseRegularization[row]), added);
+          if rank < size(H, 1) then
+            rebuild := true;
+            break;
+          end if;
+        end if;
+      end for;
+    end if;
+    if not fold and refactor and not rebuild then
+      (updatedBaseFactor, rank) := Cholesky.factor(updatedH);
+      rebuild := rank < size(H, 1) and downdates > 0;
+    end if;
+    factor := updatedBaseFactor;
+    if not rebuild then
+      (factor, rank) := newtonFactor(updatedH, updatedBaseFactor, jacobian, residual, friction, mu,
+        inverseRegularization, state, true, fold);
+      rebuild := fold and rank < size(H, 1) and downdates > 0;
+    end if;
+    if rebuild then
+      updatedH := hessian(massValues, massColumns, massRowEnd, jacobian, inverseRegularization, state);
+      downdates := 0;
+      if not fold then
+        (updatedBaseFactor,) := Cholesky.factor(updatedH);
+      end if;
+      (factor,) := newtonFactor(updatedH, updatedBaseFactor, jacobian, residual, friction, mu,
+        inverseRegularization, state, true, fold);
+    end if;
+  end updateEllipticFactor;
+
+  function solveNewton "Run native dense Newton for unilateral rows or one elliptic cone"
     input Real massValues[:] "Packed lower-triangle inertia";
     input Integer massColumns[size(massValues, 1)];
     input Integer massRowEnd[:];
@@ -182,6 +279,9 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Integer iterationLimit = 100;
     input Integer evaluationLimit = 50;
     input Boolean enableWarmStart = true;
+    input Boolean elliptic = false;
+    input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
+    input Real mu = 0;
     output Real acceleration[size(massRowEnd, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massRowEnd, 1)];
@@ -207,8 +307,13 @@ package Primal "Native primal solver operations for scalar constraint rows"
     Real scaledGradient;
     Real decrement;
     Real factor[n, n];
+    Real H[n, n];
+    Real baseFactor[n, n];
     Integer rank;
     Boolean smallGradient;
+    Real linearCoefficient, quadraticCoefficient, slopeTolerance;
+    Integer factorCost, quadraticCost, downdates;
+    Boolean foldCone, fold;
   algorithm
     iterations := 0;
     acceleration := smoothAcceleration;
@@ -217,12 +322,12 @@ package Primal "Native primal solver operations for scalar constraint rows"
     if rows > 0 then
       acceleration := warmStart(massValues, massColumns, massRowEnd, jacobian,
         smoothAcceleration, previousAcceleration, reference, smoothResidual,
-        inverseRegularization, regularization, frictionLoss, 0, 0, enableWarmStart);
+        inverseRegularization, regularization, frictionLoss, 0, 0, enableWarmStart, elliptic, friction, mu);
       ma := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, acceleration);
       residual := BLAS.multiply(jacobian, acceleration) - reference;
       (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
         smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
-        regularization, frictionLoss, 0, 0);
+        regularization, frictionLoss, 0, 0, elliptic, friction, mu);
 
       trace := 0;
       for axis in 1:n loop
@@ -233,8 +338,24 @@ package Primal "Native primal solver operations for scalar constraint rows"
       smallGradient := scale*sqrt(BLAS.dot(gradient, gradient, n)) < tolerance;
       decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
       if not (decrement < tolerance and smallGradient) then
-        (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
-          jacobian, inverseRegularization, state));
+        H := hessian(massValues, massColumns, massRowEnd, jacobian, inverseRegularization, state);
+        factorCost := div(n*(n + 1)*(2*n + 1), 6);
+        quadraticCost := 0;
+        foldCone := false;
+        if elliptic then
+          foldCone := 10*(rows - 1)*DenseConeHessian.updateCost(jacobian) > factorCost;
+          for row in 1:rows loop
+            quadraticCost := quadraticCost + DenseConeHessian.updateCost({jacobian[row, :]});
+          end for;
+        end if;
+        fold := foldCone and state[1] == Cone;
+        baseFactor := zeros(n, n);
+        if not fold then
+          (baseFactor,) := Cholesky.factor(H);
+        end if;
+        (factor,) := newtonFactor(H, baseFactor, jacobian, residual, friction, mu,
+          inverseRegularization, state, elliptic, fold);
+        downdates := 0;
         preconditioned := Cholesky.solveFactored(factor, gradient);
         decrement := max(0, 0.5*scale*BLAS.dot(gradient, preconditioned, n));
         if not (smallGradient and decrement < tolerance) then
@@ -246,10 +367,16 @@ package Primal "Native primal solver operations for scalar constraint rows"
             end if;
             md := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, direction);
             jd := BLAS.multiply(jacobian, direction);
-            (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization,
-              BLAS.dot(direction, ma, n) - BLAS.dot(smoothForce, direction, n),
-              0.5*BLAS.dot(direction, md, n),
-              (tolerance*searchTolerance)*searchNorm/scale, evaluationLimit);
+            linearCoefficient := BLAS.dot(direction, ma, n) - BLAS.dot(smoothForce, direction, n);
+            quadraticCoefficient := 0.5*BLAS.dot(direction, md, n);
+            slopeTolerance := (tolerance*searchTolerance)*searchNorm/scale;
+            if elliptic then
+              (alpha, improvement,) := LineSearch.minimizeElliptic(residual, jd, inverseRegularization, friction,
+                mu, linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit);
+            else
+              (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization, linearCoefficient,
+                quadraticCoefficient, slopeTolerance, evaluationLimit);
+            end if;
             if alpha == 0 then
               break;
             end if;
@@ -260,18 +387,24 @@ package Primal "Native primal solver operations for scalar constraint rows"
             oldState := state;
             (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
               smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
-              regularization, frictionLoss, 0, 0);
-            for row in 1:rows loop
-              if (oldState[row] == Quadratic) <> (state[row] == Quadratic) then
-                (factor, rank) := Cholesky.update(factor,
-                  jacobian[row, :]*sqrt(inverseRegularization[row]), state[row] == Quadratic);
-                if rank < n then
-                  (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
-                    jacobian, inverseRegularization, state));
-                  break;
+              regularization, frictionLoss, 0, 0, elliptic, friction, mu);
+            if elliptic then
+              (H, baseFactor, factor, fold, downdates) := updateEllipticFactor(H, baseFactor,
+                massValues, massColumns, massRowEnd, jacobian, residual, friction, mu, inverseRegularization,
+                state, oldState[1], factorCost, quadraticCost, downdates, fold, foldCone);
+            else
+              for row in 1:rows loop
+                if (oldState[row] == Quadratic) <> (state[row] == Quadratic) then
+                  (factor, rank) := Cholesky.update(factor,
+                    jacobian[row, :]*sqrt(inverseRegularization[row]), state[row] == Quadratic);
+                  if rank < n then
+                    (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
+                      jacobian, inverseRegularization, state));
+                    break;
+                  end if;
                 end if;
-              end if;
-            end for;
+              end for;
+            end if;
             preconditioned := Cholesky.solveFactored(factor, gradient);
             improvement := scale*improvement;
             scaledGradient := scale*sqrt(BLAS.dot(gradient, gradient, n));
@@ -286,12 +419,12 @@ package Primal "Native primal solver operations for scalar constraint rows"
       end if;
     end if;
     annotation(Documentation(info = "<html>
-<p>Solves a single dense-Jacobian problem with unilateral rows, such as
-pyramidal contact. Packed inertia rows and their factor are the inputs
+<p>Solves a single dense-Jacobian problem with unilateral rows or one
+elliptic cone. Packed inertia rows and their factor are the inputs
 from smooth dynamics. The acceleration, mass product and constraint
 residual advance together after every accepted line search.</p>
 </html>"));
-  end solveUnilateral;
+  end solveNewton;
 
   annotation(Documentation(info = "<html>
 <p>Primal arithmetic for equality, dry-friction and unilateral rows in

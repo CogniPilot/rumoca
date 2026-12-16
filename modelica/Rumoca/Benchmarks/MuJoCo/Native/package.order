@@ -9,4 +9,5 @@ RigidBody
 PlaneSphere
 ContactRows
 EllipticCone
+DenseConeHessian
 Integration

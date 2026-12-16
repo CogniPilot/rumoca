@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
-package LineSearch "Native Newton line search for unilateral rows"
-  function minimize "Search along a primal direction using a shifted objective"
+package LineSearch "Native primal line search"
+  function minimize "Search along a unilateral primal direction"
     input Real residual[:];
     input Real direction[size(residual, 1)] "Change in residual per unit step";
     input Real inverseRegularization[size(residual, 1)];
@@ -12,6 +12,54 @@ package LineSearch "Native Newton line search for unilateral rows"
     input Integer evaluationLimit;
     output Real alpha;
     output Real improvement;
+    output Integer evaluations;
+  algorithm
+    (alpha, improvement, evaluations) := search(function evaluateUnilateral(residual = residual,
+      direction = direction, inverseRegularization = inverseRegularization,
+      linearCoefficient = linearCoefficient, quadraticCoefficient = quadraticCoefficient),
+      slopeTolerance, evaluationLimit);
+  end minimize;
+
+  function minimizeElliptic "Search along a primal direction for one elliptic contact"
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Real friction[max(1, size(residual, 1) - 1)];
+    input Real mu;
+    input Real linearCoefficient, quadraticCoefficient;
+    input Real slopeTolerance;
+    input Integer evaluationLimit;
+    output Real alpha, improvement;
+    output Integer evaluations;
+  protected
+    Real quadratic[3], normal, normalVelocity, magnitude, coefficient;
+    Real tangent[size(friction, 1)], tangentVelocity[size(friction, 1)];
+  algorithm
+    if size(residual, 1) == 1 then
+      (alpha, improvement, evaluations) := minimize(residual, direction, inverseRegularization,
+        linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit);
+    else
+      (quadratic, normal, normalVelocity, magnitude, coefficient, tangent, tangentVelocity) :=
+        EllipticCone.prepareDirection(residual, direction, inverseRegularization, friction, mu);
+      (alpha, improvement, evaluations) := search(function evaluateElliptic(quadratic = quadratic,
+        normal = normal, normalVelocity = normalVelocity, magnitude = magnitude, coefficient = coefficient,
+        mu = mu, tangent = tangent, tangentVelocity = tangentVelocity,
+        linearCoefficient = linearCoefficient, quadraticCoefficient = quadraticCoefficient),
+        slopeTolerance, evaluationLimit);
+    end if;
+  end minimizeElliptic;
+
+protected
+  partial function Objective "Evaluate the shifted objective and its derivatives"
+    input Real alpha;
+    output Real point[4] "Step, cost, slope, and curvature";
+  end Objective;
+
+  function search "Search along a primal direction using the selected objective"
+    input Objective evaluate;
+    input Real slopeTolerance;
+    input Integer evaluationLimit;
+    output Real alpha, improvement;
     output Integer evaluations;
   protected
     Real first[4];
@@ -25,8 +73,8 @@ package LineSearch "Native Newton line search for unilateral rows"
     Boolean inBracket;
     Real proposal;
   algorithm
-    first := evaluate(0, residual, direction, inverseRegularization, linearCoefficient, quadraticCoefficient);
-    current := evaluate(newton(first), residual, direction, inverseRegularization, linearCoefficient, quadraticCoefficient);
+    first := evaluate(0);
+    current := evaluate(newton(first));
     evaluations := 2;
     accepted := abs(current[Slope]) < slopeTolerance and (current[Alpha] == 0 or current[Cost] < 0);
     orientation := if current[Slope] < 0 then 1 else -1;
@@ -43,7 +91,7 @@ package LineSearch "Native Newton line search for unilateral rows"
         if inBracket then
           previous := current;
           steps := steps + 1;
-          current := evaluate(proposal, residual, direction, inverseRegularization, linearCoefficient, quadraticCoefficient);
+          current := evaluate(proposal);
           evaluations := evaluations + 1;
           accepted := abs(current[Slope]) < slopeTolerance and current[Cost] < 0;
           searching := not accepted;
@@ -57,12 +105,11 @@ package LineSearch "Native Newton line search for unilateral rows"
       if bracketed and current[Slope]*orientation < 0 then
         previous := first;
       end if;
-      (alpha, improvement, evaluations) := searchBracket(current, previous, residual, direction,
-        inverseRegularization, linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit, evaluations);
+      (alpha, improvement, evaluations) := searchBracket(current, previous, evaluate,
+        slopeTolerance, evaluationLimit, evaluations);
     end if;
-  end minimize;
+  end search;
 
-protected
   constant Integer Newton = 0;
   constant Integer Secant = 1;
   constant Integer Midpoint = 2;
@@ -72,11 +119,11 @@ protected
   constant Integer Slope = 3;
   constant Integer Curvature = 4;
 
-  function evaluate "Evaluate shifted cost and derivatives with native lane grouping"
+  function evaluateUnilateral "Evaluate shifted cost and derivatives with native lane grouping"
     input Real alpha;
     input Real residual[:];
-    input Real direction[size(residual, 1)];
-    input Real inverseRegularization[size(residual, 1)];
+    input Real direction[:];
+    input Real inverseRegularization[:];
     input Real linearCoefficient;
     input Real quadraticCoefficient;
     output Real point[4];
@@ -150,7 +197,24 @@ protected
     slope := slope + (2*alpha*quadratic + linear);
     curvature := curvature + 2*quadratic;
     point := {alpha, cost, slope, if curvature <= 0 then 1e-15 else curvature};
-  end evaluate;
+  end evaluateUnilateral;
+
+  function evaluateElliptic "Add the inertial quadratic to one scalar elliptic contact"
+    input Real alpha, quadratic[3];
+    input Real normal, normalVelocity, magnitude, coefficient, mu;
+    input Real tangent[:], tangentVelocity[:];
+    input Real linearCoefficient, quadraticCoefficient;
+    output Real point[4];
+  protected
+    Real cost, slope, curvature;
+  algorithm
+    (cost, slope, curvature) := EllipticCone.evaluateDirection(alpha, quadratic, normal, normalVelocity,
+      magnitude, coefficient, mu, tangent, tangentVelocity);
+    cost := cost + (alpha*alpha*quadraticCoefficient + alpha*linearCoefficient);
+    slope := slope + (2*alpha*quadraticCoefficient + linearCoefficient);
+    curvature := curvature + 2*quadraticCoefficient;
+    point := {alpha, cost, slope, if curvature <= 0 then 1e-15 else curvature};
+  end evaluateElliptic;
 
   function laneSum "Reduce four independent lanes"
     input Real lanes[4];
@@ -203,11 +267,7 @@ protected
   function searchBracket "Use in-bracket Newton, damped secant, and midpoint steps"
     input Real current[4];
     input Real previous[4];
-    input Real residual[:];
-    input Real direction[size(residual, 1)];
-    input Real inverseRegularization[size(residual, 1)];
-    input Real linearCoefficient;
-    input Real quadraticCoefficient;
+    input Objective evaluate;
     input Real slopeTolerance;
     input Integer evaluationLimit;
     input Integer evaluationsSoFar;
@@ -301,7 +361,7 @@ protected
             usedMidpoint := true;
           end if;
 
-          candidate := evaluate(proposal, residual, direction, inverseRegularization, linearCoefficient, quadraticCoefficient);
+          candidate := evaluate(proposal);
           evaluations := evaluations + 1;
           if abs(candidate[Slope]) < slopeTolerance or candidate[Slope] == 0 then
             terminal := candidate;
@@ -350,10 +410,12 @@ protected
   end searchBracket;
 
   annotation(Documentation(info = "<html>
-<p>Implements MuJoCo 4.1's native search for unilateral rows using shifted
-cost, one-sided Newton steps, and a bracketed Newton, secant, and midpoint
-search. The slope tolerance is in search-coordinate units. The inertial
-coefficients exclude the constant term of the objective.</p>
+<p>Implements MuJoCo 4.1's native search using shifted cost, one-sided
+Newton steps, and a bracketed Newton, secant, and midpoint search.
+Unilateral rows and individual elliptic contacts use the same step
+selection with their respective objective evaluation. The slope
+tolerance is in search-coordinate units. The inertial coefficients
+exclude the constant term of the objective.</p>
 <p>See <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_solver.c\">the native solver</a>.</p>
 </html>"));
 end LineSearch;

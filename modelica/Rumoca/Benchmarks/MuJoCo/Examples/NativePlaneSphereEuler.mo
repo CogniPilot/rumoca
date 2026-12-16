@@ -16,13 +16,14 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
     input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
     input Real margin, gap, friction[5], solref[2], solimp[5], impedanceRatio;
+    input Real solrefFriction[2];
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17], sphereBody, sphereAlignment, contactDimension;
     input Integer iterationLimit, evaluationLimit;
-    input Boolean collisionEnabled, referenceSafe, implicitDamping;
+    input Boolean collisionEnabled, referenceSafe, implicitDamping, elliptic;
     output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
     output Integer contactCount, activeRows;
-    output Real jacobian[ContactRows.rowCount(contactDimension), 21];
+    output Real jacobian[ContactRows.rowCount(contactDimension, elliptic), 21];
     output Real rowVelocity[size(jacobian, 1)], referenceAcceleration[size(jacobian, 1)];
     output Real inverseRegularization[size(jacobian, 1)], regularization[size(jacobian, 1)];
     output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
@@ -31,6 +32,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     output Real nextPosition[22], nextVelocity[21], nextTime;
   protected
     Real bodyPosition[17, 3], bodyRotation[17, 3, 3], inertialPosition[17, 3], center[17, 3], axes[21, 6];
+    Real resolvedFriction[5], paddedFriction[9], coneFriction[max(1, size(jacobian, 1) - 1)], mu;
     Boolean contactActive;
   algorithm
     (bodyPosition,, bodyRotation, inertialPosition,,,,, center,, axes,,,, mass, factor,
@@ -54,22 +56,28 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     contactActive := contactCount > 0 and distance < margin;
     activeRows := if contactActive then size(jacobian, 1) else 0;
     if contactActive then
-      (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization,,) :=
+      (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization,
+        resolvedFriction, mu) :=
         ContactRows.assemble(axes, velocity, Layout.bodyAffects[1, :], Layout.bodyAffects[sphereBody, :],
           center[1, :], center[Layout.bodyRoot[sphereBody], :], contactPoint, contactFrame, distance, margin,
           friction, solref, solimp, impedanceRatio, inverseWeight[1], inverseWeight[sphereBody], stepSize,
-          referenceSafe, contactDimension);
+          referenceSafe, contactDimension, elliptic, solrefFriction);
     else
       jacobian := zeros(size(jacobian, 1), 21);
       rowVelocity := zeros(size(jacobian, 1));
       referenceAcceleration := zeros(size(jacobian, 1));
       inverseRegularization := zeros(size(jacobian, 1));
       regularization := zeros(size(jacobian, 1));
+      resolvedFriction := zeros(5);
+      mu := 0;
     end if;
+    paddedFriction := cat(1, resolvedFriction, zeros(4));
+    coneFriction := paddedFriction[1:size(coneFriction, 1)];
     (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
-        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping);
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping,
+        elliptic and contactDimension > 1, coneFriction, mu);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -80,12 +88,14 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
   input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
   input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
   input Real margin, gap, friction[5], solref[2], solimp[5], impedanceRatio;
+  input Real solrefFriction[2](each start = 0);
   input Real tolerance, searchTolerance, stepSize, simulationTime;
   input Integer frameAlignment[17], sphereAlignment;
   parameter Integer sphereBody(min = 2, max = 17) = 7 annotation(Evaluate = true);
   parameter Integer contactDimension = 3 "MuJoCo contact dimension, one of 1, 3, 4, or 6"
     annotation(Evaluate = true);
-  final parameter Integer rows = Rumoca.Benchmarks.MuJoCo.Native.ContactRows.rowCount(contactDimension)
+  parameter Boolean elliptic = false "Use the native elliptic cone" annotation(Evaluate = true);
+  final parameter Integer rows = Rumoca.Benchmarks.MuJoCo.Native.ContactRows.rowCount(contactDimension, elliptic)
     annotation(Evaluate = true);
   parameter Integer iterationLimit = 24 annotation(Evaluate = true);
   parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
@@ -111,9 +121,9 @@ equation
         sample(localAnchor), sample(localAxis), sample(bodyMass), sample(subtreeMass), sample(principalInertia),
         sample(inverseWeight), sample(armature), sample(gravity), sample(damping), sample(applied), sample(actuator),
         sample(planePosition), sample(planeOrientation), sample(sphereOffset), sample(radius), sample(margin),
-        sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio),
+        sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio), sample(solrefFriction),
         sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
         sphereBody, sample(sphereAlignment), contactDimension, iterationLimit, evaluationLimit, sample(collisionEnabled),
-        sample(referenceSafe), sample(implicitDamping));
+        sample(referenceSafe), sample(implicitDamping), elliptic);
   end when;
 end NativePlaneSphereEuler;

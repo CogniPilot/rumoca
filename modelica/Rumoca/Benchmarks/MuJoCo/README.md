@@ -38,10 +38,12 @@ constraint forces, and advances the joint state and simulation time.
 
 [`NativePlaneSphereEuler`](Examples/NativePlaneSphereEuler.mo) takes the fixed plane, attached sphere, and
 resolved contact material as inputs. It detects the contact and assembles
-its dense frictionless or pyramidal rows before running the same Newton
-and Euler step. Set the structural parameter `contactDimension` to
-MuJoCo's `condim` of 1, 3, 4, or 6. These settings produce one normal
-row or four, six, or ten pyramidal rows at contact. The fixture publishes
+its dense contact rows before running Newton and Euler. Set the structural
+parameter `contactDimension` to MuJoCo's `condim` of 1, 3, 4, or 6.
+The default produces one normal row or four, six, or ten pyramidal rows
+at contact. Set `elliptic = true` to use the native elliptic cone, with
+one row per contact dimension and an optional `solrefFriction` input.
+The fixture publishes
 the contact frame and point, row count, Jacobian, row velocities,
 reference accelerations, and regularization. Contacts inside the gap
 appear in the contact count and contribute zero rows.
@@ -51,7 +53,8 @@ active elliptic contact of dimension 3, 4, or 6 from its geometric contact
 and the current motion axes. It publishes the assembled rows, force, cost,
 cone region, and low-rank Hessian contribution. Given a residual, search
 direction, and trial step, it also evaluates the shifted line objective
-and its first two derivatives. The replay takes the trial step as input.
+and its first two derivatives. Use this fixture to inspect a trial point
+and `NativePlaneSphereEuler` to compare the solved steps.
 
 Export these fixtures with the default `fmi3` target. For bit-pattern
 comparison with native MuJoCo 4.1.0, compile the sources with

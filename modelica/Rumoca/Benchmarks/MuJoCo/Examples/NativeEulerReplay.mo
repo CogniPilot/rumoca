@@ -14,16 +14,20 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer iterationLimit, evaluationLimit;
     input Boolean contactActive, implicitDamping;
+    input Boolean elliptic = false;
+    input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
+    input Real mu = 0;
     output Real smoothResidual[size(jacobian, 1)], acceleration[21], force[size(jacobian, 1)], generalizedForce[21];
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   algorithm
     if contactActive then
       smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
-      (acceleration, force, generalizedForce, iterations) := Primal.solveUnilateral(
+      (acceleration, force, generalizedForce, iterations) := Primal.solveNewton(
         mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
         previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
-        tolerance, searchTolerance, iterationLimit, evaluationLimit);
+        tolerance, searchTolerance, iterationLimit, evaluationLimit, elliptic = elliptic,
+        friction = friction, mu = mu);
     else
       smoothResidual := zeros(size(jacobian, 1));
       acceleration := smoothAcceleration;
