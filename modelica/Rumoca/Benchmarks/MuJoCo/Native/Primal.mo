@@ -327,18 +327,21 @@ package Primal "Native primal solver operations for scalar constraint rows"
     input Boolean useNewton = true;
     input Integer activeRows(min = 0, max = size(jacobian, 1)) = size(jacobian, 1)
       "Length of the packed active row prefix";
+    input Integer equalities = 0 "Number of leading equality rows";
+    input Integer frictionRows = 0 "Number of dry-friction rows after the equalities";
+    input Real frictionLoss[size(jacobian, 1)] = zeros(size(jacobian, 1));
+    input Integer sweepCapacity = iterationLimit "Structural bound for the iteration count";
     output Real acceleration[size(massRowEnd, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massRowEnd, 1)];
     output Integer iterations;
+    output Integer state[size(jacobian, 1)];
   protected
     Integer n = size(massRowEnd, 1);
     Integer rows = size(jacobian, 1);
-    Real frictionLoss[rows] = zeros(rows);
     Real ma[n];
     Real residual[rows];
     Real gradient[n];
-    Integer state[rows];
     Integer oldState[rows];
     Real trace;
     Real scale;
@@ -361,20 +364,25 @@ package Primal "Native primal solver operations for scalar constraint rows"
     Integer factorCost = 0, quadraticCost = 0, downdates = 0;
     Boolean foldCone = false, fold = false;
   algorithm
+    assert(equalities >= 0 and frictionRows >= 0 and equalities + frictionRows <= activeRows
+      and activeRows <= rows, "Invalid native constraint prefix");
+    assert(not elliptic or equalities + frictionRows == 0, "The single-cone solver expects only its cone rows");
+    assert(iterationLimit >= 0 and iterationLimit <= sweepCapacity, "Primal iteration limit exceeds its capacity");
     iterations := 0;
     acceleration := smoothAcceleration;
     force := zeros(rows);
     generalizedForce := zeros(n);
+    state := fill(Satisfied, rows);
     if rows > 0 then
       acceleration := warmStart(massValues, massColumns, massRowEnd, jacobian,
         smoothAcceleration, previousAcceleration, reference, smoothResidual,
-        inverseRegularization, regularization, frictionLoss, 0, 0, enableWarmStart and activeRows > 0,
+        inverseRegularization, regularization, frictionLoss, equalities, frictionRows, enableWarmStart and activeRows > 0,
         elliptic, friction, mu, activeRows);
       ma := BLAS.symmetricMultiply(massValues, massColumns, massRowEnd, acceleration);
       residual := BLAS.residual(jacobian, acceleration, reference, activeRows);
       (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
         smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
-        regularization, frictionLoss, 0, 0, elliptic, friction, mu, activeRows);
+        regularization, frictionLoss, equalities, frictionRows, elliptic, friction, mu, activeRows);
 
       trace := 0;
       for axis in 1:n loop
@@ -406,7 +414,10 @@ package Primal "Native primal solver operations for scalar constraint rows"
       end if;
       if not converged then
         direction := preconditioned*(-1);
-        for iteration in 1:iterationLimit loop
+        for iteration in 1:sweepCapacity loop
+          if iteration > iterationLimit then
+            break;
+          end if;
           searchNorm := sqrt(BLAS.dot(direction, direction, n));
           if searchNorm < 1e-15 then
             break;
@@ -421,7 +432,8 @@ package Primal "Native primal solver operations for scalar constraint rows"
               mu, linearCoefficient, quadraticCoefficient, slopeTolerance, evaluationLimit);
           else
             (alpha, improvement,) := LineSearch.minimize(residual, jd, inverseRegularization, linearCoefficient,
-                quadraticCoefficient, slopeTolerance, evaluationLimit, activeRows);
+              quadraticCoefficient, slopeTolerance, evaluationLimit, activeRows, equalities, frictionRows,
+              regularization, frictionLoss);
           end if;
           if alpha == 0 then
             break;
@@ -435,7 +447,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
           previousPreconditioned := preconditioned;
           (force, state, generalizedForce, gradient,,) := point(jacobian, acceleration,
             smoothAcceleration, smoothForce, ma, residual, inverseRegularization,
-            regularization, frictionLoss, 0, 0, elliptic, friction, mu, activeRows);
+            regularization, frictionLoss, equalities, frictionRows, elliptic, friction, mu, activeRows);
           if useNewton then
             if elliptic then
               (H, baseFactor, factor, fold, downdates) := updateEllipticFactor(H, baseFactor,
@@ -478,11 +490,11 @@ package Primal "Native primal solver operations for scalar constraint rows"
       end if;
     end if;
     annotation(Documentation(info = "<html>
-<p>Solves a single dense-Jacobian problem with unilateral rows or one
+<p>Solves a single dense-Jacobian problem with scalar rows or one
 elliptic cone. Packed inertia rows and their factor are the inputs
 from smooth dynamics. The acceleration, mass product and constraint
 residual advance together after every accepted line search.</p>
-<p>Supply unilateral rows in their active prefix and pass its length.
+<p>Supply the active row prefix in equality, dry-friction, then unilateral order.
 For an elliptic contact, the prefix contains either zero rows or the
 complete cone block.</p>
 </html>"));

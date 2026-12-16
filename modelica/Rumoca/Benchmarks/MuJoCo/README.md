@@ -74,6 +74,12 @@ to select the native dual projected Gauss–Seidel solver. The
 options. The Euler fixtures form the dense projected metric from the
 packed inertia factor used by smooth dynamics.
 
+[`NativeDensePrimal`](Examples/NativeDensePrimal.mo) replays Newton or CG
+from a prepared state with equality, dry-friction, and unilateral rows.
+Supply the active prefix in that order, along with the Jacobian, row data,
+packed inertia, and its factor. Use `iterationLimit` to compare an accepted
+iterate and read the resulting acceleration, forces, and row states.
+
 [`NativeDensePGS`](Examples/NativeDensePGS.mo) exposes the dense
 projected metric, initial force, final dual state, and scaled improvement.
 Supply the Jacobian, prepared row data, and inertia factor. Set

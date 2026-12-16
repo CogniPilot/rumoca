@@ -2,7 +2,7 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package LineSearch "Native primal line search"
-  function minimize "Search along a unilateral primal direction"
+  function minimize "Search along a direction with scalar constraint rows"
     input Real residual[:];
     input Real direction[size(residual, 1)] "Change in residual per unit step";
     input Real inverseRegularization[size(residual, 1)];
@@ -10,14 +10,23 @@ package LineSearch "Native primal line search"
     input Real quadraticCoefficient "Second-order inertial cost coefficient";
     input Real slopeTolerance;
     input Integer evaluationLimit;
-    input Integer activeRows = size(residual, 1) "Length of the unilateral row prefix";
+    input Integer activeRows = size(residual, 1) "Length of the active row prefix";
+    input Integer equalities = 0 "Number of leading equality rows";
+    input Integer frictionRows = 0 "Number of dry-friction rows after the equalities";
+    input Real regularization[size(residual, 1)] = zeros(size(residual, 1));
+    input Real frictionLoss[size(residual, 1)] = zeros(size(residual, 1));
     output Real alpha;
     output Real improvement;
     output Integer evaluations;
+  protected
+    Real gauss[2];
   algorithm
-    (alpha, improvement, evaluations) := search(function evaluateUnilateral(residual = residual,
+    gauss := foldEqualities(residual, direction, inverseRegularization, equalities,
+      {linearCoefficient, quadraticCoefficient});
+    (alpha, improvement, evaluations) := search(function evaluateScalarRows(residual = residual,
       direction = direction, inverseRegularization = inverseRegularization,
-      linearCoefficient = linearCoefficient, quadraticCoefficient = quadraticCoefficient, activeRows = activeRows),
+      regularization = regularization, frictionLoss = frictionLoss, equalities = equalities,
+      frictionRows = frictionRows, gauss = gauss, activeRows = activeRows),
       slopeTolerance, evaluationLimit);
   end minimize;
 
@@ -120,19 +129,121 @@ protected
   constant Integer Slope = 3;
   constant Integer Curvature = 4;
 
-  function evaluateUnilateral "Evaluate shifted cost and derivatives with native lane grouping"
+  function foldEqualities "Fold equality quadratics into the smooth coefficients in native lane order"
+    input Real residual[:], direction[size(residual, 1)], inverseRegularization[size(residual, 1)];
+    input Integer equalities;
+    input Real gauss[2];
+    output Real coefficients[2];
+  protected
+    Integer prefix = 4*div(equalities, 4);
+    Real linear[4], quadratic[4], jv, d;
+    Integer row;
+  algorithm
+    coefficients := gauss;
+    if equalities > 0 then
+      linear := zeros(4);
+      quadratic := zeros(4);
+      for group in 1:div(size(residual, 1), 4) loop
+        if 4*group > prefix then
+          break;
+        end if;
+        for lane in 1:4 loop
+          row := 4*(group - 1) + lane;
+          jv := direction[row];
+          d := inverseRegularization[row];
+          linear[lane] := linear[lane] + jv*(d*residual[row]);
+          quadratic[lane] := quadratic[lane] + 0.5*(jv*d*jv);
+        end for;
+      end for;
+      coefficients := {gauss[1] + laneSum(linear), gauss[2] + laneSum(quadratic)};
+      for tail in 1:3 loop
+        row := prefix + tail;
+        if row > equalities then
+          break;
+        end if;
+        jv := direction[row];
+        d := inverseRegularization[row];
+        coefficients[1] := coefficients[1] + jv*(d*residual[row]);
+        coefficients[2] := coefficients[2] + 0.5*(jv*d*jv);
+      end for;
+    end if;
+  end foldEqualities;
+
+  function frictionZone "Classify the linear and quadratic parts of a friction row"
+    input Real value, bound;
+    output Integer zone;
+  algorithm
+    zone := if value <= -bound then -1 elseif value < bound then 0 else 1;
+  end frictionZone;
+
+  function frictionCost "Evaluate the absolute cost for an already classified friction row"
+    input Real value, loss, bound, inverseRegularization;
+    input Integer zone;
+    output Real cost;
+  algorithm
+    cost := if zone == 0 then 0.5*inverseRegularization*value*value
+      elseif zone < 0 then loss*(-0.5*bound - value) else loss*(-0.5*bound + value);
+  end frictionCost;
+
+  function frictionTerms "Accumulate shifted dry-friction cost and derivatives in row order"
+    input Real alpha, residual[:], direction[size(residual, 1)], inverseRegularization[size(residual, 1)];
+    input Real regularization[size(residual, 1)], frictionLoss[size(residual, 1)];
+    input Integer equalities, frictionRows;
+    output Real cost, slope, curvature;
+  protected
+    Real start, x, jv, loss, bound, d, change;
+    Integer row, startZone, zone;
+  algorithm
+    cost := 0;
+    slope := 0;
+    curvature := 0;
+    for offset in 1:size(residual, 1) loop
+      if offset > frictionRows then
+        break;
+      end if;
+      row := equalities + offset;
+      start := residual[row];
+      jv := direction[row];
+      x := start + alpha*jv;
+      d := inverseRegularization[row];
+      loss := frictionLoss[row];
+      bound := regularization[row]*loss;
+      startZone := frictionZone(start, bound);
+      zone := frictionZone(x, bound);
+      if startZone <> zone then
+        change := frictionCost(x, loss, bound, d, zone) - frictionCost(start, loss, bound, d, startZone);
+      elseif zone == 0 then
+        change := 0.5*d*(x - start)*(x + start);
+      elseif zone < 0 then
+        change := loss*(start - x);
+      else
+        change := loss*(x - start);
+      end if;
+      cost := cost + change;
+      if zone == 0 then
+        slope := slope + d*x*jv;
+        curvature := curvature + d*jv*jv;
+      elseif zone < 0 then
+        slope := slope + (-loss)*jv;
+      else
+        slope := slope + loss*jv;
+      end if;
+    end for;
+  end frictionTerms;
+
+  function evaluateScalarRows "Evaluate shifted cost and derivatives with native lane grouping"
     input Real alpha;
     input Real residual[:];
     input Real direction[:];
     input Real inverseRegularization[:];
-    input Real linearCoefficient;
-    input Real quadraticCoefficient;
-    input Integer activeRows;
+    input Real regularization[:], frictionLoss[:], gauss[2];
+    input Integer equalities, frictionRows, activeRows;
     output Real point[4];
   protected
     Integer n = size(residual, 1);
-    Integer groups = div(activeRows, 4);
-    Integer prefix = 4*groups;
+    Integer scalarPrefix = equalities + frictionRows;
+    Integer groups = div(activeRows - scalarPrefix, 4);
+    Integer prefix = scalarPrefix + 4*groups;
     Real linear;
     Real quadratic;
     Real cost;
@@ -151,11 +262,10 @@ protected
     Real a;
     Real b;
   algorithm
-    linear := linearCoefficient;
-    quadratic := quadraticCoefficient;
-    cost := 0;
-    slope := 0;
-    curvature := 0;
+    linear := gauss[1];
+    quadratic := gauss[2];
+    (cost, slope, curvature) := frictionTerms(alpha, residual, direction, inverseRegularization,
+      regularization, frictionLoss, equalities, frictionRows);
     if groups > 0 then
       costs := zeros(4);
       slopes := fill(0.25*(2*alpha*quadratic + linear), 4);
@@ -165,7 +275,7 @@ protected
           break;
         end if;
         for lane in 1:4 loop
-          row := 4*(group - 1) + lane;
+          row := scalarPrefix + 4*(group - 1) + lane;
           start := residual[row];
           step := alpha*direction[row];
           x := start + step;
@@ -206,7 +316,7 @@ protected
     slope := slope + (2*alpha*quadratic + linear);
     curvature := curvature + 2*quadratic;
     point := {alpha, cost, slope, if curvature <= 0 then 1e-15 else curvature};
-  end evaluateUnilateral;
+  end evaluateScalarRows;
 
   function evaluateElliptic "Add the inertial quadratic to one scalar elliptic contact"
     input Real alpha, quadratic[3];

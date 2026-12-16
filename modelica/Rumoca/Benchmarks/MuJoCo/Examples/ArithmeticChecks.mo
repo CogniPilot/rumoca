@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
-model ArithmeticChecks "Check upper Cholesky and free-root hinge kinematics"
+model ArithmeticChecks "Check factorization, kinematics, and primal line search"
+  import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
   import Rumoca.Benchmarks.MuJoCo.Warp.UpperCholesky;
 
@@ -16,6 +17,8 @@ model ArithmeticChecks "Check upper Cholesky and free-root hinge kinematics"
   Real orientation[4, 4];
   Real anchor[3, 3];
   Real axis[3, 3];
+  Real lineAlpha, lineImprovement;
+  Integer lineEvaluations;
 equation
   upper = UpperCholesky.factor([4.0, 1.0, 1.0; -99.0, 3.0, 0.5; -99.0, -99.0, 2.0]);
   upperSolution = UpperCholesky.solveFactored(upper, b);
@@ -38,4 +41,10 @@ equation
   assert(max(abs(position[4, :] - {1, 4, 3})) < 1e-12 and
     max(abs(axis[3, :] - {0, 1, 0})) < 1e-12,
     "A sibling hinge must use the free root frame and its own reference angle");
+
+  (lineAlpha, lineImprovement, lineEvaluations) = LineSearch.minimize({1, -2, -3}, {-1, 1, 1},
+    {1, 1, 1}, 0, 1, 1e-12, 56, equalities = 1, frictionRows = 1, regularization = {1, 1, 1},
+    frictionLoss = {0, 1, 0});
+  assert(abs(lineAlpha - 1.2) < 1e-14 and abs(lineImprovement - 3.1) < 1e-14 and lineEvaluations == 3,
+    "The line search must fold the equality and cross the dry-friction bound before accepting the step");
 end ArithmeticChecks;
