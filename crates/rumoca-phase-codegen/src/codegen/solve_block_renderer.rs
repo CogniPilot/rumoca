@@ -318,11 +318,13 @@ fn mark_fold_in_place(program: &mut serde_json::Map<String, serde_json::Value>) 
             issued["operation"]["in_place"] = in_place;
         }
     }
-    let unchanged = program
+    let Some(unchanged) = program
         .get("fold_unchanged")
         .and_then(serde_json::Value::as_array)
         .cloned()
-        .unwrap_or_default();
+    else {
+        return;
+    };
     let Some(operations) = program
         .get_mut("operations")
         .and_then(serde_json::Value::as_array_mut)
