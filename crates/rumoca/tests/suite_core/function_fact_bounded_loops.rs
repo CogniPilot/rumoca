@@ -200,6 +200,34 @@ equation
   highPasses = reselectedPasses(high);
   lowPasses = reselectedPasses(low);
 end ReselectedPasses;
+
+function gatherPrefix
+  input Real x[:];
+  input Integer offsets[2];
+  output Real total;
+protected
+  Integer point, pastLast;
+algorithm
+  total := 0.0;
+  point := offsets[1];
+  pastLast := offsets[2];
+  while point < pastLast loop
+    total := total + x[point + 1];
+    point := point + 1;
+  end while;
+end gatherPrefix;
+
+model GatherPrefix
+  input Real x[3] = {1, 2, 4};
+  input Integer offsets[2] = {0, 3};
+  output Real total = gatherPrefix(x, offsets);
+end GatherPrefix;
+
+model GatherPastEnd
+  input Real x[3] = {1, 2, 4};
+  input Integer offsets[2] = {0, 4};
+  output Real total = gatherPrefix(x, offsets);
+end GatherPastEnd;
 "#;
 
 fn values(model: &str, names: &[&str]) -> Vec<f64> {
@@ -228,6 +256,23 @@ fn values(model: &str, names: &[&str]) -> Vec<f64> {
 fn a_counter_that_indexes_an_array_bounds_the_loop_it_ends() {
     // The positive elements 1, 3 and 5.
     assert_eq!(values("PositiveSum", &["s"]), vec![9.0]);
+}
+
+#[test]
+fn a_while_loop_keeps_the_access_after_the_last_valid_index() {
+    assert_eq!(values("GatherPrefix", &["total"]), vec![7.0]);
+    let compiled = Compiler::new()
+        .model("GatherPastEnd")
+        .compile_str(MODELS, "FactBoundedLoops.mo")
+        .expect("the gather compiles with a checked runtime subscript");
+    let error = rumoca_sim::simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        .map(|_| ())
+        .expect_err("the fourth access must fail after the three valid passes");
+    let message = format!("{error:?}");
+    assert!(
+        message.contains("index") && message.contains("bounds"),
+        "{message}"
+    );
 }
 
 #[test]

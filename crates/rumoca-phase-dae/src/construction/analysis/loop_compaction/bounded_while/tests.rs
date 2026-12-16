@@ -210,7 +210,7 @@ fn a_decreasing_counter_has_a_finite_progress_bound() {
             binary(OpBinary::Ge, var("k"), integer(0)),
             vec![step(OpBinary::Sub, 1)]
         ),
-        Some(9)
+        Some(10)
     );
 }
 
@@ -285,9 +285,8 @@ fn leave_when(condition: Expression) -> rumoca_core::Statement {
     exit_when(condition, rumoca_core::Statement::Break { span: span() })
 }
 
-/// MLS §11.2.4: a pass that breaks is the last one. The counter form keeps
-/// its bound, and the progress form counts that pass once more, as it counts
-/// the pass an exit flag ends.
+/// MLS §11.2.4: a pass that breaks is the last one. It uses the progress
+/// bound's final attempt, as does a pass ended by an exit flag.
 #[test]
 fn a_break_keeps_the_counter_bound_and_adds_its_pass_to_progress() {
     let counted = binary(OpBinary::Lt, var("k"), integer(5));
@@ -301,12 +300,11 @@ fn a_break_keeps_the_counter_bound_and_adds_its_pass_to_progress() {
         binary(OpBinary::Le, var("k"), integer(8)),
     );
     let fall = step(OpBinary::Sub, 1);
-    assert_eq!(bound(Some(8), window.clone(), vec![fall.clone()]), Some(9));
+    assert_eq!(bound(Some(8), window.clone(), vec![fall.clone()]), Some(10));
     assert_eq!(bound(Some(8), window, vec![leave, fall]), Some(10));
 }
 
-/// MLS §11.2.5: a pass that returns is the last one too, so the counter
-/// form keeps its bound and the progress form counts that pass once more.
+/// MLS §11.2.5: a pass that returns uses the progress bound's final attempt.
 #[test]
 fn a_return_keeps_the_counter_bound_and_adds_its_pass_to_progress() {
     let ret = exit_when(
