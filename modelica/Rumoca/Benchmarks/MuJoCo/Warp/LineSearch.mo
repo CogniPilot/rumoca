@@ -424,29 +424,46 @@ protected
     output Real gauss[2];
   protected
     Real terms[Reduction.lanes, 2];
-    Integer axis, row;
-    Real jD, jv;
   algorithm
-    terms := zeros(Reduction.lanes, 2);
     for lane in 1:Reduction.lanes loop
-      axis := lane;
-      while axis <= size(direction, 1) loop
-        terms[lane, 1] := fusedMultiplyAdd(direction[axis], massAcceleration[axis] - smoothForce[axis],
-          terms[lane, 1]);
-        terms[lane, 2] := fusedMultiplyAdd(0.5*direction[axis], massDirection[axis], terms[lane, 2]);
-        axis := axis + Reduction.lanes;
-      end while;
-      row := lane;
-      while row <= size(residual, 1) and row <= equalities loop
-        jv := rowDirection[row];
-        jD := jv*inverseRegularization[row];
-        terms[lane, 1] := fusedMultiplyAdd(jD, residual[row], terms[lane, 1]);
-        terms[lane, 2] := fusedMultiplyAdd(0.5*jv, jD, terms[lane, 2]);
-        row := row + Reduction.lanes;
-      end while;
+      terms[lane, :] := gaussLane(massAcceleration, smoothForce, direction, massDirection, residual, rowDirection,
+        inverseRegularization, equalities, lane);
     end for;
     gauss := Reduction.sumLanes(terms);
   end gaussTerms;
+
+  function gaussLane "Accumulate the smooth and equality terms of one lane"
+    input Real massAcceleration[:];
+    input Real smoothForce[size(massAcceleration, 1)];
+    input Real direction[size(massAcceleration, 1)];
+    input Real massDirection[size(massAcceleration, 1)];
+    input Real residual[:];
+    input Real rowDirection[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Integer equalities;
+    input Integer lane;
+    output Real terms[2];
+  protected
+    Integer axis, row;
+    Real jD, jv;
+  algorithm
+    terms := zeros(2);
+    axis := max(1, lane);
+    while axis <= size(direction, 1) loop
+      terms[1] := fusedMultiplyAdd(direction[axis], massAcceleration[axis] - smoothForce[axis],
+        terms[1]);
+      terms[2] := fusedMultiplyAdd(0.5*direction[axis], massDirection[axis], terms[2]);
+      axis := axis + Reduction.lanes;
+    end while;
+    row := max(1, lane);
+    while row <= size(residual, 1) and row <= equalities loop
+      jv := rowDirection[row];
+      jD := jv*inverseRegularization[row];
+      terms[1] := fusedMultiplyAdd(jD, residual[row], terms[1]);
+      terms[2] := fusedMultiplyAdd(0.5*jv, jD, terms[2]);
+      row := row + Reduction.lanes;
+    end while;
+  end gaussLane;
 
   function evaluate "Evaluate the shifted objective, slope, curvature and initial row cost"
     input Real alpha[:];
@@ -494,56 +511,75 @@ protected
     output Real sums[4];
   protected
     Real lanes[Reduction.lanes, 4];
+  algorithm
+    for lane in 1:Reduction.lanes loop
+      lanes[lane, :] := rowLane(residual, direction, inverseRegularization, activeRows, alpha, evaluation, atZero,
+        coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound, lane);
+    end for;
+    sums := Reduction.sumLanes(lanes);
+  end rowTerms;
+
+  function rowLane "Accumulate the row terms of one lane"
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Integer activeRows;
+    input Real alpha;
+    input Trial evaluation;
+    input Boolean atZero;
+    input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
+    input Integer coneRegion[size(residual, 1)];
+    input Integer equalities, frictionRows;
+    input Real frictionLoss[size(residual, 1)];
+    input Real frictionBound[size(residual, 1)];
+    input Integer lane;
+    output Real accumulated[4];
+  protected
     Real terms[4];
     Real jD;
     Real point[3], origin[3];
     Integer row;
   algorithm
-    lanes := zeros(Reduction.lanes, 4);
-    for lane in 1:Reduction.lanes loop
-      row := equalities + lane;
-      while row <= size(residual, 1) and row <= activeRows loop
-        if row <= equalities + frictionRows then
-          origin := FrictionLine.origin(residual[row], direction[row], frictionLoss[row], frictionBound[row],
-            inverseRegularization[row]);
-          if atZero then
-            terms := {origin[1], origin[2], origin[3], 0};
-          else
-            point := FrictionLine.shifted(residual[row], direction[row], frictionLoss[row], frictionBound[row],
-              inverseRegularization[row], alpha);
-            terms := {point[1], point[2], point[3], origin[1]};
-          end if;
-        elseif coneRegion[row] == secondary then
-          terms := zeros(4);
-        elseif coneRegion[row] <> unilateral then
-          if atZero then
-            point := ellipticAtZero(coneQuad[row, :, :], coneMu[row], coneOrigin[row, 1], coneOrigin[row, 2],
-              coneOrigin[row, 3], coneRegion[row]);
-            terms := {point[1], point[2], point[3], 0};
-          else
-            point := ellipticShifted(coneQuad[row, :, :], coneMu[row], alpha, coneOrigin[row, 1], coneOrigin[row, 2],
-              coneOrigin[row, 3], coneRegion[row], evaluation);
-            terms := {point[1], point[2], point[3], coneOrigin[row, 1]};
-          end if;
-        elseif atZero then
-          if residual[row] < 0 then
-            jD := direction[row]*inverseRegularization[row];
-            terms := {((0.5*inverseRegularization[row])*residual[row])*residual[row],
-              jD*residual[row], direction[row]*jD, 0};
-          else
-            terms := zeros(4);
-          end if;
+    accumulated := zeros(4);
+    row := max(0, equalities) + max(1, lane);
+    while row <= size(residual, 1) and row <= activeRows loop
+      if row <= equalities + frictionRows then
+        origin := FrictionLine.origin(residual[row], direction[row], frictionLoss[row], frictionBound[row],
+          inverseRegularization[row]);
+        if atZero then
+          terms := {origin[1], origin[2], origin[3], 0};
         else
-          terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha, evaluation == Trial.Bracket);
+          point := FrictionLine.shifted(residual[row], direction[row], frictionLoss[row], frictionBound[row],
+            inverseRegularization[row], alpha);
+          terms := {point[1], point[2], point[3], origin[1]};
         end if;
-        for item in 1:4 loop
-          lanes[lane, item] := lanes[lane, item] + terms[item];
-        end for;
-        row := row + Reduction.lanes;
-      end while;
-    end for;
-    sums := Reduction.sumLanes(lanes);
-  end rowTerms;
+      elseif coneRegion[row] == secondary then
+        terms := zeros(4);
+      elseif coneRegion[row] <> unilateral then
+        if atZero then
+          point := ellipticAtZero(coneQuad[row, :, :], coneMu[row], coneOrigin[row, 1], coneOrigin[row, 2],
+            coneOrigin[row, 3], coneRegion[row]);
+          terms := {point[1], point[2], point[3], 0};
+        else
+          point := ellipticShifted(coneQuad[row, :, :], coneMu[row], alpha, coneOrigin[row, 1], coneOrigin[row, 2],
+            coneOrigin[row, 3], coneRegion[row], evaluation);
+          terms := {point[1], point[2], point[3], coneOrigin[row, 1]};
+        end if;
+      elseif atZero then
+        if residual[row] < 0 then
+          jD := direction[row]*inverseRegularization[row];
+          terms := {((0.5*inverseRegularization[row])*residual[row])*residual[row],
+            jD*residual[row], direction[row]*jD, 0};
+        else
+          terms := zeros(4);
+        end if;
+      else
+        terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha, evaluation == Trial.Bracket);
+      end if;
+      accumulated := accumulated + terms;
+      row := row + Reduction.lanes;
+    end while;
+  end rowLane;
 
   function evaluateRow "Pyramidal unilateral row shifted by its cost at alpha equal to zero"
     input Real rowResidual;
