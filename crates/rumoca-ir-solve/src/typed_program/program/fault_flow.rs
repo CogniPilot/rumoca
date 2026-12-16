@@ -139,6 +139,32 @@ pub struct SolveIntegerIntervals<'a> {
 }
 
 impl<'a> SolveIntegerIntervals<'a> {
+    /// The exact program or region whose entry facts this view carries.
+    #[must_use]
+    pub const fn program(self) -> &'a super::TypedProgram {
+        self.body
+    }
+
+    /// The operation's fault class under the captures and binders on entry.
+    #[must_use]
+    pub fn fault_class(self, operation: usize) -> Option<FaultClass> {
+        self.flow.classes().get(operation).copied()
+    }
+
+    /// Child regions paired with the construction facts at their entries.
+    #[must_use]
+    pub fn regions(self, operation: usize) -> Option<impl Iterator<Item = Self> + 'a> {
+        let op = self.body.operations().get(operation)?.operation();
+        let bodies = crate::typed_program::target_admission::regions(op);
+        let flows = self.flow.regions(operation);
+        (bodies.len() == flows.len()).then(move || {
+            bodies
+                .into_iter()
+                .zip(flows)
+                .map(|(body, flow)| Self { body, flow })
+        })
+    }
+
     /// The interval of `register`, when one is proven.
     #[must_use]
     pub fn register(self, register: SolveRegisterId) -> Option<SolveIntegerInterval> {
