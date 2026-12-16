@@ -261,7 +261,12 @@ fn classify_function_loop(
     inside_fold: bool,
 ) -> FunctionLoopLowering {
     let targets = function_loop_targets(plans);
-    if !inside_fold
+    let nested_array_definition = matches!(
+        (statements, plans),
+        ([rumoca_core::Statement::Assignment { value, .. }], [FunctionStatementPlan::Assignment(_)])
+            if expression_without_function_calls(value)
+    );
+    if (!inside_fold || nested_array_definition)
         && loop_is_ordered_total_array_definitions(
             domain, indices, statements, plans, function, shapes, &targets,
         )
@@ -276,6 +281,13 @@ fn classify_function_loop(
             entry_seeds: Vec::new(),
         }
     }
+}
+
+fn expression_without_function_calls(expression: &Expression) -> bool {
+    !matches!(expression, Expression::FunctionCall { .. })
+        && expression_children(expression)
+            .into_iter()
+            .all(expression_without_function_calls)
 }
 
 fn loop_is_ordered_total_array_definitions(
