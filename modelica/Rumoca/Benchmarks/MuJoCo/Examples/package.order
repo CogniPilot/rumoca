@@ -9,6 +9,8 @@ NativePyramidalContactsEuler
 NativeEllipticContact
 WarpDenseCuda
 WarpDenseConjugateGradientCuda
+WarpDenseEllipticConjugateGradientCuda
+WarpDenseEllipticNewtonCuda
 WarpDenseEulerCuda
 WarpSpatialEulerCuda
 WarpFrameEulerCuda

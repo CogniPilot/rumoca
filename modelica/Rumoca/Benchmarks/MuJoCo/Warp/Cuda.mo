@@ -3,7 +3,8 @@ within Rumoca.Benchmarks.MuJoCo.Warp;
 package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
   extends DenseNewton(
     redeclare function solveHessian = Cuda.solveCudaHessian,
-    redeclare function chooseStep = Cuda.chooseCudaStep);
+    redeclare function chooseStep = Cuda.chooseCudaStep,
+    redeclare function chooseContactStep = Cuda.chooseCudaContactStep);
 
   type Method = enumeration(
       Newton "Dense Newton",
@@ -13,7 +14,8 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
   package ConjugateGradient "Use the CUDA arithmetic for the dense CG benchmark"
     extends DenseConjugateGradient(
       redeclare function precondition = Cuda.solveCudaInertiaFactor,
-      redeclare function chooseStep = Cuda.chooseCudaStep);
+      redeclare function chooseStep = Cuda.chooseCudaStep,
+      redeclare function chooseContactStep = Cuda.chooseCudaContactStep);
   end ConjugateGradient;
 
   package DeviceLineSearch "Bind the Warp line search to NVIDIA arithmetic"
@@ -119,6 +121,15 @@ protected
       direction, massDirection, residual, rowDirection, inverseRegularization, activeRows,
       gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations, useNewton);
   end chooseCudaStep;
+
+  function chooseCudaContactStep "Use NVIDIA arithmetic and the prepared contact layout"
+    extends LineSearch.contactSearchInterface;
+  algorithm
+    (alpha, improvement, exhausted) := DeviceLineSearch.search(massAcceleration, smoothForce,
+      direction, massDirection, residual, rowDirection, inverseRegularization, activeRows,
+      gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations, useNewton,
+      coneWidth, coneFriction, muScale);
+  end chooseCudaContactStep;
 
   annotation(Documentation(info = "<html>
 <p>Select this package for the NVIDIA CUDA comparison.

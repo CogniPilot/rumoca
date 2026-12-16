@@ -129,6 +129,18 @@ replays the complete bracket search from a prepared Newton or CG ray.
 Compare its accepted step, improvement, and exhaustion flag with
 `alpha`, `improvement`, and `ls_exhausted` in the Warp solver context.
 
+[`WarpDenseEllipticConjugateGradientCuda`](Examples/WarpDenseEllipticConjugateGradientCuda.mo)
+and [`WarpDenseEllipticNewtonCuda`](Examples/WarpDenseEllipticNewtonCuda.mo)
+replay the prepared dense MicroDuck constraint solves. Enter each
+elliptic block's width and friction coefficients at its normal row.
+Use zero widths at scalar and tangent rows. The Newton fixture rebuilds
+the Hessian at each iterate and takes its reference tile width as a
+structural parameter. The CG fixture takes the reference upper inertia
+factor. Set `rowTileWidth` on the Newton fixture to the width of the
+reference constraint contraction tile, including its padding. Set
+`iterationLimit` to compare an individual iterate up to the structural
+`sweepCapacity`.
+
 [`WarpDenseCuda`](Examples/WarpDenseCuda.mo) takes the prepared mass matrix,
 Jacobian, smooth dynamics, warm start, and scalar contact rows for one
 MicroDuck solve. It invokes the selected solver on the replay clock and
@@ -202,11 +214,12 @@ export FMI_INCLUDE="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/f
 node examples/codegen/cuda-fmi3/build.mjs "$out/${model//./_}" "$out/cuda"
 ```
 
-For solver-only comparisons, supply identical prepared inputs to the
-generated typed call and MuJoCo Warp 4.1.0. Compare Float32 outputs as bit
-patterns and the iteration count as an integer. To check an intermediate
-Newton iteration, cap the Modelica call at that iteration and compare with
-the corresponding Warp capture. Report the CUDA architecture and toolchain
+For solver-only comparisons, choose the solver fixture above and supply
+identical prepared inputs to the generated FMI 3 CUDA step and MuJoCo Warp
+4.1.0. Compare Float32 outputs as bit patterns and the iteration count as
+an integer. To check an intermediate iterate, set the runtime
+`iterationLimit` on a fixture that exposes it and compare with the
+corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
 For the Euler replays, set `fixture` to `WarpDenseEulerCuda`,
 `WarpSpatialEulerCuda`, `WarpFrameEulerCuda`, `WarpPositionEulerCuda`,

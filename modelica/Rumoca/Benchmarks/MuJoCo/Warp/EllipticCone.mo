@@ -5,6 +5,86 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
+  constant Integer continuation = -1 "A tangent row belonging to an earlier normal row";
+
+  function checkedLayout "Mark the normal and tangent rows of complete, nonoverlapping cones"
+    input Integer widths[:] "Cone width at each normal row, zero at other rows";
+    input Integer activeRows;
+    output Integer layout[size(widths, 1)];
+  protected
+    Integer target;
+  algorithm
+    assert(activeRows >= 0 and activeRows <= size(widths, 1), "Invalid active constraint prefix");
+    layout := fill(0, size(widths, 1));
+    for row in 1:size(widths, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      if widths[row] <> 0 then
+        assert((widths[row] == 3 or widths[row] == 4 or widths[row] == 6) and widths[row] <= activeRows - row + 1,
+          "Invalid elliptic contact width");
+        layout[row] := widths[row];
+        for axis in 2:6 loop
+          if axis > widths[row] then
+            break;
+          end if;
+          target := row + axis - 1;
+          assert(widths[target] == 0, "Overlapping elliptic contacts");
+          layout[target] := continuation;
+        end for;
+      end if;
+    end for;
+  end checkedLayout;
+
+  function gather "Read one checked contact block with zero padding"
+    input Real rows[:];
+    input Integer first, width;
+    output Real blockValues[6];
+  algorithm
+    blockValues := zeros(6);
+    for axis in 1:6 loop
+      if axis > width then
+        break;
+      end if;
+      blockValues[axis] := rows[first + axis - 1];
+    end for;
+  end gather;
+
+  function evaluateRows "Replace the contact blocks of a scalar constraint evaluation"
+    input Real residual[:], inverseRegularization[size(residual, 1)];
+    input Real initialForce[size(residual, 1)];
+    input Integer initialState[size(residual, 1)], layout[size(residual, 1)];
+    input Real friction[size(residual, 1), 5], muScale;
+    output Real force[size(residual, 1)];
+    output Integer state[size(residual, 1)];
+    output Real coefficients[size(residual, 1), 6], coneWeight[size(residual, 1)];
+  protected
+    Real blockForce[6], blockCoefficients[6, 6], blockWeight[6];
+    Integer blockState[6], width, target;
+  algorithm
+    force := initialForce;
+    state := initialState;
+    coefficients := zeros(size(residual, 1), 6);
+    coneWeight := zeros(size(residual, 1));
+    for row in 1:size(residual, 1) loop
+      width := layout[row];
+      if width > 0 then
+        (blockForce, blockState, blockCoefficients, blockWeight) := EllipticCone.evaluate(gather(residual, row, width),
+          gather(inverseRegularization, row, width), friction[row, :], muScale, width);
+        for axis in 1:6 loop
+          if axis > width then
+            break;
+          end if;
+          target := row + axis - 1;
+          force[target] := blockForce[axis];
+          state[target] := blockState[axis];
+          coefficients[target, :] := blockCoefficients[axis, :];
+          coneWeight[target] := blockWeight[axis];
+        end for;
+      end if;
+    end for;
+  end evaluateRows;
+
   function evaluate "Evaluate the force, region, and virtual Hessian data for one contact"
     input Real residual[6] "Constraint acceleration minus reference, with normal first";
     input Real inverseRegularization[6];
@@ -69,15 +149,30 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
     input Real coefficients[6, 6], coneWeight[6];
     input Integer dimension;
     output Real effectiveJacobian[6, size(jacobian, 2)], weights[6];
+  algorithm
+    (effectiveJacobian, weights) := applyRows(jacobian, inverseRegularization, state, coefficients, coneWeight,
+      {dimension, continuation, continuation, continuation, continuation, continuation}, dimension);
+  end hessianRows;
+
+  function applyRows "Rewrite each cone-state row and select the active Hessian weights"
+    input Real jacobian[:, :];
+    input Real inverseRegularization[size(jacobian, 1)];
+    input Integer state[size(jacobian, 1)];
+    input Real coefficients[size(jacobian, 1), 6], coneWeight[size(jacobian, 1)];
+    input Integer layout[size(jacobian, 1)], activeRows;
+    output Real effectiveJacobian[size(jacobian, 1), size(jacobian, 2)], weights[size(jacobian, 1)];
   protected
+    Integer first;
     Real value;
   algorithm
     effectiveJacobian := jacobian;
-    weights := zeros(6);
-    for row in 1:6 loop
-      if row > dimension then
+    weights := zeros(size(jacobian, 1));
+    first := 1;
+    for row in 1:size(jacobian, 1) loop
+      if row > activeRows then
         break;
       end if;
+      first := if layout[row] > 0 then row else first;
       if state[row] == Primal.Quadratic then
         weights[row] := inverseRegularization[row];
       elseif state[row] == Primal.Cone then
@@ -86,14 +181,14 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
           value := 0;
           for coordinate in 1:6 loop
             if coefficients[row, coordinate] <> 0 then
-              value := fusedMultiplyAdd(coefficients[row, coordinate], jacobian[coordinate, axis], value);
+              value := fusedMultiplyAdd(coefficients[row, coordinate], jacobian[first + coordinate - 1, axis], value);
             end if;
           end for;
           effectiveJacobian[row, axis] := value;
         end for;
       end if;
     end for;
-  end hessianRows;
+  end applyRows;
 
 protected
   constant Real minimum = 1e-15;

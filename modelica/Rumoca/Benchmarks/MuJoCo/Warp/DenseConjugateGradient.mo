@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in MuJoCo Warp order"
+partial package DenseConjugateGradient "Dense conjugate gradient in MuJoCo Warp order"
   import Arithmetic = Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
   import Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -14,7 +14,11 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
     extends LineSearch.searchInterface;
   end chooseStep;
 
-  function solve "Solve the prepared scalar-row constraint problem with a dense inertia factor"
+  replaceable partial function chooseContactStep
+    extends LineSearch.contactSearchInterface;
+  end chooseContactStep;
+
+  function solve "Solve the prepared constraint problem with a dense inertia factor"
     input Real mass[:];
     input Integer rowStart[:] "One-based starts of the mass product gathers, including the end";
     input Integer massEntry[:] "Packed mass index for each gather term";
@@ -34,6 +38,10 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
     input Integer iterationLimit;
     input Integer lineIterationLimit;
     input Boolean warmStart = true;
+    input Integer coneWidth[:] = fill(0, 0) "Width at each cone's normal row, zero at other rows";
+    input Real coneFriction[size(coneWidth, 1), 5] = zeros(size(coneWidth, 1), 5);
+    input Real muScale = 1 "Reciprocal square root of the impedance ratio";
+    input Integer sweepCapacity = iterationLimit "Structural upper bound for the iteration limit";
     output Real acceleration[size(massDiagonal, 1)];
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massDiagonal, 1)];
@@ -42,6 +50,7 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
   protected
     Integer n = size(massDiagonal, 1);
     Integer rows = size(jacobian, 1);
+    Integer coneLayout[size(coneWidth, 1)];
     Real ma[n];
     Real residual[rows], rowDirection[rows];
     Real gradient[n], preconditioned[n], previousGradient[n], previousPreconditioned[n];
@@ -49,6 +58,7 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
     Real inertia, directionSquared, decrement, alpha, improvement, sums[5], scaledImprovement;
     Boolean converged;
   algorithm
+    assert(iterationLimit >= 0 and iterationLimit <= sweepCapacity, "CG iteration limit exceeds the sweep capacity");
     iterations := 0;
     force := zeros(rows);
     generalizedForce := zeros(n);
@@ -59,8 +69,14 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
       return;
     end if;
 
+    if size(coneWidth, 1) == 0 then
+      coneLayout := fill(0, 0);
+    else
+      assert(size(coneWidth, 1) == rows, "The cone layout must cover the constraint rows");
+      coneLayout := EllipticCone.checkedLayout(coneWidth, activeRows);
+    end if;
     residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
-    (force,) := Arithmetic.scalarConstraints(residual, inverseRegularization, zeros(rows), 0, 0, activeRows);
+    (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction, muScale);
     (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
     inertia := Arithmetic.inertiaScale(mass, massDiagonal);
     preconditioned := precondition(upper, gradient);
@@ -69,20 +85,26 @@ partial package DenseConjugateGradient "Dense pyramidal conjugate gradient in Mu
     decrement := max(0, (0.5*inertia)*dot(gradient, preconditioned));
     converged := decrement < tolerance;
 
-    for iteration in 1:iterationLimit loop
-      if converged then
+    for iteration in 1:sweepCapacity loop
+      if converged or iteration > iterationLimit then
         break;
       end if;
       massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
       rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
-      (alpha, improvement,) := chooseStep(ma, smoothForce, direction, massDirection,
-        residual, rowDirection, inverseRegularization, activeRows, 0, 0,
-        directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, false);
+      if size(coneWidth, 1) == 0 then
+        (alpha, improvement,) := chooseStep(ma, smoothForce, direction, massDirection,
+          residual, rowDirection, inverseRegularization, activeRows, 0, 0,
+          directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, false);
+      else
+        (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection,
+          residual, rowDirection, inverseRegularization, activeRows, 0, 0,
+          directionSquared, inertia, tolerance, lineTolerance, lineIterationLimit, false, coneWidth, coneFriction, muScale);
+      end if;
       (acceleration, ma, residual) := Arithmetic.advance(acceleration, ma, residual,
         direction, massDirection, rowDirection, activeRows, alpha);
       previousGradient := gradient;
       previousPreconditioned := preconditioned;
-      (force,) := Arithmetic.scalarConstraints(residual, inverseRegularization, zeros(rows), 0, 0, activeRows);
+      (force,,,) := Arithmetic.constraints(residual, inverseRegularization, activeRows, coneLayout, coneFriction, muScale);
       (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
       preconditioned := precondition(upper, gradient);
       sums := directionTerms(direction, gradient, preconditioned, previousGradient, previousPreconditioned);
@@ -156,7 +178,7 @@ protected
 
   annotation(Documentation(info = "<html>
 <p>Replays the dense, awake, non-discrete MuJoCo Warp 4.1.0 conjugate-gradient
-solve for unilateral rows. The caller supplies the upper inertia factor.
+solve for unilateral rows and elliptic contact blocks. The caller supplies the upper inertia factor.
 The coordinates fit one warp, so all remaining lanes of the CUDA block
 contribute zeros to the search reductions.</p>
 </html>"));

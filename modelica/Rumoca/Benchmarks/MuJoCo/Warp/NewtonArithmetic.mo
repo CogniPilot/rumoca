@@ -116,6 +116,24 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end for;
   end scalarConstraints;
 
+  function constraints "Evaluate scalar rows and any complete elliptic contacts"
+    input Real residual[:], inverseRegularization[size(residual, 1)];
+    input Integer activeRows, coneLayout[:];
+    input Real coneFriction[size(coneLayout, 1), 5], muScale;
+    output Real force[size(residual, 1)];
+    output Integer state[size(residual, 1)];
+    output Real coefficients[size(residual, 1), 6], coneWeight[size(residual, 1)];
+  algorithm
+    (force, state) := scalarConstraints(residual, inverseRegularization, zeros(size(residual, 1)), 0, 0, activeRows);
+    if size(coneLayout, 1) > 0 then
+      (force, state, coefficients, coneWeight) := EllipticCone.evaluateRows(residual, inverseRegularization, force, state,
+        coneLayout, coneFriction, muScale);
+    else
+      coefficients := zeros(size(residual, 1), 6);
+      coneWeight := zeros(size(residual, 1));
+    end if;
+  end constraints;
+
   function gradient "Accumulate generalized constraint forces and form the gradient"
     input Real jacobian[:, :];
     input Real force[size(jacobian, 1)];

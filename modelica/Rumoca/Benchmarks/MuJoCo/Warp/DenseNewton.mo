@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-partial package DenseNewton "Dense unilateral Newton solver with a one-warp factor"
+partial package DenseNewton "Dense Newton solver with a one-warp factor"
   import Arithmetic = Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
@@ -12,6 +12,10 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
   replaceable partial function chooseStep
     extends Rumoca.Benchmarks.MuJoCo.Warp.LineSearch.searchInterface;
   end chooseStep;
+
+  replaceable partial function chooseContactStep
+    extends Rumoca.Benchmarks.MuJoCo.Warp.LineSearch.contactSearchInterface;
+  end chooseContactStep;
 
   function solve "Compute acceleration and constraint forces from prepared dynamics"
     input Real mass[:];
@@ -120,7 +124,111 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
     massAcceleration := ma;
   end solve;
 
+  function solveElliptic "Run the full-rebuild Newton solve for an elliptic constraint layout"
+    input Real mass[:];
+    input Integer rowStart[:] "One-based starts of the mass product gathers, including the end";
+    input Integer massEntry[:] "Packed mass index for each gather term";
+    input Integer vectorColumn[size(massEntry, 1)] "Vector index for each gather term";
+    input Integer massRow[size(mass, 1)] "Row of each packed lower-triangle entry";
+    input Integer massColumn[size(mass, 1)] "Column of each packed lower-triangle entry";
+    input Integer massDiagonal[size(rowStart, 1) - 1] "Packed diagonal entries in DOF order";
+    input Real jacobian[:, :] "Dense Jacobian with the selected padded shape";
+    input Real smoothAcceleration[size(massDiagonal, 1)];
+    input Real smoothForce[size(massDiagonal, 1)];
+    input Real previousAcceleration[size(massDiagonal, 1)];
+    input Real reference[size(jacobian, 1)];
+    input Real inverseRegularization[size(jacobian, 1)];
+    input Integer activeRows;
+    input Integer rowTileWidth "Width of the constraint contraction tile";
+    input Real tolerance;
+    input Real lineTolerance;
+    input Integer iterationLimit;
+    input Integer lineIterationLimit;
+    input Boolean warmStart = true;
+    input Integer coneWidth[size(jacobian, 1)] "Width at each cone's normal row, zero at other rows";
+    input Real coneFriction[size(jacobian, 1), 5];
+    input Real muScale = 1 "Reciprocal square root of the impedance ratio";
+    input Integer sweepCapacity = iterationLimit "Structural upper bound for the iteration limit";
+    output Real acceleration[size(massDiagonal, 1)];
+    output Real force[size(jacobian, 1)];
+    output Real generalizedForce[size(massDiagonal, 1)];
+    output Integer iterations;
+    output Real massAcceleration[size(massDiagonal, 1)] "Inertia product carried by Newton and used by Euler";
+  protected
+    Integer n = size(massDiagonal, 1);
+    Integer rows = size(jacobian, 1);
+    Integer layout[rows], state[rows];
+    Real residual[rows], rowDirection[rows], coefficients[rows, 6], coneWeight[rows];
+    Real H[size(jacobian, 2), size(jacobian, 2)];
+    Real ma[n], gradient[n], direction[n], massDirection[n];
+    Real inertia, gradientSquared, directionSquared, decrement, alpha, improvement;
+  algorithm
+    assert(n <= size(jacobian, 2) and size(jacobian, 2) <= Reduction.lanes, "The padded system must fit one warp");
+    assert(activeRows >= 0 and activeRows <= rows and rowTileWidth > 0, "Invalid constraint tile");
+    assert(iterationLimit >= 0 and iterationLimit <= sweepCapacity, "Newton iteration limit exceeds the sweep capacity");
+    iterations := 0;
+    force := zeros(rows);
+    generalizedForce := zeros(n);
+    acceleration := Arithmetic.initialAcceleration(smoothAcceleration, previousAcceleration, activeRows, warmStart, true);
+    ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
+    if activeRows == 0 or n == 0 then
+      massAcceleration := ma;
+      return;
+    end if;
+
+    layout := EllipticCone.checkedLayout(coneWidth, activeRows);
+    residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
+    (force, state, coefficients, coneWeight) :=
+      Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale);
+    (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
+    H := coneHessian(mass, massRow, massColumn, jacobian, inverseRegularization, state,
+      coefficients, coneWeight, layout, n, activeRows, rowTileWidth);
+    (direction, directionSquared, decrement) := searchDirection(H, gradient);
+    inertia := Arithmetic.inertiaScale(mass, massDiagonal);
+
+    for iteration in 1:sweepCapacity loop
+      if iteration > iterationLimit then
+        break;
+      end if;
+      massDirection := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, direction);
+      rowDirection := Arithmetic.jacobianProduct(jacobian, direction, activeRows);
+      (alpha, improvement,) := chooseContactStep(ma, smoothForce, direction, massDirection, residual,
+        rowDirection, inverseRegularization, activeRows, 1, decrement, directionSquared, inertia, tolerance,
+        lineTolerance, lineIterationLimit, coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale);
+      (acceleration, ma, residual) := Arithmetic.advance(acceleration, ma, residual,
+        direction, massDirection, rowDirection, activeRows, alpha);
+      (force, state, coefficients, coneWeight) :=
+        Arithmetic.constraints(residual, inverseRegularization, activeRows, layout, coneFriction, muScale);
+      (generalizedForce, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
+      H := coneHessian(mass, massRow, massColumn, jacobian, inverseRegularization, state,
+        coefficients, coneWeight, layout, n, activeRows, rowTileWidth);
+      (direction, directionSquared, decrement) := searchDirection(H, gradient);
+      gradientSquared := orderedSquaredNorm(gradient);
+      iterations := iteration;
+      if Arithmetic.converged(inertia, gradientSquared, decrement, improvement, alpha, tolerance) then
+        break;
+      end if;
+    end for;
+    massAcceleration := ma;
+  end solveElliptic;
+
 protected
+  function coneHessian "Rebuild the dense Hessian from the current elliptic curvature"
+    input Real mass[:];
+    input Integer massRow[size(mass, 1)], massColumn[size(mass, 1)];
+    input Real jacobian[:, :], inverseRegularization[size(jacobian, 1)];
+    input Integer state[size(jacobian, 1)];
+    input Real coefficients[size(jacobian, 1), 6], coneWeight[size(jacobian, 1)];
+    input Integer layout[size(jacobian, 1)], activeAxes, activeRows, rowTileWidth;
+    output Real H[size(jacobian, 2), size(jacobian, 2)];
+  protected
+    Real effectiveJacobian[size(jacobian, 1), size(jacobian, 2)], weights[size(jacobian, 1)];
+  algorithm
+    (effectiveJacobian, weights) :=
+      EllipticCone.applyRows(jacobian, inverseRegularization, state, coefficients, coneWeight, layout, activeRows);
+    H := Arithmetic.weightedHessian(mass, massRow, massColumn, effectiveJacobian, weights, activeAxes, activeRows, rowTileWidth);
+  end coneHessian;
+
   function searchDirection "Solve for the Newton direction and use the Warp tile reduction"
     input Real H[:, size(H, 1)];
     input Real gradient[:];
