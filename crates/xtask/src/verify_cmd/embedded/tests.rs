@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use super::emit::{artifact_stem, state_type_names, strip_ansi};
 use super::fp_ops::{self, COUNTED_ARITHMETIC, Class, EXCLUDED_TRAFFIC};
 use super::manifest::{
-    self, Budget, BudgetEntry, BudgetManifest, Comparison, Competitor, CompetitorGate, EntryRoot,
-    MANIFEST_SCHEMA_VERSION, Measured, Parity, validate,
+    self, Budget, BudgetEntry, BudgetManifest, Comparison, EntryRoot, MANIFEST_SCHEMA_VERSION,
+    Measured, Parity, ReferenceGate, ReferenceGenerator, validate,
 };
 use super::symbols::{
     DOUBLE_LIBM_FUNCTIONS, ObjectSymbols, Reason, classify, parse_undefined, scan,
@@ -102,8 +102,12 @@ fn observed(driver_sha256: &str, output_sha256: &str) -> parity::Observed {
     }
 }
 
-fn competitor(generator: &str, text_bytes: u64, gate: CompetitorGate) -> Competitor {
-    Competitor {
+fn reference_generator(
+    generator: &str,
+    text_bytes: u64,
+    gate: ReferenceGate,
+) -> ReferenceGenerator {
+    ReferenceGenerator {
         generator: generator.to_string(),
         version: "1".to_string(),
         artifact_sha256: vec![("generated.c".to_string(), DIGEST_A.to_string())],
@@ -114,12 +118,12 @@ fn competitor(generator: &str, text_bytes: u64, gate: CompetitorGate) -> Competi
     }
 }
 
-fn compared(competitors: Vec<Competitor>) -> Comparison {
+fn compared(references: Vec<ReferenceGenerator>) -> Comparison {
     Comparison {
         fixture_sha256: DIGEST_A.to_string(),
         arithmetic: "binary32".to_string(),
         measure: "Berkeley object text".to_string(),
-        competitors,
+        references,
     }
 }
 
@@ -149,44 +153,52 @@ fn an_edited_driver_fails_the_parity_pin() {
     );
 }
 
-/// A won comparison passes and says by how much; an open goal is printed but
-/// does not fail the row.
+/// A held bound passes and reports the size ratio; an open target is printed
+/// but does not fail the row.
 #[test]
-fn a_won_comparison_passes_and_an_open_goal_is_reported() {
+fn a_held_bound_passes_and_an_open_target_is_reported() {
     let judged = comparison::judge(
         &compared(vec![
-            competitor("symforce", 647_356, CompetitorGate::Beat),
-            competitor("casadi-mx", 3_843, CompetitorGate::Goal),
+            reference_generator("symforce", 647_356, ReferenceGate::Bound),
+            reference_generator("casadi-mx", 3_843, ReferenceGate::Target),
         ]),
         4_452,
     );
     assert!(judged.findings.is_empty());
-    assert!(judged.notes[0].starts_with("beats symforce"));
-    assert!(judged.notes[0].contains("145.41x smaller"));
-    assert!(judged.notes[1].starts_with("goal not yet met: casadi-mx"));
-    assert!(judged.notes[1].contains("1.16x larger"));
+    assert!(judged.notes[0].starts_with("below symforce"));
+    assert!(judged.notes[0].contains("size ratio 0.0069"));
+    assert!(judged.notes[1].starts_with("target: casadi-mx"));
+    assert!(judged.notes[1].contains("size ratio 1.1585"));
 }
 
-/// Red control: an artifact that grows past a won competitor fails the row.
+/// Red control: an artifact that grows to a bound's size fails the row.
 #[test]
-fn giving_back_a_won_comparison_fails_the_row() {
+fn reaching_a_bound_fails_the_row() {
     let judged = comparison::judge(
-        &compared(vec![competitor("casadi-sx", 4_000, CompetitorGate::Beat)]),
+        &compared(vec![reference_generator(
+            "casadi-sx",
+            4_000,
+            ReferenceGate::Bound,
+        )]),
         4_452,
     );
     assert_eq!(judged.findings.len(), 1);
-    assert!(judged.findings[0].contains("no longer smaller than casadi-sx"));
+    assert!(judged.findings[0].contains("at or above the recorded size of casadi-sx"));
 }
 
-/// A met goal asks to be pinned as won rather than passing silently.
+/// A reached target asks to be recorded as a bound rather than passing silently.
 #[test]
-fn a_met_goal_asks_to_be_pinned() {
+fn a_reached_target_asks_to_be_recorded() {
     let judged = comparison::judge(
-        &compared(vec![competitor("casadi-mx", 5_000, CompetitorGate::Goal)]),
+        &compared(vec![reference_generator(
+            "casadi-mx",
+            5_000,
+            ReferenceGate::Target,
+        )]),
         4_452,
     );
     assert!(judged.findings.is_empty());
-    assert!(judged.notes[0].starts_with("goal met, pin it as `beat`"));
+    assert!(judged.notes[0].starts_with("target reached, record it as `bound`"));
 }
 
 /// A comparison row must pin its results and name a repository fixture.
@@ -194,10 +206,10 @@ fn a_met_goal_asks_to_be_pinned() {
 fn a_comparison_without_a_parity_pin_is_refused() {
     let mut row = entry(budget(66_000, 61_900, 1_200));
     row.entry_root = EntryRoot::Repository;
-    row.comparison = Some(compared(vec![competitor(
+    row.comparison = Some(compared(vec![reference_generator(
         "casadi-mx",
         1,
-        CompetitorGate::Goal,
+        ReferenceGate::Target,
     )]));
     let error = manifest::validate(&manifest_with(vec![row.clone()])).unwrap_err();
     assert!(format!("{error:#}").contains("must also pin its binary32 results"));

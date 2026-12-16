@@ -1,7 +1,7 @@
 //! The binary32 result pin: run the emitted C on the host with the row's
 //! driver and compare the SHA-256 of every output byte with the pinned digest.
 //!
-//! Size alone can be won by computing something else, so a comparison row is
+//! A smaller size alone can come from computing something else, so a row is
 //! only admissible with this pin beside it. The driver is checked into this
 //! repository and fixes the inputs; its own digest is pinned too, so editing
 //! the inputs is a visible change to the pin rather than a run that passes.

@@ -822,8 +822,8 @@ jobs:
       # CasADi and SymForce were given, compiled by the compiler this job just
       # built and weighed by the exact cross toolchain its frozen numbers came
       # from. Blocking: it fails when the binary32 results change, when the
-      # emitted C grows past its ceiling, or when a won comparison is given
-      # back. The flight models stay off this path; the full gate takes minutes.
+      # emitted C grows past its ceiling, or when it reaches a recorded bound
+      # size. The flight models stay off this path; the full gate takes minutes.
       # The immutable v0.10.3 recovery checkout predates this row and its gate.
       - name: Install the pinned ARM cross toolchain (Linux)
         if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch'

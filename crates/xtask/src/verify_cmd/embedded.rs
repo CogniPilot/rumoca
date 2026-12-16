@@ -249,9 +249,9 @@ fn measure(entry: &BudgetEntry, context: &RowContext<'_>) -> Result<Measured> {
         let digest = parity::hex(&source);
         if digest != comparison.fixture_sha256 {
             findings.push(format!(
-                "fixture {} has SHA-256 {digest}, not the pinned {}: the competitors' numbers \
-                 are a statement about the pinned equations, so a changed fixture needs every \
-                 competitor weighed again",
+                "fixture {} has SHA-256 {digest}, not the pinned {}: the reference generators' \
+                 numbers are a statement about the pinned equations, so a changed fixture needs \
+                 every reference weighed again",
                 entry.entry_point, comparison.fixture_sha256
             ));
         }
@@ -431,7 +431,7 @@ struct SummaryRow {
     elapsed_seconds: f64,
     command: String,
     findings: Vec<String>,
-    /// The comparison lines printed for the row, won and open alike.
+    /// The comparison lines printed for the row, bounds and targets alike.
     notes: Vec<String>,
 }
 

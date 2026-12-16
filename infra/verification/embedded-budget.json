@@ -9,7 +9,7 @@
       "entry_point": "infra/verification/fixtures/generator-comparison/GeneratorComparison/package.mo",
       "entry_root": "repository",
       "target": "galec-production",
-      "why": "The matched comparison with other code generators: the 15-state discrete process covariance step of the RDD2 navigation filter (Estimation.StrapdownINS.ESKF.discreteProcessCovariance, dense 15x15 products), the same equations in the same operation order as CasADi and SymForce were given. Small enough to run on every change, it pins that this compiler's embedded C stays smaller than the generators it beats, keeps the open gap to CasADi MX on every report, and fails if the results stop being bit-identical.",
+      "why": "The matched comparison with other code generators: the 15-state discrete process covariance step of the RDD2 navigation filter (Estimation.StrapdownINS.ESKF.discreteProcessCovariance, dense 15x15 products), the same equations in the same operation order as CasADi and SymForce were given. Small enough to run on every change, it pins that this compiler's embedded C stays below the sizes recorded as bounds, reports the size ratio to CasADi MX on every run, and fails if the results stop being bit-identical.",
       "budget": {
         "text_bytes": 4650,
         "state_bytes": 43100,
@@ -18,7 +18,7 @@
           "text_bytes": 4452,
           "state_bytes": 41408,
           "fp_ops": 20,
-          "comment": "Measured 2026-12-15 with gcc-arm-embedded-15.2.rel1 under the gate's own flags, modelica_models 4e0c758617f6226d70072bdcfef024a1877dcd1c: text 4452 B (4284 B block + 168 B shared kernels), state 41408 B (of which the block's working memory is 38296 B; CasADi MX asks its caller for 2504 floats, 10016 B), fp_ops 20 (the products run in loops; CasADi MX's object holds 30 single-precision arithmetic instructions counted the same way, SX 34273, SymForce 37611). Ceilings about four percent above the measurement, fall-only. Competitors weighed once from the generated sources named in the comparison, under the profile each names; their numbers change only by weighing them again, with new hashes. Behaviour: the parity driver's 64 runs produce the pinned 57600 bytes, and the CasADi MX code for the same equations reproduces them bit for bit."
+          "comment": "Measured 2026-12-15 with gcc-arm-embedded-15.2.rel1 under the gate's own flags, modelica_models 4e0c758617f6226d70072bdcfef024a1877dcd1c: text 4452 B (4284 B block + 168 B shared kernels), state 41408 B (of which the block's working memory is 38296 B; CasADi MX asks its caller for 2504 floats, 10016 B), fp_ops 20 (the products run in loops; CasADi MX's object holds 30 single-precision arithmetic instructions counted the same way, SX 34273, SymForce 37611). Ceilings about four percent above the measurement, fall-only. Reference generators weighed once from the generated sources named in the comparison, under the profile each names; their numbers change only by weighing them again, with new hashes. Behaviour: the parity driver's 64 runs produce the pinned 57600 bytes, and the CasADi MX code for the same equations reproduces them bit for bit."
         }
       },
       "parity": {
@@ -31,7 +31,7 @@
         "fixture_sha256": "733de3326e1754f053d447614781fe6ded1195e0587005837760e8cee9db9c67",
         "arithmetic": "IEEE 754 binary32 throughout (casadi_real float, SymForce float)",
         "measure": "Berkeley object text: the first column of arm-none-eabi-size over every compiled object, which is code plus read-only data, everything that occupies flash. code_bytes is the .text sections alone, kept as a diagnostic: CasADi MX holds about 1.9 KB of sparsity tables in read-only data, so its code alone is about half its flash.",
-        "competitors": [
+        "references": [
           {
             "generator": "symforce",
             "version": "0.12.0 (C++17, Eigen 3.4.1, float)",
@@ -48,7 +48,7 @@
             "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-g++ -Os -std=c++17 -fno-exceptions -fno-rtti -DEIGEN_NO_DEBUG -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
             "text_bytes": 647356,
             "code_bytes": 647356,
-            "gate": "beat"
+            "gate": "bound"
           },
           {
             "generator": "casadi-sx",
@@ -62,7 +62,7 @@
             "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-gcc -Os -std=c99 -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
             "text_bytes": 572369,
             "code_bytes": 572226,
-            "gate": "beat"
+            "gate": "bound"
           },
           {
             "generator": "casadi-mx",
@@ -76,7 +76,7 @@
             "profile": "gcc-arm-embedded-15.2.rel1 arm-none-eabi-gcc -Os -std=c99 -mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -c",
             "text_bytes": 3843,
             "code_bytes": 1900,
-            "gate": "goal"
+            "gate": "target"
           }
         ]
       }

@@ -13,8 +13,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::super::manifest::{
-    Budget, BudgetEntry, BudgetManifest, Comparison, Competitor, CompetitorGate, EntryRoot,
-    MANIFEST_SCHEMA_VERSION, Measured, Parity,
+    Budget, BudgetEntry, BudgetManifest, Comparison, EntryRoot, MANIFEST_SCHEMA_VERSION, Measured,
+    Parity, ReferenceGate, ReferenceGenerator,
 };
 use super::super::parity::hex;
 use super::super::{SUMMARY_PATH, VerifyEmbeddedArgs, run};
@@ -22,10 +22,10 @@ use super::super::{SUMMARY_PATH, VerifyEmbeddedArgs, run};
 const FIXTURE: &str = "fixtures/demo/Demo/package.mo";
 const FLIGHT: &str = "Vehicles/package.mo";
 const DRIVER: &str = "fixtures/demo/parity.c";
-/// What the stand-in `size` reports for every object, and the beaten
-/// competitor's size above it.
+/// What the stand-in `size` reports for every object, and the reference
+/// generator's recorded size above it.
 const TEXT_BYTES: u64 = 96;
-const COMPETITOR_TEXT_BYTES: u64 = 400;
+const REFERENCE_TEXT_BYTES: u64 = 400;
 
 const HEADER: &str = "#ifndef DEMO_H\n#define DEMO_H\ntypedef struct {\n    float x;\n} DemoState;\nfloat demo_step(float u);\n#endif\n";
 const SOURCE: &str = "#include \"Demo.h\"\nfloat demo_step(float u) { return u * 2.0f + 0.5f; }\n";
@@ -141,14 +141,14 @@ fn tree(output_sha256: &str) -> Tree {
                     fixture_sha256: hex(b"package Demo end Demo;\n"),
                     arithmetic: "binary32".to_string(),
                     measure: "Berkeley object text".to_string(),
-                    competitors: vec![Competitor {
+                    references: vec![ReferenceGenerator {
                         generator: "other".to_string(),
                         version: "1".to_string(),
                         artifact_sha256: vec![("other.c".to_string(), hex(b"other"))],
                         profile: "gcc -Os".to_string(),
-                        text_bytes: COMPETITOR_TEXT_BYTES,
-                        code_bytes: COMPETITOR_TEXT_BYTES,
-                        gate: CompetitorGate::Beat,
+                        text_bytes: REFERENCE_TEXT_BYTES,
+                        code_bytes: REFERENCE_TEXT_BYTES,
+                        gate: ReferenceGate::Bound,
                     }],
                 }),
             ),
@@ -214,7 +214,7 @@ fn summary(tree: &Tree) -> serde_json::Value {
 }
 
 /// Both rows measure through the real path, and the summary records what the
-/// tools reported, the beaten competitor, and no finding.
+/// tools reported, the held bound, and no finding.
 #[test]
 fn a_run_measures_both_roots_and_writes_the_summary() {
     let tree = tree(OUTPUT_SHA256);
@@ -245,7 +245,7 @@ fn a_run_measures_both_roots_and_writes_the_summary() {
         fixture["notes"][0]
             .as_str()
             .unwrap()
-            .starts_with("beats other 1"),
+            .starts_with("below other 1"),
         "{fixture}"
     );
     assert!(

@@ -121,13 +121,13 @@ pub(crate) struct Comparison {
     pub(crate) arithmetic: String,
     /// What the compared bytes are, exactly. Prose for the reviewer.
     pub(crate) measure: String,
-    pub(crate) competitors: Vec<Competitor>,
+    pub(crate) references: Vec<ReferenceGenerator>,
 }
 
 /// One other generator's artifact for the fixture.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Competitor {
+pub(crate) struct ReferenceGenerator {
     /// Generator and mode, for example `casadi-mx`.
     pub(crate) generator: String,
     pub(crate) version: String,
@@ -140,18 +140,19 @@ pub(crate) struct Competitor {
     pub(crate) text_bytes: u64,
     /// `.text*` sections only, without read-only data.
     pub(crate) code_bytes: u64,
-    pub(crate) gate: CompetitorGate,
+    pub(crate) gate: ReferenceGate,
 }
 
-/// What the gate does with a competitor's size.
+/// What the gate does with a reference generator's recorded size.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum CompetitorGate {
-    /// The artifact must be strictly smaller, or the row fails.
-    Beat,
-    /// Not yet met: the gap is reported on every run, and the row's own
-    /// ceiling holds the line until the artifact wins and this becomes `beat`.
-    Goal,
+pub(crate) enum ReferenceGate {
+    /// The artifact stays strictly below this size, or the row fails.
+    Bound,
+    /// A size the artifact is working toward: reported on every run, while
+    /// the row's own ceiling keeps the artifact from growing. Once reached it
+    /// is recorded as `bound`.
+    Target,
 }
 
 /// The ceilings for one artifact, beside the measurement they were set from.
@@ -275,7 +276,7 @@ fn validate_entry(entry: &BudgetEntry) -> Result<()> {
         ensure!(
             entry.parity.is_some(),
             "a comparison row must also pin its binary32 results: a smaller artifact that \
-             computes something else wins nothing"
+             computes something else gains nothing"
         );
         validate_comparison(comparison)?;
     }
@@ -309,34 +310,34 @@ fn validate_comparison(comparison: &Comparison) -> Result<()> {
         "a comparison must name its arithmetic and exactly what its bytes include"
     );
     ensure!(
-        !comparison.competitors.is_empty(),
-        "a comparison with no competitor compares nothing"
+        !comparison.references.is_empty(),
+        "a comparison with no reference generator compares nothing"
     );
     let mut seen = BTreeSet::new();
-    for competitor in &comparison.competitors {
+    for reference in &comparison.references {
         ensure!(
-            seen.insert(competitor.generator.as_str()),
-            "duplicate competitor `{}`",
-            competitor.generator
+            seen.insert(reference.generator.as_str()),
+            "duplicate reference generator `{}`",
+            reference.generator
         );
         ensure!(
-            !competitor.version.trim().is_empty() && !competitor.profile.trim().is_empty(),
-            "competitor `{}` must name its version and the profile it was weighed with",
-            competitor.generator
+            !reference.version.trim().is_empty() && !reference.profile.trim().is_empty(),
+            "reference generator `{}` must name its version and the profile it was weighed with",
+            reference.generator
         );
         ensure!(
-            !competitor.artifact_sha256.is_empty()
-                && competitor
+            !reference.artifact_sha256.is_empty()
+                && reference
                     .artifact_sha256
                     .iter()
                     .all(|(name, digest)| !name.trim().is_empty() && is_sha256(digest)),
-            "competitor `{}` must name each weighed source with its SHA-256",
-            competitor.generator
+            "reference generator `{}` must name each weighed source with its SHA-256",
+            reference.generator
         );
         ensure!(
-            competitor.text_bytes > 0 && competitor.code_bytes > 0,
-            "competitor `{}` sizes must be positive",
-            competitor.generator
+            reference.text_bytes > 0 && reference.code_bytes > 0,
+            "reference generator `{}` sizes must be positive",
+            reference.generator
         );
     }
     Ok(())

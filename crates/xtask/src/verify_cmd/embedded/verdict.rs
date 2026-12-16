@@ -51,7 +51,7 @@ pub(crate) struct Verdict {
     pub(crate) elapsed_seconds: f64,
     pub(crate) command_line: String,
     /// Lines printed under the row whether it passed or not: the comparison
-    /// with other generators, won and open alike.
+    /// with other generators, bounds and targets alike.
     pub(crate) notes: Vec<String>,
 }
 

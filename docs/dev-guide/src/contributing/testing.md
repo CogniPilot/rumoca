@@ -174,15 +174,15 @@ it. On top of the five checks above the row carries two pins:
   writes every output's raw bytes; their SHA-256 must equal
   `parity.output_sha256`. The driver's own digest is pinned too, so new inputs
   are a visible change to the pin. Different bits fail the row: a smaller
-  artifact that computes something else wins nothing.
-- **The frozen comparison.** Each competitor's generated sources were weighed
+  artifact that computes something else gains nothing.
+- **The frozen comparison.** Each reference generator's sources were weighed
   once, under the profile its entry names, and their sizes are recorded beside
   the SHA-256 of what was weighed; the gate never installs or runs another
-  generator. A competitor marked `beat` must stay strictly larger than this
-  artifact, or the row fails. One marked `goal` is not yet beaten: every run
-  prints the gap and the ratio, and the row's own ceiling keeps the artifact
-  from drifting further away. When a change wins it, the same change marks it
-  `beat`, and the gate asks for that.
+  generator. A reference marked `bound` is a size this artifact stays strictly
+  below, or the row fails. One marked `target` is a size it is working toward:
+  every run prints both sizes and their ratio, and the row's own ceiling keeps
+  the artifact from growing. When a change reaches a target, the same change
+  records it as `bound`, and the gate asks for that.
 
 `code_bytes`, the `.text` sections alone, is recorded as a diagnostic; the
 blocking measure is Berkeley object text, because read-only tables occupy
