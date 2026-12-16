@@ -1,12 +1,7 @@
-{# FMI 3 serialized continuation for numeric Co-Simulation. #}
-{%- macro enabled(fmi, me) -%}
-{%- if (fmi.deployment.serialize_fmu_state | default(false)) and not me.switching and me.keep.doubles == 0 %}yes{% endif -%}
-{%- endmacro %}
-
 {# The layout names persistent fields. Host callbacks and temporary solver
-   arenas have no wire representation. Retained heap factors and reduced
-   charts are outside the admitted deployment. String values follow the fixed
-   fields, in text-table order, each as its byte length and its bytes. #}
+   arenas have no wire representation. The receiver rebuilds its retained
+   affine factors after installation. String values follow the fixed fields,
+   in text-table order, each as its byte length and its bytes. #}
 {%- macro fields(solve, fmi, me) %}
     SCALAR(BOOL, assertions_initialized)
     SCALAR(BOOL, assertion_failed)

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
-{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled %}
-{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
+{%- set portable_state = fmi_portable_state | default(false) %}
 {#- dae: a deployment of the fmi-ls-dae DAE mode, admitted only for a component that has one. -#}
 {%- set dae = fmi.deployment.dae_mode %}
 {#- The fmi-ls-dae target advertises the DAE-mode derivatives (fmi-dae-mode.jinja); the

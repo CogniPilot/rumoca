@@ -116,6 +116,12 @@ impl FmiWorkspace {
 }
 
 impl FmiCCodegenView {
+    /// The checked Co-Simulation deployment requests a portable state image.
+    #[must_use]
+    pub fn requests_serialized_state(&self) -> bool {
+        self.deployment.serialize_fmu_state
+    }
+
     /// Bind authored terminal members to this view's checked FMI inventory.
     pub fn with_terminal_declarations(
         mut self,
