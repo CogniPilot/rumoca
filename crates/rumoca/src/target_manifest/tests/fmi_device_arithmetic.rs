@@ -76,13 +76,7 @@ end ClockedDeviceArithmetic;
     assert!(functions.content.contains("!defined(__NVPTX__)"));
 }
 
-#[test]
-fn publishes_only_checked_ordered_lane_stages_for_the_device_profile() {
-    let name = "OrderedLaneStage";
-    let result = Compiler::new()
-        .model(name)
-        .compile_str(
-            r#"
+const ORDERED_LANE_MODEL: &str = r#"
 model OrderedLaneStage
   function addLanes
     input Real data[32, 2];
@@ -118,9 +112,14 @@ equation
     y = evaluate(sample(x), sample(indices));
   end when;
 end OrderedLaneStage;
-"#,
-            "OrderedLaneStage.mo",
-        )
+"#;
+
+#[test]
+fn publishes_only_checked_ordered_lane_stages_for_the_device_profile() {
+    let name = "OrderedLaneStage";
+    let result = Compiler::new()
+        .model(name)
+        .compile_str(ORDERED_LANE_MODEL, "OrderedLaneStage.mo")
         .expect("clocked reduction model compiles");
     let bundle = TargetBundle::builtin("fmi3").unwrap();
     let TargetBundle::Builtin { target } = &bundle else {
