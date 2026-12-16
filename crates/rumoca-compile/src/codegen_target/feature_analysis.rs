@@ -6,9 +6,8 @@ use rumoca_ir_solve as solve;
 
 use super::TargetTemplateIr;
 
-/// Whether the target would need an external interface. FMI's typed call
-/// projection owns the checked FMA operation. Other external declarations
-/// still require the external-functions capability (SEV-155).
+/// Whether the target would need a foreign interface. FMI's typed projection
+/// separately admits checked arithmetic operations from the native catalog.
 pub(super) fn dae_has_external_functions(model: &dae::Dae, target: TargetTemplateIr) -> bool {
     model.inspect(|view| {
         (0..view.function_count()).any(|index| {
@@ -18,8 +17,10 @@ pub(super) fn dae_has_external_functions(model: &dae::Dae, target: TargetTemplat
             let function = view.function(id).expect("checked function resolves");
             function.external().is_some_and(|external| {
                 target != TargetTemplateIr::Fmi
-                    || external.native_body().map(|native| native.body())
-                        != Some(NativeBody::FusedMultiplyAdd)
+                    || !matches!(
+                        external.native_body().map(|native| native.body()),
+                        Some(NativeBody::FusedMultiplyAdd | NativeBody::Ptx(_))
+                    )
             })
         })
     })

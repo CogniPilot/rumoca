@@ -40,6 +40,46 @@ fn assert_purity(model: &dae::Dae, expected: dae::FunctionPurity, symbol: &str) 
 }
 
 #[test]
+fn ptx_binding_requires_a_pure_return_form_without_linkage_overrides() {
+    use rumoca_core::native_body::{NativeBody, PtxArithmetic};
+    let declaration = r#"external "C" y = rumoca_ptx_rsqrt_approx_f32(u);"#;
+    let cases = [
+        (source("pure", declaration), true),
+        (
+            source("impure", declaration).replace(
+                "  y = shifted(x);",
+                "  when initial() then\n    y = shifted(x);\n  end when;",
+            ),
+            false,
+        ),
+        (
+            source("pure", r#"external "C" rumoca_ptx_rsqrt_approx_f32(u, y);"#),
+            false,
+        ),
+        (
+            source(
+                "pure",
+                r#"external "C" y = rumoca_ptx_rsqrt_approx_f32(u)
+                  annotation(Library = "some_library");"#,
+            ),
+            false,
+        ),
+    ];
+    for (source, admitted) in cases {
+        let found = compile(&source).inspect(|view| {
+            (0..view.function_count()).find_map(|index| {
+                let function = view.function(view.function_id(index)?)?;
+                function.external()?.native_body().map(|body| body.body())
+            })
+        });
+        assert_eq!(
+            found,
+            admitted.then_some(NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot))
+        );
+    }
+}
+
+#[test]
 fn external_builtin_exp_lowers_without_explicit_purity() {
     let model = compile(&source("", r#"external "builtin" y = exp(2*u);"#));
     assert_purity(&model, dae::FunctionPurity::Impure, "exp");

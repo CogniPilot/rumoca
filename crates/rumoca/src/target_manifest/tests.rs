@@ -1,4 +1,6 @@
 #[cfg(feature = "fmi")]
+mod fmi_device_arithmetic;
+#[cfg(feature = "fmi")]
 mod fmi_diagnostics;
 
 use rumoca_compile::codegen::targets::validate_solve_tensor_inventory;

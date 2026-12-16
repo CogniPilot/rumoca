@@ -4,3 +4,4 @@ Integration
 NewtonArithmetic
 LineSearch
 DenseNewton
+Cuda

@@ -206,6 +206,9 @@ impl SolveTemplateRenderer {
         let component = component
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
+        let device_arithmetic = component
+            .admit_device_arithmetic()
+            .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
         for owner in component.pure_calls().owners() {
             let bodies = std::iter::once(owner.body())
@@ -269,6 +272,7 @@ impl SolveTemplateRenderer {
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
+            fmi_device_arithmetic_ptx => device_arithmetic == solve::SolveDeviceArithmetic::NvptxF32,
             fmi_constant_parameters => constant_parameters,
             fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),

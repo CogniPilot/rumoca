@@ -79,11 +79,16 @@ impl<'program> TypedProgramBuilder<'program> {
             {
                 SolveScalarType::integer(self.arithmetic)
             }
-            // C99 fma denotes the typed operation, while the other catalog Real
-            // arguments retain their declared C double representation.
+            // Native arithmetic declares its typed format. Real results of
+            // the remaining C rows retain their C double representation.
             NativeElement::Real
-                if body == NativeBody::FusedMultiplyAdd
-                    || self.arithmetic.real_format() == SolveRealFormat::Binary64 =>
+                if match body {
+                    NativeBody::FusedMultiplyAdd => true,
+                    NativeBody::Ptx(_) => {
+                        self.arithmetic.real_format() == SolveRealFormat::Binary32
+                    }
+                    _ => self.arithmetic.real_format() == SolveRealFormat::Binary64,
+                } =>
             {
                 SolveScalarType::real(self.arithmetic)
             }

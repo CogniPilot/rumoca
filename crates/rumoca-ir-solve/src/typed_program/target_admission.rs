@@ -138,6 +138,14 @@ impl SolveFunctionTarget {
 }
 
 impl SolvePureCallTable {
+    /// The first device-arithmetic operation in any owner or nested region.
+    #[must_use]
+    pub(crate) fn first_ptx_arithmetic(&self) -> Option<Span> {
+        self.owners()
+            .iter()
+            .find_map(|owner| first_ptx_arithmetic(owner.body()))
+    }
+
     /// The first runtime tensor that requires frame-local descriptor storage.
     #[must_use]
     pub fn first_runtime_tensor(&self) -> Option<Span> {
@@ -163,6 +171,23 @@ impl SolvePureCallTable {
             })
         })
     }
+}
+
+fn first_ptx_arithmetic(program: &TypedProgram) -> Option<Span> {
+    program.operations().iter().find_map(|spanned| {
+        if matches!(
+            spanned.operation(),
+            SolveOperation::Native {
+                body: rumoca_core::native_body::NativeBody::Ptx(_),
+                ..
+            }
+        ) {
+            return Some(spanned.provenance());
+        }
+        regions(spanned.operation())
+            .into_iter()
+            .find_map(first_ptx_arithmetic)
+    })
 }
 
 fn first_runtime_tensor(program: &TypedProgram) -> Option<Span> {

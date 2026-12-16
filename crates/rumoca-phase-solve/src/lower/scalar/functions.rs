@@ -4337,6 +4337,11 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         {
             return Ok(false);
         }
+        // Expansion into a row with different arithmetic would skip the
+        // callee's checked arithmetic and its representation boundary.
+        if self.layout.pure_calls.borrow().arithmetic() != self.layout.row_arithmetic {
+            return Ok(false);
+        }
         if registered.site.directional().is_none() {
             return Ok(true);
         }

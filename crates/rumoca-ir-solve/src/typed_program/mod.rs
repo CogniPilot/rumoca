@@ -88,6 +88,6 @@ pub use types::{
 };
 
 pub use target_specialization::{
-    SolveMaterializedJacobian, SolveSpecializationIdentity, SolveTargetLayout, SolveTargetProfile,
-    SolveTargetProfileError, SolveTargetSelection,
+    SolveDeviceArithmetic, SolveMaterializedJacobian, SolveSpecializationIdentity,
+    SolveTargetLayout, SolveTargetProfile, SolveTargetProfileError, SolveTargetSelection,
 };

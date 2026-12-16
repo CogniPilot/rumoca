@@ -2,7 +2,9 @@
 //! compiler-defined foreign body (SPEC_0040 DAE-C30).
 
 use super::*;
-use rumoca_core::native_body::{NativeBody, NativeBodyError, NativeScalar};
+use rumoca_core::native_body::{
+    NativeBody, NativeBodyError, NativeScalar, UNSUPPORTED_PTX_ARITHMETIC,
+};
 
 impl EvalFrame<'_, '_> {
     pub(super) fn eval_native(
@@ -12,6 +14,12 @@ impl EvalFrame<'_, '_> {
         destinations: &[SolveRegisterId],
         provenance: Span,
     ) -> Result<(), TypedProgramEvalError> {
+        if matches!(body, NativeBody::Ptx(_)) {
+            return Err(TypedProgramEvalError::NativeBody {
+                provenance,
+                reason: UNSUPPORTED_PTX_ARITHMETIC.into(),
+            });
+        }
         if body == NativeBody::FusedMultiplyAdd {
             if let ([a, b, c], [destination]) = (operands, destinations) {
                 let value_type = self.destination_type(*destination, provenance)?.clone();

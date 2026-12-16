@@ -6,6 +6,7 @@
 use super::*;
 use rumoca_core::native_body::{
     NativeArgument, NativeBody, NativeBodyError, NativeElement, NativeScalar,
+    UNSUPPORTED_PTX_ARITHMETIC,
 };
 
 const NATIVE_HOST_SYMBOL: &str = "rumoca_host_native";
@@ -19,6 +20,9 @@ impl ProgramLowerer<'_, '_> {
     ) -> Result<(), CompileError> {
         if body == NativeBody::FusedMultiplyAdd {
             return self.lower_fused_multiply_add(operands, destinations);
+        }
+        if matches!(body, NativeBody::Ptx(_)) {
+            return Err(CompileError::Backend(UNSUPPORTED_PTX_ARITHMETIC.into()));
         }
         let input = self.packed_tape(operands, "native body input")?;
         let output_cells = self.register_cell_count(destinations, "native body output")?;

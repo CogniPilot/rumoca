@@ -555,10 +555,8 @@ fn validate_external_dependencies(
 
 /// The SPEC_0040 DAE-C30 catalog row a checked external interface matches.
 ///
-/// A row is named by its exact C entry point and owns the declaration only
-/// when the body is declared pure, has no `output = symbol(...)` return form,
-/// and has exactly the row's ordered argument roles, element types, and
-/// extents. Any other interface keeps its ordinary external meaning.
+/// A row owns the exact checked declaration for its language, argument
+/// roles, scalar or aggregate element types, extents and return form.
 fn proven_native_body(
     storage: &Storage,
     function: FunctionId<'_>,
@@ -574,13 +572,13 @@ fn proven_native_body(
         return None;
     }
     let body = NativeBody::from_c_entry_point(symbol.as_str())?;
-    if body == NativeBody::FusedMultiplyAdd {
+    if matches!(body, NativeBody::FusedMultiplyAdd | NativeBody::Ptx(_)) {
         if !linkage.libraries().is_empty()
             || linkage.library_directory().is_some()
             || linkage.include_directory().is_some()
-            || linkage
-                .include()
-                .is_some_and(|include| include.trim() != "#include <math.h>")
+            || linkage.include().is_some_and(|include| {
+                body != NativeBody::FusedMultiplyAdd || include.trim() != "#include <math.h>"
+            })
         {
             return None;
         }
