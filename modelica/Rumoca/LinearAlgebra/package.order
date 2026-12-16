@@ -4,6 +4,7 @@ UpperTriangular
 UpperCholesky
 MuJoCoBLAS
 MuJoCoCholesky
+MuJoCoWarpCholesky
 FusedUpperCholesky
 symmetrize
 quadraticForm
