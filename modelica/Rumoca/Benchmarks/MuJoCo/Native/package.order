@@ -2,6 +2,7 @@ BLAS
 Cholesky
 LineSearch
 Primal
+PGS
 Quaternion
 Kinematics
 SpatialGeometry

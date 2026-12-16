@@ -3,6 +3,7 @@ MicroDuckLayout
 MicroDuckDrive
 NativeSmoothDynamics
 NativeEulerReplay
+NativeDensePGS
 NativePlaneSphereEuler
 NativePyramidalContactsEuler
 NativeEllipticContact

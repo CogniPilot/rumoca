@@ -137,6 +137,34 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
     end for;
   end symmetricMultiply;
 
+  function solveUpperUnit "Apply the inverse of the unit upper factor in packed qLD"
+    input Real factor[:];
+    input Integer columns[size(factor, 1)] "One-based columns";
+    input Integer rowEnd[:] "One-based index of each diagonal";
+    input Real rhs[size(rowEnd, 1)];
+    output Real x[size(rhs, 1)];
+  protected
+    Integer n = size(rhs, 1);
+    Integer first;
+    Integer entry;
+    Integer column;
+  algorithm
+    x := rhs;
+    for row in n:-1:2 loop
+      if x[row] <> 0 then
+        first := rowEnd[row - 1] + 1;
+        for k in 1:n loop
+          entry := first + k - 1;
+          if entry >= rowEnd[row] then
+            break;
+          end if;
+          column := columns[entry];
+          x[column] := x[column] - factor[entry]*x[row];
+        end for;
+      end if;
+    end for;
+  end solveUpperUnit;
+
   function solveLD "Apply the inverse of a packed L-transpose D L factorization"
     input Real factor[:] "Native qLD with the diagonal at the end of each row";
     input Integer columns[size(factor, 1)] "One-based columns";
@@ -149,25 +177,11 @@ package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
     Integer first;
     Integer count;
     Integer entry;
-    Integer column;
     Real products[1, size(rhs, 1)];
     Real totals[1];
     Real value;
   algorithm
-    x := rhs;
-    for row in n:-1:1 loop
-      if x[row] <> 0 then
-        first := if row > 1 then rowEnd[row - 1] + 1 else 1;
-        for k in 1:n loop
-          entry := first + k - 1;
-          if entry >= rowEnd[row] then
-            break;
-          end if;
-          column := columns[entry];
-          x[column] := x[column] - factor[entry]*x[row];
-        end for;
-      end if;
-    end for;
+    x := solveUpperUnit(factor, columns, rowEnd, rhs);
     x := x .* inverseDiagonal;
     for row in 1:n loop
       first := if row > 1 then rowEnd[row - 1] + 1 else 1;
