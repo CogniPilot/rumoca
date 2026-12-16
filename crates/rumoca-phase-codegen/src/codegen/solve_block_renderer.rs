@@ -257,6 +257,7 @@ fn mark_aliased_loads(json: &mut serde_json::Value) {
             if let Some(serde_json::Value::Object(layout)) = fields.remove("storage_layout") {
                 fields.extend(layout);
             }
+            apply_prepared_same_as(fields);
             mark_static_offsets(fields);
             for value in fields.values_mut() {
                 mark_aliased_loads(value);
@@ -291,6 +292,44 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
         }
     }
     mark_fold_in_place(program);
+    mark_prepared_same_as(program);
+}
+
+/// Copy each fold's issued `fold_transition_same_as` (Solve IR's storage
+/// layout: the final `same_as` table of a transition that keeps an update
+/// chain in a carry's own storage) onto that transition as
+/// `prepared_same_as`; [`apply_prepared_same_as`] puts it in place of the
+/// transition's own table once that table is lifted. Nothing is decided here.
+fn mark_prepared_same_as(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(tables) = program
+        .get("fold_transition_same_as")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, table) in operations.iter_mut().zip(tables) {
+        if let (false, Some(body)) = (
+            table.is_null(),
+            issued["operation"]["transition"]["body"].as_object_mut(),
+        ) {
+            body.insert("prepared_same_as".to_owned(), table);
+        }
+    }
+}
+
+/// The issued final `same_as` of a transition (`prepared_same_as`, from
+/// [`mark_prepared_same_as`]) replaces the transition's own, unchanged.
+fn apply_prepared_same_as(program: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(table) = program.remove("prepared_same_as") {
+        program.insert("same_as".to_owned(), table);
+    }
 }
 
 /// Copy each fold's issued `fold_in_place` (Solve IR's storage layout: the

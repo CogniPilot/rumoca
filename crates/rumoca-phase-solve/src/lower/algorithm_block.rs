@@ -1399,6 +1399,7 @@ fn lower_for<'p>(
                 Ok(())
             },
         )?;
+        crate::lower::fold_carry::retain(builder);
         for (&id, value) in carried.iter().zip(results) {
             if let Some(slot) = env.slot(scope, id) {
                 builder.store(slot, value, span)?;
@@ -1498,6 +1499,7 @@ fn saturate_elements<'p>(
             region.store(outputs[0], updated, span)
         },
     )?;
+    crate::lower::fold_carry::retain(builder);
     env.write(builder, scope, id, results[0], span)
 }
 

@@ -62,11 +62,32 @@ pub(in crate::typed_program::program) struct StorageLayout {
     fold_in_place: Box<[Option<Box<[bool]>>]>,
     /// Per operation: for a fold, per carried output written in place, the
     /// transition's store that only writes the carry back to itself, which
-    /// the C need not print (see [`fold_scalar::unchanged_store`]).
+    /// the C need not print (see [`fold_unchanged`]).
     fold_unchanged: Box<[Option<UnchangedStores>]>,
+    /// Per operation: for a fold, per carried array written in place, the
+    /// transition's chain of element updates that names the carry's own
+    /// storage, and its output store, which the C need not print (see
+    /// [`fold_home`]).
+    fold_homes: Box<[Option<FoldHomes>]>,
+    /// Per operation: for a fold with [`fold_homes`], its transition's final
+    /// `same_as` table, in which each homed register names the carry's
+    /// storage (see [`fold_transition_same_as`]).
+    fold_transition_same_as: Box<[Option<SameAs>]>,
 }
 
+/// For one fold, per carried output, its transition's update chain in the
+/// carry's storage.
+type FoldHomes = Box<[Option<fold_home::FoldHome>]>;
+
+/// Per register of one program: the register whose storage it is updated in.
+type SameAs = Box<[Option<usize>]>;
+
 impl StorageLayout {
+    /// Per register: the operation whose use the C prints it at.
+    pub(in crate::typed_program::program) fn inline_of(&self) -> &[Option<usize>] {
+        &self.inline_of
+    }
+
     /// Per register: the slot its value is computed straight into.
     pub(in crate::typed_program::program) fn forward_to(&self) -> &[Option<usize>] {
         &self.forward_to
@@ -89,6 +110,24 @@ impl StorageLayout {
         operation: usize,
     ) -> Option<&[bool]> {
         self.fold_in_place.get(operation)?.as_deref()
+    }
+}
+
+impl StorageLayout {
+    /// For the fold at `operation`: the transition registers that keep its
+    /// carries in their own storage (see [`fold_home`]).
+    pub(in crate::typed_program::program) fn fold_home_registers(
+        &self,
+        operation: usize,
+    ) -> Vec<usize> {
+        self.fold_homes
+            .get(operation)
+            .and_then(Option::as_deref)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|home| home.registers().iter().copied())
+            .collect()
     }
 }
 
@@ -165,7 +204,9 @@ impl StorageLayout {
             unread: &unread,
         });
         let fold_in_place = fold_in_place(inputs, &forward_to, &same_as, &inline_of);
-        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place);
+        let fold_homes = fold_homes(inputs, &fold_in_place);
+        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place, &fold_homes);
+        let fold_transition_same_as = fold_transition_same_as(inputs.operations, &fold_homes);
         Ok(Self {
             forward_to,
             same_as,
@@ -174,6 +215,8 @@ impl StorageLayout {
             inline_of,
             fold_in_place,
             fold_unchanged,
+            fold_homes,
+            fold_transition_same_as,
         })
     }
 }
@@ -432,26 +475,39 @@ fn fold_in_place(
 }
 
 /// Per operation: for a fold, per output written in place, its unchanged
-/// store (see [`fold_scalar::unchanged_store`]).
+/// store: a carry stored as loaded (see [`fold_scalar::unchanged_store`]),
+/// or the output store of an update chain kept in the carry (see
+/// [`fold_home`]). Either only writes the carry back to itself.
 fn fold_unchanged(
     operations: &[SolveSpannedOperation],
     fold_in_place: &[Option<Box<[bool]>>],
+    fold_homes: &[Option<FoldHomes>],
 ) -> Box<[Option<UnchangedStores>]> {
     operations
         .iter()
         .zip(fold_in_place)
-        .map(|(spanned, placed)| {
+        .zip(fold_homes)
+        .map(|((spanned, placed), homes)| {
             let SolveOperation::Fold { transition, .. } = &spanned.operation else {
                 return None;
             };
             let placed = placed.as_deref()?;
+            let home = |output: usize| {
+                homes
+                    .as_deref()
+                    .and_then(|homes| homes.get(output)?.as_ref())
+                    .map(fold_home::FoldHome::store)
+            };
             Some(
                 placed
                     .iter()
                     .enumerate()
                     .map(|(output, in_place)| {
                         in_place
-                            .then(|| fold_scalar::unchanged_store(transition.body(), output))
+                            .then(|| {
+                                fold_scalar::unchanged_store(transition.body(), output)
+                                    .or_else(|| home(output))
+                            })
                             .flatten()
                     })
                     .collect(),
@@ -460,6 +516,82 @@ fn fold_unchanged(
         .collect()
 }
 
+/// Per operation: for a fold whose transition keeps an update chain in a
+/// carry's own storage, the transition's final `same_as` table: its own,
+/// with each chain register naming the carried load that roots its chain.
+fn fold_transition_same_as(
+    operations: &[SolveSpannedOperation],
+    fold_homes: &[Option<FoldHomes>],
+) -> Box<[Option<SameAs>]> {
+    operations
+        .iter()
+        .zip(fold_homes)
+        .map(|(spanned, homes)| {
+            let SolveOperation::Fold { transition, .. } = &spanned.operation else {
+                return None;
+            };
+            let homes = homes.as_deref()?;
+            let layout = transition.body().print_layout().ok()?;
+            let mut same_as = layout.storage_layout.same_as.clone();
+            let placed = homes.iter().flatten().flat_map(|home| {
+                home.registers()
+                    .iter()
+                    .map(|&register| (register, home.root()))
+            });
+            for (register, root) in placed {
+                if let Some(entry) = same_as.get_mut(register) {
+                    *entry = Some(root);
+                }
+            }
+            Some(same_as)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold, per carried array written in place, its
+/// transition's issued update chain in the carry's storage (see
+/// [`fold_home`]).
+fn fold_homes(
+    inputs: &StorageInputs<'_>,
+    fold_in_place: &[Option<Box<[bool]>>],
+) -> Box<[Option<FoldHomes>]> {
+    inputs
+        .operations
+        .iter()
+        .zip(fold_in_place)
+        .map(|(spanned, placed)| {
+            let SolveOperation::Fold {
+                destinations,
+                transition,
+                ..
+            } = &spanned.operation
+            else {
+                return None;
+            };
+            let placed = placed.as_deref()?;
+            let issued = spanned.fold_homes()?;
+            let homes: FoldHomes = placed
+                .iter()
+                .zip(destinations)
+                .enumerate()
+                .map(|(output, (in_place, destination))| {
+                    let array = inputs
+                        .register_types
+                        .get(destination.index())
+                        .is_some_and(|value_type| !value_type.dimensions().is_empty());
+                    let home = issued.get(output)?.as_ref()?;
+                    (*in_place && array)
+                        .then(|| fold_home::of(transition.body(), output, home))
+                        .flatten()
+                })
+                .collect();
+            homes.iter().any(Option::is_some).then_some(homes)
+        })
+        .collect()
+}
+
+mod fold_home;
 mod fold_scalar;
+pub(in crate::typed_program::program) use fold_scalar::{output_slot, printed_at, single_store};
 mod inline;
 use inline::{Inlining, inlines};

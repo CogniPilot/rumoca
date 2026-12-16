@@ -90,6 +90,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 builder.store(outputs[0], result, at)
             },
         )?;
+        crate::lower::fold_carry::retain(self.builder);
         results
             .first()
             .copied()
@@ -127,6 +128,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 builder.store(outputs[0], updated, at)
             },
         )?;
+        crate::lower::fold_carry::retain(self.builder);
         values
             .first()
             .copied()

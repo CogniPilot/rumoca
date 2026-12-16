@@ -93,7 +93,10 @@ pub(super) fn unchanged_store(transition: &TypedProgram, output: usize) -> Optio
 }
 
 /// Output slot `output` of `transition`, by declaration order.
-fn output_slot(transition: &TypedProgram, output: usize) -> Option<&SolveSlot> {
+pub(in crate::typed_program::program) fn output_slot(
+    transition: &TypedProgram,
+    output: usize,
+) -> Option<&SolveSlot> {
     transition
         .slots()
         .iter()
@@ -103,7 +106,10 @@ fn output_slot(transition: &TypedProgram, output: usize) -> Option<&SolveSlot> {
 
 /// The one store into output `slot`, as (operation, source register), when
 /// nothing else stores or loads that slot.
-fn single_store(transition: &TypedProgram, slot: usize) -> Option<(usize, SolveRegisterId)> {
+pub(in crate::typed_program::program) fn single_store(
+    transition: &TypedProgram,
+    slot: usize,
+) -> Option<(usize, SolveRegisterId)> {
     let mut stores = transition
         .operations()
         .iter()
@@ -126,7 +132,7 @@ fn single_store(transition: &TypedProgram, slot: usize) -> Option<(usize, SolveR
 /// (`inline_of` names the defining operation), at that result's one printed
 /// reader, followed on through further inlining. Readers come after their
 /// definitions, so the chain ends.
-fn printed_at(
+pub(in crate::typed_program::program) fn printed_at(
     transition: &TypedProgram,
     inline_of: &[Option<usize>],
     readers: &[Vec<usize>],

@@ -11,7 +11,9 @@ mod construction_error;
 mod directional;
 mod entry_interface;
 mod fault_flow;
+mod fold_carry;
 pub use fault_flow::SolveIntegerIntervals;
+pub use fold_carry::SolveFoldHome;
 mod finite;
 mod integer_deployment;
 pub use integer_deployment::{SolveIntegerDeployment, SolveIntegerFrame, SolveIntegerWidth};
@@ -61,7 +63,7 @@ pub use directional::{
 };
 pub use print_layout::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
-    SolveRegionField, SolveRegionStep,
+    SolvePrintFacts, SolveRegionField, SolveRegionStep,
 };
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
@@ -648,6 +650,10 @@ impl SolveProgramRegion {
 pub struct SolveSpannedOperation {
     operation: SolveOperation,
     provenance: Span,
+    /// For a fold: per carried output, the update chain Solve lowering
+    /// issued to keep that carry in its own storage ([`SolveFoldHome`]).
+    #[serde(skip)]
+    fold_homes: Option<Box<[Option<SolveFoldHome>]>>,
 }
 
 impl SolveSpannedOperation {
@@ -659,6 +665,13 @@ impl SolveSpannedOperation {
     #[must_use]
     pub const fn provenance(&self) -> Span {
         self.provenance
+    }
+
+    /// For a fold: per carried output, the checked update chain issued to
+    /// keep that carry in its own storage, if any was.
+    #[must_use]
+    pub fn fold_homes(&self) -> Option<&[Option<SolveFoldHome>]> {
+        self.fold_homes.as_deref()
     }
 }
 
@@ -1885,6 +1898,7 @@ impl<'program> TypedProgramBuilder<'program> {
         self.operations.push(SolveSpannedOperation {
             operation,
             provenance,
+            fold_homes: None,
         });
     }
 }

@@ -4,7 +4,7 @@
 //! keeps its staged copy.
 
 use super::*;
-use crate::{SolveFrameMemberKind, SolveUnaryOperator};
+use crate::{SolveFoldHome, SolveFrameMemberKind, SolveUnaryOperator};
 
 fn vector() -> SolveValueType {
     SolveValueType::tensor(SolveScalarType::real(profile()), vec![3]).unwrap()
@@ -87,8 +87,10 @@ fn staged(program: &TypedProgram, operation: usize) -> Vec<usize> {
 /// `v` from an input; `for i in 1:4 loop for j in 1:4 loop v[2] := 1.0;
 /// end for; end for`; store `v`. The outer transition's result is the inner
 /// fold's carry, which consumes the last read of the outer carried `v`, so
-/// the outer carry is written in place and keeps no staged copy. (A single
-/// sparse update of a carry is planned as sparse updates instead.)
+/// the outer carry is written in place and keeps no staged copy. The inner
+/// carry's single update is planned as sparse updates, and it also traces to
+/// the inner carried input, so the inner carry is written in place as well
+/// and the update names its storage.
 #[test]
 fn a_consumed_array_carry_is_written_in_place() {
     let program = TypedProgram::construct(profile(), |builder| {
@@ -126,6 +128,7 @@ fn a_consumed_array_carry_is_written_in_place() {
                         region.store(outputs[0], updated, span(10))
                     },
                 )?;
+                region.retain_fold_homes(issued_chain);
                 region.store(outputs[0], inner[0], span(11))
             },
         )?;
@@ -134,6 +137,31 @@ fn a_consumed_array_carry_is_written_in_place() {
     .unwrap();
     assert_eq!(staged(&program, 1), Vec::<usize>::new());
     assert_eq!(in_place(&program), vec![(1, vec![true])]);
+    // The outer result is the inner fold's carry, not an element update, so
+    // the outer transition has no update chain to place.
+    let wire = serde_json::to_value(&program).unwrap();
+    assert!(homes(&wire).iter().all(|(_, carries)| carries[0].is_none()));
+    // The inner fold's issued sparse update of `v` names the inner carry's
+    // own storage, and that carry is written in place too.
+    let outer = &wire["operations"][1]["operation"]["transition"]["body"];
+    let inner = outer["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|op| op["operation"]["operation"] == "fold")
+        .unwrap();
+    assert_eq!(
+        outer["storage_layout"]["fold_in_place"][inner],
+        serde_json::json!([true])
+    );
+    let placed = homes(outer);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].0, inner);
+    assert!(
+        placed[0].1[0]
+            .as_ref()
+            .is_some_and(|(registers, _)| registers.len() == 1)
+    );
 }
 
 /// `(a, b) := (b with [2] = 1, a with [2] = 1)` each pass: each output
@@ -474,4 +502,275 @@ fn a_conditional_that_may_pass_the_old_carry_through_keeps_the_staged_copy() {
     });
     assert_eq!(staged(&program, 2), vec![0]);
     assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+}
+
+fn vector8() -> SolveValueType {
+    SolveValueType::tensor(SolveScalarType::real(profile()), vec![8]).unwrap()
+}
+
+/// A carry's home as issued: its chain registers and its redundant store.
+type Home = (Vec<u64>, u64);
+
+/// Per fold operation of the serialized `program`: for each carried output,
+/// the registers its issued layout keeps in the carry's own storage and the
+/// output store it names redundant (`fold_homes`).
+fn homes(program: &serde_json::Value) -> Vec<(usize, Vec<Option<Home>>)> {
+    program["storage_layout"]["fold_homes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(operation, homes)| {
+            let homes = homes.as_array()?;
+            Some((
+                operation,
+                homes
+                    .iter()
+                    .map(|home| {
+                        home.is_object().then(|| {
+                            (
+                                home["registers"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|r| r.as_u64().unwrap())
+                                    .collect(),
+                                home["store"].as_u64().unwrap(),
+                            )
+                        })
+                    })
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
+/// What Solve lowering would issue for a transition's first output, without
+/// its admission checks: the chain of element updates from the output's one
+/// store back to a load. The fold keeps it if its shape checks.
+fn issued_chain(transition: &TypedProgram) -> Vec<Option<SolveFoldHome>> {
+    let outputs = transition
+        .slots()
+        .iter()
+        .filter(|slot| slot.storage() == SolveStorageClass::Output)
+        .count();
+    let operations = transition.operations();
+    let stored = operations.iter().find_map(|op| match op.operation() {
+        SolveOperation::Store { slot, source }
+            if transition.slots()[slot.index()].storage() == SolveStorageClass::Output =>
+        {
+            Some(*source)
+        }
+        _ => None,
+    });
+    let mut links = Vec::new();
+    let mut at = stored;
+    let root = loop {
+        let Some(register) = at else { break None };
+        match operations.iter().map(SolveSpannedOperation::operation).find(|op| {
+            matches!(op, SolveOperation::UpdateElement { destination, .. } | SolveOperation::Load { destination, .. } if *destination == register)
+        }) {
+            Some(SolveOperation::UpdateElement { aggregate, .. }) => {
+                links.push(register);
+                at = Some(*aggregate);
+            }
+            Some(SolveOperation::Load { .. }) => break Some(register),
+            _ => break None,
+        }
+    };
+    links.reverse();
+    let mut homes = vec![None; outputs];
+    if let (Some(root), false, Some(first)) = (root, links.is_empty(), homes.first_mut()) {
+        *first = Some(SolveFoldHome::new(root, links));
+    }
+    homes
+}
+
+/// `v` from an input; `for i in 1:4 loop pass(v, i) end for`; store `v`,
+/// issuing [`issued_chain`]. The transition `pass` builds from the loaded
+/// carry and the loaded binder and stores the first output; any further
+/// outputs are scalars it also stores.
+fn vector_fold(
+    scalar_outputs: usize,
+    pass: impl for<'r> FnOnce(
+        &mut TypedProgramBuilder<'r>,
+        ProgramSlot<'r>,
+        ProgramRegister<'r>,
+        ProgramRegister<'r>,
+        &[ProgramSlot<'r>],
+    ) -> Result<(), SolveProgramConstructionError>,
+) -> TypedProgram {
+    vector_fold_issuing(scalar_outputs, issued_chain, pass)
+}
+
+/// [`vector_fold`], issuing what `issue` finds.
+fn vector_fold_issuing(
+    scalar_outputs: usize,
+    issue: fn(&TypedProgram) -> Vec<Option<SolveFoldHome>>,
+    pass: impl for<'r> FnOnce(
+        &mut TypedProgramBuilder<'r>,
+        ProgramSlot<'r>,
+        ProgramRegister<'r>,
+        ProgramRegister<'r>,
+        &[ProgramSlot<'r>],
+    ) -> Result<(), SolveProgramConstructionError>,
+) -> TypedProgram {
+    TypedProgram::construct(profile(), |builder| {
+        let input = builder.declare_slot(
+            vector8(),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(0),
+        )?;
+        let output = builder.declare_slot(
+            vector8(),
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            span(1),
+        )?;
+        let mut scalars = Vec::new();
+        for at in 0..scalar_outputs {
+            scalars.push(builder.declare_slot(
+                real(),
+                SolveStorageClass::Output,
+                SolveSlotAccess::ReadWrite,
+                span(2 + at),
+            )?);
+        }
+        let mut initial = vec![builder.load(input, span(10))?];
+        for _ in 0..scalar_outputs {
+            initial.push(builder.constant(SolveValue::real(profile(), 0.0), span(11))?);
+        }
+        let carried = builder.fold(
+            one_to_four(),
+            &initial,
+            &[],
+            span(12),
+            |region, carried, _, binders, outputs| {
+                let old = region.load(carried[0], span(13))?;
+                let index = region.load(binders[0], span(14))?;
+                pass(region, carried[0], old, index, outputs)
+            },
+        )?;
+        builder.retain_fold_homes(issue);
+        builder.store(output, carried[0], span(50))?;
+        for (slot, value) in scalars.into_iter().zip(&carried[1..]) {
+            builder.store(slot, *value, span(51))?;
+        }
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// The fold of [`vector_fold`]: its operation in the top-level program.
+fn fold_operation(program: &TypedProgram) -> usize {
+    program
+        .operations()
+        .iter()
+        .position(|op| matches!(op.operation(), SolveOperation::Fold { .. }))
+        .unwrap()
+}
+
+/// `v[i] := 1.0` each pass: one checked update of an eight-element carry is
+/// planned as sparse updates, which FMI keeps. The same chain consumes the
+/// carry's last read before it writes, so the carry is also written in place
+/// and the update names the carry's own storage: no staged copy, no
+/// aggregate copy, and the output store only writes the carry back.
+#[test]
+fn a_single_checked_update_writes_the_carry_in_its_own_storage() {
+    let program = vector_fold(0, |region, _, old, index, outputs| {
+        let value = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let updated = region.update_element(old, value, &[index], span(21))?;
+        region.store(outputs[0], updated, span(22))
+    });
+    let fold = fold_operation(&program);
+    assert_eq!(in_place(&program), vec![(fold, vec![true])]);
+    assert_eq!(staged(&program, fold), Vec::<usize>::new());
+    let wire = serde_json::to_value(&program).unwrap();
+    let edits = &wire["print"]["fold_edits"][fold.to_string()];
+    assert_eq!(edits[0]["change"]["kind"], "updates");
+    assert!(edits[0].get("home").is_none());
+    let transition = &wire["operations"][fold]["operation"]["transition"]["body"];
+    let ops = transition["operations"].as_array().unwrap();
+    let update = ops
+        .iter()
+        .position(|op| op["operation"]["operation"] == "update_element")
+        .unwrap();
+    let store = ops
+        .iter()
+        .position(|op| op["operation"]["operation"] == "store")
+        .unwrap();
+    let updated = ops[update]["operation"]["destination"].as_u64().unwrap();
+    assert_eq!(
+        homes(&wire),
+        vec![(fold, vec![Some((vec![updated], store as u64))])]
+    );
+    // Solve prepares what the printer reads: the store is named as writing
+    // the carry back, and the transition's final `same_as` places the update
+    // in the carried load's storage.
+    let layout = &wire["storage_layout"];
+    assert_eq!(layout["fold_unchanged"][fold], serde_json::json!([store]));
+    let carried = &ops[update]["operation"]["aggregate"];
+    let prepared = &layout["fold_transition_same_as"][fold];
+    assert_eq!(&prepared[updated as usize], carried);
+    assert!(transition["storage_layout"]["same_as"][updated as usize].is_null());
+}
+
+/// `v[i] := v[i] + v[i + 1]; v[i + 1] := 0.5 * v[i + 1]`: a chain of two
+/// checked updates, the second of the first's result; both name the carry.
+#[test]
+fn a_chain_of_two_updates_names_the_carry_at_each_link() {
+    let program = vector_fold(0, |region, _, old, index, outputs| {
+        let one = region.constant(SolveValue::integer(profile(), 1).unwrap(), span(20))?;
+        let next = region.binary(SolveBinaryOperator::Add, index, one, span(21))?;
+        let here = region.project_element_dynamic(old, &[index], span(22))?;
+        let there = region.project_element_dynamic(old, &[next], span(23))?;
+        let sum = region.binary(SolveBinaryOperator::Add, here, there, span(24))?;
+        let first = region.update_element(old, sum, &[index], span(25))?;
+        let half = region.constant(SolveValue::real(profile(), 0.5), span(26))?;
+        let later = region.project_element_dynamic(first, &[next], span(27))?;
+        let scaled = region.binary(SolveBinaryOperator::Multiply, half, later, span(28))?;
+        let second = region.update_element(first, scaled, &[next], span(29))?;
+        region.store(outputs[0], second, span(30))
+    });
+    let fold = fold_operation(&program);
+    assert_eq!(in_place(&program), vec![(fold, vec![true])]);
+    let wire = serde_json::to_value(&program).unwrap();
+    let placed = homes(&wire);
+    let [(operation, carries)] = placed.as_slice() else {
+        panic!("one fold with homes: {placed:?}");
+    };
+    assert_eq!(*operation, fold);
+    let Some((registers, _)) = &carries[0] else {
+        panic!("the carry has a home: {carries:?}");
+    };
+    assert_eq!(registers.len(), 2);
+}
+
+/// A home whose root is not a load of the carried input does not check
+/// against the fold: it is dropped, and the carry keeps its staged copy as
+/// it did before any home was issued.
+#[test]
+fn an_issued_home_that_does_not_root_at_the_carried_load_is_dropped() {
+    fn rootless(transition: &TypedProgram) -> Vec<Option<SolveFoldHome>> {
+        issued_chain(transition)
+            .into_iter()
+            .map(|home| {
+                home.map(|home| {
+                    let last = *home.registers().last().unwrap();
+                    SolveFoldHome::new(last, home.registers().to_vec())
+                })
+            })
+            .collect()
+    }
+    let program = vector_fold_issuing(0, rootless, |region, _, old, index, outputs| {
+        let value = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let updated = region.update_element(old, value, &[index], span(21))?;
+        region.store(outputs[0], updated, span(22))
+    });
+    let fold = fold_operation(&program);
+    assert!(program.operations()[fold].fold_homes().is_none());
+    assert_eq!(in_place(&program), vec![(fold, vec![false])]);
+    let wire = serde_json::to_value(&program).unwrap();
+    assert!(homes(&wire).is_empty(), "{:?}", homes(&wire));
 }

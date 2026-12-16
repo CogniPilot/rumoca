@@ -308,6 +308,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 Ok(())
             },
         )?;
+        crate::lower::fold_carry::retain(self.builder);
         Ok(result[0])
     }
 

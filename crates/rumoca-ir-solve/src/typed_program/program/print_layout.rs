@@ -17,14 +17,17 @@ use super::{
 use crate::{SolveArithmeticProfile, SolveScalarType};
 
 mod constant_tables;
+mod facts;
 mod frame;
 mod storage;
 use constant_tables::ConstantTables;
+pub use facts::SolvePrintFacts;
 pub use frame::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
     SolveRegionField, SolveRegionStep,
 };
 use storage::{StorageInputs, StorageLayout};
+pub(super) use storage::{output_slot, single_store};
 
 /// Everything a C printer reads beside the program: the loads read in place,
 /// the region links of nested conditionals and the storage decisions specific to printing.

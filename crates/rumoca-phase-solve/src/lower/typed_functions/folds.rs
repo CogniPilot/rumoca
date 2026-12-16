@@ -150,6 +150,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 },
             )?,
         };
+        crate::lower::fold_carry::retain(self.builder);
         self.publish_inactive_fold_assertions(&assertions, provenance)?;
         let values = carried_layout
             .iter()

@@ -28,6 +28,7 @@ use continuous_rows::{ContinuousRowIndex, index_continuous_rows};
 mod events;
 mod fmi_dae_mode;
 pub(crate) use fmi_dae_mode::prepare_fmi_dae_mode as lower_fmi_dae_mode;
+pub(crate) mod fold_carry;
 mod implicit_derivative;
 mod initial_discrete;
 mod initial_given_states;

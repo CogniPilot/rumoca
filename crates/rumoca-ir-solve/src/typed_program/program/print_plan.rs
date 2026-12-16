@@ -353,7 +353,7 @@ impl SolvePrintPlan {
             fold_edits: operations
                 .iter()
                 .enumerate()
-                .filter_map(|(i, op)| Some((i, fold_edit::plan(op.operation())?)))
+                .filter_map(|(i, op)| Some((i, fold_edit::plan(op)?)))
                 .collect(),
             fold_limits: operations
                 .iter()

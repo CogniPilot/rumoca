@@ -96,6 +96,7 @@ pub(super) fn of(
             .collect(),
         path: Vec::new(),
         members: Vec::new(),
+        homed: Vec::new(),
     };
     walk.program(owner)?;
     Ok(walk.members.into_boxed_slice())
@@ -105,6 +106,9 @@ struct Walk<'a> {
     pool_of: BTreeMap<&'a [SolveRegionStep], &'a [Option<usize>]>,
     path: Vec<SolveRegionStep>,
     members: Vec<SolveFrameMember>,
+    /// The registers of the program being walked that keep an enclosing
+    /// fold's carry in its own storage (the fold's issued `fold_homes`).
+    homed: Vec<usize>,
 }
 
 /// The element count a printer declares for a value of `value_type`: a
@@ -220,7 +224,8 @@ impl Walk<'_> {
                 && storage.unread().get(register) != Some(&ReadState::Dead)
                 && unserved(&layout.alias_of, register)
                 && unserved(storage.forward_to(), register)
-                && unserved(storage.same_as(), register);
+                && unserved(storage.same_as(), register)
+                && !self.homed.contains(&register);
             if own {
                 self.push(
                     SolveFrameMemberKind::Register { register },
@@ -239,7 +244,16 @@ impl Walk<'_> {
         body: &TypedProgram,
     ) -> Result<(), String> {
         self.path.push(SolveRegionStep { operation, region });
+        // Only a fold's own transition keeps its carries' homes; a program
+        // nested inside it numbers its own registers.
+        let homed = if region == SolveRegionField::Transition {
+            self.homed.clone()
+        } else {
+            Vec::new()
+        };
+        let outer = std::mem::replace(&mut self.homed, homed);
         let walked = self.program(body);
+        self.homed = outer;
         self.path.pop();
         walked
     }
@@ -312,6 +326,12 @@ impl Walk<'_> {
                 continuation.body(),
             )?;
         }
-        self.region(operation, SolveRegionField::Transition, transition.body())
+        let homed = std::mem::replace(
+            &mut self.homed,
+            layout.storage_layout.fold_home_registers(operation),
+        );
+        let walked = self.region(operation, SolveRegionField::Transition, transition.body());
+        self.homed = homed;
+        walked
     }
 }
