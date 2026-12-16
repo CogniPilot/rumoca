@@ -9,6 +9,7 @@ PyramidalContact
 RigidBody
 Integration
 NewtonArithmetic
+EllipticCone
 LineSearch
 DenseNewton
 DenseConjugateGradient

@@ -166,12 +166,26 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     input Integer rowTileWidth "Warp constraint rows per reduction tile";
     output Real H[size(jacobian, 2), size(jacobian, 2)];
   protected
+    Real weights[size(jacobian, 1)];
+  algorithm
+    weights := {if row <= activeRows and state[row] == Primal.Quadratic then inverseRegularization[row] else 0
+      for row in 1:size(jacobian, 1)};
+    H := weightedHessian(mass, massRow, massColumn, jacobian, weights, activeAxes, activeRows, rowTileWidth);
+  end hessian;
+
+  function weightedHessian "Contract the effective Jacobian against one weight per row"
+    input Real mass[:];
+    input Integer massRow[size(mass, 1)], massColumn[size(mass, 1)];
+    input Real jacobian[:, :];
+    input Real weights[size(jacobian, 1)];
+    input Integer activeAxes, activeRows, rowTileWidth;
+    output Real H[size(jacobian, 2), size(jacobian, 2)];
+  protected
     Integer axes = size(jacobian, 2);
     Integer rows = size(jacobian, 1);
     Integer first;
     Integer constraint;
     Real weighted[rows, axes];
-    Real weight;
     Real accum;
   algorithm
     H := zeros(axes, axes);
@@ -184,10 +198,8 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       H[massColumn[entry], massRow[entry]] := mass[entry];
     end for;
     for row in 1:rows loop
-      weight := if row <= activeRows and state[row] == Primal.Quadratic
-        then inverseRegularization[row] else 0;
       for axis in 1:axes loop
-        weighted[row, axis] := jacobian[row, axis]*weight;
+        weighted[row, axis] := jacobian[row, axis]*weights[row];
       end for;
     end for;
     for tile in 1:div(rows + rowTileWidth - 1, rowTileWidth) loop
@@ -208,7 +220,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
         end for;
       end for;
     end for;
-  end hessian;
+  end weightedHessian;
 
   function advance "Apply an accepted line-search step with separate product and sum rounding"
     input Real acceleration[:];

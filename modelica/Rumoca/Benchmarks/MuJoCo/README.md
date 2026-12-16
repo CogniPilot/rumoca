@@ -113,6 +113,15 @@ acceleration, and time back as the next step's inputs.
 
 ## MicroDuck CUDA replay
 
+[`WarpEllipticContactCuda`](Examples/WarpEllipticContactCuda.mo) replays
+the force, region, and dense Newton Hessian for one prepared Warp
+elliptic contact of dimension 3, 4, or 6. Supply the cone residual,
+friction data, Jacobian, and packed inertia. The fixture publishes
+the virtual row coefficients and weights used to contract the cone
+curvature into the Hessian. These outputs can be compared with
+`efc.force`, `efc.state`, `cone_coef`, `cone_weight`, and `h`
+from the Warp 4.1.0 solver context.
+
 [`WarpDenseCuda`](Examples/WarpDenseCuda.mo) takes the prepared mass matrix,
 Jacobian, smooth dynamics, warm start, and scalar contact rows for one
 MicroDuck solve. It invokes the selected solver on the replay clock and
