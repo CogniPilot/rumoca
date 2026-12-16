@@ -32,7 +32,9 @@ pub(crate) struct Emission {
 /// Where a row's sources and artifacts live for this invocation.
 pub(crate) struct EmitContext<'a> {
     pub(crate) rumoca: &'a Path,
-    pub(crate) models_root: &'a Path,
+    /// The root the compiler resolves libraries from: the models checkout for
+    /// a flight model, the fixture's own directory for a repository fixture.
+    pub(crate) source_root: &'a Path,
     pub(crate) out_dir: &'a Path,
     pub(crate) cache_dir: &'a Path,
 }
@@ -40,20 +42,20 @@ pub(crate) struct EmitContext<'a> {
 /// Compile one model to C, or fail with the compiler's own output.
 pub(crate) fn emit(
     model: &str,
-    entry_point: &str,
+    entry: &Path,
     target: &str,
     cx: &EmitContext<'_>,
 ) -> Result<Emission> {
     let mut command = Command::new(cx.rumoca);
     command
         .arg("compile")
-        .arg(cx.models_root.join(entry_point))
+        .arg(entry)
         .arg("--model")
         .arg(model)
         .arg("--target")
         .arg(target)
         .arg("--source-root")
-        .arg(cx.models_root)
+        .arg(cx.source_root)
         .arg("--cache-dir")
         .arg(cx.cache_dir)
         .arg("-o")

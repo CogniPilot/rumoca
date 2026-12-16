@@ -49,10 +49,12 @@
 //! different `arm-none-eabi-gcc` would compare this run's bytes against a
 //! ceiling measured elsewhere and call the difference a regression.
 
+mod comparison;
 mod cross;
 mod emit;
 mod fp_ops;
 mod manifest;
+mod parity;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -69,7 +71,7 @@ use std::time::Instant;
 use crate::run_status;
 use cross::Measurement;
 use emit::{EmitContext, artifact_stem};
-use manifest::{BudgetEntry, BudgetManifest};
+use manifest::{BudgetEntry, BudgetManifest, EntryRoot};
 use toolchain::ArmToolchain;
 use verdict::Verdict;
 
@@ -79,10 +81,12 @@ const LOCK_PATH: &str = "target/verification/embedded-budget.lock";
 
 #[derive(Debug, Args, Clone, PartialEq, Eq)]
 pub(crate) struct VerifyEmbeddedArgs {
-    /// Checkout of the out-of-tree flight-model library. Required and
-    /// authoritative: the gate never substitutes a fallback for a named root.
+    /// Checkout of the out-of-tree flight-model library. Required whenever a
+    /// selected row compiles a flight model, and authoritative: the gate never
+    /// substitutes a fallback for a named root. Rows that compile a repository
+    /// fixture do not read it.
     #[arg(long, value_name = "PATH")]
-    models_root: PathBuf,
+    models_root: Option<PathBuf>,
     /// Root of the ARM cross toolchain, the directory whose `bin/` holds
     /// `arm-none-eabi-gcc`, `-size`, `-nm`, and `-objdump`. Required and
     /// authoritative: a ceiling is a statement about one compiler, so the gate
@@ -101,6 +105,10 @@ pub(crate) struct VerifyEmbeddedArgs {
     /// when this is absent.
     #[arg(long = "only", value_name = "ID")]
     only: Vec<String>,
+    /// Host C compiler for the binary32 parity pins. Its absence leaves a
+    /// pinned row unmeasured, which is red.
+    #[arg(long, value_name = "CC", default_value = "cc")]
+    host_cc: String,
 }
 
 pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
@@ -112,7 +120,8 @@ pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
     let entries = selected_entries(&manifest, &args.only)?;
     let _lock = RunLock::acquire(root)?;
     let toolchain = ArmToolchain::resolve(&args.arm_toolchain)?;
-    ensure_models_root(&args.models_root, &entries)?;
+    ensure_models_root(args.models_root.as_deref(), &entries)?;
+    ensure_fixtures(root, &entries)?;
     let rumoca = resolve_compiler(root, args)?;
 
     println!(
@@ -120,7 +129,9 @@ pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
         entries.len(),
         manifest_path.display()
     );
-    println!("  models:    {}", args.models_root.display());
+    if let Some(models_root) = &args.models_root {
+        println!("  models:    {}", models_root.display());
+    }
     println!("  toolchain: {}", toolchain.root().display());
     println!("  compiler:  {}", rumoca.display());
 
@@ -131,7 +142,9 @@ pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
         .map(|entry| {
             let context = RowContext {
                 rumoca: &rumoca,
-                models_root: &args.models_root,
+                repository: root,
+                host_cc: &args.host_cc,
+                models_root: args.models_root.as_deref(),
                 toolchain: &toolchain,
                 artifact_dir: &artifact_dir,
             };
@@ -145,7 +158,12 @@ pub(super) fn run(root: &Path, args: &VerifyEmbeddedArgs) -> Result<()> {
 /// Everything one row's measurement needs.
 struct RowContext<'a> {
     rumoca: &'a Path,
-    models_root: &'a Path,
+    /// This repository, which holds the comparison fixtures and parity drivers.
+    repository: &'a Path,
+    host_cc: &'a str,
+    /// Present whenever a selected row needs it; [`ensure_models_root`] refuses
+    /// the run otherwise.
+    models_root: Option<&'a Path>,
     toolchain: &'a ArmToolchain,
     artifact_dir: &'a Path,
 }
@@ -156,45 +174,110 @@ struct RowContext<'a> {
 fn measure_row(entry: &BudgetEntry, context: &RowContext<'_>) -> Verdict {
     let started = Instant::now();
     match measure(entry, context) {
-        Ok((measurement, reproduce)) => verdict::judge(
-            entry,
-            measurement.metrics,
-            &measurement.undefined,
-            started.elapsed().as_secs_f64(),
-            reproduce,
-        ),
+        Ok(measured) => {
+            let mut judged = verdict::judge(
+                entry,
+                measured.measurement.metrics,
+                &measured.measurement.undefined,
+                started.elapsed().as_secs_f64(),
+                measured.reproduce,
+            );
+            judged.findings.extend(measured.findings);
+            if let (Some(comparison), Some(metrics)) = (&entry.comparison, &judged.metrics) {
+                let compared = comparison::judge(comparison, metrics.text_bytes());
+                judged.findings.extend(compared.findings);
+                judged.notes.extend(compared.notes);
+            }
+            judged
+        }
         Err(error) => verdict::unmeasured(entry, &error, started.elapsed().as_secs_f64()),
     }
 }
 
-/// Emit, cross-compile, and weigh one row. The second half of the pair is both
-/// commands the row ran, in order: an operator reproducing a failure needs the
-/// compile that produced the C as well as the cross-compile that weighed it.
-fn measure(entry: &BudgetEntry, context: &RowContext<'_>) -> Result<(Measurement, String)> {
+/// What one row measured, the commands that measured it, and the findings of
+/// its pins (fixture source and binary32 results).
+struct Measured {
+    measurement: Measurement,
+    /// Every command the row ran, in order: an operator reproducing a failure
+    /// needs the compile that produced the C as well as what weighed and ran it.
+    reproduce: String,
+    findings: Vec<String>,
+}
+
+/// The file a row compiles and the source root it compiles against. A
+/// repository fixture is self-contained: its own directory is its root, so it
+/// cannot pick up a library from anywhere else.
+fn entry_path(entry: &BudgetEntry, context: &RowContext<'_>) -> Result<(PathBuf, PathBuf)> {
+    match entry.entry_root {
+        EntryRoot::Models => {
+            let root = context
+                .models_root
+                .context("a flight-model row needs --models-root")?;
+            Ok((root.join(&entry.entry_point), root.to_path_buf()))
+        }
+        EntryRoot::Repository => {
+            let file = context.repository.join(&entry.entry_point);
+            let root = file
+                .parent()
+                .and_then(Path::parent)
+                .context("a repository fixture lives in its own package directory")?
+                .to_path_buf();
+            Ok((file, root))
+        }
+    }
+}
+
+/// Emit, cross-compile, and weigh one row, then check its pins.
+fn measure(entry: &BudgetEntry, context: &RowContext<'_>) -> Result<Measured> {
     let stem = artifact_stem(&entry.id);
     let out_dir = context.artifact_dir.join(&stem).join("emitted");
     let work_dir = context.artifact_dir.join(&stem).join("objects");
     let cache_dir = context.artifact_dir.join("cache");
     fs::create_dir_all(&out_dir)
         .with_context(|| format!("failed to create {}", out_dir.display()))?;
+    let (entry_file, source_root) = entry_path(entry, context)?;
     let emit_context = EmitContext {
         rumoca: context.rumoca,
-        models_root: context.models_root,
+        source_root: &source_root,
         out_dir: &out_dir,
         cache_dir: &cache_dir,
     };
-    let emission = emit::emit(
-        &entry.model,
-        &entry.entry_point,
-        &entry.target,
-        &emit_context,
-    )?;
+    let mut findings = Vec::new();
+    if let Some(comparison) = &entry.comparison {
+        let source = fs::read(&entry_file)
+            .with_context(|| format!("failed to read fixture {}", entry_file.display()))?;
+        let digest = parity::hex(&source);
+        if digest != comparison.fixture_sha256 {
+            findings.push(format!(
+                "fixture {} has SHA-256 {digest}, not the pinned {}: the competitors' numbers \
+                 are a statement about the pinned equations, so a changed fixture needs every \
+                 competitor weighed again",
+                entry.entry_point, comparison.fixture_sha256
+            ));
+        }
+    }
+    let emission = emit::emit(&entry.model, &entry_file, &entry.target, &emit_context)?;
     let measurement = cross::measure(&emission, context.toolchain, &work_dir)?;
-    let reproduce = format!(
+    let mut reproduce = format!(
         "{}\n    then: {}",
         emission.command_line, measurement.cross_command_line
     );
-    Ok((measurement, reproduce))
+    if let Some(pin) = &entry.parity {
+        let observed = parity::observe(
+            pin,
+            context.repository,
+            &emission,
+            context.host_cc,
+            &context.artifact_dir.join(&stem).join("parity"),
+        )?;
+        findings.extend(parity::judge(pin, &observed));
+        reproduce.push_str(&format!("\n    then: {}", observed.command_line));
+    }
+    Ok(Measured {
+        measurement,
+        reproduce,
+        findings,
+    })
 }
 
 /// The manifest rows the run was asked for, keeping manifest order.
@@ -225,11 +308,23 @@ fn selected_entries<'a>(
 /// to be there but holds none of the models would otherwise be accepted and
 /// then fail every row with a compiler error, reporting a code-size regression
 /// where the real fact is that nothing was measured.
-fn ensure_models_root(root: &Path, entries: &[&BudgetEntry]) -> Result<()> {
+fn ensure_models_root(root: Option<&Path>, entries: &[&BudgetEntry]) -> Result<()> {
+    let needs_models = entries
+        .iter()
+        .any(|entry| entry.entry_root == EntryRoot::Models);
+    let root = match root {
+        Some(root) => root,
+        None if needs_models => bail!(
+            "embedded budget unmeasured: the selected rows compile flight models, so the gate \
+             needs --models-root pointing at the `modelica_models` checkout"
+        ),
+        None => return Ok(()),
+    };
     // Deduplicated: two rows for the same model name the same entry point, and
     // a refusal that listed it twice would read as two separate problems.
     let missing: std::collections::BTreeSet<&str> = entries
         .iter()
+        .filter(|entry| entry.entry_root == EntryRoot::Models)
         .map(|entry| entry.entry_point.as_str())
         .filter(|entry_point| !root.join(entry_point).is_file())
         .collect();
@@ -240,6 +335,28 @@ fn ensure_models_root(root: &Path, entries: &[&BudgetEntry]) -> Result<()> {
          This is a hard failure rather than a skip, because a green run that compiled nothing \
          would report the flight artifacts as within budget.",
         root.display(),
+        missing.into_iter().collect::<Vec<_>>().join(", ")
+    );
+    Ok(())
+}
+
+/// Refuse a run whose repository fixtures or parity drivers are missing, for
+/// the same reason as [`ensure_models_root`]: a row that compiled nothing must
+/// not read as one that fits.
+fn ensure_fixtures(root: &Path, entries: &[&BudgetEntry]) -> Result<()> {
+    let missing: std::collections::BTreeSet<&str> = entries
+        .iter()
+        .flat_map(|entry| {
+            let fixture =
+                (entry.entry_root == EntryRoot::Repository).then_some(entry.entry_point.as_str());
+            let driver = entry.parity.as_ref().map(|pin| pin.driver.as_str());
+            fixture.into_iter().chain(driver)
+        })
+        .filter(|path| !root.join(path).is_file())
+        .collect();
+    ensure!(
+        missing.is_empty(),
+        "embedded budget unmeasured: repository fixtures are missing: {}",
         missing.into_iter().collect::<Vec<_>>().join(", ")
     );
     Ok(())
@@ -314,6 +431,8 @@ struct SummaryRow {
     elapsed_seconds: f64,
     command: String,
     findings: Vec<String>,
+    /// The comparison lines printed for the row, won and open alike.
+    notes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -341,6 +460,9 @@ fn report(
             judged.id,
             judged.elapsed_seconds,
         );
+        for note in &judged.notes {
+            println!("         {note}");
+        }
     }
     let failed: Vec<&Verdict> = verdicts.iter().filter(|judged| !judged.passed()).collect();
     write_summary(root, verdicts, wall_seconds)?;
@@ -389,6 +511,7 @@ fn write_summary(root: &Path, verdicts: &[Verdict], wall_seconds: f64) -> Result
                 elapsed_seconds: judged.elapsed_seconds,
                 command: judged.command_line.clone(),
                 findings: judged.findings.clone(),
+                notes: judged.notes.clone(),
             })
             .collect(),
     };

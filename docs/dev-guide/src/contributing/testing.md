@@ -109,7 +109,9 @@ for Cortex-M7 hard float, and then enforces five things:
 
 - **No warnings.** The generated C advertises warning-free compilation, so any
   output from the cross compiler fails the row.
-- **A text ceiling**, on the summed `.text` of every emitted translation unit.
+- **A text ceiling**, on the Berkeley object text of every emitted
+  translation unit summed: the first column of `arm-none-eabi-size`, code plus
+  read-only data, everything that occupies flash.
 - **A state ceiling**, on `sizeof(<Model>State)` for the target ABI, measured
   by a probe translation unit rather than computed.
 - **No forbidden undefined symbol**: no allocator, no `__aeabi_d*` soft-float
@@ -134,6 +136,10 @@ cargo xtask verify embedded \
   --arm-toolchain /path/to/gcc-arm-embedded
 ```
 
+`--models-root` is needed only for the flight-model rows. A row whose
+`entry_root` is `repository` compiles a self-contained fixture checked into
+this repository, against its own directory.
+
 The toolchain root is the directory whose `bin/` holds `arm-none-eabi-gcc`,
 `-size`, `-nm`, and `-objdump`. It is required rather than searched for on
 `PATH` because a
@@ -153,6 +159,35 @@ where the toolchain each ceiling was measured with is named. The floating-point
 ceiling follows the same rule under a sharper deadline: when contraction work
 lands, `fp_ops` comes down in the same change, so a later lowering that
 reintroduces the arithmetic goes red at the gate rather than on the vehicle.
+
+### The generator comparison
+
+The `generator-comparison/discrete-process-covariance` row is the one CI runs
+on every change, in the Linux test job, with the compiler that job built and
+the exact cross toolchain the pins came from. Its fixture,
+`infra/verification/fixtures/generator-comparison/`, is the 15-state process
+covariance step of the navigation filter, copied call for call from the models
+corpus, so the equations CasADi and SymForce were given cannot drift away from
+it. On top of the five checks above the row carries two pins:
+
+- **Binary32 parity.** `parity.c` feeds the emitted C 64 fixed input sets and
+  writes every output's raw bytes; their SHA-256 must equal
+  `parity.output_sha256`. The driver's own digest is pinned too, so new inputs
+  are a visible change to the pin. Different bits fail the row: a smaller
+  artifact that computes something else wins nothing.
+- **The frozen comparison.** Each competitor's generated sources were weighed
+  once, under the profile its entry names, and their sizes are recorded beside
+  the SHA-256 of what was weighed; the gate never installs or runs another
+  generator. A competitor marked `beat` must stay strictly larger than this
+  artifact, or the row fails. One marked `goal` is not yet beaten: every run
+  prints the gap and the ratio, and the row's own ceiling keeps the artifact
+  from drifting further away. When a change wins it, the same change marks it
+  `beat`, and the gate asks for that.
+
+`code_bytes`, the `.text` sections alone, is recorded as a diagnostic; the
+blocking measure is Berkeley object text, because read-only tables occupy
+flash too. Runtime claims come only from cycle counts on the target, never
+from these sizes.
 
 ## During Development
 

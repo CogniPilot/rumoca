@@ -50,6 +50,9 @@ pub(crate) struct Verdict {
     pub(crate) metrics: Option<Metrics>,
     pub(crate) elapsed_seconds: f64,
     pub(crate) command_line: String,
+    /// Lines printed under the row whether it passed or not: the comparison
+    /// with other generators, won and open alike.
+    pub(crate) notes: Vec<String>,
 }
 
 impl Verdict {
@@ -75,6 +78,7 @@ pub(crate) fn unmeasured(
         )],
         metrics: None,
         elapsed_seconds,
+        notes: Vec::new(),
         command_line: format!(
             "cargo xtask verify embedded --models-root <path> --arm-toolchain <path> --only {}",
             entry.id
@@ -111,7 +115,8 @@ pub(crate) fn judge(
         measured: metrics.text_bytes(),
         ceiling: entry.budget.text_bytes,
         recorded: entry.budget.measured.text_bytes,
-        means: ".text summed over every emitted translation unit",
+        means: "Berkeley object text, code plus read-only data, summed over every emitted \
+                translation unit",
     }));
     findings.extend(over_ceiling(&Ceiling {
         what: "state",
@@ -137,6 +142,7 @@ pub(crate) fn judge(
         metrics: Some(metrics),
         elapsed_seconds,
         command_line,
+        notes: Vec::new(),
     }
 }
 
