@@ -165,6 +165,7 @@ fn linked_maps_retain_exact_sites_and_require_an_ordered_join_for_faults() {
                 .admits_scalar_workers()
         );
         assert_eq!(proof.domain().scalar_count(), Ok(8));
+        assert_eq!(proof.device_arithmetic(), target.device_arithmetic());
         assert_eq!(proof.completion(), completion);
     }
 }
@@ -179,6 +180,10 @@ fn native_device_workers_require_the_selected_arithmetic() {
     let target: SolveTargetProfile = serde_json::from_value(declaration).unwrap();
     let proofs = prove_map_workers(&table, &target);
     assert_eq!(proofs.len(), 1);
+    assert_eq!(
+        proofs[0].device_arithmetic(),
+        SolveDeviceArithmetic::NvptxF32
+    );
     assert_eq!(proofs[0].completion(), SolveMapCompletion::Infallible);
 }
 

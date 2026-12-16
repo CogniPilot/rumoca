@@ -29,6 +29,7 @@ pub struct SolveMapWorkers<'table> {
     enclosing: &'table TypedProgram,
     operation: usize,
     domain: &'table StructuredIndexDomain,
+    device_arithmetic: SolveDeviceArithmetic,
     completion: SolveMapCompletion,
 }
 
@@ -43,6 +44,12 @@ impl<'table> SolveMapWorkers<'table> {
     #[must_use]
     pub const fn domain(&self) -> &'table StructuredIndexDomain {
         self.domain
+    }
+
+    /// Device arithmetic required when executing this proof's scalar body.
+    #[must_use]
+    pub const fn device_arithmetic(&self) -> SolveDeviceArithmetic {
+        self.device_arithmetic
     }
 
     /// The sole consumer of the map result when the next call receives the
@@ -229,6 +236,7 @@ impl<'table> WorkerChecker<'table> {
             enclosing,
             operation,
             domain,
+            device_arithmetic: self.arithmetic,
             completion,
         });
     }
