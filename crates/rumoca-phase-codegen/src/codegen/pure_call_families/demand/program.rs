@@ -51,7 +51,7 @@ impl Linker<'_> {
                 .ok_or_else(|| CodegenError::template("missing typed family id"))?
                 as usize;
             let (body, _) = entry.interface(family)?;
-            entry.body(body, &mut view["body"], &Outputs::all(), true)?;
+            entry.body(family, body, &mut view["body"], &Outputs::all())?;
         }
         Ok(())
     }
@@ -112,7 +112,7 @@ impl Linker<'_> {
                 output["omitted"] = Json::Bool(true);
             }
         }
-        entry.body(body, &mut view["body"], &Outputs::of(reads), true)?;
+        entry.body(demand.family, body, &mut view["body"], &Outputs::of(reads))?;
         Ok((view, specialized_bytes))
     }
 }
@@ -147,12 +147,22 @@ impl<'table> Entry<'_, 'table> {
 
     fn body(
         &mut self,
+        family: usize,
         body: &solve::TypedProgram,
         view: &mut Json,
         demand: &Outputs,
-        prune_regions: bool,
     ) -> Result<(), CodegenError> {
-        self.entered_body(body, view, demand, prune_regions, body.integer_intervals())
+        if self.directional {
+            return self.entered_body(body, view, demand, true, body.integer_intervals());
+        }
+        // Binding Boolean loads preserves operation and register ordinals
+        // and can only restrict the original owner's possible executions.
+        let table = self.linker.table;
+        table
+            .with_primal_intervals(table.owners()[family].id(), |facts| {
+                self.entered_body(body, view, demand, true, facts)
+            })
+            .ok_or_else(|| CodegenError::template("missing typed owner intervals"))?
     }
 
     fn entered_body(
@@ -186,6 +196,9 @@ impl<'table> Entry<'_, 'table> {
             }
             let op = operation.operation();
             let view = &mut issued["operation"];
+            if intervals.direct_integer_binary(op) {
+                view["direct_integer_binary"] = Json::Bool(true);
+            }
             let axes = intervals.proven_subscript_axes(body, index);
             if !axes.is_empty() {
                 view["proven_subscript_axes"] = Json::from(axes);

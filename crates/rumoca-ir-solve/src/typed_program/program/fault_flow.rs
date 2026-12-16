@@ -10,6 +10,8 @@
 //! pruning pass reads the stored classes, so "pure and cannot fault" has one
 //! definition.
 
+mod calls;
+
 use super::{
     LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveConditionalArm,
     SolveFiniteCheck, SolveOperation, SolveProgramRegion, SolveRegisterId, SolveScalarType,
@@ -48,7 +50,18 @@ impl FaultFlow {
         slots: &[SolveSlot],
         inputs: &[Interval],
     ) -> Self {
+        Self::linked(operations, register_types, slots, inputs, None)
+    }
+
+    fn linked(
+        operations: &[SolveSpannedOperation],
+        register_types: &[SolveValueType],
+        slots: &[SolveSlot],
+        inputs: &[Interval],
+        calls: Option<&crate::SolvePureCallTable>,
+    ) -> Self {
         let mut flow = Analysis {
+            calls,
             register_types,
             slots,
             intervals: vec![None; register_types.len()],
@@ -134,6 +147,17 @@ impl<'a> SolveIntegerIntervals<'a> {
     /// The interval of every register, in register order.
     pub fn registers(self) -> impl Iterator<Item = Option<SolveIntegerInterval>> + 'a {
         self.flow.intervals.iter().copied()
+    }
+
+    /// A scalar Integer operation whose checked interval permits direct
+    /// machine arithmetic without an overflow branch.
+    #[must_use]
+    pub fn direct_integer_binary(self, op: &SolveOperation) -> bool {
+        matches!(op, SolveOperation::Binary {
+            destination,
+            operator: SolveBinaryOperator::Add | SolveBinaryOperator::Subtract | SolveBinaryOperator::Multiply,
+            ..
+        } if self.register(*destination).is_some())
     }
 
     /// The zero-based axes guaranteed inside the tensor by this entered
@@ -226,6 +250,7 @@ struct RegionFacts {
 }
 
 struct Analysis<'a> {
+    calls: Option<&'a crate::SolvePureCallTable>,
     register_types: &'a [SolveValueType],
     slots: &'a [SolveSlot],
     intervals: Vec<Interval>,
@@ -364,6 +389,7 @@ impl Analysis<'_> {
     /// The class of an operation that has no region of its own to analyse.
     fn leaf_class(&mut self, operation: &SolveOperation) -> FaultClass {
         use SolveOperation as O;
+        self.transfer_call(operation);
         transfer_integer_intervals(
             operation,
             self.register_types,
@@ -548,11 +574,12 @@ impl Analysis<'_> {
                 _ => None,
             });
         }
-        let flow = FaultFlow::of(
+        let flow = FaultFlow::linked(
             body.operations(),
             body.register_types(),
             body.slots(),
             &intervals,
+            self.calls,
         );
         RegionFacts {
             class: flow.region_class(body.operations(), body.slots()),
@@ -613,6 +640,7 @@ pub(crate) fn mapped_points_bounded(
         });
     }
     let mut flow = Analysis {
+        calls: None,
         register_types: body.register_types(),
         slots: body.slots(),
         intervals: vec![None; body.register_types().len()],
