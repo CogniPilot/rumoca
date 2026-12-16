@@ -641,7 +641,7 @@ pub(super) fn print_final_stats(summary: &MslSummary) {
     // Every verdict that depends on simulation outcomes, including the
     // explicit selected-target success gate, is downstream of the parity
     // stage, so no gate can abort before every surviving trace is measured.
-    assert_msl_run_is_measurable(summary);
+    require_measurable_msl_run(summary).unwrap_or_else(|error| panic!("{error}"));
     run_comparator_before_quality_gate(
         summary.sim_attempted > 0,
         &mut timing_report,

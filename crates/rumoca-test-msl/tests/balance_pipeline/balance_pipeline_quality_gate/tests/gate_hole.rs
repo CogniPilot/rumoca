@@ -101,9 +101,10 @@ fn unmeasured_parity_is_a_gate_failure_on_a_baseline_relative_run() {
         detail: "omc: command not found".to_string(),
     });
 
-    let message =
-        msl_quality_gate_failure_message(gate_input_with_sim_rate(8, 10), &baseline, &measurement)
-            .expect("a run with no comparator reading must fail the gate");
+    let reasons =
+        msl_quality_gate_failure_reasons(gate_input_with_sim_rate(8, 10), &baseline, &measurement);
+    assert_eq!(reasons.len(), 1);
+    let message = &reasons[0];
     assert!(
         message.contains(PARITY_UNMEASURED_HEADLINE),
         "the gate failure must name the unmeasured state, got: {message}"
@@ -124,9 +125,10 @@ fn a_perfect_run_with_no_comparator_still_fails() {
             path: "target/msl/results/omc_simulation_reference.json".to_string(),
         });
 
-    let message =
-        msl_quality_gate_failure_message(gate_input_with_sim_rate(8, 10), &baseline, &measurement)
-            .expect("a metric-clean run with no bands is still unmeasured, and unmeasured fails");
+    let reasons =
+        msl_quality_gate_failure_reasons(gate_input_with_sim_rate(8, 10), &baseline, &measurement);
+    assert_eq!(reasons.len(), 1);
+    let message = &reasons[0];
     assert!(
         message.contains(PARITY_UNMEASURED_HEADLINE),
         "got: {message}"
@@ -145,9 +147,9 @@ fn a_measured_run_with_stable_bands_passes() {
     );
     assert!(measurement.is_measured());
 
-    assert_eq!(
-        msl_quality_gate_failure_message(gate_input_with_sim_rate(8, 10), &baseline, &measurement,),
-        None,
+    assert!(
+        msl_quality_gate_failure_reasons(gate_input_with_sim_rate(8, 10), &baseline, &measurement)
+            .is_empty(),
         "a comparator reading that matches the baseline must pass"
     );
 }

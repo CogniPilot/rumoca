@@ -8,7 +8,7 @@
 //! honored, and the accuracy statement must be keyed to the baseline's sha256.
 
 use crate::{
-    AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change, judge,
+    AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change,
     stated_accuracy, verify_evidence,
 };
 use serde_json::Value;
@@ -155,6 +155,27 @@ pub fn judge_snapshot(
     statement: Option<&[u8]>,
     evidence_root: &Path,
 ) -> Result<Option<PerModelVerdict>, String> {
+    judge_snapshot_with_certification_detail(
+        current,
+        baseline,
+        baseline_sha256,
+        crossed,
+        statement,
+        evidence_root,
+        |_| None,
+    )
+}
+
+/// Judges a snapshot and lets the caller supply details for lost certifications.
+pub fn judge_snapshot_with_certification_detail(
+    current: &Value,
+    baseline: &Value,
+    baseline_sha256: &str,
+    crossed: &[&Value],
+    statement: Option<&[u8]>,
+    evidence_root: &Path,
+    certification_detail: impl Fn(&str) -> Option<String>,
+) -> Result<Option<PerModelVerdict>, String> {
     let Some(after) = states_at(current, "current snapshot")? else {
         return Ok(None);
     };
@@ -171,12 +192,13 @@ pub fn judge_snapshot(
         });
     let stated = stated_accuracy(statement, baseline_sha256, absorbed)?;
     let omc_context_changed = current.get("omc_version") != baseline.get("omc_version");
-    Ok(Some(judge(
+    Ok(Some(crate::judge_with_certification_detail(
         &before,
         &after,
         &reviewed,
         stated.as_ref(),
         omc_context_changed,
+        certification_detail,
     )))
 }
 
