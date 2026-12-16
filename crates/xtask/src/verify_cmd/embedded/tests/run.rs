@@ -31,12 +31,21 @@ const HEADER: &str = "#ifndef DEMO_H\n#define DEMO_H\ntypedef struct {\n    floa
 const SOURCE: &str = "#include \"Demo.h\"\nfloat demo_step(float u) { return u * 2.0f + 0.5f; }\n";
 const DRIVER_SOURCE: &str = "#include <stdio.h>\n#include \"Demo.h\"\nint main(void) {\n    float y = demo_step(1.25f);\n    return fwrite(&y, sizeof y, 1, stdout) == 1 ? 0 : 1;\n}\n";
 
-/// SHA-256 of what the driver writes, `1.25 * 2 + 0.5 = 3.0` as little-endian
-/// binary32 (`00 00 40 40`), fixed here rather than computed by the test.
+/// SHA-256 of what the driver writes: `fwrite` of `1.25 * 2 + 0.5 = 3.0` as
+/// binary32 in host byte order, `00 00 40 40` little-endian or `40 40 00 00`
+/// big-endian. Fixed here rather than computed by the test.
+#[cfg(target_endian = "little")]
 const OUTPUT_SHA256: &str = "ea2845900b5856c9bf354b1aa9761b5aa6888e5ed61738fe9579ca42bc0f6054";
-/// SHA-256 of `01 00 40 40`: one bit away from what the driver writes.
+#[cfg(target_endian = "big")]
+const OUTPUT_SHA256: &str = "638354a0b185ec05318029e52610c8de48d33523e2b4854e71154187583d1037";
+/// SHA-256 of the same four bytes with the lowest mantissa bit flipped
+/// (`01 00 40 40`, or `40 40 00 01` big-endian): one bit away from the driver.
+#[cfg(target_endian = "little")]
 const OTHER_OUTPUT_SHA256: &str =
     "8ec1c64375bfe96b720a5e4988fc4e38d20e97b1d6e2ede8c2ab18163aca293f";
+#[cfg(target_endian = "big")]
+const OTHER_OUTPUT_SHA256: &str =
+    "d6e43d8b8e77116bd5f952e904ce690b5929ddf0cfd613097e7907264ab1ed00";
 
 /// A temporary repository, models root and tool root for one gate run.
 struct Tree {
