@@ -246,9 +246,9 @@ package NewtonArithmetic "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
             if left <> 0 and right <> 0 then
               weight := inverseRegularization[constraint]*left;
               if state[constraint] == Primal.Quadratic then
-                delta := fusedMultiplyAdd(weight, right, delta);
+                delta := delta + weight*right;
               else
-                delta := fusedMultiplyAdd(-weight, right, delta);
+                delta := delta - weight*right;
               end if;
             end if;
           end for;

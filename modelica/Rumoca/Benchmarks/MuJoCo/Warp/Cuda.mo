@@ -1,9 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Warp;
-package Cuda "Warp Newton benchmark with NVIDIA Binary32 arithmetic"
+package Cuda "Warp Newton and Euler benchmark with NVIDIA Binary32 arithmetic"
   extends DenseNewton(
     redeclare function solveHessian = Cuda.solveCudaHessian,
     redeclare function chooseStep = Cuda.chooseCudaStep);
+
+  function euler "Advance an awake dense inertia block after the constraint solve"
+    input Real position[:];
+    input Real velocity[:];
+    input Integer jointType[:];
+    input Integer positionStart[size(jointType, 1)];
+    input Integer velocityStart[size(jointType, 1)];
+    input Real acceleration[size(velocity, 1)] "Final Newton acceleration";
+    input Real massAcceleration[size(velocity, 1)] "Inertia product carried by the final Newton iterate";
+    input Real mass[:] "Packed symmetric inertia";
+    input Integer massRow[size(mass, 1)];
+    input Integer massColumn[size(mass, 1)];
+    input Real dampingDerivative[size(velocity, 1)];
+    input Real stepSize;
+    input Boolean integrateDamping = true;
+    output Real nextPosition[size(position, 1)];
+    output Real nextVelocity[size(velocity, 1)];
+    output Real stepAcceleration[size(velocity, 1)];
+  protected
+    Real upper[size(velocity, 1), size(velocity, 1)];
+  algorithm
+    if integrateDamping then
+      upper := Integration.dampedInertia(mass, massRow, massColumn, dampingDerivative, stepSize);
+      stepAcceleration := solveCudaHessian(upper, massAcceleration);
+    else
+      stepAcceleration := acceleration;
+    end if;
+    nextVelocity := Integration.advanceVelocity(velocity, stepAcceleration, stepSize);
+    nextPosition := Integration.advancePosition(position, nextVelocity, jointType, positionStart, velocityStart, stepSize);
+  end euler;
 
 protected
   pure function inverseSquareRoot "Approximate reciprocal square root of a Cholesky pivot"
@@ -67,5 +97,8 @@ The target must select Binary32 call arithmetic and the
 <code>nvptx-f32</code> device arithmetic profile. The external
 declarations select checked arithmetic operations while the
 Newton, factorization, and line-search algorithms are Modelica.</p>
+<p><code>euler</code> advances the positions and velocities of an awake
+model using one dense inertia block and the supplied damping derivatives.
+The damped solve uses the inertia product returned by <code>solve</code>.</p>
 </html>"));
 end Cuda;

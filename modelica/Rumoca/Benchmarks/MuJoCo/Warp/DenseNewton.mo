@@ -38,6 +38,7 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
     output Real force[size(jacobian, 1)];
     output Real generalizedForce[size(massDiagonal, 1)];
     output Integer iterations;
+    output Real massAcceleration[size(massDiagonal, 1)] "Inertia product carried by Newton and used by Euler";
   protected
     Integer n = size(massDiagonal, 1);
     Integer padded = size(jacobian, 2);
@@ -70,6 +71,7 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
     generalizedForce := zeros(n);
     acceleration := Arithmetic.initialAcceleration(smoothAcceleration, previousAcceleration, activeRows, warmStart, true);
     if activeRows == 0 or n == 0 then
+      massAcceleration := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
       return;
     end if;
 
@@ -121,6 +123,7 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
       end if;
     end for;
     generalizedForce := Arithmetic.recoverForce(ma, smoothForce, gradient, gradScale, activeRows);
+    massAcceleration := ma;
   end solve;
 
 protected

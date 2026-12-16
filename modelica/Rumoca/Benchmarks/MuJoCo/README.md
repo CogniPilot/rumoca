@@ -12,8 +12,10 @@ require NVIDIA instructions.
 Jacobian, smooth dynamics, warm start, and scalar contact rows for one
 MicroDuck solve. It invokes the selected solver on the replay clock and
 publishes acceleration, constraint forces, generalized force, and the
-Integer iteration count. The mass-matrix indexing in this fixture describes
-MicroDuck. The reusable solver accepts that indexing as input.
+Integer iteration count. [`WarpDenseEulerCuda`](Examples/WarpDenseEulerCuda.mo)
+also advances position and velocity. It passes the inertia product carried
+through Newton into the damped Euler solve. Both fixtures use the same
+MicroDuck indexing, which the reusable solver accepts as input.
 
 Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
 and set these entries in its `target.toml`.
@@ -31,8 +33,9 @@ Set `target` to the copied target directory, `out` to the output directory, and
 
 ```sh
 benchmark=modelica/Rumoca/Benchmarks/MuJoCo
-model=Rumoca.Benchmarks.MuJoCo.Examples.WarpDenseCuda
-rumoca compile "$benchmark/Examples/WarpDenseCuda.mo" -m "$model" \
+fixture=WarpDenseCuda
+model="Rumoca.Benchmarks.MuJoCo.Examples.$fixture"
+rumoca compile "$benchmark/Examples/$fixture.mo" -m "$model" \
   --source-root modelica/Rumoca --source-root "$MSL_ROOT" --target "$target" -o "$out"
 export FMI_INCLUDE="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers"
 node examples/codegen/cuda-fmi3/build.mjs "$out/${model//./_}" "$out/cuda"
@@ -44,4 +47,7 @@ patterns and the iteration count as an integer. To check an intermediate
 Newton iteration, cap the Modelica call at that iteration and compare with
 the corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
-This fixture measures the solve after dynamics and collision preparation.
+For the Euler replay, set `fixture=WarpDenseEulerCuda`. In a chained check,
+feed the preceding generated position, velocity, and acceleration back as
+the next state and warm start. Dynamics and collision preparation still
+supply the new inertia, forces, and constraint rows at each step.
