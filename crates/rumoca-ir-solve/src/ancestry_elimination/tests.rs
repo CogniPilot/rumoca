@@ -170,6 +170,13 @@ fn rank_updates_keep_tensor_rows_inside_their_original_ancestry() {
     assert_eq!(updates.ancestry_prefix(1), Some(&[0, 2, 4][..]));
     assert_eq!(updates.ancestry_prefix(2), Some(&[][..]));
     assert_eq!(updates.ancestry_prefix(4), None);
+    assert_eq!(
+        updates.contributing_rows(3, 0).unwrap().collect::<Vec<_>>(),
+        [0, 3]
+    );
+    assert_eq!(updates.contributing_rows(4, 0).unwrap().next(), None);
+    assert!(updates.contributing_rows(4, 1).is_none());
+    assert!(updates.contributing_rows(5, 0).is_none());
 
     for row in 0..jacobian.rows() as usize {
         let mut support = Vec::new();

@@ -53,6 +53,26 @@ impl AncestryRankUpdates<'_> {
         self.elimination.layout()
     }
 
+    /// Potential contributors to one stored entry, in the original Jacobian
+    /// row order. Different destinations have no shared writes. The consumer
+    /// still applies the source activation test and arithmetic to each row.
+    pub fn contributing_rows(
+        &self,
+        row: usize,
+        column: usize,
+    ) -> Option<impl Iterator<Item = usize> + '_> {
+        self.lower_layout().slot(row, column)?;
+        let row = u32::try_from(row).ok()?;
+        let column = u32::try_from(column).ok()?;
+        Some(
+            (0..self.jacobian.rows())
+                .filter(move |&source| {
+                    self.jacobian.contains(source, row) && self.jacobian.contains(source, column)
+                })
+                .map(|source| source as usize),
+        )
+    }
+
     /// Packed columns available to this source row, including its deepest
     /// coordinate. The Jacobian pattern identifies the entries actually read.
     /// Empty source rows have an empty prefix.
