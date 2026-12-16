@@ -7,6 +7,7 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
     import Rumoca.Benchmarks.MuJoCo.Native.Integration;
+    import Rumoca.Benchmarks.MuJoCo.Native.PGS;
     import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
     input Real position[22], velocity[21], previous[21], damping[21];
@@ -20,18 +21,29 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Boolean elliptic = false;
     input Real friction[max(1, size(jacobian, 1) - 1)] = zeros(max(1, size(jacobian, 1) - 1));
     input Real mu = 0;
-    input Boolean useNewton = true;
+    input Primal.Method solver = Primal.Method.Newton;
     output Real smoothResidual[size(jacobian, 1)], acceleration[21], force[size(jacobian, 1)], generalizedForce[21];
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
+  protected
+    Real metric[size(jacobian, 1), size(jacobian, 1)];
   algorithm
     if activeRows > 0 then
       smoothResidual := BLAS.residual(jacobian, smoothAcceleration, referenceAcceleration, activeRows);
-      (acceleration, force, generalizedForce, iterations) := Primal.solve(
-        mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
-        previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
-        tolerance, searchTolerance, iterationLimit, evaluationLimit, elliptic = elliptic,
-        friction = friction, mu = mu, useNewton = useNewton, activeRows = activeRows);
+      if solver == Primal.Method.ProjectedGaussSeidel then
+        assert(not elliptic, "The native PGS replay requires scalar constraint rows");
+        metric := PGS.projectMetric(factor, Layout.massColumn, Layout.diagonal, jacobian, regularization, activeRows);
+        (, force,, iterations, generalizedForce, acceleration,) := PGS.solvePrepared(
+          metric, jacobian, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
+          zeros(size(jacobian, 1)), mass, factor, inverseDiagonal, Layout.massColumn, Layout.diagonal,
+          smoothAcceleration, previous, tolerance, activeRows, 0, 0, iterationLimit, sweepCapacity = iterationLimit);
+      else
+        (acceleration, force, generalizedForce, iterations) := Primal.solve(
+          mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
+          previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
+          tolerance, searchTolerance, iterationLimit, evaluationLimit, elliptic = elliptic,
+          friction = friction, mu = mu, useNewton = solver == Primal.Method.Newton, activeRows = activeRows);
+      end if;
     else
       smoothResidual := zeros(size(jacobian, 1));
       acceleration := smoothAcceleration;
@@ -55,7 +67,8 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17];
     input Integer iterationLimit, evaluationLimit;
-    input Boolean contactActive, implicitDamping, useNewton;
+    input Boolean contactActive, implicitDamping;
+    input Primal.Method solver;
     output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
     output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
     output Integer iterations;
@@ -70,7 +83,7 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
         searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit,
         if contactActive then size(jacobian, 1) else 0, implicitDamping,
-        useNewton = useNewton);
+        solver = solver);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -91,7 +104,6 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
-  final parameter Boolean useNewton = solver == Primal.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -103,6 +115,6 @@ equation
         sample(armature), sample(gravity), sample(damping), sample(applied), sample(actuator), sample(jacobian),
         sample(referenceAcceleration), sample(inverseRegularization), sample(regularization), sample(tolerance),
         sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
-        iterationLimit, evaluationLimit, sample(contactActive), sample(implicitDamping), useNewton);
+        iterationLimit, evaluationLimit, sample(contactActive), sample(implicitDamping), solver);
   end when;
 end NativeEulerReplay;

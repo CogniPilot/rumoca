@@ -12,7 +12,11 @@ package Primal "Native primal solver operations for scalar constraint rows"
   constant Integer LinearPositive = 3 "Positive linear friction region";
   constant Integer Cone = 4 "Elliptic friction cone surface region";
 
-  type Method = enumeration(Newton, ConjugateGradient) "Native primal solver method";
+  type Method = enumeration(
+      Newton "Primal Newton",
+      ConjugateGradient "Primal conjugate gradient",
+      ProjectedGaussSeidel "Dual projected Gauss–Seidel")
+    "Native benchmark solver method";
 
   function constraints "Compute row force, state, and cost in native constraint order"
     input Real residual[:] "Constraint acceleration minus reference";

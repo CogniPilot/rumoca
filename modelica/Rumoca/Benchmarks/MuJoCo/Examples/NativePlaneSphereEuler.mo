@@ -22,7 +22,8 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17], sphereBody, sphereAlignment, contactDimension;
     input Integer iterationLimit, evaluationLimit;
-    input Boolean collisionEnabled, referenceSafe, implicitDamping, elliptic, useNewton;
+    input Boolean collisionEnabled, referenceSafe, implicitDamping, elliptic;
+    input Primal.Method solver;
     output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
     output Integer contactCount, activeRows;
     output Real jacobian[ContactRows.rowCount(contactDimension, elliptic), 21];
@@ -79,7 +80,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
         searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, activeRows, implicitDamping,
-        elliptic and contactDimension > 1, coneFriction, mu, useNewton);
+        elliptic and contactDimension > 1, coneFriction, mu, solver);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -112,7 +113,6 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
-  final parameter Boolean useNewton = solver == Primal.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -128,6 +128,6 @@ equation
         sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio), sample(solrefFriction),
         sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
         sphereBody, sample(sphereAlignment), contactDimension, iterationLimit, evaluationLimit, sample(collisionEnabled),
-        sample(referenceSafe), sample(implicitDamping), elliptic, useNewton);
+        sample(referenceSafe), sample(implicitDamping), elliptic, solver);
   end when;
 end NativePlaneSphereEuler;

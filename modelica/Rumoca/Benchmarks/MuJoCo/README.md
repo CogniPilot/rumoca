@@ -67,6 +67,19 @@ The native Euler fixtures default to `Primal.Method.Newton`. Set `solver` to
 `Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ConjugateGradient` to
 compare the native preconditioned Hager–Zhang CG method. The methods
 share the same constraint, warm-start, and line-search arithmetic.
+For scalar rows, set `solver` to
+`Rumoca.Benchmarks.MuJoCo.Native.Primal.Method.ProjectedGaussSeidel`
+to select the native dual projected Gauss–Seidel solver. The Euler
+fixtures form the dense projected metric from the packed inertia
+factor used by smooth dynamics.
+
+[`NativeDensePGS`](Examples/NativeDensePGS.mo) exposes the dense
+projected metric, initial force, final dual state, and scaled improvement.
+Supply the Jacobian, prepared row data, and inertia factor. Set
+`usePreparedMetric = true` to supply a captured `efc_AR` directly.
+The active row prefix supports equalities, dry friction, and scalar
+unilateral rows. Change the run-time `iterationLimit` to compare individual
+sweeps up to the structural `sweepCapacity`.
 
 [`NativeEllipticContact`](Examples/NativeEllipticContact.mo) replays an
 active elliptic contact of dimension 3, 4, or 6 from its geometric contact

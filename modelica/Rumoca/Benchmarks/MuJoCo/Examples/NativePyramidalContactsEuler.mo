@@ -22,7 +22,8 @@ model NativePyramidalContactsEuler "MicroDuck native Euler replay with ordered p
     input Real impedanceRatio, tolerance, searchTolerance, stepSize, simulationTime;
     input Integer frameAlignment[17], sphereBody[size(sphereOffset, 1)], sphereAlignment[size(sphereOffset, 1)];
     input Integer contactDimension, iterationLimit, evaluationLimit;
-    input Boolean collisionEnabled, referenceSafe, implicitDamping, useNewton;
+    input Boolean collisionEnabled, referenceSafe, implicitDamping;
+    input Primal.Method solver;
     output Real sphereCenter[size(sphereOffset, 1), 3], distance[size(sphereOffset, 1)];
     output Real contactPoint[size(sphereOffset, 1), 3], contactFrame[size(sphereOffset, 1), 3, 3];
     output Integer contactCount, activeRows;
@@ -68,7 +69,7 @@ model NativePyramidalContactsEuler "MicroDuck native Euler replay with ordered p
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
         smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
         searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, activeRows, implicitDamping,
-        useNewton = useNewton);
+        solver = solver);
   end evaluateStep;
 
   parameter Integer sphereBody[:] = {7, 13} "Sphere bodies in native pair order" annotation(Evaluate = true);
@@ -100,7 +101,6 @@ model NativePyramidalContactsEuler "MicroDuck native Euler replay with ordered p
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
-  final parameter Boolean useNewton = solver == Primal.Method.Newton annotation(Evaluate = true);
   Clock tick = Clock(1, 1000);
 equation
   when tick then
@@ -116,7 +116,7 @@ equation
         sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio),
         sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
         sphereBody, sample(sphereAlignment), contactDimension, iterationLimit, evaluationLimit,
-        sample(collisionEnabled), sample(referenceSafe), sample(implicitDamping), useNewton);
+        sample(collisionEnabled), sample(referenceSafe), sample(implicitDamping), solver);
   end when;
 
   annotation(Documentation(info = "<html>
@@ -124,6 +124,6 @@ equation
 Supply the pairs in native collision order. The geometry outputs are packed through
 <code>contactCount</code> and the constraint outputs are packed through <code>activeRows</code>.
 A contact in the gap contributes geometry and no constraint rows.</p>
-<p>Set <code>solver</code> to select Newton or conjugate gradient.</p>
+<p>Set <code>solver</code> to select Newton, conjugate gradient, or projected Gauss&ndash;Seidel.</p>
 </html>"));
 end NativePyramidalContactsEuler;
