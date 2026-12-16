@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Warp;
-package Cuda "Warp Newton and Euler benchmark with NVIDIA Binary32 arithmetic"
+package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
   extends DenseNewton(
     redeclare function solveHessian = Cuda.solveCudaHessian,
     redeclare function chooseStep = Cuda.chooseCudaStep);
+
+  package ConjugateGradient "Use the CUDA arithmetic for the dense CG benchmark"
+    extends DenseConjugateGradient(
+      redeclare function precondition = Cuda.solveCudaInertiaFactor,
+      redeclare function chooseStep = Cuda.chooseCudaStep);
+  end ConjugateGradient;
 
   function smoothAcceleration "Solve an awake dense inertia block against smooth generalized force"
     input Real mass[:];
@@ -96,12 +102,18 @@ protected
     x := DeviceFactorization.solveFactored(upper, b);
   end solveCudaHessian;
 
+  function solveCudaInertiaFactor "Apply the prepared upper inertia factor"
+    extends Cholesky.solveInterface;
+  algorithm
+    x := DeviceFactorization.solveFactored(A, b);
+  end solveCudaInertiaFactor;
+
   function chooseCudaStep "Use the Warp line search with NVIDIA arithmetic"
     extends LineSearch.searchInterface;
   algorithm
     (alpha, improvement, exhausted) := DeviceLineSearch.search(massAcceleration, smoothForce,
       direction, massDirection, residual, rowDirection, inverseRegularization, activeRows,
-      gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations);
+      gradScale, decrement, directionSquared, inertiaScale, tolerance, lineTolerance, iterations, useNewton);
   end chooseCudaStep;
 
   annotation(Documentation(info = "<html>
@@ -109,7 +121,8 @@ protected
 The target must select Binary32 call arithmetic and the
 <code>nvptx-f32</code> device arithmetic profile. The external
 declarations select checked arithmetic operations while the
-Newton, factorization, and line-search algorithms are Modelica.</p>
+Newton, conjugate-gradient, factorization, and line-search algorithms
+are Modelica.</p>
 <p><code>euler</code> advances the positions and velocities of an awake
 model using one dense inertia block and the supplied damping derivatives.
 The damped solve uses the inertia product returned by <code>solve</code>.</p>

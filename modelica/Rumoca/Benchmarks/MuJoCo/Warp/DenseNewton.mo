@@ -76,13 +76,7 @@ partial package DenseNewton "Dense unilateral Newton solver with a one-warp fact
     end if;
 
     ma := Arithmetic.massProduct(mass, rowStart, massEntry, vectorColumn, acceleration);
-    residual := Arithmetic.jacobianProduct(jacobian, acceleration, activeRows);
-    for row in 1:rows loop
-      if row > activeRows then
-        break;
-      end if;
-      residual[row] := residual[row] - reference[row];
-    end for;
+    residual := Arithmetic.jacobianResidual(jacobian, acceleration, reference, activeRows);
     (force, state) := Arithmetic.scalarConstraints(residual, inverseRegularization, zeros(rows), 0, 0, activeRows);
     (, gradient) := Arithmetic.gradient(jacobian, force, ma, smoothForce, activeRows);
     H := Arithmetic.hessian(mass, massRow, massColumn, jacobian, inverseRegularization, state, n, activeRows, rowTileWidth);

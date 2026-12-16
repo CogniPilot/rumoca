@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-package NewtonArithmetic "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
+package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
@@ -60,6 +60,22 @@ package NewtonArithmetic "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
       product[row] := value;
     end for;
   end jacobianProduct;
+
+  function jacobianResidual "Subtract the reference from the active rows of the dense product"
+    input Real jacobian[:, :];
+    input Real x[:];
+    input Real reference[size(jacobian, 1)];
+    input Integer activeRows;
+    output Real residual[size(jacobian, 1)];
+  algorithm
+    residual := jacobianProduct(jacobian, x, activeRows);
+    for row in 1:size(jacobian, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      residual[row] := residual[row] - reference[row];
+    end for;
+  end jacobianResidual;
 
   function scalarConstraints "Evaluate equality, dry friction, and unilateral row forces"
     input Real residual[:];

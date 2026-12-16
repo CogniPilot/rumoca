@@ -99,6 +99,13 @@ also advances position and velocity. It passes the inertia product carried
 through Newton into the damped Euler solve. Both fixtures use the same
 MicroDuck indexing, which the reusable solver accepts as input.
 
+[`WarpDenseConjugateGradientCuda`](Examples/WarpDenseConjugateGradientCuda.mo)
+replays the dense, awake Euler constraint solve with the Warp
+Hager–Zhang conjugate-gradient method. It takes the prepared upper
+Cholesky factor of the inertia and the active coordinates of the
+Jacobian. Use `iterationLimit` to compare a particular iteration with a
+Warp capture. The outputs include the carried inertia product.
+
 [`WarpSpatialEulerCuda`](Examples/WarpSpatialEulerCuda.mo) starts from
 prepared motion axes and spatial inertias. It computes the packed mass
 matrix, bias and damping forces, and smooth acceleration before invoking

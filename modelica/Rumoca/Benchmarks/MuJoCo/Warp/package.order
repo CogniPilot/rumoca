@@ -11,4 +11,5 @@ Integration
 NewtonArithmetic
 LineSearch
 DenseNewton
+DenseConjugateGradient
 Cuda

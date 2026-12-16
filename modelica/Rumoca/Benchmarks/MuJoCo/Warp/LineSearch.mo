@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-partial package LineSearch "One-warp Newton line search for unilateral rows"
+partial package LineSearch "One-warp line search for unilateral rows"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
@@ -39,16 +39,19 @@ partial package LineSearch "One-warp Newton line search for unilateral rows"
     input Real tolerance;
     input Real lineTolerance;
     input Integer iterations;
+    input Boolean useNewton = true "Use the Newton ray's known slope and curvature";
     output Real alpha;
     output Real improvement;
     output Boolean exhausted "The accepted step is below the arithmetic noise floor";
   end searchInterface;
 
-  function search "Choose a Newton step from the shifted scalar objective"
+  function search "Choose a step from the shifted scalar objective"
     extends searchInterface;
   protected
     Real gauss[2];
+    Real firstAlpha;
     Real trial[1, 4];
+    Real initialRows[4];
     Real atZero[3];
     Real left[3];
     Real right[3];
@@ -61,36 +64,51 @@ partial package LineSearch "One-warp Newton line search for unilateral rows"
     Real acceptTolerance;
     Real floor;
     Real rowCurvature;
+    Real rowCost;
     Real magnitude;
     Integer accepted;
     Boolean changed;
   algorithm
     gauss := gaussTerms(massAcceleration, smoothForce, direction, massDirection);
-    trial := evaluate({gradScale}, gauss, residual, rowDirection, inverseRegularization, activeRows, false);
-    atZero := {0, -safeDivide(decrement, gradScale), safeDivide(decrement, gradScale*gradScale)};
-    rowCurvature := fusedMultiplyAdd(-2, gauss[2], atZero[curvature]);
-    magnitude := squareRoot(2*max(trial[1, 4], 0)*max(rowCurvature, 0)) + abs(gauss[1]);
+    if useNewton then
+      firstAlpha := gradScale;
+      trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, false);
+      atZero := {0, -safeDivide(decrement, gradScale), safeDivide(decrement, gradScale*gradScale)};
+      rowCurvature := fusedMultiplyAdd(-2, gauss[2], atZero[curvature]);
+      rowCost := trial[1, 4];
+    else
+      initialRows := rowTerms(residual, rowDirection, inverseRegularization, activeRows, 0, false, true);
+      trial := zeros(1, 4);
+      rowCost := initialRows[cost];
+      rowCurvature := initialRows[curvature];
+      atZero := {0, gauss[1] + initialRows[slope], 2*gauss[2] + rowCurvature};
+      firstAlpha := -safeDivide(atZero[slope], atZero[curvature]);
+    end if;
+    magnitude := squareRoot(2*max(rowCost, 0)*max(rowCurvature, 0)) + abs(gauss[1]);
     noise := noiseEpsilon*magnitude;
     acceptTolerance := max(divide((tolerance*lineTolerance)*squareRoot(directionSquared), inertiaScale), noise);
-    floor := noiseEpsilon*max(1, safeDivide(magnitude, atZero[curvature]));
+    floor := if useNewton then noiseEpsilon*max(1, safeDivide(magnitude, atZero[curvature])) else 0;
     alpha := 0;
     improvement := 0;
     if abs(atZero[slope]) >= noise then
+      if not useNewton then
+        trial := evaluate({firstAlpha}, gauss, residual, rowDirection, inverseRegularization, activeRows, false);
+      end if;
       point := {trial[1, cost], trial[1, slope], trial[1, curvature]};
       if accepts(point[cost], point[slope], acceptTolerance) then
-        alpha := gradScale;
+        alpha := firstAlpha;
         improvement := -point[cost];
       else
         if point[slope] < atZero[slope] then
           left := point;
-          leftAlpha := gradScale;
+          leftAlpha := firstAlpha;
           right := atZero;
           rightAlpha := 0;
         else
           left := atZero;
           leftAlpha := 0;
           right := point;
-          rightAlpha := gradScale;
+          rightAlpha := firstAlpha;
         end if;
         for iteration in 1:iterations loop
           interval := {subtractQuotient(leftAlpha, left[slope], nonzero(left[curvature])),
@@ -160,27 +178,11 @@ protected
     input Boolean shared "Use the rounding of the jointly evaluated bracket candidates";
     output Real result[size(alpha, 1), 4];
   protected
-    Real lanes[Reduction.lanes, 4];
-    Real terms[4];
     Real sumTerms[4];
     Real weightedAlpha;
-    Integer row;
   algorithm
     for trial in 1:size(alpha, 1) loop
-      lanes := zeros(Reduction.lanes, 4);
-      for lane in 1:Reduction.lanes loop
-        for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
-          row := lane + (batch - 1)*Reduction.lanes;
-          if row > activeRows or row > size(residual, 1) then
-            break;
-          end if;
-          terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha[trial], shared);
-          for item in 1:4 loop
-            lanes[lane, item] := lanes[lane, item] + terms[item];
-          end for;
-        end for;
-      end for;
-      sumTerms := Reduction.sumLanes(lanes);
+      sumTerms := rowTerms(residual, direction, inverseRegularization, activeRows, alpha[trial], shared, false);
       weightedAlpha := alpha[trial]*gauss[2];
       result[trial, cost] := (fusedMultiplyAdd(gauss[1], alpha[trial], alpha[trial]*weightedAlpha) + 0)
         + sumTerms[cost];
@@ -189,6 +191,47 @@ protected
       result[trial, 4] := sumTerms[4];
     end for;
   end evaluate;
+
+  function rowTerms "Reduce the unilateral terms by lane in reference row order"
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Integer activeRows;
+    input Real alpha;
+    input Boolean shared;
+    input Boolean atZero;
+    output Real sums[4];
+  protected
+    Real lanes[Reduction.lanes, 4];
+    Real terms[4];
+    Real jD;
+    Integer row;
+  algorithm
+    lanes := zeros(Reduction.lanes, 4);
+    for lane in 1:Reduction.lanes loop
+      for batch in 1:div(size(residual, 1) + Reduction.lanes - 1, Reduction.lanes) loop
+        row := lane + (batch - 1)*Reduction.lanes;
+        if row > activeRows or row > size(residual, 1) then
+          break;
+        end if;
+        if atZero then
+          if residual[row] < 0 then
+            jD := direction[row]*inverseRegularization[row];
+            terms := {((0.5*inverseRegularization[row])*residual[row])*residual[row],
+              jD*residual[row], direction[row]*jD, 0};
+          else
+            terms := zeros(4);
+          end if;
+        else
+          terms := evaluateRow(residual[row], direction[row], inverseRegularization[row], alpha, shared);
+        end if;
+        for item in 1:4 loop
+          lanes[lane, item] := lanes[lane, item] + terms[item];
+        end for;
+      end for;
+    end for;
+    sums := Reduction.sumLanes(lanes);
+  end rowTerms;
 
   function evaluateRow "Pyramidal unilateral row shifted by its cost at alpha equal to zero"
     input Real rowResidual;
@@ -320,7 +363,7 @@ protected
   end refineBracket;
 
   annotation(Documentation(info = "<html>
-<p>Uses the one-warp Newton reduction and bracketing order of MuJoCo Warp
+<p>Uses the one-warp Newton and conjugate-gradient bracketing order of MuJoCo Warp
 4.1 for a unilateral constraint objective. Each row has a quadratic penalty
 on its negative residual and zero penalty elsewhere. The first trial and
 the three bracket candidates have distinct fusion orders.</p>

@@ -33,10 +33,10 @@ MuJoCo Warp and NVIDIA Warp numerical reference routines
 Copyright 2025 The Newton Developers
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
-In Benchmarks/MuJoCo/Warp/, QuaternionKinematics.mo follows the arithmetic
-order of MuJoCo Warp 4.1.0, and UpperCholesky.mo follows the scalar tile
-reference in NVIDIA Warp 1.20.1. The adapted routines
-are licensed under the Apache License, Version 2.0.
+Benchmarks/MuJoCo/Warp/ adapts the arithmetic order of MuJoCo Warp 4.1.0,
+including the Newton and conjugate-gradient solves. UpperCholesky.mo
+follows the scalar tile reference in NVIDIA Warp 1.20.1. The adapted
+routines are licensed under the Apache License, Version 2.0.
 https://github.com/google-deepmind/mujoco_warp/tree/v4.1.0
 https://github.com/NVIDIA/warp/tree/v1.20.1
 
