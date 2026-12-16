@@ -99,6 +99,15 @@ fn reject_partial_states(fmu: &mut Fmu, captured: &[u8], unchanged: &[u8]) -> Re
     foreign[token_start] ^= 1;
     resign(&mut foreign);
     ensure!(restore(fmu, &foreign)? == Status::Error);
+    let first_field = captured
+        .iter()
+        .position(|&byte| byte == 0)
+        .context("state identity has a terminator")?
+        + 1;
+    corrupt.copy_from_slice(captured);
+    corrupt[first_field] = 2;
+    resign(&mut corrupt);
+    ensure!(restore(fmu, &corrupt)? == Status::Error);
     ensure!(save(fmu)? == unchanged);
     Ok(())
 }

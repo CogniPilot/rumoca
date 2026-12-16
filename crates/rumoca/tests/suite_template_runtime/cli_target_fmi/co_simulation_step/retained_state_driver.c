@@ -50,7 +50,7 @@ static void equal_images(Image left, Image right) {
     assert(memcmp(left.bytes, right.bytes, left.size) == 0);
 }
 
-/* Recompute the checksum so the artifact identity check must reject the image. */
+/* Recompute the checksum to exercise the identity and structural checks. */
 static void resign(Image image) {
     uint64_t hash = UINT64_C(14695981039346656037);
     const size_t payload = image.size - 8;
@@ -77,6 +77,11 @@ static void check_rejected_images(ModelInstance* m, Image checkpoint, fmi3FMUSta
     assert(*decoded == previous);
     memcpy(forged.bytes, checkpoint.bytes, forged.size);
     forged.bytes[sizeof("Rumoca-CS-state-v1:") - 1] ^= 1;
+    resign(forged);
+    assert(fmi3DeserializeFMUState(m, forged.bytes, forged.size, decoded) == fmi3Error);
+    assert(*decoded == previous);
+    memcpy(forged.bytes, checkpoint.bytes, forged.size);
+    forged.bytes[sizeof("Rumoca-CS-state-v1:" "@TOKEN@")] = 2;
     resign(forged);
     assert(fmi3DeserializeFMUState(m, forged.bytes, forged.size, decoded) == fmi3Error);
     assert(*decoded == previous);
