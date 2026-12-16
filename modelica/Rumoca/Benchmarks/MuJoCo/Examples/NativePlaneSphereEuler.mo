@@ -5,7 +5,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Native.Kinematics;
     import Rumoca.Benchmarks.MuJoCo.Native.PlaneSphere;
-    import Rumoca.Benchmarks.MuJoCo.Native.PyramidalContact;
+    import Rumoca.Benchmarks.MuJoCo.Native.ContactRows;
     import Rumoca.Benchmarks.MuJoCo.Native.Quaternion;
 
     input Real position[22], velocity[21], referencePosition[22], previous[21];
@@ -22,7 +22,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     input Boolean collisionEnabled, referenceSafe, implicitDamping;
     output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
     output Integer contactCount, activeRows;
-    output Real jacobian[PyramidalContact.rowCount(contactDimension), 21];
+    output Real jacobian[ContactRows.rowCount(contactDimension), 21];
     output Real rowVelocity[size(jacobian, 1)], referenceAcceleration[size(jacobian, 1)];
     output Real inverseRegularization[size(jacobian, 1)], regularization[size(jacobian, 1)];
     output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
@@ -54,8 +54,8 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     contactActive := contactCount > 0 and distance < margin;
     activeRows := if contactActive then size(jacobian, 1) else 0;
     if contactActive then
-      (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization) :=
-        PyramidalContact.assemble(axes, velocity, Layout.bodyAffects[1, :], Layout.bodyAffects[sphereBody, :],
+      (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization,,) :=
+        ContactRows.assemble(axes, velocity, Layout.bodyAffects[1, :], Layout.bodyAffects[sphereBody, :],
           center[1, :], center[Layout.bodyRoot[sphereBody], :], contactPoint, contactFrame, distance, margin,
           friction, solref, solimp, impedanceRatio, inverseWeight[1], inverseWeight[sphereBody], stepSize,
           referenceSafe, contactDimension);
@@ -85,7 +85,7 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
   parameter Integer sphereBody(min = 2, max = 17) = 7 annotation(Evaluate = true);
   parameter Integer contactDimension = 3 "MuJoCo contact dimension, one of 1, 3, 4, or 6"
     annotation(Evaluate = true);
-  final parameter Integer rows = Rumoca.Benchmarks.MuJoCo.Native.PyramidalContact.rowCount(contactDimension)
+  final parameter Integer rows = Rumoca.Benchmarks.MuJoCo.Native.ContactRows.rowCount(contactDimension)
     annotation(Evaluate = true);
   parameter Integer iterationLimit = 24 annotation(Evaluate = true);
   parameter Integer evaluationLimit = 56 annotation(Evaluate = true);

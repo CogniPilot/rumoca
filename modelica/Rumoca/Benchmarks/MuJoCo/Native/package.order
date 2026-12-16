@@ -7,5 +7,6 @@ Kinematics
 SpatialGeometry
 RigidBody
 PlaneSphere
-PyramidalContact
+ContactRows
+EllipticCone
 Integration

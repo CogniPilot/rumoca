@@ -4,6 +4,7 @@ MicroDuckDrive
 NativeSmoothDynamics
 NativeEulerReplay
 NativePlaneSphereEuler
+NativeEllipticContact
 WarpDenseCuda
 WarpDenseEulerCuda
 WarpSpatialEulerCuda

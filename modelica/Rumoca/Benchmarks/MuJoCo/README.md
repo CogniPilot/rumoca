@@ -46,6 +46,13 @@ the contact frame and point, row count, Jacobian, row velocities,
 reference accelerations, and regularization. Contacts inside the gap
 appear in the contact count and contribute zero rows.
 
+[`NativeEllipticContact`](Examples/NativeEllipticContact.mo) replays an
+active elliptic contact of dimension 3, 4, or 6 from its geometric contact
+and the current motion axes. It publishes the assembled rows, force, cost,
+cone region, and low-rank Hessian contribution. Given a residual, search
+direction, and trial step, it also evaluates the shifted line objective
+and its first two derivatives. The replay takes the trial step as input.
+
 Export these fixtures with the default `fmi3` target. For bit-pattern
 comparison with native MuJoCo 4.1.0, compile the sources with
 Float64 arithmetic and floating-point contraction disabled. In a chained

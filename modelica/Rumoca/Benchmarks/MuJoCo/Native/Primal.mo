@@ -10,6 +10,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
   constant Integer Quadratic = 1 "Quadratic cost region";
   constant Integer LinearNegative = 2 "Negative linear friction region";
   constant Integer LinearPositive = 3 "Positive linear friction region";
+  constant Integer Cone = 4 "Elliptic friction cone surface region";
 
   function constraints "Compute row force, state, and cost in native constraint order"
     input Real residual[:] "Constraint acceleration minus reference";
