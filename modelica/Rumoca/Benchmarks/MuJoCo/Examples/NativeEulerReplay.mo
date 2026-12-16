@@ -1,12 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramidal contact"
-  function evaluateStep
+  function advance
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
     import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
     import Rumoca.Benchmarks.MuJoCo.Native.Integration;
     import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
+    input Real position[22], velocity[21], previous[21], damping[21];
+    input Real mass[156], factor[156], inverseDiagonal[21], smoothForce[21], smoothAcceleration[21];
+    input Real jacobian[4, 21], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    input Real tolerance, searchTolerance, stepSize, simulationTime;
+    input Integer iterationLimit, evaluationLimit;
+    input Boolean contactActive, implicitDamping;
+    output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+    output Integer iterations;
+    output Real nextPosition[22], nextVelocity[21], nextTime;
+  algorithm
+    if contactActive then
+      smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
+      (acceleration, force, generalizedForce, iterations) := Primal.solveUnilateral(
+        mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
+        previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
+        tolerance, searchTolerance, iterationLimit, evaluationLimit);
+    else
+      smoothResidual := zeros(4);
+      acceleration := smoothAcceleration;
+      force := zeros(4);
+      generalizedForce := zeros(21);
+      iterations := 0;
+    end if;
+    (nextPosition, nextVelocity) := Integration.floatingEuler(position, velocity, acceleration, mass,
+      Layout.packedStart, Layout.massColumn, smoothForce, generalizedForce, damping, implicitDamping, stepSize);
+    nextTime := simulationTime + stepSize;
+  end advance;
+
+  function evaluateStep
     input Real position[22], velocity[21], referencePosition[22], previous[21];
     input Real localPosition[17, 3], localOrientation[17, 4];
     input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
@@ -27,22 +56,10 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
       NativeSmoothDynamics.evaluate(position, velocity, referencePosition, localPosition, localOrientation,
         localCenter, localPrincipalOrientation, localAnchor, localAxis, bodyMass, subtreeMass, principalInertia,
         armature, gravity, damping, applied, actuator, frameAlignment);
-    if contactActive then
-      smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
-      (acceleration, force, generalizedForce, iterations) := Primal.solveUnilateral(
-        mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
-        previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
-        tolerance, searchTolerance, iterationLimit, evaluationLimit);
-    else
-      smoothResidual := zeros(4);
-      acceleration := smoothAcceleration;
-      force := zeros(4);
-      generalizedForce := zeros(21);
-      iterations := 0;
-    end if;
-    (nextPosition, nextVelocity) := Integration.floatingEuler(position, velocity, acceleration, mass,
-      Layout.packedStart, Layout.massColumn, smoothForce, generalizedForce, damping, implicitDamping, stepSize);
-    nextTime := simulationTime + stepSize;
+    (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
+      advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
+        smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping);
   end evaluateStep;
 
   input Real position[22], velocity[21], referencePosition[22], previous[21];

@@ -6,4 +6,6 @@ Quaternion
 Kinematics
 SpatialGeometry
 RigidBody
+PlaneSphere
+PyramidalContact
 Integration

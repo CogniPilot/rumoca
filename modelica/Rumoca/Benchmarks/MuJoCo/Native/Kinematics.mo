@@ -90,6 +90,21 @@ package Kinematics "Forward kinematics of awake rigid bodies in native order"
     end for;
   end worldFrames;
 
+  function attachedPosition "Map a point at a body or inertial frame into world coordinates"
+    input Real bodyPosition[3], bodyRotation[3, 3], inertialPosition[3];
+    input Real localPosition[3];
+    input Integer alignment "Native same-frame flag";
+    output Real position[3];
+  algorithm
+    if alignment == 1 then
+      position := bodyPosition;
+    elseif alignment == 2 then
+      position := inertialPosition;
+    else
+      position := BLAS.multiply3(bodyRotation, localPosition) + bodyPosition;
+    end if;
+  end attachedPosition;
+
   function inertialFrames "Map the local principal frames into world coordinates"
     input Real position[:, 3];
     input Real orientation[size(position, 1), 4];
@@ -107,9 +122,8 @@ package Kinematics "Forward kinematics of awake rigid bodies in native order"
     for body in 2:size(position, 1) loop
       assert(alignment[body] == 0 or alignment[body] == 1 or alignment[body] == 3,
         "Invalid native body inertial-frame alignment");
-      if alignment[body] <> 1 then
-        center[body, :] := BLAS.multiply3(rotation[body, :, :], localCenter[body, :]) + position[body, :];
-      end if;
+      center[body, :] := attachedPosition(position[body, :], rotation[body, :, :],
+        position[body, :], localCenter[body, :], alignment[body]);
       if alignment[body] == 0 then
         principalOrientation[body, :] := Quaternion.compose(orientation[body, :], localOrientation[body, :]);
         principalRotation[body, :, :] := Quaternion.rotationMatrix(principalOrientation[body, :]);

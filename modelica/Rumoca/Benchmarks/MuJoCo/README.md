@@ -36,7 +36,14 @@ constraints or the four prepared rows of the MicroDuck pyramidal contact.
 It computes the smooth constraint residual, solves for acceleration and
 constraint forces, and advances the joint state and simulation time.
 
-Export this fixture with the default `fmi3` target. For bit-pattern
+`NativePlaneSphereEuler` takes the fixed plane, attached sphere, and
+resolved contact material as inputs. It detects the contact and assembles
+its dense pyramidal rows before running the same Newton and Euler step.
+It publishes the contact frame and point, row count, Jacobian, row
+velocities, reference accelerations, and regularization. Contacts inside
+the gap appear in the contact count and contribute zero rows.
+
+Export these fixtures with the default `fmi3` target. For bit-pattern
 comparison with native MuJoCo 4.1.0, compile the sources with
 Float64 arithmetic and floating-point contraction disabled. In a chained
 replay, feed the previous generated position, velocity, acceleration, and

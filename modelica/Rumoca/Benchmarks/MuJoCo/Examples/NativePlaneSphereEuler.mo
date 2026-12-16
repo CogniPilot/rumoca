@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Benchmarks.MuJoCo.Examples;
+model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plane and an attached sphere"
+  function evaluateStep
+    import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
+    import Rumoca.Benchmarks.MuJoCo.Native.Kinematics;
+    import Rumoca.Benchmarks.MuJoCo.Native.PlaneSphere;
+    import Rumoca.Benchmarks.MuJoCo.Native.PyramidalContact;
+    import Rumoca.Benchmarks.MuJoCo.Native.Quaternion;
+
+    input Real position[22], velocity[21], referencePosition[22], previous[21];
+    input Real localPosition[17, 3], localOrientation[17, 4];
+    input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
+    input Real localAnchor[16, 3], localAxis[16, 3];
+    input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3], inverseWeight[17];
+    input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
+    input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
+    input Real margin, gap, friction[2], solref[2], solimp[5], impedanceRatio;
+    input Real tolerance, searchTolerance, stepSize, simulationTime;
+    input Integer frameAlignment[17], sphereBody, sphereAlignment;
+    input Integer iterationLimit, evaluationLimit;
+    input Boolean collisionEnabled, referenceSafe, implicitDamping;
+    output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
+    output Integer contactCount, activeRows;
+    output Real jacobian[4, 21], rowVelocity[4], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
+    output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+    output Integer iterations;
+    output Real nextPosition[22], nextVelocity[21], nextTime;
+  protected
+    Real bodyPosition[17, 3], bodyRotation[17, 3, 3], inertialPosition[17, 3], center[17, 3], axes[21, 6];
+    Boolean contactActive;
+  algorithm
+    (bodyPosition,, bodyRotation, inertialPosition,,,,, center,, axes,,,, mass, factor,
+      inverseDiagonal, bias,,, smoothForce, smoothAcceleration) :=
+      NativeSmoothDynamics.evaluate(position, velocity, referencePosition, localPosition, localOrientation,
+        localCenter, localPrincipalOrientation, localAnchor, localAxis, bodyMass, subtreeMass, principalInertia,
+        armature, gravity, damping, applied, actuator, frameAlignment);
+    if collisionEnabled then
+      sphereCenter := Kinematics.attachedPosition(bodyPosition[sphereBody, :], bodyRotation[sphereBody, :, :],
+        inertialPosition[sphereBody, :], sphereOffset, sphereAlignment);
+      (contactCount, distance, contactPoint, contactFrame) := PlaneSphere.query(planePosition,
+        Quaternion.rotationMatrix(Quaternion.compose({1, 0, 0, 0}, planeOrientation)),
+        sphereCenter, radius, margin, gap);
+    else
+      sphereCenter := zeros(3);
+      contactCount := 0;
+      distance := 0;
+      contactPoint := zeros(3);
+      contactFrame := zeros(3, 3);
+    end if;
+    contactActive := contactCount > 0 and distance < margin;
+    activeRows := if contactActive then 4 else 0;
+    if contactActive then
+      (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization) :=
+        PyramidalContact.assemble(axes, velocity, Layout.bodyAffects[1, :], Layout.bodyAffects[sphereBody, :],
+          center[1, :], center[Layout.bodyRoot[sphereBody], :], contactPoint, contactFrame, distance, margin,
+          friction, solref, solimp, impedanceRatio, inverseWeight[1], inverseWeight[sphereBody], stepSize,
+          referenceSafe);
+    else
+      jacobian := zeros(4, 21);
+      rowVelocity := zeros(4);
+      referenceAcceleration := zeros(4);
+      inverseRegularization := zeros(4);
+      regularization := zeros(4);
+    end if;
+    (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
+      NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
+        smoothAcceleration, jacobian, referenceAcceleration, inverseRegularization, regularization, tolerance,
+        searchTolerance, stepSize, simulationTime, iterationLimit, evaluationLimit, contactActive, implicitDamping);
+  end evaluateStep;
+
+  input Real position[22], velocity[21], referencePosition[22], previous[21];
+  input Real localPosition[17, 3], localOrientation[17, 4];
+  input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
+  input Real localAnchor[16, 3], localAxis[16, 3];
+  input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3], inverseWeight[17];
+  input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
+  input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
+  input Real margin, gap, friction[2], solref[2], solimp[5], impedanceRatio;
+  input Real tolerance, searchTolerance, stepSize, simulationTime;
+  input Integer frameAlignment[17], sphereAlignment;
+  parameter Integer sphereBody(min = 2, max = 17) = 7 annotation(Evaluate = true);
+  parameter Integer iterationLimit = 24 annotation(Evaluate = true);
+  parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
+  input Boolean collisionEnabled(start = false), referenceSafe(start = true), implicitDamping(start = true);
+  output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
+  output Integer contactCount, activeRows;
+  output Real jacobian[4, 21], rowVelocity[4], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+  output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
+  output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+  output Integer iterations;
+  output Real nextPosition[22], nextVelocity[21], nextTime;
+protected
+  Clock tick = Clock(1, 1000);
+equation
+  when tick then
+    (sphereCenter, distance, contactPoint, contactFrame, contactCount, activeRows, jacobian, rowVelocity,
+      referenceAcceleration, inverseRegularization, regularization, mass, factor, inverseDiagonal, bias,
+      smoothForce, smoothAcceleration, smoothResidual, acceleration, force, generalizedForce, iterations,
+      nextPosition, nextVelocity, nextTime) =
+      evaluateStep(sample(position), sample(velocity), sample(referencePosition), sample(previous),
+        sample(localPosition), sample(localOrientation), sample(localCenter), sample(localPrincipalOrientation),
+        sample(localAnchor), sample(localAxis), sample(bodyMass), sample(subtreeMass), sample(principalInertia),
+        sample(inverseWeight), sample(armature), sample(gravity), sample(damping), sample(applied), sample(actuator),
+        sample(planePosition), sample(planeOrientation), sample(sphereOffset), sample(radius), sample(margin),
+        sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio),
+        sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
+        sphereBody, sample(sphereAlignment), iterationLimit, evaluationLimit, sample(collisionEnabled),
+        sample(referenceSafe), sample(implicitDamping));
+  end when;
+end NativePlaneSphereEuler;
