@@ -34,6 +34,8 @@ pub struct FmiCCodegenView {
     profile: Profile,
     deployment: super::FmiDeploymentCapabilities,
     local_tensor_bytes: u32,
+    integer_deployment: crate::SolveIntegerDeployment,
+    device_arithmetic: crate::SolveDeviceArithmetic,
     fixed_step: Option<super::FixedCoSimulationStep>,
     co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
@@ -203,6 +205,8 @@ impl FmiCCodegenView {
             profile,
             deployment,
             local_tensor_bytes: 0,
+            integer_deployment: Default::default(),
+            device_arithmetic: Default::default(),
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -239,6 +243,8 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             profile: Profile::EventFree(value),
             deployment,
             local_tensor_bytes: 0,
+            integer_deployment: Default::default(),
+            device_arithmetic: Default::default(),
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -363,10 +369,43 @@ fn validate_variables(metadata: &FmiMetadata) -> Result<(), FmiCCodegenError> {
 }
 
 impl FmiCCodegenView {
-    /// Select the checked target allowance for private arrays in each typed host frame.
-    pub fn with_local_tensor_budget(mut self, target: Option<&crate::SolveTargetProfile>) -> Self {
-        self.local_tensor_bytes = target.map_or(0, |profile| profile.select().local_budget_bytes());
+    /// Select the target settings for typed frames and arithmetic.
+    pub fn with_target_profile(mut self, target: Option<&crate::SolveTargetProfile>) -> Self {
+        let (local_budget, integer_deployment) = target
+            .map(|profile| {
+                let selected = profile.select();
+                (selected.local_budget_bytes(), selected.integer_deployment())
+            })
+            .unwrap_or_default();
+        self.local_tensor_bytes = local_budget;
+        self.integer_deployment = integer_deployment;
+        self.device_arithmetic = target
+            .map(crate::SolveTargetProfile::device_arithmetic)
+            .unwrap_or_default();
         self
+    }
+
+    /// Admit the device operations required by this correlated Solve call table.
+    pub fn admit_device_arithmetic(
+        &self,
+    ) -> Result<crate::SolveDeviceArithmetic, FmiCCodegenError> {
+        use crate::{SolveDeviceArithmetic, SolveRealFormat};
+        if self.pure_calls().first_ptx_arithmetic().is_none() {
+            return Ok(SolveDeviceArithmetic::Portable);
+        }
+        if self.device_arithmetic != SolveDeviceArithmetic::NvptxF32
+            || self.pure_calls().arithmetic().real_format() != SolveRealFormat::Binary32
+        {
+            return Err(FmiCCodegenError(
+                "unsupported-feature:ptx-arithmetic: select Binary32 and nvptx-f32 device arithmetic",
+            ));
+        }
+        Ok(self.device_arithmetic)
+    }
+
+    /// Deployment choice declared by the selected target.
+    pub const fn integer_deployment(&self) -> crate::SolveIntegerDeployment {
+        self.integer_deployment
     }
 
     /// Select the step rule for this C artifact's Co-Simulation interface.

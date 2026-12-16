@@ -19,17 +19,31 @@ the primal Newton solver and line search, and sparse tree inertia operations
 in Collision/ and MultiBodyLie/TreeInertia.mo.
 https://github.com/google-deepmind/mujoco/tree/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine
 
+MuJoCo native benchmark reference routines
+-----------------------------------------
+Copyright 2021 DeepMind Technologies Limited
+Copyright 2025 DeepMind Technologies Limited
+
+Benchmarks/MuJoCo/Native/ adapts the arithmetic order of the native MuJoCo
+4.1.0 engine for reference comparisons under the Apache License, Version 2.0.
+https://github.com/google-deepmind/mujoco/tree/4.1.0/src/engine
+
 MuJoCo Warp and NVIDIA Warp numerical reference routines
 --------------------------------------------------------
 Copyright 2025 The Newton Developers
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
-The arithmetic order in MultiBodyLie/QuaternionKinematics.mo follows
-MuJoCo Warp 4.1.0 and the arithmetic order in LinearAlgebra/UpperCholesky.mo
-follows the scalar tile reference in NVIDIA Warp 1.20.1. The adapted routines
-are licensed under the Apache License, Version 2.0.
+Benchmarks/MuJoCo/Warp/ adapts the arithmetic order of MuJoCo Warp 4.1.0,
+including the Newton and conjugate-gradient solves. UpperCholesky.mo
+follows the scalar tile reference in NVIDIA Warp 1.20.1. The adapted
+routines are licensed under the Apache License, Version 2.0.
 https://github.com/google-deepmind/mujoco_warp/tree/v4.1.0
 https://github.com/NVIDIA/warp/tree/v1.20.1
+
+Warp/BinnedSum.mo also follows the reproducible floating-point summation
+algorithm adapted by NVIDIA Warp from reproducible_floating_sums.
+Copyright 2022 Richard Barnes, Peter Ahrens, James Demmel. The MIT license
+is in modelica/Rumoca/Benchmarks/MuJoCo/Resources/reproducible_floating_sums-LICENSE.txt.
 
 World Magnetic Model 2025
 -------------------------

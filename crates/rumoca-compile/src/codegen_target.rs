@@ -1381,6 +1381,15 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
             bail!("fmi_call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
         }
     }
+    if manifest.specialization.as_ref().is_some_and(|profile| {
+        profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
+    }) && (manifest.ir != TargetTemplateIr::Fmi
+        || !matches!(manifest.fmi_call_precision, Some(FmiCallPrecision::F32)))
+    {
+        bail!(
+            "device_arithmetic = \"nvptx-f32\" requires ir = \"fmi\" and fmi_call_precision = \"f32\""
+        );
+    }
     for file in &manifest.files {
         if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
             bail!(

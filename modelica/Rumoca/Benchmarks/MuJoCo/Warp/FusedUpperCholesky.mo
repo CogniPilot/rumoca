@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-within Rumoca.LinearAlgebra;
+within Rumoca.Benchmarks.MuJoCo.Warp;
 package FusedUpperCholesky "Upper Cholesky with fused product subtractions"
   extends UpperCholesky(redeclare function subtractProduct = fusedSubtractProduct);
 
@@ -15,7 +15,7 @@ protected
 
   annotation(Documentation(info = "<html>
 <p>Uses the ordering and positive-definite input contract of
-<a href=\"modelica://Rumoca.LinearAlgebra.UpperCholesky\">UpperCholesky</a>.
+<a href=\"modelica://Rumoca.Benchmarks.MuJoCo.Warp.UpperCholesky\">UpperCholesky</a>.
 Each product subtraction in the factorization and triangular substitutions
 is rounded once using <code>Rumoca.MathUtilities.fusedMultiplyAdd</code>.</p>
 </html>"));

@@ -104,8 +104,14 @@ impl PureCallFamilies {
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
     ) -> Result<Self, CodegenError> {
-        Self::for_model_with_booleans(table, problem, artifacts, &BTreeMap::new())
-            .map(|(families, _)| families)
+        Self::for_model_with_booleans(
+            table,
+            problem,
+            artifacts,
+            &BTreeMap::new(),
+            Default::default(),
+        )
+        .map(|(families, _)| families)
     }
 
     pub(in crate::codegen) fn for_model_with_booleans<'table>(
@@ -113,8 +119,10 @@ impl PureCallFamilies {
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
         fixed: &BTreeMap<usize, bool>,
+        integer_deployment: solve::SolveIntegerDeployment,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let mut families = Self::new(table)?;
+        families.integer_deployment = integer_deployment;
         let mut demands = ScalarDemands {
             values: BTreeSet::new(),
             bound: BTreeSet::new(),
@@ -137,6 +145,7 @@ impl PureCallFamilies {
         let linker = program::Linker {
             table,
             symbols: &self.symbols,
+            integer_deployment: self.integer_deployment,
         };
         let mut entries = bound;
         for (owner, directional, observation, reads) in scalar {

@@ -13,6 +13,8 @@ mod entry_interface;
 mod fault_flow;
 pub use fault_flow::SolveIntegerIntervals;
 mod finite;
+mod integer_deployment;
+pub use integer_deployment::{SolveIntegerDeployment, SolveIntegerFrame, SolveIntegerWidth};
 mod linear_solve;
 mod literals;
 mod loop_flow;
@@ -806,6 +808,7 @@ impl TypedProgram {
     #[must_use]
     pub fn integer_intervals(&self) -> SolveIntegerIntervals<'_> {
         SolveIntegerIntervals {
+            body: self,
             flow: &self.fault_flow,
         }
     }

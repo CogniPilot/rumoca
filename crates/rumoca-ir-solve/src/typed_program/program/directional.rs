@@ -247,7 +247,7 @@ fn program_supports_directional(
                                 .all(|output| output.assertion_level().is_none())
                     })
             }
-            SolveOperation::Native { .. } => true,
+            SolveOperation::Native { body, .. } => !matches!(body, NativeBody::Ptx(_)),
             SolveOperation::Conditional {
                 if_true,
                 else_ifs,
@@ -1680,8 +1680,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         self.bind_expanded(destinations, call.registers(), provenance)
     }
 
-    /// Native arithmetic follows the chain rule. The other catalog entries
-    /// read only Integer operands and have zero Real tangents.
+    /// Derive a tangent only for catalog rows that define a sensitivity.
     fn derive_native(
         &mut self,
         body: NativeBody,
@@ -1691,6 +1690,9 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
     ) -> Result<(), SolveProgramConstructionError> {
         if body == NativeBody::FusedMultiplyAdd {
             return self.derive_fused_multiply_add(body, operands, destinations, provenance);
+        }
+        if matches!(body, NativeBody::Ptx(_)) {
+            return Err(SolveProgramConstructionError::UnavailableDirectionalCall { provenance });
         }
         let operands = operands
             .iter()

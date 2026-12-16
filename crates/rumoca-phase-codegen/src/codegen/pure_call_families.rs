@@ -47,6 +47,7 @@ pub(super) struct PureCallFamilies {
     /// Per owner id, the owner id of its family representative.
     symbols: Vec<u32>,
     variants: std::collections::BTreeSet<String>,
+    integer_deployment: solve::SolveIntegerDeployment,
     /// Representative primal owners, in owner order.
     owners: Arc<Vec<Json>>,
     /// Representative directional owners, in owner order.
@@ -84,6 +85,7 @@ impl PureCallFamilies {
         Ok(Self {
             symbols,
             variants: Default::default(),
+            integer_deployment: Default::default(),
             forwards_assertions,
             observes_assertions,
             owners: owners.into(),

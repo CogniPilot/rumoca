@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 pub(super) struct Linker<'a> {
     pub(super) table: &'a solve::SolvePureCallTable,
     pub(super) symbols: &'a [u32],
+    pub(super) integer_deployment: solve::SolveIntegerDeployment,
 }
 
 impl Linker<'_> {
@@ -174,6 +175,10 @@ impl<'table> Entry<'_, 'table> {
         intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), CodegenError> {
         let live = SolveLiveness::of(body, demand);
+        let deployment = self.linker.integer_deployment;
+        let frame = intervals.integer_frame(deployment);
+        view["integer_frame"] = serde_json::to_value(frame)
+            .map_err(|error| CodegenError::template(error.to_string()))?;
         for (index, slot) in array(&mut view["slots"])?.iter_mut().enumerate() {
             if live.drops(index) {
                 slot["omitted"] = Json::Bool(true);
@@ -196,10 +201,11 @@ impl<'table> Entry<'_, 'table> {
             }
             let op = operation.operation();
             let view = &mut issued["operation"];
-            if intervals.direct_integer_binary(op) {
-                view["direct_integer_binary"] = Json::Bool(true);
+            if let Some(width) = intervals.integer_binary_width(index, deployment) {
+                view["integer_width"] = serde_json::to_value(width)
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
             }
-            let axes = intervals.proven_subscript_axes(body, index);
+            let axes = intervals.proven_subscript_axes(index);
             if !axes.is_empty() {
                 view["proven_subscript_axes"] = Json::from(axes);
             }

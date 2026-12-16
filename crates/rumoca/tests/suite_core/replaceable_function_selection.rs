@@ -339,6 +339,50 @@ fn a_partially_applied_sibling_calls_the_redeclared_function() {
     );
 }
 
+#[test]
+fn a_qualified_sibling_can_implement_a_redeclared_function() {
+    let source = r#"
+package Algorithms
+  partial package Method
+    replaceable partial function evaluate
+      input Real x;
+      output Real y;
+    end evaluate;
+
+    function solve
+      input Real x;
+      output Real y;
+    algorithm
+      y := evaluate(x);
+    end solve;
+  end Method;
+
+  package Selected
+    extends Method(redeclare function evaluate = Selected.twice);
+
+    function twice
+      input Real x;
+      output Real y;
+    algorithm
+      y := 2*x;
+    end twice;
+
+    function step
+      input Real x;
+      output Real y;
+    algorithm
+      y := twice(x) + solve(x);
+    end step;
+  end Selected;
+end Algorithms;
+
+model QualifiedLocalRedeclare
+  Real y = Algorithms.Selected.step(time + 3);
+end QualifiedLocalRedeclare;
+"#;
+    assert_values(source, "QualifiedLocalRedeclare", &[("y", 12.0)]);
+}
+
 /// A nested package of the method package redeclares its own function to a
 /// sibling (`Inner extends Holder(redeclare function h = sibling)`). Reached
 /// through an extending package, that sibling is the extending package's

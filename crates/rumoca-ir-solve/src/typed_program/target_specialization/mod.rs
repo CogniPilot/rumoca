@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, SolvePureCallTable};
+use super::{
+    MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, SolveIntegerDeployment, SolvePureCallTable,
+};
 
 mod materialize;
 pub use materialize::SolveMaterializedJacobian;
@@ -28,6 +30,8 @@ pub struct SolveTargetProfile {
     admits_nested_map_frames: bool,
     max_call_partition_operations: u32,
     local_budget_bytes: u32,
+    integer_deployment: SolveIntegerDeployment,
+    device_arithmetic: SolveDeviceArithmetic,
 }
 
 /// The only target specialization schema this implementation accepts.
@@ -37,6 +41,15 @@ const SCHEMA_VERSION: u32 = 2;
 #[serde(rename_all = "kebab-case")]
 pub enum SolveTargetLayout {
     DenseHostV1,
+}
+
+/// Target-specific arithmetic bodies admitted after typed program construction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SolveDeviceArithmetic {
+    #[default]
+    Portable,
+    NvptxF32,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +74,10 @@ struct Declaration {
     /// Required by version two, with no default.
     #[serde(default)]
     local_budget_bytes: Option<u32>,
+    #[serde(default)]
+    integer_deployment: SolveIntegerDeployment,
+    #[serde(default)]
+    device_arithmetic: SolveDeviceArithmetic,
 }
 
 /// The declaration cannot be honored by this specialization implementation.
@@ -125,6 +142,8 @@ impl TryFrom<Declaration> for SolveTargetProfile {
             admits_nested_map_frames: value.admits_nested_map_frames,
             max_call_partition_operations,
             local_budget_bytes,
+            integer_deployment: value.integer_deployment,
+            device_arithmetic: value.device_arithmetic,
         })
     }
 }
@@ -158,6 +177,8 @@ impl SolveTargetProfile {
             admits_nested_map_frames: false,
             max_call_partition_operations: 256,
             local_budget_bytes: 1 << 20,
+            integer_deployment: SolveIntegerDeployment::Wide,
+            device_arithmetic: SolveDeviceArithmetic::Portable,
         }
     }
 
@@ -169,6 +190,11 @@ impl SolveTargetProfile {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    #[must_use]
+    pub const fn device_arithmetic(&self) -> SolveDeviceArithmetic {
+        self.device_arithmetic
     }
 }
 
@@ -195,6 +221,12 @@ impl SolveTargetSelection<'_> {
     #[must_use]
     pub const fn local_budget_bytes(&self) -> u32 {
         self.profile.local_budget_bytes
+    }
+
+    /// Physical Integer widths this target can consume from Solve.
+    #[must_use]
+    pub const fn integer_deployment(&self) -> SolveIntegerDeployment {
+        self.profile.integer_deployment
     }
 
     /// Bind the complete call owner table, not a detached operation count or

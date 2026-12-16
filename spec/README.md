@@ -49,6 +49,7 @@ For setup and day-to-day usage, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | [SPEC_0054](SPEC_0054_PLAYGROUND_ASSISTANT.md) | Playground Assistant | tooling/web | ~101 | PROPOSED |
 | [SPEC_0055](SPEC_0055_NUMERICS_LIBRARY.md) | Numerics, the Run-Time Numerical Library in Modelica | runtime/library | ~96 | PROPOSED |
 | [SPEC_0056](SPEC_0056_ORDERED_INITIALIZATION_EFFECTS.md) | Ordered Initialization File Effects | IR/runtime | ~49 | PROPOSED |
+| [SPEC_0057](SPEC_0057_TARGET_BOUND_ARITHMETIC.md) | Target-Bound Floating-Point Arithmetic | IR/target | ~46 | PROPOSED |
 
 ### Reference annexes
 

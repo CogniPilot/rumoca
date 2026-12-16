@@ -1,8 +1,6 @@
 SymmetricMatrix
 LowerTriangular
 UpperTriangular
-UpperCholesky
-FusedUpperCholesky
 symmetrize
 quadraticForm
 quadraticFormDerivative

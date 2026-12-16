@@ -33,8 +33,6 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
   Real residual5;
   Real acceptedIndefinite;
   Real symmetric3[3, 3];
-  Real upper[3, 3];
-  Real upperSolution[3];
   Real joseph[3, 3];
 equation
   residual1 = Tests.Assertions.spdResidual(A1, B1);
@@ -42,13 +40,6 @@ equation
   residual5 = Tests.Assertions.spdResidual(A5, B5);
   acceptedIndefinite = Tests.Assertions.spdAccepted(indefinite);
   symmetric3 = LinearAlgebra.symmetrize(asymmetric);
-  upper = LinearAlgebra.UpperCholesky.factor([4.0, 1.0, 1.0; -99.0, 3.0, 0.5; -99.0, -99.0, 2.0]);
-  upperSolution = LinearAlgebra.UpperCholesky.solveFactored(upper, B3[:, 1]);
-  assert(Tests.Assertions.maxAbsMatrix(transpose(upper) * upper - A3) < tolerance
-    and upper[2, 1] == 0 and upper[3, 1] == 0 and upper[3, 2] == 0,
-    "Upper Cholesky must use only the upper triangle and reconstruct the SPD matrix");
-  assert(max(abs(A3 * upperSolution - B3[:, 1])) < tolerance,
-    "Upper Cholesky substitutions must solve the original system");
   joseph = LinearAlgebra.josephUpdate(
     identity(3),
     identity(3),

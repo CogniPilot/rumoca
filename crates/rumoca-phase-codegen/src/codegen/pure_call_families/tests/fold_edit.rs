@@ -3,6 +3,7 @@ use super::*;
 mod assigned_payloads;
 mod cursor;
 mod direct;
+mod integer_deployment;
 mod limits;
 mod linked_indices;
 mod matrix_rows;
