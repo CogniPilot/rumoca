@@ -209,7 +209,7 @@ fn nested_type_specializations(
         for name in class.classes.keys() {
             member_names.entry(name.clone()).or_insert(());
         }
-        for (name, target_def_id) in class_redeclared_members(tree, class) {
+        for (name, target_def_id) in class_redeclared_members(tree, class, None) {
             member_names.entry(name.clone()).or_insert(());
             redeclared_targets.entry(name).or_insert(target_def_id);
         }
@@ -282,9 +282,9 @@ fn find_effective_nested_class(
             continue;
         }
         let class = tree.get_class_by_def_id(def_id)?;
-        if let Some(target_def_id) = class_redeclared_members(tree, class)
+        if let Some((_, target_def_id)) = class_redeclared_members(tree, class, Some(member_name))
             .into_iter()
-            .find_map(|(name, target_def_id)| (name == member_name).then_some(target_def_id))
+            .next()
         {
             return Some(target_def_id);
         }
@@ -307,13 +307,17 @@ fn find_effective_nested_class(
     None
 }
 
-fn class_redeclared_members(tree: &ClassTree, class: &ClassDef) -> Vec<(String, DefId)> {
+fn class_redeclared_members(
+    tree: &ClassTree,
+    class: &ClassDef,
+    member_name: Option<&str>,
+) -> Vec<(String, DefId)> {
     class
         .extends
         .iter()
         .flat_map(|extend| &extend.modifications)
         .filter_map(|modification| {
-            redeclared_member(tree, class.def_id, modification)
+            redeclared_member(tree, class.def_id, modification, member_name)
                 .map(|(name, target_def_id)| (name.to_string(), target_def_id))
         })
         .collect()
@@ -323,6 +327,7 @@ fn redeclared_member<'a>(
     tree: &ClassTree,
     origin_def_id: Option<DefId>,
     modification: &'a ExtendModification,
+    member_name: Option<&str>,
 ) -> Option<(&'a str, DefId)> {
     if !modification.redeclare {
         return None;
@@ -331,6 +336,11 @@ fn redeclared_member<'a>(
         return None;
     };
     let name = target.parts.first()?.ident.text.as_ref();
+    // A qualified replacement may refer to a different member of this same
+    // package. Select the requested slot before resolving any replacement.
+    if member_name.is_some_and(|requested| requested != name) {
+        return None;
+    }
     expression_class_def_id(tree, origin_def_id, value.as_ref()).map(|def_id| (name, def_id))
 }
 
