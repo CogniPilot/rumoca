@@ -5,6 +5,19 @@ package Cuda "Warp Newton and Euler benchmark with NVIDIA Binary32 arithmetic"
     redeclare function solveHessian = Cuda.solveCudaHessian,
     redeclare function chooseStep = Cuda.chooseCudaStep);
 
+  function smoothAcceleration "Solve an awake dense inertia block against smooth generalized force"
+    input Real mass[:];
+    input Integer massRow[size(mass, 1)];
+    input Integer massColumn[size(mass, 1)];
+    input Real smoothForce[:];
+    output Real acceleration[size(smoothForce, 1)];
+  protected
+    Real upper[size(smoothForce, 1), size(smoothForce, 1)];
+  algorithm
+    upper := RigidBody.upperInertia(mass, massRow, massColumn, size(smoothForce, 1));
+    acceleration := solveCudaHessian(upper, smoothForce);
+  end smoothAcceleration;
+
   function euler "Advance an awake dense inertia block after the constraint solve"
     input Real position[:];
     input Real velocity[:];

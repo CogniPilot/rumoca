@@ -76,4 +76,12 @@ package MicroDuckLayout "Packed inertia and joint indexing in the prepared Micro
   constant Integer jointType[16] = {0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3};
   constant Integer positionStart[16] = {1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
   constant Integer velocityStart[16] = {1, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+  constant Integer bodyParent[17] = {1, 1, 2, 3, 4, 5, 6, 2, 8, 9, 10, 11, 2, 13, 14, 15, 16};
+  constant Integer bodyFirstJoint[17] = {1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  constant Integer bodyJointCount[17] = cat(1, {0}, fill(1, 16));
+  constant Integer bodyFirstAxis[17] = cat(1, {1}, velocityStart);
+  constant Integer bodyAxisCount[17] = {0, 6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  constant Integer subtreeSize[17] = {17, 16, 5, 4, 3, 2, 1, 5, 4, 3, 2, 1, 5, 4, 3, 2, 1};
+  constant Integer axisBody[21] = {2, 2, 2, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
+  constant Integer packedStart[22] = cat(1, {1}, diagonal + fill(1, 21));
 end MicroDuckLayout;
