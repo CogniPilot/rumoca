@@ -59,6 +59,50 @@ package LineSearch "Native primal line search"
     end if;
   end minimizeElliptic;
 
+  function minimizeMixed "Search a checked sequence of scalar rows and elliptic contact blocks"
+    input Real residual[:], direction[size(residual, 1)], inverseRegularization[size(residual, 1)];
+    input Real regularization[size(residual, 1)], frictionLoss[size(residual, 1)];
+    input Integer equalities, frictionRows, activeRows, unilateralEnd;
+    input Integer layout[size(residual, 1)], lineBatches[size(residual, 1)];
+    input Real friction[size(residual, 1), 5], mu[size(residual, 1)];
+    input Real linearCoefficient, quadraticCoefficient, slopeTolerance;
+    input Integer evaluationLimit;
+    output Real alpha, improvement;
+    output Integer evaluations;
+  protected
+    Integer rows = size(residual, 1);
+    Integer width;
+    Real gauss[2], packed[rows, 7], tangent[rows, 5], tangentVelocity[rows, 5];
+    Real quadratic[3], normal, normalVelocity, magnitude, coefficient;
+    Real coneTangent[5], coneVelocity[5];
+  algorithm
+    gauss := foldEqualities(residual, direction, inverseRegularization, equalities,
+      {linearCoefficient, quadraticCoefficient});
+    packed := zeros(rows, 7);
+    tangent := zeros(rows, 5);
+    tangentVelocity := zeros(rows, 5);
+    for row in 1:rows loop
+      if row > activeRows then
+        break;
+      end if;
+      width := layout[row];
+      if width > 0 then
+        (quadratic, normal, normalVelocity, magnitude, coefficient, coneTangent, coneVelocity) :=
+          EllipticCone.prepareDirection(ConeLayout.gather(residual, row, width),
+            ConeLayout.gather(direction, row, width), ConeLayout.gather(inverseRegularization, row, width),
+            friction[row, :], mu[row], width);
+        packed[row, :] := cat(1, quadratic, {normal, normalVelocity, magnitude, coefficient});
+        tangent[row, :] := coneTangent;
+        tangentVelocity[row, :] := coneVelocity;
+      end if;
+    end for;
+    (alpha, improvement, evaluations) := search(function evaluateMixed(residual = residual,
+      direction = direction, inverseRegularization = inverseRegularization, regularization = regularization,
+      frictionLoss = frictionLoss, gauss = gauss, equalities = equalities, frictionRows = frictionRows,
+      activeRows = activeRows, unilateralEnd = unilateralEnd, layout = layout, lineBatches = lineBatches,
+      packed = packed, tangent = tangent, tangentVelocity = tangentVelocity, mu = mu), slopeTolerance, evaluationLimit);
+  end minimizeMixed;
+
 protected
   partial function Objective "Evaluate the shifted objective and its derivatives"
     input Real alpha;
@@ -240,6 +284,19 @@ protected
     input Integer equalities, frictionRows, activeRows;
     output Real point[4];
   protected
+    Real totals[3], remaining[2];
+  algorithm
+    (totals, remaining) := scalarPrefixTerms(alpha, residual, direction, inverseRegularization,
+      regularization, frictionLoss, gauss, equalities, frictionRows, activeRows);
+    point := finishPoint(alpha, totals, remaining);
+  end evaluateScalarRows;
+
+  function scalarPrefixTerms "Accumulate friction and the unilateral rows before the cone suffix"
+    input Real alpha, residual[:], direction[:], inverseRegularization[:];
+    input Real regularization[:], frictionLoss[:], gauss[2];
+    input Integer equalities, frictionRows, activeRows;
+    output Real totals[3], remaining[2];
+  protected
     Integer n = size(residual, 1);
     Integer scalarPrefix = equalities + frictionRows;
     Integer groups = div(activeRows - scalarPrefix, 4);
@@ -261,6 +318,7 @@ protected
     Real djv;
     Real a;
     Real b;
+    Real tailTerms[3];
   algorithm
     linear := gauss[1];
     quadratic := gauss[2];
@@ -298,25 +356,108 @@ protected
     for tail in 1:3 loop
       k := prefix + tail;
       if k <= activeRows then
-        start := residual[k];
-        step := alpha*direction[k];
-        x := start + step;
-        d := inverseRegularization[k];
-        if x < 0 then
-          djv := d*direction[k];
-          slope := slope + x*djv;
-          curvature := curvature + direction[k]*djv;
-          cost := cost + (if start < 0 then 0.5*d*step*(start + x) else 0.5*d*x*x);
-        elseif start < 0 then
-          cost := cost - 0.5*d*start*start;
+        tailTerms := unilateralTerms(alpha, residual[k], direction[k], inverseRegularization[k]);
+        cost := cost + tailTerms[1];
+        slope := slope + tailTerms[2];
+        curvature := curvature + tailTerms[3];
+      end if;
+    end for;
+    totals := {cost, slope, curvature};
+    remaining := {linear, quadratic};
+  end scalarPrefixTerms;
+
+  function unilateralTerms "Evaluate the scalar tail formula for a unilateral row"
+    input Real alpha, start, direction, inverseRegularization;
+    output Real terms[3];
+  protected
+    Real step, x, weighted, cost;
+  algorithm
+    step := alpha*direction;
+    x := start + step;
+    if x < 0 then
+      weighted := inverseRegularization*direction;
+      cost := if start < 0 then 0.5*inverseRegularization*step*(start + x)
+        else 0.5*inverseRegularization*x*x;
+      terms := {cost, x*weighted, direction*weighted};
+    elseif start < 0 then
+      terms := {-0.5*inverseRegularization*start*start, 0, 0};
+    else
+      terms := zeros(3);
+    end if;
+  end unilateralTerms;
+
+  function evaluateMixed "Evaluate scalar and elliptic line terms in native run order"
+    input Real alpha, residual[:], direction[:], inverseRegularization[:];
+    input Real regularization[:], frictionLoss[:], gauss[2];
+    input Integer equalities, frictionRows, activeRows, unilateralEnd;
+    input Integer layout[:], lineBatches[:];
+    input Real packed[:, 7], tangent[:, 5], tangentVelocity[:, 5], mu[:];
+    output Real point[4];
+  protected
+    Integer nextRow, contactRow, count, width, batch;
+    Boolean threeRowRun;
+    Real totals[3], remaining[2], lanes[4, 3], contribution[3];
+    Real cost, slope, curvature;
+  algorithm
+    (totals, remaining) := scalarPrefixTerms(alpha, residual, direction, inverseRegularization,
+      regularization, frictionLoss, gauss, equalities, frictionRows, unilateralEnd);
+    nextRow := unilateralEnd + 1;
+    lanes := zeros(4, 3);
+    threeRowRun := false;
+    for row in 1:size(layout, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      if row == nextRow then
+        batch := lineBatches[row];
+        if batch <> 3 and threeRowRun then
+          totals := totals + {laneSum(lanes[:, 1]), laneSum(lanes[:, 2]), laneSum(lanes[:, 3])};
+          lanes := zeros(4, 3);
+        end if;
+        threeRowRun := batch == 3;
+        width := layout[row];
+        if width > 0 then
+          count := if batch > 0 then 4 else 1;
+          for lane in 1:4 loop
+            if lane > count then
+              break;
+            end if;
+            contactRow := row + (lane - 1)*width;
+            (cost, slope, curvature) := EllipticCone.evaluateDirection(alpha, packed[contactRow, 1:3],
+              packed[contactRow, 4], packed[contactRow, 5], packed[contactRow, 6], packed[contactRow, 7],
+              mu[contactRow], tangent[contactRow, :], tangentVelocity[contactRow, :], width - 1, threeRowRun);
+            contribution := {cost, slope, curvature};
+            if threeRowRun then
+              lanes[lane, :] := lanes[lane, :] + contribution;
+            else
+              totals := totals + contribution;
+            end if;
+          end for;
+          nextRow := row + count*width;
+        else
+          contribution := unilateralTerms(alpha, residual[row], direction[row], inverseRegularization[row]);
+          totals := totals + contribution;
+          nextRow := row + 1;
         end if;
       end if;
     end for;
-    cost := cost + (alpha*alpha*quadratic + alpha*linear);
-    slope := slope + (2*alpha*quadratic + linear);
-    curvature := curvature + 2*quadratic;
+    if threeRowRun then
+      totals := totals + {laneSum(lanes[:, 1]), laneSum(lanes[:, 2]), laneSum(lanes[:, 3])};
+    end if;
+    point := finishPoint(alpha, totals, remaining);
+  end evaluateMixed;
+
+  function finishPoint "Add the remaining smooth quadratic after the constraint terms"
+    input Real alpha, totals[3], gauss[2];
+    output Real point[4];
+  protected
+    Real cost, slope, curvature;
+  algorithm
+    cost := totals[1] + (alpha*alpha*gauss[2] + alpha*gauss[1]);
+    slope := totals[2] + (2*alpha*gauss[2] + gauss[1]);
+    curvature := totals[3] + 2*gauss[2];
     point := {alpha, cost, slope, if curvature <= 0 then 1e-15 else curvature};
-  end evaluateScalarRows;
+  end finishPoint;
 
   function evaluateElliptic "Add the inertial quadratic to one scalar elliptic contact"
     input Real alpha, quadratic[3];
@@ -329,10 +470,7 @@ protected
   algorithm
     (cost, slope, curvature) := EllipticCone.evaluateDirection(alpha, quadratic, normal, normalVelocity,
       magnitude, coefficient, mu, tangent, tangentVelocity);
-    cost := cost + (alpha*alpha*quadraticCoefficient + alpha*linearCoefficient);
-    slope := slope + (2*alpha*quadraticCoefficient + linearCoefficient);
-    curvature := curvature + 2*quadraticCoefficient;
-    point := {alpha, cost, slope, if curvature <= 0 then 1e-15 else curvature};
+    point := finishPoint(alpha, {cost, slope, curvature}, {linearCoefficient, quadraticCoefficient});
   end evaluateElliptic;
 
   function laneSum "Reduce four independent lanes"

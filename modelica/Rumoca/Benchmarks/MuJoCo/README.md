@@ -77,8 +77,14 @@ packed inertia factor used by smooth dynamics.
 [`NativeDensePrimal`](Examples/NativeDensePrimal.mo) replays Newton or CG
 from a prepared state with equality, dry-friction, and unilateral rows.
 Supply the active prefix in that order, along with the Jacobian, row data,
-packed inertia, and its factor. Use `iterationLimit` to compare an accepted
-iterate and read the resulting acceleration, forces, and row states.
+packed inertia, and its factor. With `elliptic = true`, the contact rows
+can also include elliptic blocks of width 3, 4, or 6. Give the width,
+tangent coefficients, and effective slope in `coneWidth`, `coneFriction`,
+and `coneMu` at each cone's first row. Keep the reference row order,
+including any intervening unilateral rows. The fixture follows the native
+four-contact batching when consecutive cones have the same width. Use
+`iterationLimit` to compare an accepted iterate and read the resulting
+acceleration, forces, and row states.
 
 [`NativeDensePGS`](Examples/NativeDensePGS.mo) exposes the dense
 projected metric, initial force, final dual state, and scaled improvement.

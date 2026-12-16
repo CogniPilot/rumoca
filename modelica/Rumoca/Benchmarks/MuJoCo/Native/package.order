@@ -10,6 +10,7 @@ SpatialGeometry
 RigidBody
 PlaneSphere
 ContactRows
+ConeLayout
 EllipticCone
 DenseConeHessian
 Integration

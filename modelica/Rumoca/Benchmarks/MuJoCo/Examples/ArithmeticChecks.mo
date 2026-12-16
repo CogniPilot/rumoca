@@ -1,9 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model ArithmeticChecks "Check factorization, kinematics, and primal line search"
+  import Rumoca.Benchmarks.MuJoCo.Native.ConeLayout;
   import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
   import Rumoca.Benchmarks.MuJoCo.Warp.UpperCholesky;
+
+  function mixedConeLine "Exercise one native four-contact run between scalar rows"
+    output Boolean agrees;
+  protected
+    Integer layout[14], lineBatches[14], unilateralEnd, evaluations;
+    Real alpha, improvement;
+  algorithm
+    (layout,,lineBatches,unilateralEnd) := ConeLayout.organize({0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 0}, 14, 1);
+    (alpha, improvement, evaluations) := LineSearch.minimizeMixed(
+      {1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, -0.5}, {-1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1},
+      ones(14), ones(14), zeros(14), 1, 0, 14, unilateralEnd, layout, lineBatches,
+      ones(14, 5), ones(14), 0, 1, 1e-12, 56);
+    agrees := lineBatches[2] == 3 and abs(alpha - 5/12) < 1e-14
+      and abs(improvement - 25/48) < 1e-14 and evaluations == 2;
+  end mixedConeLine;
 
   constant Real A3[3, 3] = [
     4.0, 1.0, 1.0;
@@ -47,4 +63,5 @@ equation
     frictionLoss = {0, 1, 0});
   assert(abs(lineAlpha - 1.2) < 1e-14 and abs(lineImprovement - 3.1) < 1e-14 and lineEvaluations == 3,
     "The line search must fold the equality and cross the dry-friction bound before accepting the step");
+  assert(mixedConeLine(), "The line search must combine the scalar rows and the four-contact elliptic batch");
 end ArithmeticChecks;
