@@ -211,6 +211,12 @@ impl SolveStoragePlan {
         &self.aliases
     }
 
+    /// Assigned input ordinals read by this body or its nested regions, in
+    /// interface order. Unread cells may be left untouched on region entry.
+    pub fn read_assigned_inputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.assigned_payloads.read_inputs.iter().copied()
+    }
+
     /// Register and assigned-state output for each producer whose payload can
     /// be built in the checked region's private output storage.
     pub fn private_assigned_publications(&self) -> impl Iterator<Item = (usize, usize)> + '_ {

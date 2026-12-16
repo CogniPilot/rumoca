@@ -12,7 +12,7 @@ use super::super::{
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(super) struct AssignedPayloadBorrows {
     inputs: Vec<usize>,
-    read_inputs: BTreeSet<usize>,
+    pub(super) read_inputs: BTreeSet<usize>,
     snapshots: Vec<usize>,
     projections: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -175,7 +175,7 @@ fn include_region(
     captures: &[super::super::SolveAssignedStateId],
     region: &super::super::SolveProgramRegion,
 ) {
-    for &input in &region.body().storage_plan().assigned_payloads.read_inputs {
+    for input in region.body().storage_plan().read_assigned_inputs() {
         reads[captures[input].index()] = true;
     }
 }

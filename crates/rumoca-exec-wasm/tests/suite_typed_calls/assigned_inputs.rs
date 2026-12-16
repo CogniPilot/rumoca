@@ -2,13 +2,13 @@
 //! its operations reads that state.
 use super::*;
 
-/// The sum of `real(i)` for `i in 1:last`, plus one for each pass when the
+/// The sum of `real(i)` for `i in 1:5`, plus one for each pass when the
 /// body reads the presence of the captured state. The fold always captures
 /// the state when `capture` is set; only `read` decides whether it uses it.
 fn state_fold(
     capture: bool,
     read: bool,
-    last: i64,
+    nested: bool,
 ) -> (solve::SolvePureCallTable, solve::SolvePureCallSite) {
     let p = profile();
     let real = solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
@@ -26,7 +26,7 @@ fn state_fold(
                 let captured = [state];
                 let states: &[_] = if capture { &captured } else { &[] };
                 let result = b.fold_with_assigned(
-                    domain(1, last, 1),
+                    domain(1, 5, 1),
                     &[zero],
                     &[],
                     states,
@@ -48,6 +48,21 @@ fn state_fold(
                             let bonus = r.select(present, one, none, span(1112))?;
                             sum =
                                 r.binary(solve::SolveBinaryOperator::Add, sum, bonus, span(1113))?;
+                        }
+                        if nested {
+                            // Forwarding the capture alone should cost no memory access
+                            // in either frame when the inner loop ignores it.
+                            sum = r.fold_with_assigned(
+                                domain(1, 2, 1),
+                                &[sum],
+                                &[],
+                                inputs,
+                                span(1116),
+                                |inner, _, values, _, _, results| {
+                                    let value = inner.load(values[0], span(1117))?;
+                                    inner.store(results[0], value, span(1118))
+                                },
+                            )?[0];
                         }
                         r.store(outputs[0], sum, span(1114))
                     },
@@ -87,8 +102,13 @@ fn memory_accesses(module: &[u8]) -> usize {
 
 #[test]
 fn a_captured_state_the_loop_never_reads_costs_no_memory_access() {
-    let (plain, plain_site) = state_fold(false, false, 5);
-    let (captured, captured_site) = state_fold(true, false, 5);
+    check_unused_capture(false);
+    check_unused_capture(true);
+}
+
+fn check_unused_capture(nested: bool) {
+    let (plain, plain_site) = state_fold(false, false, nested);
+    let (captured, captured_site) = state_fold(true, false, nested);
     let plain_wasm = compile_pure_call_wasm(&plain, &plain_site).unwrap();
     let captured_wasm = compile_pure_call_wasm(&captured, &captured_site).unwrap();
     for (table, site, wasm) in [
@@ -108,8 +128,8 @@ fn a_captured_state_the_loop_never_reads_costs_no_memory_access() {
 
 #[test]
 fn a_captured_state_the_loop_reads_is_copied_and_matches_the_oracle() {
-    let (unread, unread_site) = state_fold(true, false, 5);
-    let (read, read_site) = state_fold(true, true, 5);
+    let (unread, unread_site) = state_fold(true, false, false);
+    let (read, read_site) = state_fold(true, true, false);
     let unread_wasm = compile_pure_call_wasm(&unread, &unread_site).unwrap();
     let read_wasm = compile_pure_call_wasm(&read, &read_site).unwrap();
     let (status, actual) = Runner::new(&read_wasm).run(&[]);
