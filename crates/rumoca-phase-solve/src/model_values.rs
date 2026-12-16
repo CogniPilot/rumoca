@@ -220,19 +220,36 @@ pub fn lower_solve_model_for_profile<'source>(
     )
 }
 
+/// The arithmetic of scalar rows and typed call owners, before lowering either.
+#[derive(Clone, Copy)]
+pub struct SolveModelArithmetic {
+    pub rows: solve::SolveArithmeticProfile,
+    pub calls: solve::SolveArithmeticProfile,
+}
+
+impl From<solve::SolveArithmeticProfile> for SolveModelArithmetic {
+    fn from(profile: solve::SolveArithmeticProfile) -> Self {
+        Self {
+            rows: profile,
+            calls: profile,
+        }
+    }
+}
+
 /// Construct a product with explicit refresh and typed call arithmetic profiles.
 pub fn lower_solve_model_with_call_arithmetic<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     profile: crate::RefreshProfile,
-    call_arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: impl Into<SolveModelArithmetic>,
     mut begin_stage: impl FnMut(SolveModelLoweringStage),
 ) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
     begin_stage(SolveModelLoweringStage::Programs);
     let program_start = rumoca_core::maybe_start_timer();
     let selection = prepare_selection(model, overrides, input_policy)?;
-    let package = lower_selection(&selection, overrides, profile, call_arithmetic)?;
+    let arithmetic = arithmetic.into();
+    let package = lower_selection(&selection, overrides, profile, arithmetic)?;
     let prepared = selection.primary;
     let formal_aliases = selection.formal_aliases;
     let withheld_preferences = selection.withheld_preferences;
@@ -271,7 +288,7 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         runtime_value_seconds,
         input_initializations: vectors.input_initializations,
         refresh_profile: profile,
-        call_arithmetic,
+        call_arithmetic: arithmetic.calls,
     })
 }
 

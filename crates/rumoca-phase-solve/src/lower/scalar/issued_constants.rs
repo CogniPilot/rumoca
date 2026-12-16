@@ -7,7 +7,7 @@ use super::*;
 impl ScalarCompiler<'_, '_> {
     /// The Real format the problem's rows are issued in.
     pub(super) fn real_format(&self) -> solve::SolveRealFormat {
-        self.layout.pure_calls.borrow().arithmetic().real_format()
+        self.layout.row_arithmetic.real_format()
     }
 
     /// `value` as the problem's row arithmetic holds it; a finite value beyond

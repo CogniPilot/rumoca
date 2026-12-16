@@ -247,3 +247,47 @@ end Scaled;
     assert!(error.contains("Integer variable n"), "{error}");
     lower_at(source, SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
 }
+
+#[test]
+fn binary32_typed_calls_keep_integer_results_exact_in_binary64_rows() {
+    let source = "function choose
+  input Real x;
+  output Integer n;
+algorithm
+  n := if x < 1.00000001 then 16777217 else 16777219;
+end choose;
+
+model MixedArithmetic
+  input Real x(start = 1.0);
+  output Integer result;
+equation
+  result = choose(x);
+end MixedArithmetic;
+";
+    let dae = Compiler::new()
+        .model("MixedArithmetic")
+        .compile_str(source, "MixedArithmetic.mo")
+        .expect("compile MixedArithmetic")
+        .dae;
+    let calls =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary32, SolveIntegerDomain::FULL);
+    let lowered = rumoca_phase_solve::lower_solve_model_with_call_arithmetic(
+        &dae,
+        &std::collections::HashMap::new(),
+        rumoca_ir_dae::InputInitializationPolicy::FmiExportDefaults,
+        rumoca_ir_solve::RefreshProfile::Scalar,
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: SolveArithmeticProfile::BINARY64,
+            calls,
+        },
+        |_| {},
+    )
+    .expect("lower an exact Integer result with binary32 typed calls");
+    let model = lowered.model();
+    assert_eq!(
+        model.problem.row_arithmetic,
+        SolveArithmeticProfile::BINARY64
+    );
+    assert_eq!(model.pure_calls.arithmetic(), calls);
+    assert!(!model.pure_calls.owners().is_empty());
+}

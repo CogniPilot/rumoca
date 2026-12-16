@@ -8,7 +8,7 @@ use rumoca_ir_solve as solve;
 use rumoca_phase_structural::{self as structural, BltBlock, EquationRef, UnknownId};
 
 use crate::LowerError;
-use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_call_arithmetic};
+use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_arithmetic};
 
 mod algebraic_family;
 pub(crate) mod algorithm_block;
@@ -51,7 +51,7 @@ pub(crate) fn lower_solve_problem(
     overrides: &HashMap<String, f64>,
     primary: Option<&solve::SolveProblem>,
     profile: crate::RefreshProfile,
-    call_arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: crate::SolveModelArithmetic,
 ) -> Result<
     (
         solve::SolveProblem,
@@ -77,7 +77,7 @@ pub(crate) fn lower_solve_problem(
             "the model has no variables or equations to simulate",
         ));
     }
-    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic)?;
+    let mut lowered = lower_layout_with_arithmetic(view, arithmetic)?;
     lowered.refresh_profile = profile;
     lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
         profile,
@@ -129,9 +129,7 @@ pub(crate) fn lower_solve_problem(
         discrete,
         events,
         clocks: clocks.partition,
-        // One arithmetic for the problem: its rows are evaluated in the
-        // profile the compile request issued for its calls.
-        row_arithmetic: pure_calls.arithmetic(),
+        row_arithmetic: arithmetic.rows,
     };
     solve::validate_problem_call_references(&problem, &pure_calls)?;
     crate::proven_tearing::retear_unproven_blocks(&mut problem).map_err(eval_error)?;
@@ -191,7 +189,14 @@ pub(crate) fn lower_fmi_dae_mode(
     } = prepared;
     let failed = |error: LowerError| solve::fmi::FmiDaeModeError::new(error.to_string());
     let profile = crate::RefreshProfile::Scalar;
-    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic).map_err(failed)?;
+    let mut lowered = lower_layout_with_arithmetic(
+        view,
+        crate::SolveModelArithmetic {
+            rows: problem.row_arithmetic,
+            calls: call_arithmetic,
+        },
+    )
+    .map_err(failed)?;
     lowered.refresh_profile = profile;
     lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
         profile,
