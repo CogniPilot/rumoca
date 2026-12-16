@@ -82,6 +82,9 @@ impl SolveVisitor for CarryCollector {
 /// a borrowed result must pass it as a conditional capture, whose ABI only
 /// needs a read-only address. Fold transitions may share input and output
 /// buffers, so no output store may occur between the fold and its last reader.
+/// In the eligible FMI C render mode, output-homed registers still have private
+/// backing, with publication in the epilogue. The renderer excludes this plan
+/// from carry-edit and private or bound output modes that can write early.
 fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
     let mut plan = DeferredFoldCarries::default();
     if !body.operations().iter().any(|issued| {

@@ -203,6 +203,57 @@ fn deferred_seed_keeps_the_empty_result_and_materializes_before_edits() {
     check_generated_seed(&families, workspace_bytes);
 }
 
+#[test]
+fn deferred_seed_and_early_output_render_modes_are_mutually_exclusive() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        guarded_update(table)?;
+        Ok(())
+    })
+    .unwrap();
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let body = &families.owners()[0]["body"];
+    let (store, output) = body["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(index, issued)| (index, &issued["operation"]))
+        .find(|(_, op)| op["operation"] == "store")
+        .unwrap();
+    let carry = serde_json::json!({
+        "slot": output["slot"], "store": store, "output": 0,
+        "change": { "kind": "direct", "registers": [output["source"]], "conditionals": [] }
+    });
+    let mut env = crate::codegen::create_environment();
+    env.add_template(
+        "output_modes",
+        r#"{% from "fmi-typed-functions.jinja" import definition %}
+{{ definition(body, "test_body", carries=carries, private_outputs=private, bound_outputs=bound) }}"#,
+    )
+    .unwrap();
+    for (carries, private, bound) in [
+        (vec![], false, false),
+        (vec![carry], false, false),
+        (vec![], true, false),
+        (vec![], false, true),
+    ] {
+        let deferred_expected = carries.is_empty() && !private && !bound;
+        let source = env
+            .get_template("output_modes")
+            .unwrap()
+            .render(minijinja::context! { body, carries, private, bound })
+            .unwrap();
+        assert_eq!(
+            source.contains("memcpy(carry"),
+            deferred_expected,
+            "{source}"
+        );
+    }
+}
+
 fn check_generated_seed(families: &PureCallFamilies, workspace_bytes: usize) {
     let mut env = crate::codegen::create_environment();
     let emit = EMIT.replace(
