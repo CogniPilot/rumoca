@@ -113,11 +113,20 @@ both inner products first.</p>
     output Real principalOrientation[size(position, 1), 4];
   algorithm
     for body in 1:size(position, 1) loop
-      center[body, :] := position[body, :] + rotateVector(orientation[body, :], localCenter[body, :],
-        roundFirstXSquare = false, roundScaledVector = false);
+      center[body, :] := transformPoint(position[body, :], orientation[body, :], localCenter[body, :]);
       principalOrientation[body, :] := multiplyQuaternion(orientation[body, :], localOrientation[body, :]);
     end for;
   end inertialFrames;
+
+  function transformPoint "Transform a body-fixed point into the world frame"
+    input Real position[3];
+    input Real orientation[4] "Scalar-first body quaternion";
+    input Real local[3];
+    output Real world[3];
+  algorithm
+    world := position + rotateVector(orientation, local,
+      roundFirstXSquare = false, roundScaledVector = false);
+  end transformPoint;
 
   function axisAngle "Form a scalar-first quaternion from a unit axis and half angle"
     input Real axis[3];

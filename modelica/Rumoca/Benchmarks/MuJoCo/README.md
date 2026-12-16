@@ -42,6 +42,13 @@ include the Jacobian, row velocities, reference accelerations, and
 inverse regularization. The replay takes the contact geometry and
 applied joint forces as inputs.
 
+[`WarpPlaneSphereEulerCuda`](Examples/WarpPlaneSphereEulerCuda.mo) runs the
+MicroDuck benchmark from joint state, a servo action, and the fixed model
+and resolved contact-pair parameters. It computes the applied forces,
+detects contact between a fixed plane and the attached sphere, and
+advances the state and simulation time. Use nominal damping 0.053 and
+stop damping 0.9 for the reference servo.
+
 Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
 and set these entries in its `target.toml`.
 
@@ -74,7 +81,9 @@ the corresponding Warp capture. Report the CUDA architecture and toolchain
 with the result, since the approximation instructions are device-dependent.
 For the Euler replays, set `fixture` to `WarpDenseEulerCuda`,
 `WarpSpatialEulerCuda`, `WarpFrameEulerCuda`, `WarpPositionEulerCuda`,
-or `WarpContactEulerCuda`.
+`WarpContactEulerCuda`, or `WarpPlaneSphereEulerCuda`.
 In a chained check, feed the preceding generated position, velocity, and
 acceleration back as the next state and warm start. Supply the freshly
-prepared inputs for the selected replay at each step.
+prepared inputs for the selected replay at each step. For the plane and
+sphere fixture, also feed back the simulation time and supply the next
+recorded action.
