@@ -15,16 +15,18 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
     input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3], inverseWeight[17];
     input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
     input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
-    input Real margin, gap, friction[2], solref[2], solimp[5], impedanceRatio;
+    input Real margin, gap, friction[5], solref[2], solimp[5], impedanceRatio;
     input Real tolerance, searchTolerance, stepSize, simulationTime;
-    input Integer frameAlignment[17], sphereBody, sphereAlignment;
+    input Integer frameAlignment[17], sphereBody, sphereAlignment, contactDimension;
     input Integer iterationLimit, evaluationLimit;
     input Boolean collisionEnabled, referenceSafe, implicitDamping;
     output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
     output Integer contactCount, activeRows;
-    output Real jacobian[4, 21], rowVelocity[4], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    output Real jacobian[PyramidalContact.rowCount(contactDimension), 21];
+    output Real rowVelocity[size(jacobian, 1)], referenceAcceleration[size(jacobian, 1)];
+    output Real inverseRegularization[size(jacobian, 1)], regularization[size(jacobian, 1)];
     output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
-    output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+    output Real smoothResidual[size(jacobian, 1)], acceleration[21], force[size(jacobian, 1)], generalizedForce[21];
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   protected
@@ -50,19 +52,19 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
       contactFrame := zeros(3, 3);
     end if;
     contactActive := contactCount > 0 and distance < margin;
-    activeRows := if contactActive then 4 else 0;
+    activeRows := if contactActive then size(jacobian, 1) else 0;
     if contactActive then
       (jacobian, rowVelocity, referenceAcceleration, inverseRegularization, regularization) :=
         PyramidalContact.assemble(axes, velocity, Layout.bodyAffects[1, :], Layout.bodyAffects[sphereBody, :],
           center[1, :], center[Layout.bodyRoot[sphereBody], :], contactPoint, contactFrame, distance, margin,
           friction, solref, solimp, impedanceRatio, inverseWeight[1], inverseWeight[sphereBody], stepSize,
-          referenceSafe);
+          referenceSafe, contactDimension);
     else
-      jacobian := zeros(4, 21);
-      rowVelocity := zeros(4);
-      referenceAcceleration := zeros(4);
-      inverseRegularization := zeros(4);
-      regularization := zeros(4);
+      jacobian := zeros(size(jacobian, 1), 21);
+      rowVelocity := zeros(size(jacobian, 1));
+      referenceAcceleration := zeros(size(jacobian, 1));
+      inverseRegularization := zeros(size(jacobian, 1));
+      regularization := zeros(size(jacobian, 1));
     end if;
     (smoothResidual, acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) :=
       NativeEulerReplay.advance(position, velocity, previous, damping, mass, factor, inverseDiagonal, smoothForce,
@@ -77,18 +79,23 @@ model NativePlaneSphereEuler "MicroDuck native Euler benchmark with a fixed plan
   input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3], inverseWeight[17];
   input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
   input Real planePosition[3], planeOrientation[4], sphereOffset[3], radius;
-  input Real margin, gap, friction[2], solref[2], solimp[5], impedanceRatio;
+  input Real margin, gap, friction[5], solref[2], solimp[5], impedanceRatio;
   input Real tolerance, searchTolerance, stepSize, simulationTime;
   input Integer frameAlignment[17], sphereAlignment;
   parameter Integer sphereBody(min = 2, max = 17) = 7 annotation(Evaluate = true);
+  parameter Integer contactDimension = 3 "MuJoCo contact dimension, one of 1, 3, 4, or 6"
+    annotation(Evaluate = true);
+  final parameter Integer rows = Rumoca.Benchmarks.MuJoCo.Native.PyramidalContact.rowCount(contactDimension)
+    annotation(Evaluate = true);
   parameter Integer iterationLimit = 24 annotation(Evaluate = true);
   parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
   input Boolean collisionEnabled(start = false), referenceSafe(start = true), implicitDamping(start = true);
   output Real sphereCenter[3], distance, contactPoint[3], contactFrame[3, 3];
   output Integer contactCount, activeRows;
-  output Real jacobian[4, 21], rowVelocity[4], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+  output Real jacobian[rows, 21], rowVelocity[rows], referenceAcceleration[rows];
+  output Real inverseRegularization[rows], regularization[rows];
   output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
-  output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+  output Real smoothResidual[rows], acceleration[21], force[rows], generalizedForce[21];
   output Integer iterations;
   output Real nextPosition[22], nextVelocity[21], nextTime;
 protected
@@ -106,7 +113,7 @@ equation
         sample(planePosition), sample(planeOrientation), sample(sphereOffset), sample(radius), sample(margin),
         sample(gap), sample(friction), sample(solref), sample(solimp), sample(impedanceRatio),
         sample(tolerance), sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
-        sphereBody, sample(sphereAlignment), iterationLimit, evaluationLimit, sample(collisionEnabled),
+        sphereBody, sample(sphereAlignment), contactDimension, iterationLimit, evaluationLimit, sample(collisionEnabled),
         sample(referenceSafe), sample(implicitDamping));
   end when;
 end NativePlaneSphereEuler;

@@ -1,39 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
-package PyramidalContact "Native dense dimension-three rigid contact rows"
+package PyramidalContact "Native dense frictionless and pyramidal rigid contact rows"
   constant Real minimumValue = 1e-15;
   constant Real minimumFriction = 1e-5;
   constant Real minimumImpedance = 0.0001;
   constant Real maximumImpedance = 0.9999;
 
-  function jacobian "Project noncommon ancestor axes onto the four cone edges"
+  function rowCount "Count the rows in a frictionless or pyramidal contact"
+    input Integer dimension "MuJoCo contact dimension, one of 1, 3, 4, or 6";
+    output Integer rows;
+  algorithm
+    assert(dimension == 1 or dimension == 3 or dimension == 4 or dimension == 6,
+      "MuJoCo contact dimension must be 1, 3, 4, or 6");
+    rows := if dimension == 1 then 1 else 2*(dimension - 1);
+  end rowCount;
+
+  function jacobian "Project noncommon ancestor axes onto the normal or cone edges"
     input Real axes[:, 6];
     input Boolean firstAffects[size(axes, 1)];
     input Boolean secondAffects[size(axes, 1)];
     input Real firstOffset[3], secondOffset[3];
     input Real frame[3, 3];
-    input Real friction[2];
-    output Real J[4, size(axes, 1)];
+    input Real friction[5];
+    input Integer dimension;
+    output Real J[rowCount(dimension), size(axes, 1)];
   protected
     Real offset[3];
     Real column[3];
+    Real angularColumn[3];
     Real localColumn[3];
+    Real projected;
+    Real coefficient;
   algorithm
-    J := zeros(4, size(axes, 1));
+    J := zeros(size(J, 1), size(axes, 1));
     for coordinate in 1:size(axes, 1) loop
       if firstAffects[coordinate] <> secondAffects[coordinate] then
         offset := if secondAffects[coordinate] then secondOffset else firstOffset;
-        column := axes[coordinate, 4:6] + SpatialGeometry.crossProduct(axes[coordinate, 1:3], offset);
+        angularColumn := axes[coordinate, 1:3];
+        column := axes[coordinate, 4:6] + SpatialGeometry.crossProduct(angularColumn, offset);
         if firstAffects[coordinate] then
           column := column*(-1);
+          angularColumn := angularColumn*(-1);
         end if;
-        localColumn := BLAS.multiply3(frame, column);
-        J[:, coordinate] := {
-          localColumn[1] + localColumn[2]*friction[1],
-          localColumn[1] + localColumn[2]*(-friction[1]),
-          localColumn[1] + localColumn[3]*friction[2],
-          localColumn[1] + localColumn[3]*(-friction[2])};
+        if dimension == 1 then
+          J[1, coordinate] := BLAS.dot3(frame[1, :], column);
+        else
+          localColumn := BLAS.multiply3(frame, column);
+          for tangent in 1:dimension - 1 loop
+            projected := if tangent <= 2 then localColumn[tangent + 1] else
+              BLAS.dot3(frame[tangent - 2, :], angularColumn);
+            coefficient := friction[tangent];
+            J[2*tangent - 1, coordinate] := localColumn[1] + projected*coefficient;
+            J[2*tangent, coordinate] := localColumn[1] + projected*(-coefficient);
+          end for;
+        end if;
       end if;
     end for;
   end jacobian;
@@ -85,7 +106,7 @@ package PyramidalContact "Native dense dimension-three rigid contact rows"
     value := if exponent == 1 then base else if exponent == 2 then base*base else base^exponent;
   end power;
 
-  function rowParameters "Compute common spring, damping and regularization for the four edges"
+  function rowParameters "Compute common spring, damping and regularization for the contact rows"
     input Real rawReference[2];
     input Real rawImpedance[5];
     input Real friction "First, clamped tangential coefficient";
@@ -94,6 +115,7 @@ package PyramidalContact "Native dense dimension-three rigid contact rows"
     input Real error;
     input Real stepSize;
     input Boolean referenceSafe;
+    input Boolean frictional;
     output Real stiffness, damping, weight, regularization;
   protected
     Real reference[2];
@@ -123,46 +145,54 @@ package PyramidalContact "Native dense dimension-three rigid contact rows"
       damping := -reference[2]/max(minimumValue, dmax);
     end if;
     weight := impedance(imp, error);
-    diagonal := translationalInverseWeight + friction*friction*translationalInverseWeight;
-    normalRegularization := max(minimumValue, (1 - weight)*diagonal/weight);
-    effectiveFriction := if impedanceRatio == 1 then friction else
-      friction*sqrt((normalRegularization/max(minimumValue, impedanceRatio))/normalRegularization);
-    regularization := 2*effectiveFriction*effectiveFriction*normalRegularization;
+    if frictional then
+      diagonal := translationalInverseWeight + friction*friction*translationalInverseWeight;
+      normalRegularization := max(minimumValue, (1 - weight)*diagonal/weight);
+      effectiveFriction := if impedanceRatio == 1 then friction else
+        friction*sqrt((normalRegularization/max(minimumValue, impedanceRatio))/normalRegularization);
+      regularization := 2*effectiveFriction*effectiveFriction*normalRegularization;
+    else
+      regularization := max(minimumValue, (1 - weight)*translationalInverseWeight/weight);
+    end if;
   end rowParameters;
 
-  function assemble "Build four active contact rows and their reference acceleration"
+  function assemble "Build the active contact rows and their reference acceleration"
     input Real axes[:, 6];
     input Real velocity[size(axes, 1)];
     input Boolean firstAffects[size(axes, 1)];
     input Boolean secondAffects[size(axes, 1)];
     input Real firstCenter[3], secondCenter[3], point[3], frame[3, 3];
     input Real distance, margin;
-    input Real rawFriction[2], solref[2], solimp[5], impedanceRatio;
+    input Real rawFriction[5], solref[2], solimp[5], impedanceRatio;
     input Real firstInverseWeight, secondInverseWeight, stepSize;
     input Boolean referenceSafe;
-    output Real J[4, size(axes, 1)];
-    output Real rowVelocity[4], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    input Integer dimension;
+    output Real J[rowCount(dimension), size(axes, 1)];
+    output Real rowVelocity[size(J, 1)], referenceAcceleration[size(J, 1)];
+    output Real inverseRegularization[size(J, 1)], regularization[size(J, 1)];
   protected
-    Real friction[2];
+    Real friction[5];
     Real stiffness, damping, weight, rowRegularization;
     Real error;
   algorithm
-    friction := {max(minimumFriction, rawFriction[1]), max(minimumFriction, rawFriction[2])};
-    J := jacobian(axes, firstAffects, secondAffects, point - firstCenter, point - secondCenter, frame, friction);
+    friction := {max(minimumFriction, rawFriction[i]) for i in 1:size(rawFriction, 1)};
+    J := jacobian(axes, firstAffects, secondAffects, point - firstCenter, point - secondCenter, frame,
+      friction, dimension);
     rowVelocity := BLAS.multiply(J, velocity);
     error := distance - margin;
     (stiffness, damping, weight, rowRegularization) := rowParameters(solref, solimp,
-      friction[1], impedanceRatio, (0 + firstInverseWeight) + secondInverseWeight, error, stepSize, referenceSafe);
-    for row in 1:4 loop
+      friction[1], impedanceRatio, (0 + firstInverseWeight) + secondInverseWeight, error, stepSize,
+      referenceSafe, dimension > 1);
+    for row in 1:size(J, 1) loop
       referenceAcceleration[row] := -damping*rowVelocity[row]
         - stiffness*weight*(error + 0.0*rowVelocity[row]);
     end for;
-    regularization := fill(rowRegularization, 4);
-    inverseRegularization := fill(1/rowRegularization, 4);
+    regularization := fill(rowRegularization, size(J, 1));
+    inverseRegularization := fill(1/rowRegularization, size(J, 1));
   end assemble;
 
   annotation(Documentation(info = "<html>
-<p>Follows the dense, single-body-per-side pyramidal path and
+<p>Follows the dense, single-body-per-side frictionless and pyramidal paths and
 non-metric reference constraint in
 <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_core_constraint.c\">MuJoCo 4.1.0</a>.
 The caller supplies the resolved material, body ancestry and inverse

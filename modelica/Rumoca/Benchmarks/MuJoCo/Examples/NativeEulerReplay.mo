@@ -9,11 +9,12 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
 
     input Real position[22], velocity[21], previous[21], damping[21];
     input Real mass[156], factor[156], inverseDiagonal[21], smoothForce[21], smoothAcceleration[21];
-    input Real jacobian[4, 21], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    input Real jacobian[:, 21], referenceAcceleration[size(jacobian, 1)];
+    input Real inverseRegularization[size(jacobian, 1)], regularization[size(jacobian, 1)];
     input Real tolerance, searchTolerance, stepSize, simulationTime;
     input Integer iterationLimit, evaluationLimit;
     input Boolean contactActive, implicitDamping;
-    output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+    output Real smoothResidual[size(jacobian, 1)], acceleration[21], force[size(jacobian, 1)], generalizedForce[21];
     output Integer iterations;
     output Real nextPosition[22], nextVelocity[21], nextTime;
   algorithm
@@ -24,9 +25,9 @@ model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramid
         previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
         tolerance, searchTolerance, iterationLimit, evaluationLimit);
     else
-      smoothResidual := zeros(4);
+      smoothResidual := zeros(size(jacobian, 1));
       acceleration := smoothAcceleration;
-      force := zeros(4);
+      force := zeros(size(jacobian, 1));
       generalizedForce := zeros(21);
       iterations := 0;
     end if;

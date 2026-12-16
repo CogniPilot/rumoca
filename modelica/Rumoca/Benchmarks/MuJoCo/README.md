@@ -36,12 +36,15 @@ constraints or the four prepared rows of the MicroDuck pyramidal contact.
 It computes the smooth constraint residual, solves for acceleration and
 constraint forces, and advances the joint state and simulation time.
 
-`NativePlaneSphereEuler` takes the fixed plane, attached sphere, and
+[`NativePlaneSphereEuler`](Examples/NativePlaneSphereEuler.mo) takes the fixed plane, attached sphere, and
 resolved contact material as inputs. It detects the contact and assembles
-its dense pyramidal rows before running the same Newton and Euler step.
-It publishes the contact frame and point, row count, Jacobian, row
-velocities, reference accelerations, and regularization. Contacts inside
-the gap appear in the contact count and contribute zero rows.
+its dense frictionless or pyramidal rows before running the same Newton
+and Euler step. Set the structural parameter `contactDimension` to
+MuJoCo's `condim` of 1, 3, 4, or 6. These settings produce one normal
+row or four, six, or ten pyramidal rows at contact. The fixture publishes
+the contact frame and point, row count, Jacobian, row velocities,
+reference accelerations, and regularization. Contacts inside the gap
+appear in the contact count and contribute zero rows.
 
 Export these fixtures with the default `fmi3` target. For bit-pattern
 comparison with native MuJoCo 4.1.0, compile the sources with
