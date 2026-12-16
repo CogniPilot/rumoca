@@ -7,6 +7,12 @@ use rumoca_ir_solve as solve;
 
 use super::{EnvironmentLayout, ExpressionLowerer, LoweredValue, ModelCoordinateKey};
 
+pub(super) struct BranchEnvironment<'dae> {
+    pub(super) expressions: Vec<dae::ExprId<'dae>>,
+    pub(super) enclosing_outputs: Vec<dae::FunctionDefinitionView<'dae>>,
+    pub(super) scope: dae::FunctionScopeView<'dae>,
+}
+
 #[derive(Default)]
 struct EnvironmentRequirements<'dae> {
     model_coordinates: HashSet<ModelCoordinateKey<'dae>>,
@@ -130,7 +136,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
 
     pub(super) fn capture_environment_for_branches(
         &mut self,
-        branches: &[(Vec<dae::ExprId<'dae>>, dae::FunctionScopeView<'dae>)],
+        branches: &[BranchEnvironment<'dae>],
     ) -> Result<
         (
             Vec<solve::ProgramRegister<'program>>,
@@ -139,9 +145,16 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         solve::SolveProgramConstructionError,
     > {
         let mut requirements = EnvironmentRequirements::default();
-        for (expressions, scope) in branches {
-            let branch =
-                self.environment_requirements(expressions.iter().copied(), Some(*scope), false)?;
+        for branch in branches {
+            for &definition in &branch.enclosing_outputs {
+                self.function_definition_value(definition)?;
+                requirements.values.insert(definition.id());
+            }
+            let branch = self.environment_requirements(
+                branch.expressions.iter().copied(),
+                Some(branch.scope),
+                false,
+            )?;
             requirements
                 .model_coordinates
                 .extend(branch.model_coordinates);

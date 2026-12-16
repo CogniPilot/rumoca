@@ -46,6 +46,7 @@ fn overwritten_first_result<'dae>(
     model: &mut dae::DaeConstruction<'dae>,
     real: dae::ValueTypeId<'dae>,
     child: dae::FunctionId<'dae>,
+    hold_fallback: bool,
     at: dae::DaeProvenance,
 ) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
     model
@@ -71,23 +72,29 @@ fn overwritten_first_result<'dae>(
                     f.assign_all(&mut body, &[(output, tuple[0]), (saved, tuple[1])], at)
                 })?;
                 let saved = model.functions(|f| f.read(&body, saved, at))?;
-                let (left, right) = model.expressions(|e| {
+                let (left, right, guard, message) = model.expressions(|e| {
                     let one = e.at(at).literal(dae::DaeLiteral::Real(1.0))?;
                     Ok((
                         e.at(at).binary(dae::BinaryOperator::Add, saved, one)?,
                         e.at(at).binary(dae::BinaryOperator::Subtract, saved, one)?,
+                        e.at(at).binary(dae::BinaryOperator::Greater, saved, one)?,
+                        e.at(at)
+                            .literal(dae::DaeLiteral::String("updated branch input".into()))?,
                     ))
                 })?;
                 model.functions(|f| {
-                    let body = crate::tests::scoped_assignment_body(
-                        f,
-                        body,
-                        &[output],
-                        &[condition],
-                        &[vec![left]],
-                        &[right],
-                        at,
-                    )?;
+                    let (mut branch, finish) = f.begin_branch(body, at)?;
+                    if hold_fallback {
+                        f.assertion(&mut branch, guard, message, at)?;
+                    }
+                    f.assign_all(&mut branch, &[(output, left)], at)?;
+                    let (body, taken) = f.finish_branch(finish, branch)?;
+                    let (mut branch, finish) = f.begin_branch(body, at)?;
+                    if !hold_fallback {
+                        f.assign_all(&mut branch, &[(output, right)], at)?;
+                    }
+                    let (mut body, fallback) = f.finish_branch(finish, branch)?;
+                    f.finish_conditional(&mut body, vec![(condition, taken)], fallback, at)?;
                     f.define(body, at)
                 })
             },
@@ -97,6 +104,15 @@ fn overwritten_first_result<'dae>(
 
 #[test]
 fn prebranch_asserting_tuple_survives_overwritten_first_result() {
+    check_prebranch_tuple(false, 0.0);
+}
+
+#[test]
+fn prebranch_asserting_tuple_is_captured_by_a_branch_that_keeps_its_value() {
+    check_prebranch_tuple(true, 1.0);
+}
+
+fn check_prebranch_tuple(hold_fallback: bool, expected_fallback: f64) {
     let mut sources = SourceMap::new();
     let source = sources.add(
         "prebranch_tuple.mo",
@@ -106,7 +122,7 @@ fn prebranch_asserting_tuple_survives_overwritten_first_result() {
     let model = dae::Dae::construct(sources, |model| {
         let real = model.types(|t| t.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
         let child = checked_pair(model, real, at)?;
-        let parent = overwritten_first_result(model, real, child, at)?;
+        let parent = overwritten_first_result(model, real, child, hold_fallback, at)?;
         model.expressions(|e| {
             let input = e.at(at).literal(dae::DaeLiteral::Real(3.0))?;
             e.at(at).call(parent, 0, [input])
@@ -130,7 +146,7 @@ fn prebranch_asserting_tuple_survives_overwritten_first_result() {
         1,
         "the shared tuple belongs in the authored parent scope"
     );
-    for (input, expected) in [(3.0_f64, 4.0_f64), (1.0, 0.0)] {
+    for (input, expected) in [(3.0_f64, 4.0_f64), (1.0, expected_fallback)] {
         let argument = rumoca_eval_solve::TypedValue::construct(
             solve::SolveValueType::scalar(solve::SolveScalarType::real(arithmetic_profile())),
             vec![solve::SolveValueKind::Real64(input.to_bits())],

@@ -6,6 +6,7 @@ pub(super) use assigned::{StateKey, bind_states};
 use std::collections::BTreeSet;
 
 use super::assertions::{BranchStatements, ConditionalStatements, statement_roots};
+use super::captures::BranchEnvironment;
 use super::*;
 
 #[derive(Clone)]
@@ -63,7 +64,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .unissued_assertion_slots(
                 requirements
                     .iter()
-                    .flat_map(|(roots, _)| roots.iter().copied()),
+                    .flat_map(|branch| branch.expressions.iter().copied()),
             )
             .into_iter()
             .collect::<BTreeSet<_>>();
@@ -155,22 +156,22 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         &self,
         plan: &ScopedConditionalPlan<'dae>,
         first: usize,
-    ) -> Result<
-        Vec<(Vec<dae::ExprId<'dae>>, dae::FunctionScopeView<'dae>)>,
-        solve::SolveProgramConstructionError,
-    > {
+    ) -> Result<Vec<BranchEnvironment<'dae>>, solve::SolveProgramConstructionError> {
         plan.source.branches[first..]
             .iter()
             .chain(std::iter::once(&plan.source.fallback))
             .map(|source| {
-                let mut roots = statement_roots(source.branch.statements(), &|owner, value| {
-                    self.assigned_values.contains_key(&(owner, value))
-                });
+                let scope = source.branch.body_scope();
+                let mut expressions =
+                    statement_roots(source.branch.statements(), &|owner, value| {
+                        self.assigned_values.contains_key(&(owner, value))
+                    });
+                let mut enclosing_outputs = Vec::new();
                 // This guard was evaluated in the parent. Only later guards
                 // belong to the false continuation; arm reads remain roots.
-                roots.extend(plan.conditions.iter().skip(first + 1).copied());
+                expressions.extend(plan.conditions.iter().skip(first + 1).copied());
                 for index in source.assertions.clone() {
-                    roots.extend(
+                    expressions.extend(
                         self.direct_assertions[index]
                             .message_values
                             .iter()
@@ -178,16 +179,33 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     );
                 }
                 for definition in &plan.outputs {
-                    roots.push(
-                        self.scoped_branch_definition(
-                            source,
-                            definition.target(),
-                            plan.provenance,
-                        )?
-                        .rhs(),
-                    );
+                    let outgoing = self.scoped_branch_definition(
+                        source,
+                        definition.target(),
+                        plan.provenance,
+                    )?;
+                    // A branch can publish a definition already evaluated by
+                    // its enclosing scope. Capture that value by definition
+                    // identity, including when its RHS is a call.
+                    match scope.relation(outgoing.id()) {
+                        Some(dae::FunctionScopeRelation::Enclosing) => {
+                            enclosing_outputs.push(outgoing)
+                        }
+                        Some(dae::FunctionScopeRelation::Region) => {
+                            expressions.push(outgoing.rhs())
+                        }
+                        _ => {
+                            return Err(solve::SolveProgramConstructionError::InvalidRegion {
+                                provenance: outgoing.provenance().span(),
+                            });
+                        }
+                    }
                 }
-                Ok((roots, source.branch.body_scope()))
+                Ok(BranchEnvironment {
+                    expressions,
+                    enclosing_outputs,
+                    scope,
+                })
             })
             .collect()
     }
