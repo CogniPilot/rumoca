@@ -774,3 +774,26 @@ fn an_issued_home_that_does_not_root_at_the_carried_load_is_dropped() {
     let wire = serde_json::to_value(&program).unwrap();
     assert!(homes(&wire).is_empty(), "{:?}", homes(&wire));
 }
+
+/// A well-shaped chain whose sibling read of the carried input prints after
+/// the update that would overwrite it: the fold refuses it itself, whoever
+/// issued it, so the C never reads the overwritten cell. The carry keeps its
+/// staged copy.
+#[test]
+fn an_issued_home_with_a_read_after_its_update_is_dropped() {
+    let program = vector_fold(1, |region, carried, old, index, outputs| {
+        let value = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let again = region.load(carried, span(21))?;
+        let updated = region.update_element(old, value, &[index], span(23))?;
+        let seen = region.project_element_dynamic(again, &[index], span(22))?;
+        let one = region.constant(SolveValue::real(profile(), 1.0), span(24))?;
+        let reported = region.binary(SolveBinaryOperator::Add, seen, one, span(25))?;
+        region.store(outputs[1], reported, span(26))?;
+        region.store(outputs[0], updated, span(27))
+    });
+    let fold = fold_operation(&program);
+    assert!(program.operations()[fold].fold_homes().is_none());
+    assert_eq!(in_place(&program)[0], (fold, vec![false, true]));
+    let wire = serde_json::to_value(&program).unwrap();
+    assert!(homes(&wire).is_empty(), "{:?}", homes(&wire));
+}

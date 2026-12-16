@@ -12,7 +12,7 @@
 //! ([`solve::TypedProgramBuilder::retain_fold_homes`]), which checks their
 //! shape and keeps them.
 //!
-//! A chain qualifies when, in the transition's own layout:
+//! This pass proposes a chain when, in the transition's own layout:
 //!
 //! - its root is a load of the carried input that the C serves by naming the
 //!   carry, of the carry's exact type;
@@ -20,14 +20,12 @@
 //!   whose result is ordinary storage of its own (not named in place,
 //!   forwarded, printed at its use, or already in another register's storage
 //!   other than the first link's), and the last link is the output's one
-//!   store;
-//! - every other read of a link, wherever the C prints it, comes no later
-//!   than the update that overwrites that link's storage; a conditional that
-//!   captures a link may pass it through under the carry's name, so it is not
-//!   admitted;
-//! - every other load of the carried input prints by the first update, and so
-//!   does every read of such a load the C serves by naming the carry: the
-//!   first update now writes the carry those reads would see.
+//!   store.
+//!
+//! The fold then keeps the chain only if its reads print in time (see
+//! [`solve::TypedProgramBuilder::retain_fold_homes`]): no read of a link
+//! after the update that overwrites it, and no other read of the carried
+//! input after the first update.
 //!
 //! An element update checks its coordinates before it writes, so a fault
 //! leaves the earlier cells of the carry as they were; the carry is private
@@ -73,7 +71,7 @@ fn homes(transition: &TypedProgram) -> Vec<Option<SolveFoldHome>> {
         .collect()
 }
 
-/// What the admission checks read about one carried output of a transition.
+/// What the chain search reads about one carried output of a transition.
 struct Transition<'a> {
     program: &'a TypedProgram,
     facts: &'a SolvePrintFacts<'a>,
@@ -87,9 +85,10 @@ impl Transition<'_> {
         }
         let (store, last) = self.facts.output_store(self.output)?;
         let (root, links) = self.chain(carried, store, last)?;
-        (self.links_read_in_time(root, &links, store)
-            && self.other_loads_read_in_time(root, &links))
-        .then(|| SolveFoldHome::new(root, links.iter().map(|(_, register)| *register).collect()))
+        Some(SolveFoldHome::new(
+            root,
+            links.iter().map(|(_, register)| *register).collect(),
+        ))
     }
 
     /// Whether `read` is a slot holding the carried input.
@@ -98,14 +97,6 @@ impl Transition<'_> {
             == Some(&SolveSlotPlacement::Argument {
                 argument: self.output,
             })
-    }
-
-    /// A conditional may pass a captured register through under its name.
-    fn conditional(&self, operation: usize) -> bool {
-        matches!(
-            self.program.operations()[operation].operation(),
-            SolveOperation::Conditional { .. } | SolveOperation::AssignedConditional { .. }
-        )
     }
 
     /// The chain from the carried load to the stored result `last`: the root
@@ -171,70 +162,6 @@ impl Transition<'_> {
                     .is_some_and(|shared| shared != first.index())
             });
         (!shared_elsewhere).then_some((root, links))
-    }
-
-    /// Every read of a chain register other than the next link's update
-    /// prints no later than that update, and no conditional captures one.
-    /// The last link is read last, by its output store.
-    fn links_read_in_time(
-        &self,
-        root: SolveRegisterId,
-        links: &[(usize, SolveRegisterId)],
-        store: usize,
-    ) -> bool {
-        let facts = self.facts;
-        let chain: Vec<SolveRegisterId> = std::iter::once(root)
-            .chain(links.iter().map(|(_, register)| *register))
-            .collect();
-        chain.iter().enumerate().all(|(position, register)| {
-            let overwrite = links.get(position).map(|(update, _)| *update);
-            let is_last = position + 1 == chain.len();
-            facts.printed_readers(*register).iter().all(|&reader| {
-                Some(reader) == overwrite
-                    || (reader == store && is_last)
-                    || self.read_before(reader, overwrite)
-            })
-        })
-    }
-
-    /// Whether `reader`, not a conditional, prints no later than the update
-    /// `overwrite` (if any) that overwrites what it reads.
-    fn read_before(&self, reader: usize, overwrite: Option<usize>) -> bool {
-        !self.conditional(reader)
-            && overwrite
-                .is_none_or(|update| self.facts.printed_at(reader) <= self.facts.printed_at(update))
-    }
-
-    /// Another load of the carried input reads the carry too: copied, at the
-    /// load; named in place, at each of its printed reads. All of them must
-    /// print by the first update, which now writes the carry.
-    fn other_loads_read_in_time(
-        &self,
-        root: SolveRegisterId,
-        links: &[(usize, SolveRegisterId)],
-    ) -> bool {
-        let facts = self.facts;
-        let Some(&(first, _)) = links.first() else {
-            return false;
-        };
-        let first_update = facts.printed_at(first);
-        let late =
-            |reader: usize| facts.printed_at(reader) > first_update || self.conditional(reader);
-        self.program
-            .operations()
-            .iter()
-            .enumerate()
-            .all(|(index, issued)| match issued.operation() {
-                SolveOperation::Load {
-                    slot: read,
-                    destination,
-                } if *destination != root && self.carries(*read) => {
-                    facts.printed_at(index) <= first_update
-                        && !(facts.named_in_place(*destination)
-                            && facts.printed_readers(*destination).iter().any(|&r| late(r)))
-                }
-                _ => true,
-            })
     }
 }
 
