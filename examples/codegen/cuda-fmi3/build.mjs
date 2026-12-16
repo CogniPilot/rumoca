@@ -10,6 +10,7 @@ import {checkNumericInstance} from './layout.mjs';
 import {planLaneWorkspace} from './workspace-bound.mjs';
 import {groupLaneWorkspace} from './workspace-groups.mjs';
 
+const orderedLaneStageVersion = 2;
 const [fmu, output, ...options] = process.argv.slice(2);
 const stageOption = options.find(option => option.startsWith('--ordered-lane='));
 const stageSite = stageOption?.match(/^--ordered-lane=(\d+):(\d+)$/);
@@ -126,6 +127,7 @@ if (orderedStage) {
     workspaceStorage: 'stage-workspace',
     workspaceBytesPerWorker: Math.ceil(bytes / 64) * 64,
     ...orderedStage,
+    orderedLaneStageVersion,
   };
 }
 if (workspace) {
@@ -166,7 +168,9 @@ writeFileSync(artifact('ensemble.json'), JSON.stringify({
 
 function findOrderedStage(source, site) {
   const {version, stages} = JSON.parse(readFileSync(join(source, 'rmc_ordered_lane_stages.json'), 'utf8'));
-  if (version !== 1 || !Array.isArray(stages)) throw Error('Invalid ordered lane stage manifest.');
+  if (version !== orderedLaneStageVersion || !Array.isArray(stages)) {
+    throw Error('Expected ordered lane stage manifest version ' + orderedLaneStageVersion + '. Re-export the model.');
+  }
   const stage = stages.find(stage => stage.owner === Number(site[1]) && stage.operation === Number(site[2]));
   if (!stage || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(stage.kernel)) {
     throw Error('No checked ordered lane stage at the requested site.');

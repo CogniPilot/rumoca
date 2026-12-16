@@ -25,6 +25,8 @@ The output directory contains an architecture-specific `ensemble.cubin` and an `
 A Binary32 export with `device_arithmetic = "nvptx-f32"` lists checked stages in
 `sources/rmc_ordered_lane_stages.json` when the Solve pass proves an ordered
 Map and reduction. Build the stage identified by its owner and operation.
+The adapter requires source manifest version 2 and records it as
+`orderedLaneStageVersion` in `ensemble.json`.
 
 ```sh
 node "$example/build.mjs" EXTRACTED_FMU OUTPUT_DIRECTORY --ordered-lane=OWNER:OPERATION

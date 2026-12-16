@@ -155,6 +155,7 @@ end OrderedLaneStage;
         .find(|file| file.path == manifest_path)
         .unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&stages.content).unwrap();
+    assert_eq!(manifest["version"], 2);
     let [stage] = manifest["stages"].as_array().unwrap().as_slice() else {
         panic!("expected one checked stage");
     };
@@ -164,6 +165,7 @@ end OrderedLaneStage;
     assert_eq!(stage["columns"], 2);
     assert_eq!(stage["orderedFaults"], true);
     assert_eq!(stage["captures"].as_array().unwrap().len(), 2);
+    assert_eq!(stage["captures"][0]["cType"], "float");
     let integer = &stage["captures"][1];
     assert_eq!(integer["cType"], "int64_t");
     assert_eq!(
