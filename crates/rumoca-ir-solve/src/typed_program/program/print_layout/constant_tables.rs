@@ -168,6 +168,9 @@ fn reads_without_taking_storage(op: &SolveOperation, register: SolveRegisterId) 
         | SolveOperation::ProjectSlice { aggregate, .. }
         | SolveOperation::ProjectView { aggregate, .. }
         | SolveOperation::SelectElement { aggregate, .. } => *aggregate == register,
+        // Typed callees borrow arguments. Only their distinct result registers
+        // receive writes, even when a callee updates its own copy of an input.
+        SolveOperation::Call { .. } => true,
         SolveOperation::Map { captures, .. } => captures.contains(&register),
         SolveOperation::Fold {
             initial, captures, ..
