@@ -96,7 +96,10 @@ pub(super) fn plan(
                     SolveOperation::Call { .. }
                     | SolveOperation::Conditional { .. }
                     | SolveOperation::AssignedConditional { .. }
-                    | SolveOperation::Fold { .. },
+                    | SolveOperation::Fold { .. }
+                    | SolveOperation::UpdateElement { .. }
+                    | SolveOperation::UpdateSlice { .. }
+                    | SolveOperation::UpdateView { .. },
                     SolveRegisterPlacement::Frame { .. },
                 ) => false,
                 // Returning an argument without staging requires private

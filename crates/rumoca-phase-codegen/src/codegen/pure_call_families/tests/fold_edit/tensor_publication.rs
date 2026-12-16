@@ -57,17 +57,19 @@ fn publication_table() -> solve::SolvePureCallTable {
     .unwrap()
 }
 
-#[test]
-fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases() {
-    let table = publication_table();
-    let families = PureCallFamilies::new(&table).unwrap();
+fn publication_source(table: &solve::SolvePureCallTable) -> String {
+    let families = PureCallFamilies::new(table).unwrap();
     let mut env = crate::codegen::create_environment();
     env.add_template("tensor_publication", EMIT).unwrap();
-    let mut source = env
-        .get_template("tensor_publication")
+    env.get_template("tensor_publication")
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases() {
+    let mut source = publication_source(&publication_table());
     let direct_publications = source
         .lines()
         .filter(|line| line.contains("memcpy(RMC_TYPED_OUTPUT(out[0], double), r"))
@@ -115,4 +117,70 @@ int main(void) {
         &source,
         &["-O2", "-Wrestrict"],
     );
+}
+
+#[test]
+fn a_conditional_update_builds_into_private_result_storage() {
+    let at = span(1);
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1663),
+            vec![vector(), integer, boolean],
+            vec![solve::SolvePureCallOutput::result(vector())],
+            at,
+            |b, inputs, outputs| {
+                let original = b.load(inputs[0], at)?;
+                let index = b.load(inputs[1], at)?;
+                let patch = b.load(inputs[2], at)?;
+                let result = b.conditional(
+                    patch,
+                    &[original, index],
+                    vec![vector()],
+                    at,
+                    |r, inputs, outputs| {
+                        let original = r.load(inputs[0], at)?;
+                        let index = r.load(inputs[1], at)?;
+                        let first = r.project_element(original, vec![0], at)?;
+                        let updated = r.update_element(original, first, &[index], at)?;
+                        r.store(outputs[0], updated, at)
+                    },
+                    |r, inputs, outputs| {
+                        let original = r.load(inputs[0], at)?;
+                        r.store(outputs[0], original, at)
+                    },
+                )?;
+                b.store(outputs[0], result[0], at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut source = publication_source(&table);
+    assert_eq!(
+        source
+            .matches("(*)[3])RMC_TYPED_OUTPUT(out[0], double)")
+            .count(),
+        1,
+        "{source}"
+    );
+    source.push_str(
+        r#"
+int main(void) {
+    double index=2, patch=1, storage[]={2,3,5};
+    const double* args[]={storage,&index,&patch};
+    assert(rumoca_scalar_pure_0(args,storage,NULL)==0);
+    assert(memcmp(storage,(double[]){2,2,5},sizeof(storage))==0);
+    index=4;
+    assert(rumoca_scalar_pure_0(args,storage,NULL)!=0);
+    assert(memcmp(storage,(double[]){2,2,5},sizeof(storage))==0);
+    patch=0;
+    assert(rumoca_scalar_pure_0(args,storage,NULL)==0);
+    assert(memcmp(storage,(double[]){2,2,5},sizeof(storage))==0);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-Wrestrict"]);
 }
