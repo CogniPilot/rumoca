@@ -70,34 +70,63 @@ fn deferred_seed_keeps_the_empty_result_and_materializes_before_edits() {
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
-    families
+    let frames = families
         .link_demands(&table, [], Default::default())
         .unwrap();
+    let workspace_bytes = table.host_workspace_bytes(&frames).unwrap();
+    assert!(workspace_bytes > 0);
+    check_generated_seed(&families, 0);
+    check_generated_seed(&families, workspace_bytes);
+}
+
+fn check_generated_seed(families: &PureCallFamilies, workspace_bytes: usize) {
     let mut env = crate::codegen::create_environment();
-    env.add_template("deferred_seed", EMIT).unwrap();
+    let emit = EMIT.replace(
+        "{{ functions(table) }}",
+        "{{ functions(table, workspace=workspace) }}",
+    );
+    let emit = if workspace_bytes == 0 {
+        emit
+    } else {
+        format!("#define RMC_TYPED_WORKSPACE_OFFSET 0\n{emit}")
+    };
+    env.add_template("deferred_seed", &emit).unwrap();
     let mut source = env
         .get_template("deferred_seed")
         .unwrap()
-        .render(minijinja::context! { table => families.owners_value() })
+        .render(minijinja::context! {
+            table => families.owners_value(),
+            workspace => workspace_bytes > 0,
+            fmi => serde_json::json!({ "local_tensor_bytes": 0 }),
+        })
         .unwrap();
     assert!(source.contains("memcpy(carry"), "{source}");
+    if workspace_bytes > 0 {
+        assert!(source.contains("#define carry") && source.contains("#undef carry"));
+        source.push_str(&format!(
+            "\n_Alignas(64) static unsigned char workspace[{workspace_bytes}];\n\
+             #define evaluate(args, out) rumoca_scalar_pure_0(args,out,NULL,workspace)\n"
+        ));
+    } else {
+        source.push_str("\n#define evaluate(args, out) rumoca_scalar_pure_0(args,out,NULL)\n");
+    }
     source.push_str(
         r#"
 int main(void) {
     double original[]={2,3,5}, saved[]={2,3,5}, out[3];
     double bound=1, choose_new=1;
     const double *args[]={original,&bound,&choose_new};
-    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(evaluate(args,out)==0);
     assert(memcmp(out,saved,sizeof(out))==0);
     bound=3;
-    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(evaluate(args,out)==0);
     assert(out[0]==-1 && out[1]==-1 && out[2]==5);
     choose_new=0;
-    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(evaluate(args,out)==0);
     assert(memcmp(out,saved,sizeof(out))==0);
     choose_new=1;
     bound=5;
-    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    assert(evaluate(args,out)==1);
     assert(memcmp(out,saved,sizeof(out))==0);
     assert(memcmp(original,saved,sizeof(original))==0);
     return 0;
