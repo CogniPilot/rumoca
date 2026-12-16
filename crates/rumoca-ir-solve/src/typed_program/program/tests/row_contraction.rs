@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ProgramRegister, SolveBinaryOperator};
+use crate::{ProgramRegister, ProgramSlot, SolveBinaryOperator};
 use rumoca_core::IndexBinderProvenance;
 
 fn domain(name: &str, upper: i64) -> StructuredIndexDomain {
@@ -26,6 +26,34 @@ fn input<'program>(
         span(0),
     )?;
     builder.load(slot, span(1))
+}
+
+fn reduce_column<'region>(
+    region: &mut TypedProgramBuilder<'region>,
+    carried: &[ProgramSlot<'region>],
+    captures: &[ProgramSlot<'region>],
+    binders: &[ProgramSlot<'region>],
+    outputs: &[ProgramSlot<'region>],
+    reverse_operands: bool,
+) -> Result<(), SolveProgramConstructionError> {
+    let current = region.load(carried[0], span(11))?;
+    let left = region.load(captures[0], span(12))?;
+    let left_row = region.load(captures[1], span(13))?;
+    let right = region.load(captures[2], span(14))?;
+    let column = region.load(captures[3], span(15))?;
+    let term = region.load(binders[0], span(16))?;
+    let previous = region.project_element_dynamic(current, &[column], span(17))?;
+    let left = region.project_element_dynamic(left, &[left_row, term], span(18))?;
+    let right = region.project_element_dynamic(right, &[term, column], span(19))?;
+    let (lhs, rhs) = if reverse_operands {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let product = region.binary(SolveBinaryOperator::Multiply, lhs, rhs, span(20))?;
+    let sum = region.binary(SolveBinaryOperator::Add, previous, product, span(21))?;
+    let updated = region.update_element(current, sum, &[column], span(22))?;
+    region.store(outputs[0], updated, span(23))
 }
 
 fn row_fold(reverse_operands: bool) -> TypedProgram {
@@ -59,29 +87,14 @@ fn row_fold(reverse_operands: bool) -> TypedProgram {
                     &[left, left_row, right, column],
                     span(10),
                     |region, carried, captures, binders, outputs| {
-                        let current = region.load(carried[0], span(11))?;
-                        let left = region.load(captures[0], span(12))?;
-                        let left_row = region.load(captures[1], span(13))?;
-                        let right = region.load(captures[2], span(14))?;
-                        let column = region.load(captures[3], span(15))?;
-                        let term = region.load(binders[0], span(16))?;
-                        let previous =
-                            region.project_element_dynamic(current, &[column], span(17))?;
-                        let left =
-                            region.project_element_dynamic(left, &[left_row, term], span(18))?;
-                        let right =
-                            region.project_element_dynamic(right, &[term, column], span(19))?;
-                        let (lhs, rhs) = if reverse_operands {
-                            (right, left)
-                        } else {
-                            (left, right)
-                        };
-                        let product =
-                            region.binary(SolveBinaryOperator::Multiply, lhs, rhs, span(20))?;
-                        let sum =
-                            region.binary(SolveBinaryOperator::Add, previous, product, span(21))?;
-                        let updated = region.update_element(current, sum, &[column], span(22))?;
-                        region.store(outputs[0], updated, span(23))
+                        reduce_column(
+                            region,
+                            carried,
+                            captures,
+                            binders,
+                            outputs,
+                            reverse_operands,
+                        )
                     },
                 )?;
                 region.store(outputs[0], reduced[0], span(24))
