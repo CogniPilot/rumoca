@@ -125,11 +125,21 @@ pub struct NumericEvaluator<'dae, F = fn(dae::VariableView<'dae>, usize) -> Opti
     /// read without the presence check, exactly once.
     forwarding: Option<u32>,
     work: NumericWork,
+    discrete_folding_budget: Option<usize>,
 }
 
 impl<'dae> NumericEvaluator<'dae> {
     pub fn new(view: dae::DaeView<'dae>) -> Self {
         Self::with_overrides(view, no_override)
+    }
+
+    /// Try closed discrete constant evaluations without executing an observable
+    /// warning or relying on target-dependent arithmetic. The budget is shared
+    /// by all attempts made with this evaluator.
+    pub fn for_discrete_constant_folding(view: dae::DaeView<'dae>, budget: usize) -> Self {
+        let mut evaluator = Self::new(view);
+        evaluator.discrete_folding_budget = Some(budget);
+        evaluator
     }
 }
 
@@ -206,6 +216,7 @@ where
             input_initializations: vec![None; view.variable_count()],
             forwarding: None,
             work: NumericWork::default(),
+            discrete_folding_budget: None,
         }
     }
 
@@ -245,6 +256,7 @@ where
             && node.function_scope().is_none();
         let forwarded = self.forwarding.take() == Some(id.index());
         let span = node.provenance().span();
+        self.admit_discrete_expression(node, span)?;
         if cacheable && let Some(value) = self.cached_expression(id, context_independent) {
             let value = value.clone();
             self.admit_absent(&value, operation, forwarded, span)?;
@@ -268,6 +280,43 @@ where
             self.cache_expression(id, value.clone(), context_independent);
         }
         Ok(value)
+    }
+
+    fn admit_discrete_expression(
+        &mut self,
+        node: dae::ExpressionView<'dae>,
+        span: Span,
+    ) -> Result<(), NumericEvaluationError> {
+        if self.discrete_folding_budget.is_none() {
+            return Ok(());
+        }
+        let ty = node.value_type();
+        if !matches!(
+            ty.scalar_type(),
+            dae::ScalarType::Integer | dae::ScalarType::Boolean
+        ) || matches!(
+            node.operation(),
+            dae::ExpressionOperation::ClockTransfer { .. }
+        ) {
+            return Err(discrete_folding_refusal(span));
+        }
+        let cells = ty
+            .scalar_count()
+            .ok_or_else(|| discrete_folding_refusal(span))?;
+        self.charge_discrete_folding(cells.max(1), span)
+    }
+
+    fn charge_discrete_folding(
+        &mut self,
+        cost: usize,
+        span: Span,
+    ) -> Result<(), NumericEvaluationError> {
+        if let Some(remaining) = &mut self.discrete_folding_budget {
+            let next = remaining.checked_sub(cost);
+            *remaining = next.unwrap_or(0);
+            next.ok_or_else(|| discrete_folding_refusal(span))?;
+        }
+        Ok(())
     }
 
     fn evaluate_expression_operation(
@@ -678,6 +727,7 @@ where
             .domain(fold_view.domain())
             .expect("checked function loop domain resolves");
         for point_index in 0..domain.scalar_count() as usize {
+            self.charge_discrete_folding(1, span)?;
             let point = function_loop_point(domain, point_index, span)?;
             self.function_fold_values.push((fold, values));
             self.domain_points.push((fold_view.domain(), point));
@@ -765,6 +815,9 @@ where
         // body executes, and any other external body fails with the call's
         // exact provenance instead of substituting a plausible value.
         if let Some(external) = definition.external() {
+            if self.discrete_folding_budget.is_some() {
+                return Err(discrete_folding_refusal(span));
+            }
             let Some(binding) = external.native_body() else {
                 return Err(external_function_failure(definition.name(), external, span));
             };
@@ -867,6 +920,9 @@ where
                 } => match self.source_expression(condition)?.as_slice() {
                     [Scalar::Boolean(true)] => {}
                     [Scalar::Boolean(false)] => {
+                        if self.discrete_folding_budget.is_some() {
+                            return Err(discrete_folding_refusal(self.expression_span(condition)));
+                        }
                         self.assertion_message(message)?;
                     }
                     _ => {
@@ -1068,6 +1124,10 @@ where
             .view
             .variable(id)
             .expect("finalized parameter identity resolves");
+        if self.discrete_folding_budget.is_some() && variable.role() != dae::VariableRole::Constant
+        {
+            return Err(discrete_folding_refusal(variable.declaration().span()));
+        }
         if variable.scalar_count() == 0 {
             self.values[index] = Some(NumericInitialValues::default());
             return Ok(NumericInitialValues::default());
@@ -1961,6 +2021,14 @@ const fn role_name(role: dae::VariableRole) -> &'static str {
         dae::VariableRole::DiscreteReal => "discrete-real",
         dae::VariableRole::DiscreteValue => "discrete-valued",
     }
+}
+
+fn discrete_folding_refusal(span: Span) -> NumericEvaluationError {
+    failure(
+        NumericEvaluationErrorKind::UnsupportedOperation,
+        "expression is outside bounded exact discrete constant evaluation",
+        span,
+    )
 }
 
 fn failure(

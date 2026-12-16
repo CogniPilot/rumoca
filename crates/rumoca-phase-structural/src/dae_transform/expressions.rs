@@ -276,20 +276,34 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 span: provenance.span(),
             });
         }
-        let provenance = source.provenance();
-        let rebuilt = match self.literal_expressions.get(index).cloned().flatten() {
-            Some(value) => {
-                super::evaluable_parameters::folded_literal(self.target, &value, provenance)?
-            }
-            None => {
-                let value_type = self.types[source.value_type_id().index() as usize];
-                self.rebuild_operation(source_id, source.operation(), provenance, value_type)?
-            }
-        };
-        if memoized.is_none() || self.target.model_arm_of(rebuilt, provenance)?.is_none() {
+        let rebuilt = self.rebuild_value(source_id, source)?;
+        if memoized.is_none()
+            || self
+                .target
+                .model_arm_of(rebuilt, source.provenance())?
+                .is_none()
+        {
             self.rebuilt[index] = Some(rebuilt);
         }
         Ok(rebuilt)
+    }
+
+    fn rebuild_value(
+        &mut self,
+        source_id: dae::ExprId<'source>,
+        source: dae::ExpressionView<'source>,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let provenance = source.provenance();
+        if let Some(value) = self
+            .literal_expressions
+            .get(source_id.index() as usize)
+            .cloned()
+            .flatten()
+        {
+            return super::evaluable_parameters::folded_literal(self.target, &value, provenance);
+        }
+        let value_type = self.types[source.value_type_id().index() as usize];
+        self.rebuild_operation(source_id, source.operation(), provenance, value_type)
     }
 
     /// A source arm occurrence is rebuilt under the fresh issued arm; the
@@ -303,13 +317,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if let Some(value) = self.scoped_cache.model_values.get(&key).copied() {
             return Ok(value);
         }
-        let value_type = self.types[source.value_type_id().index() as usize];
-        let value = self.rebuild_operation(
-            source_id,
-            source.operation(),
-            source.provenance(),
-            value_type,
-        )?;
+        let value = self.rebuild_value(source_id, source)?;
         self.scoped_cache.model_values.insert(key, value);
         Ok(value)
     }

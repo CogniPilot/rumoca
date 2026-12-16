@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use rumoca_eval_dae::{NumericEvaluationErrorKind, NumericEvaluator};
+use rumoca_eval_dae::{NumericEvaluationErrorKind, NumericEvaluator, SourceValues};
 use rumoca_ir_dae as dae;
 
 use super::evaluable_parameters::FoldedValue;
@@ -86,8 +86,43 @@ pub(super) fn constant_call_plan(view: dae::DaeView<'_>) -> Result<LiteralPlan, 
         }
         push_unconditional_operands(node, &mut pending);
     }
+    fold_closed_discrete_calls(view, &mut plan);
     keep_owners_of_unfolded_projections(view, &mut plan);
     Ok(plan)
+}
+
+/// A conditionally reached expression may still have a literal value. This
+/// pass issues it only after a successful exact evaluation, so an assertion
+/// failure remains at the original call site and an untaken branch stays lazy.
+fn fold_closed_discrete_calls(view: dae::DaeView<'_>, plan: &mut LiteralPlan) {
+    const DISCRETE_FOLD_CELL_BUDGET: usize = 16 * 1024 * 1024;
+    let mut evaluator =
+        NumericEvaluator::for_discrete_constant_folding(view, DISCRETE_FOLD_CELL_BUDGET);
+    for (index, slot) in plan
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, value)| value.is_none())
+    {
+        let Some(expression) = view.expression_id(index) else {
+            continue;
+        };
+        let node = view.expression(expression).expect("checked expression");
+        let dae::ExpressionOperation::Call { function, .. } = node.operation() else {
+            continue;
+        };
+        if view
+            .function(function)
+            .is_some_and(|body| body.result_values().len() == 1)
+            && matches!(
+                node.value_type().scalar_type(),
+                dae::ScalarType::Integer | dae::ScalarType::Boolean
+            )
+            && closed_expression(view, expression, node)
+            && let Ok(values) = evaluator.exact_expression_values(expression)
+        {
+            *slot = folded_value(node, values);
+        }
+    }
 }
 
 /// A projection that stays a call is rebuilt from its call owner, so an owner
@@ -140,10 +175,17 @@ fn foldable_call_expression<'dae>(
     expression: dae::ExprId<'dae>,
     node: dae::ExpressionView<'dae>,
 ) -> bool {
+    closed_expression(view, expression, node) && first_call(view, node).is_some()
+}
+
+fn closed_expression<'dae>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> bool {
     node.variability() == dae::ExpressionVariability::Constant
         && node.binder_domain().is_none()
         && numeric_type(node.value_type())
-        && first_call(view, node).is_some()
         && (node.function_scope().is_none() || reads_no_function_state(view, expression))
 }
 
@@ -270,17 +312,21 @@ fn settle<'dae>(
         }
         Err(_) => return Ok(None),
     };
+    Ok(folded_value(node, values))
+}
+
+fn folded_value(node: dae::ExpressionView<'_>, values: SourceValues) -> Option<Arc<FoldedValue>> {
     let value_type = node.value_type();
     if Some(values.len()) != value_type.scalar_count()
         || !super::evaluable_parameters::representable_runs(value_type.scalar_type(), &values)
     {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(Arc::new(FoldedValue {
+    Some(Arc::new(FoldedValue {
         scalar: value_type.scalar_type(),
         dimensions: value_type.dimensions().into(),
         values,
-    })))
+    }))
 }
 
 /// A failure the call itself produces, as opposed to a value the evaluator
