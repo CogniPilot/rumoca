@@ -2,15 +2,10 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package Primal "Native primal solver operations for scalar constraint rows"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
   import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
   import Rumoca.Benchmarks.MuJoCo.Native.Cholesky;
   import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
-
-  constant Integer Satisfied = 0 "Satisfied unilateral row";
-  constant Integer Quadratic = 1 "Quadratic cost region";
-  constant Integer LinearNegative = 2 "Negative linear friction region";
-  constant Integer LinearPositive = 3 "Positive linear friction region";
-  constant Integer Cone = 4 "Elliptic friction cone surface region";
 
   type Method = enumeration(
       Newton "Primal Newton",
@@ -45,7 +40,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     else
       cost := 0;
       force := zeros(size(residual, 1));
-      state := fill(Satisfied, size(residual, 1));
+      state := fill(ConstraintState.Satisfied, size(residual, 1));
       for row in 1:size(residual, 1) loop
         if row > activeRows then
           break;
@@ -81,18 +76,18 @@ package Primal "Native primal solver operations for scalar constraint rows"
     cost := costAtStart;
     if not bilateral and residual >= 0 then
       force := 0;
-      state := Satisfied;
+      state := ConstraintState.Satisfied;
     elseif bilateral and not equality and residual <= (-regularization)*frictionLoss then
       force := frictionLoss;
-      state := LinearNegative;
+      state := ConstraintState.LinearNegative;
       cost := cost + ((-0.5*regularization)*frictionLoss*frictionLoss - frictionLoss*residual);
     elseif bilateral and not equality and residual >= regularization*frictionLoss then
       force := -frictionLoss;
-      state := LinearPositive;
+      state := ConstraintState.LinearPositive;
       cost := cost + ((-0.5*regularization)*frictionLoss*frictionLoss + frictionLoss*residual);
     else
       force := (-inverseRegularization)*residual;
-      state := Quadratic;
+      state := ConstraintState.Quadratic;
       cost := cost + 0.5*inverseRegularization*residual*residual;
     end if;
   end scalarConstraint;
@@ -199,7 +194,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
   algorithm
     H := zeros(n, n);
     for row in 1:size(jacobian, 1) loop
-      if state[row] == Quadratic and inverseRegularization[row] <> 0 then
+      if state[row] == ConstraintState.Quadratic and inverseRegularization[row] <> 0 then
         for axis in 1:n loop
           if jacobian[row, axis] <> 0 then
             weighted := jacobian[row, axis]*inverseRegularization[row];
@@ -233,7 +228,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     output Real L[size(H, 1), size(H, 1)];
     output Integer rank;
   algorithm
-    if elliptic and state[1] == Cone then
+    if elliptic and state[1] == ConstraintState.Cone then
       (L, rank) := DenseConeHessian.factor(H, baseFactor, jacobian, residual, friction, mu,
         inverseRegularization[1], fold);
     else
@@ -263,12 +258,12 @@ package Primal "Native primal solver operations for scalar constraint rows"
   algorithm
     updatedH := H;
     updatedBaseFactor := baseFactor;
-    changedQuadratic := (previousState == Quadratic) <> (state[1] == Quadratic);
-    added := state[1] == Quadratic;
+    changedQuadratic := (previousState == ConstraintState.Quadratic) <> (state[1] == ConstraintState.Quadratic);
+    added := state[1] == ConstraintState.Quadratic;
     downdates := priorDowndates + (if changedQuadratic and not added then size(jacobian, 1) else 0);
     rebuild := downdates >= 32;
     refactor := previouslyFolded or (changedQuadratic and 10*quadraticCost > factorCost);
-    fold := foldCone and state[1] == Cone;
+    fold := foldCone and state[1] == ConstraintState.Cone;
     if changedQuadratic and not rebuild then
       for row in 1:size(jacobian, 1) loop
         updatedH := DenseConeHessian.addQuadraticRow(updatedH, jacobian[row, :],
@@ -329,10 +324,10 @@ package Primal "Native primal solver operations for scalar constraint rows"
     anyChange := false;
     for row in 1:size(jacobian, 1) loop
       anyChange := anyChange or state[row] <> previousState[row];
-      changed[row] := (state[row] == Quadratic) <> (previousState[row] == Quadratic);
+      changed[row] := (state[row] == ConstraintState.Quadratic) <> (previousState[row] == ConstraintState.Quadratic);
       if changed[row] then
         updateCost := updateCost + DenseConeHessian.updateCost({jacobian[row, :]});
-        downdates := downdates + (if state[row] == Quadratic then 0 else 1);
+        downdates := downdates + (if state[row] == ConstraintState.Quadratic then 0 else 1);
       end if;
     end for;
     rebuild := downdates >= 32;
@@ -341,7 +336,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     if not rebuild then
       for row in 1:size(jacobian, 1) loop
         if changed[row] then
-          added := state[row] == Quadratic;
+          added := state[row] == ConstraintState.Quadratic;
           weight := if added then inverseRegularization[row] else -inverseRegularization[row];
           updatedH := DenseConeHessian.addQuadraticRow(updatedH, jacobian[row, :], weight);
           if not fold and not refactor then
@@ -481,7 +476,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
     acceleration := smoothAcceleration;
     force := zeros(rows);
     generalizedForce := zeros(n);
-    state := fill(Satisfied, rows);
+    state := fill(ConstraintState.Satisfied, rows);
     if size(coneWidth, 1) == 0 then
       layout := fill(0, rows);
       lineBatches := fill(0, rows);
@@ -522,7 +517,7 @@ package Primal "Native primal solver operations for scalar constraint rows"
           end for;
         end if;
         fold := if mixedCones then DenseConeHessian.foldFaster(jacobian, layout, state, factorCost)
-          else foldCone and state[1] == Cone;
+          else foldCone and state[1] == ConstraintState.Cone;
         if not fold then
           (baseFactor,) := Cholesky.factor(H);
         end if;
@@ -592,9 +587,9 @@ package Primal "Native primal solver operations for scalar constraint rows"
                 if row > activeRows then
                   break;
                 end if;
-                if (oldState[row] == Quadratic) <> (state[row] == Quadratic) then
+                if (oldState[row] == ConstraintState.Quadratic) <> (state[row] == ConstraintState.Quadratic) then
                   (factor, rank) := Cholesky.update(factor,
-                    jacobian[row, :]*sqrt(inverseRegularization[row]), state[row] == Quadratic);
+                    jacobian[row, :]*sqrt(inverseRegularization[row]), state[row] == ConstraintState.Quadratic);
                   if rank < n then
                     (factor,) := Cholesky.factor(hessian(massValues, massColumns, massRowEnd,
                       jacobian, inverseRegularization, state));

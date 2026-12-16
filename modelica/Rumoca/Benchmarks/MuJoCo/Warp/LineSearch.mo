@@ -3,7 +3,7 @@
 within Rumoca.Benchmarks.MuJoCo.Warp;
 partial package LineSearch "One-warp constraint line search"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
-  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
   import Rumoca.Benchmarks.MuJoCo.Warp.Reduction;
 
   replaceable partial function divide "Division for the selected arithmetic"
@@ -297,20 +297,20 @@ protected
     residual0 := 0;
     cost0 := 0;
     if tangentSquared <= 0 then
-      region0 := if normal < 0 then Primal.Quadratic else Primal.Satisfied;
+      region0 := if normal < 0 then ConstraintState.Quadratic else ConstraintState.Satisfied;
     else
       bound := mu*tangent0;
       if normal >= bound then
-        region0 := Primal.Satisfied;
+        region0 := ConstraintState.Satisfied;
       elseif fusedMultiplyAdd(mu, normal, tangent0) <= 0 then
-        region0 := Primal.Quadratic;
+        region0 := ConstraintState.Quadratic;
       else
-        region0 := Primal.Cone;
+        region0 := ConstraintState.Cone;
         residual0 := normal - bound;
         cost0 := 0.5*quad[3, 3]*residual0*residual0;
       end if;
     end if;
-    if region0 == Primal.Quadratic then
+    if region0 == ConstraintState.Quadratic then
       cost0 := quad[1, 1];
     end if;
   end ellipticOrigin;
@@ -323,9 +323,9 @@ protected
     Real tangentInverse, first, second, slope0;
   algorithm
     values := zeros(3);
-    if region0 == Primal.Quadratic then
+    if region0 == ConstraintState.Quadratic then
       values := {cost0, quad[1, 2], 2*quad[1, 3]};
-    elseif region0 == Primal.Cone then
+    elseif region0 == ConstraintState.Cone then
       tangentInverse := divide(1, tangent0);
       first := quad[3, 1]*quad[3, 2]*tangentInverse;
       second := divide(quad[2, 3], tangent0*tangent0)*(quad[3, 2]*quad[3, 2]*tangentInverse);
@@ -357,37 +357,37 @@ protected
     dm := quad[3, 3];
     bound := mu*tangent;
     if normal >= bound then
-      region := Primal.Satisfied;
+      region := ConstraintState.Satisfied;
     elseif tangentSquared <= 0 or fusedMultiplyAdd(mu, normal, tangent) <= 0 then
-      region := Primal.Quadratic;
+      region := ConstraintState.Quadratic;
     else
-      region := Primal.Cone;
+      region := ConstraintState.Cone;
     end if;
 
-    if region == Primal.Quadratic then
+    if region == ConstraintState.Quadratic then
       hAlpha := alpha*quad[1, 3];
       shift := if evaluation == Trial.SolverFirst then alpha*(hAlpha + quad[1, 2])
         else alpha*fusedMultiplyAdd(alpha, quad[1, 3], quad[1, 2]);
-      if region0 == Primal.Cone then
+      if region0 == ConstraintState.Cone then
         boundary := fusedMultiplyAdd(mu, quad[2, 1], tangent0);
         shift := fusedMultiplyAdd(boundary, (0.5*dm)*boundary, shift);
-      elseif region0 == Primal.Satisfied then
+      elseif region0 == ConstraintState.Satisfied then
         shift := 0.5*dm*fusedMultiplyAdd(mu, mu, 1)*fusedMultiplyAdd(normal, normal, max(tangentSquared, 0));
       end if;
       values := {shift, fusedMultiplyAdd(2, hAlpha, quad[1, 2]), 2*quad[1, 3]};
-    elseif region == Primal.Cone then
+    elseif region == ConstraintState.Cone then
       tangentInverse := divide(1, tangent);
       first := tangentParallel*quad[3, 2]*tangentInverse;
       second := divide(quad[2, 3], tangentSquared)*(quad[3, 2]*quad[3, 2]*tangentInverse);
       residual := if evaluation == Trial.SolverFirst then normal - bound else fusedMultiplyAdd(-mu, tangent, normal);
       residualSlope := fusedMultiplyAdd(-mu, first, quad[2, 2]);
-      if region0 == Primal.Cone then
+      if region0 == ConstraintState.Cone then
         tangentChange := divide(alpha*quad[3, 2]*(quad[3, 1] +
           (if evaluation == Trial.Individual then quad[3, 1] + alpha*quad[3, 2] else tangentParallel)), tangent + tangent0);
         residualChange := if evaluation == Trial.SolverFirst then fusedMultiplyAdd(-mu, tangentChange, alpha*quad[2, 2])
           else fusedMultiplyAdd(alpha, quad[2, 2], -mu*tangentChange);
         shift := 0.5*dm*residualChange*fusedMultiplyAdd(2, residual0, residualChange);
-      elseif region0 == Primal.Quadratic then
+      elseif region0 == ConstraintState.Quadratic then
         boundary := fusedMultiplyAdd(mu, normal, tangent);
         shift := fusedMultiplyAdd(alpha, fusedMultiplyAdd(alpha, quad[1, 3], quad[1, 2]),
           ((-0.5*dm)*boundary)*boundary);

@@ -2,6 +2,8 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package DenseConeHessian "Dense native Hessian updates for elliptic contacts"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+
   function updateCost "Estimate a dense rank-one update from its first nonzero column"
     input Real jacobian[:, :];
     output Integer cost;
@@ -132,7 +134,7 @@ package DenseConeHessian "Dense native Hessian updates for elliptic contacts"
   algorithm
     cost := 0;
     for row in 1:size(jacobian, 1) loop
-      if layout[row] > 0 and state[row] == Primal.Cone then
+      if layout[row] > 0 and state[row] == ConstraintState.Cone then
         cost := cost + (layout[row] - 1)*updateCost(coneJacobian(jacobian, row, layout[row]));
       end if;
     end for;
@@ -155,7 +157,7 @@ package DenseConeHessian "Dense native Hessian updates for elliptic contacts"
     rank := size(H, 1);
     for row in 1:size(jacobian, 1) loop
       width := layout[row];
-      if width > 0 and state[row] == Primal.Cone then
+      if width > 0 and state[row] == ConstraintState.Cone then
         blockJacobian := coneJacobian(jacobian, row, width);
         (localFactor, coneRank) := EllipticCone.factor(ConeLayout.gather(residual, row, width),
           friction[row, :], mu[row], inverseRegularization[row], width);

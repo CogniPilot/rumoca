@@ -3,10 +3,10 @@ within Rumoca.Benchmarks.MuJoCo.Examples;
 model NativeEllipticContact "Replay native elliptic rows and primal solver arithmetic"
   function evaluate
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
+    import Rumoca.Benchmarks.MuJoCo.ConstraintState;
     import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
     import Rumoca.Benchmarks.MuJoCo.Native.ContactRows;
     import Rumoca.Benchmarks.MuJoCo.Native.EllipticCone;
-    import Rumoca.Benchmarks.MuJoCo.Native.Primal;
 
     input Integer dimension;
     input Real axes[21, 6], velocity[21], center[3], point[3], frame[3, 3];
@@ -32,7 +32,7 @@ model NativeEllipticContact "Replay native elliptic rows and primal solver arith
         0, inverseWeight, stepSize, referenceSafe, dimension, true, solrefFriction);
     (force, state, cost) := EllipticCone.update(residual, inverseRegularization, friction[1:dimension - 1], mu);
     generalizedForce := BLAS.transposeMultiply(jacobian, force);
-    if state == Primal.Cone then
+    if state == ConstraintState.Cone then
       (factorRows, rank) := EllipticCone.factor(residual, friction[1:dimension - 1], mu, inverseRegularization[1]);
     else
       factorRows := zeros(dimension - 1, dimension);

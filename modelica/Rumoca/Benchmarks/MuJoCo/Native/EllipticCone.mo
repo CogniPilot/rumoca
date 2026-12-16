@@ -2,6 +2,8 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package EllipticCone "Native scalar elliptic contact arithmetic"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+
   function region "Classify the scaled normal and tangent magnitude"
     input Real normal;
     input Real tangent;
@@ -9,13 +11,13 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     output Integer state;
   algorithm
     if tangent <= 0 then
-      state := if normal < 0 then Primal.Quadratic else Primal.Satisfied;
+      state := if normal < 0 then ConstraintState.Quadratic else ConstraintState.Satisfied;
     elseif normal >= mu*tangent then
-      state := Primal.Satisfied;
+      state := ConstraintState.Satisfied;
     elseif mu*normal + tangent <= 0 then
-      state := Primal.Quadratic;
+      state := ConstraintState.Quadratic;
     else
-      state := Primal.Cone;
+      state := ConstraintState.Cone;
     end if;
   end region;
 
@@ -57,11 +59,11 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
     end for;
     magnitude := sqrt(BLAS.dot(scaledTangent, scaledTangent, width - 1));
     state := if width == 1 then
-      (if residual[1] < 0 then Primal.Quadratic else Primal.Satisfied)
+      (if residual[1] < 0 then ConstraintState.Quadratic else ConstraintState.Satisfied)
       else region(normal, magnitude, mu);
     force := zeros(size(residual, 1));
     cost := costAtStart;
-    if state == Primal.Quadratic then
+    if state == ConstraintState.Quadratic then
       for row in 1:size(residual, 1) loop
         if row > width then
           break;
@@ -69,7 +71,7 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
         force[row] := (-inverseRegularization[row])*residual[row];
         cost := cost + 0.5*inverseRegularization[row]*residual[row]*residual[row];
       end for;
-    elseif state == Primal.Cone then
+    elseif state == ConstraintState.Cone then
       coefficient := coneWeight(inverseRegularization[1], mu);
       distance := normal - mu*magnitude;
       cost := cost + 0.5*coefficient*distance*distance;
@@ -243,31 +245,31 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
   algorithm
     deltaQuadratic := if batch3 then alpha*(alpha*quadratic[3] + quadratic[2])
       else alpha*alpha*quadratic[3] + alpha*quadratic[2];
-    if initialState == Primal.Satisfied then
-      if trialState == Primal.Quadratic then
+    if initialState == ConstraintState.Satisfied then
+      if trialState == ConstraintState.Quadratic then
         cost := deltaQuadratic + quadratic[1];
-      elseif trialState == Primal.Cone then
+      elseif trialState == ConstraintState.Cone then
         distance := trialNormal - mu*trialMagnitude;
         cost := halfWeightedSquare(coefficient, distance, batch3);
       else
         cost := 0;
       end if;
-    elseif initialState == Primal.Quadratic then
-      if trialState == Primal.Quadratic then
+    elseif initialState == ConstraintState.Quadratic then
+      if trialState == ConstraintState.Quadratic then
         cost := deltaQuadratic;
-      elseif trialState == Primal.Cone then
+      elseif trialState == ConstraintState.Cone then
         boundary := mu*trialNormal + trialMagnitude;
         cost := alpha*(alpha*quadratic[3] + quadratic[2]) - halfWeightedSquare(coefficient, boundary, batch3);
       else
         cost := -quadratic[1];
       end if;
-    elseif trialState == Primal.Cone then
+    elseif trialState == ConstraintState.Cone then
       magnitudeChange := squaredMagnitudeChange/(trialMagnitude + magnitude);
       distanceChange := alpha*normalVelocity - mu*magnitudeChange;
       distance := normal - mu*magnitude;
       cost := if batch3 then 0.5*(coefficient*(distanceChange*(2*distance + distanceChange)))
         else 0.5*coefficient*distanceChange*(2*distance + distanceChange);
-    elseif trialState == Primal.Quadratic then
+    elseif trialState == ConstraintState.Quadratic then
       boundary := mu*normal + magnitude;
       cost := alpha*(alpha*quadratic[3] + quadratic[2]) + halfWeightedSquare(coefficient, boundary, batch3);
     else
@@ -326,10 +328,10 @@ package EllipticCone "Native scalar elliptic contact arithmetic"
       trialNormal, trialMagnitude, squaredMagnitudeChange, region(normal, magnitude, mu), state, batch3);
     slope := 0;
     curvature := 0;
-    if state == Primal.Quadratic then
+    if state == ConstraintState.Quadratic then
       slope := slope + (2*alpha*quadratic[3] + quadratic[2]);
       curvature := curvature + 2*quadratic[3];
-    elseif state == Primal.Cone then
+    elseif state == ConstraintState.Cone then
       if batch3 then
         inverseMagnitude := 1/trialMagnitude;
         unitTangent := trialTangent*inverseMagnitude;

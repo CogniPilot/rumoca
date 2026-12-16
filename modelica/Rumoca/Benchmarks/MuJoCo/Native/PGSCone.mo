@@ -2,6 +2,8 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package PGSCone "Native dense PGS updates for elliptic contact blocks"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+
   constant Real minimum = 1e-15 "Native normal force and ray denominator floor";
 
   function project "Project an extrapolated force block onto its feasible ellipsoid"
@@ -35,8 +37,8 @@ package PGSCone "Native dense PGS updates for elliptic contact blocks"
     end for;
     magnitude := sqrt(if dimension == 4 then BLAS.dot3(tangent[1:3], tangent[1:3])
       else BLAS.dot(tangent, tangent, dimension - 1));
-    state := if mu*normal >= magnitude then Primal.Satisfied
-      else if normal + mu*magnitude <= 0 then Primal.Quadratic else Primal.Cone;
+    state := if mu*normal >= magnitude then ConstraintState.Satisfied
+      else if normal + mu*magnitude <= 0 then ConstraintState.Quadratic else ConstraintState.Cone;
   end classify;
 
   function warmForce "Evaluate the carried acceleration against an elliptic block"

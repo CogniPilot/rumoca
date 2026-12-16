@@ -10,7 +10,9 @@ new reference methods and their fixture data alongside the existing
 benchmarks here.
 
 `Native` contains the Float64 CPU reference arithmetic. `Warp` contains the
-Float32 CUDA reference arithmetic. Select `Warp.Cuda.solve` for the NVIDIA
+Float32 CUDA reference arithmetic. Both use [`ConstraintState`](ConstraintState.mo)
+for the integer row states published in reference traces.
+Select `Warp.Cuda.solve` for the NVIDIA
 benchmark. The solver itself uses the same Modelica implementation across
 devices, with explicit bindings for the four Warp arithmetic operations that
 require NVIDIA instructions.

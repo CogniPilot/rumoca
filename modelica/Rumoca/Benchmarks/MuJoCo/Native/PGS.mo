@@ -2,6 +2,8 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package PGS "Native projected Gauss–Seidel constraint solver"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
+
   function projectMetric "Form the dense projected inertia with diagonal regularization"
     input Real factor[:] "Packed L-transpose D L inertia factor";
     input Integer columns[size(factor, 1)];
@@ -544,7 +546,7 @@ protected
   protected
     Integer row, width, region;
   algorithm
-    state := fill(Primal.Satisfied, size(force, 1));
+    state := fill(ConstraintState.Satisfied, size(force, 1));
     for blockIndex in 1:size(starts, 1) loop
       if blockIndex > blockCount then
         break;
@@ -560,12 +562,12 @@ protected
           state[row + axis - 1] := region;
         end for;
       elseif row <= equalities then
-        state[row] := Primal.Quadratic;
+        state[row] := ConstraintState.Quadratic;
       elseif row <= equalities + frictionRows then
-        state[row] := if force[row] <= -frictionLoss[row] then Primal.LinearPositive
-          else if force[row] >= frictionLoss[row] then Primal.LinearNegative else Primal.Quadratic;
+        state[row] := if force[row] <= -frictionLoss[row] then ConstraintState.LinearPositive
+          else if force[row] >= frictionLoss[row] then ConstraintState.LinearNegative else ConstraintState.Quadratic;
       elseif force[row] > 0 then
-        state[row] := Primal.Quadratic;
+        state[row] := ConstraintState.Quadratic;
       end if;
     end for;
   end classify;

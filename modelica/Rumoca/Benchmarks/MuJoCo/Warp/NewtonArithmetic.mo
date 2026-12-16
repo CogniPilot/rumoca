@@ -3,7 +3,7 @@
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in MuJoCo Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
-  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
 
   function initialAcceleration "Choose the initial acceleration for non-discrete dynamics"
     input Real smooth[:];
@@ -91,7 +91,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     Real D;
   algorithm
     force := zeros(size(residual, 1));
-    state := fill(Primal.Satisfied, size(residual, 1));
+    state := fill(ConstraintState.Satisfied, size(residual, 1));
     for row in 1:size(residual, 1) loop
       if row > activeRows then
         break;
@@ -100,17 +100,17 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
       if row > equalities and row <= equalities + frictionRows then
         limit := frictionLoss[row]/(if D <> 0 then D else minimum);
         if residual[row] <= -limit then
-          state[row] := Primal.LinearNegative;
+          state[row] := ConstraintState.LinearNegative;
           force[row] := frictionLoss[row];
         elseif residual[row] >= limit then
-          state[row] := Primal.LinearPositive;
+          state[row] := ConstraintState.LinearPositive;
           force[row] := -frictionLoss[row];
         else
-          state[row] := Primal.Quadratic;
+          state[row] := ConstraintState.Quadratic;
           force[row] := (-D)*residual[row];
         end if;
       elseif row <= equalities or not (residual[row] >= 0) then
-        state[row] := Primal.Quadratic;
+        state[row] := ConstraintState.Quadratic;
         force[row] := (-D)*residual[row];
       end if;
     end for;
@@ -186,7 +186,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   protected
     Real weights[size(jacobian, 1)];
   algorithm
-    weights := {if row <= activeRows and state[row] == Primal.Quadratic then inverseRegularization[row] else 0
+    weights := {if row <= activeRows and state[row] == ConstraintState.Quadratic then inverseRegularization[row] else 0
       for row in 1:size(jacobian, 1)};
     H := weightedHessian(mass, massRow, massColumn, jacobian, weights, activeAxes, activeRows, rowTileWidth);
   end hessian;
@@ -291,7 +291,7 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
             right := jacobian[constraint, column];
             if left <> 0 and right <> 0 then
               weight := inverseRegularization[constraint]*left;
-              if state[constraint] == Primal.Quadratic then
+              if state[constraint] == ConstraintState.Quadratic then
                 delta := delta + weight*right;
               else
                 delta := delta - weight*right;

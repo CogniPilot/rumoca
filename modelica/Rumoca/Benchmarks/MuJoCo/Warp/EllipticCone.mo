@@ -3,7 +3,7 @@
 within Rumoca.Benchmarks.MuJoCo.Warp;
 package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
-  import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
 
   constant Integer continuation = -1 "A tangent row belonging to an earlier normal row";
 
@@ -100,7 +100,7 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
   algorithm
     assert(dimension == 3 or dimension == 4 or dimension == 6, "Unsupported elliptic contact dimension");
     force := zeros(6);
-    state := fill(Primal.Satisfied, 6);
+    state := fill(ConstraintState.Satisfied, 6);
     coefficients := zeros(6, 6);
     weight := zeros(6);
     u := zeros(6);
@@ -123,7 +123,7 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
           break;
         end if;
         force[row] := (-inverseRegularization[row])*residual[row];
-        state[row] := Primal.Quadratic;
+        state[row] := ConstraintState.Quadratic;
       end for;
     else
       dm := middleWeight(inverseRegularization[1], mu*mu);
@@ -133,7 +133,7 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
         if row > dimension then
           break;
         end if;
-        state[row] := Primal.Cone;
+        state[row] := ConstraintState.Cone;
         if row > 1 then
           force[row] := (-safeDivide(force[1], tangent))*(u[row]*friction[row - 1]);
         end if;
@@ -173,9 +173,9 @@ package EllipticCone "Elliptic contact forces and weighted Hessian rows in Warp 
         break;
       end if;
       first := if layout[row] > 0 then row else first;
-      if state[row] == Primal.Quadratic then
+      if state[row] == ConstraintState.Quadratic then
         weights[row] := inverseRegularization[row];
-      elseif state[row] == Primal.Cone then
+      elseif state[row] == ConstraintState.Cone then
         weights[row] := coneWeight[row];
         for axis in 1:size(jacobian, 2) loop
           value := 0;
