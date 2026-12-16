@@ -1,39 +1,26 @@
 //! Read-only feature discovery over the checked DAE.
 
+use rumoca_core::native_body::NativeBody;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-/// Whether the checked DAE carries any MLS §12.9 external function interface.
-///
-/// SEV-155: this probe used to return a hard-coded `false`, so the
-/// `external_functions == Some(false)` gate in
-/// [`super::validate_dae_target_capabilities`] could not fire at all. Phase DAE
-/// *does* construct external bodies (`FunctionBodyEntry::External`, built by
-/// `define_external`), so the checked function table is exactly the thing to
-/// interrogate, and the walk below reports it.
-///
-/// There is no "unknown" arm to fail closed on, because a finalized `Dae`
-/// admits no unreadable function. Every identity below `function_count()`
-/// resolves by the dense-arena construction of `DaeView::function_id` and
-/// `DaeView::function`, and a function without a body cannot reach a finalized
-/// `Dae` at all: `DaeConstruction::function` runs `expect_complete_function`
-/// and `finish_construction` rejects any leftover reservation with
-/// `DaeConstructionError::IncompleteDefinition`. That last invariant is pinned
-/// by `tests::an_undefined_function_cannot_reach_a_finalized_dae`, which is
-/// what licenses `FunctionView::is_external` to assert it rather than this
-/// caller re-deciding it.
-///
-/// SEV-156 keeps the reject arm total: there is no invoke/effect grammar for an
-/// external call yet, so every external function must reject at the capability
-/// boundary.
-pub(super) fn dae_has_external_functions(model: &dae::Dae) -> bool {
+use super::TargetTemplateIr;
+
+/// Whether the target would need an external interface. FMI's typed call
+/// projection owns the checked FMA operation. Other external declarations
+/// still require the external-functions capability (SEV-155).
+pub(super) fn dae_has_external_functions(model: &dae::Dae, target: TargetTemplateIr) -> bool {
     model.inspect(|view| {
         (0..view.function_count()).any(|index| {
             let id = view
                 .function_id(index)
                 .expect("dense checked function identity resolves");
             let function = view.function(id).expect("checked function resolves");
-            function.is_external()
+            function.external().is_some_and(|external| {
+                target != TargetTemplateIr::Fmi
+                    || external.native_body().map(|native| native.body())
+                        != Some(NativeBody::FusedMultiplyAdd)
+            })
         })
     })
 }

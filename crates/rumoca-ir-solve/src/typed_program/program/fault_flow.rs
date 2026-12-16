@@ -455,6 +455,10 @@ impl Analysis<'_> {
             | O::UpdateElement {
                 aggregate, indices, ..
             } => self.subscript(*aggregate, indices),
+            O::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                ..
+            } => FaultClass::CannotFault,
             O::LinearSolve { .. } => FaultClass::MayFault(FaultKind::SingularSystem),
             _ => FaultClass::HasEffect,
         }
@@ -513,7 +517,11 @@ impl Analysis<'_> {
             O::ProjectElement { .. }
             | O::ProjectElementDynamic { .. }
             | O::SelectElement { .. }
-            | O::UpdateElement { .. } => cannot_fault,
+            | O::UpdateElement { .. }
+            | O::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                ..
+            } => cannot_fault,
             _ => false,
         };
         if exact {

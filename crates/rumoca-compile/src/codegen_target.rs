@@ -952,7 +952,9 @@ pub fn validate_dae_target_capabilities(
             format!("{residual_owner_count} equation(s)"),
         )?;
     }
-    if capabilities.external_functions == Some(false) && dae_has_external_functions(dae) {
+    if capabilities.external_functions == Some(false)
+        && dae_has_external_functions(dae, manifest.ir)
+    {
         unsupported_feature(
             manifest,
             "external_functions",

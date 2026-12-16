@@ -1,6 +1,6 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
@@ -199,6 +199,9 @@ if (!r{{ op.condition }}[0]) {
 {{ arithmetic({"operation": "constant", "destination": destination, "value": inactive_assertion_message(program.register_types[destination].scalar)}, program) -}}
 {% endfor -%}
 }
+{% elif op.operation == "native" and op.body == "fused_multiply_add" -%}
+{% set result = op.destinations[0] -%}
+r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op.operands[0] }}[0], r{{ op.operands[1] }}[0], r{{ op.operands[2] }}[0]);
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
 {{ arithmetic(op, program, checked_span) -}}
 {% elif op.operation == "load" -%}

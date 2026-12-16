@@ -16,7 +16,7 @@ package UpperCholesky "Upper Cholesky factorization with ordered scalar residual
     for row in 1:n loop
       diagonal := A[row, row];
       for previous in 1:row - 1 loop
-        diagonal := diagonal - U[previous, row] * U[previous, row];
+        diagonal := subtractProduct(diagonal, U[previous, row], U[previous, row]);
       end for;
       assert(diagonal > 0, "Upper Cholesky requires a positive diagonal residual");
       U[row, row] := sqrt(diagonal);
@@ -24,7 +24,7 @@ package UpperCholesky "Upper Cholesky factorization with ordered scalar residual
       for column in row + 1:n loop
         entry := A[row, column];
         for previous in 1:row - 1 loop
-          entry := entry - U[previous, column] * U[previous, row];
+          entry := subtractProduct(entry, U[previous, column], U[previous, row]);
         end for;
         U[row, column] := entry * inverseDiagonal;
       end for;
@@ -43,14 +43,14 @@ package UpperCholesky "Upper Cholesky factorization with ordered scalar residual
     for row in 1:n loop
       entry := b[row];
       for previous in 1:row - 1 loop
-        entry := entry - U[previous, row] * x[previous];
+        entry := subtractProduct(entry, U[previous, row], x[previous]);
       end for;
       x[row] := entry / U[row, row];
     end for;
     for row in n:-1:1 loop
       entry := x[row];
       for next in row + 1:n loop
-        entry := entry - U[row, next] * x[next];
+        entry := subtractProduct(entry, U[row, next], x[next]);
       end for;
       x[row] := entry / U[row, row];
     end for;
@@ -64,12 +64,24 @@ package UpperCholesky "Upper Cholesky factorization with ordered scalar residual
     x := solveFactored(factor(A), b);
   end solve;
 
+protected
+  replaceable function subtractProduct "Subtract a separately rounded product"
+    input Real residual;
+    input Real left;
+    input Real right;
+    output Real result;
+  algorithm
+    result := residual - left * right;
+  end subtractProduct;
+
   annotation(Documentation(info = "<html>
 <p>Each upper-row entry starts from the original matrix element and
 subtracts the previously completed row products in increasing order.
 One reciprocal scales all off-diagonal entries in a row.
 The two triangular substitutions visit each inner product in increasing
-column order.</p>
+column order. The product and subtraction round separately.
+<a href=\"modelica://Rumoca.LinearAlgebra.FusedUpperCholesky\">FusedUpperCholesky</a>
+uses the same algorithm with one rounding per product subtraction.</p>
 <p>This order follows the scalar tile factorization and substitutions in
 <a href=\"https://github.com/NVIDIA/warp/tree/v1.20.1/warp/native\">Warp 1.20.1</a>
 on positive definite inputs. Inputs with zero or negative pivots are

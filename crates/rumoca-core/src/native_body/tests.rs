@@ -257,6 +257,8 @@ fn foreign_state_rows_thread_their_declared_interface() {
                         | NativeBody::BuiltinAcos
                 ) {
                     2
+                } else if body == NativeBody::FusedMultiplyAdd {
+                    4
                 } else {
                     3
                 }

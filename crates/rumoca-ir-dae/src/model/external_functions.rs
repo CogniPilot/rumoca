@@ -267,6 +267,7 @@ pub(super) fn build_external_body<'dae>(
         function,
         (purity, language, &symbol, result),
         &entries,
+        &linkage,
     );
     let mat_read = if result.is_none() {
         MatRead::from_external(language.as_str(), symbol.as_str())
@@ -563,15 +564,31 @@ fn proven_native_body(
     function: FunctionId<'_>,
     (purity, language, symbol, result): (FunctionPurity, ExternalLanguage, &VarName, Option<u32>),
     arguments: &[ExternalArgumentEntry],
+    linkage: &ExternalLinkage,
 ) -> Option<NativeBodyBinding> {
     if language == ExternalLanguage::Builtin {
         let body = NativeBody::from_builtin_entry_point(symbol.as_str())?;
-        return proven_builtin_unary_real(storage, function, result, arguments, body);
+        return proven_scalar_real_return(storage, function, result, arguments, body);
     }
-    if !purity.is_pure() || language != ExternalLanguage::C || result.is_some() {
+    if !purity.is_pure() || language != ExternalLanguage::C {
         return None;
     }
     let body = NativeBody::from_c_entry_point(symbol.as_str())?;
+    if body == NativeBody::FusedMultiplyAdd {
+        if !linkage.libraries().is_empty()
+            || linkage.library_directory().is_some()
+            || linkage.include_directory().is_some()
+            || linkage
+                .include()
+                .is_some_and(|include| include.trim() != "#include <math.h>")
+        {
+            return None;
+        }
+        return proven_scalar_real_return(storage, function, result, arguments, body);
+    }
+    if result.is_some() {
+        return None;
+    }
     let interface = body.interface();
     if arguments.len() != interface.len() {
         return None;
@@ -615,35 +632,41 @@ fn native_argument_type_matches(value_type: &ValueType, expected: NativeArgument
     value_type.scalar_type() == element && value_type.dimensions() == expected.extent.as_slice()
 }
 
-/// Bind only the checked scalar Real return-form interface to a supported builtin.
+/// Bind a scalar Real return form to a cataloged arithmetic operation.
 /// Declaration purity remains unchanged: this is execution evidence, not
 /// permission to hoist or merge calls (FUNC-032).
-fn proven_builtin_unary_real(
+fn proven_scalar_real_return(
     storage: &Storage,
     function: FunctionId<'_>,
     result: Option<u32>,
     arguments: &[ExternalArgumentEntry],
     body: NativeBody,
 ) -> Option<NativeBodyBinding> {
-    let [ExternalArgumentEntry::Input(input)] = arguments else {
-        return None;
-    };
     let result = result?;
     let entry = storage.functions.get(function.index() as usize)?;
-    if entry.output_values.as_slice() != [result] {
+    if entry.output_values.as_slice() != [result] || arguments.len() != body.inputs().count() {
         return None;
     }
-    let input_type = *storage.expressions.value_types.get(*input as usize)?;
     let output_type = entry.values.get(result as usize)?.value_type;
-    for value_type in [input_type, output_type] {
-        let value_type = storage.value_types.get(value_type as usize)?;
-        if value_type.scalar_type() != ScalarType::Real || !value_type.dimensions().is_empty() {
-            return None;
-        }
+    let output_type = storage.value_types.get(output_type as usize)?;
+    if !native_argument_type_matches(output_type, body.outputs().next()?) {
+        return None;
     }
+    let inputs = arguments
+        .iter()
+        .zip(body.inputs())
+        .map(|(argument, expected)| {
+            let ExternalArgumentEntry::Input(input) = argument else {
+                return None;
+            };
+            let value_type = *storage.expressions.value_types.get(*input as usize)?;
+            let value_type = storage.value_types.get(value_type as usize)?;
+            native_argument_type_matches(value_type, expected).then_some(*input)
+        })
+        .collect::<Option<Vec<_>>>()?;
     Some(NativeBodyBinding {
         body,
-        inputs: vec![*input].into_boxed_slice(),
+        inputs: inputs.into_boxed_slice(),
         results: vec![0].into_boxed_slice(),
     })
 }

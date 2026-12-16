@@ -31,6 +31,8 @@ pub enum NativeBody {
     BuiltinLog,
     /// Scalar Real inverse cosine declared by the builtin language.
     BuiltinAcos,
+    /// C99 scalar fused multiply-add.
+    FusedMultiplyAdd,
     /// `ModelicaRandom_xorshift64star(stateIn, stateOut, result)`.
     Xorshift64Star,
     /// `ModelicaRandom_xorshift128plus(stateIn, stateOut, result)`.
@@ -207,9 +209,16 @@ const IMPURE_DRAW_INTERFACE: [NativeArgument; 4] = [
 
 const BUILTIN_UNARY_REAL_INTERFACE: [NativeArgument; 2] = [input(REAL, None), output(REAL, None)];
 
+const FUSED_MULTIPLY_ADD_INTERFACE: [NativeArgument; 4] = [
+    input(REAL, None),
+    input(REAL, None),
+    input(REAL, None),
+    output(REAL, None),
+];
+
 impl NativeBody {
     /// Every row of the catalog.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Xorshift64Star,
         Self::Xorshift128Plus,
         Self::Xorshift1024Star,
@@ -219,6 +228,7 @@ impl NativeBody {
         Self::BuiltinLog10,
         Self::BuiltinLog,
         Self::BuiltinAcos,
+        Self::FusedMultiplyAdd,
     ];
 
     /// The row a C entry point names, if the catalog defines it.
@@ -249,6 +259,7 @@ impl NativeBody {
             Self::BuiltinLog10 => "log10",
             Self::BuiltinLog => "log",
             Self::BuiltinAcos => "acos",
+            Self::FusedMultiplyAdd => "fma",
             Self::Xorshift64Star => "ModelicaRandom_xorshift64star",
             Self::Xorshift128Plus => "ModelicaRandom_xorshift128plus",
             Self::Xorshift1024Star => "ModelicaRandom_xorshift1024star",
@@ -267,6 +278,7 @@ impl NativeBody {
             Self::BuiltinExp | Self::BuiltinLog10 | Self::BuiltinLog | Self::BuiltinAcos => {
                 &BUILTIN_UNARY_REAL_INTERFACE
             }
+            Self::FusedMultiplyAdd => &FUSED_MULTIPLY_ADD_INTERFACE,
             Self::Xorshift64Star => &XORSHIFT64STAR_INTERFACE,
             Self::Xorshift128Plus => &XORSHIFT128PLUS_INTERFACE,
             Self::Xorshift1024Star => &XORSHIFT1024STAR_INTERFACE,
@@ -282,6 +294,7 @@ impl NativeBody {
             | Self::BuiltinLog10
             | Self::BuiltinLog
             | Self::BuiltinAcos
+            | Self::FusedMultiplyAdd
             | Self::Xorshift64Star
             | Self::Xorshift128Plus
             | Self::Xorshift1024Star => None,
@@ -336,6 +349,16 @@ impl NativeBody {
                     };
                     Ok(vec![vec![NativeScalar::Real(result)]])
                 }
+                _ => Err(mismatch),
+            };
+        }
+        if self == Self::FusedMultiplyAdd {
+            return match inputs {
+                [
+                    [NativeScalar::Real(a)],
+                    [NativeScalar::Real(b)],
+                    [NativeScalar::Real(c)],
+                ] => Ok(vec![vec![NativeScalar::Real(a.mul_add(*b, *c))]]),
                 _ => Err(mismatch),
             };
         }

@@ -28,7 +28,9 @@ const JIT_VERIFIER: &str = if cfg!(debug_assertions) {
 /// The single JIT configuration for every module this crate emits.
 pub(super) fn host_jit_builder() -> Result<JITBuilder, CompileError> {
     let libcall_names = cranelift_module::default_libcall_names();
-    let memory_symbols = [
+    let libcall_symbols = [
+        (LibCall::FmaF32, fused_f32 as *const u8),
+        (LibCall::FmaF64, fused_f64 as *const u8),
         (LibCall::Memcpy, memcpy as *const u8),
         (LibCall::Memmove, memmove as *const u8),
         (LibCall::Memset, memset as *const u8),
@@ -49,8 +51,16 @@ pub(super) fn host_jit_builder() -> Result<JITBuilder, CompileError> {
     .map_err(to_backend_err)?;
     builder.memory_provider(Box::new(memory::ChunkedMemory::default()));
     // Link the libcall directly: static PIE executables need not export libc symbols.
-    builder.symbols(memory_symbols);
+    builder.symbols(libcall_symbols);
     Ok(builder)
+}
+
+extern "C" fn fused_f32(a: f32, b: f32, c: f32) -> f32 {
+    a.mul_add(b, c)
+}
+
+extern "C" fn fused_f64(a: f64, b: f64, c: f64) -> f64 {
+    a.mul_add(b, c)
 }
 
 unsafe extern "C" {
