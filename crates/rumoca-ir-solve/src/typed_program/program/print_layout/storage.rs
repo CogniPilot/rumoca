@@ -37,6 +37,10 @@ impl Serialize for ReadState {
     }
 }
 
+/// For one fold, per carried output, the transition store that only writes
+/// the carry back to itself.
+type UnchangedStores = Box<[Option<usize>]>;
+
 /// The storage decisions of one program, by the field names a printer reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::typed_program::program) struct StorageLayout {
@@ -56,6 +60,10 @@ pub(in crate::typed_program::program) struct StorageLayout {
     /// place, straight into its carried register's storage, with no staged
     /// copy (see [`fold_in_place`]).
     fold_in_place: Box<[Option<Box<[bool]>>]>,
+    /// Per operation: for a fold, per carried output written in place, the
+    /// transition's store that only writes the carry back to itself, which
+    /// the C need not print (see [`fold_scalar::unchanged_store`]).
+    fold_unchanged: Box<[Option<UnchangedStores>]>,
 }
 
 impl StorageLayout {
@@ -157,6 +165,7 @@ impl StorageLayout {
             unread: &unread,
         });
         let fold_in_place = fold_in_place(inputs, &forward_to, &same_as, &inline_of);
+        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place);
         Ok(Self {
             forward_to,
             same_as,
@@ -164,6 +173,7 @@ impl StorageLayout {
             loaded_slots,
             inline_of,
             fold_in_place,
+            fold_unchanged,
         })
     }
 }
@@ -417,6 +427,35 @@ fn fold_in_place(
                 })
                 .collect();
             Some(placed)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold, per output written in place, its unchanged
+/// store (see [`fold_scalar::unchanged_store`]).
+fn fold_unchanged(
+    operations: &[SolveSpannedOperation],
+    fold_in_place: &[Option<Box<[bool]>>],
+) -> Box<[Option<UnchangedStores>]> {
+    operations
+        .iter()
+        .zip(fold_in_place)
+        .map(|(spanned, placed)| {
+            let SolveOperation::Fold { transition, .. } = &spanned.operation else {
+                return None;
+            };
+            let placed = placed.as_deref()?;
+            Some(
+                placed
+                    .iter()
+                    .enumerate()
+                    .map(|(output, in_place)| {
+                        in_place
+                            .then(|| fold_scalar::unchanged_store(transition.body(), output))
+                            .flatten()
+                    })
+                    .collect(),
+            )
         })
         .collect()
 }
