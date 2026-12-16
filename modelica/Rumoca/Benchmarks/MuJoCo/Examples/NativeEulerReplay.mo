@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Benchmarks.MuJoCo.Examples;
+model NativeEulerReplay "MicroDuck native Euler replay with one prepared pyramidal contact"
+  function evaluateStep
+    import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
+    import Rumoca.Benchmarks.MuJoCo.Native.BLAS;
+    import Rumoca.Benchmarks.MuJoCo.Native.Integration;
+    import Rumoca.Benchmarks.MuJoCo.Native.Primal;
+
+    input Real position[22], velocity[21], referencePosition[22], previous[21];
+    input Real localPosition[17, 3], localOrientation[17, 4];
+    input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
+    input Real localAnchor[16, 3], localAxis[16, 3];
+    input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3];
+    input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
+    input Real jacobian[4, 21], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+    input Real tolerance, searchTolerance, stepSize, simulationTime;
+    input Integer frameAlignment[17];
+    input Integer iterationLimit, evaluationLimit;
+    input Boolean contactActive, implicitDamping;
+    output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
+    output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+    output Integer iterations;
+    output Real nextPosition[22], nextVelocity[21], nextTime;
+  algorithm
+    (,,,,,,,,,,,,,, mass, factor, inverseDiagonal, bias,,, smoothForce, smoothAcceleration) :=
+      NativeSmoothDynamics.evaluate(position, velocity, referencePosition, localPosition, localOrientation,
+        localCenter, localPrincipalOrientation, localAnchor, localAxis, bodyMass, subtreeMass, principalInertia,
+        armature, gravity, damping, applied, actuator, frameAlignment);
+    if contactActive then
+      smoothResidual := BLAS.multiply(jacobian, smoothAcceleration) - referenceAcceleration;
+      (acceleration, force, generalizedForce, iterations) := Primal.solveUnilateral(
+        mass, Layout.massColumn, Layout.diagonal, factor, inverseDiagonal, jacobian, smoothAcceleration, smoothForce,
+        previous, referenceAcceleration, smoothResidual, inverseRegularization, regularization,
+        tolerance, searchTolerance, iterationLimit, evaluationLimit);
+    else
+      smoothResidual := zeros(4);
+      acceleration := smoothAcceleration;
+      force := zeros(4);
+      generalizedForce := zeros(21);
+      iterations := 0;
+    end if;
+    (nextPosition, nextVelocity) := Integration.floatingEuler(position, velocity, acceleration, mass,
+      Layout.packedStart, Layout.massColumn, smoothForce, generalizedForce, damping, implicitDamping, stepSize);
+    nextTime := simulationTime + stepSize;
+  end evaluateStep;
+
+  input Real position[22], velocity[21], referencePosition[22], previous[21];
+  input Real localPosition[17, 3], localOrientation[17, 4];
+  input Real localCenter[17, 3], localPrincipalOrientation[17, 4];
+  input Real localAnchor[16, 3], localAxis[16, 3];
+  input Real bodyMass[17], subtreeMass[17], principalInertia[17, 3];
+  input Real armature[21], gravity[3], damping[21], applied[21], actuator[21];
+  input Real jacobian[4, 21], referenceAcceleration[4], inverseRegularization[4], regularization[4];
+  input Real tolerance, searchTolerance, stepSize, simulationTime;
+  input Integer frameAlignment[17];
+  parameter Integer iterationLimit = 24 annotation(Evaluate = true);
+  parameter Integer evaluationLimit = 56 annotation(Evaluate = true);
+  input Boolean contactActive(start = false), implicitDamping(start = true);
+  output Real mass[156], factor[156], inverseDiagonal[21], bias[21], smoothForce[21], smoothAcceleration[21];
+  output Real smoothResidual[4], acceleration[21], force[4], generalizedForce[21];
+  output Integer iterations;
+  output Real nextPosition[22], nextVelocity[21], nextTime;
+protected
+  Clock tick = Clock(1, 1000);
+equation
+  when tick then
+    (mass, factor, inverseDiagonal, bias, smoothForce, smoothAcceleration, smoothResidual,
+      acceleration, force, generalizedForce, iterations, nextPosition, nextVelocity, nextTime) =
+      evaluateStep(sample(position), sample(velocity), sample(referencePosition), sample(previous),
+        sample(localPosition), sample(localOrientation), sample(localCenter), sample(localPrincipalOrientation),
+        sample(localAnchor), sample(localAxis), sample(bodyMass), sample(subtreeMass), sample(principalInertia),
+        sample(armature), sample(gravity), sample(damping), sample(applied), sample(actuator), sample(jacobian),
+        sample(referenceAcceleration), sample(inverseRegularization), sample(regularization), sample(tolerance),
+        sample(searchTolerance), sample(stepSize), sample(simulationTime), sample(frameAlignment),
+        iterationLimit, evaluationLimit, sample(contactActive), sample(implicitDamping));
+  end when;
+end NativeEulerReplay;

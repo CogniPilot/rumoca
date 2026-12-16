@@ -9,6 +9,39 @@ benchmark. The solver itself uses the same Modelica implementation across
 devices, with explicit bindings for the four Warp arithmetic operations that
 require NVIDIA instructions.
 
+`Examples` contains the MicroDuck replay models, their layout and servo
+inputs, and standalone arithmetic checks. Run the checks from the repository
+root with `MSL_ROOT` set to the Modelica Standard Library's `Modelica`
+directory.
+
+```sh
+benchmark=modelica/Rumoca/Benchmarks/MuJoCo
+rumoca sim "$benchmark/Examples/ArithmeticChecks.mo" \
+  --model Rumoca.Benchmarks.MuJoCo.Examples.ArithmeticChecks \
+  --source-root modelica/Rumoca --source-root "$MSL_ROOT" --t-end 0.001
+```
+
+## MicroDuck native CPU replay
+
+[`NativeSmoothDynamics`](Examples/NativeSmoothDynamics.mo) computes
+kinematics, subtree centers, motion axes, composite inertia, and
+Newton–Euler bias from the joint state and fixed model data. It
+publishes the native packed mass matrix, its factor, and the smooth
+acceleration. The fixture supplies linear damping and external
+generalized forces as inputs.
+
+[`NativeEulerReplay`](Examples/NativeEulerReplay.mo) feeds those dynamics
+into the native Newton and Euler ports. The replay accepts either no
+constraints or the four prepared rows of the MicroDuck pyramidal contact.
+It computes the smooth constraint residual, solves for acceleration and
+constraint forces, and advances the joint state and simulation time.
+
+Export this fixture with the default `fmi3` target. For bit-pattern
+comparison with native MuJoCo 4.1.0, compile the sources with
+Float64 arithmetic and floating-point contraction disabled. In a chained
+replay, feed the previous generated position, velocity, acceleration, and
+time back as the next step's inputs.
+
 ## MicroDuck CUDA replay
 
 [`WarpDenseCuda`](Examples/WarpDenseCuda.mo) takes the prepared mass matrix,

@@ -2,4 +2,8 @@ BLAS
 Cholesky
 LineSearch
 Primal
+Quaternion
+Kinematics
+SpatialGeometry
+RigidBody
 Integration

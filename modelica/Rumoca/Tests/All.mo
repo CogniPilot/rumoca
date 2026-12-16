@@ -44,6 +44,5 @@ model All "Complete Modelica assertion suite"
   Tests.MultiBodyLieTests.Suite multiBodyLie;
   Tests.CollisionTests.Suite collision;
   Tests.RollingContactTests rollingContact;
-  Rumoca.Benchmarks.MuJoCo.Examples.ArithmeticChecks muJoCoReferenceArithmetic;
   annotation(experiment(StartTime=0.0, StopTime=1.0, Tolerance=1.0e-8, Interval=0.001));
 end All;

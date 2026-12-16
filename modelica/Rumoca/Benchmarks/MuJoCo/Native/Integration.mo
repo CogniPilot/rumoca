@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Native;
 package Integration "Coordinate updates in MuJoCo arithmetic order"
+  import Rumoca.MultiBodyLie.TreeInertia;
+
   function angularStep "Advance a scalar-first quaternion with MuJoCo 4.1 native arithmetic"
     input Real orientation[4] "Current orientation";
     input Real angularVelocity[3](each unit = "rad/s") "Angular velocity in body coordinates";
@@ -10,7 +12,6 @@ package Integration "Coordinate updates in MuJoCo arithmetic order"
     Real speed(unit = "rad/s");
     Real axis[3];
     Real angle(unit = "rad");
-    Real sine;
     Real delta[4];
   algorithm
     speed := sqrt((angularVelocity[1]*angularVelocity[1]
@@ -19,11 +20,10 @@ package Integration "Coordinate updates in MuJoCo arithmetic order"
     if angle == 0 then
       delta := {1, 0, 0, 0};
     else
-      axis := if speed < minimumNorm then {1, 0, 0} else angularVelocity*(1/speed);
-      sine := sin(0.5*angle);
-      delta := {cos(0.5*angle), axis[1]*sine, axis[2]*sine, axis[3]*sine};
+      axis := if speed < Quaternion.minimumNorm then {1, 0, 0} else angularVelocity*(1/speed);
+      delta := Quaternion.axisAngle(axis, angle);
     end if;
-    nextOrientation := product(normalize(orientation), delta);
+    nextOrientation := Quaternion.compose(Quaternion.normalize(orientation), delta);
     annotation(Documentation(info = "<html>
 <p>Implements the floating-point operation order of
 <a href=\"https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_util_spatial.c\">MuJoCo 4.1.0's native quaternion integration</a>.
@@ -83,33 +83,4 @@ damped inertia must be positive definite.</p>
 </html>"));
   end floatingEuler;
 
-protected
-  constant Real minimumNorm = 1e-15 "MuJoCo's minimum vector norm";
-
-  function normalize "Normalize a quaternion using MuJoCo's pairwise norm"
-    input Real q[4];
-    output Real unitQuaternion[4];
-  protected
-    Real length;
-  algorithm
-    length := sqrt((q[1]*q[1] + q[2]*q[2]) + (q[3]*q[3] + q[4]*q[4]));
-    if length < minimumNorm then
-      unitQuaternion := {1, 0, 0, 0};
-    elseif abs(length - 1) > minimumNorm then
-      unitQuaternion := q*(1/length);
-    else
-      unitQuaternion := q;
-    end if;
-  end normalize;
-
-  function product "Multiply scalar-first quaternions with pairwise summation"
-    input Real left[4];
-    input Real right[4];
-    output Real q[4];
-  algorithm
-    q[1] := (left[1]*right[1] - left[2]*right[2]) + (-left[3]*right[3] - left[4]*right[4]);
-    q[2] := (left[1]*right[2] + left[2]*right[1]) + (left[3]*right[4] - left[4]*right[3]);
-    q[3] := (left[1]*right[3] - left[2]*right[4]) + (left[3]*right[1] + left[4]*right[2]);
-    q[4] := (left[1]*right[4] + left[2]*right[3]) + (-left[3]*right[2] + left[4]*right[1]);
-  end product;
 end Integration;

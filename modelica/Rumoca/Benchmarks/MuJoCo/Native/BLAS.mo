@@ -2,6 +2,33 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package BLAS "Linear algebra in MuJoCo 4.1 native reduction order"
+  function dot3 "Evaluate the native fixed-length Cartesian dot product"
+    input Real a[3];
+    input Real b[3];
+    output Real result;
+  algorithm
+    result := (a[1]*b[1] + a[2]*b[2]) + a[3]*b[3];
+  end dot3;
+
+  function multiply3 "Apply the native Cartesian matrix-vector product"
+    input Real A[3, 3];
+    input Real x[3];
+    output Real y[3];
+  algorithm
+    for row in 1:3 loop
+      y[row] := dot3(A[row, :], x);
+    end for;
+  end multiply3;
+
+  function dot6 "Evaluate the native fixed-length spatial dot product"
+    input Real a[6];
+    input Real b[6];
+    output Real result;
+  algorithm
+    result := ((a[1]*b[1] + a[3]*b[3]) + (a[2]*b[2] + a[4]*b[4]))
+      + (a[5]*b[5] + a[6]*b[6]);
+  end dot6;
+
   function dot "Evaluate a prefix dot product with a separately grouped tail"
     input Real a[:];
     input Real b[size(a, 1)];

@@ -19,6 +19,15 @@ the primal Newton solver and line search, and sparse tree inertia operations
 in Collision/ and MultiBodyLie/TreeInertia.mo.
 https://github.com/google-deepmind/mujoco/tree/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine
 
+MuJoCo native benchmark reference routines
+-----------------------------------------
+Copyright 2021 DeepMind Technologies Limited
+Copyright 2025 DeepMind Technologies Limited
+
+Benchmarks/MuJoCo/Native/ adapts the arithmetic order of the native MuJoCo
+4.1.0 engine for reference comparisons under the Apache License, Version 2.0.
+https://github.com/google-deepmind/mujoco/tree/4.1.0/src/engine
+
 MuJoCo Warp and NVIDIA Warp numerical reference routines
 --------------------------------------------------------
 Copyright 2025 The Newton Developers
