@@ -42,6 +42,42 @@ fn p(index: usize) -> ScalarSlot {
 }
 
 #[test]
+fn input_dependent_clock_assertions_stay_on_their_own_schedule() {
+    let mut model = SolveModel::default();
+    model.problem.clocks.periodic_event_schedules =
+        vec![crate::PeriodicEventSchedule::from_seconds(0.1, 0.05).unwrap()];
+    let clock = model.problem.clocks.periodic_clock_id(0).unwrap();
+    let events = &mut model.problem.events;
+    events.action_conditions = rows(vec![
+        vec![
+            LinearOp::LoadP { dst: 0, index: 0 },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        vec![
+            LinearOp::LoadP { dst: 0, index: 0 },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+    ]);
+    let span = events.action_conditions.program_span(0).unwrap();
+    events.actions = [Some(clock), None]
+        .into_iter()
+        .map(|clock_owner| crate::SolveEventAction {
+            kind: SolveEventActionKind::Assert,
+            message: crate::SolveEventMessage::default(),
+            span,
+            origin: "clock and accepted-step assertion fixture".into(),
+            clock_owner,
+            assertion_projection: None,
+        })
+        .collect();
+
+    assert_eq!(
+        accepted_actions(&model, &[], &[false]),
+        Ok(vec![false, true])
+    );
+}
+
+#[test]
 fn a_program_mixing_equations_and_condition_memories_is_refused() {
     let model = partition(
         [DiscreteRowRole::Equation, DiscreteRowRole::ConditionMemory],

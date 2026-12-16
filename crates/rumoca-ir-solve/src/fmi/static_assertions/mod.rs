@@ -223,15 +223,32 @@ pub(in crate::fmi) fn accepted_actions(
     y: &[bool],
     p: &[bool],
 ) -> Result<Vec<bool>, &'static str> {
+    const REFUSAL: &str = "assertion depends on an unsupported dependence operation";
     let events = &model.problem.events;
-    match scalar_dependencies::outputs(&model.pure_calls, &events.action_conditions, y, p) {
-        Some(outputs) if outputs.len() == events.actions.len() => Ok(outputs
-            .iter()
-            .zip(&events.actions)
-            .map(|(is_static, action)| !is_static && action.kind == SolveEventActionKind::Assert)
-            .collect()),
-        _ => Err("assertion depends on an unsupported dependence operation"),
+    let block = &events.action_conditions;
+    if block.stored_output_count() != events.actions.len() {
+        return Err(REFUSAL);
     }
+    let mut accepted = vec![false; events.actions.len()];
+    let mut analyzed_program = None;
+    let mut settled = Vec::new();
+    for binding in block.output_bindings() {
+        let action = events.actions.get(binding.logical_index).ok_or(REFUSAL)?;
+        // The exact clock owner already schedules these checks. Only an
+        // unclocked error assertion can require an accepted-step check.
+        if action.clock_owner.is_some() || action.kind != SolveEventActionKind::Assert {
+            continue;
+        }
+        if analyzed_program != Some(binding.program) {
+            let program = block.program(binding.program).ok_or(REFUSAL)?;
+            settled = scalar_dependencies::program_outputs(&model.pure_calls, program, y, p)
+                .filter(|outputs| outputs.len() == binding.output_count)
+                .ok_or(REFUSAL)?;
+            analyzed_program = Some(binding.program);
+        }
+        accepted[binding.logical_index] = !settled[binding.offset];
+    }
+    Ok(accepted)
 }
 
 /// Per event action, whether a runtime checks it at each accepted integrator
