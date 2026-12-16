@@ -194,12 +194,130 @@ package MuJoCoWarpNewton "Dense-Jacobian Newton arithmetic in MuJoCo Warp order"
     end for;
   end hessian;
 
+  function advance "Apply an accepted line-search step with separate product and sum rounding"
+    input Real acceleration[:];
+    input Real massAcceleration[size(acceleration, 1)];
+    input Real residual[:];
+    input Real search[size(acceleration, 1)];
+    input Real massSearch[size(acceleration, 1)];
+    input Real jacobianSearch[size(residual, 1)];
+    input Integer activeRows;
+    input Real alpha;
+    output Real nextAcceleration[size(acceleration, 1)];
+    output Real nextMassAcceleration[size(acceleration, 1)];
+    output Real nextResidual[size(residual, 1)];
+  algorithm
+    nextAcceleration := acceleration + alpha*search;
+    nextMassAcceleration := massAcceleration + alpha*massSearch;
+    nextResidual := residual;
+    for row in 1:size(residual, 1) loop
+      if row > activeRows then
+        break;
+      end if;
+      nextResidual[row] := residual[row] + alpha*jacobianSearch[row];
+    end for;
+  end advance;
+
+  function updateHessian "Adjust the upper Hessian for changes in quadratic row membership"
+    input Real H[:, :];
+    input Real jacobian[:, size(H, 2)];
+    input Real inverseRegularization[size(jacobian, 1)];
+    input Integer state[size(jacobian, 1)] "Constraint state after the step";
+    input Integer changes[:] "One-based row indices in change-recording order";
+    input Integer changedRows "Number of valid indices in changes";
+    input Integer activeAxes;
+    output Real updated[size(H, 1), size(H, 2)];
+  protected
+    Integer constraint;
+    Real delta;
+    Real left;
+    Real right;
+    Real weight;
+  algorithm
+    updated := H;
+    if changedRows > 0 then
+      for column in 1:activeAxes loop
+        for row in 1:column loop
+          delta := 0;
+          for change in 1:changedRows loop
+            constraint := changes[change];
+            left := jacobian[constraint, row];
+            right := jacobian[constraint, column];
+            if left <> 0 and right <> 0 then
+              weight := inverseRegularization[constraint]*left;
+              if state[constraint] == MuJoCoPrimal.Quadratic then
+                delta := fusedMultiplyAdd(weight, right, delta);
+              else
+                delta := fusedMultiplyAdd(-weight, right, delta);
+              end if;
+            end if;
+          end for;
+          if delta <> 0 then
+            updated[row, column] := H[row, column] + delta;
+          end if;
+        end for;
+      end for;
+    end if;
+  end updateHessian;
+
+  function rescaleGradient "Reuse the Newton direction while the constraint states are unchanged"
+    input Real scale "Scale of the last rebuilt gradient";
+    input Real gradientSquared;
+    input Real decrement;
+    input Real alpha "Accepted step on the same search direction";
+    output Real nextScale;
+    output Real nextGradientSquared;
+    output Real nextDecrement;
+  protected
+    Real ratio;
+    Real ratioSquared;
+  algorithm
+    nextScale := scale - alpha;
+    ratio := if scale <> 0 then nextScale/scale else 0;
+    ratioSquared := ratio*ratio;
+    nextGradientSquared := gradientSquared*ratioSquared;
+    nextDecrement := decrement*ratioSquared;
+  end rescaleGradient;
+
+  function recoverForce "Recover generalized constraint force from the scaled gradient"
+    input Real massAcceleration[:];
+    input Real smoothForce[size(massAcceleration, 1)];
+    input Real gradientValue[size(massAcceleration, 1)];
+    input Real gradientScale;
+    input Integer activeRows;
+    output Real force[size(massAcceleration, 1)];
+  algorithm
+    force := if activeRows > 0
+      then (massAcceleration - smoothForce) - gradientScale*gradientValue
+      else zeros(size(massAcceleration, 1));
+  end recoverForce;
+
+  function converged "Check Warp's Newton stopping criteria after a line-search step"
+    input Real inertia;
+    input Real gradientSquared;
+    input Real decrement;
+    input Real improvement;
+    input Real alpha;
+    input Real tolerance;
+    output Boolean done;
+  protected
+    Real scaledImprovement;
+    Real gradientNorm;
+    Real modelImprovement;
+  algorithm
+    scaledImprovement := inertia*improvement;
+    gradientNorm := inertia*sqrt(gradientSquared);
+    modelImprovement := (inertia*0.5)*decrement;
+    done := alpha == 0 or (scaledImprovement > 0 and scaledImprovement < tolerance)
+      or gradientNorm < tolerance or modelImprovement < tolerance;
+  end converged;
+
 protected
   constant Real minimum = 1e-15 "Smallest denominator used by MuJoCo Warp";
 
   annotation(Documentation(info = "<html>
 <p>These functions express the dense-Jacobian CUDA solver's initialization
-arithmetic for scalar rows. Use binary32 and preserve the specified fused
+and accepted-step arithmetic for scalar rows. Use binary32 and preserve the specified fused
 accumulations. The one-term-per-axis Jacobian accumulation applies to a
 route that assigns the complete row to one thread. The packed gather lists
 include the diagonal, preserve the producer's term order, and have unique
@@ -208,5 +326,9 @@ columns in each row.</p>
 from zero before the rounded sum is added to the existing matrix. The
 constraint capacity determines the tile width and the input carries the
 padded rows for that layout.</p>
+<p>The incremental Hessian update takes the row order recorded by the
+constraint-update operation. If the constraint states are unchanged, the
+gradient and direction can be kept at their last rebuilt values. The
+gradient scale tracks the remaining distance along that direction.</p>
 </html>"));
 end MuJoCoWarpNewton;
