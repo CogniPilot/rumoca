@@ -10,3 +10,4 @@ rateLimit
 squareRootRamp
 norm
 fusedMultiplyAdd
+WarpReduction
