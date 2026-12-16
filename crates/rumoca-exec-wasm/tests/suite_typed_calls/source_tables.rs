@@ -98,13 +98,13 @@ pub(super) fn issued_current(json: &str, source: &str) -> solve::SolvePureCallTa
     let wire: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(
         wire["compilerSourceSha256"],
-        "79cfd68f5923e632e010241fa8d1ad5ff2f9fe1cdbf95e9915a33a819dbb3970"
+        "03546e5f462ef85fe2abaff1acfd10d5ac958d180ba618d870f84d9e9a0318bc"
     );
     assert_eq!(
         wire["producerBinarySha256"],
-        "e120654da9380124b7281021cb4e31f16868abcadd9a08c513b9d7f9022e8038"
+        "35a8085d708a44b6217dff818aa9054948e6f58fb63dac188548ed7745c0be04"
     );
-    issued_revision(json, source, "10a68624982b6f9f20058e34df7548be2857f99a")
+    issued_revision(json, source, "e422ed52f8b3d9ecacc80d0c2e9e53e055642e1d")
 }
 
 fn legacy_wire_is_refused(json: &str, source: &str) {

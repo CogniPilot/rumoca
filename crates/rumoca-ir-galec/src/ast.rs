@@ -954,6 +954,213 @@ pub struct IfStatement {
     pub branches: Vec<IfBranch>,
     /// Optional `else` branch (statements may be empty).
     pub else_body: Option<Vec<Spanned<Statement>>>,
+    /// Stronger target-neutral operation whose GALEC legalization is exactly
+    /// `branches` plus `else_body` (SPEC_0034 GAL-033).
+    correlation: Option<Box<BoundedStore>>,
+}
+
+/// A checked bounded element store retained beside its conforming GALEC
+/// expansion: `target[s1, …, sn] := value` where every axis with an extent
+/// is enumerated over `1..=extent` and every other axis keeps its written
+/// subscript. A coordinate tuple outside the enumerated extents stores into
+/// the all-maximum (residual) element.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BoundedStore {
+    target: Reference,
+    extents: Vec<Option<u32>>,
+    value: Expression,
+    span: Span,
+}
+
+/// Failure to construct a bounded store and its equivalent GALEC form.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BoundedStoreError {
+    #[error("bounded store requires one array reference part")]
+    ReferenceShape,
+    #[error("bounded store requires one optional non-empty extent per subscript")]
+    DimensionShape,
+    #[error("bounded store has fewer than two candidate elements")]
+    SingleCandidate,
+    #[error("bounded store domain is too large")]
+    DomainOverflow,
+}
+
+impl IfStatement {
+    /// Construct an ordinary GALEC if-statement without a stronger
+    /// target-neutral correlation.
+    #[must_use]
+    pub fn new(branches: Vec<IfBranch>, else_body: Option<Vec<Spanned<Statement>>>) -> Self {
+        Self {
+            branches,
+            else_body,
+            correlation: None,
+        }
+    }
+
+    /// Construct a bounded element store together with its exhaustive,
+    /// static-subscript GALEC legalization: one branch per enumerated
+    /// coordinate tuple in row-major order except the all-maximum one, which
+    /// the `else` branch stores through. Each branch tests every enumerated
+    /// subscript for equality with its coordinate. At most `max_candidates`
+    /// tuples are enumerated; a single candidate is no selection at all and
+    /// is refused, so its caller writes the one element outright.
+    pub fn bounded_store(
+        target: Reference,
+        extents: Vec<Option<u32>>,
+        value: Expression,
+        span: Span,
+        max_candidates: usize,
+    ) -> Result<Self, BoundedStoreError> {
+        let part = single_reference_part(&target).ok_or(BoundedStoreError::ReferenceShape)?;
+        if extents.len() != part.subscripts.len() || extents.contains(&Some(0)) {
+            return Err(BoundedStoreError::DimensionShape);
+        }
+        let axes = extents
+            .iter()
+            .enumerate()
+            .filter_map(|(axis, extent)| extent.map(|extent| (axis, extent)))
+            .collect::<Vec<_>>();
+        let count = axes
+            .iter()
+            .try_fold(1_usize, |count, (_, extent)| {
+                count.checked_mul(*extent as usize)
+            })
+            .filter(|count| *count <= max_candidates)
+            .ok_or(BoundedStoreError::DomainOverflow)?;
+        if count < 2 {
+            return Err(BoundedStoreError::SingleCandidate);
+        }
+        // Row-major mixed-radix decoding: the last enumerated axis is the
+        // least significant digit and ordinal `count - 1` is the residual.
+        let decode = |ordinal: usize| {
+            let mut remaining = ordinal;
+            let mut coordinate = vec![0_i64; axes.len()];
+            for (slot, (_, extent)) in coordinate.iter_mut().zip(&axes).rev() {
+                *slot = (remaining % *extent as usize) as i64 + 1;
+                remaining /= *extent as usize;
+            }
+            coordinate
+        };
+        let store = |coordinate: &[i64]| {
+            let mut reference = target.clone();
+            let part = match &mut reference {
+                Reference::Local(part) => part,
+                Reference::State(parts) => &mut parts[0],
+            };
+            for ((axis, _), index) in axes.iter().zip(coordinate) {
+                part.subscripts[*axis] = Expression::Integer(*index);
+            }
+            vec![Spanned {
+                node: Statement::Assignment {
+                    target: reference,
+                    value: value.clone(),
+                },
+                span,
+            }]
+        };
+        let branches = (0..count - 1)
+            .map(|ordinal| {
+                let coordinate = decode(ordinal);
+                let condition = axes
+                    .iter()
+                    .zip(&coordinate)
+                    .map(|((axis, _), index)| {
+                        Expression::binary(
+                            BinaryOp::Eq,
+                            part.subscripts[*axis].clone(),
+                            Expression::Integer(*index),
+                        )
+                    })
+                    .reduce(|lhs, rhs| Expression::binary(BinaryOp::And, lhs, rhs))
+                    .expect("a bounded store enumerates at least one axis");
+                IfBranch {
+                    condition: Condition::Expression(condition),
+                    body: store(&coordinate),
+                    span,
+                }
+            })
+            .collect();
+        let else_body = Some(store(&decode(count - 1)));
+        Ok(Self {
+            branches,
+            else_body,
+            correlation: Some(Box::new(BoundedStore {
+                target,
+                extents,
+                value,
+                span,
+            })),
+        })
+    }
+
+    #[must_use]
+    pub fn bounded_store_correlation(&self) -> Option<&BoundedStore> {
+        self.correlation.as_deref()
+    }
+
+    /// Rewrite a bounded store through its target and value, then rebuild
+    /// its expansion from them, so the expansion and its correlation cannot
+    /// disagree. `rewrite` must act on expressions compositionally, as an
+    /// in-place rewrite of the branches would. Returns `false` and changes
+    /// nothing when the statement carries no correlation or the rewritten
+    /// store no longer has the same shape; the caller then rewrites the
+    /// branches of an ordinary if-statement.
+    pub fn rewrite_bounded_store(
+        &mut self,
+        rewrite: impl FnOnce(&mut Reference, &mut Expression),
+    ) -> bool {
+        let Some(store) = &self.correlation else {
+            return false;
+        };
+        let (mut target, mut value) = (store.target.clone(), store.value.clone());
+        rewrite(&mut target, &mut value);
+        match Self::bounded_store(target, store.extents.clone(), value, store.span, usize::MAX) {
+            Ok(rebuilt) => {
+                *self = rebuilt;
+                true
+            }
+            Err(_) => {
+                self.correlation = None;
+                false
+            }
+        }
+    }
+
+    pub(crate) fn correlation_is_exact(&self) -> bool {
+        let Some(store) = &self.correlation else {
+            return true;
+        };
+        Self::bounded_store(
+            store.target.clone(),
+            store.extents.clone(),
+            store.value.clone(),
+            store.span,
+            usize::MAX,
+        )
+        .is_ok_and(|expected| {
+            self.branches == expected.branches && self.else_body == expected.else_body
+        })
+    }
+}
+
+impl BoundedStore {
+    /// The stored reference with its original subscripts.
+    #[must_use]
+    pub const fn target(&self) -> &Reference {
+        &self.target
+    }
+
+    /// Per subscript: the enumerated extent, or `None` when the axis keeps
+    /// its written subscript.
+    #[must_use]
+    pub fn extents(&self) -> &[Option<u32>] {
+        &self.extents
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> &Expression {
+        &self.value
+    }
 }
 
 /// `for i in start[:step]:stop loop … end for;` with statically-evaluated
@@ -1210,6 +1417,115 @@ mod bounded_selection_tests {
                 vec![3],
             ),
             Err(BoundedSelectionError::StaticSelection)
+        );
+    }
+
+    fn local(name: &str) -> Expression {
+        Expression::Ref(Reference::local(Name::ident(name)))
+    }
+
+    fn grid(subscripts: Vec<Expression>) -> Reference {
+        Reference::Local(RefPart {
+            name: Name::ident("grid"),
+            subscripts,
+            span: Span::DUMMY,
+        })
+    }
+
+    /// `grid[i, k] := v` with the loop axis kept and `k` enumerated over 3:
+    /// two branches testing `k` alone, and the residual `grid[i, 3]`.
+    #[test]
+    fn bounded_store_owns_exact_static_expansion() {
+        let mut store = IfStatement::bounded_store(
+            grid(vec![local("i"), local("k")]),
+            vec![None, Some(3)],
+            local("v"),
+            Span::DUMMY,
+            4096,
+        )
+        .expect("valid bounded store");
+        assert_eq!(store.branches.len(), 2);
+        assert_eq!(
+            store.branches[1].condition,
+            Condition::Expression(Expression::binary(
+                BinaryOp::Eq,
+                local("k"),
+                Expression::Integer(2)
+            ))
+        );
+        assert_eq!(
+            store.else_body,
+            Some(vec![Spanned::dummy(Statement::Assignment {
+                target: grid(vec![local("i"), Expression::Integer(3)]),
+                value: local("v"),
+            })])
+        );
+        assert!(store.correlation_is_exact());
+
+        store.branches.pop();
+        assert!(!store.correlation_is_exact());
+    }
+
+    #[test]
+    fn a_rewritten_bounded_store_rebuilds_its_expansion() {
+        let mut store = IfStatement::bounded_store(
+            grid(vec![local("k")]),
+            vec![Some(2)],
+            local("v"),
+            Span::DUMMY,
+            4096,
+        )
+        .expect("valid bounded store");
+        assert!(store.rewrite_bounded_store(|target, value| {
+            *target = Reference::Local(RefPart {
+                name: Name::ident("snapshot"),
+                subscripts: vec![local("m")],
+                span: Span::DUMMY,
+            });
+            *value = local("w");
+        }));
+        assert!(store.correlation_is_exact());
+        assert_eq!(
+            store.branches[0].condition,
+            Condition::Expression(Expression::binary(
+                BinaryOp::Eq,
+                local("m"),
+                Expression::Integer(1)
+            ))
+        );
+        assert!(
+            !IfStatement::new(store.branches.clone(), store.else_body.clone())
+                .rewrite_bounded_store(|_, _| {})
+        );
+    }
+
+    #[test]
+    fn malformed_bounded_stores_are_unconstructable() {
+        let store = |extents, max| {
+            IfStatement::bounded_store(
+                grid(vec![local("k")]),
+                extents,
+                local("v"),
+                Span::DUMMY,
+                max,
+            )
+        };
+        assert_eq!(store(vec![], 4096), Err(BoundedStoreError::DimensionShape));
+        assert_eq!(
+            store(vec![Some(0)], 4096),
+            Err(BoundedStoreError::DimensionShape)
+        );
+        assert_eq!(
+            store(vec![Some(1)], 4096),
+            Err(BoundedStoreError::SingleCandidate)
+        );
+        assert_eq!(
+            store(vec![None], 4096),
+            Err(BoundedStoreError::SingleCandidate)
+        );
+        assert_eq!(
+            store(vec![Some(5)], 4),
+            Err(BoundedStoreError::DomainOverflow)
         );
     }
 }

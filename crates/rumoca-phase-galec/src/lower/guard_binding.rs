@@ -105,6 +105,11 @@ pub(super) fn bind_invariant_guards(
         let gast::Statement::If(guard) = &mut statement.node else {
             continue;
         };
+        // A bounded store's conditions are part of its checked expansion, and
+        // Solve lowers the store without evaluating them.
+        if guard.bounded_store_correlation().is_some() {
+            continue;
+        }
         for branch in &mut guard.branches {
             let Some(permission) =
                 permission::HoistableGuard::prove(&mut branch.condition, iterators, &defined)

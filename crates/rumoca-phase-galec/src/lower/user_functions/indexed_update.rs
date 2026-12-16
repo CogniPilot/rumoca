@@ -412,14 +412,14 @@ fn lower_conditional_indexed_function_update<'a, 'dae>(
         }
     };
     Ok(Some(vec![gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(condition.expression),
                 body,
                 span,
             }],
             else_body,
-        }),
+        )),
         span,
     )]))
 }
@@ -586,86 +586,67 @@ fn lower_element_write(
     lowerer: &mut ExpressionLowerer<'_, '_>,
     write: ElementWrite<'_>,
 ) -> Result<Vec<gast::Spanned<gast::Statement>>, GalecTargetError> {
-    let dynamic = write
+    // Every axis whose subscript is not a loop iterator is enumerated over its
+    // declared extent; a loop-iterator subscript stays as written.
+    let extents = write
         .subscripts
         .iter()
-        .enumerate()
-        .filter(|(_, index)| !lowerer.is_loop_index_expression(index))
-        .map(|(axis, _)| axis)
+        .zip(write.dimensions)
+        .map(|(index, extent)| (!lowerer.is_loop_index_expression(index)).then_some(*extent))
         .collect::<Vec<_>>();
-    let [first_axis, rest_axes @ ..] = dynamic.as_slice() else {
-        return Ok(vec![element_assignment(
-            &write,
-            write.subscripts.to_vec(),
-            write.value.clone(),
-        )]);
-    };
-    let axes = DynamicAxes {
-        first: *first_axis,
-        rest: rest_axes,
-    };
-    let WriteCandidates { guarded, residual } =
-        write_candidates(&axes, write.dimensions, write.span)?;
-    if guarded.is_empty() {
+    let candidates = extents
+        .iter()
+        .flatten()
+        .try_fold(1_usize, |count, extent| count.checked_mul(*extent as usize));
+    match candidates {
         // A single candidate names the element outright, so the selection is
         // the literal subscript list and needs neither a branch nor a binding.
-        return Ok(vec![element_assignment(
-            &write,
-            candidate_subscripts(&write, &axes, &residual),
-            write.value.clone(),
-        )]);
-    }
-    let (binding, value) = lowerer.bind_element_write_value(&write);
-    let branches = guarded
-        .iter()
-        .map(|candidate| gast::IfBranch {
-            condition: gast::Condition::Expression(candidate_condition(&write, &axes, candidate)),
-            body: vec![element_assignment(
+        Some(1) => {
+            let subscripts = write
+                .subscripts
+                .iter()
+                .zip(&extents)
+                .map(|(index, extent)| match extent {
+                    Some(extent) => gast::Expression::Integer(i64::from(*extent)),
+                    None => index.clone(),
+                })
+                .collect();
+            Ok(vec![element_assignment(
                 &write,
-                candidate_subscripts(&write, &axes, candidate),
-                value.clone(),
-            )],
-            span: write.span,
-        })
-        .collect();
-    Ok(vec![
-        binding,
-        gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches,
-                else_body: Some(vec![element_assignment(
-                    &write,
-                    candidate_subscripts(&write, &axes, &residual),
-                    value,
-                )]),
-            }),
+                subscripts,
+                write.value.clone(),
+            )])
+        }
+        Some(count) if (2..=MAX_WRITE_CANDIDATES).contains(&count) => {
+            let (binding, value) = lowerer.bind_element_write_value(&write);
+            let target = gast::Reference::Local(gast::RefPart {
+                name: write.target.clone(),
+                subscripts: write.subscripts.to_vec(),
+                span: write.span,
+            });
+            let store = gast::IfStatement::bounded_store(
+                target,
+                extents,
+                value,
+                write.span,
+                MAX_WRITE_CANDIDATES,
+            )
+            .map_err(|error| {
+                unsupported("dynamic-array-element-write", error.to_string(), write.span)
+            })?;
+            Ok(vec![
+                binding,
+                gast::Spanned::new(gast::Statement::If(store), write.span),
+            ])
+        }
+        _ => Err(unsupported(
+            "dynamic-array-element-write",
+            format!(
+                "a dynamic element write spans more than {MAX_WRITE_CANDIDATES} candidate coordinates"
+            ),
             write.span,
-        ),
-    ])
-}
-
-/// The dynamic axes of one element write. At least one exists by construction:
-/// a write with none is fully static and was emitted before this type is
-/// built, which is what lets every consumer seed itself from `first` instead
-/// of asserting non-emptiness at run time.
-struct DynamicAxes<'a> {
-    first: usize,
-    rest: &'a [usize],
-}
-
-impl DynamicAxes<'_> {
-    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        std::iter::once(self.first).chain(self.rest.iter().copied())
+        )),
     }
-}
-
-/// Every candidate coordinate tuple of one write's dynamic axes, split so the
-/// enumeration's non-emptiness is carried by the type: `residual` is the
-/// all-maximum tuple the else branch stores through, and `guarded` holds the
-/// others in the row-major order the branches test.
-struct WriteCandidates {
-    guarded: Vec<Vec<i64>>,
-    residual: Vec<i64>,
 }
 
 impl ExpressionLowerer<'_, '_> {
@@ -719,84 +700,4 @@ fn element_assignment(
         },
         write.span,
     )
-}
-
-/// Every coordinate the dynamic axes of one write can name, in row-major order.
-fn write_candidates(
-    axes: &DynamicAxes<'_>,
-    dimensions: &[u32],
-    span: Span,
-) -> Result<WriteCandidates, GalecTargetError> {
-    let extents = axes
-        .iter()
-        .map(|axis| dimensions[axis] as usize)
-        .collect::<Vec<_>>();
-    let count = extents
-        .iter()
-        .try_fold(1usize, |count, extent| count.checked_mul(*extent))
-        .filter(|count| *count > 0 && *count <= MAX_WRITE_CANDIDATES)
-        .ok_or_else(|| {
-            unsupported(
-                "dynamic-array-element-write",
-                format!(
-                    "a dynamic element write spans more than {MAX_WRITE_CANDIDATES} candidate coordinates"
-                ),
-                span,
-            )
-        })?;
-    // Row-major enumeration by mixed-radix decoding: the last axis is the
-    // least significant digit, ordinal `count - 1` is the all-maximum tuple,
-    // and every ordinal below it decodes to exactly one guarded candidate, so
-    // the residual exists whenever the count check passed.
-    let decode = |ordinal: usize| {
-        let mut remaining = ordinal;
-        let mut coordinate = vec![0i64; extents.len()];
-        for (slot, extent) in coordinate.iter_mut().zip(&extents).rev() {
-            *slot = (remaining % extent) as i64 + 1;
-            remaining /= extent;
-        }
-        coordinate
-    };
-    Ok(WriteCandidates {
-        guarded: (0..count - 1).map(decode).collect(),
-        residual: decode(count - 1),
-    })
-}
-
-/// The subscript list one candidate names: literals on the dynamic axes, the
-/// written subscript everywhere else.
-fn candidate_subscripts(
-    write: &ElementWrite<'_>,
-    axes: &DynamicAxes<'_>,
-    candidate: &[i64],
-) -> Vec<gast::Expression> {
-    let mut subscripts = write.subscripts.to_vec();
-    for (axis, coordinate) in axes.iter().zip(candidate) {
-        subscripts[axis] = gast::Expression::Integer(*coordinate);
-    }
-    subscripts
-}
-
-/// The test that selects one candidate: every dynamic subscript equals the
-/// coordinate the candidate names on its axis.
-fn candidate_condition(
-    write: &ElementWrite<'_>,
-    axes: &DynamicAxes<'_>,
-    candidate: &[i64],
-) -> gast::Expression {
-    let equality = |axis: usize, coordinate: i64| {
-        gast::Expression::binary(
-            gast::BinaryOp::Eq,
-            write.subscripts[axis].clone(),
-            gast::Expression::Integer(coordinate),
-        )
-    };
-    // Seeded from the first axis the type guarantees, so the conjunction needs
-    // no empty-case fallback.
-    let mut condition = equality(axes.first, candidate[0]);
-    for (axis, coordinate) in axes.rest.iter().zip(&candidate[1..]) {
-        condition =
-            gast::Expression::binary(gast::BinaryOp::And, condition, equality(*axis, *coordinate));
-    }
-    condition
 }

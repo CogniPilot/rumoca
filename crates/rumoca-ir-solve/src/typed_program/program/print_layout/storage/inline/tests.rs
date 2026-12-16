@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Inlining, ReadState, inlines_counted};
+use super::{Inlining, ReadState, Reads, inlines_counted};
 
 fn span(start: u64) -> Value {
     json!({ "source": "1", "start": start, "end": start + 1 })
@@ -33,14 +33,45 @@ fn program(types: Vec<Value>, operations: Vec<(Value, u64)>) -> Program {
     }
 }
 
+/// The registers each operation reads, by the operand fields these programs
+/// use, as the typed operations report them.
+fn reads(p: &Program) -> Reads {
+    let mut count = vec![0usize; p.types.len()];
+    let operands = p
+        .issued
+        .iter()
+        .map(|issued| {
+            let operation = &issued["operation"];
+            let mut operands: Vec<usize> = ["operand", "lhs", "rhs", "source"]
+                .iter()
+                .filter_map(|field| operation[*field].as_u64())
+                .chain(
+                    operation["captures"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_u64),
+                )
+                .map(|register| usize::try_from(register).unwrap())
+                .collect();
+            operands.iter().for_each(|register| count[*register] += 1);
+            operands.sort_unstable();
+            operands.dedup();
+            operands
+        })
+        .collect();
+    Reads { count, operands }
+}
+
 fn inlined_counted(p: &Program, work: &mut usize) -> Vec<bool> {
     let unread = vec![ReadState::Read; p.types.len()];
+    let reads = reads(p);
     let served = |register: usize| p.forward_to.get(register).is_some_and(Option::is_some);
     inlines_counted(
         &Inlining {
             issued: &p.issued,
             register_types: &p.types,
-            assigned_states: &Value::Null,
+            reads: &reads,
             served: &served,
             unread: &unread,
         },

@@ -148,14 +148,14 @@ fn guard_once(
     span: Span,
 ) -> gast::Spanned<gast::Statement> {
     gast::Spanned::new(
-        gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(condition),
                 body,
                 span,
             }],
-            else_body: None,
-        }),
+            None,
+        )),
         span,
     )
 }
@@ -554,6 +554,14 @@ impl Binder<'_> {
     }
 
     fn if_statement(&mut self, value: &mut gast::IfStatement) {
+        // A bounded store binds through its target and value and rebuilds its
+        // expansion from them, so the two stay in step.
+        if value.rewrite_bounded_store(|target, stored| {
+            self.reference(target);
+            self.expression(stored);
+        }) {
+            return;
+        }
         for branch in &mut value.branches {
             self.condition(&mut branch.condition);
             self.body(&mut branch.body);

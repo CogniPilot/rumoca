@@ -55,8 +55,8 @@ fn saturation_inside_a_conditional_publishes_its_clamped_state() {
         let mut block = controller();
         block.do_step.locals.clear();
         block.do_step.statements = vec![at(
-            Statement::If(IfStatement {
-                branches: vec![IfBranch {
+            Statement::If(IfStatement::new(
+                vec![IfBranch {
                     condition: Condition::Expression(sref("first")),
                     body: vec![
                         assign(state("x"), r(250.0), 41),
@@ -65,8 +65,8 @@ fn saturation_inside_a_conditional_publishes_its_clamped_state() {
                     ],
                     span: span(40),
                 }],
-                else_body: None,
-            }),
+                None,
+            )),
             40,
         )];
         compare_step(

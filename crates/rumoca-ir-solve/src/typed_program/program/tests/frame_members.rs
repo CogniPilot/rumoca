@@ -53,8 +53,10 @@ fn rows(members: &[SolveFrameMember]) -> Vec<Row> {
 }
 
 /// A fold keeps its working storage in the frame: the staged next value of
-/// each carried register, its early-exit flag, its binders and, when it has
-/// a continuation, the continuation's answer. They are issued in that order.
+/// each carried register not written in place, its early-exit flag, its
+/// binders and, when it has a continuation, the continuation's answer. They
+/// are issued in that order. The sum below is written in place (its pass
+/// reads the old value only to compute the new one), so it stages nothing.
 #[test]
 fn a_fold_issues_its_working_storage_in_declaration_order() {
     let arithmetic = profile();
@@ -79,15 +81,6 @@ fn a_fold_issues_its_working_storage_in_declaration_order() {
     assert_eq!(
         rows(issued.members()),
         vec![
-            (
-                vec![],
-                SolveFrameMemberKind::FoldStaged {
-                    operation: 2,
-                    position: 0
-                },
-                SolveElementToken::Int64,
-                Some(1)
-            ),
             (
                 vec![],
                 SolveFrameMemberKind::FoldDone { operation: 2 },
@@ -155,15 +148,6 @@ fn a_member_of_a_region_carries_the_steps_to_its_program() {
         vec![
             (
                 in_true.clone(),
-                SolveFrameMemberKind::FoldStaged {
-                    operation: 1,
-                    position: 0
-                },
-                SolveElementToken::Int64,
-                Some(1)
-            ),
-            (
-                in_true.clone(),
                 SolveFrameMemberKind::FoldDone { operation: 1 },
                 SolveElementToken::Boolean,
                 None
@@ -180,7 +164,7 @@ fn a_member_of_a_region_carries_the_steps_to_its_program() {
         ]
     );
     assert_eq!(
-        serde_json::to_value(&issued.members()[1]).unwrap(),
+        serde_json::to_value(&issued.members()[0]).unwrap(),
         serde_json::json!({
             "path": [{"operation": 1, "region": "if_true"}],
             "kind": "fold_done",

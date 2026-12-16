@@ -30,13 +30,13 @@ pub use call::{
     ArticulatedJointReduction, AssertionRegionKind, AssertionRegionStep, AssertionSource,
     BodyQuaternionKinematics, BoundSolvePureCallBody, CheckedAssertionFlow,
     ScopedSolvePureCallTable, SolveAssertionLevel, SolveCallSiteCount, SolveCallValueRole,
-    SolvePureCallDirectionalOwner, SolvePureCallDirectionalSite, SolvePureCallIdentity,
-    SolvePureCallInputCoordinate, SolvePureCallOutput, SolvePureCallOutputKind, SolvePureCallOwner,
-    SolvePureCallOwnerId, SolvePureCallSite, SolvePureCallTable, SolvePureCallTableBuilder,
-    SolvePureCallWireError, SolvePureCallWireScope, SolveRecursionProfile, SolveRecursiveGroup,
-    SolveRecursiveMember, SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing,
-    SolveScalarInput, SolveScalarOutput, SolveTrialFaultClear, SolveTrialFaultCode,
-    SpecializedFrames,
+    SolvePureCallDirectionalOwner, SolvePureCallDirectionalSite, SolvePureCallForms,
+    SolvePureCallIdentity, SolvePureCallInputCoordinate, SolvePureCallOutput,
+    SolvePureCallOutputKind, SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallSite,
+    SolvePureCallTable, SolvePureCallTableBuilder, SolvePureCallWireError, SolvePureCallWireScope,
+    SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SolveScalarBoundary,
+    SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput, SolveScalarOutput,
+    SolveTrialFaultClear, SolveTrialFaultCode, SpecializedFrames,
 };
 pub use demand::{SolveLiveness, SolveOutputDemand, visit_demanded_calls, visit_demanded_reads};
 pub use entry::{

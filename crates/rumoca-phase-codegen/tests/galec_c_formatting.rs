@@ -96,8 +96,8 @@ fn fixture_block() -> CheckedAlgorithmBlock {
             span_of("limited := gain;"),
         ),
         galec::Spanned::new(
-            galec::Statement::If(galec::IfStatement {
-                branches: vec![galec::IfBranch {
+            galec::Statement::If(galec::IfStatement::new(
+                vec![galec::IfBranch {
                     condition: galec::Condition::Expression(galec::Expression::Bool(true)),
                     body: vec![galec::Spanned::new(
                         galec::Statement::Assignment {
@@ -108,14 +108,14 @@ fn fixture_block() -> CheckedAlgorithmBlock {
                     )],
                     span: span_of("selected := gain;"),
                 }],
-                else_body: Some(vec![galec::Spanned::new(
+                Some(vec![galec::Spanned::new(
                     galec::Statement::Assignment {
                         target: galec::Reference::state(galec::Name::ident("selected")),
                         value: galec::Expression::Real(0.0),
                     },
                     span_of("selected := gain;"),
                 )]),
-            }),
+            )),
             span_of("selected := gain;"),
         ),
         galec::Spanned::new(

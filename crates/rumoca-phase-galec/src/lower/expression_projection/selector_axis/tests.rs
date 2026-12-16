@@ -61,14 +61,14 @@ fn guarded_row_store(
     restored: gast::Expression,
 ) -> Vec<gast::Spanned<gast::Statement>> {
     vec![
-        gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(condition),
                 body: taken,
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![write(local("selected"), restored)]),
-        })),
+            Some(vec![write(local("selected"), restored)]),
+        ))),
         write(element("out", &["row", "column"]), local("selected")),
     ]
 }

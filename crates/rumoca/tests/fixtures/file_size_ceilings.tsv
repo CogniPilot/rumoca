@@ -15,7 +15,7 @@
 2810	crates/rumoca-ir-solve/src/tests.rs
 2286	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
 2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
-2424	crates/rumoca-phase-galec/src/lower/user_functions.rs
+2417	crates/rumoca-phase-galec/src/lower/user_functions.rs
 2720	crates/rumoca-phase-solve/src/lower.rs
 4810	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
 4694	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs

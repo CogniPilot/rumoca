@@ -471,6 +471,14 @@ fn declared_escapes_name_signal_status_slots() {
 fn block_with_one_function(
     bindings: impl FnOnce(&SolvePureCallTable) -> Vec<SolveStatusBinding>,
 ) -> Result<SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError> {
+    block_with_one_function_in(crate::SolvePureCallForms::Primal, bindings)
+}
+
+/// [`block_with_one_function`] with its function table derived in `forms`.
+fn block_with_one_function_in(
+    forms: crate::SolvePureCallForms,
+    bindings: impl FnOnce(&SolvePureCallTable) -> Vec<SolveStatusBinding>,
+) -> Result<SolveAlgorithmBlock, SolveAlgorithmBlockConstructionError> {
     use crate::{SolvePureCallIdentity, SolvePureCallOutput, SolveValue};
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let status = |name: &str, start| {
@@ -481,7 +489,7 @@ fn block_with_one_function(
             source(SolveAlgorithmCodeEntityKind::ErrorSignalStatus, name, start),
         )
     };
-    let table = SolvePureCallTable::construct(profile(), |table| {
+    let table = SolvePureCallTable::construct_with_forms(profile(), forms, |table| {
         table.add_owner(
             SolvePureCallIdentity::issued(std::num::NonZeroU64::MIN),
             vec![real()],
@@ -540,6 +548,36 @@ fn owner_slots(table: &SolvePureCallTable) -> (crate::SolvePureCallOwnerId, Vec<
             .map(crate::SolveSlot::id)
             .collect(),
     )
+}
+
+/// A block's functions are primal: a table that derives directional owners
+/// is refused, and a block without functions issues an empty primal table.
+#[test]
+fn a_block_issues_its_functions_primal() {
+    let bind = |table: &SolvePureCallTable| {
+        let (owner, slots) = owner_slots(table);
+        vec![SolveStatusBinding::new(owner, vec![slots[3], slots[4]])]
+    };
+    let primal = block_with_one_function(bind).unwrap();
+    assert_eq!(
+        primal.functions().forms(),
+        crate::SolvePureCallForms::Primal
+    );
+    assert!(
+        primal
+            .functions()
+            .owners()
+            .iter()
+            .all(|owner| owner.directional().is_none())
+    );
+    assert_eq!(
+        block_with_one_function_in(crate::SolvePureCallForms::PrimalAndDirectional, bind),
+        Err(SolveAlgorithmBlockConstructionError::FunctionTableForms)
+    );
+    let empty =
+        SolveAlgorithmBlock::construct(profile(), block_slots(), no_locals, no_locals, no_locals)
+            .unwrap();
+    assert_eq!(empty.functions().forms(), crate::SolvePureCallForms::Primal);
 }
 
 /// Regression: a binding must cover every function owner

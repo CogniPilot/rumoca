@@ -1,3 +1,5 @@
+mod bounded_selection;
+mod bounded_store;
 mod coverage_regressions;
 
 use super::*;
@@ -110,13 +112,13 @@ fn controller() -> Block {
     block.do_step.statements = vec![
         assign(local("e"), Expression::Ref(state("u")), 32),
         at(
-            Statement::If(IfStatement {
-                branches: vec![IfBranch {
+            Statement::If(IfStatement::new(
+                vec![IfBranch {
                     condition: Condition::Expression(Expression::Ref(state("first"))),
                     body: vec![assign(state("first"), Expression::Bool(false), 34)],
                     span: span(33),
                 }],
-                else_body: Some(vec![assign(
+                Some(vec![assign(
                     state("x"),
                     Expression::binary(
                         BinaryOp::Add,
@@ -133,7 +135,7 @@ fn controller() -> Block {
                     ),
                     35,
                 )]),
-            }),
+            )),
             33,
         ),
         at(
@@ -410,10 +412,10 @@ fn rate_controller_do_step() -> BlockMethod {
                 local("trackingError"),
                 bin(BinaryOp::Sub, sref("speedSetpoint"), sref("speedMeasured")),
             ),
-            Spanned::dummy(Statement::If(IfStatement {
-                branches: vec![first_tick_branch],
-                else_body: Some(integrate),
-            })),
+            Spanned::dummy(Statement::If(IfStatement::new(
+                vec![first_tick_branch],
+                Some(integrate),
+            ))),
             Spanned::dummy(Statement::Limit(vec![LimitTarget::Reference(state(
                 "integralState",
             ))])),
@@ -1483,16 +1485,16 @@ fn integer_builtins_block() -> Block {
         plain(state("ri"), builtin_call("real", vec![sref("i")])),
         plain(state("mn"), builtin_call("imin", ij())),
         plain(state("mx"), builtin_call("imax", ij())),
-        Spanned::dummy(Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Spanned::dummy(Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(sref("flag")),
                 body: vec![Spanned::dummy(Statement::Signal(vec![
                     rumoca_ir_galec::ast::Identifier::new("UNSPECIFIED_ERROR"),
                 ]))],
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        })),
+            None,
+        ))),
         plain(state("dq"), builtin_call("divisionTowardsZero", ij())),
         plain(state("dr"), builtin_call("remainderTowardsZero", ij())),
     ];
@@ -1726,6 +1728,19 @@ fn user_function_calls_match_the_galec_evaluator() {
             .expect("the function caller validates");
     let solve = lower_algorithm_block(&package, binary64()).expect("refined");
     assert_eq!(solve.functions().owners().len(), 2);
+    // The block's functions are primal, and `pair` calls `ratio`: the
+    // lifecycle evaluator below runs that nested call on the primal table.
+    assert_eq!(
+        solve.functions().forms(),
+        rumoca_ir_solve::SolvePureCallForms::Primal
+    );
+    assert!(
+        solve
+            .functions()
+            .owners()
+            .iter()
+            .all(|owner| owner.directional().is_none())
+    );
     assert_eq!(
         solve
             .function_sources()
@@ -1826,14 +1841,14 @@ fn guarded_block(looped: bool) -> Block {
             body,
         ))
     } else {
-        Statement::If(IfStatement {
-            branches: vec![IfBranch {
+        Statement::If(IfStatement::new(
+            vec![IfBranch {
                 condition: Condition::Expression(sref("flag")),
                 body,
                 span: Span::DUMMY,
             }],
-            else_body: None,
-        })
+            None,
+        ))
     };
     block.do_step.statements = vec![Spanned::dummy(statement)];
     respan(&mut block);

@@ -452,4 +452,48 @@ mod tests {
             .expect_err("a stale correlation must fail checked construction");
         assert!(error.to_string().contains("EG041"), "{error}");
     }
+
+    #[test]
+    fn checked_block_rejects_a_mutated_bounded_store_expansion() {
+        let mut block = galec::Block::new(galec::Name::ident("StoreIntegrity"));
+        let mut samples = galec::VariableDeclaration::scalar(
+            galec::ScalarType::Real,
+            galec::Name::ident("samples"),
+        );
+        samples.dimensions = vec![galec::Dimension::Expr(galec::Expression::Integer(3))];
+        block.do_step.locals = vec![
+            samples,
+            galec::VariableDeclaration::scalar(
+                galec::ScalarType::Integer,
+                galec::Name::ident("index"),
+            ),
+        ];
+        let local =
+            |name: &str| galec::Expression::Ref(galec::Reference::local(galec::Name::ident(name)));
+        let target = galec::Reference::Local(galec::RefPart {
+            name: galec::Name::ident("samples"),
+            subscripts: vec![local("index")],
+            span: rumoca_core::Span::DUMMY,
+        });
+        let mut store = galec::IfStatement::bounded_store(
+            target,
+            vec![Some(3)],
+            galec::Expression::Real(1.0),
+            rumoca_core::Span::DUMMY,
+            4096,
+        )
+        .expect("valid bounded store");
+        store.else_body = Some(Vec::new());
+        block.do_step.statements = vec![
+            galec::Spanned::dummy(galec::Statement::Assignment {
+                target: galec::Reference::local(galec::Name::ident("index")),
+                value: galec::Expression::Integer(2),
+            }),
+            galec::Spanned::dummy(galec::Statement::If(store)),
+        ];
+
+        let error = CheckedAlgorithmBlock::construct(block)
+            .expect_err("a stale correlation must fail checked construction");
+        assert!(error.to_string().contains("EG042"), "{error}");
+    }
 }

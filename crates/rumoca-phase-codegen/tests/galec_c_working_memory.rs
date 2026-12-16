@@ -628,13 +628,13 @@ fn arm_fixture() -> CheckedAlgorithmBlock {
     ];
     block.do_step.statements = vec![
         assign(local_ref("spanning"), state("a")),
-        galec::Spanned::dummy(galec::Statement::If(galec::IfStatement {
-            branches: vec![
+        galec::Spanned::dummy(galec::Statement::If(galec::IfStatement::new(
+            vec![
                 branch(state("mode"), arm_body("arm_a", 2.0)),
                 branch(state("other"), arm_body("arm_b", 3.0)),
             ],
-            else_body: Some(arm_body("arm_c", 4.0)),
-        })),
+            Some(arm_body("arm_c", 4.0)),
+        ))),
     ];
     CheckedAlgorithmBlock::construct(block).expect("arm-overlay fixture must be valid GALEC")
 }

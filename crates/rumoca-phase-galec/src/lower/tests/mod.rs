@@ -849,8 +849,8 @@ fn tensor_prefix_partition_hoists_work_from_an_invariant_guard() {
         }),
         value: gast::Expression::Ref(gast::Reference::local(shared)),
     });
-    let guarded = gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-        branches: vec![gast::IfBranch {
+    let guarded = gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+        vec![gast::IfBranch {
             condition: gast::Condition::Expression(gast::Expression::binary(
                 gast::BinaryOp::And,
                 gast::Expression::Ref(gast::Reference::local(accepted)),
@@ -859,8 +859,8 @@ fn tensor_prefix_partition_hoists_work_from_an_invariant_guard() {
             body: vec![independent, dependent],
             span: Span::DUMMY,
         }],
-        else_body: None,
-    }));
+        None,
+    )));
 
     let (before, body) =
         user_functions::partition_tensor_prefixes(vec![guarded], std::slice::from_ref(&outer));
@@ -911,16 +911,16 @@ fn tensor_prefix_partition_keeps_a_guard_that_splits_one_target() {
         target: gast::Reference::local(selected.clone()),
         value: gast::Expression::Real(0.0),
     });
-    let guarded = gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-        branches: vec![gast::IfBranch {
+    let guarded = gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+        vec![gast::IfBranch {
             condition: gast::Condition::Expression(gast::Expression::Ref(gast::Reference::local(
                 gast::Name::ident("engaged"),
             ))),
             body: vec![dependent],
             span: Span::DUMMY,
         }],
-        else_body: Some(vec![invariant]),
-    }));
+        Some(vec![invariant]),
+    )));
 
     let (before, body) = user_functions::partition_tensor_prefixes(
         vec![guarded.clone()],
@@ -954,8 +954,8 @@ fn guarded_tensor_fixture() -> (
     let shared = gast::Name::ident("shared");
     let selected = gast::Name::ident("selected");
     let before = vec![gast::Spanned::dummy(gast::Statement::If(
-        gast::IfStatement {
-            branches: vec![
+        gast::IfStatement::new(
+            vec![
                 gast::IfBranch {
                     condition: gast::Condition::Expression(enabled.clone()),
                     body: vec![gast::Spanned::dummy(gast::Statement::Assignment {
@@ -973,15 +973,15 @@ fn guarded_tensor_fixture() -> (
                     span: Span::DUMMY,
                 },
             ],
-            else_body: Some(vec![gast::Spanned::dummy(gast::Statement::Assignment {
+            Some(vec![gast::Spanned::dummy(gast::Statement::Assignment {
                 target: gast::Reference::local(shared.clone()),
                 value: gast::Expression::Real(0.0),
             })]),
-        },
+        ),
     ))];
     let body = vec![
-        gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-            branches: vec![gast::IfBranch {
+        gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+            vec![gast::IfBranch {
                 condition: gast::Condition::Expression(enabled),
                 body: vec![gast::Spanned::dummy(gast::Statement::Assignment {
                     target: gast::Reference::local(selected.clone()),
@@ -989,9 +989,9 @@ fn guarded_tensor_fixture() -> (
                 })],
                 span: Span::DUMMY,
             }],
-            else_body: Some(vec![
-                gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-                    branches: vec![gast::IfBranch {
+            Some(vec![
+                gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+                    vec![gast::IfBranch {
                         condition: gast::Condition::Expression(ready),
                         body: vec![gast::Spanned::dummy(gast::Statement::Assignment {
                             target: gast::Reference::local(selected.clone()),
@@ -999,17 +999,17 @@ fn guarded_tensor_fixture() -> (
                         })],
                         span: Span::DUMMY,
                     }],
-                    else_body: Some(vec![gast::Spanned::dummy(gast::Statement::Assignment {
+                    Some(vec![gast::Spanned::dummy(gast::Statement::Assignment {
                         target: gast::Reference::local(selected.clone()),
                         value: gast::Expression::Real(0.0),
                     })]),
-                })),
+                ))),
                 gast::Spanned::dummy(gast::Statement::Assignment {
                     target: gast::Reference::local(gast::Name::ident("suffix")),
                     value: gast::Expression::Real(1.0),
                 }),
             ]),
-        })),
+        ))),
         gast::Spanned::dummy(gast::Statement::Assignment {
             target: gast::Reference::local(gast::Name::ident("target")),
             value: gast::Expression::Ref(gast::Reference::local(selected)),

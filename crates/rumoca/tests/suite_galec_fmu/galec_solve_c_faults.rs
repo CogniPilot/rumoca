@@ -205,14 +205,14 @@ fn cases() -> Vec<Case> {
                     ),
                 ];
                 vec![Spanned {
-                    node: Statement::If(IfStatement {
-                        branches: vec![IfBranch {
+                    node: Statement::If(IfStatement::new(
+                        vec![IfBranch {
                             condition: Condition::Expression(sref("flag")),
                             body,
                             span: spans.next(),
                         }],
-                        else_body: None,
-                    }),
+                        None,
+                    )),
                     span: spans.next(),
                 }]
             }),

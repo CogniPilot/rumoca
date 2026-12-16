@@ -1396,16 +1396,16 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             span,
         );
         self.pending_prefix_statements.push(gast::Spanned::new(
-            gast::Statement::If(gast::IfStatement {
-                branches: vec![gast::IfBranch {
+            gast::Statement::If(gast::IfStatement::new(
+                vec![gast::IfBranch {
                     condition: gast::Condition::Expression(gast::Expression::Not(Box::new(
                         condition.expression,
                     ))),
                     body: vec![signal],
                     span,
                 }],
-                else_body: None,
-            }),
+                None,
+            )),
             span,
         ));
         Ok(())

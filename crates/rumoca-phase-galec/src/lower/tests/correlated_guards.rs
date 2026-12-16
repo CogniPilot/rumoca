@@ -7,16 +7,16 @@ fn guarded_statements(
     body: Vec<gast::Spanned<gast::Statement>>,
     fallback: Vec<gast::Spanned<gast::Statement>>,
 ) -> gast::Spanned<gast::Statement> {
-    gast::Spanned::dummy(gast::Statement::If(gast::IfStatement {
-        branches: vec![gast::IfBranch {
+    gast::Spanned::dummy(gast::Statement::If(gast::IfStatement::new(
+        vec![gast::IfBranch {
             condition: gast::Condition::Expression(gast::Expression::Ref(gast::Reference::local(
                 condition.clone(),
             ))),
             body,
             span: Span::DUMMY,
         }],
-        else_body: Some(fallback),
-    }))
+        Some(fallback),
+    )))
 }
 
 #[test]

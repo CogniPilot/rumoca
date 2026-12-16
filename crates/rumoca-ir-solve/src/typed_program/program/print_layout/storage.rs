@@ -4,17 +4,17 @@
 //! (`inline_of`).
 //!
 //! These decisions are issued with the program, once, and a printer reads
-//! them. They count register uses conservatively, the way the printer that
-//! first made them did: every number in an operation's serialized form, other
-//! than its definitions, slot and owner, counts as a read of the register with
-//! that index, nested programs excluded. Counting a number that is not a
-//! register only ever makes a decision rarer, never wrong; counting true reads
-//! instead is a separate, reviewed change, since it changes the printed C.
+//! them. They count the registers the C reads: each operation's operands as
+//! [`crate::SolveOperation::visit_input_registers`] visits them, once per
+//! occurrence, except the indices of an element access placed at a static
+//! offset, which the C never prints. A region reads its parent's registers
+//! only through its operation's captures.
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::super::{SolveSlot, SolveSpannedOperation, SolveValueType};
+use super::super::register_uses::RegisterUses;
+use super::super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
 
 /// Whether the C reads a register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,10 @@ impl Serialize for ReadState {
     }
 }
 
+/// For one fold, per carried output, the transition store that only writes
+/// the carry back to itself.
+type UnchangedStores = Box<[Option<usize>]>;
+
 /// The storage decisions of one program, by the field names a printer reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::typed_program::program) struct StorageLayout {
@@ -52,6 +56,14 @@ pub(in crate::typed_program::program) struct StorageLayout {
     loaded_slots: Box<[usize]>,
     /// Per register: the index of the operation printed at its one use.
     inline_of: Box<[Option<usize>]>,
+    /// Per operation: for a fold, whether each carried output is written in
+    /// place, straight into its carried register's storage, with no staged
+    /// copy (see [`fold_in_place`]).
+    fold_in_place: Box<[Option<Box<[bool]>>]>,
+    /// Per operation: for a fold, per carried output written in place, the
+    /// transition's store that only writes the carry back to itself, which
+    /// the C need not print (see [`fold_scalar::unchanged_store`]).
+    fold_unchanged: Box<[Option<UnchangedStores>]>,
 }
 
 impl StorageLayout {
@@ -69,6 +81,15 @@ impl StorageLayout {
     pub(in crate::typed_program::program) fn unread(&self) -> &[ReadState] {
         &self.unread
     }
+
+    /// For the fold at `operation`: whether each carried output is written
+    /// in place, with no staged copy; `None` for any other operation.
+    pub(in crate::typed_program::program) fn fold_in_place(
+        &self,
+        operation: usize,
+    ) -> Option<&[bool]> {
+        self.fold_in_place.get(operation)?.as_deref()
+    }
 }
 
 /// The program as its printer reads it: serialized operations, register types
@@ -77,9 +98,11 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
     pub slots: &'a [SolveSlot],
     pub register_types: &'a [SolveValueType],
     pub operations: &'a [SolveSpannedOperation],
-    pub assigned_states: Value,
     pub alias_of: &'a [Option<usize>],
     pub static_offsets: &'a [Option<u32>],
+    /// For the fold at an operation: the carried outputs its transition
+    /// keeps in the carry's own storage (`SolvePrintPlan::fold_carry_registers`).
+    pub fold_carries: &'a dyn Fn(usize) -> Vec<(usize, Vec<usize>)>,
 }
 
 impl StorageLayout {
@@ -115,13 +138,25 @@ impl StorageLayout {
                 issued
             })
             .collect();
-        let forward_to = forwards(&issued, &register_types, &slot_types);
-        let same_as = in_place(&issued, &register_types, inputs.alias_of, &forward_to);
-        let (unread, loaded_slots) = reads(&placed, register_types.len());
+        let printed = RegisterUses::printed(
+            register_types.len(),
+            inputs.operations,
+            inputs.static_offsets,
+        );
+        let reads = Reads::of(&printed, inputs.operations.len());
+        let forward_to = forwards(&issued, &register_types, &slot_types, &reads.count);
+        let same_as = in_place(
+            &issued,
+            &register_types,
+            inputs.alias_of,
+            &forward_to,
+            &reads.count,
+        );
+        let (unread, loaded_slots) = unread(&placed, &reads.count);
         let inline_of = inlines(&Inlining {
             issued: &placed,
             register_types: &register_types,
-            assigned_states: &inputs.assigned_states,
+            reads: &reads,
             served: &|register: usize| {
                 inputs.alias_of.get(register).is_some_and(Option::is_some)
                     || forward_to.get(register).is_some_and(Option::is_some)
@@ -129,12 +164,16 @@ impl StorageLayout {
             },
             unread: &unread,
         });
+        let fold_in_place = fold_in_place(inputs, &forward_to, &same_as, &inline_of);
+        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place);
         Ok(Self {
             forward_to,
             same_as,
             unread,
             loaded_slots,
             inline_of,
+            fold_in_place,
+            fold_unchanged,
         })
     }
 }
@@ -165,40 +204,33 @@ fn cannot_fault(operation: &Value, register_types: &[Value]) -> bool {
     POINTWISE.iter().any(|pointwise| kind == *pointwise) && !integer_result
 }
 
-/// Count every register an operation may read: any number outside its
-/// definitions, slot and owner, nested programs excluded (a region reads its
-/// parent's registers only through the operation's `captures`).
-fn count_uses(value: &Value, uses: &mut [usize]) {
-    match value {
-        Value::Number(_) => {
-            if let Some(count) = index(value).and_then(|id| uses.get_mut(id)) {
-                *count += 1;
-            }
-        }
-        Value::Array(items) => items.iter().for_each(|item| count_uses(item, uses)),
-        Value::Object(fields) => {
-            if fields.contains_key("operations") {
-                return;
-            }
-            for (key, field) in fields {
-                if !matches!(
-                    key.as_str(),
-                    "destination" | "destinations" | "slot" | "owner"
-                ) {
-                    count_uses(field, uses);
-                }
-            }
-        }
-        _ => {}
-    }
+/// The registers the C reads, from the typed operations.
+pub(super) struct Reads {
+    /// Per register: how many times the C reads it.
+    pub count: Vec<usize>,
+    /// Per operation: the distinct registers it reads, ascending.
+    pub operands: Vec<Vec<usize>>,
 }
 
-fn uses_of(issued: &[Value], registers: usize) -> Vec<usize> {
-    let mut uses = vec![0usize; registers];
-    for issued in issued {
-        count_uses(&issued["operation"], &mut uses);
+impl Reads {
+    /// From the uses the C prints, over `operations` operations.
+    fn of(uses: &RegisterUses, operations: usize) -> Self {
+        let readers = uses.all_readers();
+        let mut operands: Vec<Vec<usize>> = vec![Vec::new(); operations];
+        // Registers ascend and each reads list ascends, so a register lands
+        // in an operation's list once, in order.
+        for (register, reader) in readers
+            .iter()
+            .enumerate()
+            .flat_map(|(register, readers)| readers.iter().map(move |reader| (register, *reader)))
+        {
+            if operands[reader].last() != Some(&register) {
+                operands[reader].push(register);
+            }
+        }
+        let count = readers.iter().map(Vec::len).collect();
+        Self { count, operands }
     }
-    uses
 }
 
 /// Per register: the slot of a value computed only to be stored. The register
@@ -211,8 +243,8 @@ fn forwards(
     issued: &[Value],
     register_types: &[Value],
     slot_types: &[Value],
+    uses: &[usize],
 ) -> Box<[Option<usize>]> {
-    let uses = uses_of(issued, register_types.len());
     let mut forwards = vec![None; register_types.len()];
     for (store_index, store) in issued.iter().enumerate() {
         let store = &store["operation"];
@@ -264,8 +296,8 @@ fn in_place(
     register_types: &[Value],
     alias_of: &[Option<usize>],
     forward_to: &[Option<usize>],
+    uses: &[usize],
 ) -> Box<[Option<usize>]> {
-    let uses = uses_of(issued, register_types.len());
     let unbound =
         |table: &[Option<usize>], register: usize| table.get(register).is_none_or(Option::is_none);
     let mut shared = vec![None; register_types.len()];
@@ -300,22 +332,8 @@ fn in_place(
     shared.into_boxed_slice()
 }
 
-/// Which registers the C never reads, and which slots some load reads. The
-/// indices of a statically placed element access are not read.
-fn reads(placed: &[Value], registers: usize) -> (Box<[ReadState]>, Box<[usize]>) {
-    let mut uses = vec![0usize; registers];
-    for issued in placed {
-        let operation = &issued["operation"];
-        if operation.get("static_offset").is_some() {
-            let mut read = operation.clone();
-            if let Some(fields) = read.as_object_mut() {
-                fields.remove("indices");
-            }
-            count_uses(&read, &mut uses);
-        } else {
-            count_uses(operation, &mut uses);
-        }
-    }
+/// Which registers the C never reads, and which slots some load reads.
+fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) {
     let loaded = placed
         .iter()
         .filter(|issued| issued["operation"]["operation"] == "load")
@@ -343,5 +361,105 @@ fn reads(placed: &[Value], registers: usize) -> (Box<[ReadState]>, Box<[usize]>)
     (unread.into_boxed_slice(), loaded)
 }
 
+/// Per operation: for a fold, whether each carried output is written in
+/// place. An output qualifies when its transition keeps the carry in the
+/// carry's own storage (for an array, a Direct fold edit: the transition
+/// consumes the last read of the carried value before it writes the result;
+/// for a scalar, no read of the old value prints after the write, see
+/// [`fold_scalar`]) and the carried register is ordinary storage of its own,
+/// printed where it is defined: not a slot read in place,
+/// computed into a slot, or updated in another register's storage, and no
+/// initial value or capture of the fold resolves to it through shared update
+/// storage. The frame pools cannot share it either: a fold's captures,
+/// initial values and destinations stay live for the fold's whole span, and
+/// only disjoint intervals share a pool. The transition then reads each
+/// carried value from the carried register and writes its result there, with
+/// no staged copy and no copy back.
+fn fold_in_place(
+    inputs: &StorageInputs<'_>,
+    forward_to: &[Option<usize>],
+    same_as: &[Option<usize>],
+    inline_of: &[Option<usize>],
+) -> Box<[Option<Box<[bool]>>]> {
+    let bound =
+        |table: &[Option<usize>], register: usize| table.get(register).is_some_and(Option::is_some);
+    // `same_as` already names each register's root, not the next link.
+    let root = |register: usize| same_as.get(register).copied().flatten().unwrap_or(register);
+    inputs
+        .operations
+        .iter()
+        .enumerate()
+        .map(|(index, spanned)| {
+            let SolveOperation::Fold {
+                initial,
+                captures,
+                destinations,
+                transition,
+                ..
+            } = &spanned.operation
+            else {
+                return None;
+            };
+            let carried = (inputs.fold_carries)(index);
+            let placed = destinations
+                .iter()
+                .enumerate()
+                .map(|(output, destination)| {
+                    let register = destination.index();
+                    let scalar = inputs
+                        .register_types
+                        .get(register)
+                        .is_some_and(|value_type| value_type.dimensions().is_empty());
+                    let edited = if scalar {
+                        fold_scalar::in_place(transition.body(), output)
+                    } else {
+                        carried.iter().any(|(edited, _)| *edited == output)
+                    };
+                    edited
+                        && !bound(inputs.alias_of, register)
+                        && !bound(inline_of, register)
+                        && !bound(forward_to, register)
+                        && !bound(same_as, register)
+                        && !initial
+                            .iter()
+                            .chain(captures)
+                            .any(|read| root(read.index()) == register)
+                })
+                .collect();
+            Some(placed)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold, per output written in place, its unchanged
+/// store (see [`fold_scalar::unchanged_store`]).
+fn fold_unchanged(
+    operations: &[SolveSpannedOperation],
+    fold_in_place: &[Option<Box<[bool]>>],
+) -> Box<[Option<UnchangedStores>]> {
+    operations
+        .iter()
+        .zip(fold_in_place)
+        .map(|(spanned, placed)| {
+            let SolveOperation::Fold { transition, .. } = &spanned.operation else {
+                return None;
+            };
+            let placed = placed.as_deref()?;
+            Some(
+                placed
+                    .iter()
+                    .enumerate()
+                    .map(|(output, in_place)| {
+                        in_place
+                            .then(|| fold_scalar::unchanged_store(transition.body(), output))
+                            .flatten()
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+mod fold_scalar;
 mod inline;
 use inline::{Inlining, inlines};
