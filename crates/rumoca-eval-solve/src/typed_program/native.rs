@@ -20,25 +20,25 @@ impl EvalFrame<'_, '_> {
                 reason: UNSUPPORTED_PTX_ARITHMETIC.into(),
             });
         }
-        if body == NativeBody::FusedMultiplyAdd {
-            if let ([a, b, c], [destination]) = (operands, destinations) {
-                let value_type = self.destination_type(*destination, provenance)?.clone();
-                if matches!(
-                    value_type.element_type(),
-                    SolveScalarType::Real {
-                        format: SolveRealFormat::Binary32,
-                        ..
-                    }
-                ) {
-                    let read = |register| match self.read(register, provenance)?.elements() {
-                        [SolveValueKind::Real32(bits)] => Ok(f32::from_bits(*bits)),
-                        _ => Err(invalid_error("fused multiply-add operand", provenance)),
-                    };
-                    let value = read(*a)?.mul_add(read(*b)?, read(*c)?);
-                    let elements = vec![SolveValueKind::Real32(value.to_bits())];
-                    let value = TypedValue::checked(value_type, elements, provenance)?;
-                    return self.write(*destination, value, provenance);
+        if body == NativeBody::FusedMultiplyAdd
+            && let ([a, b, c], [destination]) = (operands, destinations)
+        {
+            let value_type = self.destination_type(*destination, provenance)?.clone();
+            if matches!(
+                value_type.element_type(),
+                SolveScalarType::Real {
+                    format: SolveRealFormat::Binary32,
+                    ..
                 }
+            ) {
+                let read = |register| match self.read(register, provenance)?.elements() {
+                    [SolveValueKind::Real32(bits)] => Ok(f32::from_bits(*bits)),
+                    _ => Err(invalid_error("fused multiply-add operand", provenance)),
+                };
+                let value = read(*a)?.mul_add(read(*b)?, read(*c)?);
+                let elements = vec![SolveValueKind::Real32(value.to_bits())];
+                let value = TypedValue::checked(value_type, elements, provenance)?;
+                return self.write(*destination, value, provenance);
             }
         }
         let inputs = operands
