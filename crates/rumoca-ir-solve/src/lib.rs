@@ -72,6 +72,8 @@ mod static_parameters;
 mod storage_run_index;
 mod tangent_lanes;
 mod tangent_workspace;
+#[cfg(test)]
+mod test_fixtures;
 mod typed_program;
 mod variable_bounds;
 mod visible;
@@ -927,8 +929,6 @@ pub use structural_pattern::{
     StructuralPattern, StructuralPatternError, StructuralPatternView,
 };
 
-#[cfg(test)]
-mod test_fixtures;
 #[cfg(test)]
 pub(crate) use test_fixtures::fixture_pattern;
 

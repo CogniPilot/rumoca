@@ -1,6 +1,5 @@
 mod discrete_folding;
 mod domain_point_scope;
-use discrete_folding::discrete_folding_refusal;
 mod function_states;
 mod invariant_guards;
 pub use invariant_guards::invariant_boolean_guards;
@@ -28,6 +27,7 @@ use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_dae as dae;
 use rustc_hash::FxHashMap;
 
+use discrete_folding::discrete_folding_refusal;
 use native_calls::native_function_call;
 use tensor_values::{
     combine_extremum, diagonal_values, expand_flat_indices, expect_same_length,
