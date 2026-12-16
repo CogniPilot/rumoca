@@ -1,6 +1,7 @@
 //! Borrow immutable assigned-state payloads while leaving presence tests and
 //! publication in their original operation order.
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use super::super::register_uses::RegisterUses;
 use super::super::{
@@ -11,6 +12,7 @@ use super::super::{
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(super) struct AssignedPayloadBorrows {
     inputs: Vec<usize>,
+    read_inputs: BTreeSet<usize>,
     snapshots: Vec<usize>,
     projections: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -50,6 +52,7 @@ impl AssignedPayloadBorrows {
                 && !reused[index]
         };
         let mut borrows = Self::default();
+        let reads = state_reads(states.len(), operations);
         let uses = RegisterUses::new(register_types.len(), operations);
         let mut sources = vec![None; states.len()];
         for (index, issued) in operations.iter().enumerate() {
@@ -59,10 +62,11 @@ impl AssignedPayloadBorrows {
             match *operation {
                 // A captured state is immutable for the called region. Its
                 // output states use fresh caller storage.
-                State::Input { destination, .. }
-                    if states[destination.index()].scalar_count() > 1 =>
-                {
+                State::Input { destination, input } => {
                     borrows.inputs.push(destination.index());
+                    borrows
+                        .read_inputs
+                        .extend(reads[destination.index()].then_some(input));
                 }
                 State::Present {
                     destination,
@@ -117,5 +121,61 @@ impl AssignedPayloadBorrows {
         self.publications
             .iter()
             .map(|publication| (publication.register, publication.output))
+    }
+}
+
+/// Read demand follows the checked child interfaces, including the guard of
+/// a zero-trip loop. A call crosses the owner boundary, so keep its complete
+/// state tuple. Neither absence nor a presence-only test licenses speculation.
+fn state_reads(count: usize, operations: &[SolveSpannedOperation]) -> Vec<bool> {
+    let mut reads = vec![false; count];
+    for issued in operations {
+        match issued.operation() {
+            SolveOperation::AssignedState { operation } => match operation {
+                State::IsPresent { source, .. }
+                | State::ProjectChecked { source, .. }
+                | State::Output { source, .. } => reads[source.index()] = true,
+                State::AllPresent { sources, .. } => {
+                    for state in sources {
+                        reads[state.index()] = true;
+                    }
+                }
+                State::Absent { .. } | State::Present { .. } | State::Input { .. } => {}
+            },
+            SolveOperation::Call {
+                state_arguments, ..
+            } => {
+                for state in state_arguments {
+                    reads[state.index()] = true;
+                }
+            }
+            SolveOperation::AssignedConditional { program } => {
+                include_region(&mut reads, program.state_captures(), program.if_true());
+                include_region(&mut reads, program.state_captures(), program.if_false());
+            }
+            SolveOperation::Fold {
+                state_captures,
+                transition,
+                continuation,
+                ..
+            } => {
+                include_region(&mut reads, state_captures, transition);
+                if let Some(guard) = continuation {
+                    include_region(&mut reads, state_captures, guard);
+                }
+            }
+            _ => {}
+        }
+    }
+    reads
+}
+
+fn include_region(
+    reads: &mut [bool],
+    captures: &[super::super::SolveAssignedStateId],
+    region: &super::super::SolveProgramRegion,
+) {
+    for &input in &region.body().storage_plan().assigned_payloads.read_inputs {
+        reads[captures[input].index()] = true;
     }
 }

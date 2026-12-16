@@ -129,10 +129,11 @@ present{{ x.destination }}=true;
 {% if x.destination in state_borrows %}v{{ x.destination }}=r{{ x.source }};
 {% else %}{{ copy("v" ~ x.destination,"r" ~ x.source) }}{% endif -%}
 {% elif x.state == "input" -%}
+{% if x.input in program.storage.assigned_payloads.read_inputs -%}
 {% set address = "in[" ~ input_count(program) ~ "+2*" ~ x.input -%}
 present{{ x.destination }}=*(const bool*){{ address }}];
-{% if x.destination in state_borrows %}v{{ x.destination }}=(const {{ ctype(program.assigned_states.types[x.destination]) }}*){{ address }}+1];
-{% else %}if(present{{ x.destination }}) {{ copy("v" ~ x.destination, address ~ "+1]") }}{% endif -%}
+v{{ x.destination }}=(const {{ ctype(program.assigned_states.types[x.destination]) }}*){{ address }}+1];
+{% endif -%}
 {% elif x.state == "output" -%}
 {% set ty = program.assigned_states.types[x.source] -%}
 *(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }};

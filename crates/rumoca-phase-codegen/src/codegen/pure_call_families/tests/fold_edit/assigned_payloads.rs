@@ -216,3 +216,87 @@ int main(void) {
         &["-O2", "-Wrestrict"],
     );
 }
+
+fn guard_only_capture(table: &mut Builder) -> Owner {
+    let real = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
+    let at = span(1670);
+    table.add_owner(
+        identity(1670),
+        vec![real.clone()],
+        vec![solve::SolvePureCallOutput::result(real.clone())],
+        at,
+        |b, inputs, outputs| {
+            let seed = b.load(inputs[0], at)?;
+            let used = b.present_assigned_state(seed, at)?;
+            let unused = b.absent_assigned_state(real.clone(), at)?;
+            let enabled = b.constant(solve::SolveValue::boolean(true), at)?;
+            let (result, _) = b.conditional_assigned(
+                enabled,
+                (&[seed], &[unused, used]),
+                (vec![real], vec![]),
+                at,
+                |r, args, states, out| {
+                    let start = r.load(args[0], at)?;
+                    let values = r.fold_while_assigned(
+                        direct::domain(1, 1),
+                        &[start],
+                        (&[], &[states[1], states[0]]),
+                        at,
+                        |g, tags, _, _, _, output| {
+                            let present = g.assigned_state_is_present(tags[0], at)?;
+                            g.store(output[0], present, at)
+                        },
+                        |t, _, carried, _, _, output| {
+                            let old = t.load(carried[0], at)?;
+                            let next = t.unary(solve::SolveUnaryOperator::Negate, old, at)?;
+                            t.store(output[0], next, at)
+                        },
+                    )?;
+                    r.store(out[0], values[0], at)
+                },
+                |r, args, _, out| {
+                    let start = r.load(args[0], at)?;
+                    r.store(out[0], start, at)
+                },
+            )?;
+            b.store(outputs[0], result[0], at)
+        },
+    )
+}
+
+#[test]
+fn only_a_nested_guard_reads_the_transposed_capture() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        guard_only_capture(table)?;
+        Ok(())
+    })
+    .unwrap();
+    let wire = serde_json::to_vec(&table).unwrap();
+    let replayed = serde_json::from_slice(&wire).unwrap();
+    let families = PureCallFamilies::new(&replayed).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("nested_state", EMIT).unwrap();
+    let mut source = env
+        .get_template("nested_state")
+        .unwrap()
+        .render(minijinja::context! {table => families.owners_value()})
+        .unwrap();
+    assert_eq!(source.matches("=*(const bool*)in[").count(), 2, "{source}");
+    assert!(source.contains("present1=*(const bool*)in[1+2*1]"));
+    assert!(source.contains("present0=*(const bool*)in[2+2*0]"));
+    source.push_str(
+        r#"
+int main(void) {
+    double x=3, result=0;
+    const double* args[]={&x};
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==0);
+    assert(result==-3 && x==3);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}
