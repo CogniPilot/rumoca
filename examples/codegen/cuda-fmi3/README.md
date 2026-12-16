@@ -37,7 +37,11 @@ unsigned 32-bit fault ordinals, a device workspace, and the unsigned 32-bit
 world count. Supply each world's exact typed Map captures in manifest order.
 Allocate one result row of `columns` floats per world, one status and one
 fault ordinal per world, and `workspaceBytesPerWorker` bytes per thread in
-the active blocks. Align the workspace to 64 bytes. Keep captures, results,
+the active blocks. The manifest's `cType` names the physical capture type.
+Integer captures use signed 64-bit storage and encode domain bounds as
+decimal strings so JSON readers can preserve every bit. The domain's
+`lower` and `step` fields use decimal strings for the same reason. Align the
+workspace to 64 bytes. Keep captures, results,
 statuses, ordinals and workspace in disjoint storage.
 
 If a worker faults, its status and original zero-based domain ordinal are

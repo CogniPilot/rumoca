@@ -1,4 +1,24 @@
 {%- from "fmi-ordered-lane-stages.jinja" import stage_symbol -%}
+{%- from "fmi-typed-arithmetic.jinja" import ctype -%}
+{%- macro capture(ty) -%}
+{
+          "cType": {{ ctype(ty)|tojson }},
+          "dimensions": {{ ty.dimensions|tojson }},
+          "scalar_count": {{ ty.scalar_count }},
+          "scalar": {% if ty.scalar.kind == "integer" -%}
+{
+            "kind": "integer",
+            "profile": {
+              "minimum": {{ ty.scalar.profile.minimum|string|tojson }},
+              "maximum": {{ ty.scalar.profile.maximum|string|tojson }}
+            }
+          }
+{% else -%}
+{{ ty.scalar|tojson }}
+{% endif -%}
+
+        }
+{%- endmacro -%}
 {%- if typed_ordered_lane_stages -%}
 {
   "version": 1,
@@ -9,12 +29,16 @@
       "operation": {{ stage.operation }},
       "kernel": "{{ stage_symbol(stage) }}",
       "threadsPerBlock": {{ stage.lanes }},
+      "domain": {
+        "lower": {{ stage.lower|string|tojson }},
+        "step": {{ stage.step|string|tojson }}
+      },
       "columns": {{ stage.columns }},
       "orderedFaults": {{ stage.ordered_faults|tojson }},
       "captures": [
 {% for slot in stage.worker.slots if slot.storage == "input" -%}
 {% if loop.index0 < stage.captures -%}
-        {{ slot.value_type|tojson }}{% if loop.index0 + 1 < stage.captures %},{% endif %}
+        {{ capture(slot.value_type) }}{% if loop.index0 + 1 < stage.captures %},{% endif %}
 {% endif -%}
 {% endfor -%}
       ]

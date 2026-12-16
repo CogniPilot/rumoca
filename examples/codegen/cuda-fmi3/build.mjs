@@ -171,5 +171,14 @@ function findOrderedStage(source, site) {
   if (!stage || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(stage.kernel)) {
     throw Error('No checked ordered lane stage at the requested site.');
   }
+  for (const capture of stage.captures) {
+    if (capture.scalar.kind === 'integer') {
+      const {minimum, maximum} = capture.scalar.profile;
+      const decimal = value => typeof value === 'string' && /^-?\d+$/.test(value);
+      if (capture.cType !== 'int64_t' || !decimal(minimum) || !decimal(maximum)) {
+        throw Error('Ordered lane Integer captures require exact decimal bounds and int64_t storage.');
+      }
+    }
+  }
   return stage;
 }

@@ -159,9 +159,21 @@ end OrderedLaneStage;
         panic!("expected one checked stage");
     };
     assert_eq!(stage["threadsPerBlock"], 32);
+    assert_eq!(stage["domain"]["lower"], "1");
+    assert_eq!(stage["domain"]["step"], "1");
     assert_eq!(stage["columns"], 2);
     assert_eq!(stage["orderedFaults"], true);
     assert_eq!(stage["captures"].as_array().unwrap().len(), 2);
+    let integer = &stage["captures"][1];
+    assert_eq!(integer["cType"], "int64_t");
+    assert_eq!(
+        integer["scalar"]["profile"]["minimum"],
+        i64::MIN.to_string()
+    );
+    assert_eq!(
+        integer["scalar"]["profile"]["maximum"],
+        i64::MAX.to_string()
+    );
     let functions = device
         .iter()
         .find(|file| file.path == "sources/rmc_functions.c")
