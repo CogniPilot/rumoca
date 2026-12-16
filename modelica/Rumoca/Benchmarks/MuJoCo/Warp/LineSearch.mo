@@ -73,7 +73,7 @@ partial package LineSearch "One-warp constraint line search"
     Real leftAlpha;
     Real rightAlpha;
     Real interval[3];
-    Real candidates[3, 4];
+    Real candidates[3, 3];
     Real point[3];
     Real noise;
     Real acceptTolerance;
@@ -149,7 +149,7 @@ partial package LineSearch "One-warp constraint line search"
           interval := {subtractQuotient(leftAlpha, left[slope], nonzero(left[curvature])),
             subtractQuotient(rightAlpha, right[slope], nonzero(right[curvature])),
             0.5*(leftAlpha + rightAlpha)};
-          candidates := evaluate(interval, gauss, residual, rowDirection, inverseRegularization, activeRows, Trial.Bracket,
+          candidates := evaluateBracket(interval, gauss, residual, rowDirection, inverseRegularization, activeRows,
             coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound);
           accepted := bestCandidate(candidates, acceptTolerance);
           if accepted > 0 then
@@ -495,6 +495,104 @@ protected
     end for;
   end evaluate;
 
+  function evaluateBracket "Evaluate all three bracket candidates in one lane reduction"
+    input Real alpha[3];
+    input Real gauss[2];
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Integer activeRows;
+    input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
+    input Integer coneRegion[size(residual, 1)], equalities, frictionRows;
+    input Real frictionLoss[size(residual, 1)], frictionBound[size(residual, 1)];
+    output Real candidates[3, 3];
+  protected
+    Real lanes[Reduction.lanes, 9];
+    Real sums[9];
+    Real weightedAlpha;
+    Integer first;
+  algorithm
+    for lane in 1:Reduction.lanes loop
+      lanes[lane, :] := bracketLane(alpha, residual, direction, inverseRegularization, activeRows,
+        coneQuad, coneMu, coneOrigin, coneRegion, equalities, frictionRows, frictionLoss, frictionBound, lane);
+    end for;
+    sums := Reduction.sumLanes(lanes);
+    for trial in 1:3 loop
+      first := 3*(trial - 1) + 1;
+      weightedAlpha := alpha[trial]*gauss[2];
+      candidates[trial, cost] := (fusedMultiplyAdd(gauss[1], alpha[trial], alpha[trial]*weightedAlpha) + 0)
+        + sums[first];
+      candidates[trial, slope] := fusedMultiplyAdd(2, weightedAlpha, gauss[1]) + sums[first + 1];
+      candidates[trial, curvature] := 2*gauss[2] + sums[first + 2];
+    end for;
+  end evaluateBracket;
+
+  function bracketLane "Accumulate three trials for each row assigned to this lane"
+    input Real alpha[3];
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real inverseRegularization[size(residual, 1)];
+    input Integer activeRows;
+    input Real coneQuad[size(residual, 1), 3, 3], coneMu[size(residual, 1)], coneOrigin[size(residual, 1), 3];
+    input Integer coneRegion[size(residual, 1)], equalities, frictionRows;
+    input Real frictionLoss[size(residual, 1)], frictionBound[size(residual, 1)];
+    input Integer lane;
+    output Real accumulated[9];
+  protected
+    Real terms[3, 3];
+    Real before, along, weight;
+    Integer row;
+  algorithm
+    accumulated := zeros(9);
+    row := max(0, equalities) + max(1, lane);
+    while row <= size(residual, 1) and row <= activeRows loop
+      if row <= equalities + frictionRows then
+        before := residual[row];
+        along := direction[row];
+        weight := inverseRegularization[row];
+        for trial in 1:3 loop
+          terms[trial, :] := FrictionLine.shifted(before, along, frictionLoss[row], frictionBound[row],
+            weight, alpha[trial]);
+        end for;
+      elseif coneRegion[row] == secondary then
+        terms := zeros(3, 3);
+      elseif coneRegion[row] <> unilateral then
+        for trial in 1:3 loop
+          terms[trial, :] := ellipticShifted(coneQuad[row, :, :], coneMu[row], alpha[trial], coneOrigin[row, 1],
+            coneOrigin[row, 2], coneOrigin[row, 3], coneRegion[row], Trial.Bracket);
+        end for;
+      else
+        terms := unilateralBracket(residual[row], direction[row], inverseRegularization[row], alpha);
+      end if;
+      accumulated := accumulated + cat(1, terms[1, :], terms[2, :], terms[3, :]);
+      row := row + Reduction.lanes;
+    end while;
+  end bracketLane;
+
+  function unilateralBracket "Share the row polynomial across the bracket candidates"
+    input Real rowResidual, projectedDirection, weight;
+    input Real alpha[3];
+    output Real terms[3, 3];
+  protected
+    Real quadratic, originalCost, jD, h, initialSlope, alphaH, shiftedSlope, offset;
+  algorithm
+    quadratic := ((0.5*weight)*rowResidual)*rowResidual;
+    originalCost := if rowResidual < 0 then quadratic else 0;
+    offset := quadratic - originalCost;
+    jD := projectedDirection*weight;
+    h := projectedDirection*jD;
+    initialSlope := jD*rowResidual;
+    for trial in 1:3 loop
+      if fusedMultiplyAdd(alpha[trial], projectedDirection, rowResidual) < 0 then
+        alphaH := alpha[trial]*h;
+        shiftedSlope := fusedMultiplyAdd(0.5, alphaH, initialSlope);
+        terms[trial, :] := {fusedMultiplyAdd(alpha[trial], shiftedSlope, offset), initialSlope + alphaH, h};
+      else
+        terms[trial, :] := {-originalCost, 0, 0};
+      end if;
+    end for;
+  end unilateralBracket;
+
   function rowTerms "Reduce row terms by lane in reference row order"
     input Real residual[:];
     input Real direction[size(residual, 1)];
@@ -644,7 +742,7 @@ protected
   end accepts;
 
   function bestCandidate
-    input Real points[3, 4];
+    input Real points[3, :];
     input Real tolerance;
     output Integer selected;
   protected
@@ -675,7 +773,7 @@ protected
     input Real right[3];
     input Real rightAlpha;
     input Real interval[3];
-    input Real candidates[3, 4];
+    input Real candidates[3, :];
     output Real nextLeft[3];
     output Real nextLeftAlpha;
     output Real nextRight[3];
