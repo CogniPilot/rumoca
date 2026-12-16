@@ -1,6 +1,7 @@
 //! Link the FMI typed entries for the output sets read by scalar and typed callers.
 use super::{CodegenError, Json, PureCallFamilies, owner_json, route_calls};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
+use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt::Write;
@@ -110,6 +111,7 @@ impl PureCallFamilies {
             artifacts,
             &BTreeMap::new(),
             Default::default(),
+            None,
         )
         .map(|(families, _)| families)
     }
@@ -120,6 +122,7 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
         fixed: &BTreeMap<usize, bool>,
         integer_deployment: solve::SolveIntegerDeployment,
+        deferred: Option<&PreparedDeferredCarries<'table>>,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let mut families = Self::new(table)?;
         families.integer_deployment = integer_deployment;
@@ -132,20 +135,33 @@ impl PureCallFamilies {
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
         let ScalarDemands { values, bound, .. } = demands;
-        let specialized = families.link_demands(table, values, bound)?;
+        let specialized = families.link_prepared_demands(table, values, bound, deferred)?;
         Ok((families, specialized))
     }
 
+    #[cfg(test)]
     pub(super) fn link_demands<'table>(
         &mut self,
         table: &'table solve::SolvePureCallTable,
         scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
         bound: BTreeSet<(Demand, bool)>,
     ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
+        let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
+        self.link_prepared_demands(table, scalar, bound, Some(&deferred))
+    }
+
+    fn link_prepared_demands<'table>(
+        &mut self,
+        table: &'table solve::SolvePureCallTable,
+        scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
+        bound: BTreeSet<(Demand, bool)>,
+        deferred: Option<&PreparedDeferredCarries<'table>>,
+    ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
         let linker = program::Linker {
             table,
             symbols: &self.symbols,
             integer_deployment: self.integer_deployment,
+            deferred,
         };
         let mut entries = bound;
         for (owner, directional, observation, reads) in scalar {

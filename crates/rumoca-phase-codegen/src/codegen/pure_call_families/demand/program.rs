@@ -3,15 +3,17 @@ use super::{CodegenError, Demand, Json, owner_json, route_calls};
 use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
 };
+use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use std::collections::BTreeSet;
 
-pub(super) struct Linker<'a> {
-    pub(super) table: &'a solve::SolvePureCallTable,
+pub(super) struct Linker<'a, 'table> {
+    pub(super) table: &'table solve::SolvePureCallTable,
     pub(super) symbols: &'a [u32],
     pub(super) integer_deployment: solve::SolveIntegerDeployment,
+    pub(super) deferred: Option<&'a PreparedDeferredCarries<'table>>,
 }
 
-impl Linker<'_> {
+impl Linker<'_, '_> {
     pub(super) fn family(&self, owner: usize) -> Result<usize, CodegenError> {
         self.symbols
             .get(owner)
@@ -45,6 +47,7 @@ impl Linker<'_> {
             linker: self,
             directional,
             pending,
+            deferred: self.deferred,
         };
         for view in views {
             let family = view["id"]
@@ -66,10 +69,13 @@ impl Linker<'_> {
     ) -> Result<(Json, u64), CodegenError> {
         let owner = &self.table.owners()[demand.family];
         let view = owner_json(demand.family, owner)?;
+        let bound;
+        let bound_deferred;
         let mut entry = Entry {
             linker: self,
             directional: demand.directional,
             pending,
+            deferred: self.deferred,
         };
         let (body, outputs) = entry.interface(demand.family)?;
         if demand.reads.len() != outputs.len() {
@@ -84,7 +90,6 @@ impl Linker<'_> {
         } else {
             view.primal
         };
-        let bound;
         let (body, specialized_bytes) = if demand.constant_booleans.is_empty() {
             (body, 0)
         } else {
@@ -92,6 +97,11 @@ impl Linker<'_> {
                 .bind_boolean_inputs(&demand.constant_booleans)
                 .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
             super::super::prepare_typed_body(&bound)?;
+            if self.deferred.is_some() {
+                bound_deferred =
+                    rumoca_phase_solve::deferred_carries::prepare_deferred_body(&bound);
+                entry.deferred = Some(&bound_deferred);
+            }
             let bytes =
                 bound
                     .host_workspace_bytes()
@@ -119,9 +129,10 @@ impl Linker<'_> {
 }
 
 struct Entry<'a, 'table> {
-    linker: &'a Linker<'table>,
+    linker: &'a Linker<'a, 'table>,
     directional: bool,
     pending: &'a mut BTreeSet<Demand>,
+    deferred: Option<&'a PreparedDeferredCarries<'a>>,
 }
 
 impl<'table> Entry<'_, 'table> {
@@ -175,8 +186,7 @@ impl<'table> Entry<'_, 'table> {
         intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), CodegenError> {
         let live = SolveLiveness::of(body, demand);
-        let deferred = rumoca_phase_solve::deferred_carries::prove_deferred_fold_carries(body);
-        if !deferred.folds().is_empty() {
+        if let Some(deferred) = self.deferred.and_then(|plan| plan.get(body)) {
             view["deferred_carries"] = serde_json::json!({
                 "folds": deferred.folds(),
                 "registers": deferred.registers(),

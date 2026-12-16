@@ -1,9 +1,12 @@
 //! Private storage for guarded folds that can borrow their initial value.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::marker::PhantomData;
 
 use rumoca_ir_solve::{
-    SolveOperation, SolveRegisterHome, SolveRegisterPlacement, SolveScalarType, TypedProgram,
+    SolveOperation, SolvePureCallTable, SolveRegisterHome, SolveRegisterPlacement, SolveScalarType,
+    SolveStorageClass, SolveVisitor, TypedProgram, walk_typed_program,
 };
 
 /// A guarded fold initially reads an immutable argument. Its first continuing
@@ -27,23 +30,83 @@ impl DeferredFoldCarries {
     }
 }
 
+/// Borrow plans for the exact bodies of a prepared table or specialization.
+pub struct PreparedDeferredCarries<'source> {
+    bodies: BTreeMap<usize, DeferredFoldCarries>,
+    source: PhantomData<&'source TypedProgram>,
+}
+
+impl PreparedDeferredCarries<'_> {
+    /// Read the plan for the original body, if it has eligible carries.
+    pub fn get(&self, body: &TypedProgram) -> Option<&DeferredFoldCarries> {
+        self.bodies.get(&std::ptr::from_ref(body).addr())
+    }
+}
+
+/// Issue private carry storage before linking or pruning the C owners.
+pub fn prepare_deferred_carries(table: &SolvePureCallTable) -> PreparedDeferredCarries<'_> {
+    let mut collector = CarryCollector(BTreeMap::new());
+    let Ok(()) = collector.visit_pure_call_table(table);
+    PreparedDeferredCarries {
+        bodies: collector.0,
+        source: PhantomData,
+    }
+}
+
+/// Issue the storage proof for an already specialized typed body. Binding
+/// Boolean inputs rebuilds the storage plan and may change alias placement.
+pub fn prepare_deferred_body(body: &TypedProgram) -> PreparedDeferredCarries<'_> {
+    let mut collector = CarryCollector(BTreeMap::new());
+    let Ok(()) = collector.visit_typed_program(body);
+    PreparedDeferredCarries {
+        bodies: collector.0,
+        source: PhantomData,
+    }
+}
+
+struct CarryCollector(BTreeMap<usize, DeferredFoldCarries>);
+
+impl SolveVisitor for CarryCollector {
+    type Error = Infallible;
+
+    fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
+        let proof = prove_deferred_fold_carries(program);
+        if !proof.folds().is_empty() {
+            self.0.insert(std::ptr::from_ref(program).addr(), proof);
+        }
+        walk_typed_program(self, program)
+    }
+}
+
 /// Prove storage for a body rendered with private carry buffers. All reads of
 /// a borrowed result must pass it as a conditional capture, whose ABI only
-/// needs a read-only address. No other register can use its private buffer as
-/// an alias, and the input's storage must remain readable for the whole body.
-pub fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
+/// needs a read-only address. Fold transitions may share input and output
+/// buffers, so no output store may occur between the fold and its last reader.
+fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
+    let mut plan = DeferredFoldCarries::default();
+    if !body.operations().iter().any(|issued| {
+        matches!(
+            issued.operation(),
+            SolveOperation::Fold {
+                continuation: Some(_),
+                ..
+            }
+        )
+    }) {
+        return plan;
+    }
     let storage = body.storage_plan();
     let homes = storage.aliases().registers();
     let mut facts = vec![RegisterFacts::default(); homes.len()];
-    for (index, home) in homes.iter().enumerate() {
-        match *home {
-            SolveRegisterHome::Register { register } => facts[register].aliased = true,
-            SolveRegisterHome::Own => {}
-            _ => facts[index].aliased = true,
-        }
-    }
-    for issued in body.operations() {
+    mark_aliased_homes(homes, &mut facts);
+    let mut output_stores = Vec::new();
+    for (index, issued) in body.operations().iter().enumerate() {
         let operation = issued.operation();
+        if let SolveOperation::Store { slot, .. } = operation
+            && body.slots()[slot.index()].storage() == SolveStorageClass::Output
+        {
+            output_stores.push(index);
+        }
         let reads_by_address = matches!(
             operation,
             SolveOperation::Conditional { .. } | SolveOperation::AssignedConditional { .. }
@@ -56,7 +119,6 @@ pub fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
             *writes = writes.saturating_add(1);
         });
     }
-    let mut plan = DeferredFoldCarries::default();
     for (operation, issued) in body.operations().iter().enumerate() {
         let SolveOperation::Fold {
             initial,
@@ -67,12 +129,17 @@ pub fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
         else {
             continue;
         };
+        let first_later_store = output_stores
+            .get(output_stores.partition_point(|&store| store < operation))
+            .copied();
         for (carry, (&initial, &result)) in initial.iter().zip(destinations).enumerate() {
             let result = result.index();
             let ty = &body.register_types()[result];
+            let last_reader = body.register_last_reads()[result].unwrap_or(operation);
             if ty.scalar_count() > 1
                 && matches!(ty.element_type(), SolveScalarType::Real { .. })
                 && facts[result].can_borrow()
+                && first_later_store.is_none_or(|store| last_reader < store)
                 && matches!(
                     storage.registers()[initial.index()],
                     SolveRegisterPlacement::View { .. }
@@ -86,6 +153,15 @@ pub fn prove_deferred_fold_carries(body: &TypedProgram) -> DeferredFoldCarries {
     plan
 }
 
+fn mark_aliased_homes(homes: &[SolveRegisterHome], facts: &mut [RegisterFacts]) {
+    for (index, home) in homes.iter().enumerate() {
+        facts[index].aliased |= *home != SolveRegisterHome::Own;
+        if let SolveRegisterHome::Register { register } = *home {
+            facts[register].aliased = true;
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct RegisterFacts {
     aliased: bool,
@@ -96,5 +172,28 @@ struct RegisterFacts {
 impl RegisterFacts {
     fn can_borrow(&self) -> bool {
         !self.aliased && !self.other_reader && self.writes == 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_registers_of_a_shared_home_are_refused() {
+        let homes = [
+            SolveRegisterHome::Own,
+            SolveRegisterHome::Register { register: 0 },
+            SolveRegisterHome::Own,
+        ];
+        let mut facts = [(); 3].map(|()| RegisterFacts {
+            writes: 1,
+            ..RegisterFacts::default()
+        });
+        mark_aliased_homes(&homes, &mut facts);
+        assert_eq!(
+            facts.map(|register| register.can_borrow()),
+            [false, false, true]
+        );
     }
 }
