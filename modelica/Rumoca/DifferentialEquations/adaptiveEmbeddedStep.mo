@@ -33,12 +33,12 @@ algorithm
     (xNext,error,dense) := evaluateTrial(f,t,x,trialStep);
     errorNorm := 0;
     for i in 1:size(x,1) loop
-      scaledError := abs(error[i])/(atol[i] + rtol*max(abs(x[i]),abs(xNext[i])));
+      scaledError := abs(error[i]) / (atol[i] + rtol * max(abs(x[i]),abs(xNext[i])));
       // An undefined error uses the smallest permitted contraction.
-      errorNorm := max(errorNorm,if scaledError >= 0 then scaledError else (0.9/0.2)^errorOrder);
+      errorNorm := max(errorNorm,if scaledError >= 0 then scaledError else (0.9 / 0.2) ^ errorOrder);
     end for;
-    suggestedStep := trialStep*(if errorNorm == 0 then 5
-      else min(5,max(0.2,0.9*errorNorm^(-1.0/errorOrder))));
+    suggestedStep := trialStep * (if errorNorm == 0 then 5
+      else min(5,max(0.2,0.9 * errorNorm ^ (-1.0 / errorOrder))));
     if errorNorm <= 1 then
       acceptedStep := trialStep;
       return;
@@ -46,5 +46,5 @@ algorithm
   end for;
   xNext := x;
   dense := zeros(size(x,1),4);
-  annotation(Inline = true);
+  annotation(Inline=true);
 end adaptiveEmbeddedStep;

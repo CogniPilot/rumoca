@@ -4,8 +4,10 @@ MatchedMechanics
 ArticulatedMechanics
 ContactDynamics
 SceneQuery
+PartialArticulatedDynamics
 PartialArticulatedPlant
 ArticulatedPlant
+ContinuousArticulatedPlant
 Sensors
 Perception
 Singalong

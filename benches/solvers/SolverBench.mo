@@ -72,7 +72,7 @@ package SolverBench "Work-precision problems for the Modelica-defined solvers"
         t := t0;
         h := (tEnd - t0)*1e-3;
       end if;
-      (next, accepted, suggested, dense) := DE.dormandPrinceStep(f, t, state, min(h, tEnd - t), fill(atol, size(x0, 1)), rtol);
+      (next, accepted, suggested, dense) := DE.DormandPrince.step(f, t, state, min(h, tEnd - t), fill(atol, size(x0, 1)), rtol);
       assert(accepted > 0, "no trial accepted at t = " + String(t));
       state := next;
       t := t + accepted;
