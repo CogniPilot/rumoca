@@ -11,5 +11,6 @@ Collision
 Geometry
 Integration
 MuJoCoIntegration
+MuJoCoWarpIntegration
 TreeInertia
 QuaternionKinematics
