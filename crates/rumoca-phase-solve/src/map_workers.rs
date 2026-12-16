@@ -1,7 +1,10 @@
 //! Scalar worker admission for a pointwise Map and its linked calls.
 
+mod ordered_reduction;
 #[cfg(test)]
 mod tests;
+
+pub use ordered_reduction::SolveOrderedLaneReduction;
 
 use rumoca_core::StructuredIndexDomain;
 use rumoca_core::native_body::NativeBody;
@@ -25,6 +28,7 @@ pub enum SolveMapCompletion {
 /// Each point must use the original scalar body and the selected arithmetic.
 #[derive(Debug)]
 pub struct SolveMapWorkers<'table> {
+    table: &'table SolvePureCallTable,
     owner: SolvePureCallOwnerId,
     enclosing: &'table TypedProgram,
     operation: usize,
@@ -108,6 +112,7 @@ pub fn prove_map_workers<'table>(
         return Vec::new();
     }
     let mut checker = WorkerChecker {
+        table,
         arithmetic,
         owners: Vec::with_capacity(table.owners().len()),
         maps: Vec::new(),
@@ -134,6 +139,7 @@ pub fn prove_map_workers<'table>(
 }
 
 struct WorkerChecker<'table> {
+    table: &'table SolvePureCallTable,
     arithmetic: SolveDeviceArithmetic,
     owners: Vec<FaultClass>,
     maps: Vec<SolveMapWorkers<'table>>,
@@ -232,6 +238,7 @@ impl<'table> WorkerChecker<'table> {
             FaultClass::HasEffect => return,
         };
         self.maps.push(SolveMapWorkers {
+            table: self.table,
             owner,
             enclosing,
             operation,
