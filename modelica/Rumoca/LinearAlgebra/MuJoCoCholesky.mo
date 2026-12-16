@@ -2,6 +2,8 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.LinearAlgebra;
 package MuJoCoCholesky "Dense lower Cholesky operations in MuJoCo 4.1 native order"
+  import Rumoca.LinearAlgebra.MuJoCoBLAS;
+
   function factor "Factor the lower triangle with MuJoCo's pivot floor"
     input Real A[:, size(A, 1)] "Matrix with the lower triangle populated";
     input Real minimumDiagonal = 1e-15 "Floor for a diagonal before its square root";
@@ -41,7 +43,7 @@ package MuJoCoCholesky "Dense lower Cholesky operations in MuJoCo 4.1 native ord
         if row >= first and row <= last then
           entry := x[row];
           if first > 1 then
-            entry := entry - groupedDot(lower[row, :], x, div(first - 1, 4), true);
+            entry := entry - MuJoCoBLAS.groupedDot(lower[row, :], x, div(first - 1, 4), true);
           end if;
           for column in 1:n loop
             if column >= first and column < row then
@@ -89,6 +91,58 @@ package MuJoCoCholesky "Dense lower Cholesky operations in MuJoCo 4.1 native ord
       end if;
     end for;
   end solveFactored;
+
+  function update "Apply a signed rank-one modification to a lower Cholesky factor"
+    input Real lower[:, size(lower, 1)] "Lower factor";
+    input Real vector[size(lower, 1)] "Rank-one update vector";
+    input Boolean add = true "Add the outer product when true, subtract it otherwise";
+    output Real updated[size(lower, 1), size(lower, 1)];
+    output Integer rank "Pivots accepted before applying the diagonal floor";
+  protected
+    Integer n = size(lower, 1);
+    Real work[size(vector, 1)];
+    Real oldDiagonal;
+    Real pivot;
+    Real diagonal;
+    Real cosine;
+    Real inverseCosine;
+    Real sine;
+    Real signedSine;
+    Real nextEntry;
+  algorithm
+    updated := lower;
+    work := vector;
+    rank := n;
+    for column in 1:n loop
+      if work[column] <> 0 then
+        oldDiagonal := updated[column, column];
+        pivot := oldDiagonal*oldDiagonal
+          + (if add then work[column]*work[column] else (-work[column])*work[column]);
+        if not (pivot >= 1e-15) then
+          pivot := 1e-15;
+          rank := rank - 1;
+        end if;
+        diagonal := sqrt(pivot);
+        cosine := diagonal/oldDiagonal;
+        inverseCosine := 1/cosine;
+        sine := work[column]/oldDiagonal;
+        signedSine := if add then sine else -sine;
+        updated[column, column] := diagonal;
+        for row in 1:n loop
+          if row > column then
+            nextEntry := (updated[row, column] + signedSine*work[row])*inverseCosine;
+            updated[row, column] := nextEntry;
+            work[row] := cosine*work[row] - sine*nextEntry;
+          end if;
+        end for;
+      end if;
+    end for;
+    annotation(Documentation(info = "<html>
+<p>Each row receives the column rotations in the order used by
+<code>mju_cholUpdate</code>. The rotations in a column share the diagonal
+coefficients and act on distinct rows.</p>
+</html>"));
+  end update;
 
 protected
   function factorSmall "Single-column factorization for small matrices"
@@ -190,7 +244,7 @@ protected
     lower := A;
     pivot := A[column, column];
     if column > 1 then
-      pivot := pivot - dot(A[column, :], A[column, :], column - 1);
+      pivot := pivot - MuJoCoBLAS.dot(A[column, :], A[column, :], column - 1);
     end if;
     deficient := if pivot >= minimumDiagonal then 0 else 1;
     lower[column, column] := sqrt(if deficient == 0 then pivot else minimumDiagonal);
@@ -199,63 +253,10 @@ protected
       if row > column then
         lower[row, column] := if deficient <> 0 then 0 else
           if column == 1 then A[row, column]*inverse else
-            (A[row, column] - dot(A[row, :], A[column, :], column - 1))*inverse;
+            (A[row, column] - MuJoCoBLAS.dot(A[row, :], A[column, :], column - 1))*inverse;
       end if;
     end for;
   end factorColumn;
-
-  function groupedDot "Accumulate groups of four products and use MuJoCo's pairwise reduction"
-    input Real a[:];
-    input Real b[size(a, 1)];
-    input Integer groups;
-    input Boolean startAtZero;
-    output Real result;
-  protected
-    Real lanes[4];
-    Integer offset;
-  algorithm
-    if groups == 0 then
-      result := 0;
-    else
-      lanes := zeros(4);
-      for group in 1:div(size(a, 1), 4) loop
-        if group > groups then
-          break;
-        end if;
-        offset := 4*(group - 1);
-        for lane in 1:4 loop
-          lanes[lane] := if group == 1 and not startAtZero then a[lane]*b[lane]
-            else lanes[lane] + a[offset + lane]*b[offset + lane];
-        end for;
-      end for;
-      result := (lanes[1] + lanes[3]) + (lanes[2] + lanes[4]);
-    end if;
-  end groupedDot;
-
-  function dot "Evaluate a prefix dot product with MuJoCo's grouped tail"
-    input Real a[:];
-    input Real b[size(a, 1)];
-    input Integer count;
-    output Real result;
-  protected
-    Integer groups = div(count, 4);
-    Integer prefix = 4*groups;
-    Real tail;
-  algorithm
-    result := groupedDot(a, b, groups, false);
-    if prefix < count then
-      tail := a[prefix + 1]*b[prefix + 1];
-      for i in 1:size(a, 1) loop
-        if i > count then
-          break;
-        end if;
-        if i > prefix + 1 then
-          tail := tail + a[i]*b[i];
-        end if;
-      end for;
-      result := result + tail;
-    end if;
-  end dot;
 
   function panelDot "Combine a panel prefix, its two-element remainder and the new entry"
     input Real a[:];
@@ -269,7 +270,7 @@ protected
     Integer prefix = 4*groups;
     Real tail;
   algorithm
-    result := groupedDot(a, b, groups, false);
+    result := MuJoCoBLAS.groupedDot(a, b, groups, false);
     if mod(first - 1, 4) == 2 then
       tail := a[prefix + 1]*b[prefix + 1] + a[prefix + 2]*b[prefix + 2];
       result := result + (if hasPanelEntry then tail + panelEntry else tail);

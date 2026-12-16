@@ -2,6 +2,7 @@ SymmetricMatrix
 LowerTriangular
 UpperTriangular
 UpperCholesky
+MuJoCoBLAS
 MuJoCoCholesky
 FusedUpperCholesky
 symmetrize
