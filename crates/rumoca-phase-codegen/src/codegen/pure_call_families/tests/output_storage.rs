@@ -239,3 +239,62 @@ int main(void) {
         &["-DRMC_FMI_CALL_REAL_BITS=32"],
     );
 }
+
+#[test]
+fn the_scalar_call_boundary_rejects_an_integer_it_cannot_represent() {
+    let arithmetic = profile();
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(arithmetic));
+    let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            identity(1220),
+            vec![integer.clone()],
+            vec![solve::SolvePureCallOutput::result(integer)],
+            span(1220),
+            |builder, input, output| {
+                let base = builder.load(input[0], span(1221))?;
+                let one = builder.constant(
+                    solve::SolveValue::integer(arithmetic, 1).unwrap(),
+                    span(1222),
+                )?;
+                let next =
+                    builder.binary(solve::SolveBinaryOperator::Add, base, one, span(1223))?;
+                builder.store(output[0], next, span(1224))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut environment = super::super::super::create_environment();
+    let source = CONTROL.split("int main(void)").next().unwrap().to_owned()
+        + r#"
+int main(void) {
+    double base=0x1p53, result=7;
+    const double* args[]={&base};
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==1 && result==7);
+    base=0x1p53-1;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==0 && result==0x1p53);
+    base=-0x1p63;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==1 && result==0x1p53);
+    int64_t exact=INT64_C(9007199254740992), next=0;
+    const void* typed_args[]={&exact};
+    void* typed_result[]={&next};
+    assert(rumoca_pure_0(typed_args,typed_result,NULL)==0 && next==exact+1);
+    return 0;
+}
+"#;
+    environment
+        .add_template("integer_boundary", &source)
+        .unwrap();
+    let source = environment
+        .get_template("integer_boundary")
+        .unwrap()
+        .render(minijinja::context! {
+            table => families.owners_value(), directional => families.directional_value(),
+        })
+        .unwrap();
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-fsanitize=undefined"],
+    );
+}

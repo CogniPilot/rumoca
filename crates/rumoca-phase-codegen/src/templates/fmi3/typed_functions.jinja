@@ -559,11 +559,20 @@ if (!out) return 1;
 {{ import_scalars("a" ~ loop.index0, "in[" ~ loop.index0 ~ "]", ty) -}}
 {% endif -%}
 {% endfor -%}
-{% set offset = namespace(value=0, args="", conversions="") -%}
+{% set offset = namespace(value=0, args="", validation="", conversions="") -%}
 {% for output in owner.outputs -%}
 {% if output.omitted|default(false) %}{% set offset.args = offset.args ~ "NULL," -%}
 {% elif direct(output.value_type) %}{% set offset.args = offset.args ~ "out+" ~ offset.value ~ "," -%}
-{% else %}{{ declaration("b" ~ loop.index0, output.value_type) }}{% set offset.args = offset.args ~ "b" ~ loop.index0 ~ "," %}{% set offset.conversions = offset.conversions ~ "for (size_t k=0; k<" ~ output.value_type.scalar_count ~ "; ++k) out[" ~ offset.value ~ "+k]=(double)b" ~ loop.index0 ~ "[k];\n" %}{% endif -%}
+{% else -%}
+{% set buffer = "b" ~ loop.index0 -%}
+{{ declaration(buffer, output.value_type) }}
+{% set offset.args = offset.args ~ buffer ~ "," -%}
+{% set count = output.value_type.scalar_count -%}
+{% if output.role.kind == "result" and output.value_type.scalar.kind == "integer" -%}
+{% set offset.validation = offset.validation ~ "for (size_t k=0; k<" ~ count ~ "; ++k) { double candidate=(double)" ~ buffer ~ "[k]; if (candidate>=0x1p63 || (int64_t)candidate!=" ~ buffer ~ "[k]) return 1; }\n" -%}
+{% endif -%}
+{% set offset.conversions = offset.conversions ~ "for (size_t k=0; k<" ~ count ~ "; ++k) out[" ~ offset.value ~ "+k]=(double)" ~ buffer ~ "[k];\n" -%}
+{% endif -%}
 {% set offset.value = offset.value + output.value_type.scalar_count -%}
 {% endfor %}
 {% if device -%}
@@ -571,7 +580,7 @@ if (!out) return 1;
 {% else -%}
 { int status=rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}((const void*[]){ {% for ty in owner.inputs %}{% if direct(ty) %}in[{{ loop.index0 }}]{% else %}a{{ loop.index0 }}{% endif %},{% else %}NULL{% endfor %} }, (void*[]){ {{ offset.args if offset.args else "NULL" }} }, observer RMC_TYPED_SAME); if (status) return status; }
 {% endif -%}
-{{ offset.conversions }}return 0;
+{{ offset.validation }}{{ offset.conversions }}return 0;
 }
 {% endmacro %}
 
