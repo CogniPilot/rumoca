@@ -300,17 +300,25 @@ impl Analysis<'_> {
                 // The early-exit predicate is entered like the transition.
                 let predicate = continuation.as_deref().map(|predicate| {
                     self.region(initial.len(), captures, &domain.binders, predicate)
-                        .flow
                 });
+                let class = match &predicate {
+                    None if state_captures.is_empty() => region.class,
+                    Some(predicate)
+                        if state_captures.is_empty()
+                            && region.class.is_prunable()
+                            && predicate.class.is_prunable() =>
+                    {
+                        FaultClass::CannotFault
+                    }
+                    _ => FaultClass::HasEffect,
+                };
                 Facts {
-                    class: if state_captures.is_empty() && continuation.is_none() {
-                        region.class
-                    } else {
-                        FaultClass::HasEffect
-                    },
+                    class,
                     lanes: LaneExactness::PassOrdered,
                     pass_lanes: Some(region.lanes),
-                    regions: std::iter::once(region.flow).chain(predicate).collect(),
+                    regions: std::iter::once(region.flow)
+                        .chain(predicate.map(|facts| facts.flow))
+                        .collect(),
                 }
             }
             O::Conditional {

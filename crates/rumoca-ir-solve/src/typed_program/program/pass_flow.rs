@@ -39,8 +39,9 @@ impl PassFlow {
             .enumerate()
             .map(|(index, operation)| {
                 let exactness = faults.pass_lanes(index)?;
-                independent(operation.operation(), faults.regions(index))
-                    .then(|| IndependentPasses::new(exactness))
+                independent(operation.operation(), faults.regions(index)).then(|| {
+                    IndependentPasses::new(exactness, faults.classes()[index].is_prunable())
+                })
             })
             .collect();
         Self { passes }

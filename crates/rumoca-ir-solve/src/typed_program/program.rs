@@ -766,8 +766,8 @@ impl TypedProgram {
     /// The independent-passes property of loop operation `operation`, proven
     /// once when this program was constructed (SPEC_0040 SOLVE-C104): no pass
     /// reads a value another pass writes or carries a value to the next, and
-    /// the exactness of the operations of one pass says whether passes may be
-    /// evaluated in lanes. `None` for an operation that is not such a loop.
+    /// the operations of a pass determine whether it can run on a scalar
+    /// worker or in vector lanes. `None` for other operations.
     #[must_use]
     pub fn independent_passes(&self, operation: usize) -> Option<IndependentPasses> {
         self.pass_flow.passes(operation)
