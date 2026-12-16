@@ -15,9 +15,43 @@ const CELL_BYTES: usize = 8;
 struct HostFrame {
     /// The child slice starts where this invocation's storage ends.
     child_offset: usize,
-    slots: Vec<Option<usize>>,
-    registers: Vec<Option<usize>>,
-    payloads: Vec<Option<usize>>,
+    slots: Vec<Option<HostArray>>,
+    registers: Vec<Option<HostArray>>,
+    payloads: Vec<Option<HostArray>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct HostArray {
+    offset: usize,
+    local_bytes: u64,
+}
+
+impl HostArray {
+    fn new(offset: usize, cells: usize) -> Self {
+        Self {
+            offset,
+            local_bytes: (cells * CELL_BYTES) as u64,
+        }
+    }
+}
+
+impl HostFrame {
+    fn with_local_costs(mut self) -> Self {
+        let mut arrays = self
+            .slots
+            .iter_mut()
+            .chain(&mut self.registers)
+            .chain(&mut self.payloads)
+            .flatten()
+            .collect::<Vec<_>>();
+        arrays.sort_by_key(|array| array.local_bytes);
+        let mut total = 0u64;
+        for array in arrays {
+            total = total.saturating_add(array.local_bytes);
+            array.local_bytes = total;
+        }
+        self
+    }
 }
 
 /// Placement is derived, so whether it has been prepared never changes the
@@ -48,7 +82,7 @@ impl Serialize for HostWorkspaceCell {
 /// Values that overlap by construction stay pinned until the call returns.
 struct SolveHostFrameRequest {
     lifetimes: Vec<WorkspaceLifetime>,
-    shared: Vec<Option<usize>>,
+    shared: Vec<Option<(usize, usize)>>,
     slots: usize,
 }
 
@@ -89,7 +123,11 @@ impl SolveHostFrameRequest {
             .collect();
         Some(Self {
             lifetimes,
-            shared,
+            shared: shared
+                .into_iter()
+                .zip(register_widths)
+                .map(|(offset, width)| offset.map(|cell| (cell, width)))
+                .collect(),
             slots: slots.len(),
         })
     }
@@ -98,24 +136,35 @@ impl SolveHostFrameRequest {
         check_ranges(&self.lifetimes, offsets, extent)?;
         let child_offset = extent.checked_mul(CELL_BYTES)?;
         let base = *offsets.first()?;
-        let mut placements = offsets
-            .iter()
-            .zip(&self.lifetimes)
-            .skip(1)
-            .map(|(&offset, lifetime)| (lifetime.width > 0).then_some(offset * CELL_BYTES));
+        let mut placements =
+            offsets
+                .iter()
+                .zip(&self.lifetimes)
+                .skip(1)
+                .map(|(&offset, lifetime)| {
+                    (lifetime.width > 0)
+                        .then(|| HostArray::new(offset * CELL_BYTES, lifetime.width))
+                });
         let slots = placements.by_ref().take(self.slots).collect();
         let registers = self
             .shared
             .iter()
             .zip(placements.by_ref().take(self.shared.len()))
-            .map(|(&shared, pinned)| shared.map(|offset| (base + offset) * CELL_BYTES).or(pinned))
+            .map(|(&shared, pinned)| {
+                shared
+                    .map(|(cell, width)| HostArray::new((base + cell) * CELL_BYTES, width))
+                    .or(pinned)
+            })
             .collect();
-        Some(HostFrame {
-            child_offset,
-            slots,
-            registers,
-            payloads: placements.collect(),
-        })
+        Some(
+            HostFrame {
+                child_offset,
+                slots,
+                registers,
+                payloads: placements.collect(),
+            }
+            .with_local_costs(),
+        )
     }
 }
 
@@ -164,5 +213,30 @@ impl TypedProgram {
 
     pub(crate) fn host_frame_bytes(&self) -> Option<u64> {
         u64::try_from(self.storage_plan().host_workspace.0.get()?.child_offset).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_arrays_charge_both_declarations_of_reused_cells() {
+        let frame = HostFrame {
+            child_offset: 88,
+            slots: vec![None, Some(HostArray::new(0, 6))],
+            registers: vec![Some(HostArray::new(48, 3)), Some(HostArray::new(48, 2))],
+            payloads: vec![Some(HostArray::new(72, 2))],
+        }
+        .with_local_costs();
+        let costs = frame
+            .slots
+            .iter()
+            .chain(&frame.registers)
+            .chain(&frame.payloads)
+            .map(|array| array.as_ref().map(|a| a.local_bytes))
+            .collect::<Vec<_>>();
+        assert_eq!(costs, [None, Some(104), Some(56), Some(16), Some(32)]);
+        assert_eq!(frame.child_offset, 88);
     }
 }

@@ -339,9 +339,10 @@ size_t map_point=0;
 {% endif -%}
 {% endmacro %}
 
-{%- macro frame_declaration(name, ty, offset) -%}
-{% if offset is not none -%}
-{{ "\n" }}#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ offset }})))
+{%- macro frame_declaration(name, ty, placement) -%}
+{% set budget = fmi.local_tensor_bytes|default(0) if fmi is defined else 0 -%}
+{% if placement is not none and placement.local_bytes > budget -%}
+{{ "\n" }}#define {{ name }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ placement.offset }})))
 {% else -%}
 {{ declaration(name, ty) -}}
 {% endif -%}

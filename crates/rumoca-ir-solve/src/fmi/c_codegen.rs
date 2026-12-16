@@ -33,6 +33,7 @@ enum Profile {
 pub struct FmiCCodegenView {
     profile: Profile,
     deployment: super::FmiDeploymentCapabilities,
+    local_tensor_bytes: u32,
     fixed_step: Option<super::FixedCoSimulationStep>,
     co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
@@ -201,6 +202,7 @@ impl FmiCCodegenView {
         Ok(Self {
             profile,
             deployment,
+            local_tensor_bytes: 0,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -236,6 +238,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             dae_mode,
             profile: Profile::EventFree(value),
             deployment,
+            local_tensor_bytes: 0,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -360,6 +363,12 @@ fn validate_variables(metadata: &FmiMetadata) -> Result<(), FmiCCodegenError> {
 }
 
 impl FmiCCodegenView {
+    /// Select the checked target allowance for private arrays in each typed host frame.
+    pub fn with_local_tensor_budget(mut self, target: Option<&crate::SolveTargetProfile>) -> Self {
+        self.local_tensor_bytes = target.map_or(0, |profile| profile.select().local_budget_bytes());
+        self
+    }
+
     /// Select the step rule for this C artifact's Co-Simulation interface.
     pub fn with_fixed_co_simulation_step(
         mut self,
@@ -558,6 +567,7 @@ impl FmiCCodegenView {
         let metadata = self.metadata();
         entries.serialize_entry("terminals", &self.terminals)?;
         entries.serialize_entry("deployment", &self.deployment)?;
+        entries.serialize_entry("local_tensor_bytes", &self.local_tensor_bytes)?;
         for buffer in FmiInstantiationBuffer::ALL {
             entries.serialize_entry(buffer.name(), self.instantiation_values(buffer))?;
         }
@@ -681,7 +691,7 @@ impl FmiCCodegenView {
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(26))?;
+        let mut entries = serializer.serialize_map(Some(27))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }
