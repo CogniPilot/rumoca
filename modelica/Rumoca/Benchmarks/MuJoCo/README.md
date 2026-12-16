@@ -183,8 +183,12 @@ applied joint forces as inputs.
 MicroDuck benchmark from joint state, a servo action, and the fixed model
 and resolved contact-pair parameters. It computes the applied forces,
 detects contact between a fixed plane and the attached sphere, and
-advances the state and simulation time. Use nominal damping 0.053 and
-stop damping 0.9 for the reference servo. The default solver is
+advances the state and simulation time. Set `elliptic = true` to use raw
+normal and tangent rows for contact dimensions 1, 3, 4, and 6. Supply the
+pair's resolved `solrefFriction` to specify separate tangential damping.
+For elliptic Newton, set `rowTileWidth` to the reference constraint tile
+width. Use nominal damping 0.053 and stop damping 0.9 for the reference
+servo. The default solver is
 `Warp.Cuda.Method.Newton`. For CG, extend the fixture with
 `solver = Rumoca.Benchmarks.MuJoCo.Warp.Cuda.Method.ConjugateGradient`.
 The smooth solve and conjugate-gradient preconditioner share the same

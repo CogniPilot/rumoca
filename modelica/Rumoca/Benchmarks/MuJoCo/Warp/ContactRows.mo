@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Arithmetic order derived from MuJoCo Warp 4.1.0, Copyright 2025 The Newton Developers.
 within Rumoca.Benchmarks.MuJoCo.Warp;
-package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic order"
+package ContactRows "Dense rigid contact rows in Warp CUDA arithmetic order"
   import Rumoca.MathUtilities.fusedMultiplyAdd;
 
   function assemble "Pack penetrating rigid contacts in the supplied contact order"
@@ -26,11 +26,16 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
     input Boolean referenceSafe;
     input Integer rowCapacity;
     input Integer paddedColumns;
+    input Boolean elliptic = false "Use one row per contact dimension";
+    input Real solrefFriction[size(bodyPair, 1), 2] = zeros(size(bodyPair, 1), 2)
+      "Optional reference parameters for elliptic tangent rows";
     output Real jacobian[rowCapacity, paddedColumns];
     output Real rowVelocity[rowCapacity];
     output Real referenceAcceleration[rowCapacity];
     output Real inverseRegularization[rowCapacity];
     output Integer activeRows;
+    output Integer coneWidth[rowCapacity] "Elliptic block width at its normal row";
+    output Real coneFriction[rowCapacity, 5] "Friction coefficients at the normal row";
   protected
     Integer n = size(axes, 1);
     Integer body1;
@@ -46,6 +51,9 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
     Real parameters[3];
     Real contactRegularization;
     Real spring;
+    Real tangentDamping;
+    Real tangentReference[3];
+    Real weightScale;
     Real basis[paddedColumns, 6];
     Real paddedVelocity[paddedColumns];
     Real products[Reduction.lanes, 1];
@@ -58,6 +66,8 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
     rowVelocity := zeros(rowCapacity);
     referenceAcceleration := zeros(rowCapacity);
     inverseRegularization := zeros(rowCapacity);
+    coneWidth := fill(0, rowCapacity);
+    coneFriction := zeros(rowCapacity, 5);
     activeRows := 0;
     paddedVelocity := cat(1, velocity, zeros(paddedColumns - n));
 
@@ -68,13 +78,13 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
         body2 := bodyPair[contact, 2];
         d := dimension[contact];
         assert(d == 1 or d == 3 or d == 4 or d == 6, "Invalid rigid contact dimension");
-        rowCount := if d == 1 then 1 else 2*(d - 1);
+        rowCount := if elliptic or d == 1 then d else 2*(d - 1);
         assert(activeRows + rowCount <= rowCapacity, "Contact block exceeds row capacity");
         basis := contactBasis(axes, affects[body1, :], affects[body2, :],
           point[contact, :] - center[bodyRoot[body1], :],
           point[contact, :] - center[bodyRoot[body2], :], frame[contact, :, :], paddedColumns);
         weight := inverseWeight[body1] + inverseWeight[body2];
-        if d > 1 then
+        if not elliptic and d > 1 then
           mu := friction[contact, 1];
           weight := fusedMultiplyAdd(mu*mu, weight, weight);
           weight := weight*2*mu*mu*inverseSqrtRatio*inverseSqrtRatio;
@@ -83,6 +93,16 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
           gap, stepSize, referenceSafe);
         contactRegularization := 1/max(weight*(1 - parameters[3])/parameters[3], minimumValue);
         spring := -parameters[1]*parameters[3];
+        tangentDamping := parameters[2];
+        if elliptic and d > 1 then
+          coneWidth[activeRows + 1] := d;
+          coneFriction[activeRows + 1, :] := friction[contact, :];
+          if solrefFriction[contact, 1] <> 0 or solrefFriction[contact, 2] <> 0 then
+            tangentReference := stiffnessDampingImpedance(solrefFriction[contact, :], solimp[contact, :],
+              gap, stepSize, referenceSafe);
+            tangentDamping := tangentReference[2];
+          end if;
+        end if;
         for edge in 1:10 loop
           if edge > rowCount then
             break;
@@ -92,15 +112,26 @@ package PyramidalContact "Dense pyramidal contact rows in Warp CUDA arithmetic o
           signedFriction := friction[contact, tangent - 1] * (if mod(edge, 2) == 1 then 1 else -1);
           products := zeros(Reduction.lanes, 1);
           for column in 1:paddedColumns loop
-            rowValue := if d == 1 then basis[column, 1]
+            rowValue := if elliptic then basis[column, edge]
+              elseif d == 1 then basis[column, 1]
               else fusedMultiplyAdd(basis[column, tangent], signedFriction, basis[column, 1]);
             jacobian[row, column] := rowValue;
             products[column, 1] := rowValue*paddedVelocity[column];
           end for;
           total := Reduction.sumLanes(products, paddedColumns);
           rowVelocity[row] := total[1];
-          inverseRegularization[row] := contactRegularization;
-          referenceAcceleration[row] := fusedMultiplyAdd(spring, gap, -parameters[2]*total[1]);
+          if elliptic and edge > 1 then
+            weightScale := inverseSqrtRatio*inverseSqrtRatio;
+            if edge > 2 then
+              weightScale := weightScale*((friction[contact, 1]*friction[contact, 1])/
+                (friction[contact, edge - 1]*friction[contact, edge - 1]));
+            end if;
+            inverseRegularization[row] := contactRegularization/weightScale;
+            referenceAcceleration[row] := -tangentDamping*total[1];
+          else
+            inverseRegularization[row] := contactRegularization;
+            referenceAcceleration[row] := fusedMultiplyAdd(spring, gap, -parameters[2]*total[1]);
+          end if;
         end for;
         activeRows := activeRows + rowCount;
       end if;
@@ -208,11 +239,12 @@ protected
 
   annotation(Documentation(info = "<html>
 <p>Assembles the continuous-time rigid-contact rows of
-<a href=\"https://github.com/google-deepmind/mujoco_warp/blob/v4.1.0/mujoco_warp/_src/constraint.py#L4274\">MuJoCo Warp's dense pyramidal route</a>.
+<a href=\"https://github.com/google-deepmind/mujoco_warp/blob/v4.1.0/mujoco_warp/_src/constraint.py\">MuJoCo Warp's dense rigid contact route</a>.
 The caller supplies individual geometric contacts and enough rows for their
 active blocks. Contacts are packed in input order. Tangential directions
-produce paired unilateral edges. The row velocity uses one warp's reduction
+produce paired unilateral edges for pyramidal cones and separate linear or
+angular rows for elliptic cones. The row velocity uses one warp's reduction
 order over the padded Jacobian width. Zero motion in padded columns goes
 through the same projection and cone arithmetic to preserve signed zeros.</p>
 </html>"));
-end PyramidalContact;
+end ContactRows;

@@ -5,7 +5,7 @@ FusedUpperCholesky
 QuaternionKinematics
 SpatialGeometry
 PlaneSphere
-PyramidalContact
+ContactRows
 RigidBody
 Integration
 NewtonArithmetic

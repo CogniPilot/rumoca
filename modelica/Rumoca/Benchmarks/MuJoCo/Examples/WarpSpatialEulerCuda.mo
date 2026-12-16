@@ -17,6 +17,11 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
     input Integer activeRows;
     input Boolean damped;
     input Boolean useNewton = true;
+    input Boolean elliptic = false;
+    input Integer coneWidth[16] = fill(0, 16);
+    input Real coneFriction[16, 5] = zeros(16, 5);
+    input Real muScale = 1;
+    input Integer rowTileWidth = 8;
     output Real mass[156], bias[21], passive[21], smoothForce[21], smoothAcceleration[21];
     output Real acceleration[21], force[16], generalizedForce[21];
     output Integer iterations;
@@ -39,7 +44,19 @@ model WarpSpatialEulerCuda "MicroDuck Euler replay from prepared spatial geometr
     passive := RigidBody.linearDamping(velocity, damping);
     smoothForce := RigidBody.smoothForce(passive, bias, zeros(21), applied);
     (smoothAcceleration, upper) := Cuda.smoothAcceleration(mass, Layout.massRow, Layout.massColumn, smoothForce);
-    if useNewton then
+    if elliptic and useNewton then
+      (acceleration, force, generalizedForce, iterations, massAcceleration) := Cuda.solveElliptic(
+        mass, Layout.rowStart, Layout.massEntry, Layout.columns, Layout.massRow, Layout.massColumn,
+        Layout.diagonal, jacobian, smoothAcceleration, smoothForce, previous, aref, D, activeRows,
+        rowTileWidth, tolerance, lineTolerance, Layout.warpIterations, Layout.warpLineIterations,
+        coneWidth = coneWidth, coneFriction = coneFriction, muScale = muScale);
+    elseif elliptic then
+      (acceleration, force, generalizedForce, iterations, massAcceleration) :=
+        WarpDenseEllipticConjugateGradientCuda.evaluate(mass, upper, jacobian[:, 1:size(velocity, 1)],
+          smoothAcceleration, smoothForce, previous, aref, D, coneFriction, muScale, tolerance,
+          lineTolerance, activeRows, coneWidth, Layout.warpIterations, Layout.warpIterations,
+          Layout.warpLineIterations);
+    elseif useNewton then
       (acceleration, force, generalizedForce, iterations, massAcceleration) :=
         WarpDenseCuda.evaluateSolve(mass, jacobian, smoothAcceleration, smoothForce, previous, aref, D,
           tolerance, lineTolerance, activeRows);

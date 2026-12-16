@@ -20,6 +20,9 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
     input Integer sphereBody, contactDimension;
     input Boolean collisionEnabled, referenceSafe, damped;
     input Boolean useNewton = true;
+    input Boolean elliptic = false;
+    input Real solrefFriction[2] = zeros(2);
+    input Integer rowTileWidth = 8;
     output Real applied[21], damping[21];
     output Real sphereCenter[3], contactPoint[3], contactFrame[3, 3], distance;
     output Boolean detected;
@@ -55,7 +58,7 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
         inertialPosition, inertialOrientation, bodyMass, subtreeMass, principalInertia, inverseWeight, armature,
         gravity, applied, contactPoint, contactFrame, distance, margin, friction, solref, solimp, inverseSqrtRatio,
         previous, tolerance, lineTolerance, position, velocity, damping, stepSize, 1, sphereBody,
-        contactDimension, detected, referenceSafe, damped, useNewton);
+        contactDimension, detected, referenceSafe, damped, useNewton, elliptic, solrefFriction, rowTileWidth);
     nextTime := simulationTime + stepSize;
   end evaluateStep;
 
@@ -72,6 +75,10 @@ model WarpPlaneSphereEulerCuda "MicroDuck Euler benchmark from joint state and s
   input Integer sphereBody(start = 1), contactDimension(start = 1);
   input Boolean collisionEnabled(start = false), referenceSafe(start = true), damped(start = true);
   parameter Cuda.Method solver = Cuda.Method.Newton annotation(Evaluate = true);
+  parameter Boolean elliptic = false "Use elliptic contact rows" annotation(Evaluate = true);
+  input Real solrefFriction[2](each start = 0) "Optional reference for elliptic tangent rows";
+  parameter Integer rowTileWidth(min = 1, max = 16) = 8 "Constraint contraction tile width for elliptic Newton"
+    annotation(Evaluate = true);
   output Real applied[21], damping[21];
   output Real sphereCenter[3], contactPoint[3], contactFrame[3, 3], distance;
   output Boolean detected;
@@ -96,6 +103,7 @@ equation
         sample(sphereOffset), sample(radius), sample(margin), sample(gap), sample(friction), sample(solref),
         sample(solimp), sample(inverseSqrtRatio), sample(previous), sample(tolerance), sample(lineTolerance),
         sample(position), sample(velocity), sample(stepSize), sample(simulationTime), sample(sphereBody),
-        sample(contactDimension), sample(collisionEnabled), sample(referenceSafe), sample(damped), useNewton);
+        sample(contactDimension), sample(collisionEnabled), sample(referenceSafe), sample(damped), useNewton,
+        elliptic, sample(solrefFriction), rowTileWidth);
   end when;
 end WarpPlaneSphereEulerCuda;

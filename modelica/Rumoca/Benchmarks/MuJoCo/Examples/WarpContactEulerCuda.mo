@@ -3,7 +3,7 @@ within Rumoca.Benchmarks.MuJoCo.Examples;
 model WarpContactEulerCuda "MicroDuck Euler replay from joint state and geometric contact"
   function evaluateWithFrames
     import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
-    import Rumoca.Benchmarks.MuJoCo.Warp.PyramidalContact;
+    import Rumoca.Benchmarks.MuJoCo.Warp.ContactRows;
 
     input Real bodyOrientation[17, 4], jointAnchor[16, 3], jointAxis[16, 3];
     input Real inertialPosition[17, 3], inertialOrientation[17, 4];
@@ -16,6 +16,9 @@ model WarpContactEulerCuda "MicroDuck Euler replay from joint state and geometri
     input Integer body1, body2, contactDimension;
     input Boolean eligible, referenceSafe, damped;
     input Boolean useNewton = true;
+    input Boolean elliptic = false;
+    input Real solrefFriction[2] = zeros(2);
+    input Integer rowTileWidth = 8;
     output Real jacobian[16, 24], rowVelocity[16], aref[16], D[16];
     output Integer activeRows;
     output Real mass[156], bias[21], passive[21], smoothForce[21], smoothAcceleration[21];
@@ -24,17 +27,20 @@ model WarpContactEulerCuda "MicroDuck Euler replay from joint state and geometri
     output Real massAcceleration[21], nextPosition[22], nextVelocity[21], stepAcceleration[21];
   protected
     Real center[17, 3], axes[21, 6], bodyInertia[17, 10];
+    Integer coneWidth[16];
+    Real coneFriction[16, 5];
   algorithm
     (center, axes, bodyInertia) := WarpFrameEulerCuda.evaluateSpatial(inertialPosition, inertialOrientation,
       bodyOrientation, jointAnchor, jointAxis, bodyMass, subtreeMass, principalInertia);
-    (jacobian, rowVelocity, aref, D, activeRows) := PyramidalContact.assemble(center, Layout.bodyRoot, axes,
-      Layout.bodyAffects, velocity, inverseWeight, [body1, body2], {eligible}, {contactDimension},
-      {contactPoint}, {contactFrame}, {distance}, {margin}, {friction}, {solref}, {solimp},
-      inverseSqrtRatio, stepSize, referenceSafe, 16, 24);
+    (jacobian, rowVelocity, aref, D, activeRows, coneWidth, coneFriction) := ContactRows.assemble(center,
+      Layout.bodyRoot, axes, Layout.bodyAffects, velocity, inverseWeight, [body1, body2], {eligible},
+      {contactDimension}, {contactPoint}, {contactFrame}, {distance}, {margin}, {friction}, {solref},
+      {solimp}, inverseSqrtRatio, stepSize, referenceSafe, 16, 24, elliptic, {solrefFriction});
     (mass, bias, passive, smoothForce, smoothAcceleration, acceleration, force, generalizedForce, iterations,
       massAcceleration, nextPosition, nextVelocity, stepAcceleration) :=
       WarpSpatialEulerCuda.evaluateStep(axes, bodyInertia, armature, gravity, applied, jacobian,
-        previous, aref, D, tolerance, lineTolerance, position, velocity, damping, stepSize, activeRows, damped, useNewton);
+        previous, aref, D, tolerance, lineTolerance, position, velocity, damping, stepSize, activeRows,
+        damped, useNewton, elliptic, coneWidth, coneFriction, inverseSqrtRatio, rowTileWidth);
   end evaluateWithFrames;
 
   function evaluateStep
