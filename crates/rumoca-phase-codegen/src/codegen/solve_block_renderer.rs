@@ -295,7 +295,9 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
 
 /// Copy each fold's issued `fold_in_place` (Solve IR's storage layout: the
 /// carried outputs its transition writes straight into the carried register)
-/// onto that fold as `in_place`, where the templates read it. Nothing is
+/// onto that fold as `in_place`, where the templates read it, and its issued
+/// `fold_unchanged` onto each named transition store as `redundant` (written
+/// in place, that store only writes the carry back to itself). Nothing is
 /// decided here.
 fn mark_fold_in_place(program: &mut serde_json::Map<String, serde_json::Value>) {
     let Some(placed) = program
@@ -314,6 +316,32 @@ fn mark_fold_in_place(program: &mut serde_json::Map<String, serde_json::Value>) 
     for (issued, in_place) in operations.iter_mut().zip(placed) {
         if !in_place.is_null() {
             issued["operation"]["in_place"] = in_place;
+        }
+    }
+    let unchanged = program
+        .get("fold_unchanged")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, stores) in operations.iter_mut().zip(unchanged) {
+        let Some(stores) = stores.as_array() else {
+            continue;
+        };
+        let body = &mut issued["operation"]["transition"]["body"]["operations"];
+        for store in stores.iter().filter_map(serde_json::Value::as_u64) {
+            if let Some(store) = usize::try_from(store)
+                .ok()
+                .and_then(|store| body.get_mut(store))
+                .and_then(|store| store["operation"].as_object_mut())
+            {
+                store.insert("redundant".to_owned(), serde_json::Value::Bool(true));
+            }
         }
     }
 }

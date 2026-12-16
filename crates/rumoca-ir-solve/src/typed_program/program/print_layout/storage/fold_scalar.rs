@@ -21,8 +21,8 @@
 //! the writing operation itself, which reads before it assigns.
 
 use super::super::super::{
-    SolveOperation, SolveRegisterId, SolveSlotPlacement, SolveStorageClass, TypedProgram,
-    register_uses::RegisterUses,
+    SolveOperation, SolveRegisterId, SolveSlot, SolveSlotPlacement, SolveStorageClass,
+    TypedProgram, register_uses::RegisterUses,
 };
 use super::Reads;
 
@@ -33,13 +33,7 @@ pub(super) fn in_place(transition: &TypedProgram, output: usize) -> bool {
         return false;
     };
     let storage = &layout.storage_layout;
-    let Some(slot) = transition
-        .slots()
-        .iter()
-        .filter(|slot| slot.storage() == SolveStorageClass::Output)
-        .nth(output)
-        .map(|slot| slot.id().index())
-    else {
+    let Some(slot) = output_slot(transition, output).map(|slot| slot.id().index()) else {
         return false;
     };
     let Some((store, source)) = single_store(transition, slot) else {
@@ -64,6 +58,47 @@ pub(super) fn in_place(transition: &TypedProgram, output: usize) -> bool {
     old_value_reads(transition, layout, &uses, output, at)
         .into_iter()
         .all(|read| read <= write)
+}
+
+/// The store of output `output`, written in place, that only writes the
+/// carry back: the output's one store, of a load of carried input `output`
+/// that the C serves by naming the carry (`alias_of`), with the carry, the
+/// loaded register and the output all of one type. In place, the C would
+/// print that store as the carry assigned to itself, and the conversion it
+/// prints is to the type the carry already has.
+pub(super) fn unchanged_store(transition: &TypedProgram, output: usize) -> Option<usize> {
+    let layout = transition.print_layout().ok()?;
+    let slot = output_slot(transition, output)?;
+    let (store, source) = single_store(transition, slot.id().index())?;
+    let producer = RegisterUses::for_program(transition).producer(source, store)?;
+    let SolveOperation::Load {
+        slot: read,
+        destination,
+    } = transition.operations()[producer].operation()
+    else {
+        return None;
+    };
+    let carried = transition.storage_plan().slots().get(read.index())
+        == Some(&SolveSlotPlacement::Argument { argument: output });
+    let named = layout
+        .alias_of
+        .get(destination.index())
+        .is_some_and(Option::is_some);
+    let same_type = transition
+        .slots()
+        .get(read.index())
+        .is_some_and(|read| read.value_type() == slot.value_type())
+        && transition.register_types().get(source.index()) == Some(slot.value_type());
+    (carried && named && same_type).then_some(store)
+}
+
+/// Output slot `output` of `transition`, by declaration order.
+fn output_slot(transition: &TypedProgram, output: usize) -> Option<&SolveSlot> {
+    transition
+        .slots()
+        .iter()
+        .filter(|slot| slot.storage() == SolveStorageClass::Output)
+        .nth(output)
 }
 
 /// The one store into output `slot`, as (operation, source register), when

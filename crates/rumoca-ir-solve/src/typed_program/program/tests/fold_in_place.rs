@@ -46,6 +46,25 @@ fn in_place(program: &TypedProgram) -> Vec<(usize, Vec<bool>)> {
         .collect()
 }
 
+/// Per fold operation: for each carried output, the transition store the
+/// issued layout names as writing the carry back unchanged.
+fn unchanged(program: &TypedProgram) -> Vec<(usize, Vec<Option<u64>>)> {
+    let layout = serde_json::to_value(program).unwrap()["storage_layout"].clone();
+    layout["fold_unchanged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(operation, stores)| {
+            let stores = stores.as_array()?;
+            Some((
+                operation,
+                stores.iter().map(serde_json::Value::as_u64).collect(),
+            ))
+        })
+        .collect()
+}
+
 /// The staged positions the frame keeps for the fold at `operation` of the
 /// top-level program (a nested program numbers its own operations).
 fn staged(program: &TypedProgram, operation: usize) -> Vec<usize> {
@@ -251,6 +270,8 @@ fn a_scalar_accumulator_is_written_in_place() {
     .unwrap();
     assert_eq!(staged(&program, 1), Vec::<usize>::new());
     assert_eq!(in_place(&program), vec![(1, vec![true])]);
+    // The carry changes each pass, so its store stays printed.
+    assert_eq!(unchanged(&program), vec![(1, vec![None])]);
 }
 
 /// A fold over two scalar carries `(a, b)` from two inputs, whose transition
@@ -302,6 +323,32 @@ fn a_scalar_swap_stages_the_carry_read_after_its_write() {
     });
     assert_eq!(staged(&program, 2), vec![0]);
     assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+    // `b`'s store writes the old `a`, not `b` itself: it stays printed.
+    assert_eq!(unchanged(&program), vec![(2, vec![None, None])]);
+}
+
+/// `(a, b) := (a, a + b)`: `a` is stored as loaded, so written in place its
+/// one store would assign the carry to itself; the layout names that store
+/// so the C need not print it. `b` is changed, so its store stays.
+#[test]
+fn a_carry_passed_through_unchanged_names_its_store() {
+    let program = two_scalar_carries(|region, [a, b], outputs| {
+        let next_b = region.binary(SolveBinaryOperator::Add, a, b, span(20))?;
+        region.store(outputs[1], next_b, span(21))?;
+        region.store(outputs[0], a, span(22))
+    });
+    assert_eq!(staged(&program, 2), Vec::<usize>::new());
+    assert_eq!(in_place(&program), vec![(2, vec![true, true])]);
+    let wire = serde_json::to_value(&program).unwrap();
+    let operations = wire["operations"][2]["operation"]["transition"]["body"]["operations"]
+        .as_array()
+        .unwrap();
+    let last = operations.len() - 1;
+    assert_eq!(operations[last]["operation"]["operation"], "store");
+    assert_eq!(
+        unchanged(&program),
+        vec![(2, vec![Some(last as u64), None])]
+    );
 }
 
 /// `y = a + 1` is computed straight into output `a`, then `z = a * 2` reads
@@ -361,6 +408,42 @@ fn an_old_read_printed_after_a_forwarded_write_keeps_the_staged_copy() {
     assert!(!forward_to[register(write_at)].is_null());
     assert_eq!(operations[use_at]["lhs"], register(old_at));
     assert!(!forward_to[register(use_at)].is_null());
+    assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
+}
+
+#[test]
+fn two_inlined_readers_delay_the_old_carry_read_to_the_final_statement() {
+    let program = two_scalar_carries(|region, [a, b], outputs| {
+        let one = region.constant(SolveValue::real(profile(), 1.0), span(20))?;
+        let two = region.constant(SolveValue::real(profile(), 2.0), span(21))?;
+        let old_twice = region.binary(SolveBinaryOperator::Multiply, a, two, span(22))?;
+        let old_sum = region.binary(SolveBinaryOperator::Add, old_twice, b, span(22))?;
+        let next_a = region.binary(SolveBinaryOperator::Add, a, one, span(23))?;
+        let next_b = region.unary(SolveUnaryOperator::Negate, old_sum, span(22))?;
+        region.store(outputs[0], next_a, span(24))?;
+        region.store(outputs[1], next_b, span(25))
+    });
+    let wire = serde_json::to_value(&program).unwrap();
+    let transition = &wire["operations"][2]["operation"]["transition"]["body"];
+    let operations = transition["operations"].as_array().unwrap();
+    let operations: Vec<_> = operations.iter().map(|entry| &entry["operation"]).collect();
+    let first = operations
+        .iter()
+        .position(|op| op["operator"] == "multiply")
+        .unwrap();
+    let second = first + 1;
+    let write = second + 1;
+    let reader = write + 1;
+    let reg = |value: &serde_json::Value| value.as_u64().unwrap() as usize;
+    let result = |index: usize| reg(&operations[index]["destination"]);
+    let layout = &transition["storage_layout"];
+    assert!(!transition["alias_of"][reg(&operations[first]["lhs"])].is_null());
+    assert_eq!(operations[second]["lhs"], result(first));
+    assert_eq!(operations[reader]["operand"], result(second));
+    assert_eq!(layout["inline_of"][result(first)], first);
+    assert_eq!(layout["inline_of"][result(second)], second);
+    assert!(!layout["forward_to"][result(write)].is_null());
+    assert!(!layout["forward_to"][result(reader)].is_null());
     assert_eq!(in_place(&program), vec![(2, vec![false, true])]);
 }
 
