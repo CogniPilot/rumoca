@@ -138,7 +138,7 @@ impl<'table> Linker<'_, 'table> {
             if self.deferred.is_some() {
                 bound_deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_body(
                     &bound,
-                    Some(self.packed),
+                    (!demand.directional).then_some(self.packed),
                 );
                 entry.deferred = Some(&bound_deferred);
             }

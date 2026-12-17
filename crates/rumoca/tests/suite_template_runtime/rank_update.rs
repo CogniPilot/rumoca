@@ -14,6 +14,58 @@ equation
 end RankUpdateProbe;
 "#;
 
+const RETAINED: &str = r#"
+function carryUpdate
+  input Real seed[7,7];
+  input Real updateVector[7];
+  input Integer steps;
+  input Boolean alternate;
+  input Boolean useResult;
+  output Real factor[7,7];
+  output Real observed;
+protected
+  Real current[7,7];
+  Real candidate[7,7];
+  Integer rank;
+algorithm
+  current := seed;
+  observed := 0;
+  for pass in 1:4 loop
+    if pass > steps then
+      break;
+    end if;
+    if alternate then
+      (candidate, rank) := update(current, updateVector, true);
+      OBSERVATION
+      if rank == 7 then
+        current := candidate;
+      else
+        current := seed;
+      end if;
+    else
+      observed := 0;
+    end if;
+  end for;
+  if useResult then
+    factor := current;
+  else
+    factor := seed;
+  end if;
+end carryUpdate;
+
+model RankUpdateProbe
+  input Real seed[7,7];
+  input Real updateVector[7];
+  input Integer steps;
+  input Boolean alternate;
+  input Boolean useResult;
+  output Real factor[7,7];
+  output Real observed;
+equation
+  (factor, observed) = carryUpdate(seed, updateVector, steps, alternate, useResult);
+end RankUpdateProbe;
+ "#;
+
 fn source() -> String {
     let library = include_str!("../../../../modelica/Rumoca/Benchmarks/MuJoCo/Native/Cholesky.mo");
     let (_, update) = library.split_once("  function update ").unwrap();
@@ -51,6 +103,57 @@ fn rank_update_specialization_requires_the_evolving_guard_and_operation_order() 
         assert_ne!(altered, source);
         assert!(kernel(&render(&altered)).is_none());
     }
+}
+
+#[test]
+fn retained_rank_result_shares_storage_only_after_the_last_seed_read() {
+    let control = source();
+    for (observation, expect_bound) in [
+        ("observed := rank;", true),
+        ("observed := current[if rank == 7 then 1 else 2, 1];", false),
+    ] {
+        let model = RETAINED.replace("OBSERVATION", observation);
+        let files = render(&control.replace(MODEL, &model));
+        let source = &files
+            .iter()
+            .find(|file| file.path == "sources/rmc_functions.c")
+            .unwrap()
+            .content;
+        assert!(!source.lines().any(|line| {
+            line.trim_start()
+                .starts_with("{ int status=rumoca_pure_directional_")
+                && line.contains("_with_result(")
+        }));
+        let bound = retained_rank_destinations(source);
+        assert!(!bound.is_empty());
+        assert!(bound.into_iter().all(|bound| bound == expect_bound));
+    }
+}
+
+fn retained_rank_destinations(source: &str) -> Vec<bool> {
+    let mut bindings = std::collections::BTreeSet::new();
+    let mut destinations = Vec::new();
+    for line in source.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("#undef ") {
+            bindings.remove(name);
+        }
+        if let Some((name, address)) = line
+            .strip_prefix("#define ")
+            .and_then(|line| line.split_once(' '))
+            && address.contains("RMC_TYPED_OUTPUT(out[")
+        {
+            bindings.insert(name);
+        }
+        if line.starts_with("{ int status=rumoca_pure_")
+            && !line.starts_with("{ int status=rumoca_pure_directional_")
+            && line.contains("_with_result(")
+            && let Some((_, outputs)) = line.split_once("(void*[]){")
+            && let Some((factor, _)) = outputs.trim_start().split_once(',')
+        {
+            destinations.push(bindings.contains(factor));
+        }
+    }
+    destinations
 }
 
 #[test]

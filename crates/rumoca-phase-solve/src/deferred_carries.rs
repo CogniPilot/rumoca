@@ -66,7 +66,14 @@ pub fn prepare_deferred_carries<'table>(
         bodies: BTreeMap::new(),
         packed,
     };
-    let Ok(()) = collector.visit_pure_call_table(table);
+    for owner in table.owners() {
+        collector.packed = packed;
+        let Ok(()) = collector.visit_typed_program(owner.body());
+        if let Some(directional) = owner.directional() {
+            collector.packed = None;
+            let Ok(()) = collector.visit_typed_program(directional.body());
+        }
+    }
     PreparedDeferredCarries {
         bodies: collector.bodies,
         source: PhantomData,
