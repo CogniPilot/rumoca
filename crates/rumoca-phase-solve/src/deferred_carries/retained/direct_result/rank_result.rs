@@ -106,11 +106,7 @@ fn private_work(body: &TypedProgram, work: SolveRegisterId, call: usize) -> bool
         && !homes.contains(&Home::Register { register })
         && only_read_at(body, work, call)
         && writer(body, register).is_some_and(|producer| {
-            producer < call
-                && matches!(
-                    body.operations()[producer].operation(),
-                    Op::Scale { .. } | Op::Fill { .. } | Op::ConstructAggregate { .. }
-                )
+            producer < call && matches!(body.operations()[producer].operation(), Op::Scale { .. })
         })
 }
 

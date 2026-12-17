@@ -168,6 +168,35 @@ fn retained_rank_destinations(source: &str) -> Vec<(bool, bool)> {
 }
 
 #[test]
+fn retained_rank_borrows_read_only_work_vectors() {
+    let control = source();
+    for work in [
+        "fill(0.0, 20)",
+        "{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, \
+          11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0}",
+    ] {
+        let model = RETAINED
+            .replace('7', "20")
+            .replace("2*updateVector", work)
+            .replace("OBSERVATION", "observed := rank;");
+        let files = render(&control.replace(MODEL, &model));
+        let source = &files
+            .iter()
+            .find(|file| file.path == "sources/rmc_functions.c")
+            .unwrap()
+            .content;
+        let plans = retained_rank_destinations(source);
+        assert!(!plans.is_empty());
+        assert!(plans.into_iter().all(|plan| plan == (true, false)));
+        assert!(
+            source
+                .lines()
+                .any(|line| { line.starts_with("static const double r") && line.contains("[20]") })
+        );
+    }
+}
+
+#[test]
 fn odd_rank_update_emission_matches_the_sequential_recurrence() {
     let files = render(&source());
     let symbol = kernel(&files).expect("the emitted checked rank update");
