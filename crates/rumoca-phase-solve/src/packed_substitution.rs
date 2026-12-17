@@ -6,6 +6,8 @@ mod call_paths;
 pub use call_paths::{
     PackedCallContext, PackedCallEdge, PackedCallPaths, PackedHostLeaf, prepare_packed_call_paths,
 };
+mod cholesky;
+pub use cholesky::BlockedCholeskySolve;
 mod expression;
 mod host;
 pub use host::PackedSubstitutionHostPlan;

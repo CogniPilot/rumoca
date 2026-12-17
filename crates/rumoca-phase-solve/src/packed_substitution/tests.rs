@@ -9,6 +9,7 @@ use rumoca_ir_solve::{
 use super::*;
 
 mod accumulation;
+mod cholesky;
 
 const PROFILE: SolveArithmeticProfile = SolveArithmeticProfile::BINARY64;
 

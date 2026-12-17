@@ -310,7 +310,9 @@ to checked lower-triangle layouts and exact accumulation order. The phase
 also certifies direct writes into their fresh private call results. It checks
 [packed lower-triangle accumulation](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-lower-triangle-accumulation)
 for an exact fold with symbolic Real cells and a literal Integer layout. It also
-prepares [Integer fill widening after output demand](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#demand-projected-integer-fill-widening).
+prepares [Integer fill widening after output demand](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#demand-projected-integer-fill-widening). It validates
+[blocked dense Cholesky substitution](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#blocked-dense-cholesky-substitution)
+for fixed-size portable Binary64 owners.
 It checks storage and result routing for
 [retained fold carries](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#retained-fold-carries).
 The Solve phase binds forwarding of a call result to the exact caller and

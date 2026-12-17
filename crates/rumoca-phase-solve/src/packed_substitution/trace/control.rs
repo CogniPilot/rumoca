@@ -1,5 +1,6 @@
 //! Follow the original region and fault order while constructing the trace.
 
+use rumoca_core::StructuredIndexDomain;
 use rumoca_ir_solve::{
     MAX_UNROLLED_PASSES, SolveConditionalArm, SolveOperation, SolveProgramRegion,
 };
@@ -111,6 +112,29 @@ impl<'source> Trace<'source> {
             _ => return None,
         };
         self.publish(frame, destinations, completed.values)
+    }
+
+    pub(super) fn map_values(
+        &mut self,
+        domain: &StructuredIndexDomain,
+        captures: Vec<Value>,
+        body: &'source SolveProgramRegion,
+    ) -> Option<Value> {
+        if domain.scalar_count().ok()? > MAX_UNROLLED_PASSES {
+            return None;
+        }
+        let mut result = Vec::new();
+        let integer = body.body().arithmetic().integer_domain();
+        for point in domain.index_tuple_iter().ok()? {
+            let mut values = captures.clone();
+            for coordinate in point {
+                integer.contains(coordinate).then_some(())?;
+                values.push(vec![self.expressions.integer(coordinate)]);
+            }
+            let [mapped]: [Value; 1] = self.normal(body, values, Vec::new())?.try_into().ok()?;
+            result.extend(mapped);
+        }
+        Some(result)
     }
 
     fn fold(

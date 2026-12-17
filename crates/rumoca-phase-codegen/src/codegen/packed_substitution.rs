@@ -32,6 +32,11 @@ pub(super) fn render_leaf(
             )?;
             (name, source, Some(product.rows()))
         }
+        PackedHostLeaf::BlockedCholesky(solve) => {
+            let name = format!("rmc_blocked_cholesky_{symbol}");
+            let source = render(include_str!("blocked_cholesky.c.jinja"), solve, &name)?;
+            (name, source, None)
+        }
     };
     Ok(serde_json::json!({
         "name": name,

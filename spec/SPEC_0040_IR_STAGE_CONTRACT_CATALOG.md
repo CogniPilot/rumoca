@@ -419,6 +419,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C130 | After host output demand is fixed, a nonempty Integer fill can retain just its scalar when its sole remaining read is an Integer-to-Real conversion. The Solve phase consumes the same dead-operation and unused-conditional-capture facts used by the body emitter. It preserves the scalar at the original fill and widens it at the original conversion, with the original destination Real format. Bodies whose interface keeps additional reads preserve the Integer aggregate. | Solve phase output-demand preparation and portable host renderer |
 
+### Blocked dense Cholesky substitution
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C131 | A portable Binary64 host may use four-row dense Cholesky substitution for a checked owner whose complete symbolic result agrees with the ordered blocked solve for its fixed square shape. The proof covers diagonal reciprocals, forward dot-product lane order, ascending forward and descending backward dependencies, the tail, zero-block guards and every result or successful assertion predicate. Unsupported or unresolved traces retain the original owner. The native renderer receives the proved extent and uses separate ordered Binary64 operations in private result storage until publication. | Solve phase checked dense arithmetic and portable host renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

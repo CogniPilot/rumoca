@@ -2,11 +2,11 @@
 
 mod control;
 
-use rumoca_core::{Span, flatten_coordinates};
+use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
     SolveAssertionMessage, SolveAssignedStateOperation, SolveConversionOperator, SolveOperation,
     SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat, SolveRegisterId, SolveScalarType,
-    SolveStorageClass, SolveValueKind, TypedProgram,
+    SolveStorageClass, SolveTensorViewAxis, SolveValueKind, TypedProgram,
 };
 
 use super::expression::{Cell, Expressions, Value};
@@ -235,6 +235,15 @@ impl<'source> Trace<'source> {
                 Some(())
             }
             O::AssignedState { operation } => self.assigned(frame, operation),
+            O::Map {
+                domain,
+                captures,
+                destination,
+                body,
+            } => {
+                let values = self.map_values(domain, frame.values(captures)?, body)?;
+                self.write(frame, *destination, values)
+            }
             O::Call { .. }
             | O::Fold { .. }
             | O::Conditional { .. }
@@ -370,6 +379,14 @@ impl<'source> Trace<'source> {
                 let offset = self.dynamic_offset(frame, *aggregate, indices)?;
                 (*destination, vec![*frame.value(*aggregate)?.get(offset)?])
             }
+            O::ProjectView {
+                destination,
+                aggregate,
+                axes,
+            } => (
+                *destination,
+                self.project_view(frame, *aggregate, *destination, axes)?,
+            ),
             O::UpdateElement {
                 destination,
                 aggregate,
@@ -384,6 +401,53 @@ impl<'source> Trace<'source> {
             _ => return None,
         };
         Some((destination, value))
+    }
+
+    fn project_view(
+        &self,
+        frame: &Frame<'_>,
+        aggregate: SolveRegisterId,
+        destination: SolveRegisterId,
+        axes: &[SolveTensorViewAxis],
+    ) -> Option<Value> {
+        let types = frame.body.register_types();
+        let input = types[aggregate.index()].dimensions();
+        let output = &types[destination.index()];
+        if axes.len() != input.len() {
+            return None;
+        }
+        let mut coordinates = Vec::with_capacity(axes.len());
+        let mut offset_axes = Vec::new();
+        for (axis, (&extent, selection)) in input.iter().zip(axes).enumerate() {
+            let origin = match *selection {
+                SolveTensorViewAxis::Index(register) => {
+                    let index = self.expressions.known_integer(frame.cell(register)?)?;
+                    let origin = u32::try_from(index.checked_sub(1)?).ok()?;
+                    (origin < extent).then_some(origin)?
+                }
+                SolveTensorViewAxis::Span {
+                    origin,
+                    extent: count,
+                } => {
+                    (origin.checked_add(count)? <= extent).then_some(())?;
+                    offset_axes.push((axis, origin));
+                    origin
+                }
+            };
+            coordinates.push(origin);
+        }
+        let values = frame.value(aggregate)?;
+        (0..output.scalar_count() as usize)
+            .map(|ordinal| {
+                let relative = row_major_coordinates(output.dimensions(), ordinal)?;
+                for (&(axis, origin), offset) in offset_axes.iter().zip(relative) {
+                    coordinates[axis] = origin.checked_add(offset)?;
+                }
+                values
+                    .get(flatten_coordinates(input, &coordinates)?)
+                    .copied()
+            })
+            .collect()
     }
 
     fn assigned(&mut self, frame: &mut Frame<'_>, op: &SolveAssignedStateOperation) -> Option<()> {

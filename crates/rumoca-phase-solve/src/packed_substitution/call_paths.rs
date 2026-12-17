@@ -13,7 +13,7 @@ use crate::literal_call_inputs::{
 };
 
 use super::{
-    PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
+    BlockedCholeskySolve, PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
     PackedSymmetricHostPlan, PackedSymmetricProduct,
 };
 
@@ -21,6 +21,7 @@ use super::{
 pub enum PackedHostLeaf {
     Substitution(PackedSubstitutionHostPlan),
     SymmetricProduct(PackedSymmetricHostPlan),
+    BlockedCholesky(BlockedCholeskySolve),
 }
 
 impl PackedHostLeaf {
@@ -28,6 +29,7 @@ impl PackedHostLeaf {
         match self {
             Self::Substitution(_) => &[0, 3, 4],
             Self::SymmetricProduct(_) => &[0, 3],
+            Self::BlockedCholesky(_) => &[0, 1],
         }
     }
 }
@@ -53,6 +55,7 @@ pub struct PackedCallContext {
 pub struct PackedCallPaths {
     roots: BTreeMap<ScalarLiteralInputs, usize>,
     contexts: Vec<PackedCallContext>,
+    blocked_solves: BTreeMap<u32, PackedHostLeaf>,
 }
 
 impl PackedCallPaths {
@@ -62,6 +65,11 @@ impl PackedCallPaths {
 
     pub fn context(&self, index: usize) -> Option<&PackedCallContext> {
         self.contexts.get(index)
+    }
+
+    /// The checked block solve for the exact owner and any of its host demands.
+    pub fn blocked_solve(&self, owner: usize) -> Option<&PackedHostLeaf> {
+        self.blocked_solves.get(&u32::try_from(owner).ok()?)
     }
 }
 
@@ -79,7 +87,17 @@ pub fn prepare_packed_call_paths(
     let mut collector = Collector {
         table,
         target,
-        paths: PackedCallPaths::default(),
+        paths: PackedCallPaths {
+            blocked_solves: table
+                .owners()
+                .iter()
+                .filter_map(|owner| {
+                    let proof = BlockedCholeskySolve::prove(table, owner.id()).ok()?;
+                    Some((owner.id().index(), PackedHostLeaf::BlockedCholesky(proof)))
+                })
+                .collect(),
+            ..PackedCallPaths::default()
+        },
         contexts: BTreeMap::new(),
         attempted: BTreeSet::new(),
         active: BTreeSet::new(),

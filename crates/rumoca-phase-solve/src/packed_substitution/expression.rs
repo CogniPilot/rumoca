@@ -116,7 +116,10 @@ impl Expressions {
     }
 
     pub(super) fn real_binary(&mut self, operator: Binary, lhs: Cell, rhs: Cell) -> Option<Cell> {
-        if !matches!(operator, Binary::Add | Binary::Subtract | Binary::Multiply) {
+        if !matches!(
+            operator,
+            Binary::Add | Binary::Subtract | Binary::Multiply | Binary::Divide
+        ) {
             return None;
         }
         if let (Term::Real(lhs), Term::Real(rhs)) = (self.terms[lhs], self.terms[rhs]) {
@@ -125,6 +128,7 @@ impl Expressions {
                 Binary::Add => lhs + rhs,
                 Binary::Subtract => lhs - rhs,
                 Binary::Multiply => lhs * rhs,
+                Binary::Divide => lhs / rhs,
                 _ => return None,
             };
             // Keep a single spelling for constant expressions only when
