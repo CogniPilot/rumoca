@@ -1,0 +1,32 @@
+#include <stdint.h>
+#include <string.h>
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+static void {{ name }}(const double* matrix, const double* vector, double* out) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    static const int32_t offsets[] = { {{ plan.offsets|join(", ") }} };
+    static const int32_t columns[] = { {{ plan.columns|join(", ") }} };
+    double result[{{ plan.rows }}];
+    for (int32_t row = 0; row < {{ plan.rows }}; ++row) {
+        const int32_t first = offsets[row];
+        const int32_t diagonal = offsets[row+1] - 1;
+        const double x = vector[row];
+        double sum = matrix[diagonal] * x;
+        for (int32_t entry = diagonal - 1; entry >= first; --entry) {
+            const int32_t column = columns[entry];
+            const double coefficient = matrix[entry];
+            sum += coefficient * vector[column];
+            result[column] += coefficient * x;
+        }
+        result[row] = sum;
+    }
+    memcpy(out, result, sizeof(result));
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

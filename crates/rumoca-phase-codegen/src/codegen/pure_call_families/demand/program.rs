@@ -160,10 +160,9 @@ impl<'table> Linker<'_, 'table> {
             let context = self
                 .packed
                 .context(index)
-                .ok_or_else(|| CodegenError::template("missing packed substitution context"))?;
+                .ok_or_else(|| CodegenError::template("missing packed arithmetic context"))?;
             if let Some(plan) = &context.leaf {
-                let name = format!("rmc_packed_substitution_{}", demand.symbol());
-                view["packed_leaf"] = Json::String(packed_substitution::render_named(plan, &name)?);
+                view["packed_leaf"] = packed_substitution::render_leaf(plan, &demand.symbol())?;
                 return Ok((view, specialized_bytes));
             }
             mark_packed_calls(&mut view["body"], context)?;

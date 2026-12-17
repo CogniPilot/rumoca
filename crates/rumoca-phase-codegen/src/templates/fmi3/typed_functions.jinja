@@ -809,11 +809,11 @@ if (!out) return 1;
 {% set prefix = "rumoca_pure_" ~ kind -%}
 {% set staged_output = owner.staged_call_output|default(none) if not device else none -%}
 {% if not device and owner.packed_leaf is defined -%}
-{{ owner.packed_leaf }}
+{{ owner.packed_leaf.source }}
 {{ device_qualifier(device) }} int {{ prefix }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
     RMC_TYPED_FRAME(0);
     (void)observer;
-    if (out[0]) rmc_packed_substitution_{{ emitted_symbol(owner) }}(in[0], in[3], in[4], out[0]);
+    if (out[0]) {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
 {% for output in owner.outputs if output.role.kind == "assertion_predicate" %}
     if (out[{{ loop.index }}]) *(bool*)out[{{ loop.index }}] = true;
 {% endfor %}

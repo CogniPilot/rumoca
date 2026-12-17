@@ -1,19 +1,21 @@
-//! Verify packed substitution arithmetic after exact call layout admission.
+//! Verify ordered packed arithmetic after exact call layout admission.
 
 mod call_paths;
 pub use call_paths::{
-    PackedCallContext, PackedCallEdge, PackedCallPaths, prepare_packed_call_paths,
+    PackedCallContext, PackedCallEdge, PackedCallPaths, PackedHostLeaf, prepare_packed_call_paths,
 };
 mod expression;
 mod host;
 pub use host::PackedSubstitutionHostPlan;
+mod symmetric;
+pub use symmetric::{PackedSymmetricHostPlan, PackedSymmetricProduct};
 mod trace;
 
 use rumoca_core::Span;
 use rumoca_ir_solve::{
     AncestryElimination, CompactPatternLayout, MAX_UNROLLED_PASSES, SolveBinaryOperator as Binary,
-    SolveCompareOperator as Compare, SolvePureCallOutputKind, SolveRealFormat, SolveScalarType,
-    SolveValueType,
+    SolveCompareOperator as Compare, SolvePureCallOutput, SolvePureCallOutputKind, SolveRealFormat,
+    SolveScalarType, SolveValueType,
 };
 
 use crate::literal_call_inputs::LiteralCallInputs;
@@ -77,27 +79,34 @@ impl<'proof, 'source> PackedSubstitution<'proof, 'source> {
         )?;
         let expected = packed_result(layout.layout(), &values, &mut trace.expressions)
             .ok_or(PackedSubstitutionRefusal::Result)?;
-        let outputs = definition.outputs();
-        if outputs
-            .first()
-            .is_none_or(|output| output.kind() != SolvePureCallOutputKind::Result)
-            || result.values.first() != Some(&expected)
-            || result.values.len() != outputs.len()
-            || result
-                .values
-                .iter()
-                .zip(outputs)
-                .skip(1)
-                .any(|(value, output)| {
-                    output.kind() != SolvePureCallOutputKind::AssertionPredicate
-                        || value.len() != 1
-                        || trace.expressions.known_bool(value[0]) != Some(true)
-                })
-        {
+        if !checked_result(
+            definition.outputs(),
+            &result.values,
+            &expected,
+            &trace.expressions,
+        ) {
             return Err(PackedSubstitutionRefusal::Result);
         }
         Ok(Self { invocation, layout })
     }
+}
+
+fn checked_result(
+    outputs: &[SolvePureCallOutput],
+    values: &[Value],
+    expected: &Value,
+    expressions: &Expressions,
+) -> bool {
+    outputs
+        .first()
+        .is_some_and(|output| output.kind() == SolvePureCallOutputKind::Result)
+        && values.first() == Some(expected)
+        && values.len() == outputs.len()
+        && values.iter().zip(outputs).skip(1).all(|(value, output)| {
+            output.kind() == SolvePureCallOutputKind::AssertionPredicate
+                && value.len() == 1
+                && expressions.known_bool(value[0]) == Some(true)
+        })
 }
 
 fn interface(types: &[SolveValueType], layout: &AncestryElimination) -> bool {
@@ -129,19 +138,25 @@ fn inputs(
     arena: &mut Expressions,
 ) -> Option<Vec<Value>> {
     let matrix = arena.real_inputs(0, layout.layout().len());
-    let columns = invocation
-        .input(1)?
-        .iter()
-        .map(|&i| arena.integer(i))
-        .collect();
-    let ends = invocation
-        .input(2)?
-        .iter()
-        .map(|&i| arena.integer(i))
-        .collect();
+    let columns = index_input(invocation, 1, arena)?;
+    let ends = index_input(invocation, 2, arena)?;
     let inverse = arena.real_inputs(3, layout.layout().rows());
     let rhs = arena.real_inputs(4, layout.layout().rows());
     Some(vec![matrix, columns, ends, inverse, rhs])
+}
+
+fn index_input(
+    invocation: &LiteralCallInputs<'_>,
+    index: usize,
+    arena: &mut Expressions,
+) -> Option<Value> {
+    Some(
+        invocation
+            .input(index)?
+            .iter()
+            .map(|&i| arena.integer(i))
+            .collect(),
+    )
 }
 
 fn packed_result(

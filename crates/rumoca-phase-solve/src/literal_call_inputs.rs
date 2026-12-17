@@ -95,6 +95,14 @@ impl<'table> LiteralCallInputs<'table> {
     /// Admission proves storage and dependence order. The caller still needs
     /// the numeric operation proof before executing a specialized solve.
     pub fn packed_ancestry(&self, row_ends: usize, columns: usize) -> Option<AncestryElimination> {
+        AncestryElimination::from_packed(self.packed_layout(row_ends, columns)?)
+    }
+
+    pub(crate) fn packed_layout(
+        &self,
+        row_ends: usize,
+        columns: usize,
+    ) -> Option<CompactPatternLayout> {
         let ends = self.input(row_ends)?;
         let column_table = self.input(columns)?;
         let offsets = iter::once(0)
@@ -106,7 +114,7 @@ impl<'table> LiteralCallInputs<'table> {
             .iter()
             .map(|value| usize::try_from(value.checked_sub(1)?).ok())
             .collect::<Option<Box<[_]>>>()?;
-        AncestryElimination::from_packed(CompactPatternLayout::packed_square(offsets, columns)?)
+        CompactPatternLayout::packed_square(offsets, columns)
     }
 
     fn capture(

@@ -43,7 +43,9 @@ impl<'source> Trace<'source> {
                 continuation,
             } => {
                 let count = domain.scalar_count().ok()?;
-                if count > MAX_UNROLLED_PASSES || domain.binders.len() != 1 {
+                if domain.binders.len() != 1
+                    || continuation.is_none() && count > MAX_UNROLLED_PASSES
+                {
                     return None;
                 }
                 let carried = frame.values(initial)?;
@@ -121,7 +123,7 @@ impl<'source> Trace<'source> {
         continuation: Option<&'source SolveProgramRegion>,
     ) -> Option<Vec<Value>> {
         let mut runtime_stop = None;
-        for point in points {
+        for (pass, point) in points.enumerate() {
             let domain = transition.body().arithmetic().integer_domain();
             if point.iter().any(|&coordinate| !domain.contains(coordinate)) {
                 return None;
@@ -137,8 +139,10 @@ impl<'source> Trace<'source> {
             let test = self.fold_test(continuation, &values, states, pending)?;
             match self.expressions.known_bool(test) {
                 Some(false) => break,
-                Some(true) => {}
-                None if runtime_stop.is_none() => runtime_stop = Some((test, carried.clone())),
+                Some(true) if pass < MAX_UNROLLED_PASSES => {}
+                None if pass < MAX_UNROLLED_PASSES && runtime_stop.is_none() => {
+                    runtime_stop = Some((test, carried.clone()));
+                }
                 _ => return None,
             }
             let pending = runtime_stop.as_ref().map(|(test, _)| (*test, true));

@@ -1,4 +1,4 @@
-use rumoca_phase_solve::packed_substitution::PackedSubstitutionHostPlan;
+use rumoca_phase_solve::packed_substitution::{PackedHostLeaf, PackedSubstitutionHostPlan};
 
 use crate::CodegenError;
 
@@ -9,16 +9,41 @@ pub fn render_packed_substitution(
     render_named(plan, "rmc_packed_substitution")
 }
 
-pub(super) fn render_named(
-    plan: &PackedSubstitutionHostPlan,
+fn render_named(plan: &PackedSubstitutionHostPlan, name: &str) -> Result<String, CodegenError> {
+    render(include_str!("packed_substitution.c.jinja"), plan, name)
+}
+
+pub(super) fn render_leaf(
+    plan: &PackedHostLeaf,
+    symbol: &str,
+) -> Result<serde_json::Value, CodegenError> {
+    let (name, source) = match plan {
+        PackedHostLeaf::Substitution(substitution) => {
+            let name = format!("rmc_packed_substitution_{symbol}");
+            let source = render_named(substitution, &name)?;
+            (name, source)
+        }
+        PackedHostLeaf::SymmetricProduct(product) => {
+            let name = format!("rmc_packed_symmetric_product_{symbol}");
+            let source = render(
+                include_str!("packed_symmetric_product.c.jinja"),
+                product,
+                &name,
+            )?;
+            (name, source)
+        }
+    };
+    Ok(serde_json::json!({ "name": name, "source": source, "inputs": plan.real_inputs() }))
+}
+
+fn render(
+    template: &str,
+    plan: &impl serde::Serialize,
     name: &str,
 ) -> Result<String, CodegenError> {
     let mut env = minijinja::Environment::new();
-    env.add_template(
-        "packed_substitution",
-        include_str!("packed_substitution.c.jinja"),
-    )?;
+    env.add_template("packed_kernel", template)?;
     Ok(env
-        .get_template("packed_substitution")?
+        .get_template("packed_kernel")?
         .render(minijinja::context! { plan, name })?)
 }

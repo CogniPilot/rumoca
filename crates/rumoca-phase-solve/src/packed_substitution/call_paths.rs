@@ -12,7 +12,24 @@ use crate::literal_call_inputs::{
     IntegerVector, LiteralCallInputs, LiteralInputRegion, ScalarLiteralInputs,
 };
 
-use super::{PackedSubstitution, PackedSubstitutionHostPlan};
+use super::{
+    PackedSubstitution, PackedSubstitutionHostPlan, PackedSymmetricHostPlan, PackedSymmetricProduct,
+};
+
+#[derive(Debug)]
+pub enum PackedHostLeaf {
+    Substitution(PackedSubstitutionHostPlan),
+    SymmetricProduct(PackedSymmetricHostPlan),
+}
+
+impl PackedHostLeaf {
+    pub fn real_inputs(&self) -> &'static [usize] {
+        match self {
+            Self::Substitution(_) => &[0, 3, 4],
+            Self::SymmetricProduct(_) => &[0, 3],
+        }
+    }
+}
 
 /// A call reached inside a sequence of checked regions. Ordinals refer to
 /// the original operations and survive selection of output demand.
@@ -27,7 +44,7 @@ pub struct PackedCallEdge {
 pub struct PackedCallContext {
     pub owner: u32,
     pub edges: Vec<PackedCallEdge>,
-    pub leaf: Option<PackedSubstitutionHostPlan>,
+    pub leaf: Option<PackedHostLeaf>,
 }
 
 #[derive(Debug, Default)]
@@ -155,17 +172,21 @@ impl<'source> Collector<'source> {
         })
     }
 
-    fn packed_leaf(
-        &self,
-        entered: &LiteralCallInputs<'source>,
-    ) -> Option<PackedSubstitutionHostPlan> {
+    fn packed_leaf(&self, entered: &LiteralCallInputs<'source>) -> Option<PackedHostLeaf> {
         let owner = self.table.owner(entered.site().0)?;
-        if owner.inputs().len() != 5 {
-            return None;
+        match owner.inputs().len() {
+            4 => Some(PackedHostLeaf::SymmetricProduct(
+                PackedSymmetricProduct::prove(entered)
+                    .ok()?
+                    .host_plan(self.target)?,
+            )),
+            5 => Some(PackedHostLeaf::Substitution(
+                PackedSubstitution::prove(entered)
+                    .ok()?
+                    .host_plan(self.target)?,
+            )),
+            _ => None,
         }
-        PackedSubstitution::prove(entered)
-            .ok()?
-            .host_plan(self.target)
     }
 
     fn region(

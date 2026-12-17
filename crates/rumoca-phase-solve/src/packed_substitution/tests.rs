@@ -10,6 +10,165 @@ use super::*;
 
 const PROFILE: SolveArithmeticProfile = SolveArithmeticProfile::BINARY64;
 
+fn symmetric_body<'p>(
+    b: &mut TypedProgramBuilder<'p>,
+    inputs: &[rumoca_ir_solve::ProgramSlot<'p>],
+    outputs: &[rumoca_ir_solve::ProgramSlot<'p>],
+    descending: bool,
+    at: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    let matrix = b.load(inputs[0], at)?;
+    let vector = b.load(inputs[3], at)?;
+    let mut result = Vec::new();
+    for row in 0..3 {
+        let first = row * (row + 1) / 2;
+        let x = b.project_element(vector, vec![row], at)?;
+        let diagonal = b.project_element(matrix, vec![first + row], at)?;
+        let mut sum = b.binary(Binary::Multiply, diagonal, x, at)?;
+        let columns = if descending {
+            (0..row).rev().collect::<Vec<_>>()
+        } else {
+            (0..row).collect()
+        };
+        for column in columns {
+            let coefficient = b.project_element(matrix, vec![first + column], at)?;
+            let y = b.project_element(vector, vec![column], at)?;
+            let lower = b.binary(Binary::Multiply, coefficient, y, at)?;
+            sum = b.binary(Binary::Add, sum, lower, at)?;
+            let upper = b.binary(Binary::Multiply, coefficient, x, at)?;
+            let previous = &mut result[column as usize];
+            *previous = b.binary(Binary::Add, *previous, upper, at)?;
+        }
+        result.push(sum);
+    }
+    let result = b.construct_aggregate(&result, vec![3], at)?;
+    b.store(outputs[0], result, at)
+}
+
+fn symmetric_table(descending: bool) -> SolvePureCallTable {
+    let at = Span::from_offsets(SourceId::from_source_name("packedSymmetricProduct"), 1, 10);
+    let real = SolveScalarType::real(PROFILE);
+    let integer = SolveScalarType::integer(PROFILE);
+    let vector = |ty, width| SolveValueType::tensor(ty, vec![width]).unwrap();
+    let identity = |id| SolvePureCallIdentity::issued(NonZeroU64::new(id).unwrap());
+    SolvePureCallTable::construct(PROFILE, |table| {
+        let outputs = vec![SolvePureCallOutput::result(vector(real, 3))];
+        let leaf = table.add_owner(
+            identity(1),
+            vec![
+                vector(real, 6),
+                vector(integer, 6),
+                vector(integer, 3),
+                vector(real, 3),
+            ],
+            outputs.clone(),
+            at,
+            |b, inputs, outputs| symmetric_body(b, inputs, outputs, descending, at),
+        )?;
+        table.add_owner(
+            identity(2),
+            vec![vector(real, 6), vector(real, 3)],
+            outputs,
+            at,
+            |b, inputs, outputs| {
+                let matrix = b.load(inputs[0], at)?;
+                let vector = b.load(inputs[1], at)?;
+                let columns = literals(b, &[1, 1, 2, 1, 2, 3], at)?;
+                let row_ends = literals(b, &[1, 3, 6], at)?;
+                let result = b.call(leaf, &[matrix, columns, row_ends, vector], at)?;
+                b.store(outputs[0], result[0], at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn symmetric_product_proof_preserves_descending_binary64_sums() {
+    for descending in [true, false] {
+        let table = symmetric_table(descending);
+        let parent = LiteralCallInputs::entry(&table, table.owners()[1].id()).unwrap();
+        let ordinal = parent
+            .site()
+            .1
+            .operations()
+            .iter()
+            .position(|op| matches!(op.operation(), rumoca_ir_solve::SolveOperation::Call { .. }))
+            .unwrap();
+        let entered = parent.call(ordinal).unwrap();
+        let proof = PackedSymmetricProduct::prove(&entered);
+        if descending {
+            assert_eq!(proof.unwrap().layout().len(), 6);
+        } else {
+            assert!(matches!(proof, Err(PackedSubstitutionRefusal::Result)));
+        }
+    }
+}
+
+#[test]
+fn trace_budgets_guarded_folds_by_entered_passes() {
+    use rumoca_core::{IndexBinderProvenance, StructuredIndexBinder, StructuredIndexDomain};
+
+    let at = Span::from_offsets(SourceId::from_source_name("packedGuardedTrace"), 1, 10);
+    let integer = SolveValueType::scalar(SolveScalarType::integer(PROFILE));
+    let domain = StructuredIndexDomain {
+        binders: vec![StructuredIndexBinder {
+            provenance: IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "pass".into(),
+            lower: 1,
+            upper: 156,
+            step: 1,
+        }],
+    };
+    let table = SolvePureCallTable::construct(PROFILE, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![integer.clone()],
+            vec![SolvePureCallOutput::result(integer)],
+            at,
+            |b, inputs, outputs| {
+                let bound = b.load(inputs[0], at)?;
+                let zero = b.constant(SolveValue::integer(PROFILE, 0).unwrap(), at)?;
+                let values = b.fold_while(
+                    domain,
+                    &[zero],
+                    &[bound],
+                    at,
+                    |r, previous, captures, _, out| {
+                        let count = r.load(previous[0], at)?;
+                        let bound = r.load(captures[0], at)?;
+                        let more = r.compare(Compare::Less, count, bound, at)?;
+                        r.store(out[0], more, at)
+                    },
+                    |r, previous, _, _, out| {
+                        let count = r.load(previous[0], at)?;
+                        let one = r.constant(SolveValue::integer(PROFILE, 1).unwrap(), at)?;
+                        let next = r.binary(Binary::Add, count, one, at)?;
+                        r.store(out[0], next, at)
+                    },
+                )?;
+                b.store(outputs[0], values[0], at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let run = |bound| {
+        let mut trace = Trace::new(&table, 250_000);
+        let literal = trace.expressions.integer(bound);
+        let completed = trace.owner(table.owners()[0].id(), vec![vec![literal]], Vec::new())?;
+        trace.expressions.known_integer(completed.values[0][0])
+    };
+    assert_eq!(run(0), Some(0));
+    assert_eq!(
+        run(MAX_UNROLLED_PASSES as i64),
+        Some(MAX_UNROLLED_PASSES as i64)
+    );
+    assert!(run(MAX_UNROLLED_PASSES as i64 + 1).is_none());
+}
+
 fn literals<'a>(
     builder: &mut TypedProgramBuilder<'a>,
     cells: &[i64],
