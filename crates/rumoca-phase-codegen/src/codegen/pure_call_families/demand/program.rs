@@ -24,7 +24,7 @@ impl Linker<'_, '_> {
     }
 
     pub(super) fn admits_bound_inputs(&self, demand: &Demand) -> bool {
-        let owner = &self.table.owners()[demand.family];
+        let owner = &self.table.owners()[demand.source_owner()];
         let body = if demand.directional {
             let Some(owner) = owner.directional() else {
                 return false;
@@ -70,8 +70,9 @@ impl Linker<'_, '_> {
         observation: bool,
         pending: &mut BTreeSet<Demand>,
     ) -> Result<(Json, u64), CodegenError> {
-        let owner = &self.table.owners()[demand.family];
-        let view = owner_json(demand.family, owner)?;
+        let source_owner = demand.source_owner();
+        let owner = &self.table.owners()[source_owner];
+        let view = owner_json(source_owner, owner)?;
         let bound;
         let bound_deferred;
         let mut entry = Entry {
@@ -79,9 +80,9 @@ impl Linker<'_, '_> {
             directional: demand.directional,
             pending,
             deferred: self.deferred,
-            prefix_context: demand.prefix_context,
+            prefix_context: demand.prefix_context.map(|(context, _)| context),
         };
-        let (body, outputs) = entry.interface(demand.family)?;
+        let (body, outputs) = entry.interface(source_owner)?;
         if demand.reads.len() != outputs.len() {
             return Err(CodegenError::template(
                 "typed output demand has the wrong arity",
@@ -127,7 +128,7 @@ impl Linker<'_, '_> {
                 output["omitted"] = Json::Bool(true);
             }
         }
-        entry.body(demand.family, body, &mut view["body"], &Outputs::of(reads))?;
+        entry.body(source_owner, body, &mut view["body"], &Outputs::of(reads))?;
         Ok((view, specialized_bytes))
     }
 }
@@ -454,7 +455,8 @@ impl<'table> Entry<'_, 'table> {
         context: Option<(usize, u32)>,
     ) -> Result<(), CodegenError> {
         let family = self.linker.family(owner.index() as usize)?;
-        let (body, outputs) = self.interface(family)?;
+        let source_owner = context.map_or(family, |(_, owner)| owner as usize);
+        let (body, outputs) = self.interface(source_owner)?;
         if destinations.len() != outputs.len() {
             return Err(CodegenError::template(
                 "typed call has the wrong result arity",
@@ -467,9 +469,7 @@ impl<'table> Entry<'_, 'table> {
             directional: self.directional,
             reads,
             constant_booleans,
-            prefix_context: context
-                .filter(|&(_, checked_owner)| checked_owner as usize == family)
-                .map(|(index, _)| index),
+            prefix_context: context,
         };
         if demand.reads.contains(&false)
             || !demand.constant_booleans.is_empty()

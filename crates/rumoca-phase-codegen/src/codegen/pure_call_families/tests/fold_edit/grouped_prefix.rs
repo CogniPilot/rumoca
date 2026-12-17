@@ -127,13 +127,15 @@ fn emitted_source(body: Body) -> String {
         let dot = grouped_dot(table, body)?;
         caller(table, dot, Some(1), 1901)?;
         caller(table, dot, Some(2), 1902)?;
-        let wrapper = caller(table, dot, None, 1903)?;
+        caller(table, dot, None, 1903)?;
+        let wrapper = caller(table, dot, None, 1906)?;
         caller(table, wrapper, Some(1), 1904)?;
         caller(table, wrapper, Some(2), 1905)?;
         Ok(())
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
+    assert_eq!(families.symbols()[4], 3);
     families
         .link_demands(&table, [], Default::default())
         .unwrap();
@@ -175,9 +177,9 @@ int main(void) {
     assert(rumoca_pure_1(in, out, &observer) == 0 && result == 2.0 && observed == 0);
     valid = false;
     assert(rumoca_pure_2(in, out, &observer) == 2 && result == 2.0 && !valid && observed == 1);
-    assert(rumoca_pure_4(in, out, &observer) == 0 && result == 3.0 && valid && observed == 1);
+    assert(rumoca_pure_5(in, out, &observer) == 0 && result == 3.0 && valid && observed == 1);
     valid = false;
-    assert(rumoca_pure_5(in, out, &observer) == 2 && result == 3.0 && !valid && observed == 2);
+    assert(rumoca_pure_6(in, out, &observer) == 2 && result == 3.0 && !valid && observed == 2);
     return 0;
 }
 "#,

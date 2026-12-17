@@ -27,16 +27,21 @@ pub(super) struct Demand {
     directional: bool,
     reads: Vec<bool>,
     constant_booleans: Vec<solve::SolveBooleanInput>,
-    prefix_context: Option<usize>,
+    prefix_context: Option<(usize, u32)>,
 }
 
 impl Demand {
+    fn source_owner(&self) -> usize {
+        self.prefix_context
+            .map_or(self.family, |(_, owner)| owner as usize)
+    }
+
     fn symbol(&self) -> String {
         let mut symbol = format!("{}{}", self.family, demand_suffix(&self.reads));
         for binding in &self.constant_booleans {
             let _ = write!(symbol, "_b{}_{}", binding.input, u8::from(binding.value));
         }
-        if let Some(context) = self.prefix_context {
+        if let Some((context, _)) = self.prefix_context {
             let _ = write!(symbol, "_prefix{context}");
         }
         symbol
