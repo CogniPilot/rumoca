@@ -594,6 +594,8 @@ fn chart_records(
 pub(super) struct MeRefreshView {
     pub(super) value: Value,
     pub(super) assignment_registers: usize,
+    /// Retention is issued only for reconstructible coupled affine factors.
+    pub(super) retains_affine_factors: bool,
     /// The typed facts of the same view.
     pub(super) admission: RefreshAdmission,
 }
@@ -685,6 +687,7 @@ pub(super) fn me_refresh_view(
         single_lane_loads: table_single_lane && assignments.tensor_loads_are_single_lane(),
     };
     let (assign, assignment_registers) = assignments.into_value()?;
+    let retains_affine_factors = !keep.1.is_empty();
     let value = minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
@@ -711,6 +714,7 @@ pub(super) fn me_refresh_view(
         value,
         admission,
         assignment_registers,
+        retains_affine_factors,
     })
 }
 
@@ -782,8 +786,8 @@ fn arena_doubles(
 /// Lay the retained factorizations of the affine blocks end to end in the
 /// retained storage of an instance, within its budget
 /// (`block::grant_retention`): the total (doubles, size indices), zero when
-/// no block keeps one, and the size offset of each retaining block, where
-/// its flags lead its sizes.
+/// no block keeps one, and the cache key offset of each retaining block.
+/// Only blocks with the Solve degree proof can supply retained storage.
 fn place_retained(records: &mut [BlockRecord]) -> (block::Retained, Vec<usize>) {
     let storage: Vec<_> = records.iter().map(BlockRecord::retained).collect();
     let (offsets, total) = block::grant_retention(&storage);

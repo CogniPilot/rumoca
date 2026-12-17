@@ -1,7 +1,6 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
 {%- set numeric_types = [["float64", "Float64", "f64"], ["int32", "Int32", "i32"], ["int64", "Int64", "i64"], ["boolean", "Boolean", "bool"]] %}
-{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled %}
-{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
+{%- set portable_state = fmi_portable_state | default(false) %}
 //! FMI-LS-Wasm Co-Simulation component generated from Rumoca's checked FMI IR.
 //!
 //! The component is a thin adapter: every WIT call is forwarded through the C

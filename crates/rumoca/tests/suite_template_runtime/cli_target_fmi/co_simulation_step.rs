@@ -7,6 +7,8 @@
 
 use super::*;
 
+mod retained_state;
+
 fn fixed_target(work: &Path, step: f64) -> PathBuf {
     custom_target(work, &format!("fmi_fixed_step = {step}\n"), "")
 }

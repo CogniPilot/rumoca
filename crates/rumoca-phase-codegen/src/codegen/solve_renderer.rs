@@ -219,6 +219,8 @@ impl SolveTemplateRenderer {
             }
         }
         let refresh = super::me_projection::me_refresh_view(&component)?;
+        let requests_serialized_state =
+            component.requests_serialized_state() && !refresh.admission.switching;
         let me_refresh = refresh.value;
         let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
@@ -264,6 +266,8 @@ impl SolveTemplateRenderer {
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
         let text_starts = super::fmi_c_assertions::text_starts(&fmi)?;
+        let portable_state = requests_serialized_state
+            && (!refresh.retains_affine_factors || text_starts.is_empty());
         let mut renderer = solve_render_context_value_with_handles(handle, None, None)?;
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
@@ -283,6 +287,7 @@ impl SolveTemplateRenderer {
             fmi_assertion_messages => assertion_messages,
             fmi_assertion_message_rows => assertion_message_rows,
             fmi_text_starts => text_starts,
+            fmi_portable_state => portable_state,
             me_refresh => me_refresh,
             fmi_tangents => fmi_tangents,
             dae_mode => fmi_dae,

@@ -374,12 +374,18 @@ int main(void) {
 }
 
 #[test]
-fn fmi_ls_wasm_does_not_claim_serialization_with_retained_heap_factors() {
+fn fmi_ls_wasm_refuses_serialization_with_retained_factors_and_owned_strings() {
     let model = "RetainedWasmChain";
-    let compiled = compile(model, &chain(model, 12, "1.0"));
+    let source = chain(model, 12, "1.0").replacen(
+        "  parameter Real Rm",
+        "  parameter String label = \"retained\";\n  parameter Real Rm",
+        1,
+    );
+    let compiled = compile(model, &source);
     let files = rumoca::render_target_files(&compiled, model, "fmi-ls-wasm", None).unwrap();
     let file = |name| &files.iter().find(|file| file.path == name).unwrap().content;
     assert!(file("csrc/model.h").contains("double* rmc_keep_d"));
+    assert!(file("modelDescription.xml").contains("<String name=\"label\""));
     assert!(!file("modelDescription.xml").contains("canSerializeFMUState"));
     assert!(!file("modelDescription.xml").contains("canGetAndSetFMUState"));
     assert!(!file("src/lib.rs").contains("kernel_serialize_state"));

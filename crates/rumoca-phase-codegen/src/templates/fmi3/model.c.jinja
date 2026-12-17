@@ -1,13 +1,13 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
 {%- from "fmi-c-kernel.jinja" import scalar_op, assertions, reset_assertion_receipts, assertion_lifecycle, value_array, initial_values, rmc_kind, text_fields, text_table, cs_integrator, cs_integrator_function, integer_publication %}
 {%- set cs_integrate = cs_integrator(fmi) %}
-{%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
+{%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage, invalidate_retained_factors %}
 {#- dae: a deployment of the fmi-ls-dae DAE mode (the fmi-ls-dae target; fmi-dae-mode.jinja). -#}
 {%- set dae = fmi.deployment.dae_mode %}
 {%- if dae %}{% from "fmi-dae-mode.jinja" import residual_functions, value_reference_rows, tangent_request %}{% endif %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, event_scratch, cs_events, initial_mode %}
-{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled, codec as state_codec %}
-{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
+{%- from "fmi-state-serialization.jinja" import codec as state_codec %}
+{%- set portable_state = fmi_portable_state | default(false) %}
 #include "model.h"
 {% if fmi_constant_parameters|default([])|length > 0 -%}
 #ifdef RMC_CUDA_NUMERIC_LANE
@@ -413,6 +413,7 @@ FMI_EXPORT fmi3Status fmi3GetVariableDependencies(fmi3Instance i,fmi3ValueRefere
    the active reduced chart with any latched basis change. The receiver owns
    its interface, logging environment, and lane reports (ME-PROJ-003).
    The serializable Co-Simulation profile restores the captured lifecycle.
+   It unbinds the receiving instance's reconstructible factor cache.
    For other profiles the receiver keeps its lifecycle and heap factor buffers;
    inline builds copy factor data and keys together (ME-PROJ-001). */
 FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
@@ -424,6 +425,12 @@ FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
 #ifdef RMC_WORKSPACE_BYTES
     saved->rmc_workspace = NULL;
 #endif
+{%- if portable_state and me_refresh.keep.doubles > 0 %}
+#if !defined(RMC_INLINE_KEEP)
+    saved->rmc_keep_d = NULL;
+    saved->rmc_keep_s = NULL;
+#endif
+{%- endif %}
     if (!rmc_own_text(saved, m)) { if (!*state) free(saved); return fmi3Error; }
     *state = saved; return fmi3OK;
 }
@@ -457,7 +464,13 @@ FMI_EXPORT fmi3Status fmi3SetFMUState(fmi3Instance i, fmi3FMUState state) {
     m->rmc_lane_status = reports;
 #endif
 {%- endif %}
+{%- if portable_state and me_refresh.keep.doubles > 0 %}
+    if (!rmc_own_text(m, saved)) return fmi3Error;
+   {{ invalidate_retained_factors(me_refresh) }}
+    return fmi3OK;
+{%- else %}
     return rmc_own_text(m, saved) ? fmi3OK : fmi3Error;
+{%- endif %}
 }
 FMI_EXPORT fmi3Status fmi3FreeFMUState(fmi3Instance i, fmi3FMUState* state) {
     if (!i || !state) return fmi3Error;

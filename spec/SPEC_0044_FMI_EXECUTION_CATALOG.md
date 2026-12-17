@@ -246,11 +246,15 @@ capabilities when its persistent values, event histories and solver continuation
 fit the serialized state layout. The artifact identity and wire version bind
 the image to the originating artifact. Decode and structural checks finish
 before installing values or a lifecycle mode. The receiving instance retains its
-host callbacks and allocates its own temporary solver workspace. Profiles with
-owned String values, retained heap factors or reduced charts do not declare
-serialization through this codec. A continued periodic-event trajectory must
-match an uninterrupted instance bit for bit after cross-instance transfer, and
-refused bytes must preserve the entire previous image.
+host callbacks and allocates its own temporary solver workspace. Numeric
+Co-Simulation deployments may retain the reconstructible coupled affine
+factors identified by Solve's degree proof. The receiver keeps its own factor
+storage and clears only the issued cache keys after installing the image.
+Refresh rebuilds the factors from the restored values. Deployments with
+reduced charts or with both retained factors and owned String values remain
+outside this slice. A continued periodic-event trajectory must match an
+uninterrupted instance bit for bit after cross-instance transfer, and refused
+bytes must preserve the entire previous image.
 
 ### 3. FMI-LS-DAE Layered Profile
 

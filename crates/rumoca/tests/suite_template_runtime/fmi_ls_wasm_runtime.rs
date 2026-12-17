@@ -958,18 +958,36 @@ end ClockedRhsAssertion;
 
 #[test]
 fn fmi_ls_wasm_transfers_numeric_state_and_committed_event_clocks() {
+    check_serialized_state_transfer(
+        "FmiStateTransfer",
+        include_str!("../fixtures/FmiStateTransfer.mo"),
+        false,
+    );
+}
+
+#[test]
+fn fmi_ls_wasm_transfers_state_with_retained_factors() {
+    check_serialized_state_transfer(
+        "FmiRetainedStateTransfer",
+        include_str!("../fixtures/FmiRetainedStateTransfer.mo"),
+        true,
+    );
+}
+
+fn check_serialized_state_transfer(model: &str, source: &str, retains_factors: bool) {
     if !wasm_prerequisites("FMI-LS-Wasm serialized continuation") {
         return;
     }
-    let model = "FmiStateTransfer";
-    let original = include_str!("../fixtures/FmiStateTransfer.mo");
     let result = rumoca::Compiler::new()
         .model(model)
-        .compile_str(original, "FmiStateTransfer.mo")
+        .compile_str(source, &format!("{model}.mo"))
         .expect("compile sampled continuation fixture");
     let work = tempdir().expect("state transfer work directory");
     let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let header = fs::read_to_string(crate_root.join("csrc/model.h")).unwrap();
+    assert_eq!(header.contains("double* rmc_keep_d"), retains_factors);
     let xml = fs::read_to_string(package_root.join("modelDescription.xml")).unwrap();
+    assert!(xml.contains("canGetAndSetFMUState=\"true\""));
     assert!(xml.contains("canSerializeFMUState=\"true\""));
     let host = host_dir(work.path(), &crate_root);
     let references = value_reference_map(&package_root);

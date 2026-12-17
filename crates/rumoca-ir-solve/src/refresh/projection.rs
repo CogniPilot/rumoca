@@ -43,6 +43,8 @@ impl ContinuousRefreshOwners {
     }
 
     /// Degree proof issued from the canonical algebraic block and its residuals.
+    /// It admits a coupled block's receiver-owned factor cache: the Jacobian,
+    /// scales, and factors can be rebuilt by evaluating the restored block.
     #[must_use]
     pub fn algebraic_projection_block_is_affine(&self, block_index: usize) -> bool {
         self.projection_affinities
