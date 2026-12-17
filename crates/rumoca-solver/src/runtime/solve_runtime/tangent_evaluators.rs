@@ -66,11 +66,10 @@ pub(super) struct CompiledTornTangent {
     slots: RefCell<Vec<f64>>,
 }
 
-/// Each torn block's compiled tangent schedule, aligned with `evaluators`.
-/// The schedule is issued only for a compiled JVP owner without a native
-/// committing sweep (which already runs the sweeps in one native call); a plan
-/// the issuer refuses or a schedule the backend declines keeps the per-row
-/// tangent.
+/// Each torn block's compiled tangent schedule, aligned with `evaluators`:
+/// every sweep of a tear Jacobian, commits included, in one native call. A
+/// plan the issuer refuses or a schedule the backend declines keeps the
+/// per-row tangent and its committing sweeps.
 pub(super) fn compiled_torn_tangents(
     evaluators: &[Option<rumoca_eval_solve::TornTangentEvaluator>],
     jvp: &solve::ScalarProgramBlock,
