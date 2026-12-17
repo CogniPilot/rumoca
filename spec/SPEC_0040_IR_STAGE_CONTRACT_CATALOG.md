@@ -375,6 +375,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C119 | A native host may replace a Binary64 typed call with four-lane prefix products only for an entered call whose checked group-count interval falls in the validated domain. The phase checks the original owner for every group count in that domain and for both Boolean initialization modes. Scalar projection keeps both Real arrays symbolic, proves every reached assertion true and refuses any unsupported operation, observable effect or reachable fault. The checked result preserves exact product operands, accumulator initialization, binary addition order and all predicate results. The phase may also specialize one callee entry for callers whose checked Integer argument intervals prove a prefix inside it. Each invocation reaches the specialized entry only through its source-bound call plan. Even when several owners share a generic entry, the specialized entry uses the exact typed body named by its proof. The generic owner retains the checked execution path at other sites. No additional runtime guard is introduced. The renderer consumes the source-bound plan and emits ordered multiply and add without contraction. The x86 C build may render the same four lanes with AVX in its strict non-contracting profile. | Solve phase grouped-prefix pass, checked scalar projection and native C renderer |
 
+### Paired Cholesky rank updates
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C137 | A portable Binary64 host may schedule the ordered dense rank-one update as two adjacent column rotations over groups of four rows. The phase checks the entire exact owner with both Boolean signs, symbolic factor and work cells, and the ordered single-column recurrence. It discharges all reached source checks before issuing the plan. A symbolic assigned state can be read only where its presence is proven under the captured guard. The schedule check compares the two pivot guards and the exact ordered cell, rank and work terms for each admitted pair and tail. It leaves the legacy recurrence available when the proof does not issue. | Solve phase proof and target emission |
+
 ### Retained fold carries
 
 More than one arm of a conditional may retain the same carry tuple. Solve

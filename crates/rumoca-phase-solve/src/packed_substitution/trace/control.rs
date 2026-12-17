@@ -93,19 +93,17 @@ impl<'source> Trace<'source> {
             }
             O::AssignedConditional { program } => {
                 let test = frame.cell(program.condition())?;
-                let taken = self.expressions.known_bool(test)?;
-                let region = if taken {
-                    program.if_true()
-                } else {
-                    program.if_false()
-                };
                 let states = program
                     .state_captures()
                     .iter()
                     .map(|state| frame.states[state.index()].clone())
                     .collect::<Option<Vec<_>>>()?;
-                let completed =
-                    self.run(region.body(), frame.values(program.captures())?, states)?;
+                let completed = self.assigned_conditional(
+                    test,
+                    frame.values(program.captures())?,
+                    states,
+                    (program.if_true(), program.if_false()),
+                )?;
                 Self::publish_states(frame, program.state_destinations(), &completed.states)?;
                 (program.destinations(), completed)
             }
@@ -222,6 +220,40 @@ impl<'source> Trace<'source> {
                     trace.later_arms(tuple, arms, no)
                 })?;
                 self.merge(test, yes, no)
+            }
+        }
+    }
+
+    fn assigned_conditional(
+        &mut self,
+        test: Cell,
+        values: Vec<Value>,
+        states: Vec<State>,
+        (yes, no): (&'source SolveProgramRegion, &'source SolveProgramRegion),
+    ) -> Option<Completed> {
+        match self.expressions.known_bool(test) {
+            Some(true) => self.run(yes.body(), values, states),
+            Some(false) => self.run(no.body(), values, states),
+            None => {
+                let yes = self.under(Some((test, true)), |trace| {
+                    trace.run(yes.body(), values.clone(), states.clone())
+                })?;
+                let no = self.under(Some((test, false)), |trace| {
+                    trace.run(no.body(), values, states)
+                })?;
+                if yes.states.len() != no.states.len() {
+                    return None;
+                }
+                let states = yes
+                    .states
+                    .into_iter()
+                    .zip(no.states)
+                    .map(|(yes, no)| State::join(test, yes, no))
+                    .collect::<Option<_>>()?;
+                Some(Completed {
+                    values: self.merge(test, yes.values, no.values)?,
+                    states,
+                })
             }
         }
     }

@@ -13,6 +13,8 @@ mod host;
 pub use host::PackedSubstitutionHostPlan;
 mod panel_factor;
 pub use panel_factor::PanelCholeskyFactor;
+mod rank_update;
+pub use rank_update::RankOneUpdate;
 mod symmetric;
 pub use symmetric::{PackedSymmetricHostPlan, PackedSymmetricProduct};
 mod trace;

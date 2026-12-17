@@ -2,6 +2,8 @@
 
 mod control;
 
+use std::rc::Rc;
+
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
     SolveAssertionMessage, SolveAssignedStateOperation, SolveConversionOperator, SolveOperation,
@@ -11,7 +13,45 @@ use rumoca_ir_solve::{
 
 use super::expression::{Cell, Expressions, Value};
 
-type State = Option<Value>;
+type Assigned = Option<Rc<Value>>;
+
+/// Availability and payload follow the same control-flow guard.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum State {
+    Known(Assigned),
+    Guarded {
+        test: Cell,
+        when_true: Assigned,
+        when_false: Assigned,
+    },
+}
+
+impl State {
+    fn resolve(&self, assumptions: &[(Cell, bool)]) -> Option<&Assigned> {
+        match self {
+            Self::Known(value) => Some(value),
+            Self::Guarded {
+                test,
+                when_true,
+                when_false,
+            } => {
+                let &(_, taken) = assumptions.iter().rev().find(|(fact, _)| fact == test)?;
+                Some(if taken { when_true } else { when_false })
+            }
+        }
+    }
+
+    fn join(test: Cell, yes: Self, no: Self) -> Option<Self> {
+        if yes == no {
+            return Some(yes);
+        }
+        Some(Self::Guarded {
+            test,
+            when_true: yes.resolve(&[(test, true)])?.clone(),
+            when_false: no.resolve(&[(test, false)])?.clone(),
+        })
+    }
+}
 
 pub(super) const MAX_TRACE_CELLS: usize = 528;
 
@@ -453,12 +493,15 @@ impl<'source> Trace<'source> {
     fn assigned(&mut self, frame: &mut Frame<'_>, op: &SolveAssignedStateOperation) -> Option<()> {
         use SolveAssignedStateOperation as A;
         match op {
-            A::Absent { destination, .. } => frame.states[destination.index()] = Some(None),
+            A::Absent { destination, .. } => {
+                frame.states[destination.index()] = Some(State::Known(None));
+            }
             A::Present {
                 destination,
                 source,
             } => {
-                frame.states[destination.index()] = Some(Some(frame.value(*source)?.to_vec()));
+                let value = Rc::new(frame.value(*source)?.to_vec());
+                frame.states[destination.index()] = Some(State::Known(Some(value)));
             }
             A::Input { destination, input } => {
                 frame.states[destination.index()] = Some(frame.state_inputs.get(*input)?.clone());
@@ -471,7 +514,10 @@ impl<'source> Trace<'source> {
                 sources,
             } => {
                 let present = sources.iter().try_fold(true, |present, source| {
-                    let assigned = frame.states[source.index()].as_ref()?.is_some();
+                    let assigned = frame.states[source.index()]
+                        .as_ref()?
+                        .resolve(&self.assumptions)?
+                        .is_some();
                     Some(present && assigned)
                 })?;
                 let cell = self.expressions.boolean(present);
@@ -482,7 +528,12 @@ impl<'source> Trace<'source> {
                 source,
                 ..
             } => {
-                let cells = frame.states[source.index()].as_ref()?.as_ref()?.clone();
+                let cells = frame.states[source.index()]
+                    .as_ref()?
+                    .resolve(&self.assumptions)?
+                    .as_ref()?
+                    .as_ref()
+                    .clone();
                 self.write(frame, *destination, cells)?;
             }
             _ => return None,

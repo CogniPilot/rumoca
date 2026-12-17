@@ -48,13 +48,18 @@ pub(super) fn render_leaf(
             let source = render(include_str!("panel_cholesky.c.jinja"), factor, &name)?;
             (name, source, None)
         }
+        PackedHostLeaf::RankOneUpdate(update) => {
+            let name = format!("rmc_rank_update_{symbol}");
+            let source = render(include_str!("rank_update.c.jinja"), update, &name)?;
+            (name, source, None)
+        }
     };
     Ok(serde_json::json!({
         "name": name,
         "source": source,
-        "inputs": plan.real_inputs(),
+        "inputs": plan.inputs(),
         "private_result_rows": private_result_rows,
-        "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_))
+        "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }
 

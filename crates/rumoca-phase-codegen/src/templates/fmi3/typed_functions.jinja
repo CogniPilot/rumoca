@@ -865,7 +865,7 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
     (void)observer;
 {% if owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
-        const int64_t rank = {{ owner.packed_leaf.name }}(in[0], in[1], out[0]);
+        const int64_t rank = {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
         if (out[1]) *(int64_t*)out[1] = rank;
     }
 {% else -%}

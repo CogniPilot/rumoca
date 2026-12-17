@@ -15,7 +15,7 @@ use crate::literal_call_inputs::{
 use super::{
     BlockedCholeskySolve, GuardedUnilateralPrefix, PackedLowerAccumulation, PackedSubstitution,
     PackedSubstitutionHostPlan, PackedSymmetricHostPlan, PackedSymmetricProduct,
-    PanelCholeskyFactor,
+    PanelCholeskyFactor, RankOneUpdate,
 };
 
 #[derive(Debug)]
@@ -24,14 +24,16 @@ pub enum PackedHostLeaf {
     SymmetricProduct(PackedSymmetricHostPlan),
     BlockedCholesky(BlockedCholeskySolve),
     PanelCholesky(PanelCholeskyFactor),
+    RankOneUpdate(RankOneUpdate),
 }
 
 impl PackedHostLeaf {
-    pub fn real_inputs(&self) -> &'static [usize] {
+    pub fn inputs(&self) -> &'static [usize] {
         match self {
             Self::Substitution(_) => &[0, 3, 4],
             Self::SymmetricProduct(_) => &[0, 3],
             Self::BlockedCholesky(_) | Self::PanelCholesky(_) => &[0, 1],
+            Self::RankOneUpdate(_) => &[0, 1, 2],
         }
     }
 }
@@ -104,6 +106,9 @@ pub fn prepare_packed_call_paths(
                         .map(PackedHostLeaf::BlockedCholesky)
                         .or_else(|_| {
                             PanelCholeskyFactor::prove(table, id).map(PackedHostLeaf::PanelCholesky)
+                        })
+                        .or_else(|_| {
+                            RankOneUpdate::prove(table, id).map(PackedHostLeaf::RankOneUpdate)
                         })
                         .ok()?;
                     Some((id.index(), leaf))
