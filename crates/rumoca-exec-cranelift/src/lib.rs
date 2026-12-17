@@ -1156,6 +1156,7 @@ mod tests {
         let compiled = compile_assignment_schedule(&rows, &[1, 0]).expect("compile schedule");
         let mut y = [0.0, 0.0];
 
+        assert_eq!(compiled.rows(), 2);
         compiled.call(&mut y, &[3.0], 0.0).expect("run schedule");
 
         assert_eq!(y, [6.0, 3.0]);
