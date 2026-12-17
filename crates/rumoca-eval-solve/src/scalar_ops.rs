@@ -344,6 +344,7 @@ struct Lowering<'a> {
     next: Reg,
     pure_calls: Option<&'a rumoca_ir_solve::SolvePureCallTable>,
     assertions: AssertionLowering,
+    retain_calls: bool,
     /// The refusal a lowering step could name; the first one stands.
     named: &'a mut Option<ScalarLoweringRefusal>,
 }
@@ -882,6 +883,7 @@ impl Lowering<'_> {
                 Some(*activation),
                 program,
             )?,
+            LinearOp::PureCall { .. } if self.retain_calls => self.out.push(op.clone()),
             LinearOp::PureCall {
                 dst_start,
                 input_starts,
@@ -911,14 +913,31 @@ pub fn lower_scalar_ops(
     assertions: AssertionLowering,
 ) -> Result<Vec<LinearOp>, ScalarLoweringRefusal> {
     let mut named = None;
-    lowered(program, pure_calls, assertions, &mut named)
+    lowered(program, pure_calls, assertions, false, &mut named)
         .ok_or(named.unwrap_or(ScalarLoweringRefusal::Other))
+}
+
+/// Lower the scalar row operations around checked calls, leaving each call
+/// attached to its typed owner and original argument/result registers.
+pub fn lower_scalar_ops_preserving_calls(
+    program: &[LinearOp],
+) -> Result<Vec<LinearOp>, ScalarLoweringRefusal> {
+    let mut refusal = None;
+    lowered(
+        program,
+        None,
+        AssertionLowering::TypedCall,
+        true,
+        &mut refusal,
+    )
+    .ok_or(refusal.unwrap_or(ScalarLoweringRefusal::Other))
 }
 
 fn lowered(
     program: &[LinearOp],
     pure_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
     assertions: AssertionLowering,
+    retain_calls: bool,
     named: &mut Option<ScalarLoweringRefusal>,
 ) -> Option<Vec<LinearOp>> {
     let mut budget = ExpansionBudget { used: 0 };
@@ -951,6 +970,7 @@ fn lowered(
         next,
         pure_calls,
         assertions,
+        retain_calls,
         named,
     };
     for op in program {

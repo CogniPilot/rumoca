@@ -212,6 +212,8 @@ pub struct TargetCapabilities {
     /// authoritative body instead of blindly iterating placeholder scalar rows.
     pub structured_equation_families: Option<bool>,
     pub scalar_fallback: Option<bool>,
+    /// Preserve typed owners at the host row's call boundaries.
+    pub typed_host_calls: Option<bool>,
     pub external_functions: Option<bool>,
     pub external_tables: Option<bool>,
     pub random: Option<bool>,
@@ -1046,6 +1048,7 @@ pub fn validate_solve_target_capabilities_with_calls(
             pure_calls,
             capabilities.exact_algebraic_assignments,
             capabilities.algebraic_projection,
+            capabilities.typed_host_calls == Some(true),
         )
     {
         unsupported_feature(
@@ -1062,7 +1065,11 @@ pub fn validate_solve_target_capabilities_with_calls(
     // assignments into parameter and state slots.
     let parameter_only_initialization = manifest.ir == TargetTemplateIr::Solve
         && capabilities.parameter_initialization == Some(true)
-        && rumoca_phase_codegen::explicit_initialization_renderable_with_calls(solve, pure_calls);
+        && if capabilities.typed_host_calls == Some(true) {
+            rumoca_phase_codegen::typed_initialization_renderable(solve)
+        } else {
+            rumoca_phase_codegen::explicit_initialization_renderable_with_calls(solve, pure_calls)
+        };
     if capabilities.initialization == Some(false)
         && !supports_parameter_initialization(manifest, capabilities)
         && !parameter_only_initialization

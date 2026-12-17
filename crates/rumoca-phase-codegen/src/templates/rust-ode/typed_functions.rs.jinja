@@ -1,0 +1,428 @@
+{#- Both Rust CPU products spell the same checked typed call bodies. -#}
+{%- macro scalar(ty) -%}
+{%- if ty.scalar.kind == "boolean" -%}bool
+{%- elif ty.scalar.kind == "integer" -%}i64
+{%- elif ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" -%}f64
+{%- else -%}{{ fail("unsupported-feature:rust.typed-call.scalar:" ~ ty.scalar.kind) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro array(ty) -%}[{{ scalar(ty) }}; {{ ty.scalar_count }}]{%- endmacro -%}
+
+{%- macro zero(ty) -%}
+{%- if ty.scalar.kind == "boolean" -%}false
+{%- elif ty.scalar.kind == "integer" -%}0_i64
+{%- else -%}0.0_f64
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro constant(value) -%}
+{%- if value.kind == "real64" -%}f64::from_bits({{ value.bits }}_u64)
+{%- elif value.kind == "integer" -%}{{ value.bits }}_i64
+{%- elif value.kind == "boolean" -%}{{ "true" if value.bits else "false" }}
+{%- else -%}{{ fail("unsupported-feature:rust.typed-call.literal:" ~ value.kind) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro unary(op, value, ty) -%}
+{%- if op == "not" -%}!{{ value }}
+{%- elif op == "negate" -%}
+{%- if ty.scalar.kind == "integer" -%}{{ value }}.checked_neg().ok_or(RUMOCA_TYPED_ERROR)?
+{%- else -%}-{{ value }}
+{%- endif -%}
+{%- elif op == "abs" and ty.scalar.kind == "integer" -%}{{ value }}.checked_abs().ok_or(RUMOCA_TYPED_ERROR)?
+{%- elif op == "sign" -%}
+if {{ value }} > {{ zero(ty) }} { 1 as {{ scalar(ty) }} }
+else if {{ value }} < {{ zero(ty) }} { -1 as {{ scalar(ty) }} }
+else { {{ zero(ty) }} }
+{%- elif op in ["abs", "sqrt", "floor", "ceiling", "truncate", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10"] -%}
+{{ value }}.{{ {"ceiling": "ceil", "truncate": "trunc", "log": "ln"}[op]|default(op) }}()
+{%- else -%}{{ fail("unsupported-feature:rust.typed-call.unary:" ~ op) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro binary(op, left, right, ty) -%}
+{%- set integer_ops = {"add":"add", "subtract":"sub", "multiply":"mul", "integer_quotient":"div"} -%}
+{%- set infix = {"add":"+", "subtract":"-", "multiply":"*", "divide":"/", "and":"&&", "or":"||"} -%}
+{%- if ty.scalar.kind == "integer" and op in integer_ops -%}
+{{ left }}.checked_{{ integer_ops[op] }}({{ right }}).ok_or(RUMOCA_TYPED_ERROR)?
+{%- elif op in ["integer_modulo", "integer_remainder"] -%}
+rumoca_typed_remainder({{ left }}, {{ right }}, {{ "true" if op == "integer_modulo" else "false" }})?
+{%- elif op in infix -%}{{ left }} {{ infix[op] }} {{ right }}
+{%- elif op in ["min", "max"] and ty.scalar.kind == "integer" -%}
+{{ left }}.{{ op }}({{ right }})
+{%- elif op in ["min", "max"] and ty.scalar.kind == "boolean" -%}
+{{ left }} {{ "&&" if op == "min" else "||" }} {{ right }}
+{%- elif op in ["min", "max"] -%}
+rumoca_real_{{ op }}({{ left }}, {{ right }})
+{%- elif op in ["power", "atan2"] -%}{{ left }}.{{ "powf" if op == "power" else "atan2" }}({{ right }})
+{%- else -%}{{ fail("unsupported-feature:rust.typed-call.binary:" ~ op) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro domain_check(ty, value) -%}
+{% if ty.scalar.kind == "integer" -%}
+{% set span = ty.scalar.profile -%}
+{% if span.minimum|string != "-9223372036854775808" or span.maximum|string != "9223372036854775807" %}
+if !( {{ span.minimum }}_i64..={{ span.maximum }}_i64 ).contains(&{{ value }}) {
+    return Err(RUMOCA_TYPED_ERROR);
+}
+{% endif -%}
+{% endif -%}
+{%- endmacro -%}
+
+{%- macro tuple(registers, prefix="r") -%}
+({% for reg in registers %}{{ prefix }}{{ reg }},{% endfor %})
+{%- endmacro -%}
+
+{%- macro call_args(registers, binders=[]) -%}
+{% for reg in registers %}&r{{ reg }},{% endfor %}
+{% for _ in binders %}&[b{{ loop.index0 }}],{% endfor %}
+{%- endmacro -%}
+
+{%- macro region_calls(name, op) -%}
+{% if op.operation == "conditional" -%}
+{{ definition(op.if_true.body, name ~ "_yes") }}
+{% for arm in op.else_ifs -%}
+{{ definition(arm.guard.body, name ~ "_test" ~ loop.index0) }}
+{{ definition(arm.body.body, name ~ "_arm" ~ loop.index0) }}
+{% endfor -%}
+{{ definition(op.otherwise.body, name ~ "_no") }}
+{% elif op.operation == "fold" -%}
+{{ definition(op.transition.body, name ~ "_step") }}
+{% if op.continuation %}{{ definition(op.continuation.body, name ~ "_more") }}{% endif %}
+{% elif op.operation == "map" -%}
+{{ definition(op.body.body, name ~ "_point") }}
+{% endif -%}
+{%- endmacro -%}
+
+{%- macro companion_operations(program, name) -%}
+{% for item in program.operations %}
+{% if not item.omitted|default(false) %}{{ region_calls(name ~ "_" ~ loop.index0, item.operation) }}{% endif %}
+{% endfor %}
+{%- endmacro -%}
+
+{%- macro definition(program, name) -%}
+{{ companion_operations(program, name) }}
+{% set inputs = program.slots|selectattr("storage", "equalto", "input")|list %}
+{% set outputs = program.slots|selectattr("storage", "equalto", "output")|list %}
+#[allow(unused_mut, unused_variables, unused_assignments, unused_labels)]
+fn {{ name }}(
+    {% for slot in inputs %}i{{ slot.id }}: &{{ array(slot.value_type) }},{% endfor %}
+) -> Result<({% for slot in outputs %}{{ array(slot.value_type) }},{% endfor %}), SolveError> {
+    {% for slot in program.slots %}
+    let mut s{{ slot.id }}: {{ array(slot.value_type) }} =
+    {% if slot.storage == "input" %}*i{{ slot.id }}{% else %}[{{ zero(slot.value_type) }}; {{ slot.value_type.scalar_count }}]{% endif %};
+    {% endfor %}
+    {% for item in program.operations %}
+    {% if not item.omitted|default(false) %}{{ operation(program, name ~ "_" ~ loop.index0, item.operation) }}{% endif %}
+    {% endfor %}
+    Ok(({% for slot in outputs %}s{{ slot.id }},{% endfor %}))
+}
+{%- endmacro -%}
+
+{%- macro typed_functions(table) -%}
+fn rumoca_typed_remainder(a: i64, b: i64, floor: bool) -> Result<i64, SolveError> {
+    if b == 0 {
+        return Err(RUMOCA_TYPED_ERROR);
+    }
+    let r = if b == -1 { 0 } else { a % b };
+    Ok(if floor && r != 0 && (r < 0) != (b < 0) { r + b } else { r })
+}
+
+fn rumoca_typed_index(index: i64, extent: usize) -> Result<usize, SolveError> {
+    let index = usize::try_from(index).map_err(|_| RUMOCA_TYPED_ERROR)?;
+    if index == 0 || index > extent {
+        return Err(RUMOCA_TYPED_ERROR);
+    }
+    Ok(index - 1)
+}
+
+fn rumoca_typed_boolean(value: f64) -> Result<bool, SolveError> {
+    match value {
+        0.0 => Ok(false),
+        1.0 => Ok(true),
+        _ => Err(RUMOCA_TYPED_ERROR),
+    }
+}
+
+fn rumoca_typed_integer(value: f64) -> Result<i64, SolveError> {
+    if !(-9223372036854775808.0..9223372036854775808.0).contains(&value) {
+        return Err(RUMOCA_TYPED_ERROR);
+    }
+    Ok(value as i64)
+}
+{% for owner in table.owners %}
+{{ definition(owner.body, "rumoca_typed_" ~ owner.symbol|default(owner.id)) }}
+{% endfor %}
+{%- endmacro -%}
+
+{%- macro operation(program, name, op) -%}
+{% if op.operation == "constant" -%}
+let r{{ op.destination }} = [{{ constant(op.value.kind) }}];
+{% elif op.operation == "load" -%}
+let r{{ op.destination }} = s{{ op.slot }};
+{% elif op.operation == "store" -%}
+s{{ op.slot }} = r{{ op.source }};
+{% elif op.operation in ["binary", "broadcast_binary", "unary", "compare", "convert", "scale"] -%}
+{{ elementwise(program, op) }}
+{% elif op.operation == "select" -%}
+let r{{ op.destination }} = if r{{ op.condition }}[0] { r{{ op.if_true }} } else { r{{ op.if_false }} };
+{% elif op.operation == "native" and op.body == "fused_multiply_add" -%}
+let r{{ op.destinations[0] }} = [r{{ op.operands[0] }}[0].mul_add(r{{ op.operands[1] }}[0], r{{ op.operands[2] }}[0])];
+{% elif op.operation == "call" -%}
+{% if op.assertion_forwarding or op.state_arguments or op.state_destinations or op.runtime_arguments or op.runtime_destinations|default([]) %}
+{{ fail("unsupported-feature:rust.typed-call.runtime-interface") }}
+{% endif -%}
+let {{ tuple(op.destinations) }} = rumoca_typed_{{ op.callee_symbol|default(op.owner) }}({{ call_args(op.arguments) }})?;
+{% elif op.operation == "conditional" -%}
+{{ conditional(name, op) }}
+{% elif op.operation in ["fold", "map"] -%}
+{{ iteration(program, name, op) }}
+{% elif op.operation == "check_finite" -%}
+if r{{ op.operand }}.iter().any(|value| !value.is_finite()) { return Err(RUMOCA_TYPED_ERROR); }
+{% elif op.operation in ["fill", "construct_aggregate", "project_element", "project_element_dynamic", "select_element", "update_element", "project_slice", "project_view", "update_slice", "update_view"] -%}
+{{ tensor(program, op) }}
+{% else -%}
+{{ fail("unsupported-feature:rust.typed-call.operation:" ~ op.operation) }}
+{% endif -%}
+{%- endmacro -%}
+
+{%- macro elementwise(program, op) -%}
+{% set target = program.register_types[op.destination] %}
+{% set dst = "r" ~ op.destination %}
+let {{ dst }}: {{ array(target) }} = {
+    let mut value = [{{ zero(target) }}; {{ target.scalar_count }}];
+    for i in 0..value.len() {
+        value[i] = {% if op.operation == "unary" %}{{ unary(op.operator, "r" ~ op.operand ~ "[i]", target) }}
+        {% elif op.operation == "compare" %}r{{ op.lhs }}[i] {{ {"equal":"==", "not_equal":"!=", "less":"<", "less_equal":"<=", "greater":">", "greater_equal":">="}[op.operator] }} r{{ op.rhs }}[i]
+        {% elif op.operation == "convert" %}
+            {% if op.operator == "integer_to_real" %}r{{ op.operand }}[i] as f64
+            {% elif op.operator == "real_to_integer_toward_zero" %}rumoca_typed_integer(r{{ op.operand }}[i].trunc())?
+            {% elif op.operator == "real_to_integer_toward_negative_infinity" %}rumoca_typed_integer(r{{ op.operand }}[i].floor())?
+            {% else %}{{ fail("unsupported-feature:rust.typed-call.convert:" ~ op.operator) }}{% endif %}
+        {% elif op.operation == "scale" %}{{ binary("multiply", "r" ~ op.aggregate ~ "[i]", "r" ~ op.scalar ~ "[0]", target) }}
+        {% elif op.operation == "broadcast_binary" %}
+            {% set element = "r" ~ op.aggregate ~ "[i]" %}
+            {% set broadcast = "r" ~ op.scalar ~ "[0]" %}
+            {{ binary(op.operator, broadcast if op.scalar_on_lhs else element, element if op.scalar_on_lhs else broadcast, target) }}
+        {% else %}{{ binary(op.operator, "r" ~ op.lhs ~ "[i]", "r" ~ op.rhs ~ "[i]", target) }}
+        {% endif %};
+        {{ domain_check(target, "value[i]") }}
+    }
+    value
+};
+{%- endmacro -%}
+
+
+{%- macro conditional_arguments(name, captures, reads) -%}
+{% for source in reads -%}
+{% if source == "capture" %}&r{{ captures[loop.index0] }},{% else %}&{{ name }}_guard{{ source.rebind.arm }}.{{ source.rebind.output }},{% endif -%}
+{% endfor -%}
+{%- endmacro -%}
+
+{%- macro conditional(name, op) -%}
+let {{ tuple(op.destinations) }} = if r{{ op.condition }}[0] {
+    {{ name }}_yes({{ call_args(op.captures) }})?
+} else {
+{% set otherwise = namespace(arguments=call_args(op.captures)) %}
+{% for arm in op.else_ifs %}
+    let {{ name }}_guard{{ loop.index0 }} = {{ name }}_test{{ loop.index0 }}({{ conditional_arguments(name, op.captures, arm.guard_reads) }})?;
+    {% set args = conditional_arguments(name, op.captures, arm.body_reads) %}
+    if {{ name }}_guard{{ loop.index0 }}.0[0] {
+        {{ name }}_arm{{ loop.index0 }}({{ args }})?
+    } else {
+    {% set otherwise.arguments = args %}
+{% endfor %}
+    {{ name }}_no({{ otherwise.arguments }})?
+{% for _ in op.else_ifs %} } {% endfor %}
+};
+{%- endmacro -%}
+
+{%- macro iteration(program, name, op) -%}
+{% set fold = op.operation == "fold" %}
+{% set binders = op.domain.binders %}
+{% if fold -%}
+{% if op.state_captures %}{{ fail("unsupported-feature:rust.typed-call.fold.state") }}{% endif %}
+let ({% for reg in op.destinations %}mut r{{ reg }},{% endfor %}) = {{ tuple(op.initial) }};
+{% else -%}
+{% set ty = program.register_types[op.destination] %}
+let mut r{{ op.destination }}: {{ array(ty) }} = [{{ zero(ty) }}; {{ ty.scalar_count }}];
+let mut cursor{{ op.destination }} = 0_usize;
+{% endif -%}
+{
+{% for binder in binders %}
+    let mut b{{ loop.index0 }} = {{ binder.lower }}_i64;
+    {% if loop.first %}'{{ name }}: {% endif %}while b{{ loop.index0 }} {{ "<=" if binder.step > 0 else ">=" }} {{ binder.upper }}_i64 {
+{% endfor -%}
+{% if fold -%}
+{% set args = call_args(op.destinations + op.captures, binders) %}
+{% if op.continuation %}
+    if !{{ name }}_more({{ args }})?.0[0] { break '{{ name }}; }
+{% endif %}
+    {{ tuple(op.destinations) }} = {{ name }}_step({{ args }})?;
+{% else -%}
+    let mapped = {{ name }}_point({{ call_args(op.captures, binders) }})?.0;
+    let start = cursor{{ op.destination }};
+    r{{ op.destination }}[start..start + mapped.len()].copy_from_slice(&mapped);
+    cursor{{ op.destination }} += mapped.len();
+{% endif -%}
+{% for binder in binders|reverse %}
+    let Some(next) = b{{ loop.revindex0 }}.checked_add({{ binder.step }}_i64) else { break; };
+    b{{ loop.revindex0 }} = next;
+    }
+{% endfor %}
+}
+{%- endmacro -%}
+
+{%- macro flat_offset(dimensions, indices, dynamic=false) -%}
+{% set offset = namespace(value="0_usize") -%}
+{% for index in indices -%}
+{% set coordinate = "rumoca_typed_index(r" ~ index ~ "[0], " ~ dimensions[loop.index0] ~ ")?" if dynamic else index ~ "_usize" -%}
+{% set term = offset.value ~ " * " ~ dimensions[loop.index0] ~ " + " ~ coordinate -%}
+{% set offset.value = term if loop.last else "(" ~ term ~ ")" -%}
+{% endfor -%}
+{{ offset.value }}
+{%- endmacro -%}
+
+
+{%- macro view_offset(source, result, op) -%}
+{% set index = namespace(value="0_usize", projected=0) %}
+{% for extent in source.dimensions %}
+{% set axis = op.axes[loop.index0] if op.axes is defined else none %}
+{% if axis and axis.index is defined %}
+{% set coordinate = "rumoca_typed_index(r" ~ axis.index ~ "[0], " ~ extent ~ ")?" %}
+{% else %}
+{% set stride = namespace(value=1) %}
+{% for size in result.dimensions[index.projected + 1:] %}{% set stride.value = stride.value * size %}{% endfor %}
+{% set origin = axis.span.origin if axis else op.origin[loop.index0] %}
+{% set width = result.dimensions[index.projected] %}
+{% set coordinate = "(" ~ origin ~ " + i / " ~ stride.value ~ " % " ~ width ~ ")" %}
+{% set index.projected = index.projected + 1 %}
+{% endif %}
+{% set index.value = "(" ~ index.value ~ " * " ~ extent ~ " + " ~ coordinate ~ ")" %}
+{% endfor %}
+{{ index.value }}
+{%- endmacro -%}
+
+{%- macro tensor(program, op) -%}
+{% set target = program.register_types[op.destination] %}
+{% set source = program.register_types[op.aggregate] if op.aggregate is defined else none %}
+{% if op.operation == "fill" %}
+let r{{ op.destination }} = [r{{ op.value }}[0]; {{ target.scalar_count }}];
+{% elif op.operation == "construct_aggregate" %}
+let r{{ op.destination }}: {{ array(target) }} = [
+{% for reg in op.elements %}{% for index in range(program.register_types[reg].scalar_count) %}r{{ reg }}[{{ index }}],{% endfor %}{% endfor %}
+];
+{% elif op.operation == "project_element" %}
+let r{{ op.destination }} = [r{{ op.aggregate }}[{{ flat_offset(source.dimensions, op.indices) }}]];
+{% elif op.operation in ["project_element_dynamic", "update_element", "select_element"] %}
+let r{{ op.destination }} = {
+    let index = (|| -> Result<usize, SolveError> { Ok({{ flat_offset(source.dimensions, op.indices, true) }}) })();
+    {% if op.operation == "select_element" %}
+    [match index { Ok(index) => r{{ op.aggregate }}[index], Err(_) => r{{ op.out_of_range }}[0] }]
+    {% elif op.operation == "update_element" %}
+    let mut value = r{{ op.aggregate }};
+    value[index?] = r{{ op.value }}[0];
+    value
+    {% else %}
+    [r{{ op.aggregate }}[index?]]
+    {% endif %}
+};
+{% elif op.operation in ["project_slice", "project_view"] %}
+let r{{ op.destination }}: {{ array(target) }} = {
+    let mut value = [{{ zero(target) }}; {{ target.scalar_count }}];
+    {% if target.scalar_count %}
+    for i in 0..value.len() {
+        value[i] = r{{ op.aggregate }}[{{ view_offset(source, target, op) }}];
+    }
+    {% endif %}
+    value
+};
+{% elif op.operation in ["update_slice", "update_view"] %}
+{% set update = program.register_types[op.value] %}
+let r{{ op.destination }}: {{ array(target) }} = {
+    let mut value = r{{ op.aggregate }};
+    {% if update.scalar_count %}
+    for i in 0..{{ update.scalar_count }} {
+        value[{{ view_offset(source, update, op) }}] = r{{ op.value }}[i];
+    }
+    {% endif %}
+    value
+};
+{% else %}
+{{ fail("unsupported-feature:rust.typed-call.tensor:" ~ op.operation) }}
+{% endif %}
+{%- endmacro -%}
+
+{%- macro input_cell(ty, value) -%}
+{% if ty.scalar.kind == "real" %}
+{{ value }}
+{% elif ty.scalar.kind == "boolean" %}
+rumoca_typed_boolean({{ value }})?
+{% elif ty.scalar.kind == "integer" %}
+{
+    let number = {{ value }};
+    if number.trunc() != number { return Err(RUMOCA_TYPED_ERROR); }
+    let integer = rumoca_typed_integer(number)?;
+    {{ domain_check(ty, "integer") }}
+    integer
+}
+{% else %}
+{{ fail("unsupported-feature:rust.typed-call.input:" ~ ty.scalar.kind) }}
+{% endif %}
+{%- endmacro -%}
+
+{%- macro row_argument(start, source, ty, y) -%}
+{% set end = ty.scalar_count %}
+{% if ty.scalar.kind == "real" and source and source.parameters is defined %}
+<&[f64; {{ end }}]>::try_from(&p[{{ source.parameters }}..{{ source.parameters + end }}]).map_err(|_| RUMOCA_TYPED_ERROR)?,
+{% elif ty.scalar.kind == "real" and source and source.coordinates is defined %}
+<&[f64; {{ end }}]>::try_from(&{{ y }}[{{ source.coordinates }}..{{ source.coordinates + end }}]).map_err(|_| RUMOCA_TYPED_ERROR)?,
+{% elif source and source.zeros is defined %}
+&[{{ zero(ty) }}; {{ end }}],
+{% else %}
+&[
+    {% for i in range(end) %}
+    {% if source and source.parameters is defined %}
+        {{ input_cell(ty, "p[" ~ (source.parameters + i) ~ "]") }},
+    {% elif source and source.coordinates is defined %}
+        {{ input_cell(ty, y ~ "[" ~ (source.coordinates + i) ~ "]") }},
+    {% else %}
+        {{ input_cell(ty, "__r" ~ (start + i)) }},
+    {% endif %}
+    {% endfor %}
+],
+{% endif %}
+{%- endmacro -%}
+
+{%- macro row_call(op, table, symbols, y) -%}
+{% if not table or not symbols %}{{ fail("unsupported-feature:rust.typed-call-plan") }}{% endif -%}
+{% set family = symbols[op.owner]|default(op.owner) -%}
+{% set demanded = family ~ op.call_demand|default("") -%}
+{% set route = namespace(owner=none, selected=none) %}
+{% for entry in table.owners %}
+    {% if entry.symbol is undefined and entry.id == family %}{% set route.owner = entry %}{% endif %}
+    {% if entry.symbol|default("") == demanded %}{% set route.selected = entry %}{% endif %}
+{% endfor %}
+{% set owner = route.selected or route.owner %}
+{% if not owner %}{{ fail("unsupported-feature:rust.typed-call.owner:" ~ family) }}{% endif -%}
+{% set symbol = owner.symbol|default(owner.id) -%}
+{% set passed = op.passed_inputs|default([]) %}
+let __call{{ op.dst }} = rumoca_typed_{{ symbol }}(
+    {% for ty in owner.inputs %}
+    {{ row_argument(op.input_starts[loop.index0], passed[loop.index0]|default(none), ty, y) }}
+    {% endfor %}
+)?;
+{% set position = namespace(index=op.dst) %}
+{% for output in owner.outputs %}
+    {% set result = loop.index0 %}
+    {% set ty = output.value_type %}
+    {% for offset in range(ty.scalar_count) %}
+    let __r{{ position.index }}: f64 =
+        {% if ty.scalar.kind == "boolean" %}if __call{{ op.dst }}.{{ result }}[{{ offset }}] { 1.0 } else { 0.0 }
+        {% else %}__call{{ op.dst }}.{{ result }}[{{ offset }}] as f64{% endif %};
+    {% set position.index = position.index + 1 %}
+    {% endfor %}
+{% endfor %}
+{%- endmacro -%}

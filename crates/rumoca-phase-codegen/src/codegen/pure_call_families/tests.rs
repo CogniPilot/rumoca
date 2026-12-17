@@ -11,6 +11,8 @@ mod nocaptures_directional;
 mod output_storage;
 mod reductions;
 #[cfg(target_os = "linux")]
+mod rust_typed;
+#[cfg(target_os = "linux")]
 mod shared_selections;
 #[cfg(target_os = "linux")]
 mod staged_call_output;

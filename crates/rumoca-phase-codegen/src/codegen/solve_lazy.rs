@@ -46,6 +46,7 @@ pub(super) enum SolveRenderHandle {
     },
     Fmi(Arc<FmiRenderOwner>),
     Model(Arc<solve::SolveModel>),
+    TypedModel(Arc<solve::SolveModel>),
 }
 
 pub(super) struct FmiRenderOwner {
@@ -83,7 +84,15 @@ impl SolveRenderHandle {
         match self {
             Self::Standalone { pure_calls, .. } => pure_calls.as_deref(),
             Self::Model(model) => Some(&model.pure_calls),
-            Self::Fmi(_) => None,
+            Self::TypedModel(_) | Self::Fmi(_) => None,
+        }
+    }
+
+    pub(super) fn row_calls(&self) -> RowCalls<'_> {
+        if matches!(self, Self::TypedModel(_)) {
+            RowCalls::Typed
+        } else {
+            RowCalls::Scalar(self.inlined_pure_calls())
         }
     }
 
@@ -91,7 +100,7 @@ impl SolveRenderHandle {
     /// values seed targets without an initialization runtime.
     pub(super) fn model(&self) -> Option<&solve::SolveModel> {
         match self {
-            Self::Model(model) => Some(model),
+            Self::Model(model) | Self::TypedModel(model) => Some(model),
             Self::Standalone { .. } | Self::Fmi(_) => None,
         }
     }
@@ -102,7 +111,7 @@ impl SolveRenderHandle {
     /// start values or nominals to form them from.
     pub(super) fn solver_variable_scales(&self) -> Option<Box<[f64]>> {
         match self {
-            Self::Model(model) => Some(model.solver_variable_scales()),
+            Self::Model(model) | Self::TypedModel(model) => Some(model.solver_variable_scales()),
             Self::Fmi(owner) => Some(
                 (0..owner.component.problem().solve_layout.solver_scalar_count())
                     .map(|index| owner.component.solver_variable_scale(index))
@@ -123,7 +132,7 @@ impl SolveRenderHandle {
         match self {
             Self::Standalone { problem, .. } => problem,
             Self::Fmi(owner) => owner.component.problem(),
-            Self::Model(model) => &model.problem,
+            Self::Model(model) | Self::TypedModel(model) => &model.problem,
         }
     }
 
@@ -131,12 +140,13 @@ impl SolveRenderHandle {
         match self {
             Self::Standalone { artifacts, .. } => artifacts,
             Self::Fmi(owner) => owner.component.artifacts(),
-            Self::Model(model) => &model.artifacts,
+            Self::Model(model) | Self::TypedModel(model) => &model.artifacts,
         }
     }
 
     pub(super) fn pure_calls(&self) -> Option<&solve::SolvePureCallTable> {
         match self {
+            Self::TypedModel(model) => Some(&model.pure_calls),
             Self::Standalone { .. } | Self::Model(_) => None,
             Self::Fmi(owner) => Some(owner.component.pure_calls()),
         }
@@ -152,7 +162,7 @@ impl SolveRenderHandle {
     /// exists. Projection errors propagate to both renderer entry points.
     pub(super) fn fmi_value(&self) -> Result<Value, CodegenError> {
         match self {
-            Self::Standalone { .. } | Self::Model(_) => Ok(Value::default()),
+            Self::Standalone { .. } | Self::Model(_) | Self::TypedModel(_) => Ok(Value::default()),
             Self::Fmi(owner) => owner
                 .value
                 .get_or_init(|| fmi::value(Arc::clone(&owner.component)))
@@ -654,7 +664,14 @@ pub fn explicit_algebraic_assignment_complete_with_calls(
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> bool {
     algebraic_assignment_ownership_complete(problem)
-        && materialized_assignment_programs(problem, pure_calls).is_some()
+        && materialized_assignment_programs(problem, RowCalls::Scalar(pure_calls)).is_some()
+}
+
+/// Check the same complete assignment schedule that a typed host renders.
+#[must_use]
+pub fn typed_algebraic_assignment_complete(problem: &solve::SolveProblem) -> bool {
+    algebraic_assignment_ownership_complete(problem)
+        && materialized_assignment_programs(problem, RowCalls::Typed).is_some()
 }
 
 fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> bool {
@@ -726,6 +743,29 @@ fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> boo
     assigned == expected_targets && rows.len() == continuous.algebraic_projection_plan.blocks.len()
 }
 
+/// The form the checked caller uses at its operation boundaries.
+#[derive(Clone, Copy)]
+pub(super) enum RowCalls<'a> {
+    Scalar(Option<&'a solve::SolvePureCallTable>),
+    Typed,
+}
+
+impl RowCalls<'_> {
+    fn lower(
+        self,
+        ops: &[solve::LinearOp],
+    ) -> Result<Vec<solve::LinearOp>, rumoca_eval_solve::ScalarLoweringRefusal> {
+        match self {
+            Self::Typed => rumoca_eval_solve::lower_scalar_ops_preserving_calls(ops),
+            Self::Scalar(calls) => rumoca_eval_solve::lower_scalar_ops(
+                ops,
+                calls,
+                rumoca_eval_solve::AssertionLowering::TypedCall,
+            ),
+        }
+    }
+}
+
 /// Every ordered exact assignment program, materialized and lowered to scalar
 /// ops, with the `y` slots it assigns. `None` when a program cannot be
 /// materialized or contains an op no scalar template renders.
@@ -735,7 +775,7 @@ type MaterializedAssignment = (Vec<solve::LinearOp>, rumoca_core::Span, Vec<usiz
 
 fn materialized_assignment_programs(
     problem: &solve::SolveProblem,
-    pure_calls: Option<&solve::SolvePureCallTable>,
+    calls: RowCalls<'_>,
 ) -> Option<Vec<MaterializedAssignment>> {
     let assignments = ordered_exact_algebraic_assignments(&problem.continuous.refresh_owners)?;
     let mut programs = Vec::new();
@@ -754,12 +794,7 @@ fn materialized_assignment_programs(
             return None;
         };
         let span = block.program_span(0)?;
-        let lowered = rumoca_eval_solve::lower_scalar_ops(
-            ops,
-            pure_calls,
-            rumoca_eval_solve::AssertionLowering::TypedCall,
-        )
-        .ok()?;
+        let lowered = calls.lower(ops).ok()?;
         programs.push((lowered, span, program.target_indices().to_vec()));
     }
     Some(programs)
@@ -797,9 +832,16 @@ pub(super) fn scalar_lowered_block(
     block: &solve::ComputeBlock,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<Result<solve::ComputeBlock, UnloweredRow>, CodegenError> {
+    scalar_lowered_block_for_calls(block, RowCalls::Scalar(pure_calls))
+}
+
+pub(super) fn scalar_lowered_block_for_calls(
+    block: &solve::ComputeBlock,
+    calls: RowCalls<'_>,
+) -> Result<Result<solve::ComputeBlock, UnloweredRow>, CodegenError> {
     let mut nodes = Vec::with_capacity(block.nodes.len());
     for node in &block.nodes {
-        match scalar_lowered_node(node, pure_calls)? {
+        match scalar_lowered_node(node, calls)? {
             Ok(node) => nodes.push(node),
             Err(row) => return Ok(Err(row)),
         }
@@ -851,18 +893,14 @@ pub(super) fn scalar_lowered_rows(
 /// program that cannot be.
 fn scalar_lowered_node(
     node: &solve::ComputeNode,
-    pure_calls: Option<&solve::SolvePureCallTable>,
+    calls: RowCalls<'_>,
 ) -> Result<Result<solve::ComputeNode, UnloweredRow>, CodegenError> {
     let solve::ComputeNode::ScalarPrograms(programs) = node else {
         return Ok(Ok(node.clone()));
     };
     let mut lowered = Vec::with_capacity(programs.programs().len());
     for (index, program) in programs.programs().iter().enumerate() {
-        match rumoca_eval_solve::lower_scalar_ops(
-            program,
-            pure_calls,
-            rumoca_eval_solve::AssertionLowering::TypedCall,
-        ) {
+        match calls.lower(program) {
             Ok(row) => lowered.push(row),
             Err(refusal) => {
                 let span = programs.program_span(index).ok_or_else(|| {
@@ -890,7 +928,14 @@ pub fn explicit_initialization_renderable_with_calls(
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> bool {
     solve::solve_initialization_is_explicit(problem)
-        && explicit_initialization_updates(problem, pure_calls).is_some()
+        && explicit_initialization_updates(problem, RowCalls::Scalar(pure_calls)).is_some()
+}
+
+/// Check explicit initialization with retained typed owner calls.
+#[must_use]
+pub fn typed_initialization_renderable(problem: &solve::SolveProblem) -> bool {
+    solve::solve_initialization_is_explicit(problem)
+        && explicit_initialization_updates(problem, RowCalls::Typed).is_some()
 }
 
 /// Which storage one explicit initialization update assigns.
@@ -906,19 +951,14 @@ enum InitializationColumn {
 /// assigns both.
 fn explicit_initialization_updates(
     problem: &solve::SolveProblem,
-    pure_calls: Option<&solve::SolvePureCallTable>,
+    calls: RowCalls<'_>,
 ) -> Option<Vec<(InitializationColumn, MaterializedAssignment)>> {
     problem
         .initialization
         .update_assignments()?
         .into_iter()
         .map(|assignment| {
-            let lowered = rumoca_eval_solve::lower_scalar_ops(
-                assignment.program,
-                pure_calls,
-                rumoca_eval_solve::AssertionLowering::TypedCall,
-            )
-            .ok()?;
+            let lowered = calls.lower(assignment.program).ok()?;
             let (columns, indices): (Vec<_>, Vec<_>) = assignment
                 .targets
                 .iter()
@@ -953,10 +993,17 @@ pub(super) fn explicit_algebraic_assignment_block(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<Option<solve::ComputeBlock>, CodegenError> {
+    algebraic_assignment_block_for_calls(problem, RowCalls::Scalar(pure_calls))
+}
+
+pub(super) fn algebraic_assignment_block_for_calls(
+    problem: &solve::SolveProblem,
+    calls: RowCalls<'_>,
+) -> Result<Option<solve::ComputeBlock>, CodegenError> {
     if non_state_scalar_count(problem) == 0 || !algebraic_assignment_ownership_complete(problem) {
         return Ok(unavailable_algebraic_assignment_block());
     }
-    materialized_assignment_programs(problem, pure_calls)
+    materialized_assignment_programs(problem, calls)
         .map(materialize_output_assignments)
         .transpose()
 }
@@ -983,6 +1030,13 @@ pub(super) fn initialization_blocks(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<ScalarInitializationBlocks, CodegenError> {
+    initialization_blocks_for_calls(problem, RowCalls::Scalar(pure_calls))
+}
+
+pub(super) fn initialization_blocks_for_calls(
+    problem: &solve::SolveProblem,
+    calls: RowCalls<'_>,
+) -> Result<ScalarInitializationBlocks, CodegenError> {
     let absent = || ScalarInitializationBlocks {
         parameters: None,
         states: None,
@@ -990,7 +1044,7 @@ pub(super) fn initialization_blocks(
     if !solve::solve_initialization_is_explicit(problem) {
         return Ok(absent());
     }
-    let Some(updates) = explicit_initialization_updates(problem, pure_calls) else {
+    let Some(updates) = explicit_initialization_updates(problem, calls) else {
         return Ok(absent());
     };
     let mut parameters = Vec::new();

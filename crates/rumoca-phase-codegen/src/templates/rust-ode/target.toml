@@ -18,6 +18,7 @@ exact_algebraic_assignments = true
 # Parameter-only initialization renders as `init_params(p)`.
 parameter_initialization = true
 scalar_fallback = true
+typed_host_calls = true
 external_functions = false
 external_tables = false
 random = false
@@ -43,3 +44,11 @@ dtypes = ["f64"]
 [[files]]
 path = "{{ model_name }}_ode.rs"
 template = "model_ode.rs.jinja"
+
+[[partials]]
+template = "typed_functions.rs.jinja"
+name = "rust-typed-functions.jinja"
+
+[[partials]]
+template = "scalar_rows.rs.jinja"
+name = "rust-scalar-rows.jinja"

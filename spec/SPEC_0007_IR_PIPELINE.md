@@ -50,6 +50,11 @@ Modelica source (.mo)
 `rumoca-phase-codegen` renders text; execution adapters wrap toolchains and
 runtimes without owning compiler semantics.
 
+A CPU target that declares `typed_host_calls` retains typed pure-call owners
+in its RHS, exact algebraic assignments and explicit initialization. The
+scalar row projection lowers surrounding operations without inlining calls.
+The target reads the checked owner and call-site plans for the same model.
+
 Code-generation inputs MUST satisfy stage invariants by construction. Target
 manifests select the exact canonical or checked export IR; MiniJinja receives
 its typed, read-only semantic view. Rendering MUST NOT resolve names, infer

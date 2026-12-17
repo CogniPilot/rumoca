@@ -75,7 +75,7 @@ mod scalar_ops;
 mod scalar_program_contract_tests;
 pub use scalar_ops::{
     AssertionLowering, ScalarLoweringRefusal, StraightLineRealResult, lower_scalar_ops,
-    project_straight_line_real_result,
+    lower_scalar_ops_preserving_calls, project_straight_line_real_result,
 };
 mod sparsity;
 mod table_runtime;

@@ -269,6 +269,8 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:typed_tensors.jinja".to_string(),
             "fmi3:unilateral_prefix.c.jinja".to_string(),
             "rust-fixed-ode:events.rs".to_string(),
+            "rust-ode:scalar_rows.rs.jinja".to_string(),
+            "rust-ode:typed_functions.rs.jinja".to_string(),
         ],
         "the declared support partials changed"
     );
@@ -961,6 +963,8 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "galec-solve-c.jinja <- embedded-c-galec/solve_c.jinja".to_string(),
             "modelica-flat-functions.jinja <- base-modelica/functions.jinja".to_string(),
             "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
+            "rust-scalar-rows.jinja <- rust-ode/scalar_rows.rs.jinja".to_string(),
+            "rust-typed-functions.jinja <- rust-ode/typed_functions.rs.jinja".to_string(),
         ],
         "the shared render-environment inventory changed"
     );

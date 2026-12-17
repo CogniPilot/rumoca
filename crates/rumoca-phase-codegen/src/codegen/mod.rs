@@ -109,7 +109,8 @@ pub use me_projection::{
 };
 pub use solve_lazy::{
     explicit_algebraic_assignment_complete, explicit_algebraic_assignment_complete_with_calls,
-    explicit_initialization_renderable_with_calls,
+    explicit_initialization_renderable_with_calls, typed_algebraic_assignment_complete,
+    typed_initialization_renderable,
 };
 
 /// Result type for internal render functions.
@@ -295,11 +296,13 @@ fn solve_template_blocks_value(
 ) -> Result<PreparedSolveBlocks, CodegenError> {
     let solve_problem = handle.problem();
     let artifacts = handle.artifacts();
-    let pure_calls = handle.inlined_pure_calls();
-    let derivative_scalar =
-        solve_lazy::scalar_lowered_block(&solve_problem.continuous.derivative_rhs, pure_calls)?;
+    let calls = handle.row_calls();
+    let derivative_scalar = solve_lazy::scalar_lowered_block_for_calls(
+        &solve_problem.continuous.derivative_rhs,
+        calls,
+    )?;
     let unlowered_derivative = derivative_scalar.as_ref().err().copied();
-    let initialization = solve_lazy::initialization_blocks(solve_problem, pure_calls)?;
+    let initialization = solve_lazy::initialization_blocks_for_calls(solve_problem, calls)?;
     let value = minijinja::context! {
         continuous => solve_lazy::continuous_blocks(minijinja::context! {
             implicit_rhs => solve_template_compute_block_json(&solve_problem.continuous.implicit_rhs, Some(handle.clone()))?,
@@ -315,7 +318,7 @@ fn solve_template_blocks_value(
             // Exact algebraic refresh for pure-RHS targets: render before
             // `derivative_rhs` so every algebraic `y` slot it reads is set.
             // Absent (none) unless every algebraic slot has an exact assignment.
-            algebraic_assignments => match solve_lazy::explicit_algebraic_assignment_block(solve_problem, pure_calls)? {
+            algebraic_assignments => match solve_lazy::algebraic_assignment_block_for_calls(solve_problem, calls)? {
                 Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
                 None => Value::from(()),
             },

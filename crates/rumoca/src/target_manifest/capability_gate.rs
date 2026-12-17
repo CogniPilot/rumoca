@@ -92,6 +92,29 @@ fn validate_requirements(
                 validated.fmi_component = Some(component);
                 return Ok(validated);
             }
+            if manifest.ir == TargetTemplateIr::Solve && capabilities.typed_host_calls == Some(true)
+            {
+                let lowered =
+                    rumoca_sim::lower_correlated_for_host_export(&result.dae, &Default::default())
+                        .map_err(|error| anyhow::anyhow!(error.to_string()))
+                        .context("Lower the checked typed host model")?;
+                let model = lowered.model();
+                validate_solve_target_capabilities_with_calls(
+                    &model.problem,
+                    Some(&model.pure_calls),
+                    manifest,
+                    capabilities,
+                )?;
+                let renderer = rumoca_phase_codegen::SolveTemplateRenderer::new_owned_typed_model(
+                    std::sync::Arc::new(model.clone()),
+                    manifest
+                        .reads(TargetStage::Dae)
+                        .then(|| lowered.prepared_dae()),
+                )?;
+                renderer.require_scalar_derivative_programs()?;
+                validated.solve_model_renderer = Some(renderer);
+                return Ok(validated);
+            }
             let initializes_lanes = lane_validation::initializes_lanes(manifest);
             let casadi = manifest.ir == TargetTemplateIr::Solve
                 && manifest.name.as_deref() == Some("casadi-ode");

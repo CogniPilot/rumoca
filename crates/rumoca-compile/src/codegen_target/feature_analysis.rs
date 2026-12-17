@@ -154,6 +154,7 @@ pub(super) fn solve_requires_residual_equations(
     pure_calls: Option<&solve::SolvePureCallTable>,
     exact_algebraic_assignments: Option<bool>,
     algebraic_projection: Option<bool>,
+    typed_host_calls: bool,
 ) -> bool {
     let continuous = &problem.continuous;
     let algebraic_count = problem.solve_layout.algebraic_scalar_count();
@@ -161,9 +162,13 @@ pub(super) fn solve_requires_residual_equations(
         || !continuous.algebraic_projection_plan.is_empty()
         || algebraic_count != 0;
     let explicit = exact_algebraic_assignments == Some(true)
-        && rumoca_phase_codegen::explicit_algebraic_assignment_complete_with_calls(
-            problem, pure_calls,
-        );
+        && if typed_host_calls {
+            rumoca_phase_codegen::typed_algebraic_assignment_complete(problem)
+        } else {
+            rumoca_phase_codegen::explicit_algebraic_assignment_complete_with_calls(
+                problem, pure_calls,
+            )
+        };
     let projected =
         algebraic_projection == Some(true) && rumoca_phase_codegen::me_refresh_admissible(problem);
     has_algebraic_system && !explicit && !projected

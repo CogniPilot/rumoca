@@ -79,6 +79,7 @@ pub use codegen::{
     render_flat_template_with_name, render_packed_substitution, render_solve_template_with_name,
     render_template, render_template_for_input, render_template_with_name,
     render_template_with_name_for_input, render_wgsl_value_function,
+    typed_algebraic_assignment_complete, typed_initialization_renderable,
 };
 pub use errors::CodegenError;
 

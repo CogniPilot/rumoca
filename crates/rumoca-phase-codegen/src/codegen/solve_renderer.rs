@@ -50,6 +50,38 @@ impl SolveTemplateRenderer {
         })
     }
 
+    /// Render a complete host model with typed call owners preserved.
+    pub fn new_owned_typed_model(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+    ) -> Result<Self, CodegenError> {
+        let model_entry = super::solve_lazy::model_value(model.clone())?;
+        let handle = super::solve_lazy::SolveRenderHandle::TypedModel(model.clone());
+        let renderer = solve_render_context_value_with_handles(
+            handle,
+            None,
+            dae_model.map(checked_dae_template_value).transpose()?,
+        )?;
+        let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
+            &model.pure_calls,
+            &model.problem,
+            &model.artifacts,
+        )?;
+        Ok(Self {
+            context: minijinja::context! {
+                solve_model => model_entry,
+                typed_pure_calls => pure_calls.owners_value(),
+                pure_call_symbols => pure_calls.symbols_value(),
+                ..renderer.context
+            },
+            host: Some(super::explicit_host::HostSources {
+                model,
+                refresh: None,
+            }),
+            ..renderer
+        })
+    }
+
     /// [`Self::new_owned_model`] with the ME refresh view of the
     /// model (`me_refresh`), for a target that compiles the shared projection
     /// kernel for a device (`fmi-me-projection.jinja`: `device_instance` and
