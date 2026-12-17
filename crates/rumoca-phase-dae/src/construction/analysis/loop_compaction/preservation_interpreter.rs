@@ -335,6 +335,9 @@ impl Interpreter {
                 reduce(elements, &OpBinary::Mul)
             }
             (BuiltinFunction::Abs, [Value::Real(value)]) => Value::exact_real(value.abs()),
+            (BuiltinFunction::Min, [Value::Integer(left), Value::Integer(right)]) => {
+                Ok(Value::Integer(*left.min(right)))
+            }
             (BuiltinFunction::Abs, [Value::Integer(value)]) => value
                 .checked_abs()
                 .map(Value::Integer)

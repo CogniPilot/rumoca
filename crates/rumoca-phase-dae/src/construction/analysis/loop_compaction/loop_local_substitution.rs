@@ -782,6 +782,15 @@ fn compact_one_perfect_inner_loop(
     let [index] = indices.as_slice() else {
         return statement;
     };
+    // A runtime range still needs the dependent-loop pass to check its
+    // bounds and entry invariance. Slices require a settled extent here.
+    if static_function_range(&index.range, &HashMap::new(), shapes)
+        .ok()
+        .flatten()
+        .is_none()
+    {
+        return statement;
+    }
     let [
         rumoca_core::Statement::Assignment {
             comp,
