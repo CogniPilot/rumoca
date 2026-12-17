@@ -11,7 +11,7 @@
 //! call site (nested calls and scalar-program calls alike) is routed to that
 //! symbol.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use minijinja::Value;
@@ -51,6 +51,7 @@ pub(super) struct PureCallFamilies {
     variants: std::collections::BTreeSet<String>,
     integer_deployment: solve::SolveIntegerDeployment,
     packed: Arc<PackedCallPaths>,
+    callback_owned_assertion_values: Arc<BTreeSet<u32>>,
     /// Representative primal owners, in owner order.
     owners: Arc<Vec<Json>>,
     /// Representative directional owners, in owner order.
@@ -90,6 +91,7 @@ impl PureCallFamilies {
             variants: Default::default(),
             integer_deployment: Default::default(),
             packed: Default::default(),
+            callback_owned_assertion_values: Default::default(),
             forwards_assertions,
             observes_assertions,
             owners: owners.into(),

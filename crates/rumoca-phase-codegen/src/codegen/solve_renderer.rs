@@ -285,6 +285,7 @@ impl SolveTemplateRenderer {
             fmi_event_workspace => event_workspace,
             fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(fixed_booleans.clone()),
             fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
+            fmi_scalar_value_demand => pure_calls.scalar_value_demand(),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,
             fmi_assertion_message_rows => assertion_message_rows,

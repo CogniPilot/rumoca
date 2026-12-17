@@ -116,7 +116,7 @@ impl<'table> Linker<'_, 'table> {
                 "typed output demand has the wrong arity",
             ));
         }
-        let reads = output_reads(outputs, |index| demand.reads[index]);
+        let reads = demand.reads.clone();
         let mut view = if demand.directional {
             view.directional
                 .ok_or_else(|| CodegenError::template("missing directional C view"))?
@@ -154,16 +154,7 @@ impl<'table> Linker<'_, 'table> {
             (&bound, bytes, identities)
         };
         let mut view = route_calls(view, self.symbols)?;
-        view["symbol"] = Json::String(demand.symbol());
-        view["typed_only"] = Json::Bool(!scalar_entry);
-        if observation {
-            view["observation_entry"] = Json::Bool(true);
-        }
-        for (output, &read) in array(&mut view["outputs"])?.iter_mut().zip(&reads) {
-            if !read {
-                output["omitted"] = Json::Bool(true);
-            }
-        }
+        attach_entry_demand(&mut view, demand, scalar_entry, observation)?;
         if !demand.directional
             && let Some(plan) = self.packed.owner_leaf(source_owner)
         {
@@ -180,6 +171,18 @@ impl<'table> Linker<'_, 'table> {
                 return Ok((view, specialized_bytes));
             }
             mark_packed_calls(&mut view["body"], context)?;
+        }
+        if outputs
+            .iter()
+            .zip(&reads)
+            .any(|(output, &read)| !read && output.kind() != solve::SolvePureCallOutputKind::Result)
+        {
+            view["scalar_output_pointer_count"] = Json::from(
+                reads
+                    .iter()
+                    .rposition(|&read| read)
+                    .map_or(0, |last| last + 1),
+            );
         }
         if let Some(identities) = identities {
             attach_identity_results(&mut view["body"], &identities)?;
@@ -235,6 +238,25 @@ impl<'table> Linker<'_, 'table> {
         }
         Ok(())
     }
+}
+
+fn attach_entry_demand(
+    view: &mut Json,
+    demand: &Demand,
+    scalar_entry: bool,
+    observation: bool,
+) -> Result<(), CodegenError> {
+    view["symbol"] = Json::String(demand.symbol());
+    view["typed_only"] = Json::Bool(!scalar_entry);
+    if observation {
+        view["observation_entry"] = Json::Bool(true);
+    }
+    for (output, &read) in array(&mut view["outputs"])?.iter_mut().zip(&demand.reads) {
+        if !read {
+            output["omitted"] = Json::Bool(true);
+        }
+    }
+    Ok(())
 }
 
 struct CallContexts {

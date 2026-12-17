@@ -26,6 +26,7 @@ pub mod map_workers;
 pub mod packed_substitution;
 pub mod shared_selections;
 pub mod staged_outputs;
+pub mod status_call_demands;
 
 pub use error::LowerError;
 pub use layout::build_var_layout;

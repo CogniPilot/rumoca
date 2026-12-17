@@ -21,6 +21,7 @@ const ASSIGNMENT_STORE_MAX_RANGE: usize = 64;
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: std::collections::BTreeMap<usize, String>,
+    call_value_demands: std::collections::BTreeMap<usize, String>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
     packed_calls: std::collections::BTreeMap<
         usize,
@@ -285,6 +286,12 @@ impl Object for PlanOpValue {
                     .get(&self.op_index)
                     .map(super::pure_call_families::scalar_packed_call_value);
             }
+            "call_value_demand" => {
+                return metadata
+                    .call_value_demands
+                    .get(&self.op_index)
+                    .map(|suffix| Value::from(suffix.as_str()));
+            }
             "borrowed_call_inputs" => {
                 return metadata
                     .call_inputs
@@ -447,6 +454,10 @@ fn build_program_metadata(
                     super::pure_call_families::demand_suffix(&demand.reads),
                 )
             })
+            .collect(),
+        call_value_demands: rumoca_phase_solve::status_call_demands::value_reads(program)
+            .into_iter()
+            .map(|(index, reads)| (index, super::pure_call_families::demand_suffix(&reads)))
             .collect(),
         passed: solve::passed_pure_call_inputs(program),
         deferred: OnceLock::new(),

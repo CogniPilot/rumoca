@@ -195,13 +195,17 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     RmcModelAssertionContext context={m, {{ op.owner }}, {{ observation_mode }}, {% if op.kind == "PureCallObservation" %}&r[{{ op.dst }}]{% else %}NULL{% endif %}, {% if observation_mode == 2 %}warnings.notices{% else %}NULL{% endif %}};
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
-{%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
+{%- set demand = op.call_demand|default(none) %}
+{%- if op.call_value_demand is defined and fmi_scalar_value_demand is defined %}
+{%- set demand = fmi_scalar_value_demand(op.owner, op.call_value_demand) or demand %}
+{%- endif %}
+{%- if demand and pure_call_variants is defined and pure_call_variants[callee ~ demand] is defined %}{% set callee = callee ~ demand %}{% endif -%}
 {%- if op.boolean_call is defined and fmi_bound_scalar_callee is defined %}
-{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
+{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call, demand) %}
 {%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
 {%- endif -%}
 {%- if not device and op.packed_call is defined and fmi_packed_scalar_callee is defined %}
-{%- set packed_callee = fmi_packed_scalar_callee(op.packed_call, op.call_demand|default(none), op.boolean_call|default(none)) %}
+{%- set packed_callee = fmi_packed_scalar_callee(op.packed_call, demand, op.boolean_call|default(none)) %}
 {%- if packed_callee %}{% set callee = packed_callee %}{% endif -%}
 {%- endif -%}
 {%- set reuse = reusable_pure_calls[op.owner]|default(none) if reusable_pure_calls is defined and not device and op.kind == "PureCall" and callee == "rumoca_scalar_pure_" ~ pure_symbol(op.owner) else none -%}

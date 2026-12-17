@@ -767,6 +767,16 @@ end RefreshAssertion;
         let fmu = build_named_fmu(&case_root, &compiled, "fmi3", "RefreshAssertion");
         let code = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
         assert_public_refresh_coverage(&code, covered_programs, case);
+        if case == "covered" {
+            let assignments = fs::read_to_string(fmu.root.join("sources/rmc_assign.c")).unwrap();
+            let results = assignments
+                .lines()
+                .find_map(|line| line.split_once("status=rumoca_scalar_pure_"))
+                .and_then(|(_, call)| call.split_once("_reads_"))
+                .and_then(|(_, results)| results.split_once('('))
+                .map(|(results, _)| results);
+            assert_eq!(results, Some("0"), "{assignments}");
+        }
         let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
         let reference = |name| {
             let variable = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;

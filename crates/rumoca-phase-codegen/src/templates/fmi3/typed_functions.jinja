@@ -780,7 +780,8 @@ if (!out) return 1;
 {% endfor -%}
 {% set offset = namespace(value=0, args="", validation="", conversions="") -%}
 {% for output in owner.outputs -%}
-{% if output.omitted|default(false) %}{% set offset.args = offset.args ~ "NULL," -%}
+{% if output.omitted|default(false) -%}
+{% if loop.index0 < owner.scalar_output_pointer_count|default(owner.outputs|length) %}{% set offset.args = offset.args ~ "NULL," %}{% endif -%}
 {% elif direct(output.value_type) %}{% set offset.args = offset.args ~ "out+" ~ offset.value ~ "," -%}
 {% else -%}
 {% set buffer = "b" ~ loop.index0 -%}
