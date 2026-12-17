@@ -254,8 +254,8 @@ if (status) return status; }
 const void* const call_in[]={ {{ region_pointers(assigned_dispatch.inputs) }} };
 void* const call_out[]={ {{ region_pointers(assigned_dispatch.outputs) }} };
 int status;
-if (r{{ assigned_dispatch.condition }}[0]) status={{ region_name }}_true(call_in,call_out,{% if retained_branch and retained_branch.when_true %}retained_inputs,retained,{% endif %}observer RMC_TYPED_CHILD);
-else status={{ region_name }}_false(call_in,call_out,{% if retained_branch and not retained_branch.when_true %}retained_inputs,retained,{% endif %}observer RMC_TYPED_CHILD);
+if (r{{ assigned_dispatch.condition }}[0]) status={{ region_name }}_true(call_in,call_out,{% if retained_branch and retained_branch.if_true %}retained_inputs,retained,{% endif %}observer RMC_TYPED_CHILD);
+else status={{ region_name }}_false(call_in,call_out,{% if retained_branch and retained_branch.if_false %}retained_inputs,retained,{% endif %}observer RMC_TYPED_CHILD);
 if (status) return status;
 }
 {% elif op.operation == "check_finite" -%}
@@ -332,8 +332,8 @@ else {
 {% elif op.operation == "conditional" -%}
 {% set unused = op.unused_captures|default([]) -%}
 {% set unread = op.unread_outputs|default([]) -%}
-if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread, retained_branch and retained_branch.when_true, forwarded_output)|trim }} }
-else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread, retained_branch and not retained_branch.when_true, forwarded_output)|trim }} }
+if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread, retained_branch and retained_branch.if_true, forwarded_output)|trim }} }
+else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread, retained_branch and retained_branch.if_false, forwarded_output)|trim }} }
 {% elif op.operation == "call" and op.grouped_prefix is defined and not device -%}
 {{ grouped_prefix(op.grouped_prefix) -}}
 {% elif op.operation == "call" -%}
@@ -561,8 +561,8 @@ size_t map_point=0;
 {% set forwards = staged_call_output and staged_call_output.operation == loop.index0 -%}
 {% set stage_arms = early_fold_outputs and loop.index0 in early_fold_outputs.staged_producers -%}
 {% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards and not stage_arms -%}
-{% set retain_yes = route.region if route and route.when_true else none -%}
-{% set retain_no = route.region if route and not route.when_true else none -%}
+{% set retain_yes = route.if_true if route else none -%}
+{% set retain_no = route.if_false if route else none -%}
 {% set seeds_carry = in_place and in_place.prepare == loop.index0 -%}
 {% set seed_update = in_place.first_update if seeds_carry else none -%}
 {% set completed_carry = {"store": in_place.completed_store, "output": staged_call_output.child_output} if in_place and forwards else none -%}

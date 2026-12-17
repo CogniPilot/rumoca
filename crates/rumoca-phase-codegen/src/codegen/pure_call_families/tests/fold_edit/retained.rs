@@ -83,7 +83,7 @@ fn build_fixture_body<'a>(
                 let pair = selected_pair(r, replace, old, snapshot, other)?;
                 (pair[0], Some(pair[1]))
             } else {
-                (selected(r, replace, old, snapshot)?, None)
+                (selected(r, replace, first, old, snapshot)?, None)
             };
             let index = r.select(first, one, probe, at)?;
             let sample = after_branch(r, next, index)?;
@@ -152,13 +152,14 @@ fn selected_pair<'a>(
 fn selected<'a>(
     b: &mut TypedProgramBuilder<'a>,
     replace: ProgramRegister<'a>,
+    first: ProgramRegister<'a>,
     old: ProgramRegister<'a>,
     snapshot: ProgramRegister<'a>,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1811);
     Ok(b.conditional_assigned(
         replace,
-        (&[old, snapshot], &[]),
+        (&[old, snapshot, first], &[]),
         (vec![vector()], vec![]),
         at,
         |r, input, _, out| {
@@ -169,8 +170,8 @@ fn selected<'a>(
         |r, input, _, out| {
             let old = r.load(input[0], at)?;
             let snapshot = r.load(input[1], at)?;
-            let keep = r.constant(SolveValue::boolean(true), at)?;
-            let value = choose(r, keep, snapshot, old)?;
+            let first = r.load(input[2], at)?;
+            let value = choose(r, first, snapshot, old)?;
             r.store(out[0], value, at)
         },
     )?
@@ -231,7 +232,7 @@ fn changing_one_matrix_keeps_the_other_carry_in_place() {
         .unwrap();
     assert!(source.contains("retained[1] = true;"), "{source}");
     assert!(source.contains("if (!kept[0])") && source.contains("if (!kept[1])"));
-    let mut source = count_leaf_publications(&source, 2);
+    let mut source = count_leaf_publications(&source, &[("retained[0] = in[", 2)]);
     source.push_str(
         r#"
 int main(void) {
@@ -373,7 +374,10 @@ fn check_c(families: &PureCallFamilies, workspace: usize) {
         .unwrap();
     assert!(source.contains("view") && source.contains("retained_inputs"));
     assert!(source.contains("if (!kept[0])"));
-    source = count_leaf_publications(&source, 1);
+    source = count_leaf_publications(
+        &source,
+        &[("retained[0] = in[", 1), ("retained[0] = true;", 1)],
+    );
     if workspace == 0 {
         source.push_str("\n#define EVAL(args, out) rumoca_scalar_pure_0(args,out,NULL)\n");
     } else {
@@ -396,7 +400,7 @@ int main(void) {
     bound=2;
     retained_leaf_calls=retained_leaf_copies=0;
     assert(EVAL(args,out)==0 && out[0]==-1 && out[2]==5 && out[3]==5);
-    assert(retained_leaf_calls==2 && retained_leaf_copies==2);
+    assert(retained_leaf_calls==2 && retained_leaf_copies==1);
     for (size_t k=0;k<4;++k) out[k]=91;
     probe=4;
     assert(EVAL(args,out)==1);
@@ -415,12 +419,7 @@ int main(void) {
     );
 }
 
-fn count_leaf_publications(source: &str, publications: usize) -> String {
-    let marker = "retained[0] = in[";
-    assert_eq!(source.matches(marker).count(), 1, "{source}");
-    let (before, leaf) = source.split_once(marker).unwrap();
-    let (leaf, after) = leaf.split_once("\nreturn 0;").unwrap();
-    assert_eq!(leaf.matches("memcpy(").count(), publications, "{leaf}");
+fn count_leaf_publications(source: &str, leaves: &[(&str, usize)]) -> String {
     let instrumentation = r#"
 #include <stddef.h>
 #include <string.h>
@@ -430,8 +429,16 @@ static void record_leaf_copy(void* output, const void* input, size_t size) {
     memcpy(output, input, size);
 }
 "#;
-    format!(
-        "{instrumentation}{before}++retained_leaf_calls;\n{marker}{}\nreturn 0;{after}",
-        leaf.replace("memcpy(", "record_leaf_copy("),
-    )
+    let mut instrumented = format!("{instrumentation}{source}");
+    for &(marker, publications) in leaves {
+        assert_eq!(instrumented.matches(marker).count(), 1, "{source}");
+        let (before, leaf) = instrumented.split_once(marker).unwrap();
+        let (leaf, after) = leaf.split_once("\nreturn 0;").unwrap();
+        assert_eq!(leaf.matches("memcpy(").count(), publications, "{leaf}");
+        instrumented = format!(
+            "{before}++retained_leaf_calls;\n{marker}{}\nreturn 0;{after}",
+            leaf.replace("memcpy(", "record_leaf_copy("),
+        );
+    }
+    instrumented
 }

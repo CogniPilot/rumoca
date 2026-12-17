@@ -377,6 +377,10 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 
 ### Retained fold carries
 
+More than one arm of a conditional may retain the same carry tuple. Solve
+proves each path independently and shares the route at common producers
+whose whole-tensor result slots agree.
+
 | Rule | Contract | Owner |
 |---|---|---|
 | SOLVE-C120 | A host fold may retain distinct private carry buffers along a checked conditional path. The Solve phase excludes folds with an issued edit or counted-limit plan before constructing a retention route. Each selected branch result must have one stable output store, a unique definition and no shared writable home. The path must reach complete immutable input loads that can refer to the matching carry, including an already checked deferred seed. The phase issues the route only for the private staged host ABI. The phase keeps each carry's publication decision independent. An unchanged read-only input chain proves address identity directly. A chain through a deferred seed that could materialize a new buffer compares once with the current carry address. Each proved equal carry skips only its own publication. For a matching deferred seed, the transition receives the current read-only address and a distinct private publication buffer until the carry first changes. Its retention result keeps that address on an identity path and redirects it to the published buffer after a successful replacement. Subsequent admitted read-only captures see the selected array. Changed or unrecognized paths use the original staged publication. Faults and observations run in the original order, and no new write reaches the incoming carries before successful transition publication. | Solve phase carry proof and native C renderer |

@@ -50,16 +50,38 @@ impl Region {
             outputs,
         }
     }
+
+    fn merge(&mut self, other: Self) {
+        let (Some(current), Some(other_branch)) = (&mut self.branch, other.branch) else {
+            return;
+        };
+        if self.results != other.results || current.operation != other_branch.operation {
+            return;
+        }
+        merge_arm(&mut current.if_true, other_branch.if_true);
+        merge_arm(&mut current.if_false, other_branch.if_false);
+    }
 }
 
 #[derive(Debug, Serialize)]
 struct Branch {
     operation: usize,
-    when_true: bool,
-    region: Box<Region>,
+    if_true: Option<Box<Region>>,
+    if_false: Option<Box<Region>>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+fn merge_arm(current: &mut Option<Box<Region>>, other: Option<Box<Region>>) {
+    let Some(other) = other else {
+        return;
+    };
+    if let Some(current) = current {
+        current.merge(*other);
+    } else {
+        *current = Some(other);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 struct ResultSlot {
     #[serde(skip)]
     output: usize,
@@ -166,7 +188,7 @@ fn prove_fold(
         }
     }
     // Choose the path retaining the most cells.
-    let (path, group) = groups.into_iter().max_by_key(|(_, group)| {
+    let (path, group) = groups.iter().max_by_key(|(_, group)| {
         group
             .iter()
             .map(|(_, route)| u64::from(route.leaf.0.extent))
@@ -179,9 +201,33 @@ fn prove_fold(
         .filter(|(_, carry)| borrowed.contains(carry))
         .map(|(retention_index, &carry)| (carry, retention_index))
         .collect();
+    let mut transition = region_path(path, group);
+    for (other_path, other_group) in &groups {
+        if other_path != path
+            && other_group
+                .iter()
+                .map(|(carry, _)| carry)
+                .eq(carries.iter())
+        {
+            transition.merge(region_path(other_path, other_group));
+        }
+    }
+    Some(RetainedFold {
+        carries,
+        borrowed,
+        transition,
+    })
+}
+
+fn region_path(path: &[(usize, bool)], group: &[(usize, Route)]) -> Region {
     let (results, sources) = group.iter().map(|(_, route)| route.leaf).unzip();
     let mut region = Region::new(results, sources, None);
-    for (depth, (operation, when_true)) in path.into_iter().enumerate().rev() {
+    for (depth, &(operation, when_true)) in path.iter().enumerate().rev() {
+        let (if_true, if_false) = if when_true {
+            (Some(Box::new(region)), None)
+        } else {
+            (None, Some(Box::new(region)))
+        };
         region = Region::new(
             group
                 .iter()
@@ -190,16 +236,12 @@ fn prove_fold(
             Vec::new(),
             Some(Branch {
                 operation,
-                when_true,
-                region: Box::new(region),
+                if_true,
+                if_false,
             }),
         );
     }
-    Some(RetainedFold {
-        carries,
-        borrowed,
-        transition: region,
-    })
+    region
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
