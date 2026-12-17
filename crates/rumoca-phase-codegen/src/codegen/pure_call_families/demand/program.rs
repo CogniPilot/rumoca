@@ -393,13 +393,17 @@ impl<'table> Entry<'_, 'table> {
         index: usize,
         view: &mut Json,
     ) -> Result<(), CodegenError> {
-        if let Some(plan) = self
-            .private_outputs
-            .and_then(|plans| plans.fold_output(parent, index))
-        {
-            view["transition"]["body"]["private_staged_call_output"] =
-                serde_json::to_value(plan)
+        let Some(plans) = self.private_outputs else {
+            return Ok(());
+        };
+        if let Some(plan) = plans.fold_output(parent, index) {
+            let transition = &mut view["transition"]["body"];
+            transition["private_staged_call_output"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+            if let Some(carry) = plans.in_place_carry(parent, index) {
+                transition["private_in_place_carry"] = serde_json::to_value(carry)
                     .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
         }
         Ok(())
     }

@@ -454,7 +454,7 @@ size_t map_point=0;
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none, bound_seed=none, already_published=none) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
@@ -468,6 +468,10 @@ size_t map_point=0;
 {% set carry_views = carry_plan.registers|default([]) -%}
 {% set deferred_folds = carry_plan.folds|default({}) -%}
 {% set retained_folds = carry_plan.retained|default({}) -%}
+{% set in_place = program.private_in_place_carry|default(none) if staged_call_output else none -%}
+{% if in_place and (in_place.step|string in deferred_folds or program.operations[in_place.prepare].operation.unread_outputs is defined) -%}
+{% set in_place = none -%}
+{% endif -%}
 {% set retained_stores = retention.results|map(attribute="store")|list if retention else [] -%}
 {% set retained_outputs = retention.results|map(attribute="output")|list if retention else [] -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
@@ -529,12 +533,16 @@ size_t map_point=0;
 {% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards -%}
 {% set retain_yes = route.region if route and route.when_true else none -%}
 {% set retain_no = route.region if route and not route.when_true else none -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes) -}}
+{% set seeds_carry = in_place and in_place.prepare == loop.index0 -%}
+{% set seed_update = in_place.first_update if seeds_carry else none -%}
+{% set completed_carry = {"store": in_place.completed_store, "output": staged_call_output.child_output} if in_place and forwards else none -%}
+{% set unchanged_carry = {"store": in_place.unchanged_store, "output": in_place.prepare_output} if seeds_carry else none -%}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes, bound_seed=seed_update, already_published=completed_carry) -}}
 {% for arm in conditional.else_ifs|default([]) -%}
 {{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
 {{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace, bound_outputs=bound) -}}
 {% endfor -%}
-{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no) -}}
+{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no, already_published=unchanged_carry) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" -%}
@@ -602,6 +610,8 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {{ "\n" }}#define r{{ id }} r{{ identity_aliases[id|string] }}
 {% elif bound_updates and id|string in bound_updates.homes -%}
 {{ "\n" }}#define r{{ id }} r{{ bound_updates.homes[id|string] }}
+{% elif in_place and id == in_place.root -%}
+{{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ staged_call_output.caller_output }}], {{ ctype(ty) }})))
 {% elif id in bound_tensors|map(attribute="source")|list -%}
 {% set tensor = bound_tensors|selectattr("source", "equalto", id)|first -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})))
@@ -634,7 +644,7 @@ if (r{{ group.condition }}[0]) {
 {% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_false) }}{% endfor -%}
 }
 {% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
-{% elif loop.index0 not in edited_stores -%}
+{% elif loop.index0 not in edited_stores and not (already_published and loop.index0 == already_published.store) -%}
 {% set read = patches.reads|selectattr("operation", "equalto", loop.index0)|first|default(none) -%}
 {% if read -%}
 r{{ read.destination }}[0]=r{{ read.value }}[0];
@@ -656,7 +666,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set keep = retained_folds[ordinal|string]|default(none) -%}
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% if ordinal in retained_stores %}if (!*retained) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, bound_updates and ordinal in bound_updates.consumed) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or (bound_updates and ordinal in bound_updates.consumed)) -}}
 {% if ordinal in retained_stores %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
@@ -667,7 +677,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not slot.omitted|default(false) and not (staged_call_output and output.index == staged_call_output.caller_output) -%}
+{% if not slot.omitted|default(false) and not (staged_call_output and output.index == staged_call_output.caller_output) and not (already_published and output.index == already_published.output) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
 {% if publication and publication not in bound_tensors -%}
 {% if output.index in retained_outputs %}if (!*retained) {% endif -%}
@@ -704,6 +714,8 @@ return 0;
 {% for id in bound_updates.homes -%}
 #undef r{{ id }}
 {% endfor -%}
+{% endif -%}
+{% if in_place %}#undef r{{ in_place.root }}
 {% endif -%}
 {% if retention and retention.branch -%}
 {% for result in retention.results %}#undef r{{ result.source }}

@@ -2,7 +2,7 @@
 
 mod private;
 
-pub use private::{BoundUpdates, PrivateStagedOutputs};
+pub use private::{BoundUpdates, InPlaceCarry, PrivateStagedOutputs};
 
 use std::collections::HashSet;
 

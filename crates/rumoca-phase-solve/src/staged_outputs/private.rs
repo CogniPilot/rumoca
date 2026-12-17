@@ -1,5 +1,9 @@
 //! Reuse privately owned result storage at the proved producer.
 
+mod in_place;
+
+pub use in_place::InPlaceCarry;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::marker::PhantomData;
@@ -32,6 +36,7 @@ impl BoundUpdates {
 pub struct PrivateStagedOutputs<'a> {
     updates: BTreeMap<usize, BoundUpdates>,
     transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
+    in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
     source: PhantomData<&'a TypedProgram>,
 }
 
@@ -64,6 +69,12 @@ impl<'a> PrivateStagedOutputs<'a> {
             .get(&std::ptr::from_ref(parent).addr())?
             .get(&operation)
     }
+
+    pub fn in_place_carry(&self, parent: &TypedProgram, operation: usize) -> Option<&InPlaceCarry> {
+        self.in_place
+            .get(&std::ptr::from_ref(parent).addr())?
+            .get(&operation)
+    }
 }
 
 // Only the constructors can populate plans. The walk follows regions owned
@@ -74,6 +85,7 @@ impl SolveVisitor for Collector<'_, '_> {
     type Error = Infallible;
 
     fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
+        walk_typed_program(self, program)?;
         let updates = bound_updates(program);
         let key = std::ptr::from_ref(program).addr();
         if !updates.is_empty() {
@@ -96,9 +108,18 @@ impl SolveVisitor for Collector<'_, '_> {
             })
             .collect::<BTreeMap<_, _>>();
         if !folds.is_empty() {
+            let in_place: BTreeMap<_, _> = folds
+                .iter()
+                .filter_map(|(&index, output)| {
+                    Some((index, in_place::prepare(self.0, program, index, output)?))
+                })
+                .collect();
+            if !in_place.is_empty() {
+                self.0.in_place.insert(key, in_place);
+            }
             self.0.transitions.insert(key, folds);
         }
-        walk_typed_program(self, program)
+        Ok(())
     }
 }
 
