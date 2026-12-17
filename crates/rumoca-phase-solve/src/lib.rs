@@ -17,6 +17,7 @@ mod state_selection;
 
 pub mod deferred_carries;
 pub mod diagnostic_codes;
+pub mod fill_widening;
 pub mod fmi;
 pub mod grouped_prefix;
 pub mod identity_results;

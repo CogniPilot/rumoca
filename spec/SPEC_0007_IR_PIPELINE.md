@@ -309,7 +309,8 @@ The same call facts bind [packed symmetric products](SPEC_0040_IR_STAGE_CONTRACT
 to checked lower-triangle layouts and exact accumulation order. The phase
 also certifies direct writes into their fresh private call results. It checks
 [packed lower-triangle accumulation](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-lower-triangle-accumulation)
-for an exact fold with symbolic Real cells and a literal Integer layout.
+for an exact fold with symbolic Real cells and a literal Integer layout. It also
+prepares [Integer fill widening after output demand](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#demand-projected-integer-fill-widening).
 It checks storage and result routing for
 [retained fold carries](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#retained-fold-carries).
 The Solve phase binds forwarding of a call result to the exact caller and

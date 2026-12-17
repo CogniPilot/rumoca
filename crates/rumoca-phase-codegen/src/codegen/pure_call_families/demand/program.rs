@@ -293,6 +293,13 @@ impl<'table> Entry<'_, 'table> {
             view["shared_selections"] = serde_json::to_value(selections)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
+        if prune_regions
+            && !demand.is_all()
+            && self.private_outputs.is_some()
+            && let Some(fills) = rumoca_phase_solve::fill_widening::demanded_fills(body, &live)
+        {
+            view["print"]["converted_fills"] = Json::from(fills);
+        }
         if let Some(carries) = self
             .deferred
             .and_then(|plan| plan.private_staged_host(body))

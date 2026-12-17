@@ -280,6 +280,12 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// Integer fills whose complete body only reads their Real widening.
+    #[must_use]
+    pub fn converted_fills(&self) -> &[usize] {
+        &self.converted_fills
+    }
+
     /// The checked edit interfaces for every operation with a fold edit.
     pub fn fold_edit_plans(&self) -> impl Iterator<Item = (usize, &[fold_edit::FoldEdit])> {
         self.fold_edits

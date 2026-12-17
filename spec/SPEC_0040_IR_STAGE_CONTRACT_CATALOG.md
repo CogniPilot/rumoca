@@ -413,6 +413,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C129 | A portable Binary64 host may replace one exact top-level fold that adds packed lower-triangle entries to a private dense matrix. The entered invocation must prove the Integer row ends and columns at the fold and an initial zero cursor. Solve traces the original fold and its entered continuations with the dense seed and packed Real input symbolic. Every output, ordered addition, executed access and checked effect must agree with the counted row loops and final cursor. The packed Real values come from a read-only input and the result uses the host's private frame. The owner keeps its prefix, publication and ordinary runtime-layout entry. The renderer emits the checked rows and final cursor without a runtime layout test. | Solve phase literal-call and bounded arithmetic proof, portable host renderer |
 
+### Demand-projected Integer fill widening
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C130 | After host output demand is fixed, a nonempty Integer fill can retain just its scalar when its sole remaining read is an Integer-to-Real conversion. The Solve phase consumes the same dead-operation and unused-conditional-capture facts used by the body emitter. It preserves the scalar at the original fill and widens it at the original conversion, with the original destination Real format. Bodies whose interface keeps additional reads preserve the Integer aggregate. | Solve phase output-demand preparation and portable host renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement
