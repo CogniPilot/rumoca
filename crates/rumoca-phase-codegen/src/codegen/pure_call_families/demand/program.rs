@@ -192,12 +192,11 @@ impl<'table> Entry<'_, 'table> {
         intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), CodegenError> {
         let live = SolveLiveness::of(body, demand);
-        if let Some(deferred) = self.deferred.and_then(|plan| plan.get(body)) {
-            view["deferred_carries"] = serde_json::json!({
-                "folds": deferred.folds(),
-                "registers": deferred.registers(),
-                "retained": deferred.retained(),
-            });
+        if let Some(carries) = self
+            .deferred
+            .and_then(|plan| plan.private_staged_host(body))
+        {
+            view["fold_carry_abis"] = serde_json::json!({ "private_staged_host": carries });
         }
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);

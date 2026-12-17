@@ -5,68 +5,94 @@ use solve::{
     SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
-fn fixture(counted: bool) -> solve::SolvePureCallTable {
+#[derive(Clone, Copy)]
+enum FoldMode {
+    Retained,
+    Counted,
+    Edited,
+}
+
+fn fixture(mode: FoldMode) -> solve::SolvePureCallTable {
     let real = SolveValueType::scalar(SolveScalarType::real(profile()));
     let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let at = span(1810);
+    let mut inputs = vec![vector(), integer.clone(), boolean, integer];
+    let mut outputs = vec![
+        solve::SolvePureCallOutput::result(vector()),
+        solve::SolvePureCallOutput::result(real),
+    ];
+    if matches!(mode, FoldMode::Edited) {
+        inputs.push(vector());
+        outputs.push(solve::SolvePureCallOutput::result(vector()));
+    }
     solve::SolvePureCallTable::construct(profile(), |table| {
-        table.add_owner(
-            identity(1810),
-            vec![vector(), integer.clone(), boolean, integer],
-            vec![
-                solve::SolvePureCallOutput::result(vector()),
-                solve::SolvePureCallOutput::result(real),
-            ],
-            at,
-            |b, input, output| {
-                let seed = b.load(input[0], at)?;
-                let bound = b.load(input[1], at)?;
-                let replace = b.load(input[2], at)?;
-                let probe = b.load(input[3], at)?;
-                let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
-                let result = b.fold_while(
-                    passes(2),
-                    &[seed, zero],
-                    &[bound, replace, probe],
-                    at,
-                    |r, _, captures, binders, out| {
-                        let more = if counted {
-                            let pass = r.load(binders[0], at)?;
-                            let bound = r.load(captures[0], at)?;
-                            r.compare(SolveCompareOperator::Less, pass, bound, at)?
-                        } else {
-                            r.constant(SolveValue::boolean(true), at)?
-                        };
-                        r.store(out[0], more, at)
-                    },
-                    |r, carried, captures, binders, out| {
-                        let old = r.load(carried[0], at)?;
-                        let bound = r.load(captures[0], at)?;
-                        let replace = r.load(captures[1], at)?;
-                        let probe = r.load(captures[2], at)?;
-                        let iteration = r.load(binders[0], at)?;
-                        let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
-                        let zero_shift =
-                            r.constant(SolveValue::integer(profile(), 0).unwrap(), at)?;
-                        let first = r.compare(SolveCompareOperator::Equal, iteration, one, at)?;
-                        let replace =
-                            r.binary(solve::SolveBinaryOperator::And, first, replace, at)?;
-                        let snapshot = guarded_fold(r, old, bound, zero_shift)?;
-                        let next = selected(r, replace, old, snapshot)?;
-                        let index = r.select(first, one, probe, at)?;
-                        let sample = after_branch(r, next, index)?;
-                        r.store(out[0], next, at)?;
-                        r.store(out[1], sample, at)
-                    },
-                )?;
-                b.store(output[0], result[0], at)?;
-                b.store(output[1], result[1], at)
-            },
-        )?;
+        table.add_owner(identity(1810), inputs, outputs, at, |b, input, output| {
+            build_fixture_body(b, input, output, mode)
+        })?;
         Ok(())
     })
     .unwrap()
+}
+
+fn build_fixture_body<'a>(
+    b: &mut TypedProgramBuilder<'a>,
+    input: &[solve::ProgramSlot<'a>],
+    output: &[solve::ProgramSlot<'a>],
+    mode: FoldMode,
+) -> Result<(), SolveProgramConstructionError> {
+    let at = span(1810);
+    let seed = b.load(input[0], at)?;
+    let bound = b.load(input[1], at)?;
+    let replace = b.load(input[2], at)?;
+    let probe = b.load(input[3], at)?;
+    let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
+    let mut initial = vec![seed, zero];
+    if let Some(&log) = input.get(4) {
+        initial.push(b.load(log, at)?);
+    }
+    let result = b.fold_while(
+        passes(2),
+        &initial,
+        &[bound, replace, probe],
+        at,
+        |r, _, captures, binders, out| {
+            let more = if matches!(mode, FoldMode::Counted) {
+                let pass = r.load(binders[0], at)?;
+                let bound = r.load(captures[0], at)?;
+                r.compare(SolveCompareOperator::Less, pass, bound, at)?
+            } else {
+                r.constant(SolveValue::boolean(true), at)?
+            };
+            r.store(out[0], more, at)
+        },
+        |r, carried, captures, binders, out| {
+            let old = r.load(carried[0], at)?;
+            let bound = r.load(captures[0], at)?;
+            let replace = r.load(captures[1], at)?;
+            let probe = r.load(captures[2], at)?;
+            let iteration = r.load(binders[0], at)?;
+            let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
+            let zero_shift = r.constant(SolveValue::integer(profile(), 0).unwrap(), at)?;
+            let first = r.compare(SolveCompareOperator::Equal, iteration, one, at)?;
+            let replace = r.binary(solve::SolveBinaryOperator::And, first, replace, at)?;
+            let snapshot = guarded_fold(r, old, bound, zero_shift)?;
+            let next = selected(r, replace, old, snapshot)?;
+            let index = r.select(first, one, probe, at)?;
+            let sample = after_branch(r, next, index)?;
+            r.store(out[0], next, at)?;
+            if let Some(&log) = carried.get(2) {
+                let old_log = r.load(log, at)?;
+                let next_log = r.update_element(old_log, sample, &[iteration], at)?;
+                r.store(out[2], next_log, at)?;
+            }
+            r.store(out[1], sample, at)
+        },
+    )?;
+    for (&slot, &value) in output.iter().zip(&result) {
+        b.store(slot, value, at)?;
+    }
+    Ok(())
 }
 
 fn selected<'a>(
@@ -124,7 +150,7 @@ fn after_branch<'a>(
 
 #[test]
 fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing() {
-    let table = fixture(false);
+    let table = fixture(FoldMode::Retained);
     let mut families = PureCallFamilies::new(&table).unwrap();
     let frames = families
         .link_demands(&table, [], Default::default())
@@ -137,30 +163,8 @@ fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing(
 
 #[test]
 fn counted_fold_keeps_its_limit_and_publishes_only_after_success() {
-    let table = fixture(true);
-    let body = table.owners()[0].body();
-    let fold = body
-        .operations()
-        .iter()
-        .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
-        .unwrap();
-    assert!(body.print_plan().has_fold_limit(fold));
-    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
-    assert!(plan.get(body).is_none_or(|plan| plan.retained().is_empty()));
-
-    let mut families = PureCallFamilies::new(&table).unwrap();
-    families
-        .link_demands(&table, [], Default::default())
-        .unwrap();
-    let mut env = crate::codegen::create_environment();
-    env.add_template("retention", EMIT).unwrap();
-    let mut source = env
-        .get_template("retention")
-        .unwrap()
-        .render(minijinja::context! { table => families.owners_value() })
-        .unwrap();
+    let mut source = emit_without_retention(FoldMode::Counted);
     assert!(source.contains("int64_t fold_bound ="));
-    assert!(!source.contains("*retained = in["));
     source.push_str(
         r#"
 int main(void) {
@@ -182,6 +186,64 @@ int main(void) {
 "#,
     );
     super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-O2"]);
+}
+
+#[test]
+fn an_edit_on_another_carry_keeps_the_fold_on_the_edit_abi() {
+    let mut source = emit_without_retention(FoldMode::Edited);
+    source.push_str(
+        r#"
+int main(void) {
+    double original[3] = {2,3,5}, log[3] = {7,11,13}, out[7];
+    double bound=1, replace=0, probe=3;
+    const double* args[]={original, &bound, &replace, &probe, log};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==2 && out[1]==3 && out[2]==5 && out[3]==5);
+    assert(out[4]==2 && out[5]==5 && out[6]==13);
+    for (size_t k=0;k<7;++k) out[k]=91;
+    probe=4;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    for (size_t k=0;k<7;++k) assert(out[k]==91);
+    assert(original[0]==2 && original[1]==3 && original[2]==5);
+    assert(log[0]==7 && log[1]==11 && log[2]==13);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-O2"]);
+}
+
+fn emit_without_retention(mode: FoldMode) -> String {
+    let table = fixture(mode);
+    let body = table.owners()[0].body();
+    let fold = body
+        .operations()
+        .iter()
+        .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
+        .unwrap();
+    match mode {
+        FoldMode::Counted => assert!(body.print_plan().has_fold_limit(fold)),
+        FoldMode::Edited => assert!(body.print_plan().has_fold_edit(fold)),
+        FoldMode::Retained => unreachable!(),
+    }
+    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
+    assert!(
+        plan.private_staged_host(body)
+            .is_none_or(|plan| plan.retained().is_empty())
+    );
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("retention", EMIT).unwrap();
+    let source = env
+        .get_template("retention")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert!(!source.contains("*retained = in["));
+    source
 }
 
 fn check_c(families: &PureCallFamilies, workspace: usize) {

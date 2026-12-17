@@ -12,11 +12,12 @@ use rumoca_ir_solve::{
     SolveOperation, SolvePureCallTable, SolveRegisterHome, SolveRegisterPlacement, SolveScalarType,
     SolveStorageClass, SolveVisitor, TypedProgram, walk_typed_program,
 };
+use serde::Serialize;
 
 /// A guarded fold initially reads an immutable argument. Its first continuing
 /// pass copies that argument into the usual private carry. If the fold never
 /// continues, its consumers read the original argument through the same view.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct DeferredFoldCarries {
     folds: BTreeMap<usize, Vec<usize>>,
     registers: BTreeSet<usize>,
@@ -47,8 +48,9 @@ pub struct PreparedDeferredCarries<'source> {
 }
 
 impl PreparedDeferredCarries<'_> {
-    /// Read the plan for the original body, if it has eligible carries.
-    pub fn get(&self, body: &TypedProgram) -> Option<&DeferredFoldCarries> {
+    /// Read the exact body's plan for a host ABI that publishes private results
+    /// only in its epilogue.
+    pub fn private_staged_host(&self, body: &TypedProgram) -> Option<&DeferredFoldCarries> {
         self.bodies.get(&std::ptr::from_ref(body).addr())
     }
 }

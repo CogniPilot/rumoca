@@ -426,11 +426,13 @@ size_t map_point=0;
 
 {%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
+{% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
-{% set deferred = program.deferred_carries|default({}) if not device and not carries and not private_outputs else {} -%}
-{% set carry_views = deferred.registers|default([]) -%}
-{% set deferred_folds = deferred.folds|default({}) -%}
-{% set retained_folds = deferred.retained|default({}) -%}
+{% set carry_abis = program.fold_carry_abis|default({}) -%}
+{% set carry_plan = carry_abis[abi]|default({}) -%}
+{% set carry_views = carry_plan.registers|default([]) -%}
+{% set deferred_folds = carry_plan.folds|default({}) -%}
+{% set retained_folds = carry_plan.retained|default({}) -%}
 {% set retained_stores = retention.results|map(attribute="store")|list if retention else [] -%}
 {% set retained_outputs = retention.results|map(attribute="output")|list if retention else [] -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}

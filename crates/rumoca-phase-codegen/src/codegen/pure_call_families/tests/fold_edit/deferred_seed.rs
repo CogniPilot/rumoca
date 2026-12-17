@@ -198,7 +198,7 @@ fn deferred_seed_keeps_the_empty_result_and_materializes_before_edits() {
         .iter()
         .find(|owner| owner["symbol"] == "0_reads_0_b2_1")
         .unwrap();
-    assert!(specialized["body"]["deferred_carries"]["registers"].is_array());
+    assert!(specialized["body"]["fold_carry_abis"]["private_staged_host"]["registers"].is_array());
     check_generated_seed(&families, 0);
     check_generated_seed(&families, workspace_bytes);
 }
