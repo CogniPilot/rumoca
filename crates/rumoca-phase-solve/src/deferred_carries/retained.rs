@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Serialize)]
 pub struct RetainedFold {
     carries: Vec<usize>,
+    borrowed: BTreeMap<usize, usize>,
     transition: Region,
 }
 
@@ -88,6 +89,7 @@ struct Trace<'a> {
 
 pub(super) fn prove_folds(
     body: &TypedProgram,
+    borrowed: &BTreeMap<usize, Vec<usize>>,
     children: &BTreeMap<usize, DeferredFoldCarries>,
 ) -> BTreeMap<usize, RetainedFold> {
     let print = body.print_plan();
@@ -110,7 +112,9 @@ pub(super) fn prove_folds(
             let deferred = children
                 .get(&std::ptr::from_ref(transition).addr())
                 .map(DeferredFoldCarries::registers);
-            prove_fold(body, destinations, transition, deferred).map(|proof| (ordinal, proof))
+            let borrowed = borrowed.get(&ordinal).map_or(&[][..], Vec::as_slice);
+            prove_fold(body, destinations, transition, borrowed, deferred)
+                .map(|proof| (ordinal, proof))
         })
         .collect()
 }
@@ -119,6 +123,7 @@ fn prove_fold(
     enclosing: &TypedProgram,
     destinations: &[SolveRegisterId],
     body: &TypedProgram,
+    borrowed: &[usize],
     deferred: Option<&BTreeSet<usize>>,
 ) -> Option<RetainedFold> {
     let homes = enclosing.storage_plan().aliases().registers();
@@ -161,7 +166,13 @@ fn prove_fold(
             .map(|(_, route)| u64::from(route.leaf.0.extent))
             .sum::<u64>()
     })?;
-    let carries = group.iter().map(|(carry, _)| *carry).collect();
+    let carries: Vec<_> = group.iter().map(|(carry, _)| *carry).collect();
+    let borrowed = carries
+        .iter()
+        .enumerate()
+        .filter(|(_, carry)| borrowed.contains(carry))
+        .map(|(retention_index, &carry)| (carry, retention_index))
+        .collect();
     let (results, sources) = group.iter().map(|(_, route)| route.leaf).unzip();
     let mut region = Region::new(results, sources, None);
     for (depth, (operation, when_true)) in path.into_iter().enumerate().rev() {
@@ -180,6 +191,7 @@ fn prove_fold(
     }
     Some(RetainedFold {
         carries,
+        borrowed,
         transition: region,
     })
 }

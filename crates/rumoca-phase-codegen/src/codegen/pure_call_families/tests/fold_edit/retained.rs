@@ -103,7 +103,16 @@ fn build_fixture_body<'a>(
             r.store(out[1], sample, at)
         },
     )?;
-    for (&slot, &value) in output.iter().zip(&result) {
+    let mut published = result;
+    if matches!(mode, FoldMode::Retained | FoldMode::RetainedPair) {
+        for (position, value) in published.iter_mut().enumerate() {
+            if position != 1 {
+                // A later read-only result consumer admits the deferred seed.
+                *value = choose(b, replace, *value, *value)?;
+            }
+        }
+    }
+    for (&slot, &value) in output.iter().zip(&published) {
         b.store(slot, value, at)?;
     }
     Ok(())
@@ -221,6 +230,7 @@ fn changing_one_matrix_keeps_the_other_carry_in_place() {
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
     assert!(source.contains("retained[1] = true;"), "{source}");
+    assert!(source.contains("if (!kept[0])") && source.contains("if (!kept[1])"));
     let mut source = count_leaf_publications(&source, 2);
     source.push_str(
         r#"
@@ -362,6 +372,7 @@ fn check_c(families: &PureCallFamilies, workspace: usize) {
         })
         .unwrap();
     assert!(source.contains("view") && source.contains("retained_inputs"));
+    assert!(source.contains("if (!kept[0])"));
     source = count_leaf_publications(&source, 1);
     if workspace == 0 {
         source.push_str("\n#define EVAL(args, out) rumoca_scalar_pure_0(args,out,NULL)\n");

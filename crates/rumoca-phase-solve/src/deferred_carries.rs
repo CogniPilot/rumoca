@@ -14,9 +14,9 @@ use rumoca_ir_solve::{
 };
 use serde::Serialize;
 
-/// A guarded fold initially reads an immutable argument. Its first continuing
-/// pass copies that argument into the usual private carry. If the fold never
-/// continues, its consumers read the original argument through the same view.
+/// A guarded fold initially reads an immutable argument. The private carry
+/// normally materializes before its first continuing pass. A retained route
+/// can keep borrowing until the transition publishes a replacement.
 #[derive(Debug, Default, Serialize)]
 pub struct DeferredFoldCarries {
     folds: BTreeMap<usize, Vec<usize>>,
@@ -84,7 +84,7 @@ impl SolveVisitor for CarryCollector {
     fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
         walk_typed_program(self, program)?;
         let mut proof = prove_deferred_fold_carries(program);
-        proof.retained = retained::prove_folds(program, &self.0);
+        proof.retained = retained::prove_folds(program, &proof.folds, &self.0);
         if !proof.folds().is_empty() || !proof.retained().is_empty() {
             self.0.insert(std::ptr::from_ref(program).addr(), proof);
         }
