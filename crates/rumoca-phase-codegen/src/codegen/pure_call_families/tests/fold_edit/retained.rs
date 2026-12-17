@@ -203,17 +203,30 @@ fn after_branch<'a>(
     )?[0])
 }
 
+#[derive(Clone, Copy)]
+enum CarryRead {
+    Completed,
+    PreviousAfterBranch,
+    PreviousInsideArm,
+}
+
 #[test]
 fn retained_branch_publishes_directly_only_after_the_old_matrix_is_dead() {
-    for late_read in [false, true] {
-        let table = direct_result_fixture(late_read);
+    for read in [
+        CarryRead::Completed,
+        CarryRead::PreviousAfterBranch,
+        CarryRead::PreviousInsideArm,
+    ] {
+        let direct = matches!(read, CarryRead::Completed);
+        let late_inside = matches!(read, CarryRead::PreviousInsideArm);
+        let table = direct_result_fixture(read);
         let body = table.owners()[0].body();
         let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
         let retained = plan.private_staged_host(body).unwrap().retained();
         let route = serde_json::to_value(retained.values().next().unwrap()).unwrap();
         assert_eq!(
             route["transition"]["publication"].is_object(),
-            !late_read,
+            direct,
             "{route}"
         );
 
@@ -228,7 +241,8 @@ fn retained_branch_publishes_directly_only_after_the_old_matrix_is_dead() {
             .unwrap()
             .render(minijinja::context! { table => families.owners_value() })
             .unwrap();
-        let observed = if late_read { 1 } else { 2 };
+        let observed = if direct { 2 } else { 1 };
+        let check_fault = usize::from(!late_inside);
         source.push_str(&format!(
             r#"
 int main(void) {{
@@ -239,11 +253,13 @@ int main(void) {{
     update=0;
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
     assert(out[0]==8 && out[1]==9 && out[2]==10 && out[3]==8);
-    update=1;
-    probe=4;
-    for (size_t k=0;k<4;++k) out[k]=91;
-    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
-    for (size_t k=0;k<4;++k) assert(out[k]==91);
+    if ({check_fault}) {{
+        update=1;
+        probe=4;
+        for (size_t k=0;k<4;++k) out[k]=91;
+        assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+        for (size_t k=0;k<4;++k) assert(out[k]==91);
+    }}
     assert(seed[0]==8 && seed[1]==9 && seed[2]==10);
     return 0;
 }}
@@ -256,7 +272,7 @@ int main(void) {{
     }
 }
 
-fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
+fn direct_result_fixture(read: CarryRead) -> solve::SolvePureCallTable {
     let at = span(1820);
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
@@ -286,7 +302,7 @@ fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
                         r.store(out[0], more, at)
                     },
                     |r, carries, captures, binders, out| {
-                        direct_result_pass(r, carries, captures, binders, out, late_read)
+                        direct_result_pass(r, carries, captures, binders, out, read)
                     },
                 )?;
                 let result = choose(b, update, values[0], values[0])?;
@@ -305,35 +321,69 @@ fn direct_result_pass<'a>(
     captures: &[solve::ProgramSlot<'a>],
     binders: &[solve::ProgramSlot<'a>],
     out: &[solve::ProgramSlot<'a>],
-    late_read: bool,
+    read: CarryRead,
 ) -> Result<(), SolveProgramConstructionError> {
     let at = span(1820);
     let old = r.load(carries[0], at)?;
     let update = r.load(captures[0], at)?;
     let pass = r.load(binders[0], at)?;
     let value = r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
-    let replacement = r.fill(value, vec![3], at)?;
-    let next = r.conditional(
-        update,
-        &[old, old, replacement],
-        vec![vector()],
-        at,
-        |r, input, out| {
-            let replacement = r.load(input[2], at)?;
-            r.store(out[0], replacement, at)
-        },
-        |r, input, out| {
-            let unchanged = r.load(input[1], at)?;
-            r.store(out[0], unchanged, at)
-        },
-    )?[0];
+    let next = select_carry_result(r, update, old, value, read)?;
+    if matches!(read, CarryRead::PreviousInsideArm) {
+        r.store(out[0], next[0], at)?;
+        return r.store(out[1], next[1], at);
+    }
+
     let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
     let probe = r.load(captures[1], at)?;
     let first = r.compare(SolveCompareOperator::Equal, pass, one, at)?;
     let index = r.select(first, one, probe, at)?;
-    let sample = after_branch(r, if late_read { old } else { next }, index)?;
-    r.store(out[0], next, at)?;
+    let observed = if matches!(read, CarryRead::PreviousAfterBranch) {
+        old
+    } else {
+        next[0]
+    };
+    let sample = after_branch(r, observed, index)?;
+    r.store(out[0], next[0], at)?;
     r.store(out[1], sample, at)
+}
+
+fn select_carry_result<'a>(
+    b: &mut TypedProgramBuilder<'a>,
+    update: ProgramRegister<'a>,
+    old: ProgramRegister<'a>,
+    pass_value: ProgramRegister<'a>,
+    read: CarryRead,
+) -> Result<Vec<ProgramRegister<'a>>, SolveProgramConstructionError> {
+    let at = span(1820);
+    let negative = b.unary(SolveUnaryOperator::Negate, pass_value, at)?;
+    let replacement = b.fill(negative, vec![3], at)?;
+    let real = SolveValueType::scalar(SolveScalarType::real(profile()));
+    b.conditional(
+        update,
+        &[old, old, replacement],
+        vec![vector(), real],
+        at,
+        |r, input, out| {
+            let replacement = r.load(input[2], at)?;
+            let next = r.unary(SolveUnaryOperator::Negate, replacement, at)?;
+            let sample = if matches!(read, CarryRead::PreviousInsideArm) {
+                let old = r.load(input[1], at)?;
+                r.project_element(old, vec![0], at)?
+            } else {
+                r.constant(SolveValue::real(profile(), 0.0), at)?
+            };
+            r.store(out[0], next, at)?;
+            r.store(out[1], sample, at)
+        },
+        |r, input, out| {
+            let unchanged = r.load(input[1], at)?;
+            let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
+            let sample = after_branch(r, unchanged, one)?;
+            r.store(out[0], unchanged, at)?;
+            r.store(out[1], sample, at)
+        },
+    )
 }
 
 #[test]
