@@ -349,8 +349,9 @@ int main(void) {
     const double* args[]={original};
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
     assert(memcmp(out,(double[]){9,3,9,9,0},sizeof(out))==0);
+    for (size_t i=0; i<5; ++i) out[i]=(double)(31+i);
     assert(rumoca_scalar_pure_1(args,out,NULL)==1);
-    assert(memcmp(out,(double[]){9,3,9,9,0},sizeof(out))==0);
+    assert(memcmp(out,(double[]){31,32,33,34,35},sizeof(out))==0);
     assert(rumoca_scalar_pure_2(args,out,NULL)==0);
     assert(memcmp(out,(double[]){9,3,9,9,7},sizeof(out))==0);
     assert(memcmp(original,(double[]){2,3,5,7},sizeof(original))==0);
