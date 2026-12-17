@@ -1,0 +1,158 @@
+//! Publish consumed carries through exact conditional destinations and checked updates.
+
+use rumoca_ir_solve::{
+    SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, TypedProgram,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{argument, result_slot};
+
+#[derive(Debug, Default, Serialize)]
+pub(super) struct Publication {
+    registers: BTreeMap<usize, usize>,
+    branches: BTreeMap<usize, Arms>,
+    stores: BTreeSet<usize>,
+    outputs: BTreeSet<usize>,
+    updates: BTreeSet<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct Arms {
+    yes: Publication,
+    chain: Vec<Publication>,
+    no: Publication,
+}
+
+impl Publication {
+    fn merge(&mut self, other: Self) {
+        self.registers.extend(other.registers);
+        self.stores.extend(other.stores);
+        self.outputs.extend(other.outputs);
+        self.updates.extend(other.updates);
+        for (operation, incoming) in other.branches {
+            match self.branches.entry(operation) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(incoming);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let current = entry.get_mut();
+                    current.yes.merge(incoming.yes);
+                    current.no.merge(incoming.no);
+                    for (arm, other) in current.chain.iter_mut().zip(incoming.chain) {
+                        arm.merge(other);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    Result(usize),
+    Argument(usize),
+}
+
+impl Input {
+    fn matches(self, body: &TypedProgram, register: SolveRegisterId) -> bool {
+        match self {
+            Self::Result(result) => register.index() == result,
+            Self::Argument(input) => {
+                let home = body.storage_plan().aliases().registers()[register.index()];
+                matches!(home, Home::InputSlot { slot } if argument(body, slot) == Some(input))
+            }
+        }
+    }
+}
+
+pub(super) fn prepare(
+    body: &TypedProgram,
+    consumed: &BTreeMap<usize, usize>,
+) -> Option<Publication> {
+    let mut plan = Publication::default();
+    for (&register, &output) in consumed {
+        if let Some(publication) = prove(body, output, Input::Result(register)) {
+            plan.merge(publication);
+        }
+    }
+    (!plan.outputs.is_empty()).then_some(plan)
+}
+
+fn prove(body: &TypedProgram, output: usize, source: Input) -> Option<Publication> {
+    if !body.assigned_state_inputs().is_empty()
+        || !body.assigned_state_outputs().is_empty()
+        || body.runtime_tensor_count() != 0
+    {
+        return None;
+    }
+    let (result, writer) = result_slot(body, output)?;
+    let mut plan = Publication::default();
+    let operation = body.operations()[writer].operation();
+    match operation {
+        Op::Load { slot, .. } if matches!(source, Input::Argument(input) if argument(body, slot.index()) == Some(input)) =>
+            {}
+        Op::Conditional { .. } => {
+            let branches = conditional(body, writer, result.source, source)?;
+            plan.branches.insert(writer, branches);
+            plan.registers.insert(result.source, output);
+        }
+        Op::UpdateElement { aggregate, .. }
+        | Op::UpdateSlice { aggregate, .. }
+        | Op::UpdateView { aggregate, .. } => {
+            if !source.matches(body, *aggregate) || !exclusive_use(body, writer, source) {
+                return None;
+            }
+            plan.updates.insert(writer);
+            plan.registers.insert(result.source, output);
+        }
+        _ => return None,
+    }
+    plan.outputs.insert(output);
+    plan.stores.insert(result.store);
+    Some(plan)
+}
+
+fn conditional(body: &TypedProgram, writer: usize, result: usize, source: Input) -> Option<Arms> {
+    let Op::Conditional {
+        captures,
+        destinations,
+        if_true,
+        else_ifs,
+        otherwise,
+        ..
+    } = body.operations()[writer].operation()
+    else {
+        return None;
+    };
+    if !exclusive_use(body, writer, source) {
+        return None;
+    }
+    let argument = captures.iter().position(|&reg| source.matches(body, reg))?;
+    let output = destinations.iter().position(|reg| reg.index() == result)?;
+    let child = |body| prove(body, output, Input::Argument(argument));
+    Some(Arms {
+        yes: child(if_true.body())?,
+        chain: else_ifs
+            .iter()
+            .map(|arm| {
+                arm.guard_is_transparent().then_some(())?;
+                child(arm.body().body())
+            })
+            .collect::<Option<_>>()?,
+        no: child(otherwise.body())?,
+    })
+}
+
+fn exclusive_use(body: &TypedProgram, writer: usize, source: Input) -> bool {
+    body.operations()
+        .iter()
+        .enumerate()
+        .all(|(ordinal, entry)| {
+            let mut reads = 0;
+            entry
+                .operation()
+                .visit_input_registers(|reg| reads += usize::from(source.matches(body, reg)));
+            reads == usize::from(ordinal == writer)
+        })
+}

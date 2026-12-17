@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod consuming;
+mod publication;
 
 #[derive(Debug, Serialize)]
 pub struct RetainedFold {
@@ -32,6 +33,8 @@ struct Region {
     outputs: BTreeMap<usize, usize>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     consumed_deferred: BTreeMap<usize, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publication: Option<publication::Publication>,
 }
 
 impl Region {
@@ -53,6 +56,7 @@ impl Region {
             stores,
             outputs,
             consumed_deferred: BTreeMap::new(),
+            publication: None,
         }
     }
 
@@ -224,6 +228,7 @@ fn prove_fold(
         }
     }
     transition.consumed_deferred = consuming::prepare(enclosing, operation, deferred, &consumable);
+    transition.publication = publication::prepare(body, &transition.consumed_deferred);
     Some(RetainedFold {
         carries,
         borrowed,
