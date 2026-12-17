@@ -18,7 +18,6 @@ struct PreparedCalls<'a, 'table> {
     deferred: Option<&'a PreparedDeferredCarries<'table>>,
     grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     portable: bool,
-    checked_status: bool,
     packed: Arc<PackedCallPaths>,
 }
 
@@ -102,7 +101,6 @@ struct ScalarDemands<'a> {
     symbols: &'a [u32],
     fixed: &'a BTreeMap<usize, bool>,
     packed: &'a PackedCallPaths,
-    checked_status: bool,
 }
 
 impl SolveVisitor for ScalarDemands<'_> {
@@ -113,11 +111,7 @@ impl SolveVisitor for ScalarDemands<'_> {
         _: solve::LinearOpSliceKind,
         ops: &[solve::LinearOp],
     ) -> Result<(), Infallible> {
-        let demands = if self.checked_status {
-            status_call_demands::scalar_demands(ops)
-        } else {
-            solve::ScalarCallDemand::in_program(ops)
-        };
+        let demands = status_call_demands::scalar_demands(ops);
         let booleans = solve::ScalarBooleanCall::with_demands(ops, &demands);
         self.values.extend(demands.values().map(|call| {
             (
@@ -217,7 +211,6 @@ impl PureCallFamilies {
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
                 portable,
-                checked_status: true,
                 packed: Arc::new(packed.unwrap_or_default()),
             },
         )
@@ -240,7 +233,6 @@ impl PureCallFamilies {
             symbols: &families.symbols,
             fixed,
             packed: &families.packed,
-            checked_status: prepared.checked_status,
         };
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
@@ -296,7 +288,6 @@ impl PureCallFamilies {
                 .deferred
                 .is_some()
                 .then(|| rumoca_phase_solve::staged_outputs::PreparedStagedOutputs::new(table)),
-            checked_status: prepared.checked_status,
         };
         let mut entries = bound;
         for (owner, directional, observation, reads) in scalar {

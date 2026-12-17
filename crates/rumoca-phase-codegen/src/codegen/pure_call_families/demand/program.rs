@@ -24,7 +24,6 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
-    pub(super) checked_status: bool,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -738,8 +737,8 @@ impl<'table> Entry<'_, 'table> {
         }
         let reads_value =
             |index: usize| live.needs(destinations[index]) && !borrowed_output(view, index);
-        let status_owner = (self.linker.checked_status && !self.directional)
-            .then(|| &self.linker.table.owners()[owner.index() as usize]);
+        let status_owner =
+            (!self.directional).then(|| &self.linker.table.owners()[owner.index() as usize]);
         let result_demand = status_call_demands::typed_value_demand(
             outputs,
             reads_value,
