@@ -16,11 +16,12 @@
 //!
 //! - its root is a load of the carried input that the C serves by naming the
 //!   carry, of the carry's exact type;
-//! - each link is an `update_element` of the previous one, of the same type,
-//!   whose result is ordinary storage of its own (not named in place,
-//!   forwarded, printed at its use, or already in another register's storage
-//!   other than the first link's), and the last link is the output's one
-//!   store.
+//! - each link is an `update_element` of the previous one, or an inner fold
+//!   seeded from the previous one (its carry `k` starts from it and its
+//!   output `k` is the link), of the same type, whose result is ordinary
+//!   storage of its own (not named in place, forwarded, printed at its use,
+//!   or already in another register's storage other than the first link's),
+//!   and the last link is the output's one store.
 //!
 //! The fold then keeps the chain only if its reads print in time (see
 //! [`solve::TypedProgramBuilder::retain_fold_homes`]): no read of a link
@@ -28,8 +29,9 @@
 //! input after the first update.
 //!
 //! An element update checks its coordinates before it writes, so a fault
-//! leaves the earlier cells of the carry as they were; the carry is private
-//! to the fold, so no fault or publication observes the partly written carry.
+//! leaves the earlier cells of the carry as they were; an inner fold kept in
+//! the carry writes it pass by pass the same way. The carry is private to the
+//! fold, so no fault or publication observes the partly written carry.
 
 use rumoca_ir_solve as solve;
 use solve::{
@@ -51,10 +53,12 @@ fn homes(transition: &TypedProgram) -> Vec<Option<SolveFoldHome>> {
         .filter(|slot| slot.storage() == SolveStorageClass::Output)
         .map(solve::SolveSlot::value_type)
         .collect();
-    let updates = transition
-        .operations()
-        .iter()
-        .any(|issued| matches!(issued.operation(), SolveOperation::UpdateElement { .. }));
+    let updates = transition.operations().iter().any(|issued| {
+        matches!(
+            issued.operation(),
+            SolveOperation::UpdateElement { .. } | SolveOperation::Fold { .. }
+        )
+    });
     let facts = updates.then(|| transition.print_facts()).flatten();
     outputs
         .iter()
@@ -135,6 +139,16 @@ impl Transition<'_> {
                     result = *aggregate;
                     consumer = producer;
                 }
+                SolveOperation::Fold {
+                    destinations,
+                    initial,
+                    ..
+                } if ordinary(result) => {
+                    let carry = destinations.iter().position(|output| *output == result)?;
+                    links.push((producer, result));
+                    result = *initial.get(carry)?;
+                    consumer = producer;
+                }
                 SolveOperation::Load {
                     slot: read,
                     destination,
@@ -167,3 +181,5 @@ impl Transition<'_> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod nested_tests;

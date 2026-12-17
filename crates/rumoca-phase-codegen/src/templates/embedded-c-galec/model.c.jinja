@@ -482,11 +482,14 @@ rumoca_galec_offset = rumoca_galec_offset * {{ dims[loop.index0] }}u + (rumoca_g
 {%- for capture in op.captures -%}{%- set names.captured = names.captured + [rn(prog, P, capture, mode, inputs, outputs)] -%}{%- endfor -%}
 {#- A binder Solve places in the fold's scope (`binder_local`) is a C local there. -#}
 {%- for binder in op.domain.binders -%}{%- set names.binders = names.binders + [(child | replace("ctx->", "") if op.binder_local is defined and op.binder_local[loop.index0] else child) ~ "b" ~ loop.index0] -%}{%- endfor %}
+{#- A carry Solve seeds in its own storage (`seeded`) has no seed copy. -#}
 {% for destination in op.destinations -%}
+{% if not (op.seeded is defined and op.seeded[loop.index0]) -%}
 {%- set ty = prog.register_types[destination] -%}
 {% call each(ty) -%}
 {{ rn(prog, P, destination, mode, inputs, outputs) }}{{ ix(ty) }} = {{ rn(prog, P, op.initial[loop.index0], mode, inputs, outputs) }}{{ ix(ty) }};
 {% endcall %}
+{% endif -%}
 {% endfor -%}
 {% for binder in op.domain.binders -%}
 {% if op.binder_local is defined and op.binder_local[loop.index0] -%}

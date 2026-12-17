@@ -50,6 +50,15 @@ impl SolvePrintFacts<'_> {
         set(&self.layout.alias_of, register).is_some()
     }
 
+    /// Whether the fold at `operation` keeps its carried output `output` in
+    /// its own storage (written in place, its update chain there).
+    #[must_use]
+    pub fn fold_keeps_home(&self, operation: usize, output: usize) -> bool {
+        self.layout
+            .storage_layout
+            .fold_keeps_home(operation, output)
+    }
+
     /// Whether the C forwards `register` to another register's storage.
     #[must_use]
     pub fn forwarded(&self, register: SolveRegisterId) -> bool {

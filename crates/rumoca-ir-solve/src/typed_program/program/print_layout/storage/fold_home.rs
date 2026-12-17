@@ -19,10 +19,14 @@
 //! carry is private to the fold (it is neither a slot nor shared with an
 //! initial value or capture), so no fault or publication observes the partly
 //! written carry.
+//!
+//! A link may be an inner fold seeded from the previous link (checked with the
+//! chain): its carry then is the outer carry's storage, so its seed copy would
+//! copy the carry onto itself and is not printed ([`FoldHome::seeded`]).
 
 use serde::Serialize;
 
-use super::super::super::{SolveFoldHome, TypedProgram};
+use super::super::super::{SolveFoldHome, SolveOperation, TypedProgram};
 use super::fold_scalar::{output_slot, single_store};
 
 /// For one carried output written in place: the transition registers that
@@ -36,6 +40,9 @@ pub(in crate::typed_program::program) struct FoldHome {
     /// The output store of the last link, which writes the carry back to
     /// itself.
     store: usize,
+    /// The inner fold links, as (operation, carry): each fold's seed of that
+    /// carry is the carry itself.
+    seeded: Box<[(usize, usize)]>,
 }
 
 impl FoldHome {
@@ -53,6 +60,12 @@ impl FoldHome {
     pub(super) fn store(&self) -> usize {
         self.store
     }
+
+    /// The inner fold links whose seed copy is the carry onto itself, as
+    /// (transition operation, carry).
+    pub(super) fn seeded(&self) -> &[(usize, usize)] {
+        &self.seeded
+    }
 }
 
 /// The home of carried output `output` of `transition` that lowering issued
@@ -64,7 +77,24 @@ pub(super) fn of(
 ) -> Option<FoldHome> {
     let slot = output_slot(transition, output)?;
     let (store, _) = single_store(transition, slot.id().index())?;
+    let seeded =
+        issued
+            .registers()
+            .iter()
+            .filter_map(|register| {
+                transition.operations().iter().enumerate().find_map(
+                    |(index, spanned)| match spanned.operation() {
+                        SolveOperation::Fold { destinations, .. } => destinations
+                            .iter()
+                            .position(|destination| destination == register)
+                            .map(|carry| (index, carry)),
+                        _ => None,
+                    },
+                )
+            })
+            .collect();
     Some(FoldHome {
+        seeded,
         root: issued.root().index(),
         registers: issued
             .registers()

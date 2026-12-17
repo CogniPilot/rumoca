@@ -73,6 +73,11 @@ pub(in crate::typed_program::program) struct StorageLayout {
     /// `same_as` table, in which each homed register names the carry's
     /// storage (see [`fold_transition_same_as`]).
     fold_transition_same_as: Box<[Option<SameAs>]>,
+    /// Per operation: for a fold with [`fold_homes`], the inner folds of its
+    /// transition seeded from the carry in the carry's own storage, as
+    /// (transition operation, carry): their seed copy is not printed (see
+    /// [`fold_home`]).
+    fold_transition_seeded: Box<[Option<Box<[(usize, usize)]>>]>,
     /// Per operation: for a fold, per binder axis, whether the binder is a C
     /// local of the fold's own scope instead of a frame member (see
     /// [`fold_binder_local`]).
@@ -129,6 +134,20 @@ impl StorageLayout {
 impl StorageLayout {
     /// For the fold at `operation`: the transition registers that keep its
     /// carries in their own storage (see [`fold_home`]).
+    /// Whether the fold at `operation` keeps carried output `output` in its
+    /// own storage: written in place, with its update chain there.
+    pub(in crate::typed_program::program) fn fold_keeps_home(
+        &self,
+        operation: usize,
+        output: usize,
+    ) -> bool {
+        self.fold_homes
+            .get(operation)
+            .and_then(Option::as_deref)
+            .and_then(|homes| homes.get(output))
+            .is_some_and(Option::is_some)
+    }
+
     pub(in crate::typed_program::program) fn fold_home_registers(
         &self,
         operation: usize,
@@ -220,6 +239,18 @@ impl StorageLayout {
         let fold_homes = fold_homes(inputs, &fold_in_place);
         let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place, &fold_homes);
         let fold_transition_same_as = fold_transition_same_as(inputs.operations, &fold_homes);
+        let fold_transition_seeded = fold_homes
+            .iter()
+            .map(|homes| {
+                let seeded: Box<[_]> = homes
+                    .as_deref()?
+                    .iter()
+                    .flatten()
+                    .flat_map(|home| home.seeded().iter().copied())
+                    .collect();
+                (!seeded.is_empty()).then_some(seeded)
+            })
+            .collect();
         let fold_binder_local = fold_binder_local(inputs.operations);
         Ok(Self {
             forward_to,
@@ -231,6 +262,7 @@ impl StorageLayout {
             fold_unchanged,
             fold_homes,
             fold_transition_same_as,
+            fold_transition_seeded,
             fold_binder_local,
         })
     }

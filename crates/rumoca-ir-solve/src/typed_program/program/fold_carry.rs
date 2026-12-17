@@ -11,6 +11,15 @@
 //! of the output write to the carried input (the transition consumes the
 //! carry's last read before it writes), and the print layout keeps it only
 //! for a carry the layout writes in place.
+//!
+//! A link is a checked element update of the previous link, or an inner fold
+//! seeded from it: that fold's carry `k` starts from the previous link and its
+//! output `k` is the link. Kept in the carry's storage, the inner fold writes
+//! the carry on every one of its passes, so it is kept only when the inner
+//! fold itself keeps that carry in its own storage (its home was checked when
+//! it was built, so no staging copy writes the outer storage), no capture or
+//! other initial value of it is in the carry's storage (under any register),
+//! and every other read of the chain prints strictly before it starts.
 
 use super::print_layout::{output_slot, single_store};
 use super::{
@@ -111,6 +120,7 @@ fn checked(transition: &TypedProgram, output: usize, home: &SolveFoldHome) -> bo
     );
     let mut previous = home.root;
     let mut links = Vec::with_capacity(home.registers.len());
+    let mut folds = Vec::new();
     for &register in &home.registers {
         match produced_by(register) {
             Some((update, issued))
@@ -122,6 +132,13 @@ fn checked(transition: &TypedProgram, output: usize, home: &SolveFoldHome) -> bo
                     ) =>
             {
                 links.push((update, register));
+            }
+            Some((fold, issued)) if typed(register) => {
+                let Some(carry) = seeded_carry(issued.operation(), register, previous) else {
+                    return false;
+                };
+                links.push((fold, register));
+                folds.push((fold, carry));
             }
             _ => return false,
         }
@@ -135,10 +152,32 @@ fn checked(transition: &TypedProgram, output: usize, home: &SolveFoldHome) -> bo
             program: transition,
             facts: &facts,
             output,
+            folds: &folds,
         };
         order.links_read_in_time(home.root, &links, store)
             && order.other_loads_read_in_time(home.root, &links)
+            && order.folds_keep_their_carry(home.root, &links)
     })
+}
+
+/// For an inner fold link: the carry `k` whose output is `register` and
+/// whose only initial value naming `previous` is its own seed.
+fn seeded_carry(
+    operation: &SolveOperation,
+    register: SolveRegisterId,
+    previous: SolveRegisterId,
+) -> Option<usize> {
+    let SolveOperation::Fold {
+        destinations,
+        initial,
+        ..
+    } = operation
+    else {
+        return None;
+    };
+    let carry = destinations.iter().position(|output| *output == register)?;
+    let seeds = initial.iter().filter(|value| **value == previous).count();
+    (initial.get(carry) == Some(&previous) && seeds == 1).then_some(carry)
 }
 
 /// Where the C prints the reads an issued chain would overwrite.
@@ -146,6 +185,8 @@ struct ReadOrder<'a> {
     program: &'a TypedProgram,
     facts: &'a SolvePrintFacts<'a>,
     output: usize,
+    /// The inner fold links, as (operation, seeded carry).
+    folds: &'a [(usize, usize)],
 }
 
 impl ReadOrder<'_> {
@@ -189,12 +230,70 @@ impl ReadOrder<'_> {
         })
     }
 
+    /// Whether `operation` is an inner fold link, which overwrites the carry
+    /// on every pass from where it starts.
+    fn is_fold(&self, operation: usize) -> bool {
+        self.folds.iter().any(|(fold, _)| *fold == operation)
+    }
+
     /// Whether `reader`, not a conditional, prints no later than the update
-    /// `overwrite` (if any) that overwrites what it reads.
+    /// `overwrite` (if any) that overwrites what it reads: strictly before
+    /// it when `overwrite` is an inner fold.
     fn read_before(&self, reader: usize, overwrite: Option<usize>) -> bool {
         !self.conditional(reader)
-            && overwrite
-                .is_none_or(|update| self.facts.printed_at(reader) <= self.facts.printed_at(update))
+            && overwrite.is_none_or(|update| {
+                let (read, write) = (self.facts.printed_at(reader), self.facts.printed_at(update));
+                if self.is_fold(update) {
+                    read < write
+                } else {
+                    read <= write
+                }
+            })
+    }
+
+    /// Every inner fold link keeps its seeded carry in its own storage, and
+    /// none of its captures or other initial values is in the carry's
+    /// storage: a chain register, a load of the carried input, or a register
+    /// kept in either's storage.
+    fn folds_keep_their_carry(
+        &self,
+        root: SolveRegisterId,
+        links: &[(usize, SolveRegisterId)],
+    ) -> bool {
+        let mut carry: Vec<usize> = std::iter::once(root.index())
+            .chain(links.iter().map(|(_, register)| register.index()))
+            .collect();
+        for issued in self.program.operations() {
+            if let SolveOperation::Load {
+                slot: read,
+                destination,
+            } = issued.operation()
+                && self.carries(*read)
+            {
+                carry.push(destination.index());
+            }
+        }
+        let in_carry = |register: &SolveRegisterId| {
+            carry.contains(&register.index())
+                || self
+                    .facts
+                    .same_as(*register)
+                    .is_some_and(|shared| carry.contains(&shared))
+        };
+        self.folds.iter().all(|&(fold, seeded)| {
+            let SolveOperation::Fold {
+                initial, captures, ..
+            } = self.program.operations()[fold].operation()
+            else {
+                return false;
+            };
+            self.facts.fold_keeps_home(fold, seeded)
+                && !captures.iter().any(in_carry)
+                && initial
+                    .iter()
+                    .enumerate()
+                    .all(|(position, value)| position == seeded || !in_carry(value))
+        })
     }
 
     /// Another load of the carried input reads the carry too: copied, at the
@@ -210,8 +309,17 @@ impl ReadOrder<'_> {
             return false;
         };
         let first_update = facts.printed_at(first);
-        let late =
-            |reader: usize| facts.printed_at(reader) > first_update || self.conditional(reader);
+        // An inner fold writes the carry from where it starts, so a read at
+        // its own position is already late.
+        let strict = self.is_fold(first);
+        let late = |reader: usize| {
+            let at = facts.printed_at(reader);
+            (if strict {
+                at >= first_update
+            } else {
+                at > first_update
+            }) || self.conditional(reader)
+        };
         self.program
             .operations()
             .iter()
@@ -221,9 +329,12 @@ impl ReadOrder<'_> {
                     slot: read,
                     destination,
                 } if *destination != root && self.carries(*read) => {
-                    facts.printed_at(index) <= first_update
-                        && !(facts.named_in_place(*destination)
-                            && facts.printed_readers(*destination).iter().any(|&r| late(r)))
+                    (if strict {
+                        facts.printed_at(index) < first_update
+                    } else {
+                        facts.printed_at(index) <= first_update
+                    }) && !(facts.named_in_place(*destination)
+                        && facts.printed_readers(*destination).iter().any(|&r| late(r)))
                 }
                 _ => true,
             })
