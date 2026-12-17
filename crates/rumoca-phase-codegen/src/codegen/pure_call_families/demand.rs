@@ -27,6 +27,7 @@ pub(super) struct Demand {
     directional: bool,
     reads: Vec<bool>,
     constant_booleans: Vec<solve::SolveBooleanInput>,
+    prefix_context: Option<usize>,
 }
 
 impl Demand {
@@ -34,6 +35,9 @@ impl Demand {
         let mut symbol = format!("{}{}", self.family, demand_suffix(&self.reads));
         for binding in &self.constant_booleans {
             let _ = write!(symbol, "_b{}_{}", binding.input, u8::from(binding.value));
+        }
+        if let Some(context) = self.prefix_context {
+            let _ = write!(symbol, "_prefix{context}");
         }
         symbol
     }
@@ -57,6 +61,7 @@ impl Demand {
             directional: call.directional(),
             reads: call.output_reads(),
             constant_booleans,
+            prefix_context: None,
         })
     }
 }
@@ -198,6 +203,7 @@ impl PureCallFamilies {
                 directional,
                 reads,
                 constant_booleans: Vec::new(),
+                prefix_context: None,
             };
             entries.insert((demand, observation));
         }

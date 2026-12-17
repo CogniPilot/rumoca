@@ -50,6 +50,7 @@ impl Linker<'_, '_> {
             directional,
             pending,
             deferred: self.deferred,
+            prefix_context: None,
         };
         for view in views {
             let family = view["id"]
@@ -78,6 +79,7 @@ impl Linker<'_, '_> {
             directional: demand.directional,
             pending,
             deferred: self.deferred,
+            prefix_context: demand.prefix_context,
         };
         let (body, outputs) = entry.interface(demand.family)?;
         if demand.reads.len() != outputs.len() {
@@ -135,6 +137,7 @@ struct Entry<'a, 'table> {
     directional: bool,
     pending: &'a mut BTreeSet<Demand>,
     deferred: Option<&'a PreparedDeferredCarries<'a>>,
+    prefix_context: Option<usize>,
 }
 
 impl<'table> Entry<'_, 'table> {
@@ -248,20 +251,48 @@ impl<'table> Entry<'_, 'table> {
             let literals = constant_booleans
                 .remove(&index)
                 .ok_or_else(|| CodegenError::template("missing typed Boolean call facts"))?;
-            if !self.directional
-                && let Some(plan) = self.linker.grouped_prefix
-                && let Some(call) = plan.get(intervals.program(), index)
-            {
-                view["grouped_prefix"] = serde_json::json!({
-                    "arguments": call.arguments(),
-                    "destinations": call.destinations(),
-                    "lanes": call.lanes(),
-                });
+            if self.attach_grouped_prefix(intervals.program(), index, view) {
                 continue;
             }
-            self.call(*owner, destinations, view, &live, literals)?;
+            let context = self.entered_prefix_context(intervals.program(), index);
+            self.call(*owner, destinations, view, &live, literals, context)?;
         }
         Ok(())
+    }
+
+    fn attach_grouped_prefix(
+        &self,
+        body: &solve::TypedProgram,
+        index: usize,
+        view: &mut Json,
+    ) -> bool {
+        if self.directional {
+            return false;
+        }
+        let Some(plan) = self.linker.grouped_prefix else {
+            return false;
+        };
+        let call = plan
+            .get(body, index)
+            .or_else(|| plan.in_context(self.prefix_context?, body, index));
+        let Some(call) = call else { return false };
+        view["grouped_prefix"] = serde_json::json!({
+            "arguments": call.arguments(),
+            "destinations": call.destinations(),
+            "lanes": call.lanes(),
+        });
+        true
+    }
+
+    fn entered_prefix_context(
+        &self,
+        body: &solve::TypedProgram,
+        index: usize,
+    ) -> Option<(usize, u32)> {
+        if self.directional {
+            return None;
+        }
+        self.linker.grouped_prefix?.entered_context(body, index)
     }
 
     fn operation(
@@ -420,6 +451,7 @@ impl<'table> Entry<'_, 'table> {
         view: &mut Json,
         live: &SolveLiveness,
         mut constant_booleans: Vec<solve::SolveBooleanInput>,
+        context: Option<(usize, u32)>,
     ) -> Result<(), CodegenError> {
         let family = self.linker.family(owner.index() as usize)?;
         let (body, outputs) = self.interface(family)?;
@@ -435,8 +467,14 @@ impl<'table> Entry<'_, 'table> {
             directional: self.directional,
             reads,
             constant_booleans,
+            prefix_context: context
+                .filter(|&(_, checked_owner)| checked_owner as usize == family)
+                .map(|(index, _)| index),
         };
-        if demand.reads.contains(&false) || !demand.constant_booleans.is_empty() {
+        if demand.reads.contains(&false)
+            || !demand.constant_booleans.is_empty()
+            || demand.prefix_context.is_some()
+        {
             view["callee_symbol"] = Json::String(demand.symbol());
             view["unread_outputs"] = mask(demand.reads.iter().map(|read| !read));
             self.pending.insert(demand);

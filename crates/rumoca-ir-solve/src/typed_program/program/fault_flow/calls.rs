@@ -16,15 +16,27 @@ impl SolvePureCallTable {
         owner: SolvePureCallOwnerId,
         read: impl FnOnce(SolveIntegerIntervals<'_>) -> T,
     ) -> Option<T> {
+        self.with_primal_intervals_for_inputs(owner, &[], read)
+    }
+
+    /// Read a primal owner's interval facts conditional on its supplied scalar
+    /// Integer input bounds. The caller must establish those bounds for the
+    /// exact invocation before applying any of the resulting facts.
+    pub fn with_primal_intervals_for_inputs<T>(
+        &self,
+        owner: SolvePureCallOwnerId,
+        inputs: &[Option<super::SolveIntegerInterval>],
+        read: impl FnOnce(SolveIntegerIntervals<'_>) -> T,
+    ) -> Option<T> {
         let body = self.owner(owner)?.body();
-        if !has_integer_call(body) {
+        if inputs.is_empty() && !has_integer_call(body) {
             return Some(read(body.integer_intervals()));
         }
         let flow = FaultFlow::linked(
             body.operations(),
             body.register_types(),
             body.slots(),
-            &[],
+            inputs,
             Some(self),
         );
         Some(read(SolveIntegerIntervals { body, flow: &flow }))

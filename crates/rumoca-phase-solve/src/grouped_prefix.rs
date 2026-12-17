@@ -8,6 +8,8 @@ use rumoca_ir_solve::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 
+mod context;
+
 const LANES: u32 = 4;
 const MAX_GROUPS: u32 = 8;
 
@@ -15,6 +17,7 @@ const MAX_GROUPS: u32 = 8;
 /// grouped product and every predicate publishes true.
 pub struct GroupedPrefixCalls<'table> {
     sites: BTreeMap<usize, BTreeSet<usize>>,
+    contexts: context::Contexts,
     source: PhantomData<&'table SolvePureCallTable>,
 }
 
@@ -52,6 +55,28 @@ impl GroupedPrefixCalls<'_> {
         {
             return None;
         }
+        Self::call(body, operation)
+    }
+
+    /// The specialization of the exact callee justified at this invocation.
+    pub fn entered_context(&self, body: &TypedProgram, operation: usize) -> Option<(usize, u32)> {
+        self.contexts.entered(body, operation)
+    }
+
+    /// A grouped prefix certified by the caller for its callee's root body.
+    pub fn in_context<'body>(
+        &self,
+        context: usize,
+        body: &'body TypedProgram,
+        operation: usize,
+    ) -> Option<GroupedPrefixCall<'body>> {
+        self.contexts
+            .contains(context, body, operation)
+            .then_some(())?;
+        Self::call(body, operation)
+    }
+
+    fn call(body: &TypedProgram, operation: usize) -> Option<GroupedPrefixCall<'_>> {
         let SolveOperation::Call {
             arguments,
             destinations,
@@ -72,6 +97,7 @@ impl GroupedPrefixCalls<'_> {
 pub fn prepare_grouped_prefix_calls(table: &SolvePureCallTable) -> GroupedPrefixCalls<'_> {
     let mut plan = GroupedPrefixCalls {
         sites: BTreeMap::new(),
+        contexts: context::Contexts::default(),
         source: PhantomData,
     };
     if table.arithmetic().real_format() != SolveRealFormat::Binary64 {
@@ -85,11 +111,13 @@ pub fn prepare_grouped_prefix_calls(table: &SolvePureCallTable) -> GroupedPrefix
     if limits.is_empty() {
         return plan;
     }
+    let mut discovery = context::Discovery::new(table, &limits);
     for owner in table.owners() {
         table.with_primal_intervals(owner.id(), |intervals| {
-            collect_calls(intervals, &limits, &mut plan.sites);
+            collect_calls(intervals, &limits, &mut plan.sites, &mut discovery);
         });
     }
+    plan.contexts = discovery.finish();
     plan
 }
 
@@ -97,25 +125,12 @@ fn collect_calls(
     intervals: SolveIntegerIntervals<'_>,
     limits: &BTreeMap<u32, i64>,
     sites: &mut BTreeMap<usize, BTreeSet<usize>>,
+    discovery: &mut context::Discovery<'_>,
 ) {
     for (ordinal, operation) in intervals.program().operations().iter().enumerate() {
-        if let SolveOperation::Call {
-            owner,
-            arguments,
-            state_arguments,
-            state_destinations,
-            runtime_arguments,
-            runtime_destinations,
-            ..
-        } = operation.operation()
-            && state_arguments.is_empty()
-            && state_destinations.is_empty()
-            && runtime_arguments.is_empty()
-            && runtime_destinations.is_empty()
-            && let [_, _, count, _] = &**arguments
-            && let Some(&limit) = limits.get(&owner.index())
+        if let Some((count, limit)) = prefix_count(operation.operation(), limits)
             && intervals
-                .register(*count)
+                .register(count)
                 .is_some_and(|interval| interval.within(0, limit))
         {
             sites
@@ -123,10 +138,38 @@ fn collect_calls(
                 .or_default()
                 .insert(ordinal);
         }
+        discovery.entered_call(intervals, ordinal, operation.operation());
         for region in intervals.regions(ordinal).into_iter().flatten() {
-            collect_calls(region, limits, sites);
+            collect_calls(region, limits, sites, discovery);
         }
     }
+}
+
+fn prefix_count(
+    operation: &SolveOperation,
+    limits: &BTreeMap<u32, i64>,
+) -> Option<(SolveRegisterId, i64)> {
+    let SolveOperation::Call {
+        owner,
+        arguments,
+        state_arguments,
+        state_destinations,
+        runtime_arguments,
+        runtime_destinations,
+        ..
+    } = operation
+    else {
+        return None;
+    };
+    let [_, _, count, _] = arguments.as_ref() else {
+        return None;
+    };
+    (state_arguments.is_empty()
+        && state_destinations.is_empty()
+        && runtime_arguments.is_empty()
+        && runtime_destinations.is_empty())
+    .then_some(())?;
+    Some((*count, *limits.get(&owner.index())?))
 }
 
 fn validate_owner(table: &SolvePureCallTable, owner: &SolvePureCallOwner) -> Option<i64> {

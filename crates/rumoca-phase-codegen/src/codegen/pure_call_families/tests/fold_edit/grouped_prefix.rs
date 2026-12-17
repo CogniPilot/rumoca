@@ -81,11 +81,17 @@ fn grouped_dot(table: &mut Builder, body: Body) -> Owner {
     )
 }
 
-fn caller(table: &mut Builder, callee: solve::SolvePureCallOwnerId, groups: i64) -> Owner {
-    let base = 1901 + u64::try_from(groups).unwrap();
+fn caller(
+    table: &mut Builder,
+    callee: solve::SolvePureCallOwnerId,
+    groups: Option<i64>,
+    base: u64,
+) -> Owner {
     let at = span(1901);
     let mut inputs = input_types();
-    inputs.remove(2);
+    if groups.is_some() {
+        inputs.remove(2);
+    }
     table.add_owner(
         identity(base),
         inputs,
@@ -94,12 +100,23 @@ fn caller(table: &mut Builder, callee: solve::SolvePureCallOwnerId, groups: i64)
         |b, input, output| {
             let left = b.load(input[0], at)?;
             let right = b.load(input[1], at)?;
-            let count = b.constant(SolveValue::integer(profile(), groups).unwrap(), at)?;
-            let start = b.load(input[2], at)?;
+            let (count, start) = if let Some(groups) = groups {
+                (
+                    b.constant(SolveValue::integer(profile(), groups).unwrap(), at)?,
+                    b.load(input[2], at)?,
+                )
+            } else {
+                (b.load(input[2], at)?, b.load(input[3], at)?)
+            };
             let call = b.emit_call(callee, &[left, right, count, start], at)?;
             let assertion = b.assertion_output(1, at)?;
             b.forward_assertion(&call, 1, assertion, at)?;
-            b.store(output[0], call.registers()[0], at)?;
+            let mut result = call.registers()[0];
+            if groups.is_none() {
+                let one = b.constant(SolveValue::real(profile(), 1.0), at)?;
+                result = b.binary(Binary::Add, result, one, at)?;
+            }
+            b.store(output[0], result, at)?;
             b.store(output[1], call.registers()[1], at)
         },
     )
@@ -108,8 +125,11 @@ fn caller(table: &mut Builder, callee: solve::SolvePureCallOwnerId, groups: i64)
 fn emitted_source(body: Body) -> String {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
         let dot = grouped_dot(table, body)?;
-        caller(table, dot, 1)?;
-        caller(table, dot, 2)?;
+        caller(table, dot, Some(1), 1901)?;
+        caller(table, dot, Some(2), 1902)?;
+        let wrapper = caller(table, dot, None, 1903)?;
+        caller(table, wrapper, Some(1), 1904)?;
+        caller(table, wrapper, Some(2), 1905)?;
         Ok(())
     })
     .unwrap();
@@ -128,7 +148,8 @@ fn emitted_source(body: Body) -> String {
 #[test]
 fn grouped_prefix_keeps_lane_order_zero_sign_and_generic_faults() {
     let mut source = emitted_source(Body::Ordered);
-    assert_eq!(source.matches("double lanes[4]").count(), 1);
+    assert_eq!(source.matches("double lanes[4]").count(), 2);
+    assert!(source.contains("_prefix0("));
     assert!(!emitted_source(Body::DifferentPairs).contains("double lanes[4]"));
     assert!(!emitted_source(Body::FailsAtOne).contains("double lanes[4]"));
     source.push_str(
@@ -154,6 +175,9 @@ int main(void) {
     assert(rumoca_pure_1(in, out, &observer) == 0 && result == 2.0 && observed == 0);
     valid = false;
     assert(rumoca_pure_2(in, out, &observer) == 2 && result == 2.0 && !valid && observed == 1);
+    assert(rumoca_pure_4(in, out, &observer) == 0 && result == 3.0 && valid && observed == 1);
+    valid = false;
+    assert(rumoca_pure_5(in, out, &observer) == 2 && result == 3.0 && !valid && observed == 2);
     return 0;
 }
 "#,
