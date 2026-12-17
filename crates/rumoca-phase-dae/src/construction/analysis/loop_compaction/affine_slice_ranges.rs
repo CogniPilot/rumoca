@@ -8,9 +8,9 @@
 //! enclosing loop or comprehension index shadows any settled value of its name
 //! (MLS §11.2.2), and every other operand the specialization settles, such as a
 //! protected `constant Integer radius` or `size(rgb, 1)`, folds (MLS §12.2).
-//! The rewrite keeps the original start expression, so the view reads the base
-//! at run time through one compact index map; a slice without such a distance
-//! is left unchanged for the shape proof to refuse.
+//! The rewrite keeps the original start expression, so a moving slice reads
+//! the base at run time through one compact index map. Settled bounds keep
+//! their range, and a slice without a proved distance is left unchanged.
 
 use super::*;
 use crate::construction::function_shapes::exact_range_distance;
@@ -57,6 +57,9 @@ impl AffineSliceRanges {
         start.collect_var_refs(&mut references);
         end.collect_var_refs(&mut references);
         if references.is_empty() {
+            return None;
+        }
+        if self.shapes.proven_extent(start).is_some() && self.shapes.proven_extent(end).is_some() {
             return None;
         }
         let step_value = match step.as_deref() {
@@ -181,5 +184,47 @@ impl StatementRewriter for AffineSliceRanges {
             equations: scope.rewrite_statements(equations),
             span: *span,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_size_bound_keeps_the_original_slice_range() {
+        let span = Span::from_offsets(rumoca_core::SourceId::from_source_name("slice"), 0, 14);
+        let integer = |value| Expression::Literal {
+            value: Literal::Integer(value),
+            span,
+        };
+        let size = Expression::BuiltinCall {
+            function: rumoca_core::BuiltinFunction::Size,
+            args: vec![
+                Expression::VarRef {
+                    name: Reference::new("rowStart"),
+                    subscripts: Vec::new(),
+                    span,
+                },
+                integer(1),
+            ],
+            span,
+        };
+        let mut shapes = ShapeEnvironment::with_capacity(1);
+        shapes.insert(VarName::new("rowStart"), vec![21]);
+        let mut pass = AffineSliceRanges::new(&shapes);
+        let subscript = Subscript::Expr {
+            expr: Box::new(Expression::Range {
+                start: Box::new(integer(2)),
+                step: None,
+                end: Box::new(size),
+                span,
+            }),
+            span,
+        };
+        let Subscript::Expr { expr, .. } = pass.rewrite_subscript(&subscript) else {
+            panic!("expected a range subscript");
+        };
+        assert!(matches!(*expr, Expression::Range { .. }));
     }
 }

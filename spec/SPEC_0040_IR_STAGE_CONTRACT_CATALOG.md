@@ -394,6 +394,10 @@ An invocation path may start with runtime inputs and still reach a packed
 operation through a checked owner or region that constructs literal Integer
 tables locally. The phase issues a nested route only after proving the exact
 tables and the selected packed arithmetic on that path.
+The exact values can flow through a checked contiguous slice, Integer fill,
+or elementwise Integer operation when every cell is known and the operation
+succeeds within its issued Integer domain. The phase derives these vector
+facts once for the entered body and reuses them across captured calls.
 
 | Rule | Contract | Owner |
 |---|---|---|

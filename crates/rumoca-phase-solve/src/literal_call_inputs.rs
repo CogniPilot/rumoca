@@ -1,17 +1,17 @@
 //! Carry exact literal Integer vectors across checked invocation boundaries.
 
-use std::collections::BTreeSet;
 use std::iter;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rumoca_ir_solve::{
-    AncestryElimination, CompactPatternLayout, SolveIntegerIntervals, SolveOperation,
-    SolveProgramRegion, SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType,
-    SolveSlotAccess, SolveStorageClass, SolveValueType, TypedProgram,
+    AncestryElimination, CompactPatternLayout, SolveOperation, SolveProgramRegion,
+    SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType, SolveSlotAccess,
+    SolveStorageClass, SolveValueType, TypedProgram,
 };
 
 mod scalar;
 pub use scalar::ScalarLiteralInputs;
+mod vectors;
 
 pub(crate) type IntegerVector = Arc<[i64]>;
 
@@ -23,6 +23,7 @@ pub struct LiteralCallInputs<'table> {
     owner: SolvePureCallOwnerId,
     body: &'table TypedProgram,
     inputs: Vec<Option<IntegerVector>>,
+    vectors: OnceLock<Vec<Option<IntegerVector>>>,
 }
 
 /// A child region with an unambiguous capture interface.
@@ -43,6 +44,7 @@ impl<'table> LiteralCallInputs<'table> {
             owner,
             body: callable.body(),
             inputs: vec![None; callable.inputs().len()],
+            vectors: OnceLock::new(),
         })
     }
 
@@ -67,7 +69,7 @@ impl<'table> LiteralCallInputs<'table> {
             return None;
         };
         let mut callee = Self::entry(self.table, *owner)?;
-        callee.inputs = self.capture(operation, arguments);
+        callee.inputs = self.capture(arguments);
         Some(callee)
     }
 
@@ -77,13 +79,14 @@ impl<'table> LiteralCallInputs<'table> {
         let issued = self.body.operations().get(operation)?.operation();
         let (region, leading, captures) = region_captures(issued, child)?;
         let mut inputs = vec![None; leading];
-        inputs.extend(self.capture(operation, captures));
+        inputs.extend(self.capture(captures));
         inputs.resize(region.inputs().len(), None);
         Some(Self {
             table: self.table,
             owner: self.owner,
             body: region.body(),
             inputs,
+            vectors: OnceLock::new(),
         })
     }
 
@@ -106,38 +109,16 @@ impl<'table> LiteralCallInputs<'table> {
         packed_integer_layout(self.input(row_ends)?, self.input(columns)?)
     }
 
-    pub(crate) fn capture(
-        &self,
-        operation: usize,
-        registers: &[SolveRegisterId],
-    ) -> Vec<Option<IntegerVector>> {
-        let requested: BTreeSet<_> = registers
+    pub(crate) fn capture(&self, registers: &[SolveRegisterId]) -> Vec<Option<IntegerVector>> {
+        if !registers
             .iter()
-            .map(|register| register.index())
-            .filter(|&register| is_integer_vector(&self.body.register_types()[register]))
-            .collect();
-        if requested.is_empty() {
+            .any(|register| is_integer_vector(&self.body.register_types()[register.index()]))
+        {
             return vec![None; registers.len()];
         }
-        let inputs = self.read_only_input_slots();
-        let entered = self.body.integer_intervals();
-        let mut proven = vec![None; self.body.register_types().len()];
-        for issued in &self.body.operations()[..operation] {
-            match issued.operation() {
-                SolveOperation::Load { destination, slot }
-                    if requested.contains(&destination.index()) =>
-                {
-                    proven[destination.index()] = inputs[slot.index()].cloned();
-                }
-                SolveOperation::ConstructAggregate {
-                    destination,
-                    elements,
-                } if requested.contains(&destination.index()) => {
-                    proven[destination.index()] = vector_constants(entered, *destination, elements);
-                }
-                _ => {}
-            }
-        }
+        let proven = self
+            .vectors
+            .get_or_init(|| vectors::prove(self.body, &self.read_only_input_slots()));
         registers
             .iter()
             .map(|id| proven[id.index()].clone())
@@ -176,28 +157,6 @@ pub(crate) fn packed_integer_layout(ends: &[i64], columns: &[i64]) -> Option<Com
         .map(|value| usize::try_from(value.checked_sub(1)?).ok())
         .collect::<Option<Box<[_]>>>()?;
     CompactPatternLayout::packed_square(offsets, columns)
-}
-
-fn vector_constants(
-    entered: SolveIntegerIntervals<'_>,
-    destination: SolveRegisterId,
-    cells: &[SolveRegisterId],
-) -> Option<IntegerVector> {
-    let types = entered.program().register_types();
-    let [extent] = types[destination.index()].dimensions() else {
-        return None;
-    };
-    if cells.len() != *extent as usize {
-        return None;
-    }
-    cells
-        .iter()
-        .map(|&cell| {
-            let range = entered.register(cell)?;
-            (range.low() == range.high() && types[cell.index()].dimensions().is_empty())
-                .then_some(range.low())
-        })
-        .collect()
 }
 
 fn region_captures(

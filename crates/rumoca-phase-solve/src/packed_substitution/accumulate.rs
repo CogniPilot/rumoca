@@ -44,7 +44,7 @@ impl PackedLowerAccumulation {
         if !state_captures.is_empty() || !private_host_storage(body, mass, result) {
             return None;
         }
-        let literals = entered.capture(ordinal, &[ends, columns]);
+        let literals = entered.capture(&[ends, columns]);
         let layout = packed_integer_layout(literals[0].as_deref()?, literals[1].as_deref()?)?;
         let cells = layout.rows().checked_mul(layout.rows())?;
         let cursor_interval = body.integer_intervals().register(cursor)?;
