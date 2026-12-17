@@ -15,8 +15,13 @@ pub(super) struct Publication {
     stores: BTreeSet<usize>,
     outputs: BTreeSet<usize>,
     updates: BTreeSet<usize>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    rank_calls: BTreeSet<usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    rank_calls: BTreeMap<usize, RankStorage>,
+}
+
+#[derive(Debug, Serialize)]
+struct RankStorage {
+    private_work: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -37,8 +42,15 @@ impl Publication {
         self.stores.insert(result.store);
     }
 
-    pub(super) fn rank_call(&mut self, result: ResultSlot, register: usize, operation: usize) {
-        self.rank_calls.insert(operation);
+    pub(super) fn rank_call(
+        &mut self,
+        result: ResultSlot,
+        register: usize,
+        operation: usize,
+        private_work: Option<usize>,
+    ) {
+        self.rank_calls
+            .insert(operation, RankStorage { private_work });
         self.registers.insert(register, result.output);
     }
 

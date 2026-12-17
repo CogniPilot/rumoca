@@ -26,6 +26,7 @@ function carryUpdate
 protected
   Real current[7,7];
   Real candidate[7,7];
+  Real work[7];
   Integer rank;
 algorithm
   current := seed;
@@ -35,7 +36,8 @@ algorithm
       break;
     end if;
     if alternate then
-      (candidate, rank) := update(current, updateVector, true);
+      work := 2*updateVector;
+      (candidate, rank) := update(current, work, true);
       OBSERVATION
       if rank == 7 then
         current := candidate;
@@ -108,9 +110,14 @@ fn rank_update_specialization_requires_the_evolving_guard_and_operation_order() 
 #[test]
 fn retained_rank_result_shares_storage_only_after_the_last_seed_read() {
     let control = source();
-    for (observation, expect_bound) in [
-        ("observed := rank;", true),
-        ("observed := current[if rank == 7 then 1 else 2, 1];", false),
+    for (observation, expect_bound, expect_work) in [
+        ("observed := rank;", true, true),
+        ("observed := work[if rank == 7 then 1 else 2];", true, false),
+        (
+            "observed := current[if rank == 7 then 1 else 2, 1];",
+            false,
+            false,
+        ),
     ] {
         let model = RETAINED.replace("OBSERVATION", observation);
         let files = render(&control.replace(MODEL, &model));
@@ -122,15 +129,19 @@ fn retained_rank_result_shares_storage_only_after_the_last_seed_read() {
         assert!(!source.lines().any(|line| {
             line.trim_start()
                 .starts_with("{ int status=rumoca_pure_directional_")
-                && line.contains("_with_result(")
+                && (line.contains("_with_result(") || line.contains("_with_rank_work("))
         }));
         let bound = retained_rank_destinations(source);
         assert!(!bound.is_empty());
-        assert!(bound.into_iter().all(|bound| bound == expect_bound));
+        assert!(
+            bound
+                .into_iter()
+                .all(|plan| plan == (expect_bound, expect_work))
+        );
     }
 }
 
-fn retained_rank_destinations(source: &str) -> Vec<bool> {
+fn retained_rank_destinations(source: &str) -> Vec<(bool, bool)> {
     let mut bindings = std::collections::BTreeSet::new();
     let mut destinations = Vec::new();
     for line in source.lines().map(str::trim) {
@@ -146,11 +157,11 @@ fn retained_rank_destinations(source: &str) -> Vec<bool> {
         }
         if line.starts_with("{ int status=rumoca_pure_")
             && !line.starts_with("{ int status=rumoca_pure_directional_")
-            && line.contains("_with_result(")
+            && (line.contains("_with_result(") || line.contains("_with_rank_work("))
             && let Some((_, outputs)) = line.split_once("(void*[]){")
             && let Some((factor, _)) = outputs.trim_start().split_once(',')
         {
-            destinations.push(bindings.contains(factor));
+            destinations.push((bindings.contains(factor), line.contains("_with_rank_work(")));
         }
     }
     destinations

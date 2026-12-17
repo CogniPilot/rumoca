@@ -32,45 +32,54 @@ pub(super) fn prepare(
         || !body.assigned_state_inputs().is_empty()
         || !body.assigned_state_outputs().is_empty()
         || body.runtime_tensor_count() != 0
-        || !disjoint_inputs(enclosing, captures)
     {
         return BTreeMap::new();
     }
     let storage = enclosing.storage_plan();
+    let homes = storage.aliases().registers();
+    let captures_are_inputs = captures
+        .iter()
+        .all(|reg| matches!(homes[reg.index()], Home::InputSlot { .. }));
     let eligible = |carry| {
         consumable.contains(&carry)
             && destinations.get(carry).is_some_and(|reg| {
                 matches!(
                     storage.registers()[reg.index()],
                     SolveRegisterPlacement::Frame { .. }
-                ) && matches!(
-                    private_root(storage.aliases().registers(), reg.index()),
-                    Some(CarryHome::Register(_))
-                )
+                ) && disjoint_captures(homes, reg.index(), captures)
             })
     };
     deferred
         .folds()
         .iter()
         .flat_map(|(&index, positions)| {
-            positions
-                .iter()
-                .filter_map(move |&position| consume_seed(body, index, position, eligible))
+            positions.iter().filter_map(move |&position| {
+                let direct = deferred
+                    .retained()
+                    .get(&index)
+                    .is_some_and(|retention| retention.direct_outputs.contains(&position));
+                consume_seed(body, index, position, direct, captures_are_inputs, eligible)
+            })
         })
         .collect()
 }
 
-fn disjoint_inputs(body: &TypedProgram, captures: &[Reg]) -> bool {
-    let homes = body.storage_plan().aliases().registers();
-    captures
-        .iter()
-        .all(|reg| matches!(homes[reg.index()], Home::InputSlot { .. }))
+fn disjoint_captures(homes: &[Home], destination: usize, captures: &[Reg]) -> bool {
+    let Some(CarryHome::Register(root)) = private_root(homes, destination) else {
+        return false;
+    };
+    captures.iter().all(|reg| {
+        matches!(homes[reg.index()], Home::InputSlot { .. })
+            || matches!(private_root(homes, reg.index()), Some(CarryHome::Register(other)) if other != root)
+    })
 }
 
 fn consume_seed(
     body: &TypedProgram,
     index: usize,
     position: usize,
+    direct: bool,
+    captures_are_inputs: bool,
     eligible: impl Fn(usize) -> bool,
 ) -> Option<(usize, usize)> {
     let Op::Fold {
@@ -83,9 +92,11 @@ fn consume_seed(
     else {
         return None;
     };
-    if !state_captures.is_empty()
-        || body.print_plan().has_fold_limit(index)
-        || !body.print_plan().has_fold_edit(index)
+    if body.print_plan().has_fold_limit(index)
+        || !(direct
+            || (captures_are_inputs
+                && state_captures.is_empty()
+                && body.print_plan().has_fold_edit(index)))
     {
         return None;
     }
@@ -104,7 +115,7 @@ fn consume_seed(
             .count()
             != 1
         || captures.iter().copied().any(matches_source)
-        || has_reader_outside_fold(body, index, matches_source)
+        || has_reader_outside_fold(body, index, slot, matches_source)
     {
         return None;
     }
@@ -114,16 +125,21 @@ fn consume_seed(
 fn has_reader_outside_fold(
     body: &TypedProgram,
     fold: usize,
+    source_slot: usize,
     matches_source: impl Fn(Reg) -> bool,
 ) -> bool {
     body.operations().iter().enumerate().any(|(index, issued)| {
         if index == fold {
             return false;
         }
+        let operation = issued.operation();
+        if let Op::Load { slot, destination } = operation
+            && slot.index() == source_slot
+        {
+            return index > fold || !matches_source(*destination);
+        }
         let mut reads = false;
-        issued
-            .operation()
-            .visit_input_registers(|register| reads |= matches_source(register));
+        operation.visit_input_registers(|register| reads |= matches_source(register));
         reads
     })
 }

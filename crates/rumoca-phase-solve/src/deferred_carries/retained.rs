@@ -18,6 +18,8 @@ pub struct RetainedFold {
     carries: Vec<usize>,
     borrowed: BTreeMap<usize, usize>,
     transition: Region,
+    #[serde(skip)]
+    direct_outputs: BTreeSet<usize>,
 }
 
 impl RetainedFold {
@@ -232,17 +234,21 @@ fn prove_fold(
         }
     }
     transition.consumed_deferred = consuming::prepare(enclosing, operation, deferred, &consumable);
-    transition.publication = publication::prepare(
-        body,
-        &transition.consumed_deferred,
-        carries.iter().filter_map(|&output| {
-            direct_result::prepare(enclosing, operation, &transition, output, packed)
-        }),
-    );
+    let (direct_outputs, publications): (BTreeSet<_>, Vec<_>) = carries
+        .iter()
+        .filter_map(|&output| {
+            let publication =
+                direct_result::prepare(enclosing, operation, &transition, output, packed)?;
+            Some((output, publication))
+        })
+        .unzip();
+    transition.publication =
+        publication::prepare(body, &transition.consumed_deferred, publications);
     Some(RetainedFold {
         carries,
         borrowed,
         transition,
+        direct_outputs,
     })
 }
 
