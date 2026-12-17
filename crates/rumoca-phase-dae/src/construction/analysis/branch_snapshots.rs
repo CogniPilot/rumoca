@@ -274,9 +274,7 @@ impl Snapshots<'_> {
             .iter()
             .rposition(statement_contains_loop)
             .map_or(0, |last| last + 1);
-        for statement in &statements[..split] {
-            self.statement(statement, Some(selection), normalized)?;
-        }
+        normalized.extend(self.sequence(&statements[..split], Some(selection))?);
         Ok(&statements[split..])
     }
 

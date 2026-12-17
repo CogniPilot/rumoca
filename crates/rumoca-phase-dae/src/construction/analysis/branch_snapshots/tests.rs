@@ -127,6 +127,47 @@ fn a_conditional_inside_a_loop_body_is_captured_in_that_body() {
 }
 
 #[test]
+fn a_branch_prefix_before_a_loop_keeps_one_ordered_statement_sequence() {
+    let write = assign("valid", 1, boolean(false, span(30)), span(31));
+    let read_after_write = assign("x", 2, read("valid", span(32)), span(33));
+    let body = [Statement::If {
+        cond_blocks: vec![rumoca_core::StatementBlock {
+            cond: read("valid", span(20)),
+            stmts: vec![
+                write.clone(),
+                read_after_write.clone(),
+                for_loop(
+                    "j",
+                    vec![assign("x", 2, read("x", span(34)), span(35))],
+                    span(36),
+                ),
+            ],
+        }],
+        else_block: None,
+        span: span(21),
+    }];
+    let mut guards = Vec::new();
+    let normalized = snapshot_loop_conditionals(&body, &mut guards).unwrap();
+    let [
+        Statement::Empty { .. },
+        Statement::If {
+            cond_blocks,
+            else_block: None,
+            ..
+        },
+        Statement::For { .. },
+    ] = normalized.as_slice()
+    else {
+        panic!("expected one guarded prefix ahead of the loop: {normalized:#?}");
+    };
+    assert_eq!(
+        cond_blocks[0].cond,
+        read(guards[0].target.as_str(), guards[0].span)
+    );
+    assert_eq!(cond_blocks[0].stmts, [write, read_after_write]);
+}
+
+#[test]
 fn an_immutable_selection_issues_no_capture() {
     let mut guards = vec![GeneratedBooleanDefinition {
         mutable: false,
