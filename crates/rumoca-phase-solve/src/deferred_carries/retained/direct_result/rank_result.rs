@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use rumoca_ir_solve::{
-    SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, TypedProgram,
+    SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, SolveRegisterPlacement,
+    TypedProgram,
 };
 
 use super::super::{Branches, result_slot, writer};
@@ -19,7 +20,9 @@ pub(super) fn prepare(
     packed: &PackedCallPaths,
 ) -> Option<Publication> {
     for (argument, &candidate) in arms.captures.iter().enumerate() {
-        let Some(call) = consumed_rank_call(incoming, candidate, result, selection, packed) else {
+        let Some((call, private_work)) =
+            consumed_rank_call(incoming, candidate, result, selection, packed)
+        else {
             continue;
         };
         let Some((yes, forwarded_yes)) = child(arms.yes, child_output, argument) else {
@@ -32,7 +35,7 @@ pub(super) fn prepare(
             continue;
         }
         let mut publication = Publication::default();
-        publication.rank_call(result, candidate.index(), call);
+        publication.rank_call(result, candidate.index(), call, private_work);
         publication.select(result, selection, yes, no);
         return Some(publication);
     }
@@ -45,7 +48,7 @@ fn consumed_rank_call(
     result: ResultSlot,
     selection: usize,
     packed: &PackedCallPaths,
-) -> Option<usize> {
+) -> Option<(usize, Option<usize>)> {
     let body = incoming.body;
     let register = candidate.index();
     let homes = body.storage_plan().aliases().registers();
@@ -74,18 +77,44 @@ fn consumed_rank_call(
     {
         return None;
     }
-    let (seed, others) = arguments.split_first()?;
+    let [seed, work, sign] = arguments.as_ref() else {
+        return None;
+    };
     if !incoming.register(*seed)
-        || others.iter().any(|&reg| incoming.register(reg))
+        || incoming.register(*work)
+        || incoming.register(*sign)
         || !incoming.other_reads_finish_before(call)
-        || !sole_capture(body, candidate, selection)
+        || !only_read_at(body, candidate, selection)
     {
         return None;
     }
-    Some(call)
+    Some((
+        call,
+        private_work(body, *work, call).then_some(work.index()),
+    ))
 }
 
-fn sole_capture(body: &TypedProgram, candidate: SolveRegisterId, selection: usize) -> bool {
+fn private_work(body: &TypedProgram, work: SolveRegisterId, call: usize) -> bool {
+    let register = work.index();
+    let storage = body.storage_plan();
+    let homes = storage.aliases().registers();
+    homes[register] == Home::Own
+        && matches!(
+            storage.registers()[register],
+            SolveRegisterPlacement::Frame { .. }
+        )
+        && !homes.contains(&Home::Register { register })
+        && only_read_at(body, work, call)
+        && writer(body, register).is_some_and(|producer| {
+            producer < call
+                && matches!(
+                    body.operations()[producer].operation(),
+                    Op::Scale { .. } | Op::Fill { .. } | Op::ConstructAggregate { .. }
+                )
+        })
+}
+
+fn only_read_at(body: &TypedProgram, candidate: SolveRegisterId, selection: usize) -> bool {
     body.operations()
         .iter()
         .enumerate()

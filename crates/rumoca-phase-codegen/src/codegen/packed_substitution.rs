@@ -27,6 +27,7 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         "inputs": plan.inputs(),
         "private_result_rows": private_result_rows,
         "private_result_entry": plan.accepts_private_result(),
+        "rank_private_work": matches!(plan, PackedHostLeaf::RankOneUpdate(_)),
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }

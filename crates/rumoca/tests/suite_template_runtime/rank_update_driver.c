@@ -50,23 +50,26 @@ int main(void) {
         const int64_t rank = sequential(reference, work, add);
         assert(reference[rows + 1] != 2.0);
 
-        assert(ENTRY(factor, vector, &add, output, false) == rank);
+        assert(ENTRY(factor, vector, &add, output, false, NULL) == rank);
         assert(memcmp(output, reference, sizeof(output)) == 0);
-        assert(ENTRY(factor, vector, &add, output, true) == rank);
+        assert(ENTRY(factor, vector, &add, output, true, NULL) == rank);
         assert(memcmp(output, reference, sizeof(output)) == 0);
         memcpy(output, factor, sizeof(output));
-        assert(ENTRY(output, vector, &add, output, false) == rank);
+        assert(ENTRY(output, vector, &add, output, false, NULL) == rank);
         assert(memcmp(output, reference, sizeof(output)) == 0);
-        assert(ENTRY(factor, vector, &add, NULL, false) == rank);
-        assert(ENTRY(factor, vector, &add, NULL, true) == rank);
+        assert(ENTRY(factor, vector, &add, NULL, false, NULL) == rank);
+        assert(ENTRY(factor, vector, &add, NULL, true, NULL) == rank);
 
         memcpy(output, factor, sizeof(output));
-        assert(ENTRY(output, vector, &add, output, true) == rank);
+        assert(ENTRY(output, vector, &add, output, true, NULL) == rank);
         assert(memcmp(output, reference, sizeof(output)) == 0);
         memcpy(work, vector, sizeof(work));
         const int64_t next_rank = sequential(reference, work, add);
-        assert(ENTRY(output, vector, &add, output, true) == next_rank);
+        double private_work[rows];
+        memcpy(private_work, vector, sizeof(vector));
+        assert(ENTRY(output, private_work, &add, output, true, private_work) == next_rank);
         assert(memcmp(output, reference, sizeof(output)) == 0);
+        assert(memcmp(private_work, work, sizeof(work)) == 0);
     }
     return 0;
 }
