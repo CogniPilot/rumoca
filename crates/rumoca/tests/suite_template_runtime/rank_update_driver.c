@@ -1,6 +1,6 @@
 #include <assert.h>
 
-enum { rows = 5 };
+enum { rows = 7 };
 
 static int64_t sequential(double factor[rows * rows], double work[rows], bool add) {
     int64_t rank = rows;
@@ -33,13 +33,15 @@ static int64_t sequential(double factor[rows * rows], double work[rows], bool ad
 int main(void) {
     // The first column changes work[1] from signed zero to nonzero.
     const double factor[rows * rows] = {
-        2, 4, 5, 6, 7,
-        1, 2, 8, 9, 10,
-        0, 1, 2, 11, 12,
-        1, 0, 1, 2, 13,
-        0, 1, 0, 1, 2,
+        2, 4, 5, 6, 7, 8, 9,
+        1, 2, 8, 9, 10, 11, 12,
+        0, 1, 2, 11, 12, 13, 14,
+        1, 0, 1, 2, 14, 15, 16,
+        0, 1, 0, 1, 2, 16, 17,
+        1, 0, 1, 0, 1, 2, 18,
+        0, 1, 0, 1, 0, 1, 2,
     };
-    const double vector[rows] = {1, -0.0, 0.5, 0, 0.25};
+    const double vector[rows] = {1, -0.0, 0.5, 0, 0.25, 0, 0.125};
     for (int mode = 0; mode <= 1; ++mode) {
         const bool add = mode;
         double reference[rows * rows], work[rows], output[rows * rows];

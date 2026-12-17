@@ -4,10 +4,10 @@ use std::{fs, path::Path, process::Command};
 
 const MODEL: &str = r#"
 model RankUpdateProbe
-  input Real lower[5,5];
-  input Real vector[5];
+  input Real lower[7,7];
+  input Real vector[7];
   input Boolean add;
-  output Real factor[5,5];
+  output Real factor[7,7];
   output Integer rank;
 equation
   (factor, rank) = update(lower, vector, add);
