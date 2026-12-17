@@ -45,6 +45,10 @@ impl<'table> LiteralCallInputs<'table> {
         })
     }
 
+    pub(crate) fn call_table(&self) -> &'table SolvePureCallTable {
+        self.table
+    }
+
     pub fn site(&self) -> (SolvePureCallOwnerId, &'table TypedProgram) {
         (self.owner, self.body)
     }

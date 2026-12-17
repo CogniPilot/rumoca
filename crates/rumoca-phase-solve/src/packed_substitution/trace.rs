@@ -1,0 +1,426 @@
+//! Bounded trace of the checked Solve operations used in packed substitution.
+
+mod control;
+
+use rumoca_core::{Span, flatten_coordinates};
+use rumoca_ir_solve::{
+    SolveAssertionMessage, SolveAssignedStateOperation, SolveConversionOperator, SolveOperation,
+    SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat, SolveRegisterId, SolveScalarType,
+    SolveStorageClass, SolveValueKind, TypedProgram,
+};
+
+use super::expression::{Cell, Expressions, Value};
+
+type State = Option<Value>;
+
+pub(super) struct Completed {
+    pub(super) values: Vec<Value>,
+    states: Vec<State>,
+}
+
+pub(super) struct Trace<'source> {
+    table: &'source SolvePureCallTable,
+    pub(super) expressions: Expressions,
+    active: Vec<SolvePureCallOwnerId>,
+    assumptions: Vec<(Cell, bool)>,
+    pub(super) first_refusal: Option<Span>,
+}
+
+struct Frame<'source> {
+    body: &'source TypedProgram,
+    slots: Vec<Option<Value>>,
+    registers: Vec<Option<Value>>,
+    states: Vec<Option<State>>,
+    state_inputs: Vec<State>,
+    state_outputs: Vec<Option<State>>,
+}
+
+impl<'source> Frame<'source> {
+    fn new(body: &'source TypedProgram, arguments: Vec<Value>, states: Vec<State>) -> Option<Self> {
+        let mut inputs = arguments.into_iter();
+        let mut slots = Vec::with_capacity(body.slots().len());
+        for slot in body.slots() {
+            if slot.storage() != SolveStorageClass::Input {
+                slots.push(None);
+                continue;
+            }
+            let value = inputs.next()?;
+            if value.len() != slot.value_type().scalar_count() as usize {
+                return None;
+            }
+            slots.push(Some(value));
+        }
+        if inputs.next().is_some() || states.len() != body.assigned_state_inputs().len() {
+            return None;
+        }
+        Some(Self {
+            body,
+            slots,
+            registers: vec![None; body.register_types().len()],
+            states: vec![None; body.assigned_state_types().len()],
+            state_inputs: states,
+            state_outputs: vec![None; body.assigned_state_outputs().len()],
+        })
+    }
+
+    fn value(&self, register: SolveRegisterId) -> Option<&[Cell]> {
+        self.registers[register.index()].as_deref()
+    }
+
+    fn cell(&self, register: SolveRegisterId) -> Option<Cell> {
+        let [cell] = self.value(register)? else {
+            return None;
+        };
+        Some(*cell)
+    }
+
+    fn values(&self, registers: &[SolveRegisterId]) -> Option<Vec<Value>> {
+        registers
+            .iter()
+            .map(|&id| Some(self.value(id)?.to_vec()))
+            .collect()
+    }
+
+    fn completed(self) -> Option<Completed> {
+        let outputs = self.body.slots().iter().zip(self.slots);
+        Some(Completed {
+            values: outputs
+                .filter(|(slot, _)| slot.storage() == SolveStorageClass::Output)
+                .map(|(_, value)| value)
+                .collect::<Option<_>>()?,
+            states: self.state_outputs.into_iter().collect::<Option<_>>()?,
+        })
+    }
+}
+
+impl<'source> Trace<'source> {
+    pub(super) fn new(table: &'source SolvePureCallTable, work: usize) -> Self {
+        Self {
+            table,
+            expressions: Expressions::new(work),
+            active: Vec::new(),
+            assumptions: Vec::new(),
+            first_refusal: None,
+        }
+    }
+
+    pub(super) fn owner(
+        &mut self,
+        owner: SolvePureCallOwnerId,
+        values: Vec<Value>,
+        states: Vec<State>,
+    ) -> Option<Completed> {
+        if self.active.len() >= 16 || self.active.contains(&owner) {
+            return None;
+        }
+        let callable = self.table.owner(owner)?;
+        self.active.push(owner);
+        let result = self.run(callable.body(), values, states);
+        self.active.pop();
+        result
+    }
+
+    fn run(
+        &mut self,
+        body: &'source TypedProgram,
+        values: Vec<Value>,
+        states: Vec<State>,
+    ) -> Option<Completed> {
+        if body.arithmetic().real_format() != SolveRealFormat::Binary64
+            || body
+                .register_types()
+                .iter()
+                .any(|ty| ty.scalar_count() > 528)
+        {
+            return None;
+        }
+        let mut frame = Frame::new(body, values, states)?;
+        for issued in body.operations() {
+            self.expressions.debit(1)?;
+            if self.operation(&mut frame, issued.operation()).is_none() {
+                self.first_refusal.get_or_insert(issued.provenance());
+                return None;
+            }
+        }
+        frame.completed()
+    }
+
+    fn write(
+        &mut self,
+        frame: &mut Frame<'_>,
+        register: SolveRegisterId,
+        value: Value,
+    ) -> Option<()> {
+        let expected = frame.body.register_types()[register.index()].scalar_count();
+        if value.len() != expected as usize {
+            return None;
+        }
+        frame.registers[register.index()] =
+            Some(self.expressions.resolve(value, &self.assumptions)?);
+        Some(())
+    }
+
+    fn publish(
+        &mut self,
+        frame: &mut Frame<'_>,
+        destinations: &[SolveRegisterId],
+        values: Vec<Value>,
+    ) -> Option<()> {
+        if destinations.len() != values.len() {
+            return None;
+        }
+        destinations
+            .iter()
+            .zip(values)
+            .try_for_each(|(&register, value)| self.write(frame, register, value))
+    }
+
+    fn operation(&mut self, frame: &mut Frame<'source>, op: &'source SolveOperation) -> Option<()> {
+        use SolveOperation as O;
+        match op {
+            O::Load { destination, slot } => {
+                let value = frame.slots[slot.index()].as_ref()?.clone();
+                self.write(frame, *destination, value)
+            }
+            O::Store { slot, source } => {
+                frame.slots[slot.index()] = Some(frame.value(*source)?.to_vec());
+                Some(())
+            }
+            O::CheckAssertion {
+                condition,
+                captures,
+                destinations,
+                message,
+                ..
+            } if matches!(message, SolveAssertionMessage::NoCaptures)
+                && captures.is_empty()
+                && destinations.is_empty()
+                && self.expressions.known_bool(frame.cell(*condition)?) == Some(true) =>
+            {
+                Some(())
+            }
+            O::AssignedState { operation } => self.assigned(frame, operation),
+            O::Call { .. }
+            | O::Fold { .. }
+            | O::Conditional { .. }
+            | O::AssignedConditional { .. } => self.control(frame, op),
+            _ => {
+                let (destination, value) = self.compute(frame, op)?;
+                self.write(frame, destination, value)
+            }
+        }
+    }
+
+    fn compute(
+        &mut self,
+        frame: &Frame<'_>,
+        op: &SolveOperation,
+    ) -> Option<(SolveRegisterId, Value)> {
+        use SolveOperation as O;
+        let types = frame.body.register_types();
+        let (destination, value) = match op {
+            O::Constant { destination, value } => {
+                let cell = match value.kind() {
+                    SolveValueKind::Boolean(value) => self.expressions.boolean(value),
+                    SolveValueKind::Integer(value) => self.expressions.integer(value),
+                    SolveValueKind::Real64(bits) => self.expressions.real(bits),
+                    _ => return None,
+                };
+                (*destination, vec![cell])
+            }
+            O::Unary {
+                destination,
+                operator,
+                operand,
+            } => {
+                let ty = types[destination.index()].element_type();
+                let cells = frame
+                    .value(*operand)?
+                    .iter()
+                    .map(|&value| self.expressions.unary(ty, *operator, value))
+                    .collect::<Option<_>>()?;
+                (*destination, cells)
+            }
+            O::Binary {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } => {
+                let ty = types[destination.index()].element_type();
+                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
+                    self.expressions.binary(ty, *operator, a, b)
+                })?;
+                (*destination, cells)
+            }
+            O::Compare {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } => {
+                let ty = types[lhs.index()].element_type();
+                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
+                    self.expressions.compare(ty, *operator, a, b)
+                })?;
+                (*destination, cells)
+            }
+            O::Convert {
+                destination,
+                operator: SolveConversionOperator::IntegerToReal,
+                operand,
+            } if types[destination.index()].element_type()
+                == (SolveScalarType::Real {
+                    format: SolveRealFormat::Binary64,
+                }) =>
+            {
+                let cells = frame
+                    .value(*operand)?
+                    .iter()
+                    .map(|&cell| {
+                        let value = self.expressions.known_integer(cell)?;
+                        Some(self.expressions.real((value as f64).to_bits()))
+                    })
+                    .collect::<Option<_>>()?;
+                (*destination, cells)
+            }
+            O::Select {
+                destination,
+                condition,
+                if_true,
+                if_false,
+            } => {
+                let test = frame.cell(*condition)?;
+                let cells = paired(frame.value(*if_true)?, frame.value(*if_false)?, |a, b| {
+                    self.expressions.select(test, a, b)
+                })?;
+                (*destination, cells)
+            }
+            _ => return self.tensor(frame, op),
+        };
+        Some((destination, value))
+    }
+
+    fn tensor(&self, frame: &Frame<'_>, op: &SolveOperation) -> Option<(SolveRegisterId, Value)> {
+        use SolveOperation as O;
+        let types = frame.body.register_types();
+        let (destination, value) = match op {
+            O::Fill { destination, value } => (
+                *destination,
+                vec![frame.cell(*value)?; types[destination.index()].scalar_count() as usize],
+            ),
+            O::ConstructAggregate {
+                destination,
+                elements,
+            } => {
+                let mut cells = Vec::new();
+                for &element in elements {
+                    cells.extend_from_slice(frame.value(element)?);
+                }
+                (*destination, cells)
+            }
+            O::ProjectElement {
+                destination,
+                aggregate,
+                indices,
+            } => {
+                let offset = flatten_coordinates(types[aggregate.index()].dimensions(), indices)?;
+                (*destination, vec![*frame.value(*aggregate)?.get(offset)?])
+            }
+            O::ProjectElementDynamic {
+                destination,
+                aggregate,
+                indices,
+            } => {
+                let offset = self.dynamic_offset(frame, *aggregate, indices)?;
+                (*destination, vec![*frame.value(*aggregate)?.get(offset)?])
+            }
+            O::UpdateElement {
+                destination,
+                aggregate,
+                indices,
+                value,
+            } => {
+                let offset = self.dynamic_offset(frame, *aggregate, indices)?;
+                let mut cells = frame.value(*aggregate)?.to_vec();
+                *cells.get_mut(offset)? = frame.cell(*value)?;
+                (*destination, cells)
+            }
+            _ => return None,
+        };
+        Some((destination, value))
+    }
+
+    fn assigned(&mut self, frame: &mut Frame<'_>, op: &SolveAssignedStateOperation) -> Option<()> {
+        use SolveAssignedStateOperation as A;
+        match op {
+            A::Absent { destination, .. } => frame.states[destination.index()] = Some(None),
+            A::Present {
+                destination,
+                source,
+            } => {
+                frame.states[destination.index()] = Some(Some(frame.value(*source)?.to_vec()));
+            }
+            A::Input { destination, input } => {
+                frame.states[destination.index()] = Some(frame.state_inputs.get(*input)?.clone());
+            }
+            A::Output { output, source } => {
+                frame.state_outputs[*output] = Some(frame.states[source.index()].as_ref()?.clone());
+            }
+            A::AllPresent {
+                destination,
+                sources,
+            } => {
+                let present = sources.iter().try_fold(true, |present, source| {
+                    let assigned = frame.states[source.index()].as_ref()?.is_some();
+                    Some(present && assigned)
+                })?;
+                let cell = self.expressions.boolean(present);
+                self.write(frame, *destination, vec![cell])?;
+            }
+            A::ProjectChecked {
+                destination,
+                source,
+                ..
+            } => {
+                let cells = frame.states[source.index()].as_ref()?.as_ref()?.clone();
+                self.write(frame, *destination, cells)?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn dynamic_offset(
+        &self,
+        frame: &Frame<'_>,
+        array: SolveRegisterId,
+        indices: &[SolveRegisterId],
+    ) -> Option<usize> {
+        let coordinates = indices
+            .iter()
+            .map(|&index| {
+                let value = self.expressions.known_integer(frame.cell(index)?)?;
+                u32::try_from(value.checked_sub(1)?).ok()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        flatten_coordinates(
+            frame.body.register_types()[array.index()].dimensions(),
+            &coordinates,
+        )
+    }
+}
+
+fn paired(
+    lhs: &[Cell],
+    rhs: &[Cell],
+    mut evaluate: impl FnMut(Cell, Cell) -> Option<Cell>,
+) -> Option<Value> {
+    if lhs.len() != rhs.len() {
+        return None;
+    }
+    lhs.iter()
+        .zip(rhs)
+        .map(|(&lhs, &rhs)| evaluate(lhs, rhs))
+        .collect()
+}

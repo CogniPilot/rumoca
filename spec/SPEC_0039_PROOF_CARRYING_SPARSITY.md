@@ -173,6 +173,16 @@ reads, writes, and fault order before using the schedule. Lane count and
 storage remain target choices. A matrix pattern alone cannot certify a
 separate kinematics producer or a numerical precondition such as positivity.
 
+For a Binary64 packed substitution, Solve preparation may verify the native
+ordered update schedule of an exact entered call by a bounded trace. The trace
+uses distinct symbols for its unknown Real input cells, evaluates checked
+Integer addresses and branch decisions, and preserves ordered Real operators
+and unresolved Real predicates as value terms. The numerical witness requires
+equality of the result terms and successful completion of the original
+assertion outputs. The selected schedule keeps only the checked compact row
+layout. A trace with unsupported operations, unproved bounds or failure,
+or exhaustion of the checking budget leaves the original call available.
+
 #### Rank updates on an ancestry pattern
 
 A checked ancestry schedule can admit the potential updates from a diagonal
