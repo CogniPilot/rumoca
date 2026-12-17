@@ -53,6 +53,20 @@ impl State {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn guarded_assignment_cannot_be_read_under_a_different_guard() {
+    let state = State::join(10, State::Known(Some(Rc::new(vec![3]))), State::Known(None)).unwrap();
+    assert_eq!(state.resolve(&[]), None);
+    assert_eq!(state.resolve(&[(11, true)]), None);
+    assert_eq!(state.resolve(&[(10, false)]), Some(&None));
+    let value = state
+        .resolve(&[(10, true)])
+        .and_then(Option::as_deref)
+        .unwrap();
+    assert_eq!(value.as_slice(), &[3]);
+}
+
 pub(super) const MAX_TRACE_CELLS: usize = 528;
 
 pub(super) struct Completed {

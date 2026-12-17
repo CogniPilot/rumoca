@@ -23,6 +23,7 @@ mod me_projection_device;
 mod me_projection_device_initialization;
 mod modelica_interchange_runtime;
 mod packed_substitution;
+mod rank_update;
 mod template_runtime_policy;
 mod template_target_ci;
 mod workshop_numerical_examples;

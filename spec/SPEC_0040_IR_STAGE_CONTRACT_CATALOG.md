@@ -379,7 +379,7 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 
 | Rule | Contract | Owner |
 |---|---|---|
-| SOLVE-C137 | A portable Binary64 host may schedule the ordered dense rank-one update as two adjacent column rotations over groups of four rows. The phase checks the entire exact owner with both Boolean signs, symbolic factor and work cells, and the ordered single-column recurrence. It discharges all reached source checks before issuing the plan. A symbolic assigned state can be read only where its presence is proven under the captured guard. The schedule check compares the two pivot guards and the exact ordered cell, rank and work terms for each admitted pair and tail. It leaves the legacy recurrence available when the proof does not issue. | Solve phase proof and target emission |
+| SOLVE-C137 | A portable Binary64 host may schedule the ordered dense rank-one update as two adjacent column rotations over groups of four rows. The phase checks the entire exact owner with both Boolean signs, symbolic factor and work cells, and the ordered single-column recurrence. It discharges all reached source checks before issuing the plan. A symbolic assigned state can be read only where its presence is proven under the captured guard. The schedule check compares the two pivot guards and the exact ordered cell, rank and work terms for each admitted pair and tail. The phase projects the checked guard, pivot and row arithmetic graphs for the emitter. A caller with an issued disjoint private first result may seed and update that result directly. Other callers stage the matrix through completion. The original recurrence is available when the proof does not issue. | Solve phase proof and target emission |
 
 ### Retained fold carries
 

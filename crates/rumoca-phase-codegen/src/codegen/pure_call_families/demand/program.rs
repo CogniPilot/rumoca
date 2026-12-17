@@ -498,32 +498,36 @@ impl<'table> Entry<'_, 'table> {
         view: &mut Json,
         owner: solve::SolvePureCallOwnerId,
     ) -> Result<Option<(usize, u32)>, CodegenError> {
-        let Some(index) = view["packed_context"].as_u64() else {
-            return Ok(None);
+        let context = if let Some(index) = view["packed_context"].as_u64() {
+            let index = index as usize;
+            let context = self
+                .linker
+                .packed
+                .context(index)
+                .ok_or_else(|| CodegenError::template("missing packed callee context"))?;
+            if context.owner != owner.index() {
+                return Err(CodegenError::template(
+                    "packed call owner does not match its proof",
+                ));
+            }
+            Some((index, context))
+        } else {
+            None
         };
-        let index = index as usize;
-        let context = self
+        let leaf = self
             .linker
             .packed
-            .context(index)
-            .ok_or_else(|| CodegenError::template("missing packed callee context"))?;
-        if context.owner != owner.index() {
-            return Err(CodegenError::template(
-                "packed call owner does not match its proof",
-            ));
-        }
-        if matches!(
-            context.leaf.as_ref(),
-            Some(rumoca_phase_solve::packed_substitution::PackedHostLeaf::SymmetricProduct(product))
-                if product.requires_private_buffer()
-        ) && let Some(plan) = self
-            .private_outputs
-            .and_then(|plans| plans.local_call_result(body, operation))
+            .owner_leaf(owner.index() as usize)
+            .or_else(|| context.and_then(|(_, context)| context.leaf.as_ref()));
+        if leaf.is_some_and(|plan| plan.accepts_private_result())
+            && let Some(plan) = self
+                .private_outputs
+                .and_then(|plans| plans.local_call_result(body, operation))
         {
             view["private_packed_result"] = serde_json::to_value(plan)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
-        Ok(Some((index, context.owner)))
+        Ok(context.map(|(index, context)| (index, context.owner)))
     }
 
     fn attach_grouped_prefix(

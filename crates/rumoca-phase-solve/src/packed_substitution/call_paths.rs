@@ -36,6 +36,16 @@ impl PackedHostLeaf {
             Self::RankOneUpdate(_) => &[0, 1, 2],
         }
     }
+
+    /// This leaf can seed a separate first result directly when the caller's
+    /// frame supplies an issued private destination.
+    pub fn accepts_private_result(&self) -> bool {
+        match self {
+            Self::SymmetricProduct(product) => product.requires_private_buffer(),
+            Self::RankOneUpdate(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// A call reached inside a sequence of checked regions. Ordinals refer to

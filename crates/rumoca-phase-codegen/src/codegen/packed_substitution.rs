@@ -59,6 +59,7 @@ pub(super) fn render_leaf(
         "source": source,
         "inputs": plan.inputs(),
         "private_result_rows": private_result_rows,
+        "private_result_entry": plan.accepts_private_result(),
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }

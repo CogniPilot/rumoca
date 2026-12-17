@@ -67,13 +67,14 @@ static RMC_ALWAYS_INLINE {{ name }}_cell
 }
 
 static int64_t {{ name }}(
-    const double* input, const double* vector, const bool* sign, double* output
+    const double* input, const double* vector, const bool* sign, double* output, bool private_result
 ) {
     enum { n = {{ plan.rows }} };
-    double factor[n * n], work[n];
+    double staged[n * n], work[n];
+    double* const factor = private_result && output ? output : staged;
     const bool add = *sign;
     int64_t rank = n;
-    memcpy(factor, input, sizeof(factor));
+    memcpy(factor, input, sizeof(staged));
     memcpy(work, vector, sizeof(work));
 
     for (int column = 0; column < n; ++column) {
@@ -102,7 +103,7 @@ static int64_t {{ name }}(
         ++column;
     }
 
-    if (output) memcpy(output, factor, sizeof(factor));
+    if (output && !private_result) memcpy(output, factor, sizeof(staged));
     return rank;
 }
 

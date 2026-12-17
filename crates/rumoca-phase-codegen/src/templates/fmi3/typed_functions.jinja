@@ -844,7 +844,7 @@ if (!out) return 1;
 
 {%- macro owner_prototype(owner, kind, device) -%}
 {{ device_qualifier(device) }} int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
-{% if not device and owner.packed_leaf is defined and owner.packed_leaf.private_result_rows is not none -%}
+{% if not device and owner.packed_leaf is defined and owner.packed_leaf.private_result_entry -%}
 static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_with_result(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL, bool private_result);
 {% endif -%}
 {%- endmacro %}
@@ -855,8 +855,9 @@ static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_w
 {% if not device and owner.packed_leaf is defined -%}
 {{ owner.packed_leaf.source }}
 {% set result_rows = owner.packed_leaf.private_result_rows -%}
+{% set private_entry = owner.packed_leaf.private_result_entry -%}
 {% set symbol = prefix ~ emitted_symbol(owner) -%}
-{% if result_rows is not none -%}
+{% if private_entry -%}
 static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL, bool private_result) {
 {% else -%}
 {{ device_qualifier(device) }} int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
@@ -865,7 +866,7 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
     (void)observer;
 {% if owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
-        const int64_t rank = {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
+        const int64_t rank = {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if private_entry %}, private_result{% endif %});
         if (out[1]) *(int64_t*)out[1] = rank;
     }
 {% else -%}
@@ -890,7 +891,7 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
 {% endfor %}
     return 0;
 }
-{% if result_rows is not none -%}
+{% if private_entry -%}
 static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
     return {{ symbol }}_with_result(in, out, observer RMC_TYPED_SAME, false);
 }
