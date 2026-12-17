@@ -163,7 +163,7 @@ impl PureCallFamilies {
         Ok((families, specialized))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn link_demands<'table>(
         &mut self,
         table: &'table solve::SolvePureCallTable,

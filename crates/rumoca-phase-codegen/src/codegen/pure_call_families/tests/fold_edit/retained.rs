@@ -146,8 +146,8 @@ fn check_c(families: &PureCallFamilies, workspace: usize) {
             fmi => serde_json::json!({ "local_tensor_bytes": 0 }),
         })
         .unwrap();
-    assert!(source.contains("*retained = in["), "{source}");
     assert!(source.contains("view") && source.contains("retained_inputs"));
+    source = count_leaf_publications(&source);
     if workspace == 0 {
         source.push_str("\n#define EVAL(args, out) rumoca_scalar_pure_0(args,out,NULL)\n");
     } else {
@@ -163,11 +163,14 @@ int main(void) {
     double bound=1, replace=0, probe=3;
     const double* args[]={original, &bound, &replace, &probe};
     assert(EVAL(args,out)==0 && out[0]==2 && out[2]==5 && out[3]==5);
+    assert(retained_leaf_calls==2 && retained_leaf_copies==0);
     replace=1;
     assert(EVAL(args,out)==0 && out[0]==-2 && out[2]==-5 && out[3]==-5);
     replace=0;
     bound=2;
+    retained_leaf_calls=retained_leaf_copies=0;
     assert(EVAL(args,out)==0 && out[0]==-1 && out[2]==5 && out[3]==5);
+    assert(retained_leaf_calls==2 && retained_leaf_copies==2);
     for (size_t k=0;k<4;++k) out[k]=91;
     probe=4;
     assert(EVAL(args,out)==1);
@@ -184,4 +187,25 @@ int main(void) {
         &source,
         &["-O2", "-Wrestrict"],
     );
+}
+
+fn count_leaf_publications(source: &str) -> String {
+    let marker = "*retained = in[";
+    assert_eq!(source.matches(marker).count(), 1, "{source}");
+    let (before, leaf) = source.split_once(marker).unwrap();
+    let (leaf, after) = leaf.split_once("\nreturn 0;").unwrap();
+    assert_eq!(leaf.matches("memcpy(").count(), 1, "{leaf}");
+    let instrumentation = r#"
+#include <stddef.h>
+#include <string.h>
+static size_t retained_leaf_calls, retained_leaf_copies;
+static void record_leaf_copy(void* output, const void* input, size_t size) {
+    ++retained_leaf_copies;
+    memcpy(output, input, size);
+}
+"#;
+    format!(
+        "{instrumentation}{before}++retained_leaf_calls;\n{marker}{}\nreturn 0;{after}",
+        leaf.replace("memcpy(", "record_leaf_copy("),
+    )
 }
