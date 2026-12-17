@@ -3,13 +3,15 @@ use rumoca_ir_solve::{
     SolveUnaryOperator as Unary,
 };
 
-use super::super::expression::{Cell, Expressions, Value};
+use serde::Serialize;
+
+use super::super::expression::{Cell, Expressions, HostArithmetic, Value};
 
 pub(super) const REAL: SolveScalarType = SolveScalarType::Real {
     format: SolveRealFormat::Binary64,
 };
 pub(super) const ROW_LANES: usize = 4;
-pub(super) const MINIMUM_DIAGONAL: f64 = 1e-15;
+const MINIMUM_DIAGONAL: f64 = 1e-15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Frame {
@@ -26,6 +28,52 @@ struct Rotation {
     signed_sine: Cell,
 }
 
+struct Pivot {
+    accepted: Cell,
+    diagonal: Cell,
+    rotation: Rotation,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct RankArithmetic {
+    active: HostArithmetic,
+    pivot: HostArithmetic,
+    row: HostArithmetic,
+}
+
+impl RankArithmetic {
+    pub(super) fn prepare() -> Option<Self> {
+        let mut e = Expressions::new(256);
+        let diagonal = e.input(0, 0);
+        let vector = e.input(0, 1);
+        let sign = e.input(0, 2);
+        let active = active(&mut e, diagonal)?;
+        let step = pivot(&mut e, diagonal, vector, sign)?;
+        let rotation = Rotation {
+            cosine: e.input(1, 0),
+            inverse_cosine: e.input(1, 1),
+            sine: e.input(1, 2),
+            signed_sine: e.input(1, 3),
+        };
+        let (factor, work) = rotate(&mut e, diagonal, vector, rotation)?;
+        Some(Self {
+            active: HostArithmetic::of(&e, &[active])?,
+            pivot: HostArithmetic::of(
+                &e,
+                &[
+                    step.accepted,
+                    step.diagonal,
+                    step.rotation.cosine,
+                    step.rotation.inverse_cosine,
+                    step.rotation.sine,
+                    step.rotation.signed_sine,
+                ],
+            )?,
+            row: HostArithmetic::of(&e, &[factor, work])?,
+        })
+    }
+}
+
 impl Frame {
     fn pivot(
         &mut self,
@@ -36,49 +84,23 @@ impl Frame {
     ) -> Option<Rotation> {
         let n = self.work.len();
         let at = column * n + column;
-        let vector = self.work[column];
-        let diagonal = self.matrix[at];
-        let signed_vector = signed(e, vector, add)?;
-        let xx = e.real_binary(Bin::Multiply, signed_vector, vector)?;
-        let ll = e.real_binary(Bin::Multiply, diagonal, diagonal)?;
-        let pivot = e.real_binary(Bin::Add, ll, xx)?;
-        let floor = e.real(MINIMUM_DIAGONAL.to_bits());
-        let accept = e.compare(REAL, Cmp::GreaterEqual, pivot, floor)?;
+        let sign = e.boolean(add);
+        let step = pivot(e, self.matrix[at], self.work[column], sign)?;
         let rank_one = e.integer(1);
         let deficient = e.binary(rank_type, Bin::Subtract, self.rank, rank_one)?;
-        self.rank = e.select(accept, self.rank, deficient)?;
-        let edge = e.select(accept, pivot, floor)?;
-        let root = e.sqrt(edge);
-        let cosine = e.real_binary(Bin::Divide, root, diagonal)?;
-        let unit = e.real(1f64.to_bits());
-        let inverse_cosine = e.real_binary(Bin::Divide, unit, cosine)?;
-        let sine = e.real_binary(Bin::Divide, vector, diagonal)?;
-        let signed_sine = signed(e, sine, add)?;
-        self.matrix[at] = root;
-        Some(Rotation {
-            cosine,
-            inverse_cosine,
-            sine,
-            signed_sine,
-        })
+        self.rank = e.select(step.accepted, self.rank, deficient)?;
+        self.matrix[at] = step.diagonal;
+        Some(step.rotation)
     }
 
     fn row(&mut self, e: &mut Expressions, row: usize, column: usize, r: Rotation) -> Option<()> {
         let at = row * self.work.len() + column;
-        let vector = self.work[row];
-        let scaled = e.real_binary(Bin::Multiply, r.signed_sine, vector)?;
-        let sum = e.real_binary(Bin::Add, self.matrix[at], scaled)?;
-        let cell = e.real_binary(Bin::Multiply, sum, r.inverse_cosine)?;
-        let rotated = e.real_binary(Bin::Multiply, r.cosine, vector)?;
-        let cross = e.real_binary(Bin::Multiply, r.sine, cell)?;
-        self.matrix[at] = cell;
-        self.work[row] = e.real_binary(Bin::Subtract, rotated, cross)?;
+        (self.matrix[at], self.work[row]) = rotate(e, self.matrix[at], self.work[row], r)?;
         Some(())
     }
 
     fn active(&self, e: &mut Expressions, column: usize) -> Option<Cell> {
-        let zero = e.real(0);
-        e.compare(REAL, Cmp::NotEqual, self.work[column], zero)
+        active(e, self.work[column])
     }
 
     fn column(
@@ -96,12 +118,50 @@ impl Frame {
     }
 }
 
-fn signed(e: &mut Expressions, value: Cell, add: bool) -> Option<Cell> {
-    if add {
-        Some(value)
-    } else {
-        e.unary(REAL, Unary::Negate, value)
-    }
+fn active(e: &mut Expressions, vector: Cell) -> Option<Cell> {
+    let zero = e.real(0);
+    e.compare(REAL, Cmp::NotEqual, vector, zero)
+}
+
+fn pivot(e: &mut Expressions, old: Cell, vector: Cell, sign: Cell) -> Option<Pivot> {
+    let signed_vector = signed(e, vector, sign)?;
+    let xx = e.real_binary(Bin::Multiply, signed_vector, vector)?;
+    let ll = e.real_binary(Bin::Multiply, old, old)?;
+    let pivot = e.real_binary(Bin::Add, ll, xx)?;
+    let floor = e.real(MINIMUM_DIAGONAL.to_bits());
+    let accepted = e.compare(REAL, Cmp::GreaterEqual, pivot, floor)?;
+    let edge = e.select(accepted, pivot, floor)?;
+    let diagonal = e.sqrt(edge);
+    let cosine = e.real_binary(Bin::Divide, diagonal, old)?;
+    let unit = e.real(1f64.to_bits());
+    let inverse_cosine = e.real_binary(Bin::Divide, unit, cosine)?;
+    let sine = e.real_binary(Bin::Divide, vector, old)?;
+    let signed_sine = signed(e, sine, sign)?;
+    Some(Pivot {
+        accepted,
+        diagonal,
+        rotation: Rotation {
+            cosine,
+            inverse_cosine,
+            sine,
+            signed_sine,
+        },
+    })
+}
+
+fn rotate(e: &mut Expressions, factor: Cell, vector: Cell, r: Rotation) -> Option<(Cell, Cell)> {
+    let scaled = e.real_binary(Bin::Multiply, r.signed_sine, vector)?;
+    let sum = e.real_binary(Bin::Add, factor, scaled)?;
+    let cell = e.real_binary(Bin::Multiply, sum, r.inverse_cosine)?;
+    let rotated = e.real_binary(Bin::Multiply, r.cosine, vector)?;
+    let cross = e.real_binary(Bin::Multiply, r.sine, cell)?;
+    let work = e.real_binary(Bin::Subtract, rotated, cross)?;
+    Some((cell, work))
+}
+
+fn signed(e: &mut Expressions, value: Cell, sign: Cell) -> Option<Cell> {
+    let negative = e.unary(REAL, Unary::Negate, value)?;
+    e.select(sign, value, negative)
 }
 
 fn counted(

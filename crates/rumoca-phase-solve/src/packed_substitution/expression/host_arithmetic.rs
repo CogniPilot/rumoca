@@ -33,7 +33,19 @@ enum Instruction {
         left: Operand,
         right: Operand,
     },
+    Divide {
+        left: Operand,
+        right: Operand,
+    },
     Less {
+        left: Operand,
+        right: Operand,
+    },
+    GreaterEqual {
+        left: Operand,
+        right: Operand,
+    },
+    NotEqual {
         left: Operand,
         right: Operand,
     },
@@ -42,6 +54,9 @@ enum Instruction {
         right: Operand,
     },
     Negate {
+        operand: Operand,
+    },
+    Sqrt {
         operand: Operand,
     },
     Select {
@@ -110,6 +125,7 @@ impl Graph<'_> {
                     Binary::Add => Some(Instruction::Add { left, right }),
                     Binary::Subtract => Some(Instruction::Subtract { left, right }),
                     Binary::Multiply => Some(Instruction::Multiply { left, right }),
+                    Binary::Divide => Some(Instruction::Divide { left, right }),
                     _ => None,
                 }
             }
@@ -117,7 +133,18 @@ impl Graph<'_> {
                 left: self.lower(left)?,
                 right: self.lower(right)?,
             }),
+            Term::Compare(Compare::GreaterEqual, left, right) => Some(Instruction::GreaterEqual {
+                left: self.lower(left)?,
+                right: self.lower(right)?,
+            }),
+            Term::Compare(Compare::NotEqual, left, right) => Some(Instruction::NotEqual {
+                left: self.lower(left)?,
+                right: self.lower(right)?,
+            }),
             Term::Negate(operand) => Some(Instruction::Negate {
+                operand: self.lower(operand)?,
+            }),
+            Term::Sqrt(operand) => Some(Instruction::Sqrt {
                 operand: self.lower(operand)?,
             }),
             Term::Select(condition, yes, no) if self.terms[yes] == Term::Boolean(true) => {

@@ -78,6 +78,10 @@ fn render(
     name: &str,
 ) -> Result<String, CodegenError> {
     let mut env = minijinja::Environment::new();
+    env.add_template(
+        "ordered_arithmetic",
+        include_str!("ordered_arithmetic.c.jinja"),
+    )?;
     env.add_template("packed_kernel", template)?;
     Ok(env
         .get_template("packed_kernel")?

@@ -78,9 +78,11 @@ impl Expressions {
     }
 
     pub(super) fn real_inputs(&mut self, input: usize, count: usize) -> Value {
-        (0..count)
-            .map(|cell| self.intern(Term::Input(input, cell)))
-            .collect()
+        (0..count).map(|cell| self.input(input, cell)).collect()
+    }
+
+    pub(super) fn input(&mut self, input: usize, cell: usize) -> Cell {
+        self.intern(Term::Input(input, cell))
     }
 
     pub(super) fn known_bool(&self, value: Cell) -> Option<bool> {

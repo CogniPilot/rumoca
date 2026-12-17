@@ -10,14 +10,14 @@ use serde::Serialize;
 
 use super::PackedSubstitutionRefusal as Refusal;
 use super::trace::{MAX_TRACE_CELLS, Trace};
-use arithmetic::{REAL, ROW_LANES};
+use arithmetic::{REAL, ROW_LANES, RankArithmetic};
 
 /// The compact schedule shared by host emitters after checking the exact owner.
 #[derive(Debug, Serialize)]
 pub struct RankOneUpdate {
     rows: usize,
     row_lanes: usize,
-    minimum_diagonal: f64,
+    arithmetic: RankArithmetic,
 }
 
 impl RankOneUpdate {
@@ -93,7 +93,7 @@ impl RankOneUpdate {
         Ok(Self {
             rows,
             row_lanes: ROW_LANES,
-            minimum_diagonal: arithmetic::MINIMUM_DIAGONAL,
+            arithmetic: RankArithmetic::prepare().ok_or(Refusal::Result)?,
         })
     }
 }

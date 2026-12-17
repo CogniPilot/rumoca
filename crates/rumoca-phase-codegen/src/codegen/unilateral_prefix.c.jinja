@@ -1,43 +1,4 @@
-{%- macro operand(cell, inputs, vector) -%}
-{%- if cell.kind == "input" -%}
-{{ inputs[cell.value[0]][cell.value[1]] }}
-{%- elif cell.kind == "local" -%}
-t{{ cell.value }}
-{%- elif cell.kind == "literal" -%}
-{% if vector %}_mm256_set1_pd({{ cell.value }}){% else %}{{ cell.value }}{% endif %}
-{%- endif -%}
-{%- endmacro -%}
-
-{%- macro arithmetic(plan, inputs, outputs, vector=false) -%}
-{% set binary_scalar = {"add": "+", "subtract": "-", "multiply": "*", "less": "<", "or": "||"} -%}
-{% set binary_vector = {"add": "_mm256_add_pd", "subtract": "_mm256_sub_pd", "multiply": "_mm256_mul_pd", "or": "_mm256_or_pd"} -%}
-{% for instr in plan.instructions -%}
-{% set ty = "__m256d" if vector else "bool" if instr.operation in ["less", "or"] else "double" -%}
-const {{ ty }} t{{ loop.index0 }} =
-{% if instr.operation == "select" -%}
-{% if vector -%}
-    _mm256_blendv_pd({{ operand(instr.no, inputs, vector) }}, {{ operand(instr.yes, inputs, vector) }}, {{ operand(instr.condition, inputs, vector) }});
-{% else -%}
-    {{ operand(instr.condition, inputs, vector) }} ? {{ operand(instr.yes, inputs, vector) }} : {{ operand(instr.no, inputs, vector) }};
-{% endif -%}
-{% elif instr.operation == "negate" -%}
-{% if vector -%}
-    _mm256_xor_pd({{ operand(instr.operand, inputs, vector) }}, _mm256_set1_pd(-0.0));
-{% else -%}
-    -({{ operand(instr.operand, inputs, vector) }});
-{% endif -%}
-{% elif vector and instr.operation == "less" -%}
-    _mm256_cmp_pd({{ operand(instr.left, inputs, vector) }}, {{ operand(instr.right, inputs, vector) }}, _CMP_LT_OQ);
-{% elif vector -%}
-    {{ binary_vector[instr.operation] }}({{ operand(instr.left, inputs, vector) }}, {{ operand(instr.right, inputs, vector) }});
-{% else -%}
-    {{ operand(instr.left, inputs, vector) }} {{ binary_scalar[instr.operation] }} {{ operand(instr.right, inputs, vector) }};
-{% endif -%}
-{% endfor -%}
-{% for result in plan.results -%}
-{{ outputs[loop.index0] }} = {{ operand(result, inputs, vector) }};
-{% endfor -%}
-{%- endmacro -%}
+{%- from "ordered_arithmetic" import arithmetic -%}
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
