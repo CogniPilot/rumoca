@@ -897,51 +897,46 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let mut pending = BTreeSet::new();
         for root in expressions {
             dae::for_each_expression_pruned(self.view, root, |id, node| {
-                // Captured definitions already ran their producer in the
-                // enclosing scope, including any assertions on that path.
-                if let dae::ExpressionOperation::FunctionValue { definition, .. }
-                | dae::ExpressionOperation::FunctionConditionalOutput { definition, .. }
-                | dae::ExpressionOperation::FunctionFoldOutput { definition, .. } =
-                    node.operation()
-                    && self.function_values.contains_key(&definition.id())
-                {
-                    return false;
-                }
-                self.collect_pending_call_predicates(id, node, &mut pending);
-                true
+                self.visit_pending_predicates(id, node, &mut pending)
             });
         }
         pending.into_iter().collect()
     }
 
-    fn collect_pending_call_predicates(
+    fn visit_pending_predicates(
         &self,
         id: dae::ExprId<'dae>,
         node: dae::ExpressionView<'dae>,
         pending: &mut BTreeSet<usize>,
-    ) {
-        // A checked read of a parameter that may arrive absent settles its own
-        // slot where it runs, like a call settles its callee's slots.
-        if let dae::ExpressionOperation::AssignedParameter { checked: true, .. } = node.operation()
-        {
-            if let Some(&slot) = self.checked_reads.get(&id)
-                && self.predicate_values.get(slot).is_some_and(Option::is_none)
+    ) -> bool {
+        let is_open = |&slot: &usize| self.predicate_values.get(slot).is_some_and(Option::is_none);
+        match node.operation() {
+            // Captured definitions already ran their producer in the
+            // enclosing scope, including any assertions on that path.
+            dae::ExpressionOperation::FunctionValue { definition, .. }
+            | dae::ExpressionOperation::FunctionConditionalOutput { definition, .. }
+            | dae::ExpressionOperation::FunctionFoldOutput { definition, .. }
+                if self.function_values.contains_key(&definition.id()) =>
             {
-                pending.insert(slot);
+                return false;
             }
-            return;
+            // A checked parameter read settles its own slot.
+            dae::ExpressionOperation::AssignedParameter { checked: true, .. } => {
+                pending.extend(self.checked_reads.get(&id).copied().filter(is_open));
+            }
+            dae::ExpressionOperation::Call { owner, .. } => {
+                pending.extend(
+                    self.predicate_ranges
+                        .get(&owner)
+                        .cloned()
+                        .into_iter()
+                        .flatten()
+                        .filter(is_open),
+                );
+            }
+            _ => {}
         }
-        let dae::ExpressionOperation::Call { owner, .. } = node.operation() else {
-            return;
-        };
-        let Some(range) = self.predicate_ranges.get(&owner) else {
-            return;
-        };
-        pending.extend(
-            range
-                .clone()
-                .filter(|&slot| self.predicate_values.get(slot).is_some_and(Option::is_none)),
-        );
+        true
     }
 
     fn assignment_conditional_chain(
