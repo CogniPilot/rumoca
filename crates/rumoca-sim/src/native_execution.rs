@@ -605,6 +605,14 @@ pub(crate) fn admitted_native_execution_backend(
     )))
 }
 
+/// The native execution backend for a host that constructs its own
+/// `SolveRuntime` over a model prepared by `lower_dae_for_native_preparation`.
+pub fn native_execution_backend(
+    model: &rumoca_ir_solve::SolveModel,
+) -> Result<Rc<dyn rumoca_solver::SolveExecutionBackend>, String> {
+    backend(&model.pure_calls)
+}
+
 pub(crate) fn backend(
     table: &rumoca_ir_solve::SolvePureCallTable,
 ) -> Result<Rc<dyn rumoca_solver::SolveExecutionBackend>, String> {
