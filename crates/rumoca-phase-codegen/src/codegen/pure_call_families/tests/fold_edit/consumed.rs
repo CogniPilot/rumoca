@@ -5,7 +5,7 @@ use solve::{
     SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
-fn fixture(read_old_value: bool, update: bool) -> solve::SolvePureCallTable {
+fn fixture(read_old_value: bool, update: bool, rebind: bool) -> solve::SolvePureCallTable {
     let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let real = SolveValueType::scalar(SolveScalarType::real(profile()));
@@ -41,7 +41,7 @@ fn fixture(read_old_value: bool, update: bool) -> solve::SolvePureCallTable {
                         let snapshot = guarded_fold(r, old, bound, shift)?;
                         let source = if read_old_value { old } else { snapshot };
                         let next = if update {
-                            publish_update(r, replace, snapshot)?
+                            publish_update(r, replace, snapshot, rebind)?
                         } else {
                             publish(r, replace, snapshot, source)?
                         };
@@ -118,6 +118,7 @@ fn publish_update<'a>(
     b: &mut TypedProgramBuilder<'a>,
     replace: ProgramRegister<'a>,
     updated: ProgramRegister<'a>,
+    rebind: bool,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1853);
     Ok(b.conditional(
@@ -128,7 +129,7 @@ fn publish_update<'a>(
         |r, input, out| {
             let snapshot = r.load(input[0], at)?;
             let replace = r.load(input[1], at)?;
-            let result = update_chain(r, snapshot, replace)?;
+            let result = update_chain(r, snapshot, replace, rebind)?;
             r.store(out[0], result, at)
         },
         |r, input, out| {
@@ -142,18 +143,25 @@ fn update_chain<'a>(
     b: &mut TypedProgramBuilder<'a>,
     updated: ProgramRegister<'a>,
     replace: ProgramRegister<'a>,
+    rebind: bool,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1854);
     let first = b.constant(SolveValue::boolean(false), at)?;
     let captures = [updated, replace];
     let guard = b.conditional_arm(
         &captures,
-        &[],
+        if rebind { &[0] } else { &[] },
         vec![vector()],
         at,
         |r, input, out| {
             let replace = r.load(input[1], at)?;
-            out.decide(r, replace, at)
+            out.decide(r, replace, at)?;
+            if rebind {
+                let snapshot = r.load(input[0], at)?;
+                let negated = r.unary(SolveUnaryOperator::Negate, snapshot, at)?;
+                out.rebind(r, 0, negated, at)?;
+            }
+            Ok(())
         },
         |r, input, out| {
             let snapshot = r.load(input[0], at)?;
@@ -211,8 +219,13 @@ fn sample<'a>(
 
 #[test]
 fn retained_private_carry_is_consumed_only_without_an_old_reader() {
-    for (reads_old, update) in [(false, false), (true, false), (false, true)] {
-        let table = fixture(reads_old, update);
+    for (reads_old, update, rebind) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let table = fixture(reads_old, update, rebind);
         let mut families = PureCallFamilies::new(&table).unwrap();
         families
             .link_demands(&table, [], Default::default())
@@ -223,7 +236,7 @@ fn retained_private_carry_is_consumed_only_without_an_old_reader() {
             .into_iter()
             .flat_map(|folds| folds.values())
             .any(|fold| fold["transition"]["publication"].is_object());
-        assert_eq!(has_publication, update);
+        assert_eq!(has_publication, update && !rebind);
         let mut env = crate::codegen::create_environment();
         env.add_template("retained_consumption", EMIT).unwrap();
         let mut source = env
@@ -233,9 +246,10 @@ fn retained_private_carry_is_consumed_only_without_an_old_reader() {
             .unwrap();
         assert_eq!(source.contains("* const carry"), !reads_old, "{source}");
         source.push_str(&format!(
-            "#define READS_OLD {}\n#define UPDATE {}\n",
+            "#define READS_OLD {}\n#define UPDATE {}\n#define REBIND {}\n",
             i32::from(reads_old),
             i32::from(update),
+            i32::from(rebind),
         ));
         source.push_str(
             r#"
@@ -247,7 +261,7 @@ int main(void) {
     assert(out[0]==-1 && out[1]==-3 && out[2]==-5 && out[3]==-1);
     replace=1;
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
-    assert(out[0]==(UPDATE ? -1 : (READS_OLD ? -2 : 1)));
+    assert(out[0]==(UPDATE ? (REBIND ? 1 : -1) : (READS_OLD ? -2 : 1)));
     assert(out[1]==(UPDATE ? 17 : -3) && out[2]==-5 && out[3]==out[0]);
     probe=4;
     for (size_t i=0;i<4;++i) out[i]=91;
