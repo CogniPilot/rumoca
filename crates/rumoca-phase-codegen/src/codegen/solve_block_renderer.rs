@@ -660,6 +660,30 @@ fn reads_occurrence(body: &str, start: usize, end: usize) -> bool {
     !assigned
 }
 
+/// Copy each fold's issued `fold_binder_local` (Solve IR's storage layout:
+/// the binder axes that are C locals of the fold's own scope) onto that fold
+/// as `binder_local`, where the templates read it. Nothing is decided here.
+fn mark_fold_binder_local(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(placed) = program
+        .get("fold_binder_local")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, local) in operations.iter_mut().zip(placed) {
+        if !local.is_null() {
+            issued["operation"]["binder_local"] = local;
+        }
+    }
+}
+
 #[cfg(test)]
 mod void_use_tests {
     use super::{VOID_CANDIDATE, drop_needless_void_uses};
@@ -768,29 +792,5 @@ mod void_use_tests {
         let text = "void f(void) {\n    float rumoca_galec_r0[1] = {0}; (void)rumoca_galec_r0;\n    \
                     g(rumoca_galec_r0);\n}\n";
         assert_eq!(drop_needless_void_uses(text), text);
-    }
-}
-
-/// Copy each fold's issued `fold_binder_local` (Solve IR's storage layout:
-/// the binder axes that are C locals of the fold's own scope) onto that fold
-/// as `binder_local`, where the templates read it. Nothing is decided here.
-fn mark_fold_binder_local(program: &mut serde_json::Map<String, serde_json::Value>) {
-    let Some(placed) = program
-        .get("fold_binder_local")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-    else {
-        return;
-    };
-    let Some(operations) = program
-        .get_mut("operations")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return;
-    };
-    for (issued, local) in operations.iter_mut().zip(placed) {
-        if !local.is_null() {
-            issued["operation"]["binder_local"] = local;
-        }
     }
 }
