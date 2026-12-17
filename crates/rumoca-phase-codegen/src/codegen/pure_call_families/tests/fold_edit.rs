@@ -10,6 +10,7 @@ mod limits;
 mod linked_indices;
 mod matrix_rows;
 mod projection;
+mod retained;
 mod tensor_publication;
 
 /// The array the fold body edits: the read-only capture, or the carried one.

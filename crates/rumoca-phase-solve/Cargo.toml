@@ -22,11 +22,11 @@ rumoca-eval-solve = { workspace = true }
 rumoca-eval-galec = { workspace = true }
 indexmap = { workspace = true }
 rustc-hash = { workspace = true }
+serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde = { workspace = true }
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
 serde_json = { workspace = true }
 

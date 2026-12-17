@@ -1,5 +1,9 @@
 //! Private storage for guarded folds that can borrow their initial value.
 
+mod retained;
+
+pub use retained::RetainedFold;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::marker::PhantomData;
@@ -16,6 +20,7 @@ use rumoca_ir_solve::{
 pub struct DeferredFoldCarries {
     folds: BTreeMap<usize, Vec<usize>>,
     registers: BTreeSet<usize>,
+    retained: BTreeMap<usize, RetainedFold>,
 }
 
 impl DeferredFoldCarries {
@@ -27,6 +32,11 @@ impl DeferredFoldCarries {
     /// The result registers that read through a carry view.
     pub fn registers(&self) -> &BTreeSet<usize> {
         &self.registers
+    }
+
+    /// Checked routes for reusing a fold's current private buffers.
+    pub fn retained(&self) -> &BTreeMap<usize, RetainedFold> {
+        &self.retained
     }
 }
 
@@ -70,8 +80,9 @@ impl SolveVisitor for CarryCollector {
     type Error = Infallible;
 
     fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
-        let proof = prove_deferred_fold_carries(program);
-        if !proof.folds().is_empty() {
+        let mut proof = prove_deferred_fold_carries(program);
+        proof.retained = retained::prove_folds(program);
+        if !proof.folds().is_empty() || !proof.retained().is_empty() {
             self.0.insert(std::ptr::from_ref(program).addr(), proof);
         }
         walk_typed_program(self, program)

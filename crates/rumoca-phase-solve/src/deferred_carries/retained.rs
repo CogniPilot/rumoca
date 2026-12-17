@@ -1,0 +1,341 @@
+//! Preserve private carry storage along a checked sequence of selected arms.
+
+use super::prove_deferred_fold_carries;
+use rumoca_ir_solve::{
+    SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, SolveScalarType,
+    SolveStorageClass, TypedProgram,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Serialize)]
+pub struct RetainedFold {
+    carries: Vec<usize>,
+    transition: Region,
+}
+
+#[derive(Debug, Serialize)]
+struct Region {
+    results: Vec<ResultSlot>,
+    branch: Option<Branch>,
+    arguments: Vec<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct Branch {
+    operation: usize,
+    when_true: bool,
+    region: Box<Region>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct ResultSlot {
+    output: usize,
+    store: usize,
+    source: usize,
+    extent: u32,
+}
+
+struct Route {
+    steps: Vec<((usize, bool), ResultSlot)>,
+    leaf: (ResultSlot, usize),
+}
+
+struct Trace<'a> {
+    body: &'a TypedProgram,
+    origins: &'a [Option<usize>],
+    deferred: &'a BTreeSet<usize>,
+}
+
+pub(super) fn prove_folds(body: &TypedProgram) -> BTreeMap<usize, RetainedFold> {
+    body.operations()
+        .iter()
+        .enumerate()
+        .filter_map(|(ordinal, operation)| {
+            let Op::Fold {
+                destinations,
+                transition,
+                ..
+            } = operation.operation()
+            else {
+                return None;
+            };
+            prove_fold(body, destinations, transition.body()).map(|proof| (ordinal, proof))
+        })
+        .collect()
+}
+
+fn prove_fold(
+    enclosing: &TypedProgram,
+    destinations: &[SolveRegisterId],
+    body: &TypedProgram,
+) -> Option<RetainedFold> {
+    let homes = enclosing.storage_plan().aliases().registers();
+    let roots: Vec<_> = destinations
+        .iter()
+        .map(|&reg| private_root(homes, reg.index()))
+        .collect();
+    let origins: Vec<_> = (0..destinations.len()).map(Some).collect();
+    let deferred = prove_deferred_fold_carries(body);
+    let trace = Trace {
+        body,
+        origins: &origins,
+        deferred: deferred.registers(),
+    };
+    let mut groups = BTreeMap::<Vec<_>, Vec<_>>::new();
+    for (carry, (&destination, &root)) in destinations.iter().zip(&roots).enumerate() {
+        let ty = &enclosing.register_types()[destination.index()];
+        if ty.scalar_count() <= 1
+            || !matches!(ty.element_type(), SolveScalarType::Real { .. })
+            || root.is_none()
+            || roots.iter().filter(|&&other| other == root).count() != 1
+        {
+            continue;
+        }
+        for route in trace.routes(carry, carry) {
+            let path = route.steps.iter().map(|(step, _)| *step).collect();
+            groups.entry(path).or_default().push((carry, route));
+        }
+    }
+    // One path shares one comparison and a single publication decision.
+    // Choose the path retaining the most cells.
+    let (path, group) = groups.into_iter().max_by_key(|(_, group)| {
+        group
+            .iter()
+            .map(|(_, route)| u64::from(route.leaf.0.extent))
+            .sum::<u64>()
+    })?;
+    let carries = group.iter().map(|(carry, _)| *carry).collect();
+    let (results, arguments) = group.iter().map(|(_, route)| route.leaf).unzip();
+    let mut region = Region {
+        results,
+        arguments,
+        branch: None,
+    };
+    for (depth, (operation, when_true)) in path.into_iter().enumerate().rev() {
+        region = Region {
+            results: group
+                .iter()
+                .map(|(_, route)| route.steps[depth].1)
+                .collect(),
+            arguments: Vec::new(),
+            branch: Some(Branch {
+                operation,
+                when_true,
+                region: Box::new(region),
+            }),
+        };
+    }
+    Some(RetainedFold {
+        carries,
+        transition: region,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CarryHome {
+    Register(usize),
+    OutputSlot(usize),
+}
+
+fn private_root(homes: &[Home], register: usize) -> Option<CarryHome> {
+    match homes.get(register)? {
+        Home::Own => Some(CarryHome::Register(register)),
+        Home::Register { register: root } if homes.get(*root) == Some(&Home::Own) => {
+            Some(CarryHome::Register(*root))
+        }
+        // The host renderer enables retention only in the render mode where
+        // these registers have private backing until the output epilogue.
+        Home::OutputSlot { slot } => Some(CarryHome::OutputSlot(*slot)),
+        _ => None,
+    }
+}
+
+impl Trace<'_> {
+    fn routes(&self, carry: usize, output: usize) -> Vec<Route> {
+        let Some((result, producer)) = result_slot(self.body, output) else {
+            return Vec::new();
+        };
+        let op = self.body.operations()[producer].operation();
+        if let Op::Load { slot, .. } = op
+            && let Some(argument) = argument(self.body, slot.index())
+            && self.origins.get(argument) == Some(&Some(carry))
+        {
+            return vec![Route {
+                steps: Vec::new(),
+                leaf: (result, argument),
+            }];
+        }
+        self.arm_routes(carry, result, producer, op)
+    }
+
+    fn arm_routes(&self, carry: usize, result: ResultSlot, producer: usize, op: &Op) -> Vec<Route> {
+        let Some(branches) = branches(op) else {
+            return Vec::new();
+        };
+        let Some(output) = branches
+            .destinations
+            .iter()
+            .position(|reg| reg.index() == result.source)
+        else {
+            return Vec::new();
+        };
+        let origins: Vec<_> = branches
+            .captures
+            .iter()
+            .map(|reg| self.origin(reg.index(), producer))
+            .collect();
+        let deferred = BTreeSet::new();
+        let mut routes = Vec::new();
+        for (when_true, body) in [(true, branches.yes), (false, branches.no)] {
+            let trace = Trace {
+                body,
+                origins: &origins,
+                deferred: &deferred,
+            };
+            for mut route in trace.routes(carry, output) {
+                route.steps.insert(0, ((producer, when_true), result));
+                routes.push(route);
+            }
+        }
+        routes
+    }
+
+    fn origin(&self, register: usize, before: usize) -> Option<usize> {
+        let producer = writer(self.body, register)?;
+        if producer >= before {
+            return None;
+        }
+        match self.body.operations()[producer].operation() {
+            Op::Load { slot, .. } => *self.origins.get(argument(self.body, slot.index())?)?,
+            Op::Fold {
+                destinations,
+                initial,
+                ..
+            } if self.deferred.contains(&register) => {
+                let position = destinations.iter().position(|id| id.index() == register)?;
+                self.origin(initial.get(position)?.index(), producer)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn result_slot(body: &TypedProgram, output: usize) -> Option<(ResultSlot, usize)> {
+    let slot = body
+        .slots()
+        .iter()
+        .filter(|slot| slot.storage() == SolveStorageClass::Output)
+        .nth(output)?;
+    let mut store = None;
+    for (index, operation) in body.operations().iter().enumerate() {
+        match operation.operation() {
+            Op::Store {
+                slot: target,
+                source,
+            } if *target == slot.id() => {
+                store.is_none().then_some(())?;
+                store = Some((index, source.index()));
+            }
+            Op::Load { slot: target, .. } if *target == slot.id() => return None,
+            _ => {}
+        }
+    }
+    let (store, source) = store?;
+    let producer = writer(body, source)?;
+    if producer >= store || !stable_readers(body, source, store, slot.id().index()) {
+        return None;
+    }
+    Some((
+        ResultSlot {
+            output,
+            store,
+            source,
+            extent: slot.value_type().scalar_count(),
+        },
+        producer,
+    ))
+}
+
+fn stable_readers(body: &TypedProgram, source: usize, store: usize, slot: usize) -> bool {
+    let homes = body.storage_plan().aliases().registers();
+    let home = homes[source];
+    if !matches!(home, Home::Own | Home::InputSlot { .. }) && home != (Home::OutputSlot { slot }) {
+        return false;
+    }
+    for (register, &other) in homes.iter().enumerate() {
+        if register != source
+            && (other == (Home::Register { register: source })
+                || (other == home && matches!(home, Home::OutputSlot { .. })))
+        {
+            return false;
+        }
+    }
+    body.operations()
+        .iter()
+        .enumerate()
+        .all(|(index, operation)| {
+            index == store
+                || branches(operation.operation()).is_some()
+                || !reads(operation.operation(), source)
+        })
+}
+
+fn reads(operation: &Op, register: usize) -> bool {
+    let mut reads = false;
+    operation.visit_input_registers(|id| reads |= id.index() == register);
+    reads
+}
+
+fn writer(body: &TypedProgram, register: usize) -> Option<usize> {
+    let mut found = None;
+    for (index, issued) in body.operations().iter().enumerate() {
+        let mut writes = false;
+        issued
+            .operation()
+            .visit_output_registers(|id| writes |= id.index() == register);
+        if writes && found.replace(index).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+fn argument(body: &TypedProgram, slot: usize) -> Option<usize> {
+    match body.storage_plan().slots().get(slot)? {
+        rumoca_ir_solve::SolveSlotPlacement::Argument { argument } => Some(*argument),
+        _ => None,
+    }
+}
+
+struct Branches<'a> {
+    destinations: &'a [SolveRegisterId],
+    captures: &'a [SolveRegisterId],
+    yes: &'a TypedProgram,
+    no: &'a TypedProgram,
+}
+
+fn branches(op: &Op) -> Option<Branches<'_>> {
+    match op {
+        Op::AssignedConditional { program } => Some(Branches {
+            destinations: program.destinations(),
+            captures: program.captures(),
+            yes: program.if_true().body(),
+            no: program.if_false().body(),
+        }),
+        Op::Conditional {
+            destinations,
+            captures,
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } if else_ifs.is_empty() => Some(Branches {
+            destinations,
+            captures,
+            yes: if_true.body(),
+            no: otherwise.body(),
+        }),
+        _ => None,
+    }
+}

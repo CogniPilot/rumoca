@@ -367,6 +367,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C119 | A native host may replace a Binary64 typed call with four-lane prefix products only for an entered call whose checked group-count interval falls in the validated domain. The phase checks the original owner for every group count in that domain and for both Boolean initialization modes. Scalar projection keeps both Real arrays symbolic, proves every reached assertion true and refuses any unsupported operation, observable effect or reachable fault. The checked result preserves exact product operands, accumulator initialization, binary addition order and all predicate results. The generic owner remains callable at other sites. The renderer consumes the source-bound plan and emits ordered multiply and add without contraction. | Solve phase grouped-prefix pass, checked scalar projection and native C renderer |
 
+### Retained fold carries
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C120 | A host fold may retain distinct private carry buffers along a checked conditional path. Each selected branch result must have one stable output store, a unique definition and no shared writable home. The path must reach complete immutable input loads that can refer to the matching carry, including a checked deferred seed. The renderer skips a group's publication only after every returned input address equals its matching current carry address. Subsequent admitted read-only captures see that same array. Changed or unrecognized paths use the original staged publication. Faults and observations run in the original order, and no new write reaches the incoming carries before successful transition publication. | Solve phase carry proof and native C renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

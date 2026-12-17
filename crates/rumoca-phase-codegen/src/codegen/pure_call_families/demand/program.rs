@@ -192,6 +192,7 @@ impl<'table> Entry<'_, 'table> {
             view["deferred_carries"] = serde_json::json!({
                 "folds": deferred.folds(),
                 "registers": deferred.registers(),
+                "retained": deferred.retained(),
             });
         }
         let deployment = self.linker.integer_deployment;

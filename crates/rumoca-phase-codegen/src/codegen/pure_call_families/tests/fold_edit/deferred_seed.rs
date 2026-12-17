@@ -1,6 +1,6 @@
 use super::*;
 
-fn passes(upper: i64) -> rumoca_core::StructuredIndexDomain {
+pub(super) fn passes(upper: i64) -> rumoca_core::StructuredIndexDomain {
     rumoca_core::StructuredIndexDomain {
         binders: vec![rumoca_core::StructuredIndexBinder {
             provenance: rumoca_core::IndexBinderProvenance::Generated,
@@ -13,7 +13,7 @@ fn passes(upper: i64) -> rumoca_core::StructuredIndexDomain {
     }
 }
 
-fn guarded_fold<'a>(
+pub(super) fn guarded_fold<'a>(
     b: &mut solve::TypedProgramBuilder<'a>,
     seed: solve::ProgramRegister<'a>,
     bound: solve::ProgramRegister<'a>,
@@ -43,7 +43,7 @@ fn guarded_fold<'a>(
     )?[0])
 }
 
-fn choose<'a>(
+pub(super) fn choose<'a>(
     b: &mut solve::TypedProgramBuilder<'a>,
     test: solve::ProgramRegister<'a>,
     yes: solve::ProgramRegister<'a>,
