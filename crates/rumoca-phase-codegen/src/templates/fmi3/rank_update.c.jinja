@@ -74,7 +74,7 @@ static int64_t {{ name }}(
     double* const factor = private_result && output ? output : staged;
     const bool add = *sign;
     int64_t rank = n;
-    memcpy(factor, input, sizeof(staged));
+    if (factor != input) memcpy(factor, input, sizeof(staged));
     memcpy(work, vector, sizeof(work));
 
     for (int column = 0; column < n; ++column) {

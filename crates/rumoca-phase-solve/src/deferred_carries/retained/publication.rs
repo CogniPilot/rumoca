@@ -6,7 +6,7 @@ use rumoca_ir_solve::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{argument, direct_result::DirectResult, result_slot};
+use super::{ResultSlot, argument, result_slot};
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Publication {
@@ -15,6 +15,8 @@ pub(super) struct Publication {
     stores: BTreeSet<usize>,
     outputs: BTreeSet<usize>,
     updates: BTreeSet<usize>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    rank_calls: BTreeSet<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -25,11 +27,42 @@ struct Arms {
 }
 
 impl Publication {
+    pub(super) fn bind(&mut self, result: ResultSlot) {
+        self.registers.insert(result.source, result.output);
+        self.already_published(result);
+    }
+
+    pub(super) fn already_published(&mut self, result: ResultSlot) {
+        self.outputs.insert(result.output);
+        self.stores.insert(result.store);
+    }
+
+    pub(super) fn rank_call(&mut self, result: ResultSlot, register: usize, operation: usize) {
+        self.rank_calls.insert(operation);
+        self.registers.insert(register, result.output);
+    }
+
+    pub(super) fn select(&mut self, result: ResultSlot, writer: usize, yes: Self, no: Self) {
+        if yes.outputs.is_empty() && no.outputs.is_empty() {
+            return;
+        }
+        self.bind(result);
+        self.branches.insert(
+            writer,
+            Arms {
+                yes,
+                chain: Vec::new(),
+                no,
+            },
+        );
+    }
+
     fn merge(&mut self, other: Self) {
         self.registers.extend(other.registers);
         self.stores.extend(other.stores);
         self.outputs.extend(other.outputs);
         self.updates.extend(other.updates);
+        self.rank_calls.extend(other.rank_calls);
         for (operation, incoming) in other.branches {
             match self.branches.entry(operation) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
@@ -74,7 +107,7 @@ impl Input {
 pub(super) fn prepare(
     body: &TypedProgram,
     consumed: &BTreeMap<usize, usize>,
-    direct: impl IntoIterator<Item = DirectResult>,
+    direct: impl IntoIterator<Item = Publication>,
 ) -> Option<Publication> {
     let mut plan = Publication::default();
     for (&register, &output) in consumed {
@@ -82,15 +115,8 @@ pub(super) fn prepare(
             plan.merge(publication);
         }
     }
-    for DirectResult {
-        output,
-        register,
-        store,
-    } in direct
-    {
-        plan.registers.insert(register, output);
-        plan.outputs.insert(output);
-        plan.stores.insert(store);
+    for publication in direct {
+        plan.merge(publication);
     }
     (!plan.outputs.is_empty()).then_some(plan)
 }

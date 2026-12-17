@@ -221,7 +221,7 @@ fn retained_branch_publishes_directly_only_after_the_old_matrix_is_dead() {
         let late_inside = matches!(read, CarryRead::PreviousInsideArm);
         let table = direct_result_fixture(read);
         let body = table.owners()[0].body();
-        let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
+        let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table, None);
         let retained = plan.private_staged_host(body).unwrap().retained();
         let route = serde_json::to_value(retained.values().next().unwrap()).unwrap();
         assert_eq!(
@@ -514,7 +514,7 @@ fn emit_without_retention(mode: FoldMode) -> String {
         FoldMode::Edited => assert!(body.print_plan().has_fold_edit(fold)),
         FoldMode::Retained | FoldMode::RetainedPair => unreachable!(),
     }
-    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
+    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table, None);
     assert!(
         plan.private_staged_host(body)
             .is_none_or(|plan| plan.retained().is_empty())

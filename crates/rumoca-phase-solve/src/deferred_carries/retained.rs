@@ -1,6 +1,7 @@
 //! Preserve private carry storage along a checked sequence of selected arms.
 
 use super::DeferredFoldCarries;
+use crate::packed_substitution::PackedCallPaths;
 use rumoca_ir_solve::{
     SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, SolveScalarType,
     SolveStorageClass, TypedProgram,
@@ -129,6 +130,7 @@ pub(super) fn prove_folds(
     body: &TypedProgram,
     borrowed: &BTreeMap<usize, Vec<usize>>,
     children: &BTreeMap<usize, DeferredFoldCarries>,
+    packed: Option<&PackedCallPaths>,
 ) -> BTreeMap<usize, RetainedFold> {
     let print = body.print_plan();
     body.operations()
@@ -144,7 +146,7 @@ pub(super) fn prove_folds(
             let transition = transition.body();
             let deferred = children.get(&std::ptr::from_ref(transition).addr());
             let borrowed = borrowed.get(&ordinal).map_or(&[][..], Vec::as_slice);
-            prove_fold(body, operation.operation(), borrowed, deferred)
+            prove_fold(body, operation.operation(), borrowed, deferred, packed)
                 .map(|proof| (ordinal, proof))
         })
         .collect()
@@ -155,6 +157,7 @@ fn prove_fold(
     operation: &Op,
     borrowed: &[usize],
     deferred: Option<&DeferredFoldCarries>,
+    packed: Option<&PackedCallPaths>,
 ) -> Option<RetainedFold> {
     let Op::Fold {
         destinations,
@@ -233,7 +236,7 @@ fn prove_fold(
         body,
         &transition.consumed_deferred,
         carries.iter().filter_map(|&output| {
-            direct_result::prepare(enclosing, operation, &transition, output)
+            direct_result::prepare(enclosing, operation, &transition, output, packed)
         }),
     );
     Some(RetainedFold {

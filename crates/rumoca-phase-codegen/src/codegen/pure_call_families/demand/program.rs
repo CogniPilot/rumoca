@@ -136,8 +136,10 @@ impl<'table> Linker<'_, 'table> {
                 .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
             super::super::prepare_typed_body(&bound)?;
             if self.deferred.is_some() {
-                bound_deferred =
-                    rumoca_phase_solve::deferred_carries::prepare_deferred_body(&bound);
+                bound_deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_body(
+                    &bound,
+                    Some(self.packed),
+                );
                 entry.deferred = Some(&bound_deferred);
             }
             if entry.private_outputs.is_some() {

@@ -1,5 +1,7 @@
 //! Place a retained branch result in its fold's private publication buffer.
 
+mod rank_result;
+
 use std::collections::BTreeSet;
 
 use rumoca_ir_solve::{
@@ -8,21 +10,18 @@ use rumoca_ir_solve::{
 };
 
 use super::{
-    CarryHome, CarrySource, Region, ResultSlot, argument, branches, private_root, result_slot,
+    CarryHome, CarrySource, Region, ResultSlot, argument, branches, private_root,
+    publication::Publication, result_slot,
 };
-
-pub(super) struct DirectResult {
-    pub(super) output: usize,
-    pub(super) register: usize,
-    pub(super) store: usize,
-}
+use crate::packed_substitution::PackedCallPaths;
 
 pub(super) fn prepare(
     parent: &TypedProgram,
     operation: &Op,
     region: &Region,
     output: usize,
-) -> Option<DirectResult> {
+    packed: Option<&PackedCallPaths>,
+) -> Option<Publication> {
     let Op::Fold {
         destinations,
         captures,
@@ -53,18 +52,16 @@ pub(super) fn prepare(
     }
     let result = *region.results.get(*region.outputs.get(&output)?)?;
     let writer = region.branch.as_ref()?.operation;
-    isolated_write(
+    let mut publication = isolated_write(
         transition.body(),
         result,
         writer,
         &BTreeSet::from([output]),
         Some(region),
+        packed,
     )?;
-    Some(DirectResult {
-        output,
-        register: result.source,
-        store: result.store,
-    })
+    publication.bind(result);
+    Some(publication)
 }
 
 /// The only overlapping input to a fold transition is its own incoming
@@ -77,7 +74,8 @@ fn isolated_write(
     writer: usize,
     aliases: &BTreeSet<usize>,
     retention: Option<&Region>,
-) -> Option<()> {
+    packed: Option<&PackedCallPaths>,
+) -> Option<Publication> {
     if body.runtime_tensor_count() != 0 {
         return None;
     }
@@ -88,13 +86,13 @@ fn isolated_write(
     {
         let region = retention?;
         let source = *region.sources.get(*region.outputs.get(&result.output)?)?;
-        return matches!(source, CarrySource::Same).then_some(());
+        return matches!(source, CarrySource::Same).then(Publication::default);
     }
     if !reader.other_reads_finish_before(writer) {
         return None;
     }
     let Some(arms) = branches(operation) else {
-        return (!reader.reads(operation)).then_some(());
+        return (!reader.reads(operation)).then(Publication::default);
     };
     let child_output = arms
         .destinations
@@ -110,24 +108,32 @@ fn isolated_write(
         .and_then(|region| region.branch.as_ref())
         .filter(|branch| branch.operation == writer);
     if child_aliases.is_empty() {
-        return Some(());
+        let publication = packed.and_then(|packed| {
+            rank_result::prepare(&reader, result, writer, &arms, child_output, packed)
+        });
+        return Some(publication.unwrap_or_default());
     }
     let (yes, yes_writer) = result_slot(arms.yes, child_output)?;
     let (no, no_writer) = result_slot(arms.no, child_output)?;
-    isolated_write(
+    let yes = isolated_write(
         arms.yes,
         yes,
         yes_writer,
         &child_aliases,
         branch.and_then(|branch| branch.if_true.as_deref()),
+        packed,
     )?;
-    isolated_write(
+    let no = isolated_write(
         arms.no,
         no,
         no_writer,
         &child_aliases,
         branch.and_then(|branch| branch.if_false.as_deref()),
-    )
+        packed,
+    )?;
+    let mut publication = Publication::default();
+    publication.select(result, writer, yes, no);
+    Some(publication)
 }
 
 struct IncomingAddress<'a> {

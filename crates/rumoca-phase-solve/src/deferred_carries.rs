@@ -14,6 +14,8 @@ use rumoca_ir_solve::{
 };
 use serde::Serialize;
 
+use crate::packed_substitution::PackedCallPaths;
+
 /// A guarded fold initially reads an immutable argument. The private carry
 /// normally materializes before its first continuing pass. A retained route
 /// can keep borrowing until the transition publishes a replacement.
@@ -56,37 +58,53 @@ impl PreparedDeferredCarries<'_> {
 }
 
 /// Issue private carry storage before linking or pruning the C owners.
-pub fn prepare_deferred_carries(table: &SolvePureCallTable) -> PreparedDeferredCarries<'_> {
-    let mut collector = CarryCollector(BTreeMap::new());
+pub fn prepare_deferred_carries<'table>(
+    table: &'table SolvePureCallTable,
+    packed: Option<&PackedCallPaths>,
+) -> PreparedDeferredCarries<'table> {
+    let mut collector = CarryCollector {
+        bodies: BTreeMap::new(),
+        packed,
+    };
     let Ok(()) = collector.visit_pure_call_table(table);
     PreparedDeferredCarries {
-        bodies: collector.0,
+        bodies: collector.bodies,
         source: PhantomData,
     }
 }
 
 /// Issue the storage proof for an already specialized typed body. Binding
 /// Boolean inputs rebuilds the storage plan and may change alias placement.
-pub fn prepare_deferred_body(body: &TypedProgram) -> PreparedDeferredCarries<'_> {
-    let mut collector = CarryCollector(BTreeMap::new());
+pub fn prepare_deferred_body<'body>(
+    body: &'body TypedProgram,
+    packed: Option<&PackedCallPaths>,
+) -> PreparedDeferredCarries<'body> {
+    let mut collector = CarryCollector {
+        bodies: BTreeMap::new(),
+        packed,
+    };
     let Ok(()) = collector.visit_typed_program(body);
     PreparedDeferredCarries {
-        bodies: collector.0,
+        bodies: collector.bodies,
         source: PhantomData,
     }
 }
 
-struct CarryCollector(BTreeMap<usize, DeferredFoldCarries>);
+struct CarryCollector<'packed> {
+    bodies: BTreeMap<usize, DeferredFoldCarries>,
+    packed: Option<&'packed PackedCallPaths>,
+}
 
-impl SolveVisitor for CarryCollector {
+impl SolveVisitor for CarryCollector<'_> {
     type Error = Infallible;
 
     fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
         walk_typed_program(self, program)?;
         let mut proof = prove_deferred_fold_carries(program);
-        proof.retained = retained::prove_folds(program, &proof.folds, &self.0);
+        proof.retained = retained::prove_folds(program, &proof.folds, &self.bodies, self.packed);
         if !proof.folds().is_empty() || !proof.retained().is_empty() {
-            self.0.insert(std::ptr::from_ref(program).addr(), proof);
+            self.bodies
+                .insert(std::ptr::from_ref(program).addr(), proof);
         }
         Ok(())
     }

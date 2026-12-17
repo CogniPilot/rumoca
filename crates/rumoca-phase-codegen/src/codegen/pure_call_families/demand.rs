@@ -194,13 +194,14 @@ impl PureCallFamilies {
         fixed: &BTreeMap<usize, bool>,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let table = component.pure_calls();
-        let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
         let portable = component.device_arithmetic() == solve::SolveDeviceArithmetic::Portable;
         let grouped_prefix = portable
             .then(|| rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table));
         let packed = component.target_profile().map(|target| {
             prepare_packed_call_paths(table, component.problem(), component.artifacts(), target)
         });
+        let deferred =
+            rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table, packed.as_ref());
         Self::for_model_with_booleans(
             table,
             component.problem(),
@@ -248,7 +249,7 @@ impl PureCallFamilies {
         scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
         bound: BTreeSet<(Demand, bool)>,
     ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
-        let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
+        let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table, None);
         let grouped_prefix =
             rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table);
         self.link_prepared_demands(

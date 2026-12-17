@@ -59,6 +59,14 @@ int main(void) {
         assert(memcmp(output, reference, sizeof(output)) == 0);
         assert(ENTRY(factor, vector, &add, NULL, false) == rank);
         assert(ENTRY(factor, vector, &add, NULL, true) == rank);
+
+        memcpy(output, factor, sizeof(output));
+        assert(ENTRY(output, vector, &add, output, true) == rank);
+        assert(memcmp(output, reference, sizeof(output)) == 0);
+        memcpy(work, vector, sizeof(work));
+        const int64_t next_rank = sequential(reference, work, add);
+        assert(ENTRY(output, vector, &add, output, true) == next_rank);
+        assert(memcmp(output, reference, sizeof(output)) == 0);
     }
     return 0;
 }

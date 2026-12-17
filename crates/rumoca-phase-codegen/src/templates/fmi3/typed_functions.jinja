@@ -68,10 +68,10 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {#- A specialized entry retains the identity of the original checked owner. -#}
 {%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{%- endmacro %}
 
-{%- macro typed_call(prefix, op, device, forwarded_output=none, output_abi="device") -%}
+{%- macro typed_call(prefix, op, device, forwarded_output=none, output_abi="device", reuse_rank_carry=false) -%}
 {% set unread = op.unread_outputs|default([]) -%}
 {% set result_plan = op.private_packed_result|default(none) -%}
-{% set private_result = not forwarded_output and result_plan and (output_abi == "private_staged_host" or (result_plan == "also_bound" and output_abi in ["bound_output", "private_output"])) -%}
+{% set private_result = reuse_rank_carry or (not forwarded_output and result_plan and (output_abi == "private_staged_host" or (result_plan == "also_bound" and output_abi in ["bound_output", "private_output"]))) -%}
 {% set callee = prefix ~ op.callee_symbol|default(op.owner) -%}
 {% if private_result %}{% set callee = callee ~ "_with_result" %}{% endif -%}
 {{ call(callee, op.arguments, op.call_outputs|default(op.destinations), device, unread_outputs=unread, forwarded_output=forwarded_output, private_result=private_result) -}}
@@ -240,7 +240,7 @@ const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
 #define r{{ result.source }} (*view{{ result.source }})
 {% endfor -%}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=false) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -344,10 +344,10 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unu
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
 const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
-{{ typed_call(prefix, op, device, forwarded_output, output_abi) -}}
+{{ typed_call(prefix, op, device, forwarded_output, output_abi, reuse_rank_carry) -}}
 }
 {% else -%}
-{{ typed_call(prefix, op, device, forwarded_output, output_abi) -}}
+{{ typed_call(prefix, op, device, forwarded_output, output_abi, reuse_rank_carry) -}}
 {% endif -%}
 {% elif op.operation == "fold" -%}
 {% set borrowed = retained_fold.borrowed if retained_fold else {} -%}
@@ -487,6 +487,7 @@ size_t map_point=0;
 {% set carry_stores = carry_publication.stores if carry_publication else [] -%}
 {% set carry_outputs = carry_publication.outputs if carry_publication else [] -%}
 {% set carry_updates = carry_publication.updates if carry_publication else [] -%}
+{% set rank_carry_calls = carry_publication.rank_calls|default([]) if carry_publication else [] -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
 {% set identity_aliases = program.identity_aliases|default(none) -%}
 {% set bound_updates = program.bound_updates|default(none) if bound_outputs and not device and not carries else none -%}
@@ -567,8 +568,8 @@ size_t map_point=0;
 {% set forwards = staged_call_output and staged_call_output.operation == loop.index0 -%}
 {% set stage_arms = early_fold_outputs and loop.index0 in early_fold_outputs.staged_producers -%}
 {% set carry_branch = carry_publication.branches[loop.index0|string]|default(none) if carry_publication else none -%}
-{% set carry_yes = carry_branch.yes if carry_branch else none -%}
-{% set carry_no = carry_branch.no if carry_branch else none -%}
+{% set carry_yes = carry_branch.yes if carry_branch and carry_branch.yes.outputs else none -%}
+{% set carry_no = carry_branch.no if carry_branch and carry_branch.no.outputs else none -%}
 {% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards and not stage_arms -%}
 {% set retain_yes = route.if_true if route else none -%}
 {% set retain_no = route.if_false if route else none -%}
@@ -721,7 +722,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or ordinal in carry_updates or (bound_updates and ordinal in bound_updates.consumed), abi, consumed_deferred) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or ordinal in carry_updates or (bound_updates and ordinal in bound_updates.consumed), abi, consumed_deferred, ordinal in rank_carry_calls) -}}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
