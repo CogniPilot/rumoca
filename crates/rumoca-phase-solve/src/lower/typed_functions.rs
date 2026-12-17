@@ -896,8 +896,19 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     ) -> Vec<usize> {
         let mut pending = BTreeSet::new();
         for root in expressions {
-            dae::for_each_expression(self.view, root, |id, node| {
+            dae::for_each_expression_pruned(self.view, root, |id, node| {
+                // Captured definitions already ran their producer in the
+                // enclosing scope, including any assertions on that path.
+                if let dae::ExpressionOperation::FunctionValue { definition, .. }
+                | dae::ExpressionOperation::FunctionConditionalOutput { definition, .. }
+                | dae::ExpressionOperation::FunctionFoldOutput { definition, .. } =
+                    node.operation()
+                    && self.function_values.contains_key(&definition.id())
+                {
+                    return false;
+                }
                 self.collect_pending_call_predicates(id, node, &mut pending);
+                true
             });
         }
         pending.into_iter().collect()
@@ -1595,11 +1606,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         domain: rumoca_core::StructuredIndexDomain,
         at: rumoca_core::Span,
     ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
-        if !self.pending_predicates([body])?.is_empty() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        }
         let body_types = lower_value_type_leaves(
             self.view,
             self.view
@@ -1617,6 +1623,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .and_then(|node| node.function_scope());
         self.issue_constant_aggregates([body], function)?;
         let (captures, environment) = self.capture_environment_for([body])?;
+        // A read of an enclosing definition captures the issued value and
+        // observes any predicates its producer settled in the enclosing scope.
+        if !self.unissued_assertion_slots([body]).is_empty() {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                provenance: at,
+            });
+        }
         let environment = std::rc::Rc::new(environment);
         let mut leaves = Vec::with_capacity(body_types.len());
         for (leaf, body_type) in body_types.into_iter().enumerate() {
