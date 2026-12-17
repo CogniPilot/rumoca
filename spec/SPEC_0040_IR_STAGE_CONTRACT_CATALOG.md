@@ -386,6 +386,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C122 | A portable host may link packed Binary64 substitution for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row ends and columns. The phase checks the original callee for those inputs with the Real cells symbolic. The ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |
 
+### Identity results
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C123 | A portable host can read a complete tensor result from an existing caller register when Solve proves the returned value is the same immutable input. The phase follows scalar Boolean values from issued definitions through exact calls and binary conditional captures. A conditional may select an arm from those facts, or both arms must agree on the input returned. Unresolved, unsupported or recursive paths cannot grant a borrow. The destination and source must have distinct private frame storage and the source must remain available through all uses and any delayed publication of the destination. Returning a complete prepared destination uses the nullable typed ABI: the original operation, guard, status and assertions still execute, and the retained source supplies the result without copying it into the redundant destination. | Solve phase checked identity results and staged host rendering |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

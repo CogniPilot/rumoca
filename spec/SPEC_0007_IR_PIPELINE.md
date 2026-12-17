@@ -310,6 +310,8 @@ It checks storage and result routing for
 The Solve phase binds forwarding of a call result to the exact caller and
 staged host call interface under
 [staged call result publication](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#staged-call-result-publication).
+It certifies the caller's complete existing value for
+[identity results](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#identity-results).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 

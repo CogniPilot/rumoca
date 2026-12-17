@@ -16,6 +16,7 @@ mod program;
 struct PreparedCalls<'a, 'table> {
     deferred: Option<&'a PreparedDeferredCarries<'table>>,
     grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
+    portable: bool,
     packed: Arc<PackedCallPaths>,
 }
 
@@ -183,8 +184,8 @@ impl PureCallFamilies {
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let table = component.pure_calls();
         let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
-        let grouped_prefix = (component.device_arithmetic()
-            == solve::SolveDeviceArithmetic::Portable)
+        let portable = component.device_arithmetic() == solve::SolveDeviceArithmetic::Portable;
+        let grouped_prefix = portable
             .then(|| rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table));
         let packed = component.target_profile().map(|target| {
             prepare_packed_call_paths(table, component.problem(), component.artifacts(), target)
@@ -198,6 +199,7 @@ impl PureCallFamilies {
             PreparedCalls {
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
+                portable,
                 packed: Arc::new(packed.unwrap_or_default()),
             },
         )
@@ -230,6 +232,7 @@ impl PureCallFamilies {
             bound,
             prepared.deferred,
             prepared.grouped_prefix,
+            prepared.portable,
         )?;
         Ok((families, specialized))
     }
@@ -244,7 +247,14 @@ impl PureCallFamilies {
         let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
         let grouped_prefix =
             rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table);
-        self.link_prepared_demands(table, scalar, bound, Some(&deferred), Some(&grouped_prefix))
+        self.link_prepared_demands(
+            table,
+            scalar,
+            bound,
+            Some(&deferred),
+            Some(&grouped_prefix),
+            true,
+        )
     }
 
     fn link_prepared_demands<'table>(
@@ -254,6 +264,7 @@ impl PureCallFamilies {
         bound: BTreeSet<(Demand, bool)>,
         deferred: Option<&PreparedDeferredCarries<'table>>,
         grouped_prefix: Option<&GroupedPrefixCalls<'table>>,
+        portable: bool,
     ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
         let linker = program::Linker {
             table,
@@ -261,6 +272,8 @@ impl PureCallFamilies {
             integer_deployment: self.integer_deployment,
             deferred,
             grouped_prefix,
+            identities: portable
+                .then(|| rumoca_phase_solve::identity_results::PreparedIdentityResults::new(table)),
             packed: &self.packed,
             staged_outputs: deferred
                 .is_some()

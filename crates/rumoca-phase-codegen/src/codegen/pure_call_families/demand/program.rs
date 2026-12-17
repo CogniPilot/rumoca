@@ -6,10 +6,12 @@ use rumoca_ir_solve::{
 };
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
+use rumoca_phase_solve::identity_results::{IdentityResults, PreparedIdentityResults};
 use rumoca_phase_solve::literal_call_inputs::LiteralInputRegion as Region;
 use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths};
 use rumoca_phase_solve::staged_outputs::PreparedStagedOutputs;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub(super) struct Linker<'a, 'table> {
     pub(super) table: &'table solve::SolvePureCallTable,
@@ -17,11 +19,12 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) integer_deployment: solve::SolveIntegerDeployment,
     pub(super) deferred: Option<&'a PreparedDeferredCarries<'table>>,
     pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
+    pub(super) identities: Option<PreparedIdentityResults<'table>>,
     pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
 }
 
-impl Linker<'_, '_> {
+impl<'table> Linker<'_, 'table> {
     pub(super) fn family(&self, owner: usize) -> Result<usize, CodegenError> {
         self.symbols
             .get(owner)
@@ -65,6 +68,7 @@ impl Linker<'_, '_> {
                 as usize;
             let (body, _) = entry.interface(family)?;
             if !directional {
+                self.attach_owner_identities(family, &mut view["body"])?;
                 self.attach_staged_output(family, body, view)?;
             }
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
@@ -104,11 +108,15 @@ impl Linker<'_, '_> {
         } else {
             view.primal
         };
-        let (body, specialized_bytes) = if demand.constant_booleans.is_empty() {
-            (body, 0)
+        let (body, specialized_bytes, identities) = if demand.constant_booleans.is_empty() {
+            let identities = self
+                .primal_identities(demand)
+                .map(|plans| plans.for_owner(source_owner));
+            (body, 0, identities)
         } else {
-            bound = body
-                .bind_boolean_inputs(&demand.constant_booleans)
+            let identities;
+            (bound, identities) = self
+                .bind_inputs(demand, body)
                 .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
             super::super::prepare_typed_body(&bound)?;
             if self.deferred.is_some() {
@@ -124,7 +132,7 @@ impl Linker<'_, '_> {
                     })?;
             view["body"] = serde_json::to_value(&bound)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
-            (&bound, bytes)
+            (&bound, bytes, identities)
         };
         let mut view = route_calls(view, self.symbols)?;
         view["symbol"] = Json::String(demand.symbol());
@@ -149,11 +157,39 @@ impl Linker<'_, '_> {
             }
             mark_packed_calls(&mut view["body"], context)?;
         }
+        if let Some(identities) = identities {
+            attach_identity_results(&mut view["body"], &identities)?;
+        }
         if !demand.directional && reads.first().copied() == Some(true) {
             self.attach_staged_output(source_owner, body, &mut view)?;
         }
         entry.body(source_owner, body, &mut view["body"], &Outputs::of(reads))?;
         Ok((view, specialized_bytes))
+    }
+
+    fn attach_owner_identities(&self, owner: usize, body: &mut Json) -> Result<(), CodegenError> {
+        if let Some(identities) = &self.identities {
+            attach_identity_results(body, &identities.for_owner(owner))?;
+        }
+        Ok(())
+    }
+
+    fn primal_identities(&self, demand: &Demand) -> Option<&PreparedIdentityResults<'table>> {
+        self.identities.as_ref().filter(|_| !demand.directional)
+    }
+
+    fn bind_inputs(
+        &self,
+        demand: &Demand,
+        body: &solve::TypedProgram,
+    ) -> Option<(solve::TypedProgram, Option<Arc<IdentityResults>>)> {
+        let inputs = &demand.constant_booleans;
+        if let Some(plans) = self.primal_identities(demand) {
+            let (bound, plan) = plans.bind_owner(demand.source_owner(), inputs)?;
+            Some((bound, Some(plan)))
+        } else {
+            Some((body.bind_boolean_inputs(inputs)?, None))
+        }
     }
 
     fn attach_staged_output(
@@ -162,6 +198,9 @@ impl Linker<'_, '_> {
         body: &solve::TypedProgram,
         view: &mut Json,
     ) -> Result<(), CodegenError> {
+        if view["body"]["identity_aliases"].is_object() {
+            return Ok(());
+        }
         if let Some(plan) = self
             .staged_outputs
             .as_ref()
@@ -400,7 +439,7 @@ impl<'table> Entry<'_, 'table> {
                 ..
             } => {
                 let demand = if prune_regions {
-                    Outputs::of_destinations(destinations, live.needed())
+                    conditional_demand(destinations, live, view)
                 } else {
                     all
                 };
@@ -550,7 +589,9 @@ impl<'table> Entry<'_, 'table> {
                 "typed call has the wrong result arity",
             ));
         }
-        let reads = output_reads(outputs, |index| live.needs(destinations[index]));
+        let reads = output_reads(outputs, |index| {
+            live.needs(destinations[index]) && !borrowed_output(view, index)
+        });
         constant_booleans.retain(|argument| body.boolean_input_slot(argument.input).is_some());
         let demand = Demand {
             family,
@@ -571,6 +612,58 @@ impl<'table> Entry<'_, 'table> {
         }
         Ok(())
     }
+}
+
+fn conditional_demand(
+    destinations: &[solve::SolveRegisterId],
+    live: &SolveLiveness,
+    view: &Json,
+) -> Outputs {
+    Outputs::of(
+        destinations
+            .iter()
+            .enumerate()
+            .map(|(index, &register)| live.needs(register) && !borrowed_output(view, index)),
+    )
+}
+
+fn borrowed_output(view: &Json, index: usize) -> bool {
+    view["identity_outputs"].as_array().is_some_and(|outputs| {
+        outputs
+            .iter()
+            .any(|output| output.as_u64() == Some(index as u64))
+    })
+}
+
+fn attach_identity_results(view: &mut Json, plan: &IdentityResults) -> Result<(), CodegenError> {
+    let mut aliases = std::collections::BTreeMap::new();
+    for (&operation, results) in plan.borrows() {
+        let target = &mut view["operations"][operation]["operation"];
+        target["identity_outputs"] = Json::from(
+            results
+                .iter()
+                .map(|result| result.output)
+                .collect::<Vec<_>>(),
+        );
+        aliases.extend(
+            results
+                .iter()
+                .map(|result| (result.destination, result.source)),
+        );
+    }
+    if !aliases.is_empty() {
+        view["identity_aliases"] = serde_json::to_value(aliases)
+            .map_err(|error| CodegenError::template(error.to_string()))?;
+    }
+    for (&operation, arms) in plan.branches() {
+        let target = &mut view["operations"][operation]["operation"];
+        for (branch, arm) in ["if_true", "otherwise"].into_iter().zip(arms) {
+            if let Some(arm) = arm {
+                attach_identity_results(&mut target[branch]["body"], arm)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(), CodegenError> {

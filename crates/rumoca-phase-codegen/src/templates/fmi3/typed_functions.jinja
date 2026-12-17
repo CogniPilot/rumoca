@@ -458,6 +458,7 @@ size_t map_point=0;
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
+{% set identity_aliases = program.identity_aliases|default(none) -%}
 {% set carry_abis = program.fold_carry_abis|default({}) -%}
 {% set carry_plan = carry_abis[abi]|default({}) -%}
 {% set carry_views = carry_plan.registers|default([]) -%}
@@ -593,6 +594,8 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string], width) -}}
 {% elif id|string in unused_literals -%}
+{% elif identity_aliases and id|string in identity_aliases -%}
+{{ "\n" }}#define r{{ id }} r{{ identity_aliases[id|string] }}
 {% elif id in bound_tensors|map(attribute="source")|list -%}
 {% set tensor = bound_tensors|selectattr("source", "equalto", id)|first -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})))
@@ -670,6 +673,11 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% endif -%}
 {% endfor -%}
 return 0;
+{% if identity_aliases -%}
+{% for id in identity_aliases -%}
+#undef r{{ id }}
+{% endfor -%}
+{% endif -%}
 {% if frame and frame.child_offset > 0 -%}
 {% for offset in frame.slots -%}
 {% if offset is not none %}#undef s{{ loop.index0 }}
