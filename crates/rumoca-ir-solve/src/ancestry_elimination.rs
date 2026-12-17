@@ -60,7 +60,8 @@ impl AncestryElimination {
         Some(Self::new(CompactPatternLayout::of(pattern), levels))
     }
 
-    pub(crate) fn from_packed(layout: CompactPatternLayout) -> Option<Self> {
+    /// Check parent closure of a validated packed storage layout.
+    pub fn from_packed(layout: CompactPatternLayout) -> Option<Self> {
         if layout.rows() == 0 || layout.rows() != layout.columns() {
             return None;
         }

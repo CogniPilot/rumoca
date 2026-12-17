@@ -19,6 +19,7 @@ pub mod deferred_carries;
 pub mod diagnostic_codes;
 pub mod fmi;
 pub mod grouped_prefix;
+pub mod literal_call_inputs;
 pub mod map_workers;
 pub mod shared_selections;
 pub mod staged_outputs;

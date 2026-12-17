@@ -55,6 +55,24 @@ records decode through the same pattern operations. Derived patterns are absent
 from canonical Solve wire data and are reconstructed deterministically from
 the decoded programs and domains.
 
+### Packed layout facts at exact call sites
+
+The Solve phase can bind an Integer index vector to the call or region entry
+that supplies it. The accepted origins are aggregate cells with exact issued
+Integer intervals and direct reads of existing immutable bindings. A scalar-row call
+must establish every cell from its checked reaching write and the callee's
+Integer domain. Model storage reads supply no literal value. Typed calls
+preserve operand order, and compact regions can forward invariant captures.
+Fold carries and binders supply no immutable input fact. Each result stays
+scoped to its invocation path and does not refine other sites of the same
+owner or an independently entered runtime frame.
+
+For packed triangular rows, inclusive row ends and one-based columns can
+construct the same checked storage layout and parent-order witness as a
+directly supplied offset table. The source facts establish storage and
+dependency order. Numerical specialization needs the original operation and
+fault proof as well.
+
 ### Dependency Derivation
 
 Every initialized register carries one exact may-depend set. Absence from the

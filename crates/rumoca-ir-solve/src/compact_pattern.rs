@@ -37,10 +37,7 @@ impl CompactPatternLayout {
 
     /// An explicit square storage layout proves addresses only. It does
     /// not certify zeros or construct a structural dependency pattern.
-    pub(crate) fn packed_square(
-        row_offsets: Box<[usize]>,
-        row_columns: Box<[usize]>,
-    ) -> Option<Self> {
+    pub fn packed_square(row_offsets: Box<[usize]>, row_columns: Box<[usize]>) -> Option<Self> {
         let rows = row_offsets.len().checked_sub(1)?;
         if rows == 0 || row_offsets[0] != 0 || row_offsets[rows] != row_columns.len() {
             return None;
