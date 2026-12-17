@@ -1,5 +1,9 @@
 //! Verify packed substitution arithmetic after exact call layout admission.
 
+mod call_paths;
+pub use call_paths::{
+    PackedCallContext, PackedCallEdge, PackedCallPaths, prepare_packed_call_paths,
+};
 mod expression;
 mod host;
 pub use host::PackedSubstitutionHostPlan;

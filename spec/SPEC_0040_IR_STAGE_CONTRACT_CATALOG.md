@@ -380,6 +380,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C121 | A staged host pure-call entry may pass its first output pointer directly to a staged callee or to the selected arm of its final conditional for one aggregate result. The Solve phase binds the issued stable whole-tensor publication to that operation. The tail can construct literals and store them or the completed results to private slots. The forwarded value has one defining result and one read at its original publication store. Conditional guards retain their original evaluation order, and each selected arm uses the nullable staged ABI. The child publishes after successful execution and the caller publishes its other outputs afterward. Later input reads, effects, dropped destinations and other output interfaces retain the ordinary publication route. | Solve phase checked result forwarding and the native C renderer |
 
+### Packed substitution
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C122 | A portable host may link packed Binary64 substitution for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row ends and columns. The phase checks the original callee for those inputs with the Real cells symbolic. The ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

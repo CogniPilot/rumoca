@@ -772,7 +772,20 @@ if (!out) return 1;
 {%- macro owner_definition(owner, kind, device, workspace) -%}
 {% set prefix = "rumoca_pure_" ~ kind -%}
 {% set staged_output = owner.staged_call_output|default(none) if not device else none -%}
+{% if not device and owner.packed_leaf is defined -%}
+{{ owner.packed_leaf }}
+{{ device_qualifier(device) }} int {{ prefix }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+    RMC_TYPED_FRAME(0);
+    (void)observer;
+    if (out[0]) rmc_packed_substitution_{{ emitted_symbol(owner) }}(in[0], in[3], in[4], out[0]);
+{% for output in owner.outputs if output.role.kind == "assertion_predicate" %}
+    if (out[{{ loop.index }}]) *(bool*)out[{{ loop.index }}] = true;
+{% endfor %}
+    return 0;
+}
+{% else -%}
 {{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
+{% endif -%}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}
 {% endif -%}

@@ -1,0 +1,213 @@
+//! Route only the invocation paths for which Solve proved the packed body.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+
+use rumoca_ir_solve::{
+    LinearOp, LinearOpSliceKind, SolveArtifacts, SolveDeviceArithmetic, SolveOperation,
+    SolveProblem, SolvePureCallTable, SolveRealFormat, SolveTargetProfile, SolveVisitor,
+};
+
+use crate::literal_call_inputs::{
+    IntegerVector, LiteralCallInputs, LiteralInputRegion, ScalarLiteralInputs,
+};
+
+use super::{PackedSubstitution, PackedSubstitutionHostPlan};
+
+/// A call reached inside a sequence of checked regions. Ordinals refer to
+/// the original operations and survive selection of output demand.
+#[derive(Debug)]
+pub struct PackedCallEdge {
+    pub regions: Vec<(usize, LiteralInputRegion)>,
+    pub operation: usize,
+    pub callee: usize,
+}
+
+#[derive(Debug)]
+pub struct PackedCallContext {
+    pub owner: u32,
+    pub edges: Vec<PackedCallEdge>,
+    pub leaf: Option<PackedSubstitutionHostPlan>,
+}
+
+#[derive(Debug, Default)]
+pub struct PackedCallPaths {
+    roots: BTreeMap<ScalarLiteralInputs, usize>,
+    contexts: Vec<PackedCallContext>,
+}
+
+impl PackedCallPaths {
+    pub fn root(&self, input: &ScalarLiteralInputs) -> Option<usize> {
+        self.roots.get(input).copied()
+    }
+
+    pub fn context(&self, index: usize) -> Option<&PackedCallContext> {
+        self.contexts.get(index)
+    }
+}
+
+pub fn prepare_packed_call_paths(
+    table: &SolvePureCallTable,
+    problem: &SolveProblem,
+    artifacts: &SolveArtifacts,
+    target: &SolveTargetProfile,
+) -> PackedCallPaths {
+    if target.device_arithmetic() != SolveDeviceArithmetic::Portable
+        || table.arithmetic().real_format() != SolveRealFormat::Binary64
+    {
+        return PackedCallPaths::default();
+    }
+    let mut collector = Collector {
+        table,
+        target,
+        paths: PackedCallPaths::default(),
+        contexts: BTreeMap::new(),
+        attempted: BTreeSet::new(),
+        active: BTreeSet::new(),
+    };
+    let Ok(()) = collector.visit_solve_problem(problem);
+    let Ok(()) = collector.visit_solve_artifacts(artifacts);
+    collector.paths
+}
+
+type ContextKey = (u32, Vec<Option<IntegerVector>>);
+
+struct Collector<'source> {
+    table: &'source SolvePureCallTable,
+    target: &'source SolveTargetProfile,
+    paths: PackedCallPaths,
+    contexts: BTreeMap<ContextKey, Option<usize>>,
+    attempted: BTreeSet<ScalarLiteralInputs>,
+    active: BTreeSet<u32>,
+}
+
+impl SolveVisitor for Collector<'_> {
+    type Error = Infallible;
+
+    fn enter_linear_op_slice(
+        &mut self,
+        _: LinearOpSliceKind,
+        row: &[LinearOp],
+    ) -> Result<(), Infallible> {
+        for (operation, inputs) in ScalarLiteralInputs::in_program(row) {
+            self.visit_scalar_call(&row[operation], inputs);
+        }
+        Ok(())
+    }
+}
+
+impl<'source> Collector<'source> {
+    fn visit_scalar_call(&mut self, operation: &LinearOp, inputs: ScalarLiteralInputs) {
+        if !self.attempted.insert(inputs.clone()) {
+            return;
+        }
+        let LinearOp::PureCall { site, .. } = operation else {
+            return;
+        };
+        if let Some(entered) = inputs.enter(self.table, site)
+            && let Some(index) = self.owner(&entered)
+        {
+            self.paths.roots.insert(inputs, index);
+        }
+    }
+
+    fn owner(&mut self, entered: &LiteralCallInputs<'source>) -> Option<usize> {
+        if entered.input_tables().iter().all(Option::is_none) {
+            return None;
+        }
+        let owner = entered.site().0.index();
+        let key = (owner, entered.input_tables().to_vec());
+        if let Some(index) = self.contexts.get(&key) {
+            return *index;
+        }
+        if !self.active.insert(owner) {
+            return None;
+        }
+        let context = self.build_context(entered, owner);
+        self.active.remove(&owner);
+        let index = context.map(|context| {
+            let index = self.paths.contexts.len();
+            self.paths.contexts.push(context);
+            index
+        });
+        self.contexts.insert(key, index);
+        index
+    }
+
+    fn build_context(
+        &mut self,
+        entered: &LiteralCallInputs<'source>,
+        owner: u32,
+    ) -> Option<PackedCallContext> {
+        if let Some(leaf) = self.packed_leaf(entered) {
+            return Some(PackedCallContext {
+                owner,
+                edges: Vec::new(),
+                leaf: Some(leaf),
+            });
+        }
+        let mut edges = Vec::new();
+        self.region(entered, &mut Vec::new(), &mut edges);
+        (!edges.is_empty()).then_some(PackedCallContext {
+            owner,
+            edges,
+            leaf: None,
+        })
+    }
+
+    fn packed_leaf(
+        &self,
+        entered: &LiteralCallInputs<'source>,
+    ) -> Option<PackedSubstitutionHostPlan> {
+        let owner = self.table.owner(entered.site().0)?;
+        if owner.inputs().len() != 5 {
+            return None;
+        }
+        PackedSubstitution::prove(entered)
+            .ok()?
+            .host_plan(self.target)
+    }
+
+    fn region(
+        &mut self,
+        entered: &LiteralCallInputs<'source>,
+        path: &mut Vec<(usize, LiteralInputRegion)>,
+        edges: &mut Vec<PackedCallEdge>,
+    ) {
+        for (operation, issued) in entered.site().1.operations().iter().enumerate() {
+            if matches!(issued.operation(), SolveOperation::Call { .. })
+                && let Some(callee) = entered.call(operation).and_then(|scope| self.owner(&scope))
+            {
+                edges.push(PackedCallEdge {
+                    regions: path.clone(),
+                    operation,
+                    callee,
+                });
+            }
+            let children = children(issued.operation()).iter().filter_map(|&kind| {
+                let child = entered.region(operation, kind)?;
+                child
+                    .input_tables()
+                    .iter()
+                    .any(Option::is_some)
+                    .then_some((kind, child))
+            });
+            for (kind, child) in children {
+                path.push((operation, kind));
+                self.region(&child, path, edges);
+                path.pop();
+            }
+        }
+    }
+}
+
+fn children(operation: &SolveOperation) -> &'static [LiteralInputRegion] {
+    use LiteralInputRegion as R;
+    use SolveOperation as O;
+    match operation {
+        O::Map { .. } => &[R::Map],
+        O::Fold { .. } => &[R::FoldTransition, R::FoldContinuation],
+        O::Conditional { .. } | O::AssignedConditional { .. } => &[R::IfTrue, R::Otherwise],
+        _ => &[],
+    }
+}

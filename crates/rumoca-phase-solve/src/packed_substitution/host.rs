@@ -5,12 +5,12 @@ use serde::Serialize;
 
 use super::PackedSubstitution;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PackedSubstitutionHostPlan {
     rows: Vec<Row>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Row {
     index: usize,
     terms: Vec<Product>,
@@ -19,7 +19,7 @@ struct Row {
     tail: Vec<Product>,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 struct Product {
     factor: usize,
     column: usize,

@@ -1,12 +1,15 @@
 {%- macro product(term) -%}factor[{{ term.factor }}] * x[{{ term.column }}]{%- endmacro %}
 #include <string.h>
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+static int {{ name }}(const double* factor, const double* inverse,
+                      const double* rhs, double* out) {
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
-
-static int rmc_packed_substitution(const double* factor, const double* inverse,
-                                   const double* rhs, double* out) {
     double x[{{ plan.rows|length }}];
     memcpy(x, rhs, sizeof(x));
 {% for row in plan.rows|reverse if row.terms %}
@@ -45,3 +48,7 @@ static int rmc_packed_substitution(const double* factor, const double* inverse,
     if (out) memcpy(out, x, sizeof(x));
     return 0;
 }
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

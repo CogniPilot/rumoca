@@ -11,8 +11,9 @@ use rumoca_ir_solve::{
 };
 
 mod scalar;
+pub use scalar::ScalarLiteralInputs;
 
-type IntegerVector = Arc<[i64]>;
+pub(crate) type IntegerVector = Arc<[i64]>;
 
 /// The input facts for a path through an exact typed call table. At the outer
 /// entry all runtime inputs are unknown. Each step can import the caller's
@@ -25,7 +26,7 @@ pub struct LiteralCallInputs<'table> {
 }
 
 /// A child region with an unambiguous capture interface.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LiteralInputRegion {
     Map,
     FoldTransition,
@@ -47,6 +48,10 @@ impl<'table> LiteralCallInputs<'table> {
 
     pub(crate) fn call_table(&self) -> &'table SolvePureCallTable {
         self.table
+    }
+
+    pub(crate) fn input_tables(&self) -> &[Option<IntegerVector>] {
+        &self.inputs
     }
 
     pub fn site(&self) -> (SolvePureCallOwnerId, &'table TypedProgram) {

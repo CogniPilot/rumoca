@@ -22,6 +22,7 @@ mod me_projection_device;
 #[cfg(feature = "fmu-packaging")]
 mod me_projection_device_initialization;
 mod modelica_interchange_runtime;
+mod packed_substitution;
 mod template_runtime_policy;
 mod template_target_ci;
 mod workshop_numerical_examples;

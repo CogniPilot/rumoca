@@ -22,6 +22,10 @@ struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: std::collections::BTreeMap<usize, String>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    packed_calls: std::collections::BTreeMap<
+        usize,
+        rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
+    >,
     call_inputs: solve::BorrowedCallInputs,
     output_count: usize,
     temporary_count: usize,
@@ -275,6 +279,12 @@ impl Object for PlanOpValue {
         }
         let metadata = &self.metadata[self.program_index];
         match key.as_str()? {
+            "packed_call" => {
+                return metadata
+                    .packed_calls
+                    .get(&self.op_index)
+                    .map(super::pure_call_families::scalar_packed_call_value);
+            }
             "borrowed_call_inputs" => {
                 return metadata
                     .call_inputs
@@ -426,6 +436,9 @@ fn build_program_metadata(
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
         boolean_calls: solve::ScalarBooleanCall::in_program(program),
+        packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
+            program,
+        ),
         call_demands: solve::ScalarCallDemand::in_program(program)
             .into_iter()
             .map(|(index, demand)| {

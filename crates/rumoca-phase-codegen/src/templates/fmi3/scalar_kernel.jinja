@@ -200,6 +200,10 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
 {%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
 {%- endif -%}
+{%- if not device and op.packed_call is defined and fmi_packed_scalar_callee is defined %}
+{%- set packed_callee = fmi_packed_scalar_callee(op.packed_call, op.call_demand|default(none), op.boolean_call|default(none)) %}
+{%- if packed_callee %}{% set callee = packed_callee %}{% endif -%}
+{%- endif -%}
 {%- set reuse = reusable_pure_calls[op.owner]|default(none) if reusable_pure_calls is defined and not device and op.kind == "PureCall" and callee == "rumoca_scalar_pure_" ~ pure_symbol(op.owner) else none -%}
 {%- if reuse %}
     const double* call_in[]={ {{ scalar_call_arguments(op) }} };

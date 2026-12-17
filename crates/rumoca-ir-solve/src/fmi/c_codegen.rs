@@ -36,6 +36,7 @@ pub struct FmiCCodegenView {
     local_tensor_bytes: u32,
     integer_deployment: crate::SolveIntegerDeployment,
     device_arithmetic: crate::SolveDeviceArithmetic,
+    target_profile: Option<crate::SolveTargetProfile>,
     fixed_step: Option<super::FixedCoSimulationStep>,
     co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
@@ -207,6 +208,7 @@ impl FmiCCodegenView {
             local_tensor_bytes: 0,
             integer_deployment: Default::default(),
             device_arithmetic: Default::default(),
+            target_profile: None,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -245,6 +247,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             local_tensor_bytes: 0,
             integer_deployment: Default::default(),
             device_arithmetic: Default::default(),
+            target_profile: None,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -377,6 +380,7 @@ impl FmiCCodegenView {
                 (selected.local_budget_bytes(), selected.integer_deployment())
             })
             .unwrap_or_default();
+        self.target_profile = target.cloned();
         self.local_tensor_bytes = local_budget;
         self.integer_deployment = integer_deployment;
         self.device_arithmetic = target
@@ -407,6 +411,10 @@ impl FmiCCodegenView {
     /// explicit native arithmetic operation.
     pub const fn device_arithmetic(&self) -> crate::SolveDeviceArithmetic {
         self.device_arithmetic
+    }
+
+    pub fn target_profile(&self) -> Option<&crate::SolveTargetProfile> {
+        self.target_profile.as_ref()
     }
 
     /// Deployment choice declared by the selected target.

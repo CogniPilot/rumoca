@@ -3,12 +3,21 @@ use super::{CodegenError, Json, PureCallFamilies, owner_json, route_calls};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
+use rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs;
+use rumoca_phase_solve::packed_substitution::{PackedCallPaths, prepare_packed_call_paths};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt::Write;
 use std::sync::Arc;
 
 mod program;
+
+#[derive(Default)]
+struct PreparedCalls<'a, 'table> {
+    deferred: Option<&'a PreparedDeferredCarries<'table>>,
+    grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
+    packed: Arc<PackedCallPaths>,
+}
 
 pub(crate) fn demand_suffix(reads: &[bool]) -> String {
     let mut name = String::from("_reads");
@@ -28,21 +37,24 @@ pub(super) struct Demand {
     reads: Vec<bool>,
     constant_booleans: Vec<solve::SolveBooleanInput>,
     prefix_context: Option<(usize, u32)>,
+    packed_context: Option<(usize, u32)>,
 }
 
 impl Demand {
     fn source_owner(&self) -> usize {
-        self.prefix_context
+        self.packed_context
+            .or(self.prefix_context)
             .map_or(self.family, |(_, owner)| owner as usize)
     }
 
     fn symbol(&self) -> String {
         let mut symbol = format!("{}{}", self.family, demand_suffix(&self.reads));
-        for binding in &self.constant_booleans {
-            let _ = write!(symbol, "_b{}_{}", binding.input, u8::from(binding.value));
-        }
+        append_boolean_bindings(&mut symbol, &self.constant_booleans);
         if let Some((context, _)) = self.prefix_context {
             let _ = write!(symbol, "_prefix{context}");
+        }
+        if let Some((context, _)) = self.packed_context {
+            let _ = write!(symbol, "_packed{context}");
         }
         symbol
     }
@@ -67,6 +79,7 @@ impl Demand {
             reads: call.output_reads(),
             constant_booleans,
             prefix_context: None,
+            packed_context: None,
         })
     }
 }
@@ -76,6 +89,7 @@ struct ScalarDemands<'a> {
     bound: BTreeSet<(Demand, bool)>,
     symbols: &'a [u32],
     fixed: &'a BTreeMap<usize, bool>,
+    packed: &'a PackedCallPaths,
 }
 
 impl SolveVisitor for ScalarDemands<'_> {
@@ -86,27 +100,63 @@ impl SolveVisitor for ScalarDemands<'_> {
         _: solve::LinearOpSliceKind,
         ops: &[solve::LinearOp],
     ) -> Result<(), Infallible> {
-        self.values.extend(
-            solve::ScalarCallDemand::in_program(ops)
-                .into_values()
-                .map(|call| {
-                    (
-                        call.owner.index() as usize,
-                        call.directional,
-                        call.observation,
-                        call.reads,
-                    )
-                }),
-        );
-        for call in solve::ScalarBooleanCall::in_program(ops).into_values() {
+        let demands = solve::ScalarCallDemand::in_program(ops);
+        let booleans = solve::ScalarBooleanCall::in_program(ops);
+        self.values.extend(demands.values().map(|call| {
+            (
+                call.owner.index() as usize,
+                call.directional,
+                call.observation,
+                call.reads.clone(),
+            )
+        }));
+        for call in booleans.values() {
             let Some(&family) = self.symbols.get(call.owner().index() as usize) else {
                 continue;
             };
-            if let Some(demand) = Demand::bound_scalar(&call, family as usize, self.fixed) {
+            if let Some(demand) = Demand::bound_scalar(call, family as usize, self.fixed) {
                 self.bound.insert((demand, call.observation()));
             }
         }
+        self.add_packed_calls(ops, &demands, &booleans);
         Ok(())
+    }
+}
+
+impl ScalarDemands<'_> {
+    fn add_packed_calls(
+        &mut self,
+        ops: &[solve::LinearOp],
+        demands: &BTreeMap<usize, solve::ScalarCallDemand>,
+        booleans: &BTreeMap<usize, solve::ScalarBooleanCall>,
+    ) {
+        for (operation, key) in ScalarLiteralInputs::in_program(ops) {
+            let Some(context) = self.packed.root(&key) else {
+                continue;
+            };
+            let Some(path) = self.packed.context(context) else {
+                continue;
+            };
+            let Some(&family) = self.symbols.get(path.owner as usize) else {
+                continue;
+            };
+            let reads = demands.get(&operation).map_or_else(
+                || vec![true; key.output_count()],
+                |demand| demand.reads.clone(),
+            );
+            let constant_booleans = booleans.get(&operation).map_or_else(Vec::new, |call| {
+                call.bindings(|coordinate| self.fixed.get(&coordinate).copied())
+            });
+            let demand = Demand {
+                family: family as usize,
+                directional: false,
+                reads,
+                constant_booleans,
+                prefix_context: None,
+                packed_context: Some((context, path.owner)),
+            };
+            self.bound.insert((demand, false));
+        }
     }
 }
 
@@ -122,8 +172,7 @@ impl PureCallFamilies {
             artifacts,
             &BTreeMap::new(),
             Default::default(),
-            None,
-            None,
+            PreparedCalls::default(),
         )
         .map(|(families, _)| families)
     }
@@ -137,14 +186,20 @@ impl PureCallFamilies {
         let grouped_prefix = (component.device_arithmetic()
             == solve::SolveDeviceArithmetic::Portable)
             .then(|| rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table));
+        let packed = component.target_profile().map(|target| {
+            prepare_packed_call_paths(table, component.problem(), component.artifacts(), target)
+        });
         Self::for_model_with_booleans(
             table,
             component.problem(),
             component.artifacts(),
             fixed,
             component.integer_deployment(),
-            Some(&deferred),
-            grouped_prefix.as_ref(),
+            PreparedCalls {
+                deferred: Some(&deferred),
+                grouped_prefix: grouped_prefix.as_ref(),
+                packed: Arc::new(packed.unwrap_or_default()),
+            },
         )
     }
 
@@ -154,22 +209,28 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
         fixed: &BTreeMap<usize, bool>,
         integer_deployment: solve::SolveIntegerDeployment,
-        deferred: Option<&PreparedDeferredCarries<'table>>,
-        grouped_prefix: Option<&GroupedPrefixCalls<'table>>,
+        prepared: PreparedCalls<'_, 'table>,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let mut families = Self::new(table)?;
         families.integer_deployment = integer_deployment;
+        families.packed = prepared.packed;
         let mut demands = ScalarDemands {
             values: BTreeSet::new(),
             bound: BTreeSet::new(),
             symbols: &families.symbols,
             fixed,
+            packed: &families.packed,
         };
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
         let ScalarDemands { values, bound, .. } = demands;
-        let specialized =
-            families.link_prepared_demands(table, values, bound, deferred, grouped_prefix)?;
+        let specialized = families.link_prepared_demands(
+            table,
+            values,
+            bound,
+            prepared.deferred,
+            prepared.grouped_prefix,
+        )?;
         Ok((families, specialized))
     }
 
@@ -200,6 +261,7 @@ impl PureCallFamilies {
             integer_deployment: self.integer_deployment,
             deferred,
             grouped_prefix,
+            packed: &self.packed,
             staged_outputs: deferred
                 .is_some()
                 .then(|| rumoca_phase_solve::staged_outputs::PreparedStagedOutputs::new(table)),
@@ -212,6 +274,7 @@ impl PureCallFamilies {
                 reads,
                 constant_booleans: Vec::new(),
                 prefix_context: None,
+                packed_context: None,
             };
             entries.insert((demand, observation));
         }
@@ -275,6 +338,34 @@ impl PureCallFamilies {
         })
     }
 
+    pub(in crate::codegen) fn packed_scalar_callees(
+        &self,
+        fixed: BTreeMap<usize, bool>,
+    ) -> minijinja::Value {
+        let paths = Arc::clone(&self.packed);
+        let symbols = self.symbols.clone();
+        let variants = self.variants.clone();
+        minijinja::Value::from_function(
+            move |view: minijinja::Value, suffix: Option<String>, boolean: minijinja::Value| {
+                let key = &view.downcast_object_ref::<ScalarPackedCallView>()?.0;
+                let context = paths.root(key)?;
+                let path = paths.context(context)?;
+                let family = symbols.get(path.owner as usize)?;
+                let suffix =
+                    suffix.unwrap_or_else(|| demand_suffix(&vec![true; key.output_count()]));
+                let mut name = format!("rumoca_scalar_pure_{family}{suffix}");
+                if let Some(view) = boolean.downcast_object_ref::<ScalarBooleanCallView>() {
+                    let bindings = view
+                        .0
+                        .bindings(|coordinate| fixed.get(&coordinate).copied());
+                    append_boolean_bindings(&mut name, &bindings);
+                }
+                let _ = write!(name, "_packed{context}");
+                variants.contains(&name).then_some(name)
+            },
+        )
+    }
+
     pub(in crate::codegen) fn bound_scalar_callees(
         &self,
         fixed: BTreeMap<usize, bool>,
@@ -291,6 +382,12 @@ impl PureCallFamilies {
     }
 }
 
+fn append_boolean_bindings(symbol: &mut String, bindings: &[solve::SolveBooleanInput]) {
+    for binding in bindings {
+        let _ = write!(symbol, "_b{}_{}", binding.input, u8::from(binding.value));
+    }
+}
+
 #[derive(Debug)]
 struct ScalarBooleanCallView(solve::ScalarBooleanCall);
 
@@ -300,4 +397,13 @@ pub(in crate::codegen) fn scalar_boolean_call_value(
     call: &solve::ScalarBooleanCall,
 ) -> minijinja::Value {
     minijinja::Value::from_object(ScalarBooleanCallView(call.clone()))
+}
+
+#[derive(Debug)]
+struct ScalarPackedCallView(ScalarLiteralInputs);
+
+impl minijinja::value::Object for ScalarPackedCallView {}
+
+pub(in crate::codegen) fn scalar_packed_call_value(call: &ScalarLiteralInputs) -> minijinja::Value {
+    minijinja::Value::from_object(ScalarPackedCallView(call.clone()))
 }

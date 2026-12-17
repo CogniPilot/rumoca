@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use minijinja::Value;
 use rumoca_ir_solve as solve;
+use rumoca_phase_solve::packed_substitution::PackedCallPaths;
 use serde_json::Value as Json;
 
 use crate::errors::CodegenError;
@@ -23,7 +24,7 @@ use crate::errors::CodegenError;
 mod demand;
 mod json_view;
 mod ordered_lanes;
-pub(super) use demand::{demand_suffix, scalar_boolean_call_value};
+pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
 
 /// Target-neutral view of a checked typed function owner (primal or
 /// directional), exactly the fields the typed-function templates read.
@@ -49,6 +50,7 @@ pub(super) struct PureCallFamilies {
     symbols: Vec<u32>,
     variants: std::collections::BTreeSet<String>,
     integer_deployment: solve::SolveIntegerDeployment,
+    packed: Arc<PackedCallPaths>,
     /// Representative primal owners, in owner order.
     owners: Arc<Vec<Json>>,
     /// Representative directional owners, in owner order.
@@ -87,6 +89,7 @@ impl PureCallFamilies {
             symbols,
             variants: Default::default(),
             integer_deployment: Default::default(),
+            packed: Default::default(),
             forwards_assertions,
             observes_assertions,
             owners: owners.into(),

@@ -6,6 +6,13 @@ use crate::CodegenError;
 pub fn render_packed_substitution(
     plan: &PackedSubstitutionHostPlan,
 ) -> Result<String, CodegenError> {
+    render_named(plan, "rmc_packed_substitution")
+}
+
+pub(super) fn render_named(
+    plan: &PackedSubstitutionHostPlan,
+    name: &str,
+) -> Result<String, CodegenError> {
     let mut env = minijinja::Environment::new();
     env.add_template(
         "packed_substitution",
@@ -13,5 +20,5 @@ pub fn render_packed_substitution(
     )?;
     Ok(env
         .get_template("packed_substitution")?
-        .render(minijinja::context! { plan })?)
+        .render(minijinja::context! { plan, name })?)
 }

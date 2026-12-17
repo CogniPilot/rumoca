@@ -1,10 +1,13 @@
 //! Attach the Solve liveness facts to the C view without changing a typed body.
 use super::{CodegenError, Demand, Json, owner_json, route_calls};
+use crate::codegen::packed_substitution;
 use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
 };
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
+use rumoca_phase_solve::literal_call_inputs::LiteralInputRegion as Region;
+use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths};
 use rumoca_phase_solve::staged_outputs::PreparedStagedOutputs;
 use std::collections::BTreeSet;
 
@@ -14,6 +17,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) integer_deployment: solve::SolveIntegerDeployment,
     pub(super) deferred: Option<&'a PreparedDeferredCarries<'table>>,
     pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
+    pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
 }
 
@@ -133,6 +137,18 @@ impl Linker<'_, '_> {
                 output["omitted"] = Json::Bool(true);
             }
         }
+        if let Some((index, _)) = demand.packed_context {
+            let context = self
+                .packed
+                .context(index)
+                .ok_or_else(|| CodegenError::template("missing packed substitution context"))?;
+            if let Some(plan) = &context.leaf {
+                let name = format!("rmc_packed_substitution_{}", demand.symbol());
+                view["packed_leaf"] = Json::String(packed_substitution::render_named(plan, &name)?);
+                return Ok((view, specialized_bytes));
+            }
+            mark_packed_calls(&mut view["body"], context)?;
+        }
         if !demand.directional && reads.first().copied() == Some(true) {
             self.attach_staged_output(source_owner, body, &mut view)?;
         }
@@ -156,6 +172,11 @@ impl Linker<'_, '_> {
         }
         Ok(())
     }
+}
+
+struct CallContexts {
+    prefix: Option<(usize, u32)>,
+    packed: Option<(usize, u32)>,
 }
 
 struct Entry<'a, 'table> {
@@ -281,13 +302,43 @@ impl<'table> Entry<'_, 'table> {
             let literals = constant_booleans
                 .remove(&index)
                 .ok_or_else(|| CodegenError::template("missing typed Boolean call facts"))?;
-            if self.attach_grouped_prefix(intervals.program(), index, view) {
+            let packed = self.packed_call(view, *owner)?;
+            if packed.is_none() && self.attach_grouped_prefix(intervals.program(), index, view) {
                 continue;
             }
-            let context = self.entered_prefix_context(intervals.program(), index);
-            self.call(*owner, destinations, view, &live, literals, context)?;
+            let prefix = self.entered_prefix_context(intervals.program(), index);
+            self.call(
+                *owner,
+                destinations,
+                view,
+                &live,
+                literals,
+                CallContexts { prefix, packed },
+            )?;
         }
         Ok(())
+    }
+
+    fn packed_call(
+        &self,
+        view: &Json,
+        owner: solve::SolvePureCallOwnerId,
+    ) -> Result<Option<(usize, u32)>, CodegenError> {
+        let Some(index) = view["packed_context"].as_u64() else {
+            return Ok(None);
+        };
+        let index = index as usize;
+        let context = self
+            .linker
+            .packed
+            .context(index)
+            .ok_or_else(|| CodegenError::template("missing packed callee context"))?;
+        if context.owner != owner.index() {
+            return Err(CodegenError::template(
+                "packed call owner does not match its proof",
+            ));
+        }
+        Ok(Some((index, context.owner)))
     }
 
     fn attach_grouped_prefix(
@@ -487,10 +538,12 @@ impl<'table> Entry<'_, 'table> {
         view: &mut Json,
         live: &SolveLiveness,
         mut constant_booleans: Vec<solve::SolveBooleanInput>,
-        context: Option<(usize, u32)>,
+        CallContexts { prefix, packed }: CallContexts,
     ) -> Result<(), CodegenError> {
         let family = self.linker.family(owner.index() as usize)?;
-        let source_owner = context.map_or(family, |(_, owner)| owner as usize);
+        let source_owner = packed
+            .or(prefix)
+            .map_or(family, |(_, owner)| owner as usize);
         let (body, outputs) = self.interface(source_owner)?;
         if destinations.len() != outputs.len() {
             return Err(CodegenError::template(
@@ -504,11 +557,13 @@ impl<'table> Entry<'_, 'table> {
             directional: self.directional,
             reads,
             constant_booleans,
-            prefix_context: context,
+            prefix_context: prefix,
+            packed_context: packed,
         };
         if demand.reads.contains(&false)
             || !demand.constant_booleans.is_empty()
             || demand.prefix_context.is_some()
+            || demand.packed_context.is_some()
         {
             view["callee_symbol"] = Json::String(demand.symbol());
             view["unread_outputs"] = mask(demand.reads.iter().map(|read| !read));
@@ -516,6 +571,34 @@ impl<'table> Entry<'_, 'table> {
         }
         Ok(())
     }
+}
+
+fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(), CodegenError> {
+    for edge in &context.edges {
+        let mut body = &mut *view;
+        for &(ordinal, region) in &edge.regions {
+            let operation = &mut body["operations"][ordinal]["operation"];
+            let assigned = operation["operation"] == "assigned_conditional";
+            let child = match region {
+                Region::Map => &mut operation["body"],
+                Region::FoldTransition => &mut operation["transition"],
+                Region::FoldContinuation => &mut operation["continuation"],
+                Region::IfTrue if assigned => &mut operation["program"]["if_true"],
+                Region::Otherwise if assigned => &mut operation["program"]["if_false"],
+                Region::IfTrue => &mut operation["if_true"],
+                Region::Otherwise => &mut operation["otherwise"],
+            };
+            body = &mut child["body"];
+        }
+        let operation = &mut body["operations"][edge.operation]["operation"];
+        if operation["operation"] != "call" {
+            return Err(CodegenError::template(
+                "packed call path does not match the typed view",
+            ));
+        }
+        operation["packed_context"] = Json::from(edge.callee);
+    }
+    Ok(())
 }
 
 fn array(view: &mut Json) -> Result<&mut Vec<Json>, CodegenError> {
