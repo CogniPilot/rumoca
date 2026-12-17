@@ -1,0 +1,12 @@
+CPU AMD Ryzen 9 5950X
+Binary64 x86-64 Linux
+Clang 21.1.8, LLD 21.1.8
+MuJoCo shared library 4.1.0 SHA-256 8f3caf5a5bf04563c2052d0200f4ee65c566fc0215381d519def28e5b29a9d60
+Default C flags -std=c11 -O3 -mavx -fomit-frame-pointer -fno-math-errno -ffp-contract=off -flto=thin
+Candidate compiler source 699f0c3c74ccea63af0009a627ffa890d00d679d
+Equivalent signed source 7ff8f2f96a4872319f14e5af0f9618272c1a431c
+Measured source tree 846fad5b124f7a8d6b322c157b4ae06ef087bcfb
+Baseline compiler source 27e886ff4
+Reviewed compiler source 5a4ccfe399d3d0056c39f131976bf72bde28f70d
+Reproduced generated rmc_functions.c SHA-256 a22490c5a5b14b922d37bedcb3c3b5bb5d95d91f8fa04b151e5873728335ce24
+Reproduced walking trace SHA-256 65ff5130faddb433a41c423c2126465654f576a9aaf30ab90b99bf85de9b0611
