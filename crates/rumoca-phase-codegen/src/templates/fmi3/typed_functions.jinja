@@ -356,7 +356,9 @@ const RmcAssertionObserver* observer=&forwarded;
 {
 {% for dst in op.destinations -%}
 {% set src = op.initial[loop.index0] -%}
-{% if loop.index0 in deferred %}r{{ dst }}=r{{ src }};
+{% if loop.index0 in deferred -%}
+{% if dst|string not in consumed_deferred %}r{{ dst }}=r{{ src }};
+{% endif -%}
 {% elif dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
 {% if op.packed_accumulation is defined -%}
@@ -438,7 +440,7 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {% endif -%}
 int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, {% if retained_fold %}(const void*[]){ {% for carry in retained_fold.carries %}r{{ op.destinations[carry] }},{% endfor %} }, kept, {% endif %}observer RMC_TYPED_CHILD);
 if (status) return status;
-{% for carry in deferred if carry|string in borrowed -%}
+{% for carry in deferred if carry|string in borrowed and op.destinations[carry]|string not in consumed_deferred -%}
 {% set dst = op.destinations[carry] -%}
 if (!kept[{{ borrowed[carry|string] }}]) r{{ dst }}=carry{{ dst }};
 {% endfor -%}
@@ -679,10 +681,11 @@ static const {{ ctype(ty) }} r{{ id }}[{{ ty.scalar_count }}]={0}; (void)r{{ id 
 {% elif id in carry_views -%}
 {% if id|string in consumed_deferred -%}
 {{ ctype(ty, width) }}* const carry{{ id }}=out[{{ consumed_deferred[id|string] }}]; (void)carry{{ id }};
+const {{ ctype(ty, width) }}* const r{{ id }}=carry{{ id }};
 {% else -%}
 {{ frame_declaration("carry" ~ id, ty, frame.registers[id] if frame else none, width) }}
-{% endif -%}
 const {{ ctype(ty, width) }}* r{{ id }};
+{% endif -%}
 {% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections and id not in state_projections -%}
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
