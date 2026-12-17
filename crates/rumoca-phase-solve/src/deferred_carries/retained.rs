@@ -461,3 +461,54 @@ fn branches(op: &Op) -> Option<Branches<'_>> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_route_requires_the_same_store_and_output() {
+        let result = ResultSlot {
+            output: 0,
+            store: 2,
+            source: 1,
+            extent: 400,
+        };
+        let leaf = || {
+            Some(Box::new(Region::new(
+                vec![result],
+                vec![CarrySource::Same],
+                None,
+            )))
+        };
+        let mut accepted = Region::new(
+            vec![result],
+            vec![],
+            Some(Branch {
+                operation: 0,
+                if_true: leaf(),
+                if_false: None,
+            }),
+        );
+        for rejected in [
+            ResultSlot { store: 3, ..result },
+            ResultSlot {
+                output: 1,
+                ..result
+            },
+        ] {
+            accepted.merge(Region::new(
+                vec![rejected],
+                vec![],
+                Some(Branch {
+                    operation: 0,
+                    if_true: None,
+                    if_false: leaf(),
+                }),
+            ));
+            let branch = accepted.branch.as_ref().unwrap();
+            assert!(branch.if_true.is_some());
+            assert!(branch.if_false.is_none());
+        }
+    }
+}
