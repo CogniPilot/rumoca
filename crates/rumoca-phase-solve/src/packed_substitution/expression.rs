@@ -419,6 +419,14 @@ impl Expressions {
         value
             .into_iter()
             .map(|cell| {
+                if !self.arithmetic_guards
+                    && !matches!(
+                        self.terms[cell],
+                        Term::Compare(..) | Term::Not(_) | Term::Select(..)
+                    )
+                {
+                    return Some(cell);
+                }
                 assumptions
                     .iter()
                     .try_fold(cell, |cell, &(predicate, taken)| {

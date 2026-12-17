@@ -28,6 +28,7 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         "private_result_rows": private_result_rows,
         "private_result_entry": plan.accepts_private_result(),
         "rank_private_work": matches!(plan, PackedHostLeaf::RankOneUpdate(_)),
+        "loop_program": matches!(plan, PackedHostLeaf::AncestryFactor(_) | PackedHostLeaf::AncestrySolve(_)),
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }

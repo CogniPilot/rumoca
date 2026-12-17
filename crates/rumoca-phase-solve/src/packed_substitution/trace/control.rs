@@ -1,9 +1,7 @@
 //! Follow the original region and fault order while constructing the trace.
 
 use rumoca_core::StructuredIndexDomain;
-use rumoca_ir_solve::{
-    MAX_UNROLLED_PASSES, SolveConditionalArm, SolveOperation, SolveProgramRegion,
-};
+use rumoca_ir_solve::{SolveConditionalArm, SolveOperation, SolveProgramRegion};
 
 use super::{Cell, Completed, Frame, State, Trace, Value};
 
@@ -44,9 +42,7 @@ impl<'source> Trace<'source> {
                 continuation,
             } => {
                 let count = domain.scalar_count().ok()?;
-                if domain.binders.len() != 1
-                    || continuation.is_none() && count > MAX_UNROLLED_PASSES
-                {
+                if domain.binders.len() != 1 || continuation.is_none() && count > self.max_passes {
                     return None;
                 }
                 let carried = frame.values(initial)?;
@@ -118,7 +114,7 @@ impl<'source> Trace<'source> {
         captures: Vec<Value>,
         body: &'source SolveProgramRegion,
     ) -> Option<Value> {
-        if domain.scalar_count().ok()? > MAX_UNROLLED_PASSES {
+        if domain.scalar_count().ok()? > self.max_passes {
             return None;
         }
         let mut result = Vec::new();
@@ -161,8 +157,8 @@ impl<'source> Trace<'source> {
             let test = self.fold_test(continuation, &values, states, pending)?;
             match self.expressions.known_bool(test) {
                 Some(false) => break,
-                Some(true) if pass < MAX_UNROLLED_PASSES => {}
-                None if pass < MAX_UNROLLED_PASSES && runtime_stop.is_none() => {
+                Some(true) if pass < self.max_passes => {}
+                None if pass < self.max_passes && runtime_stop.is_none() => {
                     runtime_stop = Some((test, carried.clone()));
                 }
                 _ => return None,

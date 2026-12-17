@@ -119,17 +119,24 @@ r{{ destination }}[0] = true;
 {% endfor -%}
 }
 {%- endmacro %}
+{%- macro scalar_inputs(owner) -%}
+{% set inputs = owner.literal_inputs|default([]) -%}
+{% for ty in owner.inputs -%}
+{% set literal = inputs[loop.index0]|default(none) -%}
+{% if literal is not none and literal|length > 0 -%}
+static const int64_t a{{ loop.index0 }}[{{ literal|length }}] = { {% for value in literal %}{{ integer(value) }},{% endfor %} };
+{% elif not direct(ty) -%}
+{{ declaration("a" ~ loop.index0, ty) }}
+{{ import_scalars("a" ~ loop.index0, "in[" ~ loop.index0 ~ "]", ty) -}}
+{% endif -%}
+{% endfor -%}
+{%- endmacro %}
 {%- macro observation_wrapper(owner, device=false) -%}
 {% set predicates = owner.outputs|selectattr("role.kind", "equalto", "assertion_predicate")|list -%}
 {% if predicates|length > 0 -%}
 {{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_observe_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
 (void)in;
-{% for ty in owner.inputs -%}
-{% if not direct(ty) -%}
-{{ declaration("a" ~ loop.index0, ty) }}
-{{ import_scalars("a" ~ loop.index0, "in[" ~ loop.index0 ~ "]", ty) -}}
-{% endif -%}
-{% endfor -%}
+{{ scalar_inputs(owner) }}
 {% for predicate in predicates %}bool b{{ loop.index0 }}[1]={true}; out[{{ loop.index0 }}]=1.0;{% endfor %}
 {% set output = namespace(predicate=0, args="") -%}
 {% for value in owner.outputs -%}
@@ -802,12 +809,7 @@ return 0;
 {{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
 (void)in;
 if (!out) return 1;
-{% for ty in owner.inputs -%}
-{% if not direct(ty) -%}
-{{ declaration("a" ~ loop.index0, ty) }}
-{{ import_scalars("a" ~ loop.index0, "in[" ~ loop.index0 ~ "]", ty) -}}
-{% endif -%}
-{% endfor -%}
+{{ scalar_inputs(owner) }}
 {% set offset = namespace(value=0, args="", validation="", conversions="") -%}
 {% for output in owner.outputs -%}
 {% if output.omitted|default(false) -%}
@@ -884,6 +886,8 @@ static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_w
 {% set kernel = owner.packed_leaf.kernel -%}
 {% set kernels = {
     "substitution": ("rmc_packed_substitution_", "fmi-packed-substitution.c.jinja"),
+    "ancestry_factor": ("rmc_packed_ancestry_factor_", "fmi-loop-program.c.jinja"),
+    "ancestry_solve": ("rmc_packed_ancestry_solve_", "fmi-loop-program.c.jinja"),
     "symmetric_product": ("rmc_packed_symmetric_product_", "fmi-packed-symmetric-product.c.jinja"),
     "blocked_cholesky": ("rmc_blocked_cholesky_", "fmi-blocked-cholesky.c.jinja"),
     "panel_cholesky": ("rmc_panel_cholesky_", "fmi-panel-cholesky.c.jinja"),
@@ -904,7 +908,9 @@ static RMC_ALWAYS_INLINE int {{ symbol }}{{ "_rank_result" if rank_work else "_w
 {% endif -%}
     RMC_TYPED_FRAME(0);
     (void)observer;
-{% if owner.packed_leaf.rank_result -%}
+{% if owner.packed_leaf.loop_program -%}
+    {{ leaf_name }}(in, out, private_result);
+{% elif owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
         const int64_t rank = {{ leaf_name }}_staged({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if rank_work %}, private_result, work{% endif %});
         if (out[1]) *(int64_t*)out[1] = rank;

@@ -402,7 +402,7 @@ whose whole-tensor result slots agree.
 | SOLVE-C121 | A staged host pure-call entry may pass its first output pointer directly to a staged callee or to the selected arm of its final conditional for one aggregate result. The Solve phase binds the issued stable whole-tensor publication to that operation. The tail can construct literals and store them or the completed results to private slots. The forwarded value has one defining result and one read at its original publication store. Conditional guards retain their original evaluation order, and each selected arm uses the nullable staged ABI. The child publishes after successful execution and the caller publishes its other outputs afterward. Later input reads, effects, dropped destinations and other output interfaces retain the ordinary publication route. | Solve phase checked result forwarding and the native C renderer |
 | SOLVE-C134 | A private staged fold may bind an aggregate result directly to its own carry at a checked conditional producer. The carry frame must be distinct from every other carry and from the captures. Solve proves one producer and stable whole-tensor publication, and that the only potentially aliased input is the matching incoming carry. Every read of that input finishes by the producing conditional, and its references can enter only staged branch calls that do not retain argument addresses. The producing arms stage all ordinary results before publishing to the potentially aliased carries. Later uses of the completed result read the private carry in the same storage. Retained carries and interfaces with a competing publication plan keep their issued paths. | Solve phase private fold output proof and host renderer |
 
-### Packed substitution
+### Packed factorization and substitution
 
 An invocation path may start with runtime inputs and still reach a packed
 operation through a checked owner or region that constructs literal Integer
@@ -411,11 +411,17 @@ tables and the selected packed arithmetic on that path.
 The exact values can flow through a checked contiguous slice, Integer fill,
 or elementwise Integer operation when every cell is known and the operation
 succeeds within its issued Integer domain. The phase derives these vector
-facts once for the entered body and reuses them across captured calls.
+facts once for the entered body and reuses them across captured calls. For an
+issued loop program the phase evaluates the exact operations the target will
+print. Independent counted regions require disjoint per-iteration writes and
+no reads of another iteration's destination. Ordered reductions and updates
+to the same cell keep their source arithmetic order. A scalar adapter linked
+to an issued invocation can pass its verified Integer literals directly in
+the callee's storage type.
 
 | Rule | Contract | Owner |
 |---|---|---|
-| SOLVE-C122 | A portable host may link packed Binary64 substitution for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row ends and columns. The phase checks the original callee for those inputs with the Real cells symbolic. The ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |
+| SOLVE-C122 | A portable host may link packed Binary64 substitution or ancestry factorization for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row layout and columns. A row layout uses one-based row ends or row starts with an end sentinel. The phase checks the original callee for those inputs with the Real cells symbolic. For substitution the ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. Ancestry factorization proves parent closure and checks the ordered updates, pivot guards, successful results and partial results on the first failed pivot. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |
 
 ### Identity results
 

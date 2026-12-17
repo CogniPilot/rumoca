@@ -6,9 +6,10 @@ use std::rc::Rc;
 
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
-    SolveAssertionMessage, SolveAssignedStateOperation, SolveConversionOperator, SolveOperation,
-    SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat, SolveRegisterId, SolveScalarType,
-    SolveStorageClass, SolveTensorViewAxis, SolveValueKind, TypedProgram,
+    CompactPatternLayout, MAX_UNROLLED_PASSES, SolveAssertionMessage, SolveAssignedStateOperation,
+    SolveConversionOperator, SolveOperation, SolvePureCallOwnerId, SolvePureCallTable,
+    SolveRealFormat, SolveRegisterId, SolveScalarType, SolveStorageClass, SolveTensorViewAxis,
+    SolveValueKind, TypedProgram,
 };
 
 use super::expression::{Cell, Expressions, Value};
@@ -79,6 +80,8 @@ pub(super) struct Trace<'source> {
     pub(super) expressions: Expressions,
     active: Vec<SolvePureCallOwnerId>,
     assumptions: Vec<(Cell, bool)>,
+    max_cells: usize,
+    max_passes: usize,
     pub(super) first_refusal: Option<Span>,
 }
 
@@ -156,7 +159,23 @@ impl<'source> Trace<'source> {
             expressions: Expressions::new(work),
             active: Vec::new(),
             assumptions: Vec::new(),
+            max_cells: MAX_TRACE_CELLS,
+            max_passes: MAX_UNROLLED_PASSES,
             first_refusal: None,
+        }
+    }
+
+    /// A checked ancestry layout supplies the finite array and sweep extents.
+    /// The trace still debits each interpreted operation from its work budget.
+    pub(super) fn for_ancestry(
+        table: &'source SolvePureCallTable,
+        work: usize,
+        layout: &CompactPatternLayout,
+    ) -> Self {
+        Self {
+            max_cells: layout.len().max(layout.rows() + 1),
+            max_passes: layout.rows(),
+            ..Self::new(table, work)
         }
     }
 
@@ -173,6 +192,19 @@ impl<'source> Trace<'source> {
         self.active.push(owner);
         let result = self.run(callable.body(), values, states);
         self.active.pop();
+        result
+    }
+
+    pub(super) fn owner_assuming(
+        &mut self,
+        owner: SolvePureCallOwnerId,
+        values: Vec<Value>,
+        guards: &[(Cell, bool)],
+    ) -> Option<Completed> {
+        let previous = self.assumptions.len();
+        self.assumptions.extend_from_slice(guards);
+        let result = self.owner(owner, values, Vec::new());
+        self.assumptions.truncate(previous);
         result
     }
 
@@ -219,7 +251,7 @@ impl<'source> Trace<'source> {
             || body
                 .register_types()
                 .iter()
-                .any(|ty| ty.scalar_count() as usize > MAX_TRACE_CELLS)
+                .any(|ty| ty.scalar_count() as usize > self.max_cells)
         {
             return None;
         }

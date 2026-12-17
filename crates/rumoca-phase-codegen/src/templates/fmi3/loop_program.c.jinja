@@ -1,0 +1,125 @@
+{%- macro index(expr) -%}
+{% set value = expr.value -%}
+{% if expr.kind in ["literal", "local"] -%}
+{{ value }}
+{%- elif expr.kind == "lookup" -%}
+{{ value[0] }}[{{ index(value[1]) }}]
+{%- elif expr.kind in ["add", "subtract"] -%}
+({{ index(value[0]) }} {{ "+" if expr.kind == "add" else "-" }} {{ index(value[1]) }})
+{%- else -%}
+({{ index(value[0]) }} % {{ value[1] }})
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro real(expr) -%}
+{% set value = expr.value -%}
+{% if expr.kind in ["literal", "local"] -%}
+{{ value }}
+{%- elif expr.kind == "read" -%}
+{{ value[0] }}[{{ index(value[1]) }}]
+{%- else -%}
+({{ real(value[1]) }} {{ {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[value[0]] }} {{ real(value[2]) }})
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro predicate(expr) -%}
+{% set value = expr.value -%}
+{% if expr.kind == "compare" -%}
+({{ real(value[1]) }} {{ {"greater": ">", "less": "<", "not_equal": "!="}[value[0]] }} {{ real(value[2]) }})
+{%- else -%}
+({{ predicate(value[0]) }} && {{ predicate(value[1]) }})
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro statements(steps) -%}
+{% for step in steps -%}
+{% if step.kind == "let_index" -%}
+size_t {{ step.name }} = {{ index(step.value) }};
+{% elif step.kind == "let_real" -%}
+double {{ step.name }} = {{ real(step.value) }};
+{% elif step.kind == "set_real" -%}
+{{ step.name }} = {{ real(step.value) }};
+{% elif step.kind == "store" -%}
+{{ step.buffer }}[{{ index(step.index) }}] = {{ real(step.value) }};
+{% elif step.kind == "range" -%}
+{% if step.independent -%}
+#if defined(__clang__)
+#pragma clang loop vectorize(assume_safety)
+#elif defined(__GNUC__)
+#pragma GCC ivdep
+#endif
+{% endif -%}
+{% if step.reverse -%}
+for (size_t {{ step.name }} = {{ index(step.end) }}; {{ step.name }} > {{ index(step.first) }};) {
+{{ step.name }} -= {{ step.stride }};
+{% else -%}
+for (size_t {{ step.name }} = {{ index(step.first) }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
+{% endif -%}
+{{ statements(step.body) }}
+}
+{% elif step.kind == "if" -%}
+if ({{ predicate(step.test) }}) {
+{{ statements(step.body) }}
+}
+{% elif step.kind == "if_index_less" -%}
+if ({{ index(step.left) }} < {{ index(step.right) }}) {
+{{ statements(step.body) }}
+} else {
+{{ statements(step.otherwise) }}
+}
+{% elif step.kind == "require" -%}
+if (!{{ predicate(step.test) }}) {
+{{ statements(step.rejected) }}
+accepted = false;
+goto publish;
+}
+{% endif -%}
+{% endfor -%}
+{%- endmacro %}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out[], bool private_result) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    if (!({% for buffer in plan.buffers if buffer.output is not none %}out[{{ buffer.output }}] || {% endfor %}{% if plan.status_output is not none %}out[{{ plan.status_output }}]{% else %}false{% endif %})) return;
+    {% for table in plan.tables -%}
+    static const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
+    {% endfor -%}
+    {% for buffer in plan.buffers -%}
+    {% if buffer.output is none -%}
+    const double* {{ buffer.name }} = in[{{ buffer.input }}];
+    {% elif buffer.output == 0 and buffer.input is not none -%}
+    double {{ buffer.name }}_local[{{ buffer.length }}];
+    double* {{ buffer.name }} = private_result && out[0] ? out[0] : {{ buffer.name }}_local;
+    memcpy({{ buffer.name }}, in[{{ buffer.input }}], sizeof({{ buffer.name }}_local));
+    {% elif buffer.input is none -%}
+    double {{ buffer.name }}[{{ buffer.length }}] = {0.0};
+    {% else -%}
+    double {{ buffer.name }}[{{ buffer.length }}];
+    memcpy({{ buffer.name }}, in[{{ buffer.input }}], sizeof({{ buffer.name }}));
+    {% endif -%}
+    {% endfor -%}
+    {% if plan.status_output is not none -%}
+    bool accepted = true;
+    {% endif -%}
+    {{ statements(plan.body) }}
+    {% if plan.status_output is not none -%}
+    publish:
+    {% endif -%}
+    {% for buffer in plan.buffers if buffer.output is not none -%}
+    {% if buffer.output == 0 and buffer.input is not none -%}
+    if (!private_result && out[0]) memcpy(out[0], {{ buffer.name }}_local, sizeof({{ buffer.name }}_local));
+    {% else -%}
+    if (out[{{ buffer.output }}]) memcpy(out[{{ buffer.output }}], {{ buffer.name }}, sizeof({{ buffer.name }}));
+    {% endif -%}
+    {% endfor -%}
+    {% if plan.status_output is not none -%}
+    if (out[{{ plan.status_output }}]) *(bool*)out[{{ plan.status_output }}] = accepted;
+    {% endif -%}
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

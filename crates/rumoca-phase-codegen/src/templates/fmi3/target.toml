@@ -132,6 +132,10 @@ template = "packed_substitution.c.jinja"
 name = "fmi-packed-substitution.c.jinja"
 
 [[partials]]
+template = "loop_program.c.jinja"
+name = "fmi-loop-program.c.jinja"
+
+[[partials]]
 template = "packed_symmetric_product.c.jinja"
 name = "fmi-packed-symmetric-product.c.jinja"
 

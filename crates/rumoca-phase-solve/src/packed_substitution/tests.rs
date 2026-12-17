@@ -147,6 +147,100 @@ fn symmetric_product_proof_preserves_descending_binary64_sums() {
 }
 
 #[test]
+fn packed_inertia_substitution_cannot_drop_an_assigned_state_result() {
+    let at = Span::from_offsets(SourceId::from_source_name("packedSolveWithState"), 1, 10);
+    let real = SolveScalarType::real(PROFILE);
+    let integer = SolveScalarType::integer(PROFILE);
+    let vector = |element, width| SolveValueType::tensor(element, vec![width]).unwrap();
+    let identity = |id| SolvePureCallIdentity::issued(NonZeroU64::new(id).unwrap());
+    let table = |with_state| {
+        let row = vector(real, 1);
+        let output = vec![SolvePureCallOutput::result(row.clone())];
+        SolvePureCallTable::construct(PROFILE, |table| {
+            let leaf = table.add_owner_with_states(
+                identity(1),
+                vec![
+                    row.clone(),
+                    row.clone(),
+                    row.clone(),
+                    vector(integer, 2),
+                    vector(integer, 1),
+                ],
+                output.clone(),
+                (
+                    vec![],
+                    if with_state {
+                        vec![row.clone()]
+                    } else {
+                        vec![]
+                    },
+                ),
+                at,
+                |builder, inputs, outputs, _| {
+                    let rhs = builder.load(inputs[1], at)?;
+                    let inverse = builder.load(inputs[2], at)?;
+                    let rhs_cell = builder.project_element(rhs, vec![0], at)?;
+                    let inverse = builder.project_element(inverse, vec![0], at)?;
+                    let scaled = builder.binary(Binary::Multiply, rhs_cell, inverse, at)?;
+                    let zero = builder.constant(SolveValue::real(PROFILE, 0.0), at)?;
+                    let solved = builder.binary(Binary::Subtract, scaled, zero, at)?;
+                    let solved = builder.construct_aggregate(&[solved], vec![1], at)?;
+                    if with_state {
+                        let state = builder.present_assigned_state(rhs, at)?;
+                        builder.store_assigned_state(0, state, at)?;
+                    }
+                    builder.store(outputs[0], solved, at)
+                },
+            )?;
+            table.add_owner(
+                identity(2),
+                vec![row.clone(), row.clone(), row],
+                output,
+                at,
+                |builder, inputs, outputs| {
+                    let factor = builder.load(inputs[0], at)?;
+                    let rhs = builder.load(inputs[1], at)?;
+                    let inverse = builder.load(inputs[2], at)?;
+                    let starts = literals(builder, &[1, 2], at)?;
+                    let columns = literals(builder, &[1], at)?;
+                    let result = builder.emit_call_with_arguments(
+                        leaf,
+                        &[factor, rhs, inverse, starts, columns],
+                        (&[], &[]),
+                        at,
+                    )?;
+                    builder.store(outputs[0], result.registers()[0], at)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap()
+    };
+    for with_state in [false, true] {
+        let table = table(with_state);
+        let parent = LiteralCallInputs::entry(&table, table.owners()[1].id()).unwrap();
+        let call = parent
+            .site()
+            .1
+            .operations()
+            .iter()
+            .position(|issued| {
+                matches!(
+                    issued.operation(),
+                    rumoca_ir_solve::SolveOperation::Call { .. }
+                )
+            })
+            .unwrap();
+        let proof = PackedAncestrySolve::prove(&parent.call(call).unwrap());
+        if with_state {
+            assert!(matches!(proof, Err(PackedSubstitutionRefusal::Interface)));
+        } else {
+            assert!(proof.is_ok(), "{proof:?}");
+        }
+    }
+}
+
+#[test]
 fn packed_product_can_write_to_a_fresh_local_result() {
     use crate::staged_outputs::{LocalCallResult, PrivateStagedOutputs};
 

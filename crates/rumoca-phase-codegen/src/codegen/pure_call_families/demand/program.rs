@@ -169,6 +169,9 @@ impl<'table> Linker<'_, 'table> {
                 .packed
                 .context(index)
                 .ok_or_else(|| CodegenError::template("missing packed arithmetic context"))?;
+            view["literal_inputs"] =
+                serde_json::to_value(context.literal_inputs().collect::<Vec<_>>())
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
             if let Some(plan) = &context.leaf {
                 view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
                 return Ok((view, specialized_bytes));

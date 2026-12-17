@@ -2,6 +2,10 @@
 
 mod accumulate;
 pub use accumulate::PackedLowerAccumulation;
+mod ancestry_factor;
+pub use ancestry_factor::PackedAncestryFactor;
+mod ancestry_solve;
+pub use ancestry_solve::PackedAncestrySolve;
 mod call_paths;
 pub use call_paths::{
     PackedCallContext, PackedCallEdge, PackedCallPaths, PackedHostLeaf, prepare_packed_call_paths,
@@ -11,6 +15,7 @@ pub use cholesky::BlockedCholeskySolve;
 mod expression;
 mod host;
 pub use host::PackedSubstitutionHostPlan;
+mod loop_program;
 mod panel_factor;
 pub use panel_factor::PanelCholeskyFactor;
 mod rank_update;
@@ -175,6 +180,7 @@ fn packed_result(
     arena: &mut Expressions,
 ) -> Option<Value> {
     let factor = &inputs[0];
+    let inverse = &inputs[3];
     let mut rhs = inputs[4].clone();
     let ty = SolveScalarType::Real {
         format: SolveRealFormat::Binary64,
@@ -190,7 +196,7 @@ fn packed_result(
             rhs[column] = arena.select(test, adjusted, rhs[column])?;
         }
     }
-    for (cell, &inverse) in rhs.iter_mut().zip(&inputs[3]) {
+    for (cell, &inverse) in rhs.iter_mut().zip(inverse) {
         *cell = arena.real_binary(Binary::Multiply, *cell, inverse)?;
     }
     for row in 0..layout.rows() {

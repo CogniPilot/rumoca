@@ -15,15 +15,17 @@ use crate::literal_call_inputs::{
 };
 
 use super::{
-    BlockedCholeskySolve, GuardedUnilateralPrefix, PackedLowerAccumulation, PackedSubstitution,
-    PackedSubstitutionHostPlan, PackedSymmetricHostPlan, PackedSymmetricProduct,
-    PanelCholeskyFactor, RankOneUpdate,
+    BlockedCholeskySolve, GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve,
+    PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
+    PackedSymmetricHostPlan, PackedSymmetricProduct, PanelCholeskyFactor, RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "plan", rename_all = "snake_case")]
 pub enum PackedHostLeaf {
     Substitution(PackedSubstitutionHostPlan),
+    AncestrySolve(PackedAncestrySolve),
+    AncestryFactor(PackedAncestryFactor),
     SymmetricProduct(PackedSymmetricHostPlan),
     BlockedCholesky(BlockedCholeskySolve),
     PanelCholesky(PanelCholeskyFactor),
@@ -34,6 +36,8 @@ impl PackedHostLeaf {
     pub fn inputs(&self) -> &'static [usize] {
         match self {
             Self::Substitution(_) => &[0, 3, 4],
+            Self::AncestrySolve(_) => &[0, 2, 1],
+            Self::AncestryFactor(_) => &[0],
             Self::SymmetricProduct(_) => &[0, 3],
             Self::BlockedCholesky(_) | Self::PanelCholesky(_) => &[0, 1],
             Self::RankOneUpdate(_) => &[0, 1, 2],
@@ -45,7 +49,7 @@ impl PackedHostLeaf {
     pub fn accepts_private_result(&self) -> bool {
         match self {
             Self::SymmetricProduct(product) => product.requires_private_buffer(),
-            Self::RankOneUpdate(_) => true,
+            Self::RankOneUpdate(_) | Self::AncestryFactor(_) | Self::AncestrySolve(_) => true,
             _ => false,
         }
     }
@@ -66,6 +70,13 @@ pub struct PackedCallContext {
     pub edges: Vec<PackedCallEdge>,
     pub leaf: Option<PackedHostLeaf>,
     pub accumulations: BTreeMap<usize, PackedLowerAccumulation>,
+    literals: Vec<Option<IntegerVector>>,
+}
+
+impl PackedCallContext {
+    pub fn literal_inputs(&self) -> impl Iterator<Item = Option<&[i64]>> {
+        self.literals.iter().map(Option::as_deref)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -219,6 +230,7 @@ impl<'source> Collector<'source> {
                 edges: Vec::new(),
                 leaf: Some(leaf),
                 accumulations: BTreeMap::new(),
+                literals: entered.input_tables().to_vec(),
             });
         }
         let mut edges = Vec::new();
@@ -233,6 +245,7 @@ impl<'source> Collector<'source> {
             edges,
             leaf: None,
             accumulations,
+            literals: entered.input_tables().to_vec(),
         })
     }
 
@@ -242,16 +255,23 @@ impl<'source> Collector<'source> {
         }
         let owner = self.table.owner(entered.site().0)?;
         match owner.inputs().len() {
+            3 => PackedAncestryFactor::prove(entered)
+                .ok()
+                .map(PackedHostLeaf::AncestryFactor),
             4 => Some(PackedHostLeaf::SymmetricProduct(
                 PackedSymmetricProduct::prove(entered)
                     .ok()?
                     .host_plan(self.target)?,
             )),
-            5 => Some(PackedHostLeaf::Substitution(
-                PackedSubstitution::prove(entered)
-                    .ok()?
-                    .host_plan(self.target)?,
-            )),
+            5 => PackedSubstitution::prove(entered)
+                .ok()
+                .and_then(|proof| proof.host_plan(self.target))
+                .map(PackedHostLeaf::Substitution)
+                .or_else(|| {
+                    PackedAncestrySolve::prove(entered)
+                        .ok()
+                        .map(PackedHostLeaf::AncestrySolve)
+                }),
             _ => None,
         }
     }

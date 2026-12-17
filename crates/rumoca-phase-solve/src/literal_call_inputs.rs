@@ -101,6 +101,18 @@ impl<'table> LiteralCallInputs<'table> {
         AncestryElimination::from_packed(self.packed_layout(row_ends, columns)?)
     }
 
+    /// Admit the same ancestry layout from one-based row starts with a sentinel.
+    pub(crate) fn ancestry_row_starts(
+        &self,
+        row_starts: usize,
+        columns: usize,
+    ) -> Option<AncestryElimination> {
+        let starts = self.input(row_starts)?;
+        let offsets = one_based_offsets(starts)?;
+        let columns = one_based_offsets(self.input(columns)?)?;
+        AncestryElimination::from_packed(CompactPatternLayout::packed_square(offsets, columns)?)
+    }
+
     pub(crate) fn packed_layout(
         &self,
         row_ends: usize,
@@ -152,11 +164,14 @@ pub(crate) fn packed_integer_layout(ends: &[i64], columns: &[i64]) -> Option<Com
         .map(usize::try_from)
         .collect::<Result<Box<[_]>, _>>()
         .ok()?;
-    let columns = columns
+    CompactPatternLayout::packed_square(offsets, one_based_offsets(columns)?)
+}
+
+fn one_based_offsets(values: &[i64]) -> Option<Box<[usize]>> {
+    values
         .iter()
         .map(|value| usize::try_from(value.checked_sub(1)?).ok())
-        .collect::<Option<Box<[_]>>>()?;
-    CompactPatternLayout::packed_square(offsets, columns)
+        .collect()
 }
 
 fn region_captures(

@@ -837,6 +837,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
             "embedded-c-galec/symbols.jinja".to_string(),
             "fmi3/blocked_cholesky.c.jinja".to_string(),
             "fmi3/dae_mode.jinja".to_string(),
+            "fmi3/loop_program.c.jinja".to_string(),
             "fmi3/me_projection.jinja".to_string(),
             "fmi3/ordered_arithmetic.c.jinja".to_string(),
             "fmi3/ordered_lane_stages.jinja".to_string(),
