@@ -2,6 +2,7 @@
 use super::*;
 mod assigned_payloads;
 mod coexisting;
+mod consumed;
 mod cursor;
 mod deferred_seed;
 mod direct;

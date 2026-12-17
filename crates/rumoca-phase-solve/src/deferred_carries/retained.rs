@@ -8,6 +8,8 @@ use rumoca_ir_solve::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod consuming;
+
 #[derive(Debug, Serialize)]
 pub struct RetainedFold {
     carries: Vec<usize>,
@@ -28,6 +30,8 @@ struct Region {
     sources: Vec<CarrySource>,
     stores: BTreeMap<usize, usize>,
     outputs: BTreeMap<usize, usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    consumed_deferred: BTreeMap<usize, usize>,
 }
 
 impl Region {
@@ -48,6 +52,7 @@ impl Region {
             sources,
             stores,
             outputs,
+            consumed_deferred: BTreeMap::new(),
         }
     }
 
@@ -125,23 +130,16 @@ pub(super) fn prove_folds(
         .iter()
         .enumerate()
         .filter_map(|(ordinal, operation)| {
-            let Op::Fold {
-                destinations,
-                transition,
-                ..
-            } = operation.operation()
-            else {
+            let Op::Fold { transition, .. } = operation.operation() else {
                 return None;
             };
             if print.has_fold_edit(ordinal) || print.has_fold_limit(ordinal) {
                 return None;
             }
             let transition = transition.body();
-            let deferred = children
-                .get(&std::ptr::from_ref(transition).addr())
-                .map(DeferredFoldCarries::registers);
+            let deferred = children.get(&std::ptr::from_ref(transition).addr());
             let borrowed = borrowed.get(&ordinal).map_or(&[][..], Vec::as_slice);
-            prove_fold(body, destinations, transition, borrowed, deferred)
+            prove_fold(body, operation.operation(), borrowed, deferred)
                 .map(|proof| (ordinal, proof))
         })
         .collect()
@@ -149,11 +147,19 @@ pub(super) fn prove_folds(
 
 fn prove_fold(
     enclosing: &TypedProgram,
-    destinations: &[SolveRegisterId],
-    body: &TypedProgram,
+    operation: &Op,
     borrowed: &[usize],
-    deferred: Option<&BTreeSet<usize>>,
+    deferred: Option<&DeferredFoldCarries>,
 ) -> Option<RetainedFold> {
+    let Op::Fold {
+        destinations,
+        transition,
+        ..
+    } = operation
+    else {
+        return None;
+    };
+    let body = transition.body();
     let homes = enclosing.storage_plan().aliases().registers();
     let roots: Vec<_> = destinations
         .iter()
@@ -170,7 +176,7 @@ fn prove_fold(
     let trace = Trace {
         body,
         origins: &origins,
-        deferred,
+        deferred: deferred.map(DeferredFoldCarries::registers),
     };
     let mut groups = BTreeMap::<Vec<_>, Vec<_>>::new();
     for (carry, (&destination, &root)) in destinations.iter().zip(&roots).enumerate() {
@@ -195,6 +201,11 @@ fn prove_fold(
             .sum::<u64>()
     })?;
     let carries: Vec<_> = group.iter().map(|(carry, _)| *carry).collect();
+    let consumable: BTreeSet<_> = carries
+        .iter()
+        .copied()
+        .filter(|carry| !borrowed.contains(carry))
+        .collect();
     let borrowed = carries
         .iter()
         .enumerate()
@@ -212,6 +223,7 @@ fn prove_fold(
             transition.merge(region_path(other_path, other_group));
         }
     }
+    transition.consumed_deferred = consuming::prepare(enclosing, operation, deferred, &consumable);
     Some(RetainedFold {
         carries,
         borrowed,
