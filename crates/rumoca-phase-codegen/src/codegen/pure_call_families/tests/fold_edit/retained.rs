@@ -279,30 +279,7 @@ fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
                         r.store(out[0], more, at)
                     },
                     |r, carries, captures, binders, out| {
-                        let old = r.load(carries[0], at)?;
-                        let update = r.load(captures[0], at)?;
-                        let pass = r.load(binders[0], at)?;
-                        let value =
-                            r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
-                        let replacement = r.fill(value, vec![3], at)?;
-                        let next = r.conditional(
-                            update,
-                            &[old, old, replacement],
-                            vec![vector()],
-                            at,
-                            |r, input, out| {
-                                let replacement = r.load(input[2], at)?;
-                                r.store(out[0], replacement, at)
-                            },
-                            |r, input, out| {
-                                let unchanged = r.load(input[1], at)?;
-                                r.store(out[0], unchanged, at)
-                            },
-                        )?[0];
-                        let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
-                        let sample = after_branch(r, if late_read { old } else { next }, one)?;
-                        r.store(out[0], next, at)?;
-                        r.store(out[1], sample, at)
+                        direct_result_pass(r, carries, captures, binders, out, late_read)
                     },
                 )?;
                 let result = choose(b, update, values[0], values[0])?;
@@ -313,6 +290,40 @@ fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
         Ok(())
     })
     .unwrap()
+}
+
+fn direct_result_pass<'a>(
+    r: &mut TypedProgramBuilder<'a>,
+    carries: &[solve::ProgramSlot<'a>],
+    captures: &[solve::ProgramSlot<'a>],
+    binders: &[solve::ProgramSlot<'a>],
+    out: &[solve::ProgramSlot<'a>],
+    late_read: bool,
+) -> Result<(), SolveProgramConstructionError> {
+    let at = span(1820);
+    let old = r.load(carries[0], at)?;
+    let update = r.load(captures[0], at)?;
+    let pass = r.load(binders[0], at)?;
+    let value = r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
+    let replacement = r.fill(value, vec![3], at)?;
+    let next = r.conditional(
+        update,
+        &[old, old, replacement],
+        vec![vector()],
+        at,
+        |r, input, out| {
+            let replacement = r.load(input[2], at)?;
+            r.store(out[0], replacement, at)
+        },
+        |r, input, out| {
+            let unchanged = r.load(input[1], at)?;
+            r.store(out[0], unchanged, at)
+        },
+    )?[0];
+    let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
+    let sample = after_branch(r, if late_read { old } else { next }, one)?;
+    r.store(out[0], next, at)?;
+    r.store(out[1], sample, at)
 }
 
 #[test]
