@@ -13,6 +13,10 @@ use crate::literal_call_inputs::LiteralCallInputs;
 pub struct PackedAncestrySolve(LoopProgram);
 
 impl PackedAncestrySolve {
+    pub(super) fn into_program(self) -> LoopProgram {
+        self.0
+    }
+
     pub fn prove(invocation: &LiteralCallInputs<'_>) -> Result<Self, Refusal> {
         let ancestry = invocation
             .ancestry_row_starts(3, 4)
@@ -49,7 +53,7 @@ impl PackedAncestrySolve {
         let starts = index_input(invocation, 3, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let columns = index_input(invocation, 4, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let arguments = vec![factor, rhs, inverse, starts, columns];
-        let program = loop_program::substitute(layout);
+        let program = loop_program::expand_small(loop_program::substitute(layout));
         let expected = loop_program::evaluate(&program, &arguments, None, &mut trace.expressions)
             .ok_or(Refusal::Result)?;
         let actual = trace

@@ -885,9 +885,7 @@ static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_w
 {% if not device and owner.packed_leaf is defined -%}
 {% set kernel = owner.packed_leaf.kernel -%}
 {% set kernels = {
-    "substitution": ("rmc_packed_substitution_", "fmi-packed-substitution.c.jinja"),
-    "ancestry_factor": ("rmc_packed_ancestry_factor_", "fmi-loop-program.c.jinja"),
-    "ancestry_solve": ("rmc_packed_ancestry_solve_", "fmi-loop-program.c.jinja"),
+    "loop_program": ("rmc_packed_" ~ kernel.plan.symbol_hint|default("") ~ "_", "fmi-loop-program.c.jinja"),
     "symmetric_product": ("rmc_packed_symmetric_product_", "fmi-packed-symmetric-product.c.jinja"),
     "blocked_cholesky": ("rmc_blocked_cholesky_", "fmi-blocked-cholesky.c.jinja"),
     "panel_cholesky": ("rmc_panel_cholesky_", "fmi-panel-cholesky.c.jinja"),
@@ -908,8 +906,8 @@ static RMC_ALWAYS_INLINE int {{ symbol }}{{ "_rank_result" if rank_work else "_w
 {% endif -%}
     RMC_TYPED_FRAME(0);
     (void)observer;
-{% if owner.packed_leaf.loop_program -%}
-    {{ leaf_name }}(in, out, private_result);
+{% if kernel.kind == "loop_program" -%}
+    {{ leaf_name }}(in, out, {{ "private_result" if private_entry else "false" }});
 {% elif owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
         const int64_t rank = {{ leaf_name }}_staged({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if rank_work %}, private_result, work{% endif %});

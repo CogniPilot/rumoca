@@ -14,18 +14,17 @@ use crate::literal_call_inputs::{
     IntegerVector, LiteralCallInputs, LiteralInputRegion, ScalarLiteralInputs,
 };
 
+use super::loop_program::LoopProgram;
 use super::{
     BlockedCholeskySolve, GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve,
-    PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
-    PackedSymmetricHostPlan, PackedSymmetricProduct, PanelCholeskyFactor, RankOneUpdate,
+    PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan, PackedSymmetricProduct,
+    PanelCholeskyFactor, RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "plan", rename_all = "snake_case")]
 pub enum PackedHostLeaf {
-    Substitution(PackedSubstitutionHostPlan),
-    AncestrySolve(PackedAncestrySolve),
-    AncestryFactor(PackedAncestryFactor),
+    LoopProgram(LoopProgram),
     SymmetricProduct(PackedSymmetricHostPlan),
     BlockedCholesky(BlockedCholeskySolve),
     PanelCholesky(PanelCholeskyFactor),
@@ -35,9 +34,7 @@ pub enum PackedHostLeaf {
 impl PackedHostLeaf {
     pub fn inputs(&self) -> &'static [usize] {
         match self {
-            Self::Substitution(_) => &[0, 3, 4],
-            Self::AncestrySolve(_) => &[0, 2, 1],
-            Self::AncestryFactor(_) => &[0],
+            Self::LoopProgram(_) => &[],
             Self::SymmetricProduct(_) => &[0, 3],
             Self::BlockedCholesky(_) | Self::PanelCholesky(_) => &[0, 1],
             Self::RankOneUpdate(_) => &[0, 1, 2],
@@ -49,7 +46,8 @@ impl PackedHostLeaf {
     pub fn accepts_private_result(&self) -> bool {
         match self {
             Self::SymmetricProduct(product) => product.requires_private_buffer(),
-            Self::RankOneUpdate(_) | Self::AncestryFactor(_) | Self::AncestrySolve(_) => true,
+            Self::RankOneUpdate(_) => true,
+            Self::LoopProgram(program) => program.direct_result,
             _ => false,
         }
     }
@@ -257,7 +255,7 @@ impl<'source> Collector<'source> {
         match owner.inputs().len() {
             3 => PackedAncestryFactor::prove(entered)
                 .ok()
-                .map(PackedHostLeaf::AncestryFactor),
+                .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program())),
             4 => Some(PackedHostLeaf::SymmetricProduct(
                 PackedSymmetricProduct::prove(entered)
                     .ok()?
@@ -265,12 +263,11 @@ impl<'source> Collector<'source> {
             )),
             5 => PackedSubstitution::prove(entered)
                 .ok()
-                .and_then(|proof| proof.host_plan(self.target))
-                .map(PackedHostLeaf::Substitution)
+                .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program()))
                 .or_else(|| {
                     PackedAncestrySolve::prove(entered)
                         .ok()
-                        .map(PackedHostLeaf::AncestrySolve)
+                        .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program()))
                 }),
             _ => None,
         }

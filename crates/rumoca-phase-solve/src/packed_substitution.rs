@@ -13,9 +13,8 @@ pub use call_paths::{
 mod cholesky;
 pub use cholesky::BlockedCholeskySolve;
 mod expression;
-mod host;
-pub use host::PackedSubstitutionHostPlan;
 mod loop_program;
+pub use loop_program::LoopProgram;
 mod panel_factor;
 pub use panel_factor::PanelCholeskyFactor;
 mod rank_update;
@@ -28,13 +27,12 @@ pub use unilateral::GuardedUnilateralPrefix;
 
 use rumoca_core::Span;
 use rumoca_ir_solve::{
-    AncestryElimination, CompactPatternLayout, MAX_UNROLLED_PASSES, SolveBinaryOperator as Binary,
-    SolveCompareOperator as Compare, SolvePureCallOutput, SolvePureCallOutputKind, SolveRealFormat,
-    SolveScalarType, SolveValueType,
+    AncestryElimination, CompactPatternLayout, MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES,
+    SolvePureCallOutput, SolvePureCallOutputKind, SolveRealFormat, SolveScalarType, SolveValueType,
 };
 
 use crate::literal_call_inputs::LiteralCallInputs;
-use expression::{Cell, Expressions, Value};
+use expression::{Expressions, Value};
 use trace::Trace;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +49,14 @@ pub enum PackedSubstitutionRefusal {
 pub struct PackedSubstitution<'proof, 'source> {
     invocation: &'proof LiteralCallInputs<'source>,
     layout: AncestryElimination,
+    program: LoopProgram,
 }
 
 impl<'proof, 'source> PackedSubstitution<'proof, 'source> {
+    fn into_program(self) -> LoopProgram {
+        self.program
+    }
+
     pub fn invocation(&self) -> &'proof LiteralCallInputs<'source> {
         self.invocation
     }
@@ -79,30 +82,39 @@ impl<'proof, 'source> PackedSubstitution<'proof, 'source> {
             .ok_or(PackedSubstitutionRefusal::Interface)?;
         if !std::ptr::eq(definition.body(), body)
             || !interface(definition.inputs(), &layout)
-            || !body.assigned_state_inputs().is_empty()
-            || !body.runtime_tensor_inputs().is_empty()
+            || !body.assigned_state_types().is_empty()
+            || body.runtime_tensor_count() != 0
         {
             return Err(PackedSubstitutionRefusal::Interface);
         }
         let mut trace = Trace::new(table, 250_000);
         let values = inputs(invocation, &layout, &mut trace.expressions)
             .ok_or(PackedSubstitutionRefusal::Layout)?;
-        let result = trace.owner(owner, values.clone(), Vec::new()).ok_or(
-            PackedSubstitutionRefusal::Trace {
-                operation: trace.first_refusal,
-            },
-        )?;
-        let expected = packed_result(layout.layout(), &values, &mut trace.expressions)
+        let program = loop_program::substitute_diagonal_last(layout.layout());
+        let expected = loop_program::evaluate(&program, &values, None, &mut trace.expressions)
             .ok_or(PackedSubstitutionRefusal::Result)?;
+        let [expected] = expected.outputs.as_slice() else {
+            return Err(PackedSubstitutionRefusal::Result);
+        };
+        let result =
+            trace
+                .owner(owner, values, Vec::new())
+                .ok_or(PackedSubstitutionRefusal::Trace {
+                    operation: trace.first_refusal,
+                })?;
         if !checked_result(
             definition.outputs(),
             &result.values,
-            &expected,
+            expected,
             &trace.expressions,
         ) {
             return Err(PackedSubstitutionRefusal::Result);
         }
-        Ok(Self { invocation, layout })
+        Ok(Self {
+            invocation,
+            layout,
+            program,
+        })
     }
 }
 
@@ -127,7 +139,12 @@ fn checked_result(
 fn interface(types: &[SolveValueType], layout: &AncestryElimination) -> bool {
     let rows = layout.layout().rows();
     let entries = layout.layout().len();
-    if rows > MAX_UNROLLED_PASSES || types.len() != 5 {
+    // At most one product and addition per entry in each sweep.
+    // The per-row allowance covers the guard, scale, and lane reduction.
+    if rows > MAX_UNROLLED_PASSES
+        || 4 * entries + 8 * rows > MAX_UNROLLED_OPERATIONS
+        || types.len() != 5
+    {
         return false;
     }
     let real = SolveScalarType::Real {
@@ -172,71 +189,6 @@ fn index_input(
             .map(|&i| arena.integer(i))
             .collect(),
     )
-}
-
-fn packed_result(
-    layout: &CompactPatternLayout,
-    inputs: &[Value],
-    arena: &mut Expressions,
-) -> Option<Value> {
-    let factor = &inputs[0];
-    let inverse = &inputs[3];
-    let mut rhs = inputs[4].clone();
-    let ty = SolveScalarType::Real {
-        format: SolveRealFormat::Binary64,
-    };
-    let zero = arena.real(0);
-    for row in (0..layout.rows()).rev() {
-        let (entries, columns) = layout.row(row);
-        let pivot = rhs[row];
-        let test = arena.compare(ty, Compare::NotEqual, pivot, zero)?;
-        for (entry, &column) in entries.zip(columns).take(columns.len() - 1) {
-            let delta = arena.real_binary(Binary::Multiply, factor[entry], pivot)?;
-            let adjusted = arena.real_binary(Binary::Subtract, rhs[column], delta)?;
-            rhs[column] = arena.select(test, adjusted, rhs[column])?;
-        }
-    }
-    for (cell, &inverse) in rhs.iter_mut().zip(inverse) {
-        *cell = arena.real_binary(Binary::Multiply, *cell, inverse)?;
-    }
-    for row in 0..layout.rows() {
-        let (entries, columns) = layout.row(row);
-        let terms = entries
-            .zip(columns)
-            .take(columns.len() - 1)
-            .map(|(entry, &column)| arena.real_binary(Binary::Multiply, factor[entry], rhs[column]))
-            .collect::<Option<Vec<_>>>()?;
-        if let Some(total) = grouped_sum(arena, &terms, zero)? {
-            rhs[row] = arena.real_binary(Binary::Subtract, rhs[row], total)?;
-        }
-    }
-    Some(rhs)
-}
-
-fn grouped_sum(arena: &mut Expressions, terms: &[Cell], zero: Cell) -> Option<Option<Cell>> {
-    match terms {
-        [] => return Some(None),
-        [a] => return Some(Some(*a)),
-        [a, b] => return Some(Some(arena.real_binary(Binary::Add, *a, *b)?)),
-        _ => {}
-    }
-    let mut groups = terms.chunks_exact(4);
-    let mut lanes = [zero; 4];
-    if let Some(first) = groups.next() {
-        lanes.copy_from_slice(first);
-    }
-    for group in groups.by_ref() {
-        for (lane, &term) in lanes.iter_mut().zip(group) {
-            *lane = arena.real_binary(Binary::Add, *lane, term)?;
-        }
-    }
-    let even = arena.real_binary(Binary::Add, lanes[0], lanes[2])?;
-    let odd = arena.real_binary(Binary::Add, lanes[1], lanes[3])?;
-    let mut total = arena.real_binary(Binary::Add, even, odd)?;
-    for &term in groups.remainder() {
-        total = arena.real_binary(Binary::Add, total, term)?;
-    }
-    Some(Some(total))
 }
 
 #[cfg(test)]

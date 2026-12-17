@@ -57,7 +57,7 @@ fn fmi_selects_checked_nested_packed_substitution_only_for_literal_inputs() {
         })
     );
     let functions = source("sources/rmc_functions.c");
-    assert!(functions.contains("static int rmc_packed_substitution_"));
+    assert!(functions.contains("void rmc_packed_substitution_"));
     assert!(functions.lines().any(|line| {
         line.contains("rumoca_pure_")
             && line.contains("_packed")
@@ -83,7 +83,6 @@ fn fmi_renders_checked_packed_inertia_loops_from_the_modelica_function() {
     assert!(functions.contains("static const int64_t a2[9]"));
     assert!(functions.contains("static const int64_t a3[36]"));
     assert!(functions.contains("trunc(in[3][k])"));
-    assert!(functions.contains("#pragma clang loop vectorize(assume_safety)"));
     assert!(
         assignments.lines().any(|line| {
             line.contains("status=rumoca_scalar_pure_") && line.contains("_packed")

@@ -1,15 +1,23 @@
 //! Scalar operations and counted regions of a verified packed host program.
 
+use std::collections::BTreeMap;
+
 use rumoca_ir_solve::{SolveBinaryOperator, SolveCompareOperator};
 use serde::Serialize;
 
 mod ancestry;
 pub(super) use ancestry::{factor, substitute};
+mod diagonal_last;
+pub(super) use diagonal_last::substitute_diagonal_last;
 mod evaluate;
 pub(super) use evaluate::evaluate;
+mod expand;
+pub(super) use expand::expand_small;
 
 #[derive(Debug, Serialize)]
-pub(in crate::packed_substitution) struct LoopProgram {
+pub struct LoopProgram {
+    pub(super) symbol_hint: &'static str,
+    pub(super) direct_result: bool,
     pub(super) tables: Vec<IndexTable>,
     pub(super) buffers: Vec<Buffer>,
     pub(super) body: Vec<Step>,
@@ -41,7 +49,24 @@ pub(super) enum Index {
     Remainder(Box<Index>, usize),
 }
 
+type IndexBindings = BTreeMap<&'static str, usize>;
+
 impl Index {
+    fn resolve(&self, tables: &[IndexTable], bindings: &IndexBindings) -> Option<usize> {
+        let resolve = |expr: &Self| expr.resolve(tables, bindings);
+        Some(match self {
+            Self::Literal(value) => *value,
+            Self::Local(name) => *bindings.get(name)?,
+            Self::Lookup(table, offset) => {
+                let table = tables.iter().find(|entry| entry.name == *table)?;
+                *table.values.get(resolve(offset)?)?
+            }
+            Self::Add(a, b) => resolve(a)?.checked_add(resolve(b)?)?,
+            Self::Subtract(a, b) => resolve(a)?.checked_sub(resolve(b)?)?,
+            Self::Remainder(a, b) => resolve(a)?.checked_rem(*b)?,
+        })
+    }
+
     pub(super) fn lookup(self, table: &'static str) -> Self {
         Self::Lookup(table, Box::new(self))
     }
@@ -104,6 +129,9 @@ pub(super) enum Predicate {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Step {
+    Scope {
+        body: Vec<Step>,
+    },
     LetIndex {
         name: &'static str,
         value: Index,

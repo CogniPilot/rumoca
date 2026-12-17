@@ -1,16 +1,6 @@
-use rumoca_phase_solve::packed_substitution::{PackedHostLeaf, PackedSubstitutionHostPlan};
+use rumoca_phase_solve::packed_substitution::PackedHostLeaf;
 
 use crate::CodegenError;
-
-/// Print the checked substitution plan as a standalone C kernel.
-pub fn render_packed_substitution(
-    plan: &PackedSubstitutionHostPlan,
-) -> Result<String, CodegenError> {
-    let env = super::create_environment();
-    Ok(env
-        .get_template("fmi-packed-substitution.c.jinja")?
-        .render(minijinja::context! { plan })?)
-}
 
 /// The issued plan and private output facts shared by host templates.
 pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, CodegenError> {
@@ -28,7 +18,6 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         "private_result_rows": private_result_rows,
         "private_result_entry": plan.accepts_private_result(),
         "rank_private_work": matches!(plan, PackedHostLeaf::RankOneUpdate(_)),
-        "loop_program": matches!(plan, PackedHostLeaf::AncestryFactor(_) | PackedHostLeaf::AncestrySolve(_)),
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }

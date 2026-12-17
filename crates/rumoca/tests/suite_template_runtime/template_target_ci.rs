@@ -257,7 +257,6 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:me_projection.jinja".to_string(),
             "fmi3:ordered_arithmetic.c.jinja".to_string(),
             "fmi3:ordered_lane_stages.jinja".to_string(),
-            "fmi3:packed_substitution.c.jinja".to_string(),
             "fmi3:packed_symmetric_product.c.jinja".to_string(),
             "fmi3:panel_cholesky.c.jinja".to_string(),
             "fmi3:rank_update.c.jinja".to_string(),
@@ -933,7 +932,6 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi-me-projection.jinja <- fmi3/me_projection.jinja".to_string(),
             "fmi-ordered-arithmetic.c.jinja <- fmi3/ordered_arithmetic.c.jinja".to_string(),
             "fmi-ordered-lane-stages.jinja <- fmi3/ordered_lane_stages.jinja".to_string(),
-            "fmi-packed-substitution.c.jinja <- fmi3/packed_substitution.c.jinja".to_string(),
             "fmi-packed-symmetric-product.c.jinja <- fmi3/packed_symmetric_product.c.jinja"
                 .to_string(),
             "fmi-panel-cholesky.c.jinja <- fmi3/panel_cholesky.c.jinja".to_string(),

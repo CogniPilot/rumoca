@@ -128,10 +128,6 @@ template = "typed_functions.jinja"
 name = "fmi-typed-functions.jinja"
 
 [[partials]]
-template = "packed_substitution.c.jinja"
-name = "fmi-packed-substitution.c.jinja"
-
-[[partials]]
 template = "loop_program.c.jinja"
 name = "fmi-loop-program.c.jinja"
 

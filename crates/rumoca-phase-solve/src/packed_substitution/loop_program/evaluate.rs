@@ -80,6 +80,18 @@ fn assign_output(outputs: &mut Vec<Value>, index: usize, value: Value) -> Option
     Some(())
 }
 
+fn restore_binding<T>(
+    bindings: &mut BTreeMap<&'static str, T>,
+    name: &'static str,
+    old: Option<T>,
+) {
+    if let Some(old) = old {
+        bindings.insert(name, old);
+    } else {
+        bindings.remove(name);
+    }
+}
+
 struct Evaluation<'a> {
     program: &'a LoopProgram,
     failure: Option<usize>,
@@ -92,6 +104,11 @@ impl Evaluation<'_> {
         for step in steps {
             self.arena.debit(1)?;
             match step {
+                Step::Scope { body } => {
+                    if !self.scope(frame, body)? {
+                        return Some(false);
+                    }
+                }
                 Step::LetIndex { name, value } => {
                     frame.indices.insert(name, self.index(frame, value)?);
                 }
@@ -141,7 +158,7 @@ impl Evaluation<'_> {
                     otherwise,
                 } => {
                     let taken = self.index(frame, left)? < self.index(frame, right)?;
-                    if !self.steps(frame, if taken { body } else { otherwise })? {
+                    if !self.scope(frame, if taken { body } else { otherwise })? {
                         return Some(false);
                     }
                 }
@@ -150,7 +167,7 @@ impl Evaluation<'_> {
                     let accepted = self.failure != Some(self.guards.len());
                     self.guards.push((predicate, accepted));
                     if !accepted {
-                        if !self.steps(frame, rejected)? {
+                        if !self.scope(frame, rejected)? {
                             return None;
                         }
                         return Some(false);
@@ -161,6 +178,30 @@ impl Evaluation<'_> {
         Some(true)
     }
 
+    fn scope(&mut self, frame: &mut Locals, body: &[Step]) -> Option<bool> {
+        let mut shadowed_indices = Vec::new();
+        let mut shadowed_reals = Vec::new();
+        for step in body {
+            match step {
+                Step::LetIndex { name, .. } => {
+                    shadowed_indices.push((*name, frame.indices.get(name).copied()));
+                }
+                Step::LetReal { name, .. } => {
+                    shadowed_reals.push((*name, frame.reals.get(name).copied()));
+                }
+                _ => (),
+            }
+        }
+        let result = self.steps(frame, body);
+        for (name, old) in shadowed_indices {
+            restore_binding(&mut frame.indices, name, old);
+        }
+        for (name, old) in shadowed_reals {
+            restore_binding(&mut frame.reals, name, old);
+        }
+        result
+    }
+
     fn range(
         &mut self,
         frame: &mut Locals,
@@ -168,13 +209,16 @@ impl Evaluation<'_> {
         points: impl Iterator<Item = usize>,
         body: &[Step],
     ) -> Option<bool> {
+        let before = frame.indices.get(name).copied();
         for point in points {
             self.arena.debit(1)?;
             frame.indices.insert(name, point);
-            if !self.steps(frame, body)? {
+            if !self.scope(frame, body)? {
+                restore_binding(&mut frame.indices, name, before);
                 return Some(false);
             }
         }
+        restore_binding(&mut frame.indices, name, before);
         Some(true)
     }
 
@@ -182,8 +226,11 @@ impl Evaluation<'_> {
         let test = self.predicate(frame, test)?;
         let mut taken = frame.clone();
         let guards = self.guards.len();
-        if !self.steps(&mut taken, body)? || guards != self.guards.len() {
+        if !self.scope(&mut taken, body)? || guards != self.guards.len() {
             return None;
+        }
+        for (&name, old) in &mut frame.reals {
+            *old = self.arena.select(test, *taken.reals.get(name)?, *old)?;
         }
         for (&buffer, unchanged) in &mut frame.buffers {
             for (old, &new) in unchanged.iter_mut().zip(taken.buffers.get(buffer)?) {
@@ -194,21 +241,7 @@ impl Evaluation<'_> {
     }
 
     fn index(&self, frame: &Locals, expr: &Index) -> Option<usize> {
-        Some(match expr {
-            Index::Literal(value) => *value,
-            Index::Local(name) => *frame.indices.get(name)?,
-            Index::Lookup(table, offset) => {
-                let table = self
-                    .program
-                    .tables
-                    .iter()
-                    .find(|entry| entry.name == *table)?;
-                *table.values.get(self.index(frame, offset)?)?
-            }
-            Index::Add(a, b) => self.index(frame, a)?.checked_add(self.index(frame, b)?)?,
-            Index::Subtract(a, b) => self.index(frame, a)?.checked_sub(self.index(frame, b)?)?,
-            Index::Remainder(a, b) => self.index(frame, a)?.checked_rem(*b)?,
-        })
+        expr.resolve(&self.program.tables, &frame.indices)
     }
 
     fn real(&mut self, frame: &Locals, expr: &Real) -> Option<Cell> {
@@ -242,5 +275,77 @@ impl Evaluation<'_> {
                     .binary(SolveScalarType::Boolean, SolveBinaryOperator::And, lhs, rhs)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packed_substitution::loop_program::Buffer;
+    use rumoca_ir_solve::SolveCompareOperator;
+
+    #[test]
+    fn conditional_updates_an_outer_local_and_restores_a_shadowed_local() {
+        let i = Index::Literal(0);
+        let zero = Real::Literal(0.0);
+        let test = i
+            .clone()
+            .read("input")
+            .compare(SolveCompareOperator::NotEqual, zero.clone());
+        let program = LoopProgram {
+            symbol_hint: "conditional",
+            direct_result: false,
+            tables: Vec::new(),
+            buffers: vec![
+                Buffer {
+                    name: "input",
+                    length: 1,
+                    input: Some(0),
+                    output: None,
+                },
+                Buffer {
+                    name: "result",
+                    length: 2,
+                    input: None,
+                    output: Some(0),
+                },
+            ],
+            status_output: None,
+            body: vec![
+                Step::LetReal {
+                    name: "updated",
+                    value: zero.clone(),
+                },
+                Step::LetReal {
+                    name: "shadowed",
+                    value: zero,
+                },
+                Step::If {
+                    test,
+                    body: vec![
+                        Step::SetReal {
+                            name: "updated",
+                            value: Real::Literal(1.0),
+                        },
+                        Step::LetReal {
+                            name: "shadowed",
+                            value: Real::Literal(2.0),
+                        },
+                    ],
+                },
+                i.store("result", Real::Local("updated")),
+                Index::Literal(1).store("result", Real::Local("shadowed")),
+            ],
+        };
+        let mut arena = Expressions::new(100);
+        let inputs = arena.real_inputs(0, 1);
+        let zero = arena.real(0);
+        let one = arena.real(1.0_f64.to_bits());
+        let test = arena
+            .compare(REAL, SolveCompareOperator::NotEqual, inputs[0], zero)
+            .unwrap();
+        let expected = arena.select(test, one, zero).unwrap();
+        let completed = evaluate(&program, &[inputs], None, &mut arena).unwrap();
+        assert_eq!(completed.outputs, vec![vec![expected, zero]]);
     }
 }

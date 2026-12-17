@@ -33,7 +33,11 @@
 
 {%- macro statements(steps) -%}
 {% for step in steps -%}
-{% if step.kind == "let_index" -%}
+{% if step.kind == "scope" -%}
+{
+{{ statements(step.body) }}
+}
+{% elif step.kind == "let_index" -%}
 size_t {{ step.name }} = {{ index(step.value) }};
 {% elif step.kind == "let_real" -%}
 double {{ step.name }} = {{ real(step.value) }};

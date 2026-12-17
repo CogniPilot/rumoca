@@ -45,7 +45,6 @@ mod lazy_scalar_projection;
 mod me_projection;
 mod native_fmi_renderer;
 mod packed_substitution;
-pub use packed_substitution::render_packed_substitution;
 mod solve_block_renderer;
 mod wgsl_assignment;
 pub use wgsl_assignment::render_wgsl_value_function;

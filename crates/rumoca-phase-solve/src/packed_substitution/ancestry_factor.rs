@@ -23,6 +23,10 @@ const PROOF_WORK: usize = 12_000_000;
 pub struct PackedAncestryFactor(LoopProgram);
 
 impl PackedAncestryFactor {
+    pub(super) fn into_program(self) -> LoopProgram {
+        self.0
+    }
+
     pub fn prove(invocation: &LiteralCallInputs<'_>) -> Result<Self, Refusal> {
         let ancestry = invocation
             .ancestry_row_starts(1, 2)
@@ -39,7 +43,8 @@ impl PackedAncestryFactor {
         let starts = index_input(invocation, 1, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let columns = index_input(invocation, 2, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let arguments = vec![packed, starts, columns];
-        let program = loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT);
+        let program =
+            loop_program::expand_small(loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT));
         for failure in (0..layout.rows()).map(Some).chain([None]) {
             check(&mut trace, definition, &arguments, &program, failure)?;
         }

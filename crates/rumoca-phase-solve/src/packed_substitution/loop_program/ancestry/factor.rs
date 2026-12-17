@@ -44,6 +44,7 @@ pub(in crate::packed_substitution) fn factor(
         )],
         Some(2),
     );
+    result.symbol_hint = "ancestry_factor";
     let targets = (0..layout.rows())
         .flat_map(|row| layout.row(row).1)
         .map(|&column| layout.row(column).0.start)

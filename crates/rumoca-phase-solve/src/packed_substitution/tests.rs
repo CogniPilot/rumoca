@@ -2,10 +2,12 @@ use std::num::NonZeroU64;
 
 use rumoca_core::SourceId;
 use rumoca_ir_solve::{
-    ProgramRegister, SolveArithmeticProfile, SolveProgramConstructionError, SolvePureCallIdentity,
+    ProgramRegister, SolveArithmeticProfile, SolveBinaryOperator as Binary,
+    SolveCompareOperator as Compare, SolveProgramConstructionError, SolvePureCallIdentity,
     SolvePureCallOutput, SolvePureCallTable, SolveValue, TypedProgramBuilder,
 };
 
+use super::expression::Cell;
 use super::*;
 
 mod accumulation;

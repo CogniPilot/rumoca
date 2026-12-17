@@ -413,9 +413,12 @@ or elementwise Integer operation when every cell is known and the operation
 succeeds within its issued Integer domain. The phase derives these vector
 facts once for the entered body and reuses them across captured calls. For an
 issued loop program the phase evaluates the exact operations the target will
-print. Independent counted regions require disjoint per-iteration writes and
+print. Diagonal-last and row-start layouts use the same typed loop, buffer,
+and arithmetic representation. Independent counted regions require disjoint per-iteration writes and
 no reads of another iteration's destination. Ordered reductions and updates
-to the same cell keep their source arithmetic order. A scalar adapter linked
+to the same cell keep their source arithmetic order. A counted region can be
+expanded when the phase resolves all of its bounds and addresses within the
+issued expansion budget. A scalar adapter linked
 to an issued invocation can pass its verified Integer literals directly in
 the callee's storage type.
 

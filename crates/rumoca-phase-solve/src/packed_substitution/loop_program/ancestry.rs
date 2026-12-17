@@ -200,6 +200,8 @@ fn program(
     status_output: Option<usize>,
 ) -> LoopProgram {
     LoopProgram {
+        symbol_hint: "ancestry_solve",
+        direct_result: true,
         tables: vec![
             IndexTable {
                 name: "offsets",
