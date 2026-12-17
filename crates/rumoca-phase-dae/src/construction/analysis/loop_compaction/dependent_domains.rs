@@ -28,6 +28,7 @@ pub(super) fn rectangularize_dependent_loops(
             shapes,
             bounds: &HashMap::new(),
             kinds,
+            active_window: None,
         },
         &mut facts,
     )
@@ -40,6 +41,7 @@ struct Scope<'a> {
     shapes: &'a ShapeEnvironment,
     bounds: &'a HashMap<VarName, (i64, i64)>,
     kinds: &'a ValueKinds,
+    active_window: Option<&'a window::Window>,
 }
 
 impl<'a> Scope<'a> {
@@ -117,8 +119,7 @@ fn rectangularize_for(
         &range_facts,
         &mut bounds,
     ) {
-        let active = rectangularize_loop_body(selected, scope, &bounds, &mut body_facts)?;
-        return Ok(lower_window(window, active, span));
+        return lower_window(window, selected, span, scope, &bounds, &mut body_facts);
     }
     let mut rectangular = Vec::with_capacity(indices.len());
     let mut guards = Vec::new();
@@ -155,8 +156,7 @@ fn rectangularize_for(
             && let Some(window) = window::Window::of(index, &envelope, &index_shapes, range_span)
         {
             bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
-            let equations = rectangularize_loop_body(equations, scope, &bounds, &mut body_facts)?;
-            return Ok(lower_window(window, equations, span));
+            return lower_window(window, equations, span, scope, &bounds, &mut body_facts);
         }
         // A body that never reads its binder still runs once per element of
         // the source range, so its guard reads the binder it introduces.
@@ -179,7 +179,15 @@ fn rectangularize_for(
         });
         bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
     }
-    let equations = rectangularize_loop_body(equations, scope, &bounds, &mut body_facts)?;
+    let equations = rectangularize_loop_body(
+        equations,
+        Scope {
+            active_window: None,
+            ..scope
+        },
+        &bounds,
+        &mut body_facts,
+    )?;
     let equations = match combine_guards(guards) {
         Some(condition) => vec![rumoca_core::Statement::If {
             cond_blocks: vec![rumoca_core::StatementBlock {
@@ -219,18 +227,37 @@ fn static_masked_window<'a>(
     let span = expression_span(&index.range).ok()?;
     let envelope = DependentEnvelope { lower, upper, step };
     facts.refine(&mut shapes);
-    let selected = window::masked(index, equations, previous, &envelope, &shapes, span)?;
+    let selected = window::masked(
+        index,
+        equations,
+        previous,
+        &envelope,
+        (&shapes, scope.active_window),
+        span,
+    )?;
     bounds.insert(VarName::new(&index.ident), (lower, upper));
     Some(selected)
 }
 
 fn lower_window(
     mut window: window::Window,
-    equations: Vec<rumoca_core::Statement>,
+    equations: &[rumoca_core::Statement],
     span: Span,
-) -> rumoca_core::Statement {
+    scope: Scope<'_>,
+    bounds: &HashMap<VarName, (i64, i64)>,
+    facts: &mut GuardFacts,
+) -> Result<rumoca_core::Statement, ToDaeError> {
+    let equations = rectangularize_loop_body(
+        equations,
+        Scope {
+            active_window: Some(&window),
+            ..scope
+        },
+        bounds,
+        facts,
+    )?;
     let active = window.rewrite(&equations);
-    rumoca_core::Statement::For {
+    Ok(rumoca_core::Statement::For {
         indices: vec![window.axis],
         equations: vec![rumoca_core::Statement::If {
             cond_blocks: vec![rumoca_core::StatementBlock {
@@ -241,7 +268,7 @@ fn lower_window(
             span,
         }],
         span,
-    }
+    })
 }
 
 /// An unconditional array read in the iteration's first expression bounds
@@ -451,6 +478,7 @@ fn rectangularize_loop_body(
             shapes: &body_shapes,
             bounds,
             kinds: scope.kinds,
+            active_window: scope.active_window,
         },
         facts,
     )?;

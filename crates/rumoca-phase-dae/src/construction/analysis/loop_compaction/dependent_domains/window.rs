@@ -9,6 +9,16 @@ pub(super) struct Window {
     pub select: Expression,
     coordinate: Expression,
     original: DefId,
+    geometry: Geometry,
+}
+
+#[derive(Clone)]
+struct Geometry {
+    base: Expression,
+    lower: Expression,
+    upper: Expression,
+    coordinate_bounds: (i64, i64),
+    last_offset: i64,
 }
 
 impl Window {
@@ -38,9 +48,6 @@ impl Window {
         span: Span,
         last: i64,
     ) -> Option<Self> {
-        let IndexBinderProvenance::Source(original) = binder else {
-            return None;
-        };
         let (min_start, max_start) = total_bounds(lower, shapes)?;
         let (_, max_end) = total_bounds(upper, shapes)?;
         if min_start < envelope.lower
@@ -71,30 +78,85 @@ impl Window {
         } else {
             lower.clone()
         };
+        let geometry = Geometry {
+            base,
+            lower: lower.clone(),
+            upper: upper.clone(),
+            coordinate_bounds: (min_start, max_end),
+            last_offset: last,
+        };
+        Self::issue(binder, geometry, envelope.step, span, |coordinate| {
+            let high = binary(OpBinary::Le, coordinate.clone(), upper.clone(), span);
+            if shifted {
+                let low = binary(OpBinary::Ge, coordinate.clone(), lower.clone(), span);
+                binary(OpBinary::And, low, high, span)
+            } else {
+                high
+            }
+        })
+    }
+
+    fn issue(
+        binder: IndexBinderProvenance,
+        geometry: Geometry,
+        step: i64,
+        span: Span,
+        select: impl FnOnce(&Expression) -> Expression,
+    ) -> Option<Self> {
+        let IndexBinderProvenance::Source(original) = binder else {
+            return None;
+        };
         let name = format!("__rumoca_range_offset_{}", span.start.0);
         let offset = Expression::VarRef {
             name: Reference::generated(&name),
             subscripts: Vec::new(),
             span,
         };
-        let coordinate = binary(OpBinary::Add, base, offset, span);
-        let high = binary(OpBinary::Le, coordinate.clone(), upper.clone(), span);
-        let select = if shifted {
-            let low = binary(OpBinary::Ge, coordinate.clone(), lower.clone(), span);
-            binary(OpBinary::And, low, high, span)
-        } else {
-            high
-        };
+        let coordinate = binary(OpBinary::Add, geometry.base.clone(), offset, span);
         Some(Self {
             axis: rumoca_core::ForIndex {
                 binder: IndexBinderProvenance::Generated,
                 ident: name,
-                range: oriented_integer_range(0, last, envelope.step, span),
+                range: oriented_integer_range(0, geometry.last_offset, step, span),
             },
-            select,
+            select: select(&coordinate),
             coordinate,
             original,
+            geometry,
         })
+    }
+
+    fn restrict(
+        &self,
+        index: &ForIndex,
+        envelope: &DependentEnvelope,
+        bounds: Mask<'_>,
+        span: Span,
+    ) -> Option<Self> {
+        let (minimum, maximum) = self.geometry.coordinate_bounds;
+        if minimum < envelope.lower
+            || maximum > envelope.upper
+            || self.geometry.last_offset >= envelope.upper.checked_sub(envelope.lower)?
+            || !self.is_endpoint_or_binder(bounds.lower.1, &self.geometry.lower)
+            || !self.is_endpoint_or_binder(bounds.upper.1, &self.geometry.upper)
+            || super::super::loop_local_substitution::expression_reads_name(
+                &self.geometry.base,
+                &VarName::new(&index.ident),
+            )
+        {
+            return None;
+        }
+        Self::issue(
+            index.binder,
+            self.geometry.clone(),
+            envelope.step,
+            span,
+            |coordinate| bounds.select(coordinate, span),
+        )
+    }
+
+    fn is_endpoint_or_binder(&self, bound: &Expression, endpoint: &Expression) -> bool {
+        is_binder(bound, self.original) || same_endpoint(bound, endpoint)
     }
 
     pub(super) fn rewrite(
@@ -102,6 +164,57 @@ impl Window {
         equations: &[rumoca_core::Statement],
     ) -> Vec<rumoca_core::Statement> {
         self.rewrite_statements(equations)
+    }
+}
+
+fn same_endpoint(lhs: &Expression, rhs: &Expression) -> bool {
+    match (lhs, rhs) {
+        (
+            Expression::VarRef {
+                name: lhs,
+                subscripts: left,
+                ..
+            },
+            Expression::VarRef {
+                name: rhs,
+                subscripts: right,
+                ..
+            },
+        ) => {
+            left.is_empty()
+                && right.is_empty()
+                && lhs.target_def_id().is_some()
+                && lhs.target_def_id() == rhs.target_def_id()
+                && lhs.var_name() == rhs.var_name()
+        }
+        (Expression::Literal { value: lhs, .. }, Expression::Literal { value: rhs, .. }) => {
+            lhs == rhs
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Mask<'a> {
+    lower: (&'a OpBinary, &'a Expression),
+    upper: (&'a OpBinary, &'a Expression),
+}
+
+impl Mask<'_> {
+    fn select(self, coordinate: &Expression, span: Span) -> Expression {
+        let low = binary(
+            self.lower.0.clone(),
+            coordinate.clone(),
+            self.lower.1.clone(),
+            span,
+        );
+        let high = binary(
+            self.upper.0.clone(),
+            coordinate.clone(),
+            self.upper.1.clone(),
+            span,
+        );
+        binary(OpBinary::And, low, high, span)
     }
 }
 
@@ -150,7 +263,7 @@ pub(super) fn masked<'a>(
     statements: &'a [Statement],
     previous: &[Statement],
     envelope: &DependentEnvelope,
-    shapes: &ShapeEnvironment,
+    (shapes, enclosing): (&ShapeEnvironment, Option<&Window>),
     span: Span,
 ) -> Option<(Window, &'a [Statement])> {
     let [
@@ -175,8 +288,14 @@ pub(super) fn masked<'a>(
     else {
         return None;
     };
-    let start = selector_bound(index, OpBinary::Ge, lhs)?;
-    let end = selector_bound(index, OpBinary::Le, rhs)?;
+    let lower = selector_bound(index, lhs)?;
+    let upper = selector_bound(index, rhs)?;
+    if !matches!(lower.0, OpBinary::Ge | OpBinary::Gt)
+        || !matches!(upper.0, OpBinary::Le | OpBinary::Lt)
+    {
+        return None;
+    }
+    let (start, end) = (lower.1, upper.1);
     let binder = VarName::new(&index.ident);
     if [start, end]
         .iter()
@@ -191,6 +310,14 @@ pub(super) fn masked<'a>(
         span,
     };
     require_entry_invariant_range(&range, &branch.stmts, span).ok()?;
+    if let Some(enclosing) = enclosing
+        && let Some(window) = enclosing.restrict(index, envelope, Mask { lower, upper }, span)
+    {
+        return Some((window, &branch.stmts));
+    }
+    if *lower.0 != OpBinary::Ge || *upper.0 != OpBinary::Le {
+        return None;
+    }
     let last = maximum_offset(start, end, shapes).or_else(|| {
         let definition = preceding_definition(end, previous)?;
         maximum_offset(start, definition, shapes)
@@ -201,23 +328,25 @@ pub(super) fn masked<'a>(
 
 fn selector_bound<'a>(
     index: &ForIndex,
-    comparison: OpBinary,
     expression: &'a Expression,
-) -> Option<&'a Expression> {
+) -> Option<(&'a OpBinary, &'a Expression)> {
     let IndexBinderProvenance::Source(id) = index.binder else {
         return None;
     };
     let Expression::Binary { op, lhs, rhs, .. } = expression else {
         return None;
     };
+    is_binder(lhs, id).then_some((op, rhs.as_ref()))
+}
+
+fn is_binder(expression: &Expression, id: DefId) -> bool {
     let Expression::VarRef {
         name, subscripts, ..
-    } = lhs.as_ref()
+    } = expression
     else {
-        return None;
+        return false;
     };
-    (op == &comparison && subscripts.is_empty() && name.target_def_id() == Some(id))
-        .then_some(rhs.as_ref())
+    subscripts.is_empty() && name.target_def_id() == Some(id)
 }
 
 fn preceding_definition<'a>(end: &Expression, previous: &'a [Statement]) -> Option<&'a Expression> {
