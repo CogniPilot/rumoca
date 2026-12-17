@@ -799,6 +799,16 @@ impl RowKind {
     }
 }
 
+/// The row kind of an assignment schedule: a seeded schedule's rows are
+/// forward-mode programs that read their seed.
+fn schedule_row_kind(seed: Option<usize>) -> RowKind {
+    if seed.is_some() {
+        RowKind::JacobianV
+    } else {
+        RowKind::Residual
+    }
+}
+
 fn fold_signature(
     module: &JITModule,
     pointer_type: cranelift_codegen::ir::Type,
@@ -1068,24 +1078,30 @@ pub(crate) fn compile_assignment_schedule(
     rows: &[Vec<LinearOp>],
     target_y_indices: &[usize],
 ) -> Result<CompiledAssignmentSchedule, CompileError> {
-    compile_assignment_schedule_attached(rows, target_y_indices, None)
+    compile_assignment_schedule_attached(rows, target_y_indices, None, None)
 }
 
+/// Compile ordered assignment rows over one slot vector. A seeded schedule
+/// (`seed = Some(start)`) holds forward-mode rows whose AD seed is the slot
+/// range beginning at `start`: each seed load reads that slot in place, so a
+/// commit to a seed slot is the seed every later row reads.
 pub(crate) fn compile_assignment_schedule_with_pure_calls(
     rows: &[Vec<LinearOp>],
     target_y_indices: &[usize],
+    seed: Option<usize>,
     pure_calls: Rc<typed_program::CompiledPureCallTable>,
 ) -> Result<CompiledAssignmentSchedule, CompileError> {
-    compile_assignment_schedule_attached(rows, target_y_indices, Some(pure_calls))
+    compile_assignment_schedule_attached(rows, target_y_indices, seed, Some(pure_calls))
 }
 
 fn compile_assignment_schedule_attached(
     rows: &[Vec<LinearOp>],
     target_y_indices: &[usize],
+    seed: Option<usize>,
     pure_calls: Option<Rc<typed_program::CompiledPureCallTable>>,
 ) -> Result<CompiledAssignmentSchedule, CompileError> {
     let row_refs = rows.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    compile_assignment_schedule_slices(&row_refs, target_y_indices, pure_calls)
+    compile_assignment_schedule_slices(&row_refs, target_y_indices, seed, pure_calls)
 }
 
 pub(crate) fn compile_exact_assignment_schedule(
@@ -1108,14 +1124,16 @@ pub(crate) fn compile_exact_assignment_schedule(
         .iter()
         .flat_map(|segment| segment.targets().iter().copied())
         .collect::<Vec<_>>();
-    compile_assignment_schedule_slices(&rows, &targets, pure_calls)
+    compile_assignment_schedule_slices(&rows, &targets, None, pure_calls)
 }
 
 fn compile_assignment_schedule_slices(
     rows: &[&[LinearOp]],
     target_y_indices: &[usize],
+    seed: Option<usize>,
     pure_calls: Option<Rc<typed_program::CompiledPureCallTable>>,
 ) -> Result<CompiledAssignmentSchedule, CompileError> {
+    let kind = schedule_row_kind(seed);
     let output_count = rows.iter().try_fold(0usize, |count, row| {
         count.checked_add(ScalarProgramBlock::program_output_count(row))
     });
@@ -1128,21 +1146,28 @@ fn compile_assignment_schedule_slices(
     }
     let plans = plan_rows(rows)?;
     for (row, plan) in rows.iter().zip(&plans) {
-        validate_row_supported_by_jit(row, RowKind::Residual)?;
+        validate_row_supported_by_jit(row, kind)?;
         if plan.output_count() == 0 {
             return Err(CompileError::Input(
                 "assignment schedule programs must have at least one output".to_string(),
             ));
         }
     }
-    let input_requirements = input_requirements_for_plans(&plans);
+    let mut input_requirements = input_requirements_for_plans(&plans);
+    if let Some(start) = seed {
+        // The seed is part of the slot vector, never a separate input.
+        input_requirements.y_len = input_requirements
+            .y_len
+            .max(start.saturating_add(input_requirements.seed_len));
+        input_requirements.seed_len = 0;
+    }
     let required_y_len = target_y_indices
         .iter()
         .copied()
         .max()
         .map_or(0, |index| index.saturating_add(1));
     let mut emitter = CraneliftEmitter::new(pure_calls.clone())?;
-    let functions = emitter.compile_assignment_schedule(rows, target_y_indices)?;
+    let functions = emitter.compile_assignment_schedule(rows, target_y_indices, seed)?;
     finalize_jit_module(&mut emitter.module)?;
     let slices = functions
         .into_iter()
@@ -2283,10 +2308,12 @@ impl CraneliftEmitter {
         &mut self,
         rows: &[R],
         target_y_indices: &[usize],
+        seed: Option<usize>,
     ) -> Result<Vec<FuncId>, CompileError> {
-        if !self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), RowKind::Residual)? {
+        let kind = schedule_row_kind(seed);
+        if !self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)? {
             return self
-                .compile_assignment_slice(rows, target_y_indices)
+                .compile_assignment_slice(rows, target_y_indices, seed)
                 .map(|function| vec![function]);
         }
         // Expanded schedules keep each issued segment's commit boundary.
@@ -2300,7 +2327,7 @@ impl CraneliftEmitter {
                 .map(|row| ScalarProgramBlock::program_output_count(row.as_ref()))
                 .sum();
             let (targets, remaining) = remaining_targets.split_at(count);
-            slices.push(self.compile_assignment_slice(rows, targets)?);
+            slices.push(self.compile_assignment_slice(rows, targets, seed)?);
             remaining_targets = remaining;
         }
         Ok(slices)
@@ -2310,7 +2337,20 @@ impl CraneliftEmitter {
         &mut self,
         rows: &[R],
         target_y_indices: &[usize],
+        seed: Option<usize>,
     ) -> Result<FuncId, CompileError> {
+        let seed_offset = seed
+            .map(|start| {
+                start
+                    .checked_mul(8)
+                    .and_then(|bytes| i64::try_from(bytes).ok())
+                    .ok_or_else(|| {
+                        CompileError::Backend(
+                            "assignment schedule seed offset overflow".to_string(),
+                        )
+                    })
+            })
+            .transpose()?;
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -2339,6 +2379,7 @@ impl CraneliftEmitter {
             let params = fb.block_params(entry).to_vec();
             let _frame = scratch::enter(&mut fb);
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
+            let v_ptr = seed_offset.map(|offset| fb.ins().iadd_imm(y_ptr, offset));
             let flags = MemFlags::new();
             let mut target_offset = 0usize;
             for row in rows {
@@ -2362,7 +2403,7 @@ impl CraneliftEmitter {
                     y_ptr,
                     p_ptr,
                     t_value,
-                    v_ptr: None,
+                    v_ptr,
                     backing_regs_ptr,
                     flags,
                     loaded_y: backing_regs_ptr.is_none().then_some(&mut loaded_y),
