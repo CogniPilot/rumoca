@@ -14,7 +14,7 @@ use crate::literal_call_inputs::{
 
 use super::{
     BlockedCholeskySolve, PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
-    PackedSymmetricHostPlan, PackedSymmetricProduct,
+    PackedSymmetricHostPlan, PackedSymmetricProduct, PanelCholeskyFactor,
 };
 
 #[derive(Debug)]
@@ -22,6 +22,7 @@ pub enum PackedHostLeaf {
     Substitution(PackedSubstitutionHostPlan),
     SymmetricProduct(PackedSymmetricHostPlan),
     BlockedCholesky(BlockedCholeskySolve),
+    PanelCholesky(PanelCholeskyFactor),
 }
 
 impl PackedHostLeaf {
@@ -29,7 +30,7 @@ impl PackedHostLeaf {
         match self {
             Self::Substitution(_) => &[0, 3, 4],
             Self::SymmetricProduct(_) => &[0, 3],
-            Self::BlockedCholesky(_) => &[0, 1],
+            Self::BlockedCholesky(_) | Self::PanelCholesky(_) => &[0, 1],
         }
     }
 }
@@ -55,7 +56,7 @@ pub struct PackedCallContext {
 pub struct PackedCallPaths {
     roots: BTreeMap<ScalarLiteralInputs, usize>,
     contexts: Vec<PackedCallContext>,
-    blocked_solves: BTreeMap<u32, PackedHostLeaf>,
+    owner_leaves: BTreeMap<u32, PackedHostLeaf>,
 }
 
 impl PackedCallPaths {
@@ -67,9 +68,9 @@ impl PackedCallPaths {
         self.contexts.get(index)
     }
 
-    /// The checked block solve for the exact owner and any of its host demands.
-    pub fn blocked_solve(&self, owner: usize) -> Option<&PackedHostLeaf> {
-        self.blocked_solves.get(&u32::try_from(owner).ok()?)
+    /// The checked arithmetic for the exact owner and any of its host demands.
+    pub fn owner_leaf(&self, owner: usize) -> Option<&PackedHostLeaf> {
+        self.owner_leaves.get(&u32::try_from(owner).ok()?)
     }
 }
 
@@ -88,12 +89,18 @@ pub fn prepare_packed_call_paths(
         table,
         target,
         paths: PackedCallPaths {
-            blocked_solves: table
+            owner_leaves: table
                 .owners()
                 .iter()
                 .filter_map(|owner| {
-                    let proof = BlockedCholeskySolve::prove(table, owner.id()).ok()?;
-                    Some((owner.id().index(), PackedHostLeaf::BlockedCholesky(proof)))
+                    let id = owner.id();
+                    let leaf = BlockedCholeskySolve::prove(table, id)
+                        .map(PackedHostLeaf::BlockedCholesky)
+                        .or_else(|_| {
+                            PanelCholeskyFactor::prove(table, id).map(PackedHostLeaf::PanelCholesky)
+                        })
+                        .ok()?;
+                    Some((id.index(), leaf))
                 })
                 .collect(),
             ..PackedCallPaths::default()

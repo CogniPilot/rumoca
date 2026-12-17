@@ -68,7 +68,7 @@ impl<'table> Linker<'_, 'table> {
                 .as_u64()
                 .ok_or_else(|| CodegenError::template("missing typed family id"))?
                 as usize;
-            if !directional && let Some(plan) = self.packed.blocked_solve(family) {
+            if !directional && let Some(plan) = self.packed.owner_leaf(family) {
                 view["packed_leaf"] = packed_substitution::render_leaf(plan, &family.to_string())?;
                 continue;
             }
@@ -161,7 +161,7 @@ impl<'table> Linker<'_, 'table> {
             }
         }
         if !demand.directional
-            && let Some(plan) = self.packed.blocked_solve(source_owner)
+            && let Some(plan) = self.packed.owner_leaf(source_owner)
         {
             view["packed_leaf"] = packed_substitution::render_leaf(plan, &demand.symbol())?;
             return Ok((view, specialized_bytes));

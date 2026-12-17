@@ -37,12 +37,18 @@ pub(super) fn render_leaf(
             let source = render(include_str!("blocked_cholesky.c.jinja"), solve, &name)?;
             (name, source, None)
         }
+        PackedHostLeaf::PanelCholesky(factor) => {
+            let name = format!("rmc_panel_cholesky_{symbol}");
+            let source = render(include_str!("panel_cholesky.c.jinja"), factor, &name)?;
+            (name, source, None)
+        }
     };
     Ok(serde_json::json!({
         "name": name,
         "source": source,
         "inputs": plan.real_inputs(),
-        "private_result_rows": private_result_rows
+        "private_result_rows": private_result_rows,
+        "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_))
     }))
 }
 

@@ -13,12 +13,14 @@ pub(super) type Value = Vec<Cell>;
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Term {
     Integer(i64),
+    IntegerSubtract(Cell, Cell, i64, i64),
     Boolean(bool),
     Real(u64),
     Input(usize, usize),
     Binary(Binary, Cell, Cell),
     Compare(Compare, Cell, Cell),
     Not(Cell),
+    Sqrt(Cell),
     Select(Cell, Cell, Cell),
 }
 
@@ -26,6 +28,8 @@ pub(super) struct Expressions {
     terms: Vec<Term>,
     indices: HashMap<Term, Cell>,
     remaining: usize,
+    arithmetic_guards: bool,
+    resolved: HashMap<(Cell, Cell, bool), Cell>,
 }
 
 impl Expressions {
@@ -34,7 +38,15 @@ impl Expressions {
             terms: Vec::new(),
             indices: HashMap::new(),
             remaining: work,
+            arithmetic_guards: false,
+            resolved: HashMap::new(),
         }
+    }
+
+    /// Keep ordered terms beneath real guards. A bounded Integer subtraction
+    /// stays as one node, so distinct rank histories do not multiply the trace.
+    pub(super) fn keep_arithmetic_guards(&mut self) {
+        self.arithmetic_guards = true;
     }
 
     pub(super) fn debit(&mut self, work: usize) -> Option<()> {
@@ -111,8 +123,17 @@ impl Expressions {
         if ty == SolveScalarType::Boolean && operator == rumoca_ir_solve::SolveUnaryOperator::Not {
             return Some(self.negate_condition(value));
         }
+        if matches!(ty, SolveScalarType::Real { .. })
+            && operator == rumoca_ir_solve::SolveUnaryOperator::Sqrt
+        {
+            return Some(self.sqrt(value));
+        }
         let literal = self.known_ordinal(value)?;
         Some(self.ordinal_cell(ty, fold_scalar_unary(ty, operator, literal)?))
+    }
+
+    pub(super) fn sqrt(&mut self, value: Cell) -> Cell {
+        self.intern(Term::Sqrt(value))
     }
 
     pub(super) fn real_binary(&mut self, operator: Binary, lhs: Cell, rhs: Cell) -> Option<Cell> {
@@ -150,10 +171,36 @@ impl Expressions {
         if matches!(ty, SolveScalarType::Real { .. }) {
             return self.real_binary(operator, lhs, rhs);
         }
+        if self.arithmetic_guards
+            && operator == Binary::Subtract
+            && let SolveScalarType::Integer(domain) = ty
+            && (self.known_integer(lhs).is_none() || self.known_integer(rhs).is_none())
+            && let Some((lhs_minimum, lhs_maximum)) = self.integer_bounds(lhs)
+            && let Some((rhs_minimum, rhs_maximum)) = self.integer_bounds(rhs)
+            && let Some(minimum) = lhs_minimum.checked_sub(rhs_maximum)
+            && let Some(maximum) = lhs_maximum.checked_sub(rhs_minimum)
+            && domain.contains(minimum)
+            && domain.contains(maximum)
+        {
+            return Some(self.intern(Term::IntegerSubtract(lhs, rhs, minimum, maximum)));
+        }
         self.lift_ordinals(lhs, rhs, |arena, lhs, rhs| {
             let value = fold_scalar_binary(ty, operator, (lhs, rhs))?;
             Some(arena.ordinal_cell(ty, value))
         })
+    }
+
+    fn integer_bounds(&self, value: Cell) -> Option<(i64, i64)> {
+        match self.terms[value] {
+            Term::Integer(value) => Some((value, value)),
+            Term::IntegerSubtract(_, _, minimum, maximum) => Some((minimum, maximum)),
+            Term::Select(_, yes, no) => {
+                let (a, b) = self.integer_bounds(yes)?;
+                let (c, d) = self.integer_bounds(no)?;
+                Some((a.min(c), b.max(d)))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn compare(
@@ -164,6 +211,15 @@ impl Expressions {
         rhs: Cell,
     ) -> Option<Cell> {
         if matches!(ty, SolveScalarType::Real { .. }) {
+            if self.arithmetic_guards
+                && let Term::Select(test, yes, no) = self.terms[lhs]
+                && self.terms[test] == Term::Compare(operator, no, rhs)
+            {
+                // On the false arm the comparison repeats the failed test.
+                let on_true = self.intern(Term::Compare(operator, yes, rhs));
+                let no = self.boolean(false);
+                return self.select(test, on_true, no);
+            }
             return Some(self.intern(Term::Compare(operator, lhs, rhs)));
         }
         self.lift_ordinals(lhs, rhs, |arena, lhs, rhs| {
@@ -194,6 +250,18 @@ impl Expressions {
     }
 
     pub(super) fn assume(&mut self, value: Cell, condition: Cell, taken: bool) -> Option<Cell> {
+        if let Term::Not(operand) = self.terms[condition] {
+            return self.assume(value, operand, !taken);
+        }
+        if self.arithmetic_guards
+            && taken
+            && let Term::Select(test, yes, no) = self.terms[condition]
+            && self.known_bool(no) == Some(false)
+        {
+            let value = self.assume_at(value, condition, true, 0)?;
+            let value = self.assume(value, test, true)?;
+            return self.assume(value, yes, true);
+        }
         self.assume_at(value, condition, taken, 0)
     }
 
@@ -204,7 +272,28 @@ impl Expressions {
         taken: bool,
         depth: usize,
     ) -> Option<Cell> {
-        if depth >= 64 {
+        if self.arithmetic_guards {
+            if let Some(&result) = self.resolved.get(&(value, condition, taken)) {
+                return Some(result);
+            }
+            self.debit(1)?;
+            let result = self.assume_term(value, condition, taken, depth)?;
+            if self.resolved.len() < 500_000 {
+                self.resolved.insert((value, condition, taken), result);
+            }
+            return Some(result);
+        }
+        self.assume_term(value, condition, taken, depth)
+    }
+
+    fn assume_term(
+        &mut self,
+        value: Cell,
+        condition: Cell,
+        taken: bool,
+        depth: usize,
+    ) -> Option<Cell> {
+        if depth >= if self.arithmetic_guards { 512 } else { 64 } {
             return None;
         }
         if value == condition {
@@ -221,6 +310,33 @@ impl Expressions {
                 let a = self.assume_at(yes, condition, taken, depth + 1)?;
                 let b = self.assume_at(no, condition, taken, depth + 1)?;
                 Some(self.join(test, a, b))
+            }
+            Term::Binary(operator, lhs, rhs) if self.arithmetic_guards => {
+                let lhs = self.assume_at(lhs, condition, taken, depth + 1)?;
+                let rhs = self.assume_at(rhs, condition, taken, depth + 1)?;
+                self.real_binary(operator, lhs, rhs)
+            }
+            Term::Sqrt(operand) if self.arithmetic_guards => {
+                let operand = self.assume_at(operand, condition, taken, depth + 1)?;
+                Some(self.sqrt(operand))
+            }
+            Term::Compare(operator, lhs, rhs) if self.arithmetic_guards => {
+                let lhs = self.assume_at(lhs, condition, taken, depth + 1)?;
+                let rhs = self.assume_at(rhs, condition, taken, depth + 1)?;
+                let comparison = self.intern(Term::Compare(operator, lhs, rhs));
+                if comparison == condition {
+                    Some(self.boolean(taken))
+                } else {
+                    Some(comparison)
+                }
+            }
+            Term::IntegerSubtract(lhs, rhs, minimum, maximum) if self.arithmetic_guards => {
+                let lhs = self.assume_at(lhs, condition, taken, depth + 1)?;
+                let rhs = self.assume_at(rhs, condition, taken, depth + 1)?;
+                if let (Some(lhs), Some(rhs)) = (self.known_integer(lhs), self.known_integer(rhs)) {
+                    return Some(self.integer(lhs.checked_sub(rhs)?));
+                }
+                Some(self.intern(Term::IntegerSubtract(lhs, rhs, minimum, maximum)))
             }
             _ => Some(value),
         }
@@ -239,6 +355,12 @@ impl Expressions {
     }
 
     pub(super) fn select(&mut self, condition: Cell, yes: Cell, no: Cell) -> Option<Cell> {
+        if yes == no {
+            return Some(yes);
+        }
+        if let Term::Not(operand) = self.terms[condition] {
+            return self.select(operand, no, yes);
+        }
         if let Some(taken) = self.known_bool(condition) {
             return Some(if taken { yes } else { no });
         }

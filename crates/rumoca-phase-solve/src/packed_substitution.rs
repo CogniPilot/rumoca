@@ -11,6 +11,8 @@ pub use cholesky::BlockedCholeskySolve;
 mod expression;
 mod host;
 pub use host::PackedSubstitutionHostPlan;
+mod panel_factor;
+pub use panel_factor::PanelCholeskyFactor;
 mod symmetric;
 pub use symmetric::{PackedSymmetricHostPlan, PackedSymmetricProduct};
 mod trace;

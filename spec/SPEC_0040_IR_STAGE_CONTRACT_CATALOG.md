@@ -425,6 +425,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C131 | A portable Binary64 host may use four-row dense Cholesky substitution for a checked owner whose complete symbolic result agrees with the ordered blocked solve for its fixed square shape. The proof covers diagonal reciprocals, forward dot-product lane order, ascending forward and descending backward dependencies, the tail, zero-block guards and every result or successful assertion predicate. Unsupported or unresolved traces retain the original owner. The native renderer receives the proved extent and uses separate ordered Binary64 operations in private result storage until publication. | Solve phase checked dense arithmetic and portable host renderer |
 
+### Panel Cholesky factorization
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C132 | A portable Binary64 host may use counted two-column Cholesky factorization for a checked fold owner of fixed square shape. The symbolic check covers the ordered panel prefix and tail reductions, both pivot comparisons, the single-column fallback and odd tail, the full factor including its unchanged upper triangle, the Integer rank and all assertions. Each checked Integer subtraction must fit its admitted domain. Callers that forward the factorization use that owner. The renderer may batch independent output rows and stage the result before publishing it. | Solve phase checked dense arithmetic and portable host renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement
