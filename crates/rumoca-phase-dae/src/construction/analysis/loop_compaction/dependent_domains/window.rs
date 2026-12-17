@@ -17,20 +17,32 @@ impl Window {
         envelope: &DependentEnvelope,
         shapes: &ShapeEnvironment,
         span: Span,
-        proven_end: Option<&Expression>,
     ) -> Option<Self> {
-        let IndexBinderProvenance::Source(original) = index.binder else {
-            return None;
-        };
         let Expression::Range { start, end, .. } = &index.range else {
             return None;
         };
-        if envelope.step != 1 {
+        let (lower, upper) = match envelope.step {
+            1 => (start.as_ref(), end.as_ref()),
+            -1 => (end.as_ref(), start.as_ref()),
+            _ => return None,
+        };
+        let last = maximum_offset(lower, upper, shapes)?;
+        Self::from_bounds(index.binder, (lower, upper), envelope, shapes, span, last)
+    }
+
+    fn from_bounds(
+        binder: IndexBinderProvenance,
+        (lower, upper): (&Expression, &Expression),
+        envelope: &DependentEnvelope,
+        shapes: &ShapeEnvironment,
+        span: Span,
+        last: i64,
+    ) -> Option<Self> {
+        let IndexBinderProvenance::Source(original) = binder else {
             return None;
-        }
-        let (min_start, max_start) = total_bounds(start, shapes)?;
-        let (_, max_end) = total_bounds(end, shapes)?;
-        let last = maximum_offset(start, proven_end.unwrap_or(end), shapes)?;
+        };
+        let (min_start, max_start) = total_bounds(lower, shapes)?;
+        let (_, max_end) = total_bounds(upper, shapes)?;
         if min_start < envelope.lower
             || max_end > envelope.upper
             || last < 0
@@ -48,7 +60,7 @@ impl Window {
             Expression::BuiltinCall {
                 function: BuiltinFunction::Min,
                 args: vec![
-                    (**start).clone(),
+                    lower.clone(),
                     Expression::Literal {
                         value: Literal::Integer(latest_base),
                         span,
@@ -57,7 +69,7 @@ impl Window {
                 span,
             }
         } else {
-            (**start).clone()
+            lower.clone()
         };
         let name = format!("__rumoca_range_offset_{}", span.start.0);
         let offset = Expression::VarRef {
@@ -66,18 +78,18 @@ impl Window {
             span,
         };
         let coordinate = binary(OpBinary::Add, base, offset, span);
-        let upper = binary(OpBinary::Le, coordinate.clone(), (**end).clone(), span);
+        let high = binary(OpBinary::Le, coordinate.clone(), upper.clone(), span);
         let select = if shifted {
-            let lower = binary(OpBinary::Ge, coordinate.clone(), (**start).clone(), span);
-            binary(OpBinary::And, lower, upper, span)
+            let low = binary(OpBinary::Ge, coordinate.clone(), lower.clone(), span);
+            binary(OpBinary::And, low, high, span)
         } else {
-            upper
+            high
         };
         Some(Self {
             axis: rumoca_core::ForIndex {
                 binder: IndexBinderProvenance::Generated,
                 ident: name,
-                range: integer_range(0, last, span),
+                range: oriented_integer_range(0, last, envelope.step, span),
             },
             select,
             coordinate,
@@ -136,7 +148,7 @@ fn total_bounds(expression: &Expression, shapes: &ShapeEnvironment) -> Option<(i
 pub(super) fn masked<'a>(
     index: &ForIndex,
     statements: &'a [Statement],
-    previous: Option<&Statement>,
+    previous: &[Statement],
     envelope: &DependentEnvelope,
     shapes: &ShapeEnvironment,
     span: Span,
@@ -179,12 +191,11 @@ pub(super) fn masked<'a>(
         span,
     };
     require_entry_invariant_range(&range, &branch.stmts, span).ok()?;
-    let range = ForIndex {
-        range,
-        ..index.clone()
-    };
-    let proven_end = preceding_definition(end, previous);
-    let window = Window::of(&range, envelope, shapes, span, proven_end)?;
+    let last = maximum_offset(start, end, shapes).or_else(|| {
+        let definition = preceding_definition(end, previous)?;
+        maximum_offset(start, definition, shapes)
+    })?;
+    let window = Window::from_bounds(index.binder, (start, end), envelope, shapes, span, last)?;
     Some((window, &branch.stmts))
 }
 
@@ -209,27 +220,38 @@ fn selector_bound<'a>(
         .then_some(rhs.as_ref())
 }
 
-fn preceding_definition<'a>(
-    end: &Expression,
-    previous: Option<&'a Statement>,
-) -> Option<&'a Expression> {
+fn preceding_definition<'a>(end: &Expression, previous: &'a [Statement]) -> Option<&'a Expression> {
     let Expression::VarRef {
         name, subscripts, ..
     } = end
     else {
         return None;
     };
-    let Statement::Assignment { comp, value, .. } = previous? else {
+    if !subscripts.is_empty() {
         return None;
-    };
-    let [part] = comp.parts() else {
-        return None;
-    };
-    (subscripts.is_empty()
-        && part.subs.is_empty()
-        && name.target_def_id() == Some(part.def_id)
-        && !super::super::loop_local_substitution::expression_reads_name(value, name.var_name()))
-    .then_some(value)
+    }
+    let bound = name.target_def_id()?;
+    let mut overwritten = vec![name.var_name().clone()];
+    for statement in previous.iter().rev() {
+        let Statement::Assignment { comp, value, .. } = statement else {
+            return None;
+        };
+        let [part] = comp.parts() else { return None };
+        if !part.subs.is_empty() {
+            return None;
+        }
+        if bound == part.def_id {
+            let untouched = overwritten.iter().all(|target| {
+                !super::super::loop_local_substitution::expression_reads_name(value, target)
+            });
+            return untouched.then_some(value);
+        }
+        if !matches!(value, Expression::Literal { .. }) {
+            return None;
+        }
+        overwritten.push(VarName::new(&part.ident));
+    }
+    None
 }
 
 fn maximum_offset(start: &Expression, end: &Expression, shapes: &ShapeEnvironment) -> Option<i64> {

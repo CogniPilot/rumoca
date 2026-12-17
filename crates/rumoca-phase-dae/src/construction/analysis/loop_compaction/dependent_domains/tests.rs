@@ -40,6 +40,11 @@ fn ordered_update() -> rumoca_core::Statement {
 
 #[test]
 fn bounds_a_moving_window_without_changing_selected_points_or_order() {
+    assert_moving_window(1, 455);
+    assert_moving_window(-1, 784);
+}
+
+fn assert_moving_window(step: i64, expected: i64) {
     let issued = rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(84));
     let coordinate = Expression::VarRef {
         name: issued.reference("j", span()).unwrap(),
@@ -51,10 +56,15 @@ fn bounds_a_moving_window_without_changing_selected_points_or_order() {
         args: vec![binary(OpBinary::Add, var("i"), integer(3)), integer(19)],
         span: span(),
     };
+    let (start, end) = if step == 1 {
+        (var("i"), clipped)
+    } else {
+        (clipped, var("i"))
+    };
     let mut inner = dynamic_loop(
-        var("i"),
-        None,
-        clipped,
+        start,
+        (step == -1).then_some(step),
+        end,
         vec![assign(
             "y",
             Expression::BuiltinCall {
@@ -89,20 +99,35 @@ fn bounds_a_moving_window_without_changing_selected_points_or_order() {
     let rumoca_core::Statement::For { indices, .. } = &equations[0] else {
         panic!("window domain")
     };
-    assert_eq!(indices[0].range, integer_range(0, 3, span()));
+    assert_eq!(indices[0].range, oriented_integer_range(0, 3, step, span()));
     for entry in ENTRY_VALUES {
         let result = VarName::new("y");
         let mut environment = entry.environment();
         environment.insert(result.clone(), Value::Integer(0));
         let before = interpret(&source, &environment).unwrap();
         let after = interpret(&compacted, &environment).unwrap();
-        assert_eq!(before.get(&result), Some(&Value::Integer(455)));
+        assert_eq!(before.get(&result), Some(&Value::Integer(expected)));
         assert_eq!(before.get(&result), after.get(&result));
     }
 }
 
 #[test]
 fn compacts_a_masked_window_using_its_preceding_end_assignment() {
+    for step in [1, -1] {
+        let source = masked_window(step, "unrelated");
+        assert_masked_window(&source, step);
+    }
+}
+
+#[test]
+fn a_written_width_operand_prevents_compacting_the_reverse_window() {
+    let source = masked_window(-1, "first");
+    let (compacted, _) = compact_masked_window(&source);
+    let range = masked_axis(&compacted);
+    assert_eq!(range, &oriented_integer_range(1, 21, -1, span()));
+}
+
+fn masked_window(step: i64, reset: &str) -> Vec<rumoca_core::Statement> {
     let id = rumoca_core::DefId::new(84);
     let issued = rumoca_core::IndexBinderProvenance::Source(id);
     let coordinate = Expression::VarRef {
@@ -119,18 +144,18 @@ fn compacts_a_masked_window_using_its_preceding_end_assignment() {
     };
     let clipped = Expression::BuiltinCall {
         function: BuiltinFunction::Min,
-        args: vec![binary(OpBinary::Add, var("i"), integer(3)), integer(19)],
+        args: vec![binary(OpBinary::Add, var("first"), integer(3)), integer(19)],
         span: span(),
     };
     let selection = binary(
         OpBinary::And,
-        binary(OpBinary::Ge, coordinate.clone(), var("i")),
+        binary(OpBinary::Ge, coordinate.clone(), var("first")),
         binary(OpBinary::Le, coordinate.clone(), upper),
     );
     let mut masked = dynamic_loop(
-        integer(1),
-        None,
-        integer(21),
+        integer(if step == 1 { 1 } else { 21 }),
+        (step == -1).then_some(step),
+        integer(if step == 1 { 21 } else { 1 }),
         vec![rumoca_core::Statement::If {
             cond_blocks: vec![rumoca_core::StatementBlock {
                 cond: selection,
@@ -144,29 +169,61 @@ fn compacts_a_masked_window_using_its_preceding_end_assignment() {
         unreachable!()
     };
     indices[0].binder = issued;
-    let source = vec![for_loop("i", 21, vec![assign("last", clipped), masked])];
-    assert_masked_window(&source);
+    let mut reset = assign(reset, integer(1));
+    let rumoca_core::Statement::Assignment { comp, .. } = &mut reset else {
+        unreachable!()
+    };
+    let mut target = comp.parts()[0].clone();
+    target.def_id = rumoca_core::DefId::new(2);
+    *comp = comp.with_replaced_parts(vec![target]).unwrap();
+    vec![for_loop(
+        "i",
+        21,
+        vec![
+            assign("first", var("i")),
+            assign("last", clipped),
+            reset,
+            masked,
+        ],
+    )]
 }
 
-fn assert_masked_window(source: &[rumoca_core::Statement]) {
+fn compact_masked_window(
+    source: &[rumoca_core::Statement],
+) -> (Vec<rumoca_core::Statement>, VarName) {
     let mut shapes = ShapeEnvironment::default();
     let last = VarName::new("last");
+    shapes.bind_integer_bounds(VarName::new("first"), 1, 21);
     shapes.bind_integer_bounds(last.clone(), 1, 19);
     let compacted =
         rectangularize_dependent_loops(source, &HashMap::new(), &shapes, &ValueKinds::default())
             .unwrap();
-    let rumoca_core::Statement::For { equations, .. } = &compacted[0] else {
+    (compacted, last)
+}
+
+fn masked_axis(statements: &[rumoca_core::Statement]) -> &Expression {
+    let rumoca_core::Statement::For { equations, .. } = &statements[0] else {
         panic!("outer domain")
     };
-    let rumoca_core::Statement::For { indices, .. } = &equations[1] else {
+    let rumoca_core::Statement::For { indices, .. } = &equations[3] else {
         panic!("window domain")
     };
-    assert_eq!(indices[0].range, integer_range(0, 3, span()));
+    &indices[0].range
+}
+
+fn assert_masked_window(source: &[rumoca_core::Statement], step: i64) {
+    let (compacted, last) = compact_masked_window(source);
+    assert_eq!(
+        masked_axis(&compacted),
+        &oriented_integer_range(0, 3, step, span())
+    );
     let mut capacity = compacted.clone();
     use_entire_window_as_an_array_index(&mut capacity);
     for entry in ENTRY_VALUES {
         let mut environment = entry.environment();
         environment.insert(last.clone(), Value::Integer(1));
+        environment.insert(VarName::new("first"), Value::Integer(1));
+        environment.insert(VarName::new("unrelated"), Value::Integer(0));
         assert_eq!(
             interpret(source, &environment).unwrap(),
             interpret(&compacted, &environment).unwrap()
@@ -181,7 +238,7 @@ fn use_entire_window_as_an_array_index(statements: &mut [rumoca_core::Statement]
     let [Statement::For { equations, .. }] = statements else {
         panic!("outer domain")
     };
-    let Statement::For { equations, .. } = &mut equations[1] else {
+    let Statement::For { equations, .. } = &mut equations[3] else {
         panic!("window domain")
     };
     let [Statement::If { cond_blocks, .. }] = equations.as_slice() else {

@@ -57,14 +57,16 @@ fn rectangularize_loops_in_scope(
 ) -> Result<Vec<rumoca_core::Statement>, ToDaeError> {
     statements
         .iter()
-        .zip(std::iter::once(None).chain(statements.iter().map(Some)))
-        .map(|(statement, previous)| rectangularize_statement(statement, previous, scope, facts))
+        .enumerate()
+        .map(|(index, statement)| {
+            rectangularize_statement(statement, &statements[..index], scope, facts)
+        })
         .collect()
 }
 
 fn rectangularize_statement(
     statement: &rumoca_core::Statement,
-    previous: Option<&rumoca_core::Statement>,
+    previous: &[rumoca_core::Statement],
     scope: Scope<'_>,
     facts: &mut GuardFacts,
 ) -> Result<rumoca_core::Statement, ToDaeError> {
@@ -92,7 +94,7 @@ fn rectangularize_for(
     indices: &[rumoca_core::ForIndex],
     equations: &[rumoca_core::Statement],
     span: Span,
-    previous: Option<&rumoca_core::Statement>,
+    previous: &[rumoca_core::Statement],
     scope: Scope<'_>,
     facts: &mut GuardFacts,
 ) -> Result<rumoca_core::Statement, ToDaeError> {
@@ -150,8 +152,7 @@ fn rectangularize_for(
         };
         require_entry_invariant_range(&index.range, equations, range_span)?;
         if indices.len() == 1
-            && let Some(window) =
-                window::Window::of(index, &envelope, &index_shapes, range_span, None)
+            && let Some(window) = window::Window::of(index, &envelope, &index_shapes, range_span)
         {
             bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
             let equations = rectangularize_loop_body(equations, scope, &bounds, &mut body_facts)?;
@@ -200,7 +201,7 @@ fn rectangularize_for(
 fn static_masked_window<'a>(
     indices: &[rumoca_core::ForIndex],
     equations: &'a [rumoca_core::Statement],
-    previous: Option<&rumoca_core::Statement>,
+    previous: &[rumoca_core::Statement],
     scope: Scope<'_>,
     facts: &GuardFacts,
     bounds: &mut HashMap<VarName, (i64, i64)>,
@@ -210,15 +211,13 @@ fn static_masked_window<'a>(
         return None;
     };
     let (integers, mut shapes) = scoped_domain_facts(scope.static_integers, scope.shapes, bounds);
-    let (lower, 1, upper) = static_function_range(&index.range, &integers, &shapes).ok()?? else {
+    let (start, step, end) = static_function_range(&index.range, &integers, &shapes).ok()??;
+    if !matches!(step, -1 | 1) {
         return None;
-    };
+    }
+    let (lower, upper) = ordered_range_bounds(start, step, end);
     let span = expression_span(&index.range).ok()?;
-    let envelope = DependentEnvelope {
-        lower,
-        upper,
-        step: 1,
-    };
+    let envelope = DependentEnvelope { lower, upper, step };
     facts.refine(&mut shapes);
     let selected = window::masked(index, equations, previous, &envelope, &shapes, span)?;
     bounds.insert(VarName::new(&index.ident), (lower, upper));
