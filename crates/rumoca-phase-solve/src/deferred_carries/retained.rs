@@ -1,6 +1,6 @@
 //! Preserve private carry storage along a checked sequence of selected arms.
 
-use super::prove_deferred_fold_carries;
+use super::DeferredFoldCarries;
 use rumoca_ir_solve::{
     SolveOperation as Op, SolveRegisterHome as Home, SolveRegisterId, SolveScalarType,
     SolveStorageClass, TypedProgram,
@@ -44,10 +44,14 @@ struct Route {
 struct Trace<'a> {
     body: &'a TypedProgram,
     origins: &'a [Option<usize>],
-    deferred: &'a BTreeSet<usize>,
+    deferred: Option<&'a BTreeSet<usize>>,
 }
 
-pub(super) fn prove_folds(body: &TypedProgram) -> BTreeMap<usize, RetainedFold> {
+pub(super) fn prove_folds(
+    body: &TypedProgram,
+    children: &BTreeMap<usize, DeferredFoldCarries>,
+) -> BTreeMap<usize, RetainedFold> {
+    let print = body.print_plan();
     body.operations()
         .iter()
         .enumerate()
@@ -60,7 +64,14 @@ pub(super) fn prove_folds(body: &TypedProgram) -> BTreeMap<usize, RetainedFold> 
             else {
                 return None;
             };
-            prove_fold(body, destinations, transition.body()).map(|proof| (ordinal, proof))
+            if print.has_fold_edit(ordinal) || print.has_fold_limit(ordinal) {
+                return None;
+            }
+            let transition = transition.body();
+            let deferred = children
+                .get(&std::ptr::from_ref(transition).addr())
+                .map(DeferredFoldCarries::registers);
+            prove_fold(body, destinations, transition, deferred).map(|proof| (ordinal, proof))
         })
         .collect()
 }
@@ -69,6 +80,7 @@ fn prove_fold(
     enclosing: &TypedProgram,
     destinations: &[SolveRegisterId],
     body: &TypedProgram,
+    deferred: Option<&BTreeSet<usize>>,
 ) -> Option<RetainedFold> {
     let homes = enclosing.storage_plan().aliases().registers();
     let roots: Vec<_> = destinations
@@ -76,11 +88,10 @@ fn prove_fold(
         .map(|&reg| private_root(homes, reg.index()))
         .collect();
     let origins: Vec<_> = (0..destinations.len()).map(Some).collect();
-    let deferred = prove_deferred_fold_carries(body);
     let trace = Trace {
         body,
         origins: &origins,
-        deferred: deferred.registers(),
+        deferred,
     };
     let mut groups = BTreeMap::<Vec<_>, Vec<_>>::new();
     for (carry, (&destination, &root)) in destinations.iter().zip(&roots).enumerate() {
@@ -185,13 +196,12 @@ impl Trace<'_> {
             .iter()
             .map(|reg| self.origin(reg.index(), producer))
             .collect();
-        let deferred = BTreeSet::new();
         let mut routes = Vec::new();
         for (when_true, body) in [(true, branches.yes), (false, branches.no)] {
             let trace = Trace {
                 body,
                 origins: &origins,
-                deferred: &deferred,
+                deferred: None,
             };
             for mut route in trace.routes(carry, output) {
                 route.steps.insert(0, ((producer, when_true), result));
@@ -212,7 +222,10 @@ impl Trace<'_> {
                 destinations,
                 initial,
                 ..
-            } if self.deferred.contains(&register) => {
+            } if self
+                .deferred
+                .is_some_and(|deferred| deferred.contains(&register)) =>
+            {
                 let position = destinations.iter().position(|id| id.index() == register)?;
                 self.origin(initial.get(position)?.index(), producer)
             }

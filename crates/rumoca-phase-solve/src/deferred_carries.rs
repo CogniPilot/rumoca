@@ -80,12 +80,13 @@ impl SolveVisitor for CarryCollector {
     type Error = Infallible;
 
     fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
+        walk_typed_program(self, program)?;
         let mut proof = prove_deferred_fold_carries(program);
-        proof.retained = retained::prove_folds(program);
+        proof.retained = retained::prove_folds(program, &self.0);
         if !proof.folds().is_empty() || !proof.retained().is_empty() {
             self.0.insert(std::ptr::from_ref(program).addr(), proof);
         }
-        walk_typed_program(self, program)
+        Ok(())
     }
 }
 

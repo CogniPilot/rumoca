@@ -499,7 +499,7 @@ size_t map_point=0;
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" -%}
-{% set keep = retained_folds[loop.index0|string]|default(none) if loop.index0|string not in edits and loop.index0|string not in limits else none -%}
+{% set keep = retained_folds[loop.index0|string]|default(none) -%}
 {% set retain_transition = keep.transition if keep else none -%}
 {{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace, checked_span=loop.index0|string in limits and limits[loop.index0|string].span is not none, retention=retain_transition) -}}
 {% if op.continuation and loop.index0|string not in limits -%}
@@ -603,7 +603,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% endif -%}
 {% set ordinal = loop.index0 -%}
 {% set route = retention.branch if retention and retention.branch and retention.branch.operation == ordinal else none -%}
-{% set keep = retained_folds[ordinal|string]|default(none) if ordinal|string not in edits and ordinal|string not in limits else none -%}
+{% set keep = retained_folds[ordinal|string]|default(none) -%}
 {% if ordinal in retained_stores %}if (!*retained) { {% endif -%}
 {{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep) -}}
 {% if ordinal in retained_stores %} } {% endif -%}

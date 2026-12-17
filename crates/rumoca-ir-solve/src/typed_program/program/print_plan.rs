@@ -279,6 +279,18 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// Whether the issued fold plan edits any carry in place.
+    #[must_use]
+    pub fn has_fold_edit(&self, operation: usize) -> bool {
+        self.fold_edits.contains_key(&operation)
+    }
+
+    /// Whether the issued fold plan lowers the continuation to a counted limit.
+    #[must_use]
+    pub fn has_fold_limit(&self, operation: usize) -> bool {
+        self.fold_limits.contains_key(&operation)
+    }
+
     /// For the fold at `operation`, each whole-carry output this plan edits
     /// in place (a Direct fold edit), with the transition-body registers that
     /// keep that carry's storage. A target that runs a fold's transition on

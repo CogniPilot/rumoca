@@ -5,7 +5,7 @@ use solve::{
     SolveUnaryOperator, SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
-fn fixture() -> solve::SolvePureCallTable {
+fn fixture(counted: bool) -> solve::SolvePureCallTable {
     let real = SolveValueType::scalar(SolveScalarType::real(profile()));
     let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
@@ -25,11 +25,21 @@ fn fixture() -> solve::SolvePureCallTable {
                 let replace = b.load(input[2], at)?;
                 let probe = b.load(input[3], at)?;
                 let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
-                let result = b.fold(
+                let result = b.fold_while(
                     passes(2),
                     &[seed, zero],
                     &[bound, replace, probe],
                     at,
+                    |r, _, captures, binders, out| {
+                        let more = if counted {
+                            let pass = r.load(binders[0], at)?;
+                            let bound = r.load(captures[0], at)?;
+                            r.compare(SolveCompareOperator::Less, pass, bound, at)?
+                        } else {
+                            r.constant(SolveValue::boolean(true), at)?
+                        };
+                        r.store(out[0], more, at)
+                    },
                     |r, carried, captures, binders, out| {
                         let old = r.load(carried[0], at)?;
                         let bound = r.load(captures[0], at)?;
@@ -114,7 +124,7 @@ fn after_branch<'a>(
 
 #[test]
 fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing() {
-    let table = fixture();
+    let table = fixture(false);
     let mut families = PureCallFamilies::new(&table).unwrap();
     let frames = families
         .link_demands(&table, [], Default::default())
@@ -123,6 +133,55 @@ fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing(
     for workspace in [0, bytes] {
         check_c(&families, workspace);
     }
+}
+
+#[test]
+fn counted_fold_keeps_its_limit_and_publishes_only_after_success() {
+    let table = fixture(true);
+    let body = table.owners()[0].body();
+    let fold = body
+        .operations()
+        .iter()
+        .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
+        .unwrap();
+    assert!(body.print_plan().has_fold_limit(fold));
+    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
+    assert!(plan.get(body).is_none_or(|plan| plan.retained().is_empty()));
+
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("retention", EMIT).unwrap();
+    let mut source = env
+        .get_template("retention")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert!(source.contains("int64_t fold_bound ="));
+    assert!(!source.contains("*retained = in["));
+    source.push_str(
+        r#"
+int main(void) {
+    double original[3] = {2,3,5}, out[4];
+    double bound=1, replace=0, probe=4;
+    const double* args[]={original, &bound, &replace, &probe};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==2 && out[1]==3 && out[2]==5 && out[3]==0);
+    bound=2;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==-1 && out[1]==3 && out[2]==5 && out[3]==-1);
+    bound=3;
+    for (size_t k=0;k<4;++k) out[k]=91;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    for (size_t k=0;k<4;++k) assert(out[k]==91);
+    assert(original[0]==2 && original[1]==3 && original[2]==5);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-O2"]);
 }
 
 fn check_c(families: &PureCallFamilies, workspace: usize) {
