@@ -200,6 +200,9 @@ impl PureCallFamilies {
             integer_deployment: self.integer_deployment,
             deferred,
             grouped_prefix,
+            staged_outputs: deferred
+                .is_some()
+                .then(|| rumoca_phase_solve::staged_outputs::PreparedStagedOutputs::new(table)),
         };
         let mut entries = bound;
         for (owner, directional, observation, reads) in scalar {

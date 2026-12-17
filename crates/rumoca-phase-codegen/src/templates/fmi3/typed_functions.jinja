@@ -38,19 +38,19 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 
 {#- A device build (C++) takes no address of a compound literal: its argument
     arrays are named. -#}
-{%- macro register_pointers(registers, unused) -%}
-{% for register in registers %}{% if unused[loop.index0]|default(false) %}NULL{% else %}r{{ register }}{% endif %},{% else %}NULL{% endfor %}
+{%- macro register_pointers(registers, unused, staged_child_output=none) -%}
+{% for register in registers %}{% if loop.index0 == staged_child_output %}out[0]{% elif unused[loop.index0]|default(false) %}NULL{% else %}r{{ register }}{% endif %},{% else %}NULL{% endfor %}
 {%- endmacro %}
 {%- macro region_pointers(cells) -%}
 {% for cell in cells -%}
 {{ {"register":"r","present":"&present","payload":"v"}[cell.kind] }}{{ cell.id }},
 {%- endfor %}NULL
 {%- endmacro %}
-{%- macro call(name, inputs, outputs, device=false, unused_inputs=[], unread_outputs=[], forward_retained=false) -%}
+{%- macro call(name, inputs, outputs, device=false, unused_inputs=[], unread_outputs=[], forward_retained=false, staged_child_output=none) -%}
 {% if device -%}
 { const void* call_in[]={ {{ register_pointers(inputs, unused_inputs) }} }; void* call_out[]={ {{ register_pointers(outputs, unread_outputs) }} }; int status={{ name }}(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
 {% else -%}
-{ int status={{ name }}((const void*[]){ {{ register_pointers(inputs, unused_inputs) }} }, (void*[]){ {{ register_pointers(outputs, unread_outputs) }} }, {% if forward_retained %}retained_inputs, retained, {% endif %}observer RMC_TYPED_CHILD); if (status) return status; }
+{ int status={{ name }}((const void*[]){ {{ register_pointers(inputs, unused_inputs) }} }, (void*[]){ {{ register_pointers(outputs, unread_outputs, staged_child_output) }} }, {% if forward_retained %}retained_inputs, retained, {% endif %}observer RMC_TYPED_CHILD); if (status) return status; }
 {% endif -%}
 {% endmacro %}
 
@@ -66,9 +66,9 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {#- A specialized entry retains the identity of the original checked owner. -#}
 {%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{%- endmacro %}
 
-{%- macro typed_call(prefix, op, device) -%}
+{%- macro typed_call(prefix, op, device, staged_child_output=none) -%}
 {% set unread = op.unread_outputs|default([]) -%}
-{{ call(prefix ~ op.callee_symbol|default(op.owner), op.arguments, op.destinations, device, unread_outputs=unread) -}}
+{{ call(prefix ~ op.callee_symbol|default(op.owner), op.arguments, op.destinations, device, unread_outputs=unread, staged_child_output=staged_child_output) -}}
 {%- endmacro %}
 {%- macro grouped_prefix(plan) -%}
 {
@@ -210,7 +210,7 @@ const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
 #define r{{ result.source }} (*view{{ result.source }})
 {% endfor -%}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, staged_child_output=none) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -314,10 +314,10 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unu
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
 const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
-{{ typed_call(prefix, op, device) -}}
+{{ typed_call(prefix, op, device, staged_child_output) -}}
 }
 {% else -%}
-{{ typed_call(prefix, op, device) -}}
+{{ typed_call(prefix, op, device, staged_child_output) -}}
 {% endif -%}
 {% elif op.operation == "fold" -%}
 {
@@ -424,7 +424,7 @@ size_t map_point=0;
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
@@ -606,8 +606,9 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set ordinal = loop.index0 -%}
 {% set route = retention.branch if retention and retention.branch and retention.branch.operation == ordinal else none -%}
 {% set keep = retained_folds[ordinal|string]|default(none) -%}
+{% set staged_child = staged_call_output.child_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% if ordinal in retained_stores %}if (!*retained) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, staged_child) -}}
 {% if ordinal in retained_stores %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
@@ -618,7 +619,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not (slot.omitted|default(false)) -%}
+{% if not slot.omitted|default(false) and not (staged_call_output and output.index == 0) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
 {% if publication and publication not in bound_tensors -%}
 {% if output.index in retained_outputs %}if (!*retained) {% endif -%}
@@ -731,7 +732,8 @@ if (!out) return 1;
 
 {%- macro owner_definition(owner, kind, device, workspace) -%}
 {% set prefix = "rumoca_pure_" ~ kind -%}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace) -}}
+{% set staged_output = owner.staged_call_output|default(none) if not device else none -%}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}
 {% endif -%}

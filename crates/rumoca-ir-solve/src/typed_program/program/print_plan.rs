@@ -279,6 +279,15 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// The original store of a tensor that can publish from stable backing
+    /// storage in the staged output ABI.
+    #[must_use]
+    pub fn staged_tensor_output_store(&self, output: usize) -> Option<usize> {
+        self.tensor_publications
+            .iter()
+            .find_map(|publication| publication.staged_store(output))
+    }
+
     /// Whether the issued fold plan edits any carry in place.
     #[must_use]
     pub fn has_fold_edit(&self, operation: usize) -> bool {

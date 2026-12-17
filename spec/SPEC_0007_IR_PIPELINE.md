@@ -305,6 +305,9 @@ The Solve phase checks ordered scalar arithmetic and call-site bounds for
 [grouped prefix products](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#grouped-prefix-products).
 It checks storage and result routing for
 [retained fold carries](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#retained-fold-carries).
+The Solve phase binds forwarding of a call result to the exact caller and
+staged host call interface under
+[staged call result publication](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#staged-call-result-publication).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 

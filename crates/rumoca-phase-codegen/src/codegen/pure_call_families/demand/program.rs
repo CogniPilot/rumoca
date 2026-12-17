@@ -5,6 +5,7 @@ use rumoca_ir_solve::{
 };
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
+use rumoca_phase_solve::staged_outputs::PreparedStagedOutputs;
 use std::collections::BTreeSet;
 
 pub(super) struct Linker<'a, 'table> {
@@ -13,6 +14,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) integer_deployment: solve::SolveIntegerDeployment,
     pub(super) deferred: Option<&'a PreparedDeferredCarries<'table>>,
     pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
+    pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
 }
 
 impl Linker<'_, '_> {
@@ -58,6 +60,9 @@ impl Linker<'_, '_> {
                 .ok_or_else(|| CodegenError::template("missing typed family id"))?
                 as usize;
             let (body, _) = entry.interface(family)?;
+            if !directional {
+                self.attach_staged_output(family, body, view)?;
+            }
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
         }
         Ok(())
@@ -128,8 +133,28 @@ impl Linker<'_, '_> {
                 output["omitted"] = Json::Bool(true);
             }
         }
+        if !demand.directional && reads.first().copied() == Some(true) {
+            self.attach_staged_output(source_owner, body, &mut view)?;
+        }
         entry.body(source_owner, body, &mut view["body"], &Outputs::of(reads))?;
         Ok((view, specialized_bytes))
+    }
+
+    fn attach_staged_output(
+        &self,
+        owner: usize,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+    ) -> Result<(), CodegenError> {
+        if let Some(plan) = self
+            .staged_outputs
+            .as_ref()
+            .and_then(|plans| plans.get(owner, body))
+        {
+            view["staged_call_output"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+        }
+        Ok(())
     }
 }
 

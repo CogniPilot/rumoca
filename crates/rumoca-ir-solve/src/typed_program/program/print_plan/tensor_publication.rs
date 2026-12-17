@@ -19,6 +19,12 @@ pub(super) struct TensorPublication {
     bind_private: bool,
 }
 
+impl TensorPublication {
+    pub(super) fn staged_store(&self, output: usize) -> Option<usize> {
+        (self.output == output && !self.private_outputs_only).then_some(self.store)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum SlotWrites {
     Empty,

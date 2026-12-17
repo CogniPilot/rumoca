@@ -8,6 +8,8 @@ mod nocaptures_directional;
 #[cfg(target_os = "linux")]
 mod output_storage;
 mod reductions;
+#[cfg(target_os = "linux")]
+mod staged_call_output;
 
 use std::num::NonZeroU64;
 

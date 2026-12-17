@@ -374,6 +374,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C120 | A host fold may retain distinct private carry buffers along a checked conditional path. The Solve phase excludes folds with an issued edit or counted-limit plan before constructing a retention route. Each selected branch result must have one stable output store, a unique definition and no shared writable home. The path must reach complete immutable input loads that can refer to the matching carry, including an already checked deferred seed. The phase issues the route only for the private staged host ABI. The renderer selects that ABI's issued plan and skips a group's publication only after every returned input address equals its matching current carry address. Subsequent admitted read-only captures see that same array. Changed or unrecognized paths use the original staged publication. Faults and observations run in the original order, and no new write reaches the incoming carries before successful transition publication. | Solve phase carry proof and native C renderer |
 
+### Staged call result publication
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C121 | A staged host pure-call entry may pass its first output pointer directly to a staged callee for one aggregate result. The Solve phase uses the caller's issued stable whole-tensor publication and binds it to the last call. Later operations only store that call's results to private slot backing, so an aliased caller output cannot affect later reads of input storage. The forwarded value has one defining result and is read only by its original publication store. All other call results retain their private buffers. The child accepts a nullable output and publishes it only on success, after executing its effects and checks. The caller publishes its other outputs after the forwarded output. A dropped destination and any interface without staged host output semantics use the original route. | Solve phase checked result forwarding and the native C renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

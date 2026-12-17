@@ -20,6 +20,7 @@ pub mod diagnostic_codes;
 pub mod fmi;
 pub mod grouped_prefix;
 pub mod map_workers;
+pub mod staged_outputs;
 
 pub use error::LowerError;
 pub use layout::build_var_layout;
