@@ -361,6 +361,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 | SOLVE-C117 | Solve lowering may omit an assertion-only observation when its exact owner proves successful execution for every admissible typed input and every predicate publishes true. Checked nonrecursive call frames follow structural Integer and Boolean literals through exact compact loop passes and both reachable conditional arms. Each unsupported operation keeps its existing checked fault classification. A failed or unknown check, unsupported effect, or exhausted proof budget retains the observation. Omission also requires direct total argument production and a Binary64 Real-only scalar boundary. Parameter starts and runtime state are unknown values to the proof. The ordinary value invocation remains in the value program. | `typed_program/call/static_assertions.rs`, `lower/scalar/call_scoped_actions.rs` |
 | SOLVE-C118 | Each array placement in a checked typed host frame may carry a cumulative local byte requirement. Solve orders private declarations by increasing width with stable ties, charging each declaration its full cell width even when workspace ranges overlap in different lifetimes. A deployment may use a private automatic array where its per-invocation tensor allowance covers that requirement. Other declarations retain their checked workspace offsets. Borrows, shared roots, caller-owned destinations and the child frame boundary retain their existing contracts. | Bounds the additional local tensor payload independently of the machine stack layout |
 
+### Grouped prefix products
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C119 | A native host may replace a Binary64 typed call with four-lane prefix products only for an entered call whose checked group-count interval falls in the validated domain. The phase checks the original owner for every group count in that domain and for both Boolean initialization modes. Scalar projection keeps both Real arrays symbolic, proves every reached assertion true and refuses any unsupported operation, observable effect or reachable fault. The checked result preserves exact product operands, accumulator initialization, binary addition order and all predicate results. The generic owner remains callable at other sites. The renderer consumes the source-bound plan and emits ordered multiply and add without contraction. | Solve phase grouped-prefix pass, checked scalar projection and native C renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

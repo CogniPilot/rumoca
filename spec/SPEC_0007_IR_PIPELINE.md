@@ -301,6 +301,8 @@ affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 Typed programs preserve their Integer domains through specialization. Solve
 selects physical Integer widths from construction-issued intervals under the
 target policy in [SPEC_0040 SOLVE-C118](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#numeric-call-input-storage-and-specialization).
+The Solve phase checks ordered scalar arithmetic and call-site bounds for
+[grouped prefix products](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#grouped-prefix-products).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 

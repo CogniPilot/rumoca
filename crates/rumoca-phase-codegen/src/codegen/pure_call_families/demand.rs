@@ -2,6 +2,7 @@
 use super::{CodegenError, Json, PureCallFamilies, owner_json, route_calls};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
+use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt::Write;
@@ -112,17 +113,39 @@ impl PureCallFamilies {
             &BTreeMap::new(),
             Default::default(),
             None,
+            None,
         )
         .map(|(families, _)| families)
     }
 
-    pub(in crate::codegen) fn for_model_with_booleans<'table>(
+    pub(in crate::codegen) fn for_fmi_model<'table>(
+        component: &'table solve::fmi::FmiCCodegenView,
+        fixed: &BTreeMap<usize, bool>,
+    ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
+        let table = component.pure_calls();
+        let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
+        let grouped_prefix = (component.device_arithmetic()
+            == solve::SolveDeviceArithmetic::Portable)
+            .then(|| rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table));
+        Self::for_model_with_booleans(
+            table,
+            component.problem(),
+            component.artifacts(),
+            fixed,
+            component.integer_deployment(),
+            Some(&deferred),
+            grouped_prefix.as_ref(),
+        )
+    }
+
+    fn for_model_with_booleans<'table>(
         table: &'table solve::SolvePureCallTable,
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
         fixed: &BTreeMap<usize, bool>,
         integer_deployment: solve::SolveIntegerDeployment,
         deferred: Option<&PreparedDeferredCarries<'table>>,
+        grouped_prefix: Option<&GroupedPrefixCalls<'table>>,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let mut families = Self::new(table)?;
         families.integer_deployment = integer_deployment;
@@ -135,7 +158,8 @@ impl PureCallFamilies {
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
         let ScalarDemands { values, bound, .. } = demands;
-        let specialized = families.link_prepared_demands(table, values, bound, deferred)?;
+        let specialized =
+            families.link_prepared_demands(table, values, bound, deferred, grouped_prefix)?;
         Ok((families, specialized))
     }
 
@@ -147,7 +171,9 @@ impl PureCallFamilies {
         bound: BTreeSet<(Demand, bool)>,
     ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
         let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table);
-        self.link_prepared_demands(table, scalar, bound, Some(&deferred))
+        let grouped_prefix =
+            rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table);
+        self.link_prepared_demands(table, scalar, bound, Some(&deferred), Some(&grouped_prefix))
     }
 
     fn link_prepared_demands<'table>(
@@ -156,12 +182,14 @@ impl PureCallFamilies {
         scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
         bound: BTreeSet<(Demand, bool)>,
         deferred: Option<&PreparedDeferredCarries<'table>>,
+        grouped_prefix: Option<&GroupedPrefixCalls<'table>>,
     ) -> Result<solve::SpecializedFrames<'table>, CodegenError> {
         let linker = program::Linker {
             table,
             symbols: &self.symbols,
             integer_deployment: self.integer_deployment,
             deferred,
+            grouped_prefix,
         };
         let mut entries = bound;
         for (owner, directional, observation, reads) in scalar {

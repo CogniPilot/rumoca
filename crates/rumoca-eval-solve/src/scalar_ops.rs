@@ -30,6 +30,8 @@ mod snapshots;
 
 use rumoca_ir_solve::{BinaryOp, IntegerPower, LinearOp, Reg, TensorInputKind};
 
+pub use pure_calls::{StraightLineRealResult, project_straight_line_real_result};
+
 const EXPANSION_LIMIT: usize = 4_000_000;
 
 /// One projection's cumulative emitted operations, scalar allocations and work.

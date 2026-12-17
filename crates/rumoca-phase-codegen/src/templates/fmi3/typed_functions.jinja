@@ -70,6 +70,30 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {% set unread = op.unread_outputs|default([]) -%}
 {{ call(prefix ~ op.callee_symbol|default(op.owner), op.arguments, op.destinations, device, unread_outputs=unread) -}}
 {%- endmacro %}
+{%- macro grouped_prefix(plan) -%}
+{
+const size_t groups = (size_t)r{{ plan.arguments[2] }}[0];
+const bool starts_at_zero = r{{ plan.arguments[3] }}[0];
+double lanes[{{ plan.lanes }}] = {0.0};
+size_t group = 0;
+if (groups && !starts_at_zero) {
+{% for lane in range(plan.lanes) -%}
+lanes[{{ lane }}] = r{{ plan.arguments[0] }}[{{ lane }}] * r{{ plan.arguments[1] }}[{{ lane }}];
+{% endfor -%}
+group = 1;
+}
+for (; group < groups; ++group) {
+const size_t first = {{ plan.lanes }} * group;
+{% for lane in range(plan.lanes) -%}
+lanes[{{ lane }}] += r{{ plan.arguments[0] }}[first + {{ lane }}] * r{{ plan.arguments[1] }}[first + {{ lane }}];
+{% endfor -%}
+}
+r{{ plan.destinations[0] }}[0] = (lanes[0] + lanes[2]) + (lanes[1] + lanes[3]);
+{% for destination in plan.destinations[1:] -%}
+r{{ destination }}[0] = true;
+{% endfor -%}
+}
+{%- endmacro %}
 {%- macro observation_wrapper(owner, device=false) -%}
 {% set predicates = owner.outputs|selectattr("role.kind", "equalto", "assertion_predicate")|list -%}
 {% if predicates|length > 0 -%}
@@ -270,6 +294,8 @@ else {
 {% set unread = op.unread_outputs|default([]) -%}
 if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread)|trim }} }
 else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread)|trim }} }
+{% elif op.operation == "call" and op.grouped_prefix is defined and not device -%}
+{{ grouped_prefix(op.grouped_prefix) -}}
 {% elif op.operation == "call" -%}
 {% if op.assertion_forwarding|length > 0 -%}
 {

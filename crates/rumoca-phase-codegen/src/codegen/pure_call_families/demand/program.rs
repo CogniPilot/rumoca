@@ -4,6 +4,7 @@ use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
 };
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
+use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use std::collections::BTreeSet;
 
 pub(super) struct Linker<'a, 'table> {
@@ -11,6 +12,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) symbols: &'a [u32],
     pub(super) integer_deployment: solve::SolveIntegerDeployment,
     pub(super) deferred: Option<&'a PreparedDeferredCarries<'table>>,
+    pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
 }
 
 impl Linker<'_, '_> {
@@ -245,6 +247,17 @@ impl<'table> Entry<'_, 'table> {
             let literals = constant_booleans
                 .remove(&index)
                 .ok_or_else(|| CodegenError::template("missing typed Boolean call facts"))?;
+            if !self.directional
+                && let Some(plan) = self.linker.grouped_prefix
+                && let Some(call) = plan.get(intervals.program(), index)
+            {
+                view["grouped_prefix"] = serde_json::json!({
+                    "arguments": call.arguments(),
+                    "destinations": call.destinations(),
+                    "lanes": call.lanes(),
+                });
+                continue;
+            }
             self.call(*owner, destinations, view, &live, literals)?;
         }
         Ok(())

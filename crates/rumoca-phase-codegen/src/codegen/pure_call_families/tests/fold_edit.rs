@@ -4,6 +4,7 @@ mod assigned_payloads;
 mod cursor;
 mod deferred_seed;
 mod direct;
+mod grouped_prefix;
 mod integer_deployment;
 mod limits;
 mod linked_indices;

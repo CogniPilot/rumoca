@@ -226,16 +226,10 @@ impl SolveTemplateRenderer {
         let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
         let fixed_booleans = component.immutable_boolean_parameters().collect();
-        let deferred =
-            rumoca_phase_solve::deferred_carries::prepare_deferred_carries(component.pure_calls());
         let (pure_calls, specialized_frames) =
-            super::pure_call_families::PureCallFamilies::for_model_with_booleans(
-                component.pure_calls(),
-                component.problem(),
-                component.artifacts(),
+            super::pure_call_families::PureCallFamilies::for_fmi_model(
+                &component,
                 &fixed_booleans,
-                component.integer_deployment(),
-                Some(&deferred),
             )?;
         let ordered_lane_stages = pure_calls
             .ordered_lane_stages_value(component.pure_calls(), component.device_arithmetic())?;
