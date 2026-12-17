@@ -12,6 +12,7 @@ use super::*;
 
 mod accumulation;
 mod cholesky;
+mod gather;
 
 const PROFILE: SolveArithmeticProfile = SolveArithmeticProfile::BINARY64;
 
@@ -187,10 +188,7 @@ fn packed_inertia_substitution_cannot_drop_an_assigned_state_result() {
                     let zero = builder.constant(SolveValue::real(PROFILE, 0.0), at)?;
                     let solved = builder.binary(Binary::Subtract, scaled, zero, at)?;
                     let solved = builder.construct_aggregate(&[solved], vec![1], at)?;
-                    if with_state {
-                        let state = builder.present_assigned_state(rhs, at)?;
-                        builder.store_assigned_state(0, state, at)?;
-                    }
+                    store_optional_test_state(builder, with_state, rhs, at)?;
                     builder.store(outputs[0], solved, at)
                 },
             )?;
@@ -324,6 +322,19 @@ fn trace_budgets_guarded_folds_by_entered_passes() {
         Some(MAX_UNROLLED_PASSES as i64)
     );
     assert!(run(MAX_UNROLLED_PASSES as i64 + 1).is_none());
+}
+
+fn store_optional_test_state<'program>(
+    builder: &mut TypedProgramBuilder<'program>,
+    with_state: bool,
+    value: ProgramRegister<'program>,
+    at: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    if with_state {
+        let state = builder.present_assigned_state(value, at)?;
+        builder.store_assigned_state(0, state, at)?;
+    }
+    Ok(())
 }
 
 fn literals<'a>(

@@ -263,6 +263,7 @@ impl SolveTemplateRenderer {
         let (event_regions, event_workspace) =
             super::event_conditional_regions::event_values(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
+        let packed_gather_stages = super::packed_substitution::device_gather_stages(&component);
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
@@ -276,6 +277,7 @@ impl SolveTemplateRenderer {
             fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
             typed_ordered_lane_stages => ordered_lane_stages,
+            typed_packed_gather_stages => packed_gather_stages,
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),

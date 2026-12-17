@@ -17,8 +17,8 @@ use crate::literal_call_inputs::{
 use super::loop_program::LoopProgram;
 use super::{
     BlockedCholeskySolve, GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve,
-    PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan, PackedSymmetricProduct,
-    PanelCholeskyFactor, RankOneUpdate,
+    PackedFmaGather, PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan,
+    PackedSymmetricProduct, PanelCholeskyFactor, RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
@@ -67,6 +67,7 @@ pub struct PackedCallContext {
     pub owner: u32,
     pub edges: Vec<PackedCallEdge>,
     pub leaf: Option<PackedHostLeaf>,
+    device_gather: Option<PackedFmaGather>,
     pub accumulations: BTreeMap<usize, PackedLowerAccumulation>,
     literals: Vec<Option<IntegerVector>>,
 }
@@ -156,6 +157,57 @@ pub fn prepare_packed_call_paths(
     collector.paths
 }
 
+/// A callable packed gather for one issued literal-call context.
+#[derive(Debug, Serialize)]
+pub struct PackedGatherStage {
+    owner: u32,
+    context: usize,
+    plan: PackedFmaGather,
+}
+
+/// Collect exactly the known invocation layouts for the selected CUDA arithmetic.
+/// The same reaching-input and region traversal serves host and device proofs.
+pub fn prepare_device_packed_gathers(
+    table: &SolvePureCallTable,
+    problem: &SolveProblem,
+    artifacts: &SolveArtifacts,
+    target: &SolveTargetProfile,
+) -> Vec<PackedGatherStage> {
+    if target.device_arithmetic() != SolveDeviceArithmetic::NvptxF32
+        || table.arithmetic().real_format() != SolveRealFormat::Binary32
+    {
+        return Vec::new();
+    }
+    let mut collector = Collector {
+        table,
+        target,
+        paths: PackedCallPaths::default(),
+        contexts: BTreeMap::new(),
+        attempted: BTreeSet::new(),
+        active: BTreeSet::new(),
+    };
+    let Ok(()) = collector.visit_solve_problem(problem);
+    let Ok(()) = collector.visit_solve_artifacts(artifacts);
+    for owner in table.owners() {
+        if let Some(entered) = LiteralCallInputs::entry(table, owner.id()) {
+            collector.owner(&entered);
+        }
+    }
+    collector
+        .paths
+        .contexts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(context, entered)| {
+            Some(PackedGatherStage {
+                owner: entered.owner,
+                context,
+                plan: entered.device_gather?,
+            })
+        })
+        .collect()
+}
+
 type ContextKey = (u32, Vec<Option<IntegerVector>>);
 
 struct Collector<'source> {
@@ -222,26 +274,28 @@ impl<'source> Collector<'source> {
         entered: &LiteralCallInputs<'source>,
         owner: u32,
     ) -> Option<PackedCallContext> {
-        if let Some(leaf) = self.packed_leaf(entered) {
-            return Some(PackedCallContext {
-                owner,
-                edges: Vec::new(),
-                leaf: Some(leaf),
-                accumulations: BTreeMap::new(),
-                literals: entered.input_tables().to_vec(),
-            });
-        }
+        let portable = self.target.device_arithmetic() == SolveDeviceArithmetic::Portable;
+        let leaf = portable.then(|| self.packed_leaf(entered)).flatten();
+        let device_gather = (!portable)
+            .then(|| PackedFmaGather::prove(entered).ok())
+            .flatten();
         let mut edges = Vec::new();
-        self.region(entered, &mut Vec::new(), &mut edges);
-        let accumulations: BTreeMap<_, _> = (0..entered.site().1.operations().len())
-            .filter_map(|ordinal| {
-                Some((ordinal, PackedLowerAccumulation::prove(entered, ordinal)?))
-            })
-            .collect();
-        (!edges.is_empty() || !accumulations.is_empty()).then_some(PackedCallContext {
+        let mut accumulations = BTreeMap::new();
+        if leaf.is_none() && device_gather.is_none() {
+            self.region(entered, &mut Vec::new(), &mut edges);
+            if portable {
+                accumulations = packed_accumulations(entered);
+            }
+        }
+        (leaf.is_some()
+            || device_gather.is_some()
+            || !edges.is_empty()
+            || !accumulations.is_empty())
+        .then(|| PackedCallContext {
             owner,
             edges,
-            leaf: None,
+            leaf,
+            device_gather,
             accumulations,
             literals: entered.input_tables().to_vec(),
         })
@@ -299,6 +353,14 @@ impl<'source> Collector<'source> {
             }
         }
     }
+}
+
+fn packed_accumulations(
+    entered: &LiteralCallInputs<'_>,
+) -> BTreeMap<usize, PackedLowerAccumulation> {
+    (0..entered.site().1.operations().len())
+        .filter_map(|ordinal| Some((ordinal, PackedLowerAccumulation::prove(entered, ordinal)?)))
+        .collect()
 }
 
 fn children(operation: &SolveOperation) -> &'static [LiteralInputRegion] {

@@ -841,6 +841,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
             "fmi3/me_projection.jinja".to_string(),
             "fmi3/ordered_arithmetic.c.jinja".to_string(),
             "fmi3/ordered_lane_stages.jinja".to_string(),
+            "fmi3/packed_gather_stages.jinja".to_string(),
             "fmi3/packed_symmetric_product.c.jinja".to_string(),
             "fmi3/panel_cholesky.c.jinja".to_string(),
             "fmi3/rank_update.c.jinja".to_string(),

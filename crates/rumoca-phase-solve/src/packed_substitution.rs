@@ -8,13 +8,16 @@ mod ancestry_solve;
 pub use ancestry_solve::PackedAncestrySolve;
 mod call_paths;
 pub use call_paths::{
-    PackedCallContext, PackedCallEdge, PackedCallPaths, PackedHostLeaf, prepare_packed_call_paths,
+    PackedCallContext, PackedCallEdge, PackedCallPaths, PackedGatherStage, PackedHostLeaf,
+    prepare_device_packed_gathers, prepare_packed_call_paths,
 };
 mod cholesky;
 pub use cholesky::BlockedCholeskySolve;
 mod expression;
 mod loop_program;
 pub use loop_program::LoopProgram;
+mod packed_gather;
+pub use packed_gather::PackedFmaGather;
 mod panel_factor;
 pub use panel_factor::PanelCholeskyFactor;
 mod rank_update;

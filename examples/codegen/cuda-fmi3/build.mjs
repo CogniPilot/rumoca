@@ -12,10 +12,10 @@ import {groupLaneWorkspace} from './workspace-groups.mjs';
 
 const orderedLaneStageVersion = 2;
 const [fmu, output, ...options] = process.argv.slice(2);
-const stageOption = options.find(option => option.startsWith('--ordered-lane='));
-const stageSite = stageOption?.match(/^--ordered-lane=(\d+):(\d+)$/);
+const stageOption = options.find(option => option.startsWith('--ordered-lane=') || option.startsWith('--packed-gather='));
+const stageSite = stageOption?.match(/^--(ordered-lane|packed-gather)=(\d+):(\d+)$/);
 if (stageOption && (!stageSite || options.length !== 1)) {
-  throw Error('--ordered-lane=OWNER:OPERATION selects one standalone stage.');
+  throw Error('Select one standalone stage with --ordered-lane=OWNER:OPERATION or --packed-gather=OWNER:CONTEXT.');
 }
 const blockCopies = options.includes('--block-copies');
 const resident = options.includes('--resident-buffers');
@@ -34,14 +34,16 @@ if (groupedWorkspace && (blockCopies || localScratch)) {
 }
 const stepKernel = packetWorkers ? 'rmc_fmi3_packet_workers_v1' : retainPacketStatus ? 'rmc_fmi3_packet_sequence_v1' : packets ? 'rmc_fmi3_packet_threads_v1' : resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--ordered-lane=OWNER:OPERATION | [' + entries.join('|') + '] [--retain-packet-status] [--local-scratch|--grouped-workspace]]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--ordered-lane=OWNER:OPERATION | --packed-gather=OWNER:CONTEXT | [' + entries.join('|') + '] [--retain-packet-status] [--local-scratch|--grouped-workspace]]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
 const out = resolve(output);
 const modelHeader = readFileSync(join(source, 'model.h'), 'utf8');
-const orderedStage = stageSite ? findOrderedStage(source, stageSite) : null;
-const kernel = orderedStage?.kernel ?? stepKernel;
+const orderedStage = stageSite?.[1] === 'ordered-lane' ? findOrderedStage(source, stageSite.slice(2)) : null;
+const gatherStage = stageSite?.[1] === 'packed-gather' ? findGatherStage(source, stageSite.slice(2)) : null;
+const standaloneStage = orderedStage ?? gatherStage;
+const kernel = standaloneStage?.kernel ?? stepKernel;
 const callRealBits = Number(modelHeader.match(/^#define RMC_FMI_CALL_REAL_BITS (32|64)$/m)?.[1] ?? 64);
 const xml = readFileSync(resolve(fmu, 'modelDescription.xml'), 'utf8');
 if (!xml.includes('<CoSimulation') || !xml.includes('fmiVersion="3.')) {
@@ -76,9 +78,9 @@ checkNumericInstance(JSON.parse(layout));
 
 const entryFile = artifact('rmc_cuda_step.c');
 const bufferEntry = packets ? 'packet.c' : resident ? 'resident.c' : null;
-const units = orderedStage ? ['rmc_functions'] : ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
+const units = standaloneStage ? ['rmc_functions'] : ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
 const sources = [...units.map(unit => join(source, unit + '.c')), join(here, 'support.c')];
-if (!orderedStage) {
+if (!standaloneStage) {
   const generatedEntry = readFileSync(join(source, 'rmc_cuda_step.c.inc'), 'utf8');
   writeFileSync(entryFile, bufferEntry ? generatedEntry + '\n#include "' + bufferEntry + '"\n' : generatedEntry);
   sources.unshift(entryFile);
@@ -91,7 +93,7 @@ const intermediates = sources.map((path, index) => {
 });
 
 const entry = readFileSync(intermediates[0], 'utf8');
-if (orderedStage) {
+if (standaloneStage) {
   if (!new RegExp('^define [^\\n@]*ptx_kernel void @' + kernel + '\\(', 'm').test(entry)) {
     throw Error('No checked CUDA stage entry in generated source.');
   }
@@ -160,18 +162,18 @@ if (packets) copyFileSync(join(here, 'packet.h'), artifact('rmc_cuda_packet.h'))
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines,
-  token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
+  token, arch, sha256, kernel, ...(gatherStage ? {packedGather: gatherStage} : {}), ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
   ...workspaceMetadata,
   callRealBits,
   ptxasOptimization: Number(optimization),
 }, null, 2) + '\n');
 
-function findOrderedStage(source, site) {
+function findOrderedStage(source, [owner, operation]) {
   const {version, stages} = JSON.parse(readFileSync(join(source, 'rmc_ordered_lane_stages.json'), 'utf8'));
   if (version !== orderedLaneStageVersion || !Array.isArray(stages)) {
     throw Error('Expected ordered lane stage manifest version ' + orderedLaneStageVersion + '. Re-export the model.');
   }
-  const stage = stages.find(stage => stage.owner === Number(site[1]) && stage.operation === Number(site[2]));
+  const stage = stages.find(stage => stage.owner === Number(owner) && stage.operation === Number(operation));
   if (!stage || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(stage.kernel)) {
     throw Error('No checked ordered lane stage at the requested site.');
   }
@@ -183,6 +185,19 @@ function findOrderedStage(source, site) {
         throw Error('Ordered lane Integer captures require exact decimal bounds and int64_t storage.');
       }
     }
+  }
+  return stage;
+}
+
+
+function findGatherStage(source, [owner, context]) {
+  const {version, stages} = JSON.parse(readFileSync(join(source, 'rmc_packed_gather_stages.json'), 'utf8'));
+  if (version !== 1 || !Array.isArray(stages)) {
+    throw Error('Expected packed gather stage manifest version 1. Re-export the model.');
+  }
+  const stage = stages.find(stage => stage.owner === Number(owner) && stage.context === Number(context));
+  if (!stage || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(stage.kernel)) {
+    throw Error('No checked packed gather stage at the requested context.');
   }
   return stage;
 }

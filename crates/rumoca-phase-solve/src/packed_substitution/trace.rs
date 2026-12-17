@@ -4,6 +4,7 @@ mod control;
 
 use std::rc::Rc;
 
+use rumoca_core::native_body::NativeBody;
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
     CompactPatternLayout, MAX_UNROLLED_PASSES, SolveAssertionMessage, SolveAssignedStateOperation,
@@ -82,6 +83,7 @@ pub(super) struct Trace<'source> {
     assumptions: Vec<(Cell, bool)>,
     max_cells: usize,
     max_passes: usize,
+    real_format: SolveRealFormat,
     pub(super) first_refusal: Option<Span>,
 }
 
@@ -161,7 +163,15 @@ impl<'source> Trace<'source> {
             assumptions: Vec::new(),
             max_cells: MAX_TRACE_CELLS,
             max_passes: MAX_UNROLLED_PASSES,
+            real_format: SolveRealFormat::Binary64,
             first_refusal: None,
+        }
+    }
+
+    pub(super) fn for_binary32_gather(table: &'source SolvePureCallTable, work: usize) -> Self {
+        Self {
+            real_format: SolveRealFormat::Binary32,
+            ..Self::new(table, work)
         }
     }
 
@@ -247,7 +257,7 @@ impl<'source> Trace<'source> {
         values: Vec<Value>,
         states: Vec<State>,
     ) -> Option<Completed> {
-        if body.arithmetic().real_format() != SolveRealFormat::Binary64
+        if body.arithmetic().real_format() != self.real_format
             || body
                 .register_types()
                 .iter()
@@ -348,21 +358,31 @@ impl<'source> Trace<'source> {
     ) -> Option<(SolveRegisterId, Value)> {
         use SolveOperation as O;
         let types = frame.body.register_types();
+        let real32 = SolveScalarType::Real {
+            format: SolveRealFormat::Binary32,
+        };
         let (destination, value) = match op {
             O::Constant { destination, value } => {
                 let cell = match value.kind() {
                     SolveValueKind::Boolean(value) => self.expressions.boolean(value),
                     SolveValueKind::Integer(value) => self.expressions.integer(value),
                     SolveValueKind::Real64(bits) => self.expressions.real(bits),
-                    _ => return None,
+                    SolveValueKind::Real32(bits) => self.expressions.real32(bits),
                 };
                 (*destination, vec![cell])
+            }
+            O::Native {
+                body: NativeBody::FusedMultiplyAdd,
+                operands,
+                destinations,
+            } if self.real_format == SolveRealFormat::Binary32 => {
+                return self.fused_multiply_add(frame, operands, destinations);
             }
             O::Unary {
                 destination,
                 operator,
                 operand,
-            } => {
+            } if types[destination.index()].element_type() != real32 => {
                 let ty = types[destination.index()].element_type();
                 let cells = frame
                     .value(*operand)?
@@ -376,7 +396,7 @@ impl<'source> Trace<'source> {
                 operator,
                 lhs,
                 rhs,
-            } => {
+            } if types[destination.index()].element_type() != real32 => {
                 let ty = types[destination.index()].element_type();
                 let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
                     self.expressions.binary(ty, *operator, a, b)
@@ -388,7 +408,7 @@ impl<'source> Trace<'source> {
                 operator,
                 lhs,
                 rhs,
-            } => {
+            } if types[lhs.index()].element_type() != real32 => {
                 let ty = types[lhs.index()].element_type();
                 let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
                     self.expressions.compare(ty, *operator, a, b)
@@ -399,21 +419,7 @@ impl<'source> Trace<'source> {
                 destination,
                 operator: SolveConversionOperator::IntegerToReal,
                 operand,
-            } if types[destination.index()].element_type()
-                == (SolveScalarType::Real {
-                    format: SolveRealFormat::Binary64,
-                }) =>
-            {
-                let cells = frame
-                    .value(*operand)?
-                    .iter()
-                    .map(|&cell| {
-                        let value = self.expressions.known_integer(cell)?;
-                        Some(self.expressions.real((value as f64).to_bits()))
-                    })
-                    .collect::<Option<_>>()?;
-                (*destination, cells)
-            }
+            } => (*destination, self.convert_integer(frame, *operand)?),
             O::Select {
                 destination,
                 condition,
@@ -429,6 +435,37 @@ impl<'source> Trace<'source> {
             _ => return self.tensor(frame, op),
         };
         Some((destination, value))
+    }
+
+    fn fused_multiply_add(
+        &mut self,
+        frame: &Frame<'_>,
+        operands: &[SolveRegisterId],
+        destinations: &[SolveRegisterId],
+    ) -> Option<(SolveRegisterId, Value)> {
+        let ([lhs, rhs, addend], [destination]) = (operands, destinations) else {
+            return None;
+        };
+        let value = self.expressions.fused_multiply_add32(
+            frame.cell(*lhs)?,
+            frame.cell(*rhs)?,
+            frame.cell(*addend)?,
+        );
+        Some((*destination, vec![value]))
+    }
+
+    fn convert_integer(&mut self, frame: &Frame<'_>, operand: SolveRegisterId) -> Option<Value> {
+        frame
+            .value(operand)?
+            .iter()
+            .map(|&cell| {
+                let value = self.expressions.known_integer(cell)?;
+                Some(match self.real_format {
+                    SolveRealFormat::Binary32 => self.expressions.real32((value as f32).to_bits()),
+                    SolveRealFormat::Binary64 => self.expressions.real((value as f64).to_bits()),
+                })
+            })
+            .collect()
     }
 
     fn tensor(&self, frame: &Frame<'_>, op: &SolveOperation) -> Option<(SolveRegisterId, Value)> {

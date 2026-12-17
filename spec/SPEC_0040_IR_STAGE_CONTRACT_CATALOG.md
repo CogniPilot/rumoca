@@ -426,6 +426,23 @@ the callee's storage type.
 |---|---|---|
 | SOLVE-C122 | A portable host may link packed Binary64 substitution or ancestry factorization for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row layout and columns. A row layout uses one-based row ends or row starts with an end sentinel. The phase checks the original callee for those inputs with the Real cells symbolic. For substitution the ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. Ancestry factorization proves parent closure and checks the ordered updates, pivot guards, successful results and partial results on the first failed pivot. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |
 
+### Binary32 packed gathers
+
+Under the selected NVPTX Binary32 arithmetic, the Solve phase may issue a
+callable gather stage from a literal call context. It checks zero-based
+monotone row offsets and the full table extent, then checks both packed
+32-bit operand addresses against the issued input extents. With the Real
+input cells symbolic, the phase evaluates the original entered owner and
+requires the complete result to agree with one ordered fused multiply-add
+chain per row, starting at positive zero. All reached original accesses,
+Integer operations, guards and observations must succeed. Dynamic tables
+or an unresolved result retain the original execution. The checked
+stage retains its owner and call context. A flat GPU launch assigns one
+thread to each row of an unskipped world and uses distinct result storage
+for each row. The deployment binds disjoint input and result ranges and
+keeps the flat extent in the issued 32-bit launch domain. The renderer
+uses the issued layout and operation order without runtime table tests.
+
 ### Identity results
 
 | Rule | Contract | Owner |

@@ -19,32 +19,37 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     acceleration := if not smoothComputed or (warmStart and activeRows > 0) then previous else smooth;
   end initialAcceleration;
 
+  function massProductRow "Accumulate one packed inertia row in gather order"
+    input Real mass[:];
+    input Integer rowOffset[:] "Zero-based starts of the gather lists, including the final end";
+    input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
+    input Real x[size(rowOffset, 1) - 1];
+    input Integer row;
+    output Real value;
+  protected
+    Integer point, pastLast, entry, column, address;
+  algorithm
+    value := 0;
+    point := rowOffset[row];
+    pastLast := rowOffset[row + 1];
+    while point < pastLast loop
+      entry := gather[point + 1];
+      column := mod(entry, massIndexRadix);
+      address := div(entry, massIndexRadix);
+      value := fusedMultiplyAdd(mass[address + 1], x[column + 1], value);
+      point := point + 1;
+    end while;
+  end massProductRow;
+
   function massProduct "Gather the packed symmetric inertia product in row order"
     input Real mass[:];
     input Integer rowOffset[:] "Zero-based starts of the gather lists, including the final end";
     input Integer gather[:] "Zero-based mass address and vector coordinate packed into one word";
     input Real x[size(rowOffset, 1) - 1];
     output Real product[size(x, 1)];
-  protected
-    Real value;
-    Integer point;
-    Integer pastLast;
-    Integer entry;
-    Integer column;
-    Integer address;
   algorithm
     for row in 1:size(x, 1) loop
-      value := 0;
-      point := rowOffset[row];
-      pastLast := rowOffset[row + 1];
-      while point < pastLast loop
-        entry := gather[point + 1];
-        column := mod(entry, massIndexRadix);
-        address := div(entry, massIndexRadix);
-        value := fusedMultiplyAdd(mass[address + 1], x[column + 1], value);
-        point := point + 1;
-      end while;
-      product[row] := value;
+      product[row] := massProductRow(mass, rowOffset, gather, x, row);
     end for;
   end massProduct;
 

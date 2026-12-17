@@ -19,6 +19,8 @@ enum Term {
     IntegerSubtract(Cell, Cell, i64, i64),
     Boolean(bool),
     Real(u64),
+    Real32(u32),
+    FusedMultiplyAdd32(Cell, Cell, Cell),
     Input(usize, usize),
     Binary(Binary, Cell, Cell),
     Compare(Compare, Cell, Cell),
@@ -67,6 +69,14 @@ impl Expressions {
 
     pub(super) fn real(&mut self, bits: u64) -> Cell {
         self.intern(Term::Real(bits))
+    }
+
+    pub(super) fn real32(&mut self, bits: u32) -> Cell {
+        self.intern(Term::Real32(bits))
+    }
+
+    pub(super) fn fused_multiply_add32(&mut self, lhs: Cell, rhs: Cell, addend: Cell) -> Cell {
+        self.intern(Term::FusedMultiplyAdd32(lhs, rhs, addend))
     }
 
     pub(super) fn boolean(&mut self, value: bool) -> Cell {

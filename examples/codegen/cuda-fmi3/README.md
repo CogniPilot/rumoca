@@ -52,6 +52,26 @@ the checked ordered column sums and the fault ordinal is `UINT32_MAX`. This
 entry runs the selected stage from its prepared captures, separate from the
 co-simulation step.
 
+## Packed gather stages
+
+A Binary32 NVPTX export includes `sources/rmc_packed_gather_stages.json` for
+call contexts whose literal addresses and ordered fused operations Solve has
+checked. Choose a stage by its `owner` and `context`.
+
+```sh
+node "$example/build.mjs" EXTRACTED_FMU OUTPUT_DIRECTORY --packed-gather=OWNER:CONTEXT
+```
+
+The adapter records the selected entry under `packedGather` in
+`ensemble.json`. Its arguments are device pointers to the Binary32 packed
+matrix, Binary32 input vector, one-byte skip flags and Binary32 output,
+followed by the unsigned 32-bit world count. The packed matrix, input vector
+and output have strides `matrixCells`, `vectorCells` and `vectorCells`
+respectively. Bind disjoint output storage. Use `threadsPerBlock` and round
+the product of worlds and vector cells up to the next block. The native
+`rumoca-exec-mlir` launch binding checks this geometry once and enqueues
+the same resident buffers. A skipped world keeps its existing output.
+
 ## Hardware clock test
 
 ```sh

@@ -103,75 +103,71 @@ impl Evaluation<'_> {
     fn steps(&mut self, frame: &mut Locals, steps: &[Step]) -> Option<bool> {
         for step in steps {
             self.arena.debit(1)?;
-            match step {
-                Step::Scope { body } => {
-                    if !self.scope(frame, body)? {
-                        return Some(false);
-                    }
+            if !self.step(frame, step)? {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    fn step(&mut self, frame: &mut Locals, step: &Step) -> Option<bool> {
+        match step {
+            Step::Scope { body } => return self.scope(frame, body),
+            Step::LetIndex { name, value } => {
+                frame.indices.insert(name, self.index(frame, value)?);
+            }
+            Step::LetReal { name, value } => {
+                frame.reals.insert(name, self.real(frame, value)?);
+            }
+            Step::SetReal { name, value } => {
+                let cell = self.real(frame, value)?;
+                *frame.reals.get_mut(name)? = cell;
+            }
+            Step::Store {
+                buffer,
+                index,
+                value,
+            } => {
+                let offset = self.index(frame, index)?;
+                let cell = self.real(frame, value)?;
+                *frame.buffers.get_mut(buffer)?.get_mut(offset)? = cell;
+            }
+            Step::Range {
+                name,
+                first,
+                end,
+                reverse,
+                stride,
+                body,
+                ..
+            } => {
+                let domain = self.index(frame, first)?..self.index(frame, end)?;
+                if *stride == 0 || *reverse && domain.len() % stride != 0 {
+                    return None;
                 }
-                Step::LetIndex { name, value } => {
-                    frame.indices.insert(name, self.index(frame, value)?);
-                }
-                Step::LetReal { name, value } => {
-                    frame.reals.insert(name, self.real(frame, value)?);
-                }
-                Step::SetReal { name, value } => {
-                    let cell = self.real(frame, value)?;
-                    *frame.reals.get_mut(name)? = cell;
-                }
-                Step::Store {
-                    buffer,
-                    index,
-                    value,
-                } => {
-                    let offset = self.index(frame, index)?;
-                    let cell = self.real(frame, value)?;
-                    *frame.buffers.get_mut(buffer)?.get_mut(offset)? = cell;
-                }
-                Step::Range {
-                    name,
-                    first,
-                    end,
-                    reverse,
-                    stride,
-                    body,
-                    ..
-                } => {
-                    let domain = self.index(frame, first)?..self.index(frame, end)?;
-                    if *stride == 0 || *reverse && domain.len() % stride != 0 {
-                        return None;
-                    }
-                    let ran = if *reverse {
-                        self.range(frame, name, domain.step_by(*stride).rev(), body)?
-                    } else {
-                        self.range(frame, name, domain.step_by(*stride), body)?
-                    };
-                    if !ran {
-                        return Some(false);
-                    }
-                }
-                Step::If { test, body } => self.conditional(frame, test, body)?,
-                Step::IfIndexLess {
-                    left,
-                    right,
-                    body,
-                    otherwise,
-                } => {
-                    let taken = self.index(frame, left)? < self.index(frame, right)?;
-                    if !self.scope(frame, if taken { body } else { otherwise })? {
-                        return Some(false);
-                    }
-                }
-                Step::Require { test, rejected } => {
-                    let predicate = self.predicate(frame, test)?;
-                    let accepted = self.failure != Some(self.guards.len());
-                    self.guards.push((predicate, accepted));
-                    if !accepted {
-                        if !self.scope(frame, rejected)? {
-                            return None;
-                        }
-                        return Some(false);
-                    }
+                let points = domain.step_by(*stride);
+                return if *reverse {
+                    self.range(frame, name, points.rev(), body)
+                } else {
+                    self.range(frame, name, points, body)
+                };
+            }
+            Step::If { test, body } => self.conditional(frame, test, body)?,
+            Step::IfIndexLess {
+                left,
+                right,
+                body,
+                otherwise,
+            } => {
+                let taken = self.index(frame, left)? < self.index(frame, right)?;
+                return self.scope(frame, if taken { body } else { otherwise });
+            }
+            Step::Require { test, rejected } => {
+                let predicate = self.predicate(frame, test)?;
+                let accepted = self.failure != Some(self.guards.len());
+                self.guards.push((predicate, accepted));
+                if !accepted {
+                    return self.scope(frame, rejected)?.then_some(false);
                 }
             }
         }

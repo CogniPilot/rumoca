@@ -3,6 +3,9 @@
 /// Opens `libcuda.so.1` and resolves only the symbols we need.  No CUDA SDK
 /// or compile-time link against libcuda is required — fails gracefully at
 /// runtime with `MlirError::ToolNotFound` when the library is absent.
+mod packed_gather;
+pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
+
 use crate::error::MlirError;
 use crate::gpu_blob::GpuCompiledBlob;
 use rumoca_ir_solve::SolveRealFormat;
