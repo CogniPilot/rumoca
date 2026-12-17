@@ -216,7 +216,12 @@ impl<'table> Entry<'_, 'table> {
         prune_regions: bool,
         intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), CodegenError> {
-        let live = SolveLiveness::of(body, demand);
+        let (live, selections) =
+            rumoca_phase_solve::shared_selections::SharedScalarSelections::prepare(body, demand);
+        if !selections.is_empty() {
+            view["shared_selections"] = serde_json::to_value(selections)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+        }
         if let Some(carries) = self
             .deferred
             .and_then(|plan| plan.private_staged_host(body))

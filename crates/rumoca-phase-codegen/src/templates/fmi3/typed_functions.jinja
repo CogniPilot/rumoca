@@ -504,6 +504,7 @@ size_t map_point=0;
 {% set frame = program.storage.host_workspace if workspace else none -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
+{% set selection_groups = {} if carries or device else program.shared_selections|default({}) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
 {% set child = name ~ "_region_" ~ loop.index0 -%}
@@ -616,7 +617,14 @@ const {{ ctype(ty, width) }}* r{{ id }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals)) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
+{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
+{% set group = selection_groups.starts[loop.index0|string] -%}
+if (r{{ group.condition }}[0]) {
+{% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_true) }}{% endfor -%}
+} else {
+{% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_false) }}{% endfor -%}
+}
+{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% elif loop.index0 not in edited_stores -%}
 {% set read = patches.reads|selectattr("operation", "equalto", loop.index0)|first|default(none) -%}
 {% if read -%}
