@@ -1,49 +1,53 @@
 use super::*;
 
+fn add_parent(
+    table: &mut solve::SolvePureCallTableBuilder,
+    child: solve::SolvePureCallOwnerId,
+    id: u64,
+    late_check: bool,
+    forward_input: bool,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let at = span(1);
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
+    table.add_owner(
+        identity(id),
+        vec![vector(), integer],
+        vec![solve::SolvePureCallOutput::result(vector()); 2],
+        at,
+        |b, inputs, outputs| {
+            let value = b.load(inputs[0], at)?;
+            let index = b.load(inputs[1], at)?;
+            let result = b.call(child, &[value, index], at)?;
+            if late_check {
+                b.project_element_dynamic(value, &[index], at)?;
+            }
+            let second = if forward_input { value } else { result[0] };
+            b.store(outputs[0], result[1], at)?;
+            b.store(outputs[1], second, at)
+        },
+    )?;
+    Ok(())
+}
+
 fn table() -> solve::SolvePureCallTable {
     let at = span(1);
     solve::SolvePureCallTable::construct(profile(), |table| {
         let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
         let inputs = vec![vector(), integer];
         let outputs = vec![solve::SolvePureCallOutput::result(vector()); 2];
-        let child = table.add_owner(
-            identity(1),
-            inputs.clone(),
-            outputs.clone(),
-            at,
-            |b, inputs, outputs| {
-                let value = b.load(inputs[0], at)?;
-                let index = b.load(inputs[1], at)?;
-                let negated = b.unary(solve::SolveUnaryOperator::Negate, value, at)?;
-                b.store(outputs[0], value, at)?;
-                b.store(outputs[1], negated, at)?;
-                b.project_element_dynamic(value, &[index], at)?;
-                Ok(())
-            },
-        )?;
+        let child = table.add_owner(identity(1), inputs, outputs, at, |b, inputs, outputs| {
+            let value = b.load(inputs[0], at)?;
+            let index = b.load(inputs[1], at)?;
+            let negated = b.unary(solve::SolveUnaryOperator::Negate, value, at)?;
+            b.store(outputs[0], value, at)?;
+            b.store(outputs[1], negated, at)?;
+            b.project_element_dynamic(value, &[index], at)?;
+            Ok(())
+        })?;
         for (id, late_check, forward_input) in
             [(2, false, false), (3, true, false), (4, false, true)]
         {
-            table.add_owner(
-                identity(id),
-                inputs.clone(),
-                outputs.clone(),
-                at,
-                |b, inputs, outputs| {
-                    let value = b.load(inputs[0], at)?;
-                    let index = b.load(inputs[1], at)?;
-                    let result = b.call(child, &[value, index], at)?;
-                    if late_check {
-                        b.project_element_dynamic(value, &[index], at)?;
-                    }
-                    b.store(outputs[0], result[1], at)?;
-                    b.store(
-                        outputs[1],
-                        if forward_input { value } else { result[0] },
-                        at,
-                    )
-                },
-            )?;
+            add_parent(table, child, id, late_check, forward_input)?;
         }
         Ok(())
     })
