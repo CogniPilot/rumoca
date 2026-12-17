@@ -906,7 +906,7 @@ static RMC_ALWAYS_INLINE int {{ symbol }}{{ "_rank_result" if rank_work else "_w
     (void)observer;
 {% if owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
-        const int64_t rank = {{ leaf_name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if private_entry %}, private_result{% endif %}{% if rank_work %}, work{% endif %});
+        const int64_t rank = {{ leaf_name }}_staged({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if rank_work %}, private_result, work{% endif %});
         if (out[1]) *(int64_t*)out[1] = rank;
     }
 {% else -%}

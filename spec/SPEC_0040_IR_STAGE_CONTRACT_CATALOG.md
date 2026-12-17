@@ -460,7 +460,7 @@ facts once for the entered body and reuses them across captured calls.
 
 | Rule | Contract | Owner |
 |---|---|---|
-| SOLVE-C132 | A portable Binary64 host may use counted two-column Cholesky factorization for a checked fold owner of fixed square shape. The symbolic check covers the ordered panel prefix and tail reductions, both pivot comparisons, the single-column fallback and odd tail, the full factor including its unchanged upper triangle, the Integer rank and all assertions. Each checked Integer subtraction must fit its admitted domain. Callers that forward the factorization use that owner. The renderer may batch independent output rows and stage the result before publishing it. | Solve phase checked dense arithmetic and portable host renderer |
+| SOLVE-C132 | A portable Binary64 host may use counted two-column Cholesky factorization for a checked fold owner of fixed square shape. The symbolic check covers the ordered panel prefix and tail reductions, both pivot comparisons, the single-column fallback and odd tail, the full factor including its unchanged upper triangle, the Integer rank and all assertions. Each checked Integer subtraction must fit its admitted domain. Callers that forward the factorization use that owner. The host entry captures the pivot floor and snapshots the entire input matrix before applying the checked factorization in place in its demanded result. The snapshot handles overlapping input and result spans and is already complete when their addresses coincide. A rank-only caller supplies private scratch. The renderer may batch independent output rows. | Solve phase checked dense arithmetic and portable host renderer |
 
 ### Guarded unilateral line prefixes
 

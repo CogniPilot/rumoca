@@ -144,14 +144,11 @@ static inline void {{ name }}_update_four(double *rows[4], const double *p0, con
 
 #endif
 
-static int64_t {{ name }}(const double* input, const double* floor_input, double* output) {
+static int64_t {{ name }}(double* matrix, double floor) {
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
     const int n = {{ plan.rows }};
-    const double floor = *floor_input;
-    double matrix[{{ plan.rows * plan.rows }}];
-    memcpy(matrix, input, sizeof(matrix));
     int64_t rank = n;
     for (int c = 0; c + 1 < n; c += 2) {
         double *p0 = matrix + c*n, *p1 = p0+n;
@@ -189,9 +186,19 @@ static int64_t {{ name }}(const double* input, const double* floor_input, double
         rank -= {{ name }}_factor_column(matrix,n,c+1,floor);
     }
     if (n % 2) rank -= {{ name }}_factor_column(matrix,n,n-1,floor);
-    if (output) memcpy(output, matrix, sizeof(matrix));
     return rank;
 }
+
+static RMC_ALWAYS_INLINE int64_t {{ name }}_staged(
+    const double* input, const double* floor_input, double* output
+) {
+    double local_factor[{{ plan.rows * plan.rows }}];
+    double* const matrix = output ? output : local_factor;
+    const double floor = *floor_input;
+    if (matrix != input) memmove(matrix, input, sizeof(local_factor));
+    return {{ name }}(matrix, floor);
+}
+
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif

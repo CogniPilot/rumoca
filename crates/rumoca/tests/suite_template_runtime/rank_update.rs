@@ -180,7 +180,7 @@ fn odd_rank_update_emission_matches_the_sequential_recurrence() {
     let entry = work.path().join("rmc_functions.c");
     let mut functions = fs::read_to_string(&entry).unwrap();
     functions.push_str(&format!(
-        "\n#define ENTRY rmc_rank_update_{symbol}\n{}",
+        "\n#define ENTRY rmc_rank_update_{symbol}_staged\n{}",
         include_str!("rank_update_driver.c"),
     ));
     fs::write(entry, functions).unwrap();
