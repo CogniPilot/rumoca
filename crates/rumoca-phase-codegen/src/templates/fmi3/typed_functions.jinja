@@ -11,8 +11,10 @@
 {{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
 {%- endmacro %}
 
-{%- macro static_axis(binder, axis, end, guard="") -%}
+{%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
+{% if not initialized -%}
 int64_t b{{ axis }}[1]={ {{ integer(binder.lower) }} };
+{% endif -%}
 {% if end is not none -%}
 for (; b{{ axis }}[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(end) }}{{ guard }}; b{{ axis }}[0] += {{ integer(binder.step) }}) {
 {% else -%}
@@ -147,6 +149,13 @@ return status;
 {%- endmacro %}
 {%- macro fold_inputs(op) -%}
 (const void*[]){ {{ fold_items(op) }} }
+{%- endmacro %}
+{%- macro fold_continue(op, region_name, device) -%}
+{% if device -%}
+bool fold_continue[1]; const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ fold_continue }; int status={{ region_name }}_continue(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status;
+{% else -%}
+bool fold_continue[1]; int status={{ region_name }}_continue({{ fold_inputs(op) }}, (void*[]){ fold_continue }, observer RMC_TYPED_CHILD); if (status) return status;
+{% endif -%}
 {%- endmacro %}
 {%- macro fold_target(output, position, deferred) -%}
 {{ "carry" if position in deferred else "r" }}{{ output }}
@@ -346,16 +355,19 @@ const RmcAssertionObserver* observer=&forwarded;
 {% if limit -%}
 {{ counted_fold(op.domain.binders[0], limit, op.destinations) -}}
 {% else -%}
-int fold_done=0; (void)fold_done;
-{% for binder in op.domain.binders -%}
-{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), " && !fold_done") }}
-{% endfor -%}
-{% if op.continuation -%}
-{% if device -%}
-{ bool fold_continue[1]; const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ fold_continue }; int status={{ region_name }}_continue(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; fold_done = !fold_continue[0]; }
+{% set once = op.invariant_continuation|default(false) -%}
+{% if once -%}
+int64_t b0[1]={ {{ integer(op.domain.binders[0].lower) }} };
+{{ fold_continue(op, region_name, device) }}
+if (fold_continue[0]) {
 {% else -%}
-{ bool fold_continue[1]; int status={{ region_name }}_continue({{ fold_inputs(op) }}, (void*[]){ fold_continue }, observer RMC_TYPED_CHILD); if (status) return status; fold_done = !fold_continue[0]; }
+int fold_done=0; (void)fold_done;
 {% endif -%}
+{% for binder in op.domain.binders -%}
+{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), "" if once else " && !fold_done", once) }}
+{% endfor -%}
+{% if op.continuation and not once -%}
+{ {{ fold_continue(op, region_name, device)|trim }} fold_done = !fold_continue[0]; }
 if (!fold_done)
 {% endif -%}
 {% endif -%}
@@ -409,6 +421,7 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {% endif -%}
 {% if deferred %} } {% endif -%}
 {% for binder in op.domain.binders %} } {% endfor %}
+{% if not limit and op.invariant_continuation|default(false) %} } {% endif %}
 }
 {% elif op.operation == "map" -%}
 {#- One body call per domain point in row-major order, writing its element. -#}

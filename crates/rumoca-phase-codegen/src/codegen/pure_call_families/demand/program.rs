@@ -399,6 +399,10 @@ impl<'table> Entry<'_, 'table> {
                     entered(0)?,
                 )?;
                 if let Some(predicate) = continuation {
+                    // A checked unroll count for a tested fold proves its continuation invariant.
+                    if intervals.program().unrolled_passes(index, false).is_some() {
+                        view["invariant_continuation"] = Json::Bool(true);
+                    }
                     self.entered_body(
                         predicate.body(),
                         &mut view["continuation"]["body"],
