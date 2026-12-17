@@ -472,7 +472,8 @@ impl<'table> Entry<'_, 'table> {
         }
         if matches!(
             context.leaf.as_ref(),
-            Some(rumoca_phase_solve::packed_substitution::PackedHostLeaf::SymmetricProduct(_))
+            Some(rumoca_phase_solve::packed_substitution::PackedHostLeaf::SymmetricProduct(product))
+                if product.requires_private_buffer()
         ) && let Some(plan) = self
             .private_outputs
             .and_then(|plans| plans.local_call_result(body, operation))

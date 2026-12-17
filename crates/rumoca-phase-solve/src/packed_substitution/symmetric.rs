@@ -20,14 +20,37 @@ pub struct PackedSymmetricProduct<'proof, 'source> {
 
 #[derive(Debug, Serialize)]
 pub struct PackedSymmetricHostPlan {
-    offsets: Vec<usize>,
-    columns: Vec<usize>,
     rows: usize,
+    schedule: Schedule,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Schedule {
+    Counted {
+        offsets: Vec<usize>,
+        columns: Vec<usize>,
+    },
+    Expanded {
+        ordered_rows: Vec<OrderedRow>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct OrderedRow {
+    diagonal: usize,
+    descending: Vec<(usize, usize)>,
 }
 
 impl PackedSymmetricHostPlan {
     pub const fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// Counted updates use the working buffer during accumulation.
+    /// Expanded rows publish only after their last input read.
+    pub const fn requires_private_buffer(&self) -> bool {
+        matches!(self.schedule, Schedule::Counted { .. })
     }
 }
 
@@ -88,20 +111,44 @@ impl<'proof, 'source> PackedSymmetricProduct<'proof, 'source> {
         if target.device_arithmetic() != SolveDeviceArithmetic::Portable {
             return None;
         }
-        let mut offsets = Vec::with_capacity(self.layout.rows() + 1);
-        let mut columns = Vec::with_capacity(self.layout.len());
-        offsets.push(0);
-        for row in 0..self.layout.rows() {
-            let (entries, row_columns) = self.layout.row(row);
-            offsets.push(entries.end);
-            columns.extend_from_slice(row_columns);
-        }
-        Some(PackedSymmetricHostPlan {
-            offsets,
-            columns,
-            rows: self.layout.rows(),
-        })
+        let rows = self.layout.rows();
+        let schedule = if self.layout.len() * 4 + rows <= MAX_UNROLLED_OPERATIONS {
+            expand_rows(&self.layout)
+        } else {
+            count_rows(&self.layout)
+        };
+        Some(PackedSymmetricHostPlan { rows, schedule })
     }
+}
+
+fn expand_rows(layout: &CompactPatternLayout) -> Schedule {
+    let ordered_rows = (0..layout.rows())
+        .map(|row| {
+            let (entries, columns) = layout.row(row);
+            let diagonal = entries.end - 1;
+            let descending = (entries.start..diagonal)
+                .zip(columns[..columns.len() - 1].iter().copied())
+                .rev()
+                .collect();
+            OrderedRow {
+                diagonal,
+                descending,
+            }
+        })
+        .collect();
+    Schedule::Expanded { ordered_rows }
+}
+
+fn count_rows(layout: &CompactPatternLayout) -> Schedule {
+    let mut offsets = Vec::with_capacity(layout.rows() + 1);
+    let mut columns = Vec::with_capacity(layout.len());
+    offsets.push(0);
+    for row in 0..layout.rows() {
+        let (entries, row_columns) = layout.row(row);
+        offsets.push(entries.end);
+        columns.extend_from_slice(row_columns);
+    }
+    Schedule::Counted { offsets, columns }
 }
 
 fn interface(inputs: &[SolveValueType], layout: &CompactPatternLayout) -> bool {

@@ -32,7 +32,11 @@ pub(super) fn render_leaf(
                 product,
                 &name,
             )?;
-            (name, source, Some(product.rows()))
+            (
+                name,
+                source,
+                product.requires_private_buffer().then_some(product.rows()),
+            )
         }
         PackedHostLeaf::BlockedCholesky(solve) => {
             let name = format!("rmc_blocked_cholesky_{symbol}");
