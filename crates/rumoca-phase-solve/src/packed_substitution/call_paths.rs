@@ -13,7 +13,8 @@ use crate::literal_call_inputs::{
 };
 
 use super::{
-    PackedSubstitution, PackedSubstitutionHostPlan, PackedSymmetricHostPlan, PackedSymmetricProduct,
+    PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
+    PackedSymmetricHostPlan, PackedSymmetricProduct,
 };
 
 #[derive(Debug)]
@@ -45,6 +46,7 @@ pub struct PackedCallContext {
     pub owner: u32,
     pub edges: Vec<PackedCallEdge>,
     pub leaf: Option<PackedHostLeaf>,
+    pub accumulations: BTreeMap<usize, PackedLowerAccumulation>,
 }
 
 #[derive(Debug, Default)]
@@ -161,14 +163,21 @@ impl<'source> Collector<'source> {
                 owner,
                 edges: Vec::new(),
                 leaf: Some(leaf),
+                accumulations: BTreeMap::new(),
             });
         }
         let mut edges = Vec::new();
         self.region(entered, &mut Vec::new(), &mut edges);
-        (!edges.is_empty()).then_some(PackedCallContext {
+        let accumulations: BTreeMap<_, _> = (0..entered.site().1.operations().len())
+            .filter_map(|ordinal| {
+                Some((ordinal, PackedLowerAccumulation::prove(entered, ordinal)?))
+            })
+            .collect();
+        (!edges.is_empty() || !accumulations.is_empty()).then_some(PackedCallContext {
             owner,
             edges,
             leaf: None,
+            accumulations,
         })
     }
 

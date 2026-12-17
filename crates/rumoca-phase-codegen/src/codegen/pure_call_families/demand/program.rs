@@ -335,6 +335,9 @@ impl<'table> Entry<'_, 'table> {
             if !axes.is_empty() {
                 view["proven_subscript_axes"] = Json::from(axes);
             }
+            if view.get("packed_accumulation").is_some() {
+                continue;
+            }
             self.attach_fold_output(body, index, view)?;
             let Op::Call {
                 owner,
@@ -746,6 +749,16 @@ fn attach_identity_results(view: &mut Json, plan: &IdentityResults) -> Result<()
 }
 
 fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(), CodegenError> {
+    for (&ordinal, plan) in &context.accumulations {
+        let operation = &mut view["operations"][ordinal]["operation"];
+        if operation["operation"] != "fold" {
+            return Err(CodegenError::template(
+                "packed accumulation does not match the typed fold",
+            ));
+        }
+        operation["packed_accumulation"] = serde_json::to_value(plan)
+            .map_err(|error| CodegenError::template(error.to_string()))?;
+    }
     for edge in &context.edges {
         let mut body = &mut *view;
         for &(ordinal, region) in &edge.regions {

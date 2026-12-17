@@ -356,6 +356,16 @@ const RmcAssertionObserver* observer=&forwarded;
 {% if loop.index0 in deferred %}r{{ dst }}=r{{ src }};
 {% elif dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
+{% if op.packed_accumulation is defined -%}
+{% set packed = op.packed_accumulation -%}
+static const int32_t offsets[]={ {{ packed.offsets|join(", ") }} };
+static const int32_t columns[]={ {{ packed.columns|join(", ") }} };
+for (int32_t row=0; row<{{ packed.rows }}; ++row) {
+    for (int32_t entry=offsets[row]; entry<offsets[row+1]; ++entry)
+        r{{ op.destinations[0] }}[row*{{ packed.rows }}+columns[entry]] += r{{ packed.mass_register }}[entry];
+}
+r{{ op.destinations[1] }}[0]={{ integer(packed.final_cursor) }};
+{% else -%}
 {% if limit -%}
 {{ counted_fold(op.domain.binders[0], limit, op.destinations) -}}
 {% else -%}
@@ -426,6 +436,7 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {% if deferred %} } {% endif -%}
 {% for binder in op.domain.binders %} } {% endfor %}
 {% if not limit and op.invariant_continuation|default(false) %} } {% endif %}
+{% endif -%}
 }
 {% elif op.operation == "map" -%}
 {#- One body call per domain point in row-major order, writing its element. -#}
@@ -549,7 +560,7 @@ size_t map_point=0;
 {{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no, already_published=unchanged_carry) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
-{% elif op.operation == "fold" -%}
+{% elif op.operation == "fold" and op.packed_accumulation is undefined -%}
 {% set keep = retained_folds[loop.index0|string]|default(none) -%}
 {% set retain_transition = keep.transition if keep else none -%}
 {{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace, checked_span=loop.index0|string in limits and limits[loop.index0|string].span is not none, retention=retain_transition) -}}

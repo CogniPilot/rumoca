@@ -13,6 +13,8 @@ use super::expression::{Cell, Expressions, Value};
 
 type State = Option<Value>;
 
+pub(super) const MAX_TRACE_CELLS: usize = 528;
+
 pub(super) struct Completed {
     pub(super) values: Vec<Value>,
     states: Vec<State>,
@@ -120,6 +122,39 @@ impl<'source> Trace<'source> {
         result
     }
 
+    pub(super) fn seeded_fold(
+        &mut self,
+        body: &'source TypedProgram,
+        ordinal: usize,
+        bindings: impl IntoIterator<Item = (SolveRegisterId, Value)>,
+    ) -> Option<Vec<Value>> {
+        let operation = body.operations().get(ordinal)?.operation();
+        let SolveOperation::Fold {
+            destinations,
+            state_captures,
+            ..
+        } = operation
+        else {
+            return None;
+        };
+        if !state_captures.is_empty() {
+            return None;
+        }
+        let mut frame = Frame {
+            body,
+            slots: Vec::new(),
+            registers: vec![None; body.register_types().len()],
+            states: Vec::new(),
+            state_inputs: Vec::new(),
+            state_outputs: Vec::new(),
+        };
+        for (register, value) in bindings {
+            self.write(&mut frame, register, value)?;
+        }
+        self.control(&mut frame, operation)?;
+        frame.values(destinations)
+    }
+
     fn run(
         &mut self,
         body: &'source TypedProgram,
@@ -130,7 +165,7 @@ impl<'source> Trace<'source> {
             || body
                 .register_types()
                 .iter()
-                .any(|ty| ty.scalar_count() > 528)
+                .any(|ty| ty.scalar_count() as usize > MAX_TRACE_CELLS)
         {
             return None;
         }

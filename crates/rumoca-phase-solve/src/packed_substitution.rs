@@ -1,5 +1,7 @@
 //! Verify ordered packed arithmetic after exact call layout admission.
 
+mod accumulate;
+pub use accumulate::PackedLowerAccumulation;
 mod call_paths;
 pub use call_paths::{
     PackedCallContext, PackedCallEdge, PackedCallPaths, PackedHostLeaf, prepare_packed_call_paths,

@@ -8,6 +8,8 @@ use rumoca_ir_solve::{
 
 use super::*;
 
+mod accumulation;
+
 const PROFILE: SolveArithmeticProfile = SolveArithmeticProfile::BINARY64;
 
 fn symmetric_body<'p>(

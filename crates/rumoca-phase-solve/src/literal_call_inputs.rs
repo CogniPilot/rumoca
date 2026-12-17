@@ -103,21 +103,10 @@ impl<'table> LiteralCallInputs<'table> {
         row_ends: usize,
         columns: usize,
     ) -> Option<CompactPatternLayout> {
-        let ends = self.input(row_ends)?;
-        let column_table = self.input(columns)?;
-        let offsets = iter::once(0)
-            .chain(ends.iter().copied())
-            .map(usize::try_from)
-            .collect::<Result<Box<[_]>, _>>()
-            .ok()?;
-        let columns = column_table
-            .iter()
-            .map(|value| usize::try_from(value.checked_sub(1)?).ok())
-            .collect::<Option<Box<[_]>>>()?;
-        CompactPatternLayout::packed_square(offsets, columns)
+        packed_integer_layout(self.input(row_ends)?, self.input(columns)?)
     }
 
-    fn capture(
+    pub(crate) fn capture(
         &self,
         operation: usize,
         registers: &[SolveRegisterId],
@@ -163,6 +152,19 @@ impl<'table> LiteralCallInputs<'table> {
         }
         slots
     }
+}
+
+pub(crate) fn packed_integer_layout(ends: &[i64], columns: &[i64]) -> Option<CompactPatternLayout> {
+    let offsets = iter::once(0)
+        .chain(ends.iter().copied())
+        .map(usize::try_from)
+        .collect::<Result<Box<[_]>, _>>()
+        .ok()?;
+    let columns = columns
+        .iter()
+        .map(|value| usize::try_from(value.checked_sub(1)?).ok())
+        .collect::<Option<Box<[_]>>>()?;
+    CompactPatternLayout::packed_square(offsets, columns)
 }
 
 fn vector_constants(
