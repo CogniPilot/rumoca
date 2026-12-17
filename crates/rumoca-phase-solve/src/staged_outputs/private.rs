@@ -31,12 +31,21 @@ impl BoundUpdates {
     }
 }
 
+/// Host interfaces that keep the first call result in disjoint frame cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalCallResult {
+    StagedOnly,
+    AlsoBound,
+}
+
 /// Plans for exact typed bodies and their checked private host interfaces.
 #[derive(Default)]
 pub struct PrivateStagedOutputs<'a> {
     updates: BTreeMap<usize, BoundUpdates>,
     transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
     in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
+    local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
     source: PhantomData<&'a TypedProgram>,
 }
 
@@ -75,6 +84,18 @@ impl<'a> PrivateStagedOutputs<'a> {
             .get(&std::ptr::from_ref(parent).addr())?
             .get(&operation)
     }
+
+    /// Interfaces with fresh private cells for this exact call's first result.
+    pub fn local_call_result(
+        &self,
+        body: &TypedProgram,
+        operation: usize,
+    ) -> Option<LocalCallResult> {
+        self.local_call_results
+            .get(&std::ptr::from_ref(body).addr())?
+            .get(&operation)
+            .copied()
+    }
 }
 
 // Only the constructors can populate plans. The walk follows regions owned
@@ -90,6 +111,10 @@ impl SolveVisitor for Collector<'_, '_> {
         let key = std::ptr::from_ref(program).addr();
         if !updates.is_empty() {
             self.0.updates.insert(key, updates);
+        }
+        let calls = local_call_results(program, self.0.updates.get(&key));
+        if !calls.is_empty() {
+            self.0.local_call_results.insert(key, calls);
         }
         let folds = program
             .operations()
@@ -120,6 +145,66 @@ impl SolveVisitor for Collector<'_, '_> {
             self.0.transitions.insert(key, folds);
         }
         Ok(())
+    }
+}
+
+fn local_call_results(
+    body: &TypedProgram,
+    updates: Option<&BoundUpdates>,
+) -> BTreeMap<usize, LocalCallResult> {
+    let storage = body.storage_plan();
+    let homes = storage.aliases().registers();
+    let assigned = storage
+        .private_assigned_publications()
+        .map(|(register, _)| register)
+        .collect::<BTreeSet<_>>();
+    let mut first_definition = vec![None; homes.len()];
+    let mut calls = BTreeMap::new();
+    for (index, issued) in body.operations().iter().enumerate() {
+        let operation = issued.operation();
+        operation.visit_output_registers(|register| {
+            if let Some(root) = staged_root(homes, register) {
+                first_definition[root].get_or_insert(index);
+            }
+        });
+        let Op::Call {
+            arguments,
+            destinations,
+            ..
+        } = operation
+        else {
+            continue;
+        };
+        let Some(&result) = destinations.first() else {
+            continue;
+        };
+        let root = result.index();
+        if staged_root(homes, result) == Some(root)
+            && !body.register_types()[root].dimensions().is_empty()
+            && first_definition[root] == Some(index)
+            && arguments
+                .iter()
+                .all(|&arg| staged_root(homes, arg) != Some(root))
+        {
+            let remains_local = homes[root] == Home::Own
+                && !assigned.contains(&root)
+                && !updates.is_some_and(|plan| plan.homes.contains_key(&root));
+            let plan = if remains_local {
+                LocalCallResult::AlsoBound
+            } else {
+                LocalCallResult::StagedOnly
+            };
+            calls.insert(index, plan);
+        }
+    }
+    calls
+}
+
+fn staged_root(homes: &[Home], register: Reg) -> Option<usize> {
+    // A staged ABI allocates a pinned cell for an output-homed register.
+    match homes[register.index()] {
+        Home::OutputSlot { .. } => Some(register.index()),
+        _ => private_root(homes, register),
     }
 }
 

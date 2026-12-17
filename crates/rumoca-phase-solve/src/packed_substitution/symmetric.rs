@@ -25,6 +25,12 @@ pub struct PackedSymmetricHostPlan {
     rows: usize,
 }
 
+impl PackedSymmetricHostPlan {
+    pub const fn rows(&self) -> usize {
+        self.rows
+    }
+}
+
 impl<'proof, 'source> PackedSymmetricProduct<'proof, 'source> {
     pub fn prove(invocation: &'proof LiteralCallInputs<'source>) -> Result<Self, Refusal> {
         let layout = invocation.packed_layout(2, 1).ok_or(Refusal::Layout)?;

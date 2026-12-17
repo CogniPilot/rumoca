@@ -306,7 +306,8 @@ The Solve phase checks ordered scalar arithmetic and call-site bounds for
 It proves exact Integer input vectors and ordered Binary64 arithmetic for
 [packed substitution](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-substitution).
 The same call facts bind [packed symmetric products](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-symmetric-products)
-to checked lower-triangle layouts and exact accumulation order.
+to checked lower-triangle layouts and exact accumulation order. The phase
+also certifies direct writes into their fresh private call results.
 It checks storage and result routing for
 [retained fold carries](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#retained-fold-carries).
 The Solve phase binds forwarding of a call result to the exact caller and

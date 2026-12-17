@@ -48,11 +48,11 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {{ {"register":"r","present":"&present","payload":"v"}[cell.kind] }}{{ cell.id }},
 {%- endfor %}NULL
 {%- endmacro %}
-{%- macro call(name, inputs, outputs, device=false, unused_inputs=[], unread_outputs=[], forward_retained=false, forwarded_output=none) -%}
+{%- macro call(name, inputs, outputs, device=false, unused_inputs=[], unread_outputs=[], forward_retained=false, forwarded_output=none, private_result=false) -%}
 {% if device -%}
 { const void* call_in[]={ {{ register_pointers(inputs, unused_inputs) }} }; void* call_out[]={ {{ register_pointers(outputs, unread_outputs) }} }; int status={{ name }}(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
 {% else -%}
-{ int status={{ name }}((const void*[]){ {{ register_pointers(inputs, unused_inputs) }} }, (void*[]){ {{ register_pointers(outputs, unread_outputs, forwarded_output) }} }, {% if forward_retained %}retained_inputs, retained, {% endif %}observer RMC_TYPED_CHILD); if (status) return status; }
+{ int status={{ name }}((const void*[]){ {{ register_pointers(inputs, unused_inputs) }} }, (void*[]){ {{ register_pointers(outputs, unread_outputs, forwarded_output) }} }, {% if forward_retained %}retained_inputs, retained, {% endif %}observer RMC_TYPED_CHILD{% if private_result %}, true{% endif %}); if (status) return status; }
 {% endif -%}
 {% endmacro %}
 
@@ -68,9 +68,13 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {#- A specialized entry retains the identity of the original checked owner. -#}
 {%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{%- endmacro %}
 
-{%- macro typed_call(prefix, op, device, forwarded_output=none) -%}
+{%- macro typed_call(prefix, op, device, forwarded_output=none, output_abi="device") -%}
 {% set unread = op.unread_outputs|default([]) -%}
-{{ call(prefix ~ op.callee_symbol|default(op.owner), op.arguments, op.destinations, device, unread_outputs=unread, forwarded_output=forwarded_output) -}}
+{% set result_plan = op.private_packed_result|default(none) -%}
+{% set private_result = not forwarded_output and result_plan and (output_abi == "private_staged_host" or (result_plan == "also_bound" and output_abi in ["bound_output", "private_output"])) -%}
+{% set callee = prefix ~ op.callee_symbol|default(op.owner) -%}
+{% if private_result %}{% set callee = callee ~ "_with_result" %}{% endif -%}
+{{ call(callee, op.arguments, op.destinations, device, unread_outputs=unread, forwarded_output=forwarded_output, private_result=private_result) -}}
 {%- endmacro %}
 {%- macro grouped_prefix(plan) -%}
 {
@@ -236,7 +240,7 @@ const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
 #define r{{ result.source }} (*view{{ result.source }})
 {% endfor -%}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device") -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -340,10 +344,10 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unu
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
 const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
-{{ typed_call(prefix, op, device, forwarded_output) -}}
+{{ typed_call(prefix, op, device, forwarded_output, output_abi) -}}
 }
 {% else -%}
-{{ typed_call(prefix, op, device, forwarded_output) -}}
+{{ typed_call(prefix, op, device, forwarded_output, output_abi) -}}
 {% endif -%}
 {% elif op.operation == "fold" -%}
 {
@@ -670,7 +674,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or (bound_updates and ordinal in bound_updates.consumed)) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or (bound_updates and ordinal in bound_updates.consumed), abi) -}}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
@@ -803,6 +807,9 @@ if (!out) return 1;
 
 {%- macro owner_prototype(owner, kind, device) -%}
 {{ device_qualifier(device) }} int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
+{% if not device and owner.packed_leaf is defined and owner.packed_leaf.private_result_rows is not none -%}
+static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_with_result(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL, bool private_result);
+{% endif -%}
 {%- endmacro %}
 
 {%- macro owner_definition(owner, kind, device, workspace) -%}
@@ -810,15 +817,38 @@ if (!out) return 1;
 {% set staged_output = owner.staged_call_output|default(none) if not device else none -%}
 {% if not device and owner.packed_leaf is defined -%}
 {{ owner.packed_leaf.source }}
-{{ device_qualifier(device) }} int {{ prefix }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{% set result_rows = owner.packed_leaf.private_result_rows -%}
+{% set symbol = prefix ~ emitted_symbol(owner) -%}
+{% if result_rows is not none -%}
+static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL, bool private_result) {
+{% else -%}
+{{ device_qualifier(device) }} int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{% endif -%}
     RMC_TYPED_FRAME(0);
     (void)observer;
-    if (out[0]) {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
+    if (out[0]) {
+{% if result_rows is not none -%}
+        if (private_result) {
+            {{ owner.packed_leaf.name }}(in[0], in[3], out[0]);
+        } else {
+            double result[{{ result_rows }}];
+            {{ owner.packed_leaf.name }}(in[0], in[3], result);
+            memcpy(out[0], result, sizeof(result));
+        }
+{% else -%}
+        {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
+{% endif -%}
+    }
 {% for output in owner.outputs if output.role.kind == "assertion_predicate" %}
     if (out[{{ loop.index }}]) *(bool*)out[{{ loop.index }}] = true;
 {% endfor %}
     return 0;
 }
+{% if result_rows is not none -%}
+static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+    return {{ symbol }}_with_result(in, out, observer RMC_TYPED_SAME, false);
+}
+{% endif -%}
 {% else -%}
 {{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
 {% endif -%}

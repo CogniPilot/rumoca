@@ -45,7 +45,7 @@ fn symmetric_body<'p>(
     b.store(outputs[0], result, at)
 }
 
-fn symmetric_table(descending: bool) -> SolvePureCallTable {
+fn symmetric_table(descending: bool, local_result: bool) -> SolvePureCallTable {
     let at = Span::from_offsets(SourceId::from_source_name("packedSymmetricProduct"), 1, 10);
     let real = SolveScalarType::real(PROFILE);
     let integer = SolveScalarType::integer(PROFILE);
@@ -76,7 +76,12 @@ fn symmetric_table(descending: bool) -> SolvePureCallTable {
                 let columns = literals(b, &[1, 1, 2, 1, 2, 3], at)?;
                 let row_ends = literals(b, &[1, 3, 6], at)?;
                 let result = b.call(leaf, &[matrix, columns, row_ends, vector], at)?;
-                b.store(outputs[0], result[0], at)
+                let value = if local_result {
+                    b.unary(rumoca_ir_solve::SolveUnaryOperator::Negate, result[0], at)?
+                } else {
+                    result[0]
+                };
+                b.store(outputs[0], value, at)
             },
         )?;
         Ok(())
@@ -87,7 +92,7 @@ fn symmetric_table(descending: bool) -> SolvePureCallTable {
 #[test]
 fn symmetric_product_proof_preserves_descending_binary64_sums() {
     for descending in [true, false] {
-        let table = symmetric_table(descending);
+        let table = symmetric_table(descending, false);
         let parent = LiteralCallInputs::entry(&table, table.owners()[1].id()).unwrap();
         let ordinal = parent
             .site()
@@ -103,6 +108,27 @@ fn symmetric_product_proof_preserves_descending_binary64_sums() {
         } else {
             assert!(matches!(proof, Err(PackedSubstitutionRefusal::Result)));
         }
+    }
+}
+
+#[test]
+fn packed_product_can_write_to_a_fresh_local_result() {
+    use crate::staged_outputs::{LocalCallResult, PrivateStagedOutputs};
+
+    for (local_result, expected) in [
+        (true, LocalCallResult::AlsoBound),
+        (false, LocalCallResult::StagedOnly),
+    ] {
+        let table = symmetric_table(true, local_result);
+        let parent = table.owners()[1].body();
+        let call = parent
+            .operations()
+            .iter()
+            .position(|op| matches!(op.operation(), rumoca_ir_solve::SolveOperation::Call { .. }))
+            .unwrap();
+        let plans = PrivateStagedOutputs::for_table(&table);
+        assert_eq!(plans.local_call_result(parent, call), Some(expected));
+        assert_eq!(plans.local_call_result(&parent.clone(), call), None);
     }
 }
 

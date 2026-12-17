@@ -354,7 +354,7 @@ impl<'table> Entry<'_, 'table> {
             let literals = constant_booleans
                 .remove(&index)
                 .ok_or_else(|| CodegenError::template("missing typed Boolean call facts"))?;
-            let packed = self.packed_call(view, *owner)?;
+            let packed = self.packed_call(body, index, view, *owner)?;
             if packed.is_none() && self.attach_grouped_prefix(intervals.program(), index, view) {
                 continue;
             }
@@ -409,7 +409,9 @@ impl<'table> Entry<'_, 'table> {
 
     fn packed_call(
         &self,
-        view: &Json,
+        body: &solve::TypedProgram,
+        operation: usize,
+        view: &mut Json,
         owner: solve::SolvePureCallOwnerId,
     ) -> Result<Option<(usize, u32)>, CodegenError> {
         let Some(index) = view["packed_context"].as_u64() else {
@@ -425,6 +427,16 @@ impl<'table> Entry<'_, 'table> {
             return Err(CodegenError::template(
                 "packed call owner does not match its proof",
             ));
+        }
+        if matches!(
+            context.leaf.as_ref(),
+            Some(rumoca_phase_solve::packed_substitution::PackedHostLeaf::SymmetricProduct(_))
+        ) && let Some(plan) = self
+            .private_outputs
+            .and_then(|plans| plans.local_call_result(body, operation))
+        {
+            view["private_packed_result"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         Ok(Some((index, context.owner)))
     }

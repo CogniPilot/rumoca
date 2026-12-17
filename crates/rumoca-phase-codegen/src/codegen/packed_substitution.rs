@@ -17,11 +17,11 @@ pub(super) fn render_leaf(
     plan: &PackedHostLeaf,
     symbol: &str,
 ) -> Result<serde_json::Value, CodegenError> {
-    let (name, source) = match plan {
+    let (name, source, private_result_rows) = match plan {
         PackedHostLeaf::Substitution(substitution) => {
             let name = format!("rmc_packed_substitution_{symbol}");
             let source = render_named(substitution, &name)?;
-            (name, source)
+            (name, source, None)
         }
         PackedHostLeaf::SymmetricProduct(product) => {
             let name = format!("rmc_packed_symmetric_product_{symbol}");
@@ -30,10 +30,15 @@ pub(super) fn render_leaf(
                 product,
                 &name,
             )?;
-            (name, source)
+            (name, source, Some(product.rows()))
         }
     };
-    Ok(serde_json::json!({ "name": name, "source": source, "inputs": plan.real_inputs() }))
+    Ok(serde_json::json!({
+        "name": name,
+        "source": source,
+        "inputs": plan.real_inputs(),
+        "private_result_rows": private_result_rows
+    }))
 }
 
 fn render(
