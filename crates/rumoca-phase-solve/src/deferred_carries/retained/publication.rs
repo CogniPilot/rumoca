@@ -36,14 +36,19 @@ impl Publication {
                     entry.insert(incoming);
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let current = entry.get_mut();
-                    current.yes.merge(incoming.yes);
-                    current.no.merge(incoming.no);
-                    for (arm, other) in current.chain.iter_mut().zip(incoming.chain) {
-                        arm.merge(other);
-                    }
+                    entry.get_mut().merge(incoming);
                 }
             }
+        }
+    }
+}
+
+impl Arms {
+    fn merge(&mut self, other: Self) {
+        self.yes.merge(other.yes);
+        self.no.merge(other.no);
+        for (arm, other) in self.chain.iter_mut().zip(other.chain) {
+            arm.merge(other);
         }
     }
 }
