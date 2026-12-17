@@ -232,13 +232,18 @@ fn retained_branch_publishes_directly_only_after_the_old_matrix_is_dead() {
         source.push_str(&format!(
             r#"
 int main(void) {{
-    double seed[3] = {{8, 9, 10}}, update=1, out[4];
-    const double* args[]={{seed, &update}};
+    double seed[3] = {{8, 9, 10}}, update=1, probe=1, out[4];
+    const double* args[]={{seed, &update, &probe}};
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
     assert(out[0]==2 && out[1]==2 && out[2]==2 && out[3]=={observed});
     update=0;
     assert(rumoca_scalar_pure_0(args,out,NULL)==0);
     assert(out[0]==8 && out[1]==9 && out[2]==10 && out[3]==8);
+    update=1;
+    probe=4;
+    for (size_t k=0;k<4;++k) out[k]=91;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    for (size_t k=0;k<4;++k) assert(out[k]==91);
     assert(seed[0]==8 && seed[1]==9 && seed[2]==10);
     return 0;
 }}
@@ -254,6 +259,7 @@ int main(void) {{
 fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
     let at = span(1820);
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
     let real = SolveValueType::scalar(SolveScalarType::real(profile()));
     let outputs = vec![
         solve::SolvePureCallOutput::result(vector()),
@@ -262,17 +268,18 @@ fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
     solve::SolvePureCallTable::construct(profile(), |table| {
         table.add_owner(
             identity(1820),
-            vec![vector(), boolean],
+            vec![vector(), boolean, integer],
             outputs,
             at,
             |b, input, out| {
                 let seed = b.load(input[0], at)?;
                 let update = b.load(input[1], at)?;
+                let probe = b.load(input[2], at)?;
                 let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
                 let values = b.fold_while(
                     passes(2),
                     &[seed, zero],
-                    &[update],
+                    &[update, probe],
                     at,
                     |r, _, _, _, out| {
                         let more = r.constant(SolveValue::boolean(true), at)?;
@@ -321,7 +328,10 @@ fn direct_result_pass<'a>(
         },
     )?[0];
     let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
-    let sample = after_branch(r, if late_read { old } else { next }, one)?;
+    let probe = r.load(captures[1], at)?;
+    let first = r.compare(SolveCompareOperator::Equal, pass, one, at)?;
+    let index = r.select(first, one, probe, at)?;
+    let sample = after_branch(r, if late_read { old } else { next }, index)?;
     r.store(out[0], next, at)?;
     r.store(out[1], sample, at)
 }
