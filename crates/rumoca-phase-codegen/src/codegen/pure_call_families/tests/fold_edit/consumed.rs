@@ -33,21 +33,14 @@ fn fixture(read_old_value: bool, update: bool, rebind: bool) -> solve::SolvePure
                     &captures,
                     at,
                     |r, carried, inputs, _, out| {
-                        let old = r.load(carried[0], at)?;
-                        let bound = r.load(inputs[0], at)?;
-                        let replace = r.load(inputs[1], at)?;
-                        let probe = r.load(inputs[2], at)?;
-                        let shift = r.load(inputs[3], at)?;
-                        let snapshot = guarded_fold(r, old, bound, shift)?;
-                        let source = if read_old_value { old } else { snapshot };
-                        let next = if update {
-                            publish_update(r, replace, snapshot, rebind)?
-                        } else {
-                            publish(r, replace, snapshot, source)?
-                        };
-                        let sample = sample(r, next, probe, &real)?;
-                        r.store(out[0], next, at)?;
-                        r.store(out[1], sample, at)
+                        fixture_pass(
+                            r,
+                            carried,
+                            inputs,
+                            out,
+                            &real,
+                            (read_old_value, update, rebind),
+                        )
                     },
                 )?;
                 let result = choose(b, captures[1], updated[0], updated[0])?;
@@ -58,6 +51,32 @@ fn fixture(read_old_value: bool, update: bool, rebind: bool) -> solve::SolvePure
         Ok(())
     })
     .unwrap()
+}
+
+fn fixture_pass<'a>(
+    r: &mut TypedProgramBuilder<'a>,
+    carried: &[solve::ProgramSlot<'a>],
+    inputs: &[solve::ProgramSlot<'a>],
+    out: &[solve::ProgramSlot<'a>],
+    real: &SolveValueType,
+    (read_old_value, update, rebind): (bool, bool, bool),
+) -> Result<(), SolveProgramConstructionError> {
+    let at = span(1850);
+    let old = r.load(carried[0], at)?;
+    let bound = r.load(inputs[0], at)?;
+    let replace = r.load(inputs[1], at)?;
+    let probe = r.load(inputs[2], at)?;
+    let shift = r.load(inputs[3], at)?;
+    let snapshot = guarded_fold(r, old, bound, shift)?;
+    let source = if read_old_value { old } else { snapshot };
+    let next = if update {
+        publish_update(r, replace, snapshot, rebind)?
+    } else {
+        publish(r, replace, snapshot, source)?
+    };
+    let sample = sample(r, next, probe, real)?;
+    r.store(out[0], next, at)?;
+    r.store(out[1], sample, at)
 }
 
 fn guarded_fold<'a>(
