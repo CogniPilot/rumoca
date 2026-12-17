@@ -18,6 +18,7 @@ use rumoca_core::{IndexBinderProvenance, SourceId, SourceMap, Span};
 use rumoca_core::{StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_ir_galec::ast as galec;
 use rumoca_ir_galec::package::CheckedAlgorithmBlock;
+use rumoca_ir_solve::{ProgramSlot, SolveProgramConstructionError, TypedProgramBuilder};
 use rumoca_ir_solve::{
     SolveAlgorithmBlock, SolveAlgorithmCodeEntityKind, SolveAlgorithmCodeRef,
     SolveArithmeticProfile, SolveBinaryOperator, SolveBlockSlotDeclaration, SolveFoldHome,
@@ -108,6 +109,33 @@ fn fold_link(operation: &SolveOperation) -> Option<SolveRegisterId> {
     }
 }
 
+/// One inner pass: `w[j + o * (i - 1)] := 0.5 * w[j] + 1`, with `o` and `i`
+/// captured.
+fn inner_pass<'r>(
+    body: &mut TypedProgramBuilder<'r>,
+    carried: &[ProgramSlot<'r>],
+    captures: &[ProgramSlot<'r>],
+    binders: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let profile = profile();
+    let cell = body.load(carried[0], span(7))?;
+    let offset = body.load(captures[0], span(7))?;
+    let i = body.load(captures[1], span(7))?;
+    let j = body.load(binders[0], span(7))?;
+    let one = body.constant(SolveValue::integer(profile, 1).expect("1"), span(8))?;
+    let earlier = body.binary(SolveBinaryOperator::Subtract, i, one, span(8))?;
+    let shift = body.binary(SolveBinaryOperator::Multiply, offset, earlier, span(8))?;
+    let at = body.binary(SolveBinaryOperator::Add, j, shift, span(8))?;
+    let here = body.project_element_dynamic(cell, &[j], span(9))?;
+    let half = body.constant(SolveValue::real(profile, 0.5), span(9))?;
+    let unit = body.constant(SolveValue::real(profile, 1.0), span(9))?;
+    let scaled = body.binary(SolveBinaryOperator::Multiply, half, here, span(9))?;
+    let value = body.binary(SolveBinaryOperator::Add, scaled, unit, span(9))?;
+    let updated = body.update_element(cell, value, &[at], span(10))?;
+    body.store(outputs[0], updated, span(10))
+}
+
 /// `w := v; for i in 1:3 loop for j in 1:4 loop w[j + o * (i - 1)] :=
 /// 0.5 * w[j] + 1 end for end for; y := w; n := n + 1`, with both folds'
 /// carry homes offered when `homed`.
@@ -173,32 +201,7 @@ fn nest_block(homed: bool) -> SolveAlgorithmBlock {
                         &[old],
                         &[offset, i],
                         span(6),
-                        |body, carried, captures, binders, outputs| {
-                            let cell = body.load(carried[0], span(7))?;
-                            let offset = body.load(captures[0], span(7))?;
-                            let i = body.load(captures[1], span(7))?;
-                            let j = body.load(binders[0], span(7))?;
-                            let one = body
-                                .constant(SolveValue::integer(profile, 1).expect("1"), span(8))?;
-                            let earlier =
-                                body.binary(SolveBinaryOperator::Subtract, i, one, span(8))?;
-                            let shift = body.binary(
-                                SolveBinaryOperator::Multiply,
-                                offset,
-                                earlier,
-                                span(8),
-                            )?;
-                            let at = body.binary(SolveBinaryOperator::Add, j, shift, span(8))?;
-                            let here = body.project_element_dynamic(cell, &[j], span(9))?;
-                            let half = body.constant(SolveValue::real(profile, 0.5), span(9))?;
-                            let unit = body.constant(SolveValue::real(profile, 1.0), span(9))?;
-                            let scaled =
-                                body.binary(SolveBinaryOperator::Multiply, half, here, span(9))?;
-                            let value =
-                                body.binary(SolveBinaryOperator::Add, scaled, unit, span(9))?;
-                            let updated = body.update_element(cell, value, &[at], span(10))?;
-                            body.store(outputs[0], updated, span(10))
-                        },
+                        inner_pass,
                     )?;
                     if homed {
                         region.retain_fold_homes(|body| offered(body, update_link));
