@@ -1,6 +1,9 @@
 //! Reuse privately owned result storage at the proved producer.
 
+mod early_publication;
 mod in_place;
+
+pub use early_publication::{EarlyFoldOutputs, PublishedFoldOutputs};
 
 pub use in_place::InPlaceCarry;
 
@@ -45,6 +48,7 @@ pub struct PrivateStagedOutputs<'a> {
     updates: BTreeMap<usize, BoundUpdates>,
     transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
     in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
+    early_outputs: BTreeMap<usize, BTreeMap<usize, EarlyFoldOutputs>>,
     local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
     direct_fold_edits: BTreeMap<usize, BTreeMap<usize, Vec<SolveFoldEdit>>>,
     source: PhantomData<&'a TypedProgram>,
@@ -76,6 +80,16 @@ impl<'a> PrivateStagedOutputs<'a> {
         operation: usize,
     ) -> Option<&StagedCallOutput> {
         self.transitions
+            .get(&std::ptr::from_ref(parent).addr())?
+            .get(&operation)
+    }
+
+    pub fn early_outputs(
+        &self,
+        parent: &TypedProgram,
+        operation: usize,
+    ) -> Option<&EarlyFoldOutputs> {
+        self.early_outputs
             .get(&std::ptr::from_ref(parent).addr())?
             .get(&operation)
     }
@@ -128,6 +142,15 @@ impl SolveVisitor for Collector<'_, '_> {
         let edits = direct_fold_edits(program);
         if !edits.is_empty() {
             self.0.direct_fold_edits.insert(key, edits);
+        }
+        let early: BTreeMap<_, _> = program
+            .operations()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, _)| Some((index, early_publication::prepare(program, index)?)))
+            .collect();
+        if !early.is_empty() {
+            self.0.early_outputs.insert(key, early);
         }
         let folds = program
             .operations()

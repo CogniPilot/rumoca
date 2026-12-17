@@ -15,6 +15,12 @@ pub struct RetainedFold {
     transition: Region,
 }
 
+impl RetainedFold {
+    pub fn carries(&self) -> &[usize] {
+        &self.carries
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct Region {
     results: Vec<ResultSlot>,

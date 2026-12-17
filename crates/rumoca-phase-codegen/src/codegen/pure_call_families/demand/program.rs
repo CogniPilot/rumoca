@@ -437,6 +437,18 @@ impl<'table> Entry<'_, 'table> {
         let Some(plans) = self.private_outputs else {
             return Ok(());
         };
+        if let Some(plan) = plans.early_outputs(parent, index) {
+            let retained = self
+                .deferred
+                .and_then(|plans| plans.private_staged_host(parent))
+                .and_then(|plan| plan.retained().get(&index))
+                .map_or(&[][..], |plan| plan.carries());
+            if let Some(publication) = plan.publishing(retained) {
+                view["transition"]["body"]["early_fold_outputs"] =
+                    serde_json::to_value(publication)
+                        .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
+        }
         if let Some(plan) = plans.fold_output(parent, index) {
             let transition = &mut view["transition"]["body"];
             transition["private_staged_call_output"] = serde_json::to_value(plan)

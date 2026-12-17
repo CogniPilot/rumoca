@@ -479,15 +479,16 @@ size_t map_point=0;
 {% endif -%}
 {%- endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none, bound_seed=none, already_published=none) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false, bound_outputs=false, checked_span=false, retention=none, staged_call_output=none, bound_seed=none, already_published=none, early_fold_outputs=none, staged_values=false) -%}
 {% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set abi = "device" if device else "fold_edit" if carries else "bound_output" if bound_outputs else "private_output" if private_outputs else "private_staged_host" -%}
 {% set private_outputs = private_outputs or bound_outputs -%}
 {% set identity_aliases = program.identity_aliases|default(none) -%}
 {% set bound_updates = program.bound_updates|default(none) if bound_outputs and not device and not carries else none -%}
-{% if not staged_call_output and not device and not carries and not retention -%}
+{% if not staged_call_output and not device and not carries and not retention and not staged_values -%}
 {% set staged_call_output = program.private_staged_call_output|default(none) -%}
 {% endif -%}
+{% set early_fold_outputs = early_fold_outputs if not staged_call_output and not identity_aliases else none -%}
 {% set carry_abis = program.fold_carry_abis|default({}) -%}
 {% set carry_plan = carry_abis[abi]|default({}) -%}
 {% set carry_views = carry_plan.registers|default([]) -%}
@@ -500,8 +501,8 @@ size_t map_point=0;
 {% set retained_stores = retention.stores if retention else {} -%}
 {% set retained_outputs = retention.outputs if retention else {} -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
-{% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
-{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs else [] -%}
+{% if not private_outputs or staged_values %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
+{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs and not staged_values else [] -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
 {% set edited_stores = (carries + publications)|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
@@ -555,25 +556,27 @@ size_t map_point=0;
 {#- Ordinary arms without an unread mask receive a register for every result.
     A forwarded caller output uses the staged ABI of the selected arm. -#}
 {% set forwards = staged_call_output and staged_call_output.operation == loop.index0 -%}
-{% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards -%}
+{% set stage_arms = early_fold_outputs and loop.index0 in early_fold_outputs.staged_producers -%}
+{% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards and not stage_arms -%}
 {% set retain_yes = route.region if route and route.when_true else none -%}
 {% set retain_no = route.region if route and not route.when_true else none -%}
 {% set seeds_carry = in_place and in_place.prepare == loop.index0 -%}
 {% set seed_update = in_place.first_update if seeds_carry else none -%}
 {% set completed_carry = {"store": in_place.completed_store, "output": staged_call_output.child_output} if in_place and forwards else none -%}
 {% set unchanged_carry = {"store": in_place.unchanged_store, "output": in_place.prepare_output} if seeds_carry else none -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes, bound_seed=seed_update, already_published=completed_carry) -}}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes, bound_seed=seed_update, already_published=completed_carry, staged_values=stage_arms) -}}
 {% for arm in conditional.else_ifs|default([]) -%}
 {{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
 {{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace, bound_outputs=bound) -}}
 {% endfor -%}
-{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no, already_published=unchanged_carry) -}}
+{{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no, already_published=unchanged_carry, staged_values=stage_arms) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% elif op.operation == "fold" and op.packed_accumulation is undefined -%}
 {% set keep = retained_folds[loop.index0|string]|default(none) -%}
 {% set retain_transition = keep.transition if keep else none -%}
-{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace, checked_span=loop.index0|string in limits and limits[loop.index0|string].span is not none, retention=retain_transition) -}}
+{% set early = op.transition.body.early_fold_outputs|default(none) if abi == "private_staged_host" and not retention and not identity_aliases and not staged_call_output else none -%}
+{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace, checked_span=loop.index0|string in limits and limits[loop.index0|string].span is not none, retention=retain_transition, early_fold_outputs=early) -}}
 {% if op.continuation and loop.index0|string not in limits -%}
 {{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% endif -%}
@@ -634,6 +637,8 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string], width) -}}
 {% elif id|string in unused_literals -%}
+{% elif early_fold_outputs and id|string in early_fold_outputs.registers -%}
+{{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ early_fold_outputs.registers[id|string] }}], {{ ctype(ty) }})))
 {% elif identity_aliases and id|string in identity_aliases -%}
 {{ "\n" }}#define r{{ id }} r{{ identity_aliases[id|string] }}
 {% elif bound_updates and id|string in bound_updates.homes -%}
@@ -706,7 +711,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not slot.omitted|default(false) and not (staged_call_output and output.index == staged_call_output.caller_output) and not (already_published and output.index == already_published.output) -%}
+{% if not slot.omitted|default(false) and not (staged_call_output and output.index == staged_call_output.caller_output) and not (already_published and output.index == already_published.output) and not (early_fold_outputs and output.index in early_fold_outputs.published) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
 {% set retained_output = retained_outputs[output.index|string]|default(none) -%}
 {% if publication and publication not in bound_tensors -%}
@@ -719,6 +724,11 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% endif -%}
 {% endfor -%}
 return 0;
+{% if early_fold_outputs -%}
+{% for id in early_fold_outputs.registers -%}
+#undef r{{ id }}
+{% endfor -%}
+{% endif -%}
 {% if identity_aliases -%}
 {% for id in identity_aliases -%}
 #undef r{{ id }}

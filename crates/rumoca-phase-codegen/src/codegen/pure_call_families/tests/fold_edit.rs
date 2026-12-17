@@ -5,6 +5,7 @@ mod coexisting;
 mod cursor;
 mod deferred_seed;
 mod direct;
+mod early_publication;
 mod grouped_prefix;
 mod integer_deployment;
 mod limits;

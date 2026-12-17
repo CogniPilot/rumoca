@@ -2,7 +2,10 @@
 
 mod private;
 
-pub use private::{BoundUpdates, InPlaceCarry, LocalCallResult, PrivateStagedOutputs};
+pub use private::{
+    BoundUpdates, EarlyFoldOutputs, InPlaceCarry, LocalCallResult, PrivateStagedOutputs,
+    PublishedFoldOutputs,
+};
 
 use std::collections::HashSet;
 
