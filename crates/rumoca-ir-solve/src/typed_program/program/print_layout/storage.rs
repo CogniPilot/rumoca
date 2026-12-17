@@ -41,6 +41,10 @@ impl Serialize for ReadState {
 /// the carry back to itself.
 type UnchangedStores = Box<[Option<usize>]>;
 
+/// For one fold, the inner folds of its transition whose seed is a carry
+/// kept in its own storage, as (transition operation, carry).
+type SeededFolds = Box<[(usize, usize)]>;
+
 /// The storage decisions of one program, by the field names a printer reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::typed_program::program) struct StorageLayout {
@@ -77,7 +81,7 @@ pub(in crate::typed_program::program) struct StorageLayout {
     /// transition seeded from the carry in the carry's own storage, as
     /// (transition operation, carry): their seed copy is not printed (see
     /// [`fold_home`]).
-    fold_transition_seeded: Box<[Option<Box<[(usize, usize)]>>]>,
+    fold_transition_seeded: Box<[Option<SeededFolds>]>,
     /// Per operation: for a fold, per binder axis, whether the binder is a C
     /// local of the fold's own scope instead of a frame member (see
     /// [`fold_binder_local`]).
