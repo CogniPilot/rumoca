@@ -185,4 +185,11 @@ int main(void) {
 "#,
     );
     super::super::assertion_carrier::compile_and_execute_with_flags(&source, &[]);
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("avx") {
+        super::super::assertion_carrier::compile_and_execute_with_flags(
+            &source,
+            &["-mavx", "-mno-fma"],
+        );
+    }
 }

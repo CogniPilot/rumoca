@@ -74,8 +74,24 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {
 const size_t groups = (size_t)r{{ plan.arguments[2] }}[0];
 const bool starts_at_zero = r{{ plan.arguments[3] }}[0];
-double lanes[{{ plan.lanes }}] = {0.0};
 size_t group = 0;
+#ifdef RMC_GROUPED_PREFIX_AVX
+const double* left = r{{ plan.arguments[0] }};
+const double* right = r{{ plan.arguments[1] }};
+__m256d lanes = _mm256_setzero_pd();
+if (groups && !starts_at_zero) {
+lanes = _mm256_mul_pd(_mm256_loadu_pd(left), _mm256_loadu_pd(right));
+group = 1;
+}
+for (; group < groups; ++group) {
+const size_t first = {{ plan.lanes }} * group;
+const __m256d products = _mm256_mul_pd(_mm256_loadu_pd(left + first), _mm256_loadu_pd(right + first));
+lanes = _mm256_add_pd(lanes, products);
+}
+const __m128d pairs = _mm_add_pd(_mm256_castpd256_pd128(lanes), _mm256_extractf128_pd(lanes, 1));
+r{{ plan.destinations[0] }}[0] = _mm_cvtsd_f64(_mm_add_sd(pairs, _mm_unpackhi_pd(pairs, pairs)));
+#else
+double lanes[{{ plan.lanes }}] = {0.0};
 if (groups && !starts_at_zero) {
 {% for lane in range(plan.lanes) -%}
 lanes[{{ lane }}] = r{{ plan.arguments[0] }}[{{ lane }}] * r{{ plan.arguments[1] }}[{{ lane }}];
@@ -89,6 +105,7 @@ lanes[{{ lane }}] += r{{ plan.arguments[0] }}[first + {{ lane }}] * r{{ plan.arg
 {% endfor -%}
 }
 r{{ plan.destinations[0] }}[0] = (lanes[0] + lanes[2]) + (lanes[1] + lanes[3]);
+#endif
 {% for destination in plan.destinations[1:] -%}
 r{{ destination }}[0] = true;
 {% endfor -%}
@@ -743,6 +760,13 @@ if (!out) return 1;
 {%- macro functions(table, directional=[], device=false, workspace=false) -%}
 {{ workspace_abi() -}}
 {{ output_alignment() -}}
+{% if not device and table.owners|length > 0 -%}
+/* The selected AVX profile has distinct multiply and add instructions. */
+#if defined(__AVX__) && !defined(__FMA__) && !defined(__FAST_MATH__)
+#include <immintrin.h>
+#define RMC_GROUPED_PREFIX_AVX
+#endif
+{% endif -%}
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
@@ -773,6 +797,9 @@ __attribute__((unused))
 {% for owner in table.owners %}{{ owner_definition(owner, "", device, workspace) -}}{% endfor %}
 {% for owner in directional %}{{ owner_definition(owner, "directional_", device, workspace) -}}{% endfor %}
 #undef RMC_TYPED_OUTPUT
+{% if not device and table.owners|length > 0 -%}
+#undef RMC_GROUPED_PREFIX_AVX
+{% endif -%}
 {% endmacro %}
 
 {#- The wrapper declarations every program translation unit includes. -#}
