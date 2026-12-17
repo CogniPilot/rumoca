@@ -363,6 +363,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 | SOLVE-C117 | Solve lowering may omit an assertion-only observation when its exact owner proves successful execution for every admissible typed input and every predicate publishes true. Checked nonrecursive call frames follow structural Integer and Boolean literals through exact compact loop passes and both reachable conditional arms. Each unsupported operation keeps its existing checked fault classification. A failed or unknown check, unsupported effect, or exhausted proof budget retains the observation. Omission also requires direct total argument production and a Binary64 Real-only scalar boundary. Parameter starts and runtime state are unknown values to the proof. The ordinary value invocation remains in the value program. | `typed_program/call/static_assertions.rs`, `lower/scalar/call_scoped_actions.rs` |
 | SOLVE-C118 | Each array placement in a checked typed host frame may carry a cumulative local byte requirement. Solve orders private declarations by increasing width with stable ties, charging each declaration its full cell width even when workspace ranges overlap in different lifetimes. A deployment may use a private automatic array where its per-invocation tensor allowance covers that requirement. Other declarations retain their checked workspace offsets. Borrows, shared roots, caller-owned destinations and the child frame boundary retain their existing contracts. | Bounds the additional local tensor payload independently of the machine stack layout |
 
+### Immutable host storage
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C136 | A portable host can give a Real tensor static storage when its sole private definition fills it with literal positive zero, including an exact widening of a uniform Integer zero tensor, and every reader borrows it as a call or conditional argument. A writable, shared, or loop-carried tensor retains local storage. Solve issues the static placements and the constructors they replace. A negative zero is never represented by a positive-zero C initializer. | `rumoca-phase-solve` `staged_outputs/private/uniform_zeros.rs` |
+
 ### Grouped prefix products
 
 | Rule | Contract | Owner |

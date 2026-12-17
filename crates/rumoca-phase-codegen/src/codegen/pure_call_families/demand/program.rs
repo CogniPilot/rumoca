@@ -337,6 +337,7 @@ impl<'table> Entry<'_, 'table> {
         }
         self.attach_bound_updates(body, view)?;
         self.attach_direct_fold_edits(body, view)?;
+        self.attach_uniform_zeros(body, view)?;
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);
         view["integer_frame"] = serde_json::to_value(frame)
@@ -439,6 +440,21 @@ impl<'table> Entry<'_, 'table> {
                 view["print"]["fold_edits"][operation.to_string()] = serde_json::to_value(edits)
                     .map_err(|error| CodegenError::template(error.to_string()))?;
             }
+        }
+        Ok(())
+    }
+
+    fn attach_uniform_zeros(
+        &self,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+    ) -> Result<(), CodegenError> {
+        if let Some(zeros) = self
+            .private_outputs
+            .and_then(|plans| plans.uniform_zeros(body))
+        {
+            view["uniform_zeros"] = serde_json::to_value(zeros)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         Ok(())
     }

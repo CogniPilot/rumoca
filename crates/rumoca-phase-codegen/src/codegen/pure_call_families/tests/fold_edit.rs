@@ -16,6 +16,7 @@ mod panel_storage;
 mod projection;
 mod retained;
 mod tensor_publication;
+mod zero_storage;
 
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {
