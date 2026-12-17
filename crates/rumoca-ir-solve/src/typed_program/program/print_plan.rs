@@ -8,6 +8,7 @@
 //! item naming the audit ledger row that owns its remaining printer decision.
 
 mod fold_edit;
+pub use fold_edit::FoldEdit;
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
@@ -279,6 +280,13 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// The checked edit interfaces for every operation with a fold edit.
+    pub fn fold_edit_plans(&self) -> impl Iterator<Item = (usize, &[fold_edit::FoldEdit])> {
+        self.fold_edits
+            .iter()
+            .map(|(&operation, edits)| (operation, edits.as_slice()))
+    }
+
     /// The original store of a tensor that can publish from stable backing
     /// storage in the staged output ABI.
     #[must_use]

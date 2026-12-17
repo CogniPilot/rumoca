@@ -9,9 +9,9 @@ use std::convert::Infallible;
 use std::marker::PhantomData;
 
 use rumoca_ir_solve::{
-    SolveOperation as Op, SolvePureCallTable, SolveRegisterHome as Home, SolveRegisterId as Reg,
-    SolveRegisterPlacement, SolveStorageClass as Storage, SolveVisitor, TypedProgram,
-    walk_typed_program,
+    SolveFoldEdit, SolveOperation as Op, SolvePureCallTable, SolveRegisterHome as Home,
+    SolveRegisterId as Reg, SolveRegisterPlacement, SolveStorageClass as Storage, SolveVisitor,
+    TypedProgram, walk_typed_program,
 };
 use serde::Serialize;
 
@@ -46,6 +46,7 @@ pub struct PrivateStagedOutputs<'a> {
     transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
     in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
     local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
+    direct_fold_edits: BTreeMap<usize, BTreeMap<usize, Vec<SolveFoldEdit>>>,
     source: PhantomData<&'a TypedProgram>,
 }
 
@@ -96,6 +97,14 @@ impl<'a> PrivateStagedOutputs<'a> {
             .get(&operation)
             .copied()
     }
+
+    /// The branch edits that can use the calling fold's private carry.
+    pub fn direct_fold_edits(
+        &self,
+        body: &TypedProgram,
+    ) -> Option<&BTreeMap<usize, Vec<SolveFoldEdit>>> {
+        self.direct_fold_edits.get(&std::ptr::from_ref(body).addr())
+    }
 }
 
 // Only the constructors can populate plans. The walk follows regions owned
@@ -115,6 +124,10 @@ impl SolveVisitor for Collector<'_, '_> {
         let calls = local_call_results(program, self.0.updates.get(&key));
         if !calls.is_empty() {
             self.0.local_call_results.insert(key, calls);
+        }
+        let edits = direct_fold_edits(program);
+        if !edits.is_empty() {
+            self.0.direct_fold_edits.insert(key, edits);
         }
         let folds = program
             .operations()
@@ -146,6 +159,21 @@ impl SolveVisitor for Collector<'_, '_> {
         }
         Ok(())
     }
+}
+
+fn direct_fold_edits(body: &TypedProgram) -> BTreeMap<usize, Vec<SolveFoldEdit>> {
+    body.print_plan()
+        .fold_edit_plans()
+        .filter_map(|(operation, edits)| {
+            let mut replacement = None;
+            for (index, original) in edits.iter().enumerate() {
+                if let Some(direct) = original.direct_branch() {
+                    replacement.get_or_insert_with(|| edits.to_vec())[index] = direct;
+                }
+            }
+            replacement.map(|edits| (operation, edits))
+        })
+        .collect()
 }
 
 fn local_call_results(

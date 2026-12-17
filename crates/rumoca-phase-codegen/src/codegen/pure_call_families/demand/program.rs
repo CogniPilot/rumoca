@@ -300,6 +300,7 @@ impl<'table> Entry<'_, 'table> {
             view["fold_carry_abis"] = serde_json::json!({ "private_staged_host": carries });
         }
         self.attach_bound_updates(body, view)?;
+        self.attach_direct_fold_edits(body, view)?;
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);
         view["integer_frame"] = serde_json::to_value(frame)
@@ -382,6 +383,23 @@ impl<'table> Entry<'_, 'table> {
         {
             view["bound_updates"] = serde_json::to_value(plan)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn attach_direct_fold_edits(
+        &self,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+    ) -> Result<(), CodegenError> {
+        if let Some(plans) = self
+            .private_outputs
+            .and_then(|plans| plans.direct_fold_edits(body))
+        {
+            for (operation, edits) in plans {
+                view["print"]["fold_edits"][operation.to_string()] = serde_json::to_value(edits)
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
         }
         Ok(())
     }

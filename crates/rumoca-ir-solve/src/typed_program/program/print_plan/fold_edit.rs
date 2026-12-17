@@ -13,7 +13,7 @@ mod direct;
 mod updates;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct FoldEdit {
+pub struct FoldEdit {
     output: usize,
     slot: usize,
     store: usize,
@@ -21,14 +21,9 @@ pub(super) struct FoldEdit {
     producer: usize,
     capacity: u32,
     change: Change,
-    /// For sparse updates of a whole carry: the chain Solve lowering issued
-    /// as this carry's home ([`super::super::SolveFoldHome`]), when it is
-    /// also the Direct trace of the output write to the carried input, so
-    /// the transition consumes the carry's last read before it writes.
-    /// Sparse consumers keep their replacement log; a target that runs the
-    /// transition on the carry's own cells may keep the carry there instead
-    /// (see [`Self::direct_carry`]). Not part of the serialized plan, whose
-    /// consumers read only `change`.
+    /// A checked direct trace for a sparse edit. An update must also match
+    /// the home issued by Solve lowering. A branch retains this trace when
+    /// both arms consume the same private carry or leave it unchanged.
     #[serde(skip)]
     home: Option<direct::Trace>,
 }
@@ -46,6 +41,24 @@ enum Change {
 }
 
 impl FoldEdit {
+    /// The checked whole-carry interface for a sparse branch, if available.
+    #[must_use]
+    pub fn direct_branch(&self) -> Option<Self> {
+        if !matches!(self.change, Change::Branch { .. }) {
+            return None;
+        }
+        Some(Self {
+            output: self.output,
+            slot: self.slot,
+            store: self.store,
+            result: self.result,
+            producer: self.producer,
+            capacity: 1,
+            change: Change::Direct(self.home.clone()?),
+            home: None,
+        })
+    }
+
     pub(super) fn arms(&self, operation: usize) -> Option<[&Self; 2]> {
         match &self.change {
             Change::Branch { yes, no } if self.producer == operation => Some([yes, no]),
@@ -121,12 +134,16 @@ fn region(
 ) -> Option<FoldEdit> {
     let output_write = OutputWrite::find(program, uses, output)?;
     let change = change(program, uses, &output_write, inputs, whole_carry_abi)?;
-    let home = issued
-        .filter(|_| matches!(change, Change::Updates(_)))
-        .and_then(|issued| {
+    let home = match &change {
+        Change::Branch { .. } => {
+            whole_carry_trace(program, uses, &output_write, inputs, whole_carry_abi)
+        }
+        Change::Updates(_) => issued.and_then(|issued| {
             whole_carry_trace(program, uses, &output_write, inputs, whole_carry_abi)
                 .filter(|trace| traces(trace, issued))
-        });
+        }),
+        _ => None,
+    };
     let mut edit = output_write.edit(change);
     edit.home = home;
     Some(edit)

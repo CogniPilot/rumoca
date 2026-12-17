@@ -251,6 +251,111 @@ int main(void) {
     assert(memcmp(right,(double[]){11,13,17,19},sizeof(right))==0);
     return 0;
 }
+
+"#,
+    );
+    super::super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}
+
+fn sparse_branch_owner(table: &mut Builder, last: i64, late_read: bool) -> Owner {
+    let real = solve::SolveScalarType::real(profile());
+    let array = solve::SolveValueType::tensor(real, vec![4]).unwrap();
+    let scalar = solve::SolveValueType::scalar(real);
+    table.add_owner(
+        identity(1700 + 2 * last as u64 + u64::from(late_read)),
+        vec![array.clone()],
+        vec![
+            solve::SolvePureCallOutput::result(array.clone()),
+            solve::SolvePureCallOutput::result(scalar),
+        ],
+        span(51),
+        |b, inputs, outputs| {
+            let initial = b.load(inputs[0], span(52))?;
+            let zero = b.constant(solve::SolveValue::real(profile(), 0.0), span(53))?;
+            let result = b.fold(
+                domain(1, last),
+                &[initial, zero],
+                &[],
+                span(54),
+                |b, carries, _, binders, out| {
+                    let old = b.load(carries[0], span(55))?;
+                    let index = b.load(binders[0], span(56))?;
+                    let two = integer(b, 2)?;
+                    let active =
+                        b.compare(solve::SolveCompareOperator::NotEqual, index, two, span(57))?;
+                    let next = b.conditional(
+                        active,
+                        &[old, index],
+                        vec![array],
+                        span(58),
+                        |b, captures, out| {
+                            let old = b.load(captures[0], span(59))?;
+                            let index = b.load(captures[1], span(60))?;
+                            let next = update(b, old, index, 9.0)?;
+                            b.store(out[0], next, span(61))
+                        },
+                        |b, captures, out| {
+                            let old = b.load(captures[0], span(62))?;
+                            b.store(out[0], old, span(63))
+                        },
+                    )?;
+                    let observed = if late_read {
+                        b.project_element_dynamic(old, &[index], span(64))?
+                    } else {
+                        b.load(carries[1], span(65))?
+                    };
+                    b.store(out[0], next[0], span(66))?;
+                    b.store(out[1], observed, span(67))
+                },
+            )?;
+            b.store(outputs[0], result[0], span(68))?;
+            b.store(outputs[1], result[1], span(69))
+        },
+    )
+}
+
+#[test]
+fn sparse_branch_writes_private_carry_when_no_old_read_survives() {
+    let table = solve::SolvePureCallTable::construct(profile(), |b| {
+        sparse_branch_owner(b, 4, false)?;
+        sparse_branch_owner(b, 5, false)?;
+        sparse_branch_owner(b, 4, true)?;
+        Ok(())
+    })
+    .unwrap();
+    let plans = rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(&table);
+    for (owner, direct) in table.owners().iter().zip([true, true, false]) {
+        assert_eq!(plans.direct_fold_edits(owner.body()).is_some(), direct);
+    }
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("sparse_branch_storage", EMIT).unwrap();
+    let mut source = env
+        .get_template("sparse_branch_storage")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert_eq!(source.matches("delta->index=index").count(), 1);
+    source.push_str(
+        r#"
+int main(void) {
+    double original[]={2,3,5,7}, out[5];
+    const double* args[]={original};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){9,3,9,9,0},sizeof(out))==0);
+    assert(rumoca_scalar_pure_1(args,out,NULL)==1);
+    assert(memcmp(out,(double[]){9,3,9,9,0},sizeof(out))==0);
+    assert(rumoca_scalar_pure_2(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){9,3,9,9,7},sizeof(out))==0);
+    assert(memcmp(original,(double[]){2,3,5,7},sizeof(original))==0);
+    return 0;
+}
 "#,
     );
     super::super::super::assertion_carrier::compile_and_execute_with_flags(
