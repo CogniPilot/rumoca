@@ -114,9 +114,14 @@ fn child(body: &TypedProgram, output: usize, argument: usize) -> Option<(Publica
         publication.already_published(result);
         return Some((publication, true));
     }
-    (!body
-        .operations()
+    // A checked read-only load only names the incoming address. It can be
+    // present in an unpruned arm even when nothing reads through that view.
+    body.operations()
         .iter()
-        .any(|entry| reader.reads(entry.operation())))
-    .then(|| (Publication::default(), false))
+        .all(|entry| {
+            let operation = entry.operation();
+            matches!(operation, Op::Load { destination, .. } if reader.register(*destination))
+                || !reader.reads(operation)
+        })
+        .then(|| (Publication::default(), false))
 }
