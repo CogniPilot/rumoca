@@ -368,6 +368,7 @@ pub struct SolvePureCallDirectionalSite {
 pub struct SolvePureCallSite {
     proof_issuer: Arc<()>,
     quaternion: Option<BodyQuaternionKinematics>,
+    source_assertion_flow: bool,
     dependencies: Arc<[Box<[SolveCallDependency]>]>,
     execution_reads: Arc<ExecutionReads>,
     projections: Option<Arc<ValueProjections>>,
@@ -393,6 +394,7 @@ impl PartialEq for SolvePureCallDirectionalSite {
 impl PartialEq for SolvePureCallSite {
     fn eq(&self, other: &Self) -> bool {
         self.quaternion == other.quaternion
+            && self.source_assertion_flow == other.source_assertion_flow
             && self.owner == other.owner
             && shared_slice_eq(&self.dependencies, &other.dependencies)
             && self.execution_reads == other.execution_reads
@@ -405,6 +407,12 @@ impl PartialEq for SolvePureCallSite {
 }
 
 impl SolvePureCallSite {
+    /// Whether this owner issued complete source-positioned assertion flow.
+    #[must_use]
+    pub const fn has_source_assertion_flow(&self) -> bool {
+        self.source_assertion_flow
+    }
+
     pub(crate) fn proof_issuer(&self) -> &Arc<()> {
         &self.proof_issuer
     }
@@ -793,6 +801,7 @@ impl SolvePureCallOwner {
         SolvePureCallSite {
             proof_issuer: self.proof_issuer.clone(),
             quaternion: self.quaternion,
+            source_assertion_flow: self.assertion_flow.is_some(),
             dependencies: self.dependencies.clone(),
             execution_reads: self.execution_reads.clone(),
             projections: self.projections.clone(),
@@ -989,6 +998,7 @@ impl SolvePureCallTable {
                 && owner.projections == site.projections
                 && owner.affinity == site.affinity
                 && owner.quaternion == site.quaternion
+                && owner.assertion_flow.is_some() == site.source_assertion_flow
                 && shared_slice_eq(&owner.inputs, &site.inputs)
                 && shared_slice_eq(&owner.outputs, &site.outputs)
                 && match (owner.directional.as_ref(), site.directional.as_deref()) {

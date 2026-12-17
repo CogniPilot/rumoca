@@ -150,8 +150,10 @@ impl PlanRegionValue {
     }
 
     fn with_targets(self, targets: Vec<Option<Box<[usize]>>>) -> PlanRegionWithTargets {
+        let demands = rumoca_phase_solve::status_call_demands::scalar_demands(self.ops());
         PlanRegionWithTargets {
-            boolean_calls: solve::ScalarBooleanCall::in_program(self.ops()),
+            boolean_calls: solve::ScalarBooleanCall::with_demands(self.ops(), &demands),
+            call_demands: super::scalar_program_plan::scalar_call_symbols(demands),
             passed: solve::passed_pure_call_inputs(self.ops()),
             region: self,
             targets: Arc::new(targets),
@@ -164,6 +166,7 @@ struct PlanRegionWithTargets {
     region: PlanRegionValue,
     targets: Arc<Vec<Option<Box<[usize]>>>>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    call_demands: std::collections::BTreeMap<usize, String>,
     passed: Vec<solve::PassedCallInput>,
 }
 
@@ -233,6 +236,11 @@ impl Object for PlanRegionOpValue {
                 .boolean_calls
                 .get(&self.index)
                 .map(super::pure_call_families::scalar_boolean_call_value),
+            "call_demand" => self
+                .region
+                .call_demands
+                .get(&self.index)
+                .map(|suffix| Value::from(suffix.as_str())),
             "passed_away" => Some(Value::from(
                 self.region
                     .passed

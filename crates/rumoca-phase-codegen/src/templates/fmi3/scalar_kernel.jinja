@@ -196,12 +196,9 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- set demand = op.call_demand|default(none) %}
-{%- if op.call_value_demand is defined and fmi_scalar_value_demand is defined %}
-{%- set demand = fmi_scalar_value_demand(op.owner, op.call_value_demand) or demand %}
-{%- endif %}
 {%- if demand and pure_call_variants is defined and pure_call_variants[callee ~ demand] is defined %}{% set callee = callee ~ demand %}{% endif -%}
 {%- if op.boolean_call is defined and fmi_bound_scalar_callee is defined %}
-{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call, demand) %}
+{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
 {%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
 {%- endif -%}
 {%- if not device and op.packed_call is defined and fmi_packed_scalar_callee is defined %}

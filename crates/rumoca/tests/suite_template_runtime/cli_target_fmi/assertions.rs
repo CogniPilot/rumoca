@@ -727,9 +727,15 @@ model RefreshAssertion
     @FUNCTION_ASSERTION@
     y := 1 / x;
   end reciprocal;
+  function relay
+    input Real x;
+    output Real y;
+  algorithm
+    y := reciprocal(x);
+  end relay;
   input Real x = 1;
   input Real z = 1;
-  output Real y = reciprocal(x);
+  output Real y = @CALL@(x);
   @DECLARATION@
 equation
   @EQUATION@
@@ -737,6 +743,7 @@ end RefreshAssertion;
 "#;
     let cases = [
         ("covered", "", "", "", 1),
+        ("nested", "", "", "", 1),
         ("distinct", "", "output Real w;", "w = reciprocal(z);", 2),
         (
             "independent",
@@ -757,6 +764,14 @@ end RefreshAssertion;
     for (case, function_assertion, declaration, equation, covered_programs) in cases {
         let source = SOURCE
             .replace("@FUNCTION_ASSERTION@", function_assertion)
+            .replace(
+                "@CALL@",
+                if case == "nested" {
+                    "relay"
+                } else {
+                    "reciprocal"
+                },
+            )
             .replace("@DECLARATION@", declaration)
             .replace("@EQUATION@", equation);
         let compiled = rumoca::Compiler::new()
@@ -767,15 +782,8 @@ end RefreshAssertion;
         let fmu = build_named_fmu(&case_root, &compiled, "fmi3", "RefreshAssertion");
         let code = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
         assert_public_refresh_coverage(&code, covered_programs, case);
-        if case == "covered" {
-            let assignments = fs::read_to_string(fmu.root.join("sources/rmc_assign.c")).unwrap();
-            let results = assignments
-                .lines()
-                .find_map(|line| line.split_once("status=rumoca_scalar_pure_"))
-                .and_then(|(_, call)| call.split_once("_reads_"))
-                .and_then(|(_, results)| results.split_once('('))
-                .map(|(results, _)| results);
-            assert_eq!(results, Some("0"), "{assignments}");
+        if case == "covered" || case == "nested" {
+            assert_value_only_entry(&fmu.root, case == "nested");
         }
         let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
         let reference = |name| {
@@ -813,6 +821,38 @@ end RefreshAssertion;
         );
         checked_output(&mut Command::new(binary), case);
     }
+}
+
+fn assert_value_only_entry(root: &Path, nested: bool) {
+    let assignments = fs::read_to_string(root.join("sources/rmc_assign.c")).unwrap();
+    let entry = assignments
+        .lines()
+        .find_map(|line| line.split_once("status=rumoca_scalar_pure_"))
+        .and_then(|(_, call)| call.split_once('('))
+        .map(|(entry, _)| entry)
+        .unwrap();
+    assert!(entry.ends_with("_reads_0"), "{assignments}");
+    if !nested {
+        return;
+    }
+    let functions = fs::read_to_string(root.join("sources/rmc_functions.c")).unwrap();
+    let signature = format!("int rumoca_pure_{entry}(");
+    let start = functions
+        .match_indices(&signature)
+        .map(|(start, _)| &functions[start..])
+        .find(|tail| tail.lines().next().is_some_and(|line| line.ends_with('{')))
+        .unwrap();
+    let body = start.split_once("\nreturn 0;").unwrap().0;
+    assert!(
+        body.lines().any(|line| {
+            line.split_once("status=rumoca_pure_")
+                .is_some_and(|(_, call)| {
+                    call.split_once('(')
+                        .is_some_and(|(callee, _)| callee.ends_with("_reads_0"))
+                })
+        }),
+        "{body}"
+    );
 }
 
 #[test]
@@ -904,7 +944,7 @@ int main(void) {
     CHECK(m);
     initialize(m);
     double y;
-    if (strcmp("@CASE@", "covered") == 0) {
+    if (strcmp("@CASE@", "covered") == 0 || strcmp("@CASE@", "nested") == 0) {
         set(m, @X@, 2.0);
         CHECK(get(m, &y) == fmi3OK && y == 0.5);
         set(m, @X@, 0.0);

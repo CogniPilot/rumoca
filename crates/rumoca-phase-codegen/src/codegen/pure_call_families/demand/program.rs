@@ -10,6 +10,7 @@ use rumoca_phase_solve::identity_results::{IdentityResults, PreparedIdentityResu
 use rumoca_phase_solve::literal_call_inputs::LiteralInputRegion as Region;
 use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths};
 use rumoca_phase_solve::staged_outputs::{PreparedStagedOutputs, PrivateStagedOutputs};
+use rumoca_phase_solve::status_call_demands;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
+    pub(super) checked_status: bool,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -172,17 +174,8 @@ impl<'table> Linker<'_, 'table> {
             }
             mark_packed_calls(&mut view["body"], context)?;
         }
-        if outputs
-            .iter()
-            .zip(&reads)
-            .any(|(output, &read)| !read && output.kind() != solve::SolvePureCallOutputKind::Result)
-        {
-            view["scalar_output_pointer_count"] = Json::from(
-                reads
-                    .iter()
-                    .rposition(|&read| read)
-                    .map_or(0, |last| last + 1),
-            );
+        if let Some(count) = status_call_demands::supplied_value_pointers(outputs, &reads) {
+            view["scalar_output_pointer_count"] = Json::from(count);
         }
         if let Some(identities) = identities {
             attach_identity_results(&mut view["body"], &identities)?;
@@ -727,14 +720,27 @@ impl<'table> Entry<'_, 'table> {
                 "typed call has the wrong result arity",
             ));
         }
-        let reads = output_reads(outputs, |index| {
-            live.needs(destinations[index]) && !borrowed_output(view, index)
-        });
+        let reads_value =
+            |index: usize| live.needs(destinations[index]) && !borrowed_output(view, index);
+        let status_owner = (self.linker.checked_status && !self.directional)
+            .then(|| &self.linker.table.owners()[owner.index() as usize]);
+        let result_demand = status_call_demands::typed_value_demand(
+            outputs,
+            reads_value,
+            status_owner,
+            self.linker.packed,
+            source_owner,
+            packed.map(|(context, _)| context),
+        );
+        if let Some(count) = result_demand.pointer_count {
+            view["call_outputs"] = serde_json::to_value(&destinations[..count])
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+        }
         constant_booleans.retain(|argument| body.boolean_input_slot(argument.input).is_some());
         let demand = Demand {
             family,
             directional: self.directional,
-            reads,
+            reads: result_demand.reads,
             constant_booleans,
             prefix_context: prefix,
             packed_context: packed,
@@ -849,12 +855,4 @@ fn array(view: &mut Json) -> Result<&mut Vec<Json>, CodegenError> {
 
 fn mask(values: impl IntoIterator<Item = bool>) -> Json {
     Json::Array(values.into_iter().map(Json::Bool).collect())
-}
-
-fn output_reads(outputs: &[solve::SolvePureCallOutput], read: impl Fn(usize) -> bool) -> Vec<bool> {
-    outputs
-        .iter()
-        .enumerate()
-        .map(|(i, output)| output.kind() != solve::SolvePureCallOutputKind::Result || read(i))
-        .collect()
 }

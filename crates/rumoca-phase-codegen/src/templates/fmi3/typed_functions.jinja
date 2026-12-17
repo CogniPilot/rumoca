@@ -74,7 +74,7 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
 {% set private_result = not forwarded_output and result_plan and (output_abi == "private_staged_host" or (result_plan == "also_bound" and output_abi in ["bound_output", "private_output"])) -%}
 {% set callee = prefix ~ op.callee_symbol|default(op.owner) -%}
 {% if private_result %}{% set callee = callee ~ "_with_result" %}{% endif -%}
-{{ call(callee, op.arguments, op.destinations, device, unread_outputs=unread, forwarded_output=forwarded_output, private_result=private_result) -}}
+{{ call(callee, op.arguments, op.call_outputs|default(op.destinations), device, unread_outputs=unread, forwarded_output=forwarded_output, private_result=private_result) -}}
 {%- endmacro %}
 {%- macro grouped_prefix(plan) -%}
 {

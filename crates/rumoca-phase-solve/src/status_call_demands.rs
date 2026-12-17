@@ -1,60 +1,72 @@
 //! Select the scalar value outputs whose callers still read their versions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use crate::packed_substitution::PackedCallPaths;
 use rumoca_ir_solve::{
-    LinearOp, RegisterVersionProgram, SolvePureCallOutputKind, SolvePureCallTable,
+    LinearOp, ScalarCallDemand, SolvePureCallOutput, SolvePureCallOutputKind, SolvePureCallOwner,
 };
 
-/// Owners for which source-positioned checks and forwarded calls cover the
-/// complete assertion inventory. A renderer with a status and observer ABI
-/// can deliver those effects independently of the scalar value outputs.
-pub fn callback_owned_assertion_values(table: &SolvePureCallTable) -> BTreeSet<u32> {
-    table
-        .owners()
-        .iter()
-        .filter(|owner| {
-            owner.assertion_flow().is_some()
-                && owner
-                    .outputs()
-                    .iter()
-                    .any(|output| output.assertion_level().is_some())
-        })
-        .map(|owner| owner.id().index())
-        .collect()
+/// Final per-site demand for scalar calls through the checked C status ABI.
+/// Observation and directional calls retain their diagnostic inventories.
+pub fn scalar_demands(ops: &[LinearOp]) -> BTreeMap<usize, ScalarCallDemand> {
+    ScalarCallDemand::with_assertion_outputs(
+        ops,
+        |op| !matches!(op, LinearOp::PureCall { site, .. } if site.has_source_assertion_flow()),
+    )
 }
 
-/// Extra demand choices for ordinary value calls on the checked status ABI.
-/// Observation and directional calls retain their own result inventories.
-/// Callers still need the exact owner's callback proof to use these choices.
-pub fn value_reads(ops: &[LinearOp]) -> BTreeMap<usize, Vec<bool>> {
-    let calls = ops.iter().enumerate().filter_map(|(ordinal, op)| {
-        let LinearOp::PureCall {
-            dst_start, site, ..
-        } = op
-        else {
-            return None;
-        };
-        site.outputs()
-            .iter()
-            .any(|output| output.assertion_level().is_some())
-            .then_some((ordinal, *dst_start as usize, site.outputs()))
-    });
-    let mut calls = calls.peekable();
-    if calls.peek().is_none() {
-        return BTreeMap::new();
-    }
-    let Some(versions) = RegisterVersionProgram::derive(ops) else {
-        return BTreeMap::new();
+/// Live results and the supplied prefix of result addresses for a typed call.
+pub struct TypedValueDemand {
+    pub reads: Vec<bool>,
+    pub pointer_count: Option<usize>,
+}
+
+/// Preserve diagnostic outputs unless the status ABI owns their delivery.
+/// Packed leaf interfaces always receive the full address list.
+pub fn typed_value_demand(
+    outputs: &[SolvePureCallOutput],
+    read: impl Fn(usize) -> bool,
+    status_owner: Option<&SolvePureCallOwner>,
+    packed: &PackedCallPaths,
+    owner: usize,
+    packed_context: Option<usize>,
+) -> TypedValueDemand {
+    let checks_at_source = status_owner.is_some_and(|owner| owner.assertion_flow().is_some());
+    let reads: Vec<_> = outputs
+        .iter()
+        .enumerate()
+        .map(|(index, output)| {
+            (!checks_at_source && output.kind() != SolvePureCallOutputKind::Result) || read(index)
+        })
+        .collect();
+    let pointer_count = if checks_at_source
+        && packed.owner_leaf(owner).is_none()
+        && packed_context
+            .and_then(|context| packed.context(context))
+            .is_none_or(|context| context.leaf.is_none())
+    {
+        supplied_value_pointers(outputs, &reads)
+    } else {
+        None
     };
-    calls
-        .filter_map(|(ordinal, first, outputs)| {
-            let reads = versions.call_output_reads(ordinal, first, outputs);
+    TypedValueDemand {
+        reads,
+        pointer_count,
+    }
+}
+
+/// The checked value interface can end at its last read output. A missing
+/// earlier result still has its original ordinal in the pointer array.
+pub fn supplied_value_pointers(outputs: &[SolvePureCallOutput], reads: &[bool]) -> Option<usize> {
+    outputs
+        .iter()
+        .zip(reads)
+        .any(|(output, &read)| !read && output.kind() != SolvePureCallOutputKind::Result)
+        .then(|| {
             reads
                 .iter()
-                .zip(outputs)
-                .any(|(&read, output)| !read && output.kind() != SolvePureCallOutputKind::Result)
-                .then_some((ordinal, reads))
+                .rposition(|&read| read)
+                .map_or(0, |last| last + 1)
         })
-        .collect()
 }
