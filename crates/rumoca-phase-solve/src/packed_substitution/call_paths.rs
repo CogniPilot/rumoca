@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
+use serde::Serialize;
+
 use rumoca_ir_solve::{
     LinearOp, LinearOpSliceKind, SolveArtifacts, SolveDeviceArithmetic, SolveOperation,
     SolveProblem, SolvePureCallTable, SolveRealFormat, SolveTargetProfile, SolveVisitor,
@@ -18,7 +20,8 @@ use super::{
     PanelCholeskyFactor, RankOneUpdate,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "plan", rename_all = "snake_case")]
 pub enum PackedHostLeaf {
     Substitution(PackedSubstitutionHostPlan),
     SymmetricProduct(PackedSymmetricHostPlan),

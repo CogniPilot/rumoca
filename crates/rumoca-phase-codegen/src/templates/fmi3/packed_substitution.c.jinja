@@ -5,7 +5,7 @@
 #pragma GCC push_options
 #pragma GCC optimize ("fp-contract=off")
 #endif
-static int {{ name }}(const double* factor, const double* inverse,
+static int {{ name|default("rmc_packed_substitution") }}(const double* factor, const double* inverse,
                       const double* rhs, double* out) {
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF

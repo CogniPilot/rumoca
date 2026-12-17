@@ -70,7 +70,7 @@ impl<'table> Linker<'_, 'table> {
                 .ok_or_else(|| CodegenError::template("missing typed family id"))?
                 as usize;
             if !directional && let Some(plan) = self.packed.owner_leaf(family) {
-                view["packed_leaf"] = packed_substitution::render_leaf(plan, &family.to_string())?;
+                view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
                 continue;
             }
             let (body, _) = entry.interface(family)?;
@@ -79,8 +79,8 @@ impl<'table> Linker<'_, 'table> {
                 self.attach_staged_output(family, body, view)?;
             }
             if !directional && let Some(plan) = self.packed.unilateral_prefix(family) {
-                view["unilateral_prefix"] =
-                    packed_substitution::render_unilateral_prefix(plan, family)?;
+                view["unilateral_prefix"] = serde_json::to_value(plan)
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
             }
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
         }
@@ -159,7 +159,7 @@ impl<'table> Linker<'_, 'table> {
         if !demand.directional
             && let Some(plan) = self.packed.owner_leaf(source_owner)
         {
-            view["packed_leaf"] = packed_substitution::render_leaf(plan, &demand.symbol())?;
+            view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
             return Ok((view, specialized_bytes));
         }
         if let Some((index, _)) = demand.packed_context {
@@ -168,7 +168,7 @@ impl<'table> Linker<'_, 'table> {
                 .context(index)
                 .ok_or_else(|| CodegenError::template("missing packed arithmetic context"))?;
             if let Some(plan) = &context.leaf {
-                view["packed_leaf"] = packed_substitution::render_leaf(plan, &demand.symbol())?;
+                view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
                 return Ok((view, specialized_bytes));
             }
             mark_packed_calls(&mut view["body"], context)?;

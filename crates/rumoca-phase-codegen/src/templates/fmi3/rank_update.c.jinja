@@ -1,4 +1,4 @@
-{%- from "ordered_arithmetic" import arithmetic -%}
+{%- from "fmi-ordered-arithmetic.c.jinja" import arithmetic -%}
 
 {%- macro rows(second_active, count) %}
         for (; row <= n - {{ count }}; row += {{ count }}) {

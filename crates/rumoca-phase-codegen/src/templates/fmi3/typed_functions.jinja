@@ -853,7 +853,18 @@ static RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}_w
 {% set prefix = "rumoca_pure_" ~ kind -%}
 {% set staged_output = owner.staged_call_output|default(none) if not device else none -%}
 {% if not device and owner.packed_leaf is defined -%}
-{{ owner.packed_leaf.source }}
+{% set kernel = owner.packed_leaf.kernel -%}
+{% set kernels = {
+    "substitution": ("rmc_packed_substitution_", "fmi-packed-substitution.c.jinja"),
+    "symmetric_product": ("rmc_packed_symmetric_product_", "fmi-packed-symmetric-product.c.jinja"),
+    "blocked_cholesky": ("rmc_blocked_cholesky_", "fmi-blocked-cholesky.c.jinja"),
+    "panel_cholesky": ("rmc_panel_cholesky_", "fmi-panel-cholesky.c.jinja"),
+    "rank_one_update": ("rmc_rank_update_", "fmi-rank-update.c.jinja"),
+} -%}
+{% set leaf_name = kernels[kernel.kind][0] ~ emitted_symbol(owner) -%}
+{% with name = leaf_name, plan = kernel.plan -%}
+{% include kernels[kernel.kind][1] -%}
+{% endwith %}
 {% set result_rows = owner.packed_leaf.private_result_rows -%}
 {% set private_entry = owner.packed_leaf.private_result_entry -%}
 {% set symbol = prefix ~ emitted_symbol(owner) -%}
@@ -866,21 +877,21 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
     (void)observer;
 {% if owner.packed_leaf.rank_result -%}
     if (out[0] || out[1]) {
-        const int64_t rank = {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if private_entry %}, private_result{% endif %});
+        const int64_t rank = {{ leaf_name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]{% if private_entry %}, private_result{% endif %});
         if (out[1]) *(int64_t*)out[1] = rank;
     }
 {% else -%}
     if (out[0]) {
 {% if result_rows is not none -%}
         if (private_result) {
-            {{ owner.packed_leaf.name }}(in[0], in[3], out[0]);
+            {{ leaf_name }}(in[0], in[3], out[0]);
         } else {
             double result[{{ result_rows }}];
-            {{ owner.packed_leaf.name }}(in[0], in[3], result);
+            {{ leaf_name }}(in[0], in[3], result);
             memcpy(out[0], result, sizeof(result));
         }
 {% else -%}
-        {{ owner.packed_leaf.name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
+        {{ leaf_name }}({% for input in owner.packed_leaf.inputs %}in[{{ input }}], {% endfor %}out[0]);
 {% endif -%}
     }
 {% endif -%}
@@ -898,10 +909,13 @@ static int {{ symbol }}(const void* const in[], void* const out[], const RmcAsse
 {% endif -%}
 {% elif not device and owner.unilateral_prefix is defined -%}
 {% set symbol = prefix ~ emitted_symbol(owner) -%}
-{{ owner.unilateral_prefix.source }}
+{% set leaf_name = "rmc_unilateral_prefix_" ~ owner.id -%}
+{% with name = leaf_name, plan = owner.unilateral_prefix -%}
+{% include "fmi-unilateral-prefix.c.jinja" -%}
+{% endwith %}
 {{ definition(owner.body, symbol ~ "_fallback", prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
 static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
-    if ({{ owner.unilateral_prefix.name }}(in, out)) return 0;
+    if ({{ leaf_name }}(in, out)) return 0;
     return {{ symbol }}_fallback(in, out, observer RMC_TYPED_SAME);
 }
 {% else -%}
