@@ -1,0 +1,127 @@
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+
+#if defined(RMC_GROUPED_PREFIX_AVX)
+static inline double {{ name }}_sum(__m256d lanes) {
+    const __m128d pairs = _mm_add_pd(_mm256_castpd256_pd128(lanes), _mm256_extractf128_pd(lanes, 1));
+    return _mm_cvtsd_f64(_mm_add_sd(pairs, _mm_unpackhi_pd(pairs, pairs)));
+}
+#endif
+
+static bool {{ name }}(const void* const in[], void* const out[]) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const int64_t first = *(const int64_t*)in[7];
+    const int64_t friction = *(const int64_t*)in[8];
+    const int64_t limit = *(const int64_t*)in[9];
+    if (friction != 0 || first < 0 || limit < first || limit > {{ plan.rows }}) return false;
+
+    const double alpha = *(const double*)in[0];
+    const double* residual = in[1];
+    const double* direction = in[2];
+    const double* weights = in[3];
+    const double* smooth = in[6];
+    double linear = smooth[0];
+    double quadratic = smooth[1];
+    double cost = 0.0, slope = 0.0, curvature = 0.0;
+    const int start = (int)first;
+    const int end = (int)limit;
+    const int prefix = start + ((end - start) & ~3);
+    if (prefix > start) {
+        const double initial_slope = 0.25 * ((2.0 * alpha) * quadratic + linear);
+#if defined(RMC_GROUPED_PREFIX_AVX)
+        const __m256d zero = _mm256_setzero_pd();
+        const __m256d half = _mm256_set1_pd(0.5);
+        const __m256d step_scale = _mm256_set1_pd(alpha);
+        __m256d costs = zero;
+        __m256d slopes = _mm256_set1_pd(initial_slope);
+        __m256d curvatures = zero;
+        for (int row = start; row < prefix; row += 4) {
+            const __m256d initial = _mm256_loadu_pd(residual + row);
+            const __m256d velocity = _mm256_loadu_pd(direction + row);
+            const __m256d weight = _mm256_loadu_pd(weights + row);
+            const __m256d step = _mm256_mul_pd(step_scale, velocity);
+            const __m256d x = _mm256_add_pd(initial, step);
+            const __m256d was_active = _mm256_cmp_pd(initial, zero, _CMP_LT_OQ);
+            const __m256d active = _mm256_cmp_pd(x, zero, _CMP_LT_OQ);
+            const __m256d weighted = _mm256_mul_pd(weight, velocity);
+            const __m256d dc = _mm256_blendv_pd(zero, _mm256_mul_pd(x, weighted), active);
+            const __m256d ddc = _mm256_blendv_pd(zero, _mm256_mul_pd(velocity, weighted), active);
+            const __m256d a = _mm256_blendv_pd(_mm256_sub_pd(zero, initial),
+                                               _mm256_blendv_pd(x, step, was_active), active);
+            const __m256d b = _mm256_blendv_pd(initial,
+                                               _mm256_blendv_pd(x, _mm256_add_pd(initial, x), was_active), active);
+            const __m256d impact = _mm256_mul_pd(half, _mm256_mul_pd(weight, _mm256_mul_pd(a, b)));
+            const __m256d c = _mm256_blendv_pd(zero, impact, _mm256_or_pd(was_active, active));
+            costs = _mm256_add_pd(costs, c);
+            slopes = _mm256_add_pd(slopes, dc);
+            curvatures = _mm256_add_pd(curvatures, ddc);
+        }
+        const double grouped_cost = {{ name }}_sum(costs);
+        const double grouped_slope = {{ name }}_sum(slopes);
+        const double grouped_curvature = {{ name }}_sum(curvatures);
+#else
+        double costs[4] = {0.0, 0.0, 0.0, 0.0};
+        double slopes[4] = {initial_slope, initial_slope, initial_slope, initial_slope};
+        double curvatures[4] = {0.0, 0.0, 0.0, 0.0};
+        for (int first_row = start; first_row < prefix; first_row += 4) {
+            for (int lane = 0; lane < 4; ++lane) {
+                const int row = first_row + lane;
+                const double initial = residual[row];
+                const double velocity = direction[row];
+                const double weight = weights[row];
+                const double step = alpha * velocity;
+                const double x = initial + step;
+                const bool was_active = initial < 0.0;
+                const bool active = x < 0.0;
+                const double weighted = weight * velocity;
+                slopes[lane] += active ? x * weighted : 0.0;
+                curvatures[lane] += active ? velocity * weighted : 0.0;
+                const double a = active ? (was_active ? step : x) : 0.0 - initial;
+                const double b = active ? (was_active ? initial + x : x) : initial;
+                costs[lane] += active || was_active ? 0.5 * (weight * (a * b)) : 0.0;
+            }
+        }
+        const double grouped_cost = (costs[0] + costs[2]) + (costs[1] + costs[3]);
+        const double grouped_slope = (slopes[0] + slopes[2]) + (slopes[1] + slopes[3]);
+        const double grouped_curvature = (curvatures[0] + curvatures[2]) + (curvatures[1] + curvatures[3]);
+#endif
+        cost += grouped_cost + alpha * (alpha * quadratic + linear);
+        slope += grouped_slope;
+        curvature += grouped_curvature + 2.0 * quadratic;
+        linear = 0.0;
+        quadratic = 0.0;
+    }
+
+    for (int row = prefix; row < end; ++row) {
+        const double initial = residual[row];
+        const double velocity = direction[row];
+        const double weight = weights[row];
+        const double step = alpha * velocity;
+        const double x = initial + step;
+        double c = 0.0, dc = 0.0, ddc = 0.0;
+        if (x < 0.0) {
+            const double weighted = weight * velocity;
+            c = initial < 0.0 ? 0.5 * weight * step * (initial + x) : 0.5 * weight * x * x;
+            dc = x * weighted;
+            ddc = velocity * weighted;
+        } else if (initial < 0.0) {
+            c = -(0.5 * weight * initial * initial);
+        }
+        cost += c;
+        slope += dc;
+        curvature += ddc;
+    }
+    const double totals[3] = {cost, slope, curvature};
+    const double remaining[2] = {linear, quadratic};
+    if (out[0]) memcpy(out[0], totals, sizeof(totals));
+    if (out[1]) memcpy(out[1], remaining, sizeof(remaining));
+    return true;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

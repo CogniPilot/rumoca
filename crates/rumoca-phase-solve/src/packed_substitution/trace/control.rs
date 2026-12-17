@@ -206,40 +206,49 @@ impl<'source> Trace<'source> {
     fn conditional(
         &mut self,
         test: Cell,
-        mut tuple: Vec<Value>,
+        tuple: Vec<Value>,
         yes: &'source SolveProgramRegion,
         arms: &'source [SolveConditionalArm],
         no: &'source SolveProgramRegion,
     ) -> Option<Vec<Value>> {
         match self.expressions.known_bool(test) {
-            Some(true) => return self.normal(yes, tuple, Vec::new()),
-            Some(false) => {}
-            None if arms.is_empty() => {
+            Some(true) => self.normal(yes, tuple, Vec::new()),
+            Some(false) => self.later_arms(tuple, arms, no),
+            None => {
                 let yes = self.under(Some((test, true)), |trace| {
                     trace.normal(yes, tuple.clone(), Vec::new())
                 })?;
                 let no = self.under(Some((test, false)), |trace| {
-                    trace.normal(no, tuple, Vec::new())
+                    trace.later_arms(tuple, arms, no)
                 })?;
-                return self.merge(test, yes, no);
+                self.merge(test, yes, no)
             }
-            None => return None,
         }
-        for arm in arms {
+    }
+
+    fn later_arms(
+        &mut self,
+        mut tuple: Vec<Value>,
+        arms: &'source [SolveConditionalArm],
+        no: &'source SolveProgramRegion,
+    ) -> Option<Vec<Value>> {
+        for (index, arm) in arms.iter().enumerate() {
             let returned = self.normal(arm.guard(), tuple.clone(), Vec::new())?;
             let mut outputs = returned.into_iter();
-            let returned = outputs.next()?;
-            let [test] = returned.as_slice() else {
-                return None;
-            };
+            let [test] = outputs.next()?.try_into().ok()?;
             if arm.rebinds().len() != outputs.len() {
                 return None;
             }
             for (&position, value) in arm.rebinds().iter().zip(outputs) {
                 *tuple.get_mut(position)? = value;
             }
-            if self.expressions.known_bool(*test)? {
-                return self.normal(arm.body(), tuple, Vec::new());
+            match self.expressions.known_bool(test) {
+                Some(true) => return self.normal(arm.body(), tuple, Vec::new()),
+                Some(false) => {}
+                None if arms.len() - index <= 65 => {
+                    return self.conditional(test, tuple, arm.body(), &arms[index + 1..], no);
+                }
+                None => return None,
             }
         }
         self.normal(no, tuple, Vec::new())

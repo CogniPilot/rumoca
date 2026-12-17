@@ -1,4 +1,6 @@
-use rumoca_phase_solve::packed_substitution::{PackedHostLeaf, PackedSubstitutionHostPlan};
+use rumoca_phase_solve::packed_substitution::{
+    GuardedUnilateralPrefix, PackedHostLeaf, PackedSubstitutionHostPlan,
+};
 
 use crate::CodegenError;
 
@@ -50,6 +52,15 @@ pub(super) fn render_leaf(
         "private_result_rows": private_result_rows,
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_))
     }))
+}
+
+pub(super) fn render_unilateral_prefix(
+    plan: &GuardedUnilateralPrefix,
+    owner: usize,
+) -> Result<serde_json::Value, CodegenError> {
+    let name = format!("rmc_unilateral_prefix_{owner}");
+    let source = render(include_str!("unilateral_prefix.c.jinja"), plan, &name)?;
+    Ok(serde_json::json!({ "name": name, "source": source }))
 }
 
 fn render(

@@ -77,6 +77,10 @@ impl<'table> Linker<'_, 'table> {
                 self.attach_owner_identities(family, &mut view["body"])?;
                 self.attach_staged_output(family, body, view)?;
             }
+            if !directional && let Some(plan) = self.packed.unilateral_prefix(family) {
+                view["unilateral_prefix"] =
+                    packed_substitution::render_unilateral_prefix(plan, family)?;
+            }
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
         }
         Ok(())

@@ -16,6 +16,8 @@ pub use panel_factor::PanelCholeskyFactor;
 mod symmetric;
 pub use symmetric::{PackedSymmetricHostPlan, PackedSymmetricProduct};
 mod trace;
+mod unilateral;
+pub use unilateral::GuardedUnilateralPrefix;
 
 use rumoca_core::Span;
 use rumoca_ir_solve::{

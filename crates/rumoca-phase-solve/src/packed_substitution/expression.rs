@@ -20,6 +20,7 @@ enum Term {
     Binary(Binary, Cell, Cell),
     Compare(Compare, Cell, Cell),
     Not(Cell),
+    Negate(Cell),
     Sqrt(Cell),
     Select(Cell, Cell, Cell),
 }
@@ -123,13 +124,23 @@ impl Expressions {
         if ty == SolveScalarType::Boolean && operator == rumoca_ir_solve::SolveUnaryOperator::Not {
             return Some(self.negate_condition(value));
         }
-        if matches!(ty, SolveScalarType::Real { .. })
-            && operator == rumoca_ir_solve::SolveUnaryOperator::Sqrt
-        {
-            return Some(self.sqrt(value));
+        if matches!(ty, SolveScalarType::Real { .. }) {
+            return match operator {
+                rumoca_ir_solve::SolveUnaryOperator::Sqrt => Some(self.sqrt(value)),
+                rumoca_ir_solve::SolveUnaryOperator::Negate => Some(self.negate_real(value)),
+                _ => None,
+            };
         }
         let literal = self.known_ordinal(value)?;
         Some(self.ordinal_cell(ty, fold_scalar_unary(ty, operator, literal)?))
+    }
+
+    fn negate_real(&mut self, value: Cell) -> Cell {
+        match self.terms[value] {
+            Term::Real(bits) => self.real(bits ^ (1_u64 << 63)),
+            Term::Negate(operand) => operand,
+            _ => self.intern(Term::Negate(value)),
+        }
     }
 
     pub(super) fn sqrt(&mut self, value: Cell) -> Cell {
@@ -170,6 +181,19 @@ impl Expressions {
     ) -> Option<Cell> {
         if matches!(ty, SolveScalarType::Real { .. }) {
             return self.real_binary(operator, lhs, rhs);
+        }
+        if ty == SolveScalarType::Boolean {
+            match operator {
+                Binary::And => {
+                    let no = self.boolean(false);
+                    return self.select(lhs, rhs, no);
+                }
+                Binary::Or => {
+                    let yes = self.boolean(true);
+                    return self.select(lhs, yes, rhs);
+                }
+                _ => {}
+            }
         }
         if self.arithmetic_guards
             && operator == Binary::Subtract
@@ -315,6 +339,10 @@ impl Expressions {
                 let lhs = self.assume_at(lhs, condition, taken, depth + 1)?;
                 let rhs = self.assume_at(rhs, condition, taken, depth + 1)?;
                 self.real_binary(operator, lhs, rhs)
+            }
+            Term::Negate(operand) if self.arithmetic_guards => {
+                let operand = self.assume_at(operand, condition, taken, depth + 1)?;
+                Some(self.negate_real(operand))
             }
             Term::Sqrt(operand) if self.arithmetic_guards => {
                 let operand = self.assume_at(operand, condition, taken, depth + 1)?;

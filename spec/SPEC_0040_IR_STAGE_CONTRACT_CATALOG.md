@@ -431,6 +431,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C132 | A portable Binary64 host may use counted two-column Cholesky factorization for a checked fold owner of fixed square shape. The symbolic check covers the ordered panel prefix and tail reductions, both pivot comparisons, the single-column fallback and odd tail, the full factor including its unchanged upper triangle, the Integer rank and all assertions. Each checked Integer subtraction must fit its admitted domain. Callers that forward the factorization use that owner. The renderer may batch independent output rows and stage the result before publishing it. | Solve phase checked dense arithmetic and portable host renderer |
 
+### Guarded unilateral line prefixes
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C133 | For a fixed Binary64 prefix of up to eight rows, Solve may check the exact owner for all Integer intervals with no friction rows and with the first and last rows in order within the checked extent. The proof compares both result tensors and all reached checks with the counted prefix, four-lane arithmetic and scalar tail. The guarded host entry uses the checked argument admission once. Any other argument tuple uses the original owner, including its original checked faults. | Solve phase checked ordered arithmetic and portable host renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement

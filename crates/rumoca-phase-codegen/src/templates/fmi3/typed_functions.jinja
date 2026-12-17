@@ -879,6 +879,14 @@ static int {{ symbol }}(const void* const in[], void* const out[], const RmcAsse
     return {{ symbol }}_with_result(in, out, observer RMC_TYPED_SAME, false);
 }
 {% endif -%}
+{% elif not device and owner.unilateral_prefix is defined -%}
+{% set symbol = prefix ~ emitted_symbol(owner) -%}
+{{ owner.unilateral_prefix.source }}
+{{ definition(owner.body, symbol ~ "_fallback", prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
+static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+    if ({{ owner.unilateral_prefix.name }}(in, out)) return 0;
+    return {{ symbol }}_fallback(in, out, observer RMC_TYPED_SAME);
+}
 {% else -%}
 {{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
 {% endif -%}

@@ -13,8 +13,9 @@ use crate::literal_call_inputs::{
 };
 
 use super::{
-    BlockedCholeskySolve, PackedLowerAccumulation, PackedSubstitution, PackedSubstitutionHostPlan,
-    PackedSymmetricHostPlan, PackedSymmetricProduct, PanelCholeskyFactor,
+    BlockedCholeskySolve, GuardedUnilateralPrefix, PackedLowerAccumulation, PackedSubstitution,
+    PackedSubstitutionHostPlan, PackedSymmetricHostPlan, PackedSymmetricProduct,
+    PanelCholeskyFactor,
 };
 
 #[derive(Debug)]
@@ -57,6 +58,7 @@ pub struct PackedCallPaths {
     roots: BTreeMap<ScalarLiteralInputs, usize>,
     contexts: Vec<PackedCallContext>,
     owner_leaves: BTreeMap<u32, PackedHostLeaf>,
+    unilateral_prefixes: BTreeMap<u32, GuardedUnilateralPrefix>,
 }
 
 impl PackedCallPaths {
@@ -71,6 +73,10 @@ impl PackedCallPaths {
     /// The checked arithmetic for the exact owner and any of its host demands.
     pub fn owner_leaf(&self, owner: usize) -> Option<&PackedHostLeaf> {
         self.owner_leaves.get(&u32::try_from(owner).ok()?)
+    }
+
+    pub fn unilateral_prefix(&self, owner: usize) -> Option<&GuardedUnilateralPrefix> {
+        self.unilateral_prefixes.get(&u32::try_from(owner).ok()?)
     }
 }
 
@@ -101,6 +107,15 @@ pub fn prepare_packed_call_paths(
                         })
                         .ok()?;
                     Some((id.index(), leaf))
+                })
+                .collect(),
+            unilateral_prefixes: table
+                .owners()
+                .iter()
+                .filter_map(|owner| {
+                    let id = owner.id();
+                    let proof = GuardedUnilateralPrefix::prove(table, id).ok()?;
+                    Some((id.index(), proof))
                 })
                 .collect(),
             ..PackedCallPaths::default()
