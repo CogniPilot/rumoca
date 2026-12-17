@@ -296,8 +296,8 @@ __asm__("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
 {% set unread = op.unread_outputs|default([]) -%}
 {% set chain = namespace(read=[], targets=[], captured=[]) -%}
 {% for capture in op.captures %}{% set chain.read = chain.read + ["NULL" if unused[loop.index0]|default(false) else "r" ~ capture] %}{% endfor -%}
-{% for destination in op.destinations %}{% set chain.targets = chain.targets + ["NULL" if unread[loop.index0]|default(false) else "r" ~ destination] %}{% endfor -%}
-if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread)|trim }} }
+{% for destination in op.destinations %}{% set chain.targets = chain.targets + ["out[0]" if loop.index0 == staged_child_output else "NULL" if unread[loop.index0]|default(false) else "r" ~ destination] %}{% endfor -%}
+if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread, staged_child_output=staged_child_output)|trim }} }
 else {
 {% set chain.captured = chain.read -%}
 {% for arm in op.else_ifs -%}
@@ -319,8 +319,8 @@ else {
 {% elif op.operation == "conditional" -%}
 {% set unused = op.unused_captures|default([]) -%}
 {% set unread = op.unread_outputs|default([]) -%}
-if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread, retained_branch and retained_branch.when_true)|trim }} }
-else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread, retained_branch and not retained_branch.when_true)|trim }} }
+if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread, retained_branch and retained_branch.when_true, staged_child_output)|trim }} }
+else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread, retained_branch and not retained_branch.when_true, staged_child_output)|trim }} }
 {% elif op.operation == "call" and op.grouped_prefix is defined and not device -%}
 {{ grouped_prefix(op.grouped_prefix) -}}
 {% elif op.operation == "call" -%}
@@ -505,8 +505,9 @@ size_t map_point=0;
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
 {% set private = op.operation == "assigned_conditional" and not direct -%}
 {#- Ordinary arms without an unread mask receive a register for every result.
-    A fold edit can instead forward the caller's output pointers. -#}
-{% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct -%}
+    A forwarded caller output uses the staged ABI of the selected arm. -#}
+{% set forwards = staged_call_output and staged_call_output.operation == loop.index0 -%}
+{% set bound = op.operation == "conditional" and op.unread_outputs is undefined and not branch and not direct and not forwards -%}
 {% set retain_yes = route.region if route and route.when_true else none -%}
 {% set retain_no = route.region if route and not route.when_true else none -%}
 {{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes) -}}

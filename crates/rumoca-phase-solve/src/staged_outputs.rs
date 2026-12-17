@@ -1,5 +1,9 @@
 //! Source-bound forwarding of a final aggregate from one staged host call.
-use rumoca_ir_solve::{SolveOperation, SolvePureCallTable, SolveStorageClass, TypedProgram};
+use std::collections::HashSet;
+
+use rumoca_ir_solve::{
+    SolveOperation, SolvePureCallTable, SolveRegisterId, SolveStorageClass, TypedProgram,
+};
 use serde::Serialize;
 
 /// The staged output proofs of the table's exact primal owners.
@@ -26,7 +30,7 @@ impl<'table> PreparedStagedOutputs<'table> {
     }
 }
 
-/// Forward the first caller output to one result of its final staged call.
+/// Forward the first caller output to one result of its final staged call or branch.
 #[derive(Debug, Serialize)]
 pub struct StagedCallOutput<'body> {
     #[serde(skip)]
@@ -38,7 +42,7 @@ pub struct StagedCallOutput<'body> {
 impl<'body> StagedCallOutput<'body> {
     /// Certify the first output of this exact body for staged host rendering.
     fn prepare(body: &'body TypedProgram) -> Option<Self> {
-        use SolveOperation::{Call, Store};
+        use SolveOperation::{Call, Conditional, Constant, Store};
 
         let store = body.print_plan().staged_tensor_output_store(0)?;
         let operations = body.operations();
@@ -47,36 +51,26 @@ impl<'body> StagedCallOutput<'body> {
         };
         let operation = operations
             .iter()
-            .rposition(|issued| !matches!(issued.operation(), Store { .. }))?;
-        let Call {
-            destinations,
-            state_arguments,
-            state_destinations,
-            runtime_arguments,
-            runtime_destinations,
-            ..
-        } = operations[operation].operation()
-        else {
-            return None;
+            .rposition(|issued| !matches!(issued.operation(), Constant { .. } | Store { .. }))?;
+        let destinations = match operations[operation].operation() {
+            Call {
+                destinations,
+                state_arguments,
+                state_destinations,
+                runtime_arguments,
+                runtime_destinations,
+                ..
+            } if state_arguments.is_empty()
+                && state_destinations.is_empty()
+                && runtime_arguments.is_empty()
+                && runtime_destinations.is_empty() =>
+            {
+                destinations
+            }
+            Conditional { destinations, .. } => destinations,
+            _ => return None,
         };
-        if store <= operation
-            || !state_arguments.is_empty()
-            || !state_destinations.is_empty()
-            || !runtime_arguments.is_empty()
-            || !runtime_destinations.is_empty()
-        {
-            return None;
-        }
-        if operations[operation + 1..].iter().any(|issued| {
-            let Store { slot, source } = issued.operation() else {
-                return true;
-            };
-            !destinations.contains(source)
-                || !matches!(
-                    body.slots()[slot.index()].storage(),
-                    SolveStorageClass::Output | SolveStorageClass::MethodLocal
-                )
-        }) {
+        if store <= operation || !tail_uses_completed_values(body, operation, destinations) {
             return None;
         }
         let child_output = destinations.iter().position(|&result| result == source)?;
@@ -96,4 +90,27 @@ impl<'body> StagedCallOutput<'body> {
             child_output,
         })
     }
+}
+
+/// After forwarding, the caller may stage results and literals. Loading an
+/// input could instead observe a caller output that aliases it.
+fn tail_uses_completed_values(
+    body: &TypedProgram,
+    operation: usize,
+    destinations: &[SolveRegisterId],
+) -> bool {
+    let mut available: HashSet<_> = destinations.iter().copied().collect();
+    body.operations()[operation + 1..]
+        .iter()
+        .all(|issued| match issued.operation() {
+            SolveOperation::Constant { destination, .. } => available.insert(*destination),
+            SolveOperation::Store { slot, source } => {
+                available.contains(source)
+                    && matches!(
+                        body.slots()[slot.index()].storage(),
+                        SolveStorageClass::Output | SolveStorageClass::MethodLocal
+                    )
+            }
+            _ => false,
+        })
 }
