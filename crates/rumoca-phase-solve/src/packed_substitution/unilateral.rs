@@ -6,17 +6,25 @@ use rumoca_ir_solve::{
 };
 use serde::Serialize;
 
-use super::expression::{Cell, Expressions, Value};
+use super::expression::{Cell, Expressions, HostArithmetic, Value};
 use super::{PackedSubstitutionRefusal as Refusal, Trace};
 
 const REAL: SolveScalarType = SolveScalarType::Real {
     format: SolveRealFormat::Binary64,
 };
+const LANES: usize = 4;
+const REDUCTION_HALVES: [usize; 2] = [0, 1];
 
 /// Admission for a prefix with zero friction rows and an in-range active interval.
 #[derive(Debug, Serialize)]
 pub struct GuardedUnilateralPrefix {
     rows: usize,
+    lanes: usize,
+    reduction_halves: [usize; 2],
+    slope_seed: HostArithmetic,
+    group: HostArithmetic,
+    grouped_result: HostArithmetic,
+    tail: HostArithmetic,
 }
 
 impl GuardedUnilateralPrefix {
@@ -73,7 +81,33 @@ impl GuardedUnilateralPrefix {
                 verify_entry(table, owner, lengths, first, limit)?;
             }
         }
-        Ok(Self { rows })
+        Self::schedule(rows).ok_or(Refusal::Result)
+    }
+
+    fn schedule(rows: usize) -> Option<Self> {
+        let mut arena = Expressions::new(2_000);
+        let inputs: Vec<_> = [1, 1, 1, 1, 1, 1, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(index, count)| arena.real_inputs(index, count))
+            .collect();
+        let incoming = arena.real_inputs(7, 3).try_into().ok()?;
+        let mut prefix = Prefix::new(&mut arena, &inputs)?;
+        let slope_seed = prefix.slope_seed()?;
+        let group = prefix.vector(0)?;
+        let group = prefix.accumulate(incoming, group)?;
+        let tail = prefix.scalar(0)?;
+        let tail = prefix.accumulate(incoming, tail)?;
+        let grouped_result = prefix.finish_groups(incoming)?;
+        Some(Self {
+            rows,
+            lanes: LANES,
+            reduction_halves: REDUCTION_HALVES,
+            slope_seed: HostArithmetic::of(&arena, &[slope_seed])?,
+            group: HostArithmetic::of(&arena, &group)?,
+            grouped_result: HostArithmetic::of(&arena, &grouped_result)?,
+            tail: HostArithmetic::of(&arena, &tail)?,
+        })
     }
 }
 
@@ -133,7 +167,7 @@ impl<'a> Prefix<'a> {
     }
 
     fn run(&mut self, first: usize, limit: usize) -> Option<Vec<Value>> {
-        let prefix = first + (limit - first) / 4 * 4;
+        let prefix = first + (limit - first) / LANES * LANES;
         let mut totals = if first < prefix {
             self.groups(first, prefix)?
         } else {
@@ -141,49 +175,63 @@ impl<'a> Prefix<'a> {
         };
         for row in prefix..limit {
             let terms = self.scalar(row)?;
-            for (total, term) in totals.iter_mut().zip(terms) {
-                *total = self.add(*total, term)?;
-            }
+            totals = self.accumulate(totals, terms)?;
         }
         Some(vec![totals.to_vec(), self.smooth.to_vec()])
     }
 
     fn groups(&mut self, first: usize, limit: usize) -> Option<[Cell; 3]> {
+        let derivative = self.slope_seed()?;
+        let mut lanes = [[self.zero, derivative, self.zero]; LANES];
+        for row in first..limit {
+            let terms = self.vector(row)?;
+            let lane = &mut lanes[(row - first) % LANES];
+            *lane = self.accumulate(*lane, terms)?;
+        }
+        let grouped = [
+            self.lane_sum(&lanes, 0)?,
+            self.lane_sum(&lanes, 1)?,
+            self.lane_sum(&lanes, 2)?,
+        ];
+        let result = self.finish_groups(grouped)?;
+        self.smooth = [self.zero; 2];
+        Some(result)
+    }
+
+    fn slope_seed(&mut self) -> Option<Cell> {
         let [linear, quadratic] = self.smooth;
         let quarter = self.arithmetic.real(0.25_f64.to_bits());
         let two = self.arithmetic.real(2.0_f64.to_bits());
         let doubled_alpha = self.mul(two, self.alpha)?;
         let derivative = self.mul(doubled_alpha, quadratic)?;
         let derivative = self.add(derivative, linear)?;
-        let derivative = self.mul(quarter, derivative)?;
-        let mut lanes = [[self.zero, derivative, self.zero]; 4];
-        for row in first..limit {
-            let terms = self.vector(row)?;
-            for (total, term) in lanes[(row - first) % 4].iter_mut().zip(terms) {
-                *total = self.add(*total, term)?;
-            }
-        }
-        let cost = self.lane_sum(&lanes, 0)?;
-        let slope = self.lane_sum(&lanes, 1)?;
-        let curvature = self.lane_sum(&lanes, 2)?;
+        self.mul(quarter, derivative)
+    }
+
+    fn finish_groups(&mut self, [cost, slope, curvature]: [Cell; 3]) -> Option<[Cell; 3]> {
+        let [linear, quadratic] = self.smooth;
+        let two = self.arithmetic.real(2.0_f64.to_bits());
         let delta = self.mul(self.alpha, quadratic)?;
         let delta = self.add(delta, linear)?;
         let delta = self.mul(self.alpha, delta)?;
         let cost = self.add(cost, delta)?;
         let smooth_curvature = self.mul(two, quadratic)?;
         let curvature = self.add(curvature, smooth_curvature)?;
-        self.smooth = [self.zero; 2];
-        Some([
-            self.add(self.zero, cost)?,
-            self.add(self.zero, slope)?,
-            self.add(self.zero, curvature)?,
-        ])
+        self.accumulate([self.zero; 3], [cost, slope, curvature])
     }
 
-    fn lane_sum(&mut self, lanes: &[[Cell; 3]; 4], term: usize) -> Option<Cell> {
-        let left = self.add(lanes[0][term], lanes[2][term])?;
-        let right = self.add(lanes[1][term], lanes[3][term])?;
+    fn lane_sum(&mut self, lanes: &[[Cell; 3]; LANES], term: usize) -> Option<Cell> {
+        let [a, b] = REDUCTION_HALVES.map(|half| half * (LANES / 2));
+        let left = self.add(lanes[a][term], lanes[b][term])?;
+        let right = self.add(lanes[a + 1][term], lanes[b + 1][term])?;
         self.add(left, right)
+    }
+
+    fn accumulate(&mut self, mut totals: [Cell; 3], terms: [Cell; 3]) -> Option<[Cell; 3]> {
+        for (total, term) in totals.iter_mut().zip(terms) {
+            *total = self.add(*total, term)?;
+        }
+        Some(totals)
     }
 
     fn row(&mut self, row: usize) -> Option<[Cell; 5]> {

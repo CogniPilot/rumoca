@@ -7,6 +7,9 @@ use rumoca_ir_solve::{
     fold_integer_compare, fold_scalar_binary, fold_scalar_unary,
 };
 
+mod host_arithmetic;
+pub(super) use host_arithmetic::HostArithmetic;
+
 pub(super) type Cell = usize;
 pub(super) type Value = Vec<Cell>;
 

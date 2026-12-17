@@ -436,7 +436,7 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 
 | Rule | Contract | Owner |
 |---|---|---|
-| SOLVE-C133 | For a fixed Binary64 prefix of up to eight rows, Solve may check the exact owner for all Integer intervals with no friction rows and with the first and last rows in order within the checked extent. The proof compares both result tensors and all reached checks with the counted prefix, four-lane arithmetic and scalar tail. The guarded host entry uses the checked argument admission once. Any other argument tuple uses the original owner, including its original checked faults. | Solve phase checked ordered arithmetic and portable host renderer |
+| SOLVE-C133 | For a fixed Binary64 prefix of up to eight rows, Solve may check the exact owner for all Integer intervals with no friction rows and with the first and last rows in order within the checked extent. The proof compares both result tensors and all reached checks with the counted prefix, four-lane arithmetic and scalar tail. The phase issues the operation graphs for the lane initialization, accumulation, grouped result and scalar tail from the same ordered terms used by the proof. The renderer prints these graphs and uses the issued grouping for the lane reduction. The guarded host entry uses the checked argument admission once. Any other argument tuple uses the original owner, including its original checked faults. | Solve phase checked ordered arithmetic and portable host renderer |
 
 ## References
 
