@@ -10,6 +10,7 @@ mod integer_deployment;
 mod limits;
 mod linked_indices;
 mod matrix_rows;
+mod panel_storage;
 mod projection;
 mod retained;
 mod tensor_publication;

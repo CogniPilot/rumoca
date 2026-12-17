@@ -312,6 +312,8 @@ staged host call interface under
 [staged call result publication](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#staged-call-result-publication).
 It certifies the caller's complete existing value for
 [identity results](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#identity-results).
+It certifies reusing a [private tensor output](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#private-tensor-outputs)
+through its consumed element updates and final fold publication.
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 

@@ -275,6 +275,9 @@ impl PureCallFamilies {
             identities: portable
                 .then(|| rumoca_phase_solve::identity_results::PreparedIdentityResults::new(table)),
             packed: &self.packed,
+            private_outputs: portable.then(|| {
+                rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table)
+            }),
             staged_outputs: deferred
                 .is_some()
                 .then(|| rumoca_phase_solve::staged_outputs::PreparedStagedOutputs::new(table)),

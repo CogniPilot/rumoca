@@ -1,0 +1,247 @@
+//! Reuse privately owned result storage at the proved producer.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::marker::PhantomData;
+
+use rumoca_ir_solve::{
+    SolveOperation as Op, SolvePureCallTable, SolveRegisterHome as Home, SolveRegisterId as Reg,
+    SolveRegisterPlacement, SolveStorageClass as Storage, SolveVisitor, TypedProgram,
+    walk_typed_program,
+};
+use serde::Serialize;
+
+use super::{StagedCallOutput, final_output, last_producer, sole_store_reader};
+
+/// A temporary update chain whose last element update can use the same
+/// buffer as its earlier updates when the output is a bound private array.
+#[derive(Default, Serialize)]
+pub struct BoundUpdates {
+    homes: BTreeMap<usize, usize>,
+    consumed: BTreeSet<usize>,
+}
+
+impl BoundUpdates {
+    pub fn is_empty(&self) -> bool {
+        self.homes.is_empty()
+    }
+}
+
+/// Plans for exact typed bodies and their checked private host interfaces.
+#[derive(Default)]
+pub struct PrivateStagedOutputs<'a> {
+    updates: BTreeMap<usize, BoundUpdates>,
+    transitions: BTreeMap<usize, BTreeMap<usize, StagedCallOutput>>,
+    source: PhantomData<&'a TypedProgram>,
+}
+
+impl<'a> PrivateStagedOutputs<'a> {
+    pub fn for_table(table: &'a SolvePureCallTable) -> Self {
+        let mut plans = Self::default();
+        let mut collector = Collector(&mut plans);
+        for owner in table.owners() {
+            let Ok(()) = collector.visit_typed_program(owner.body());
+        }
+        plans
+    }
+
+    pub fn for_body(body: &'a TypedProgram) -> Self {
+        let mut plans = Self::default();
+        let Ok(()) = Collector(&mut plans).visit_typed_program(body);
+        plans
+    }
+
+    pub fn bound_updates(&self, body: &TypedProgram) -> Option<&BoundUpdates> {
+        self.updates.get(&std::ptr::from_ref(body).addr())
+    }
+
+    pub fn fold_output(
+        &self,
+        parent: &TypedProgram,
+        operation: usize,
+    ) -> Option<&StagedCallOutput> {
+        self.transitions
+            .get(&std::ptr::from_ref(parent).addr())?
+            .get(&operation)
+    }
+}
+
+// Only the constructors can populate plans. The walk follows regions owned
+// by the source borrowed for the lifetime of the resulting proof.
+struct Collector<'plans, 'source>(&'plans mut PrivateStagedOutputs<'source>);
+
+impl SolveVisitor for Collector<'_, '_> {
+    type Error = Infallible;
+
+    fn visit_typed_program(&mut self, program: &TypedProgram) -> Result<(), Self::Error> {
+        let updates = bound_updates(program);
+        let key = std::ptr::from_ref(program).addr();
+        if !updates.is_empty() {
+            self.0.updates.insert(key, updates);
+        }
+        let folds = program
+            .operations()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, _)| {
+                let (operation, caller_output, child_output) = private_transition(program, i)?;
+                Some((
+                    i,
+                    StagedCallOutput {
+                        operation,
+                        caller_output,
+                        child_output,
+                    },
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !folds.is_empty() {
+            self.0.transitions.insert(key, folds);
+        }
+        walk_typed_program(self, program)
+    }
+}
+
+fn bound_updates(body: &TypedProgram) -> BoundUpdates {
+    let storage = body.storage_plan();
+    let homes = storage.aliases().registers();
+    let mut starts = BTreeSet::new();
+    let mut result = BoundUpdates::default();
+    for (index, issued) in body.operations().iter().enumerate() {
+        let Op::UpdateElement {
+            destination,
+            aggregate,
+            ..
+        } = *issued.operation()
+        else {
+            continue;
+        };
+        if homes[destination.index()] == Home::Own {
+            starts.insert(destination.index());
+        }
+        let Home::OutputSlot { slot } = homes[destination.index()] else {
+            continue;
+        };
+        let Some(root) = private_root(homes, aggregate) else {
+            continue;
+        };
+        if !starts.contains(&root)
+            || storage.fusion().last_reads()[aggregate.index()] != Some(index)
+        {
+            continue;
+        }
+        let Some(output) = output_ordinal(body, slot) else {
+            continue;
+        };
+        let Some((store, source)) = final_output(body, output) else {
+            continue;
+        };
+        if store > index && source == destination {
+            result.homes.insert(root, destination.index());
+            result.consumed.insert(index);
+        }
+    }
+    result
+}
+
+fn output_ordinal(body: &TypedProgram, slot: usize) -> Option<usize> {
+    body.slots()
+        .iter()
+        .filter(|slot| slot.storage() == Storage::Output)
+        .position(|output| output.id().index() == slot)
+}
+
+fn private_root(homes: &[Home], register: Reg) -> Option<usize> {
+    match homes[register.index()] {
+        Home::Own => Some(register.index()),
+        Home::Register { register } if homes[register] == Home::Own => Some(register),
+        _ => None,
+    }
+}
+
+fn private_transition(parent: &TypedProgram, ordinal: usize) -> Option<(usize, usize, usize)> {
+    let Op::Fold {
+        destinations,
+        transition,
+        state_captures,
+        ..
+    } = parent.operations()[ordinal].operation()
+    else {
+        return None;
+    };
+    if !state_captures.is_empty()
+        || parent.print_plan().has_fold_edit(ordinal)
+        || parent.print_plan().has_fold_limit(ordinal)
+        || !private_carries(parent, destinations)
+    {
+        return None;
+    }
+    let body = transition.body();
+    if !body.assigned_state_types().is_empty() || body.runtime_tensor_count() != 0 {
+        return None;
+    }
+    let (operation, results) = last_producer(body)?;
+    if !matches!(
+        body.operations()[operation].operation(),
+        Op::Conditional { .. }
+    ) {
+        return None;
+    }
+    let mut selected = None;
+    for output in 0..destinations.len() {
+        let Some((store, source)) = final_output(body, output) else {
+            continue;
+        };
+        if store <= operation
+            || !sole_store_reader(body, source)
+            || !private_tail(body, operation, source)
+        {
+            continue;
+        }
+        let Some(child_output) = results.iter().position(|&result| result == source) else {
+            continue;
+        };
+        let extent = body.register_types()[source.index()].scalar_count();
+        if selected.is_none_or(|(largest, _, _)| extent > largest) {
+            selected = Some((extent, output, child_output));
+        }
+    }
+    selected.map(|(_, output, child)| (operation, output, child))
+}
+
+fn private_carries(body: &TypedProgram, destinations: &[Reg]) -> bool {
+    let storage = body.storage_plan();
+    let homes = storage.aliases().registers();
+    let mut roots = BTreeSet::new();
+    destinations.iter().all(|&register| {
+        matches!(
+            storage.registers()[register.index()],
+            SolveRegisterPlacement::Frame { .. }
+        ) && private_root(homes, register).is_some_and(|root| roots.insert(root))
+    })
+}
+
+fn private_tail(body: &TypedProgram, last: usize, forwarded: Reg) -> bool {
+    let placement = body.storage_plan().registers();
+    body.operations()
+        .iter()
+        .enumerate()
+        .all(|(i, issued)| match *issued.operation() {
+            Op::Store { slot, source } if i > last => {
+                matches!(
+                    body.slots()[slot.index()].storage(),
+                    Storage::Output | Storage::MethodLocal
+                ) && (source == forwarded
+                    || body.register_types()[source.index()]
+                        .dimensions()
+                        .is_empty()
+                        && matches!(
+                            placement[source.index()],
+                            SolveRegisterPlacement::Frame { .. }
+                        ))
+            }
+            Op::Store { slot, .. } => body.slots()[slot.index()].storage() != Storage::Output,
+            Op::Constant { .. } => true,
+            _ => i <= last,
+        })
+}

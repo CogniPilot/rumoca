@@ -9,7 +9,7 @@ use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use rumoca_phase_solve::identity_results::{IdentityResults, PreparedIdentityResults};
 use rumoca_phase_solve::literal_call_inputs::LiteralInputRegion as Region;
 use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths};
-use rumoca_phase_solve::staged_outputs::PreparedStagedOutputs;
+use rumoca_phase_solve::staged_outputs::{PreparedStagedOutputs, PrivateStagedOutputs};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) identities: Option<PreparedIdentityResults<'table>>,
     pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
+    pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -59,6 +60,7 @@ impl<'table> Linker<'_, 'table> {
             directional,
             pending,
             deferred: self.deferred,
+            private_outputs: self.private_outputs.as_ref().filter(|_| !directional),
             prefix_context: None,
         };
         for view in views {
@@ -88,11 +90,16 @@ impl<'table> Linker<'_, 'table> {
         let view = owner_json(source_owner, owner)?;
         let bound;
         let bound_deferred;
+        let bound_outputs;
         let mut entry = Entry {
             linker: self,
             directional: demand.directional,
             pending,
             deferred: self.deferred,
+            private_outputs: self
+                .private_outputs
+                .as_ref()
+                .filter(|_| !demand.directional),
             prefix_context: demand.prefix_context.map(|(context, _)| context),
         };
         let (body, outputs) = entry.interface(source_owner)?;
@@ -123,6 +130,10 @@ impl<'table> Linker<'_, 'table> {
                 bound_deferred =
                     rumoca_phase_solve::deferred_carries::prepare_deferred_body(&bound);
                 entry.deferred = Some(&bound_deferred);
+            }
+            if entry.private_outputs.is_some() {
+                bound_outputs = PrivateStagedOutputs::for_body(&bound);
+                entry.private_outputs = Some(&bound_outputs);
             }
             let bytes =
                 bound
@@ -223,6 +234,7 @@ struct Entry<'a, 'table> {
     directional: bool,
     pending: &'a mut BTreeSet<Demand>,
     deferred: Option<&'a PreparedDeferredCarries<'a>>,
+    private_outputs: Option<&'a PrivateStagedOutputs<'a>>,
     prefix_context: Option<usize>,
 }
 
@@ -288,6 +300,7 @@ impl<'table> Entry<'_, 'table> {
         {
             view["fold_carry_abis"] = serde_json::json!({ "private_staged_host": carries });
         }
+        self.attach_bound_updates(body, view)?;
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);
         view["integer_frame"] = serde_json::to_value(frame)
@@ -322,6 +335,7 @@ impl<'table> Entry<'_, 'table> {
             if !axes.is_empty() {
                 view["proven_subscript_axes"] = Json::from(axes);
             }
+            self.attach_fold_output(body, index, view)?;
             let Op::Call {
                 owner,
                 destinations,
@@ -354,6 +368,38 @@ impl<'table> Entry<'_, 'table> {
                 literals,
                 CallContexts { prefix, packed },
             )?;
+        }
+        Ok(())
+    }
+
+    fn attach_bound_updates(
+        &self,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+    ) -> Result<(), CodegenError> {
+        if let Some(plan) = self
+            .private_outputs
+            .and_then(|plans| plans.bound_updates(body))
+        {
+            view["bound_updates"] = serde_json::to_value(plan)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn attach_fold_output(
+        &self,
+        parent: &solve::TypedProgram,
+        index: usize,
+        view: &mut Json,
+    ) -> Result<(), CodegenError> {
+        if let Some(plan) = self
+            .private_outputs
+            .and_then(|plans| plans.fold_output(parent, index))
+        {
+            view["transition"]["body"]["private_staged_call_output"] =
+                serde_json::to_value(plan)
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         Ok(())
     }

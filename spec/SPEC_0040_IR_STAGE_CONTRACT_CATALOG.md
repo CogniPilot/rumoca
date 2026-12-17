@@ -392,6 +392,12 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 |---|---|---|
 | SOLVE-C123 | A portable host can read a complete tensor result from an existing caller register when Solve proves the returned value is the same immutable input. The phase follows scalar Boolean values from issued definitions through exact calls and binary conditional captures. A conditional may select an arm from those facts, or both arms must agree on the input returned. Unresolved, unsupported or recursive paths cannot grant a borrow. The destination and source must have distinct private frame storage and the source must remain available through all uses and any delayed publication of the destination. Returning a complete prepared destination uses the nullable typed ABI: the original operation, guard, status and assertions still execute, and the retained source supplies the result without copying it into the redundant destination. | Solve phase checked identity results and staged host rendering |
 
+### Private tensor outputs
+
+| Rule | Contract | Owner |
+|---|---|---|
+| SOLVE-C124 | Under the bound private host interface, a whole tensor output can back an earlier owned element-update chain when the last update consumes the chain's earlier value at its checked last read. A distinct private result must already be issued for that output. The phase names the existing private register group, the bound output source, and the consumed update. A plain host fold with distinct private carry homes may forward one complete output of its final binary or chained conditional. The selected arm publishes through the nullable staged ABI after successful execution. Before the fold transition forwards a result it may stage ordinary computations. Afterward only literals and stores of the forwarded result or completed scalar registers may run, and other publications retain their values in private storage. The forwarded register has one definition and one reader at its stable final output store. Fold edit and retained-carry interfaces retain their own publication rules. | Solve phase private storage proofs and host C renderer |
+
 ## References
 
 - [SPEC_0007](SPEC_0007_IR_PIPELINE.md) — owning stage contracts and placement
