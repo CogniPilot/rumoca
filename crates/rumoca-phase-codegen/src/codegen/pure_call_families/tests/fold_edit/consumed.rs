@@ -1,4 +1,4 @@
-use super::deferred_seed::{choose, guarded_fold, passes};
+use super::deferred_seed::{choose, passes};
 use super::*;
 use solve::{
     ProgramRegister, SolveProgramConstructionError, SolveScalarType, SolveUnaryOperator,
@@ -60,6 +60,36 @@ fn fixture(read_old_value: bool, update: bool) -> solve::SolvePureCallTable {
     .unwrap()
 }
 
+fn guarded_fold<'a>(
+    b: &mut TypedProgramBuilder<'a>,
+    seed: ProgramRegister<'a>,
+    bound: ProgramRegister<'a>,
+    shift: ProgramRegister<'a>,
+) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
+    let at = span(1851);
+    Ok(b.fold_while(
+        passes(5),
+        &[seed],
+        &[bound, shift],
+        at,
+        |r, _, inputs, binders, out| {
+            let index = r.load(binders[0], at)?;
+            let stop = r.load(inputs[0], at)?;
+            let more = r.compare(solve::SolveCompareOperator::NotEqual, index, stop, at)?;
+            r.store(out[0], more, at)
+        },
+        |r, carry, inputs, binders, out| {
+            let current = r.load(carry[0], at)?;
+            let index = r.load(binders[0], at)?;
+            let shift = r.load(inputs[1], at)?;
+            let index = r.binary(solve::SolveBinaryOperator::Add, index, shift, at)?;
+            let value = r.constant(SolveValue::real(profile(), -1.0), at)?;
+            let next = r.update_element(current, value, &[index], at)?;
+            r.store(out[0], next, at)
+        },
+    )?[0])
+}
+
 fn publish<'a>(
     b: &mut TypedProgramBuilder<'a>,
     replace: ProgramRegister<'a>,
@@ -90,6 +120,30 @@ fn publish_update<'a>(
     updated: ProgramRegister<'a>,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1853);
+    Ok(b.conditional(
+        replace,
+        &[updated, replace],
+        vec![vector()],
+        at,
+        |r, input, out| {
+            let snapshot = r.load(input[0], at)?;
+            let replace = r.load(input[1], at)?;
+            let result = update_chain(r, snapshot, replace)?;
+            r.store(out[0], result, at)
+        },
+        |r, input, out| {
+            let snapshot = r.load(input[0], at)?;
+            r.store(out[0], snapshot, at)
+        },
+    )?[0])
+}
+
+fn update_chain<'a>(
+    b: &mut TypedProgramBuilder<'a>,
+    updated: ProgramRegister<'a>,
+    replace: ProgramRegister<'a>,
+) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
+    let at = span(1854);
     let first = b.constant(SolveValue::boolean(false), at)?;
     let captures = [updated, replace];
     let guard = b.conditional_arm(
