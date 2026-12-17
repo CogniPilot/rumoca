@@ -59,7 +59,31 @@ pub(super) fn prepare(
         &BTreeSet::from([output]),
         Some(region),
         packed,
+        false,
     )?;
+    publication.bind(result);
+    Some(publication)
+}
+
+/// The consumed fold has already put the captured value in this output cell.
+pub(super) fn forward_consumed(
+    body: &TypedProgram,
+    result: ResultSlot,
+    writer: usize,
+    argument: usize,
+) -> Option<Publication> {
+    let arms = branches(body.operations()[writer].operation())?;
+    let output = arms
+        .destinations
+        .iter()
+        .position(|reg| reg.index() == result.source)?;
+    let aliases = BTreeSet::from([argument]);
+    let arm = |body| {
+        let (result, writer) = result_slot(body, output)?;
+        isolated_write(body, result, writer, &aliases, None, None, true)
+    };
+    let mut publication = Publication::default();
+    publication.select(result, writer, arm(arms.yes)?, arm(arms.no)?);
     publication.bind(result);
     Some(publication)
 }
@@ -75,6 +99,7 @@ fn isolated_write(
     aliases: &BTreeSet<usize>,
     retention: Option<&Region>,
     packed: Option<&PackedCallPaths>,
+    seed_is_output: bool,
 ) -> Option<Publication> {
     if body.runtime_tensor_count() != 0 {
         return None;
@@ -84,6 +109,11 @@ fn isolated_write(
     if let Op::Load { slot, .. } = operation
         && reader.slot(slot.index())
     {
+        if seed_is_output {
+            let mut publication = Publication::default();
+            publication.already_published(result);
+            return Some(publication);
+        }
         let region = retention?;
         let source = *region.sources.get(*region.outputs.get(&result.output)?)?;
         return matches!(source, CarrySource::Same).then(Publication::default);
@@ -122,6 +152,7 @@ fn isolated_write(
         &child_aliases,
         branch.and_then(|branch| branch.if_true.as_deref()),
         packed,
+        seed_is_output,
     )?;
     let no = isolated_write(
         arms.no,
@@ -130,6 +161,7 @@ fn isolated_write(
         &child_aliases,
         branch.and_then(|branch| branch.if_false.as_deref()),
         packed,
+        seed_is_output,
     )?;
     let mut publication = Publication::default();
     publication.select(result, writer, yes, no);

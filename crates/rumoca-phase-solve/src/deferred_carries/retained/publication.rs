@@ -6,7 +6,7 @@ use rumoca_ir_solve::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{ResultSlot, argument, result_slot};
+use super::{ResultSlot, argument, direct_result, result_slot};
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Publication {
@@ -150,6 +150,16 @@ fn prove(body: &TypedProgram, output: usize, source: Input) -> Option<Publicatio
             let branches = conditional(body, writer, result.source, source)?;
             plan.branches.insert(writer, branches);
             plan.registers.insert(result.source, output);
+        }
+        Op::AssignedConditional { program } if matches!(source, Input::Result(_)) => {
+            if !exclusive_use(body, writer, source) {
+                return None;
+            }
+            let argument = program
+                .captures()
+                .iter()
+                .position(|&reg| source.matches(body, reg))?;
+            return direct_result::forward_consumed(body, result, writer, argument);
         }
         Op::UpdateElement { aggregate, .. }
         | Op::UpdateSlice { aggregate, .. }
