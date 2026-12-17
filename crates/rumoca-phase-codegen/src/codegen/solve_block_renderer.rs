@@ -328,8 +328,12 @@ fn mark_fold_seeded(program: &mut serde_json::Map<String, serde_json::Value>) {
         };
         for pair in table {
             let (Some(index), Some(carry)) = (
-                pair[0].as_u64().and_then(|value| usize::try_from(value).ok()),
-                pair[1].as_u64().and_then(|value| usize::try_from(value).ok()),
+                pair[0]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok()),
+                pair[1]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok()),
             ) else {
                 continue;
             };
