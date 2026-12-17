@@ -20,7 +20,7 @@ static bool {{ name }}(const void* const in[], void* const out[]) {
     const int64_t first = *(const int64_t*)in[7];
     const int64_t friction = *(const int64_t*)in[8];
     const int64_t limit = *(const int64_t*)in[9];
-    if (friction != 0 || first < 0 || limit < first || limit > {{ plan.rows }}) return false;
+    if (friction != 0 || first < 0 || limit < first || limit > {{ plan.rows }}{% if plan.max_first < plan.rows %} || first > {{ plan.max_first }}{% endif %}) return false;
 
     const double alpha = *(const double*)in[0];
     const double* residual = in[1];

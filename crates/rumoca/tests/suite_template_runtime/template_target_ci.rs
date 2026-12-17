@@ -932,7 +932,8 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi-ordered-arithmetic.c.jinja <- fmi3/ordered_arithmetic.c.jinja".to_string(),
             "fmi-ordered-lane-stages.jinja <- fmi3/ordered_lane_stages.jinja".to_string(),
             "fmi-packed-substitution.c.jinja <- fmi3/packed_substitution.c.jinja".to_string(),
-            "fmi-packed-symmetric-product.c.jinja <- fmi3/packed_symmetric_product.c.jinja".to_string(),
+            "fmi-packed-symmetric-product.c.jinja <- fmi3/packed_symmetric_product.c.jinja"
+                .to_string(),
             "fmi-panel-cholesky.c.jinja <- fmi3/panel_cholesky.c.jinja".to_string(),
             "fmi-rank-update.c.jinja <- fmi3/rank_update.c.jinja".to_string(),
             "fmi-scalar-events.jinja <- fmi3/scalar_events.jinja".to_string(),

@@ -12,6 +12,8 @@ use super::{PackedSubstitutionRefusal as Refusal, Trace};
 const REAL: SolveScalarType = SolveScalarType::Real {
     format: SolveRealFormat::Binary64,
 };
+const MAX_OFFSET_ROWS: usize = 8;
+const MAX_ZERO_START_ROWS: usize = 32;
 const LANES: usize = 4;
 const REDUCTION_HALVES: [usize; 2] = [0, 1];
 
@@ -19,6 +21,7 @@ const REDUCTION_HALVES: [usize; 2] = [0, 1];
 #[derive(Debug, Serialize)]
 pub struct GuardedUnilateralPrefix {
     rows: usize,
+    max_first: usize,
     lanes: usize,
     reduction_halves: [usize; 2],
     slope_seed: HostArithmetic,
@@ -51,7 +54,8 @@ impl GuardedUnilateralPrefix {
         let [totals, remaining] = definition.outputs() else {
             return Err(Refusal::Interface);
         };
-        if !(1..=8).contains(rows)
+        let rows = *rows as usize;
+        if !(1..=MAX_ZERO_START_ROWS).contains(&rows)
             || alpha.element_type() != REAL
             || !alpha.dimensions().is_empty()
             || [start, velocity, weights, resistance, loss]
@@ -74,17 +78,17 @@ impl GuardedUnilateralPrefix {
         {
             return Err(Refusal::Interface);
         }
-        let rows = *rows as usize;
+        let max_first = if rows <= MAX_OFFSET_ROWS { rows } else { 0 };
         let lengths = [1, rows, rows, rows, rows, rows, 2];
-        for first in 0..=rows {
+        for first in 0..=max_first {
             for limit in first..=rows {
                 verify_entry(table, owner, lengths, first, limit)?;
             }
         }
-        Self::schedule(rows).ok_or(Refusal::Result)
+        Self::schedule(rows, max_first).ok_or(Refusal::Result)
     }
 
-    fn schedule(rows: usize) -> Option<Self> {
+    fn schedule(rows: usize, max_first: usize) -> Option<Self> {
         let mut arena = Expressions::new(2_000);
         let inputs: Vec<_> = [1, 1, 1, 1, 1, 1, 2]
             .into_iter()
@@ -101,6 +105,7 @@ impl GuardedUnilateralPrefix {
         let grouped_result = prefix.finish_groups(incoming)?;
         Some(Self {
             rows,
+            max_first,
             lanes: LANES,
             reduction_halves: REDUCTION_HALVES,
             slope_seed: HostArithmetic::of(&arena, &[slope_seed])?,
