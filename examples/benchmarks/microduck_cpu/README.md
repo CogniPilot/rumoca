@@ -11,7 +11,7 @@ happen outside the timed intervals.
 Prepare a clean Rumoca checkout and build the compiler with Cargo. For the
 published compiler changes, use the revision named on the pull request.
 Install the MuJoCo 4.1.0 Linux package, which supplies the C headers and
-shared library. The runner uses Clang, LLD, Python 3, Linux CPU affinity and
+shared library. The runner uses Clang, LLD, Python 3.10 or later, Linux CPU affinity and
 `perf` with access to the user-space cycles and instructions counters.
 
 ```sh
@@ -22,17 +22,18 @@ CORES="9 13" examples/benchmarks/microduck_cpu/run.sh \
 ```
 
 Choose cores available on the machine. The last required argument is the
-core for the same-process benchmark. An optional fifth argument supplies a
-baseline Rumoca executable, which adds a third member to each rotating pair
-and enables byte-for-byte replay comparison. The historical baseline is
-`27e886ff4`. Supply another output directory for each run.
+core for the same-process benchmark. Supply the executable built from
+`27e886ff4` as the fifth argument to reproduce the historical three-engine
+rotation and check the two Rumoca replays byte for byte. Supply another
+output directory for each run.
 
 The runner checks the fixture hashes, extracts the Modelica library and FMI
 headers from a pinned Git revision, and applies the checked-in benchmark
 overlay. Each compiler runs the ordinary `--target fmi3` export. The runner
-builds both C drivers with AVX and floating-point contraction disabled. It
-records executable and library hashes, tool versions and CPU details with
-the raw repeats.
+builds the generated Rumoca C and both C drivers with `-O3 -mavx`, ThinLTO,
+and floating-point contraction disabled. It links the prebuilt
+`libmujoco.so.4.1.0` from the wheel, which has its own build flags. It records
+executable and library hashes, tool versions and CPU details with the raw repeats.
 
 The report compares paired elapsed times and checks the contact-count
 histogram, convergence and final positions and velocities. The separate
@@ -47,6 +48,10 @@ the individual Rumoca/MuJoCo ratios.
 See [individual timings](results) and the
 [linked assembly comparison](results/assembly-comparison.txt).
 Recompute the paired statistics directly from the archived rows.
+Across 18 separate-process pairs, Rumoca used 7.14% less elapsed time at
+the median and was faster in 15 pairs. The 12 same-process pairs show no
+measurable difference. The observed median favored Rumoca by 2.18% and
+Rumoca was faster in eight pairs.
 
 ```sh
 python3 examples/benchmarks/microduck_cpu/report.py \
