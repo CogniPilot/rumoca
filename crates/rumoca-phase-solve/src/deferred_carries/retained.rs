@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod consuming;
+mod direct_result;
 mod publication;
 
 #[derive(Debug, Serialize)]
@@ -228,7 +229,13 @@ fn prove_fold(
         }
     }
     transition.consumed_deferred = consuming::prepare(enclosing, operation, deferred, &consumable);
-    transition.publication = publication::prepare(body, &transition.consumed_deferred);
+    transition.publication = publication::prepare(
+        body,
+        &transition.consumed_deferred,
+        carries.iter().filter_map(|&output| {
+            direct_result::prepare(enclosing, operation, &transition, output)
+        }),
+    );
     Some(RetainedFold {
         carries,
         borrowed,

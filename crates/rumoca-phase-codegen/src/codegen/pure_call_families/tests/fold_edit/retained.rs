@@ -204,6 +204,118 @@ fn after_branch<'a>(
 }
 
 #[test]
+fn retained_branch_publishes_directly_only_after_the_old_matrix_is_dead() {
+    for late_read in [false, true] {
+        let table = direct_result_fixture(late_read);
+        let body = table.owners()[0].body();
+        let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
+        let retained = plan.private_staged_host(body).unwrap().retained();
+        let route = serde_json::to_value(retained.values().next().unwrap()).unwrap();
+        assert_eq!(
+            route["transition"]["publication"].is_object(),
+            !late_read,
+            "{route}"
+        );
+
+        let mut families = PureCallFamilies::new(&table).unwrap();
+        families
+            .link_demands(&table, [], Default::default())
+            .unwrap();
+        let mut env = crate::codegen::create_environment();
+        env.add_template("retention_direct", EMIT).unwrap();
+        let mut source = env
+            .get_template("retention_direct")
+            .unwrap()
+            .render(minijinja::context! { table => families.owners_value() })
+            .unwrap();
+        let observed = if late_read { 1 } else { 2 };
+        source.push_str(&format!(
+            r#"
+int main(void) {{
+    double seed[3] = {{8, 9, 10}}, update=1, out[4];
+    const double* args[]={{seed, &update}};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==2 && out[1]==2 && out[2]==2 && out[3]=={observed});
+    update=0;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==8 && out[1]==9 && out[2]==10 && out[3]==8);
+    assert(seed[0]==8 && seed[1]==9 && seed[2]==10);
+    return 0;
+}}
+"#,
+        ));
+        super::super::assertion_carrier::compile_and_execute_with_flags(
+            &source,
+            &["-O2", "-Wrestrict"],
+        );
+    }
+}
+
+fn direct_result_fixture(late_read: bool) -> solve::SolvePureCallTable {
+    let at = span(1820);
+    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let real = SolveValueType::scalar(SolveScalarType::real(profile()));
+    let outputs = vec![
+        solve::SolvePureCallOutput::result(vector()),
+        solve::SolvePureCallOutput::result(real),
+    ];
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1820),
+            vec![vector(), boolean],
+            outputs,
+            at,
+            |b, input, out| {
+                let seed = b.load(input[0], at)?;
+                let update = b.load(input[1], at)?;
+                let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
+                let values = b.fold_while(
+                    passes(2),
+                    &[seed, zero],
+                    &[update],
+                    at,
+                    |r, _, _, _, out| {
+                        let more = r.constant(SolveValue::boolean(true), at)?;
+                        r.store(out[0], more, at)
+                    },
+                    |r, carries, captures, binders, out| {
+                        let old = r.load(carries[0], at)?;
+                        let update = r.load(captures[0], at)?;
+                        let pass = r.load(binders[0], at)?;
+                        let value =
+                            r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
+                        let replacement = r.fill(value, vec![3], at)?;
+                        let next = r.conditional(
+                            update,
+                            &[old, old, replacement],
+                            vec![vector()],
+                            at,
+                            |r, input, out| {
+                                let replacement = r.load(input[2], at)?;
+                                r.store(out[0], replacement, at)
+                            },
+                            |r, input, out| {
+                                let unchanged = r.load(input[1], at)?;
+                                r.store(out[0], unchanged, at)
+                            },
+                        )?[0];
+                        let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
+                        let sample = after_branch(r, if late_read { old } else { next }, one)?;
+                        r.store(out[0], next, at)?;
+                        r.store(out[1], sample, at)
+                    },
+                )?;
+                let result = choose(b, update, values[0], values[0])?;
+                b.store(out[0], result, at)?;
+                b.store(out[1], values[1], at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
 fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing() {
     let table = fixture(FoldMode::Retained);
     let mut families = PureCallFamilies::new(&table).unwrap();

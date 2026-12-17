@@ -6,7 +6,7 @@ use rumoca_ir_solve::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{argument, result_slot};
+use super::{argument, direct_result::DirectResult, result_slot};
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Publication {
@@ -74,12 +74,23 @@ impl Input {
 pub(super) fn prepare(
     body: &TypedProgram,
     consumed: &BTreeMap<usize, usize>,
+    direct: impl IntoIterator<Item = DirectResult>,
 ) -> Option<Publication> {
     let mut plan = Publication::default();
     for (&register, &output) in consumed {
         if let Some(publication) = prove(body, output, Input::Result(register)) {
             plan.merge(publication);
         }
+    }
+    for DirectResult {
+        output,
+        register,
+        store,
+    } in direct
+    {
+        plan.registers.insert(register, output);
+        plan.outputs.insert(output);
+        plan.stores.insert(store);
     }
     (!plan.outputs.is_empty()).then_some(plan)
 }
