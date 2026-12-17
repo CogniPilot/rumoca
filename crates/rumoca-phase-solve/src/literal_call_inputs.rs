@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use rumoca_ir_solve::{
     AncestryElimination, CompactPatternLayout, SolveIntegerIntervals, SolveOperation,
-    SolveProgramRegion, SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveSlotAccess,
-    SolveStorageClass, TypedProgram,
+    SolveProgramRegion, SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType,
+    SolveSlotAccess, SolveStorageClass, SolveValueType, TypedProgram,
 };
 
 mod scalar;
@@ -111,8 +111,15 @@ impl<'table> LiteralCallInputs<'table> {
         operation: usize,
         registers: &[SolveRegisterId],
     ) -> Vec<Option<IntegerVector>> {
+        let requested: BTreeSet<_> = registers
+            .iter()
+            .map(|register| register.index())
+            .filter(|&register| is_integer_vector(&self.body.register_types()[register]))
+            .collect();
+        if requested.is_empty() {
+            return vec![None; registers.len()];
+        }
         let inputs = self.read_only_input_slots();
-        let requested: BTreeSet<_> = registers.iter().map(|register| register.index()).collect();
         let entered = self.body.integer_intervals();
         let mut proven = vec![None; self.body.register_types().len()];
         for issued in &self.body.operations()[..operation] {
@@ -152,6 +159,10 @@ impl<'table> LiteralCallInputs<'table> {
         }
         slots
     }
+}
+
+fn is_integer_vector(ty: &SolveValueType) -> bool {
+    matches!(ty.element_type(), SolveScalarType::Integer(_)) && ty.dimensions().len() == 1
 }
 
 pub(crate) fn packed_integer_layout(ends: &[i64], columns: &[i64]) -> Option<CompactPatternLayout> {

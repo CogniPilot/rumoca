@@ -154,6 +154,9 @@ impl PlanRegionValue {
         PlanRegionWithTargets {
             boolean_calls: solve::ScalarBooleanCall::with_demands(self.ops(), &demands),
             call_demands: super::scalar_program_plan::scalar_call_symbols(demands),
+            packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
+                self.ops(),
+            ),
             passed: solve::passed_pure_call_inputs(self.ops()),
             region: self,
             targets: Arc::new(targets),
@@ -167,6 +170,10 @@ struct PlanRegionWithTargets {
     targets: Arc<Vec<Option<Box<[usize]>>>>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
     call_demands: std::collections::BTreeMap<usize, String>,
+    packed_calls: std::collections::BTreeMap<
+        usize,
+        rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
+    >,
     passed: Vec<solve::PassedCallInput>,
 }
 
@@ -241,6 +248,11 @@ impl Object for PlanRegionOpValue {
                 .call_demands
                 .get(&self.index)
                 .map(|suffix| Value::from(suffix.as_str())),
+            "packed_call" => self
+                .region
+                .packed_calls
+                .get(&self.index)
+                .map(super::pure_call_families::scalar_packed_call_value),
             "passed_away" => Some(Value::from(
                 self.region
                     .passed
@@ -434,7 +446,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        for (last_output, expected) in [(4, "true|12"), (0, "false|register")] {
+        for (last_output, expected) in [(4, "true|12|true|true"), (0, "false|register|true|true")] {
             let condition = vec![Op::LoadP { dst: 0, index: 1 }, Op::StoreOutput { src: 0 }];
             let result = vec![
                 Op::TensorLoad {
@@ -465,7 +477,8 @@ mod tests {
                 render(
                     Arc::new(program),
                     "{% set ops = arms[0].result.ops %}{{ ops[0].passed_away }}|\
-                     {{ ops[1].passed_inputs[0].parameters|default('register') }}",
+                     {{ ops[1].passed_inputs[0].parameters|default('register') }}|\
+                     {{ ops[1].packed_call is defined }}|{{ ops[0].packed_call is undefined }}",
                 ),
                 expected
             );

@@ -171,9 +171,6 @@ impl<'source> Collector<'source> {
     }
 
     fn owner(&mut self, entered: &LiteralCallInputs<'source>) -> Option<usize> {
-        if entered.input_tables().iter().all(Option::is_none) {
-            return None;
-        }
         let owner = entered.site().0.index();
         let key = (owner, entered.input_tables().to_vec());
         if let Some(index) = self.contexts.get(&key) {
@@ -222,6 +219,9 @@ impl<'source> Collector<'source> {
     }
 
     fn packed_leaf(&self, entered: &LiteralCallInputs<'source>) -> Option<PackedHostLeaf> {
+        if entered.input_tables().iter().all(Option::is_none) {
+            return None;
+        }
         let owner = self.table.owner(entered.site().0)?;
         match owner.inputs().len() {
             4 => Some(PackedHostLeaf::SymmetricProduct(
@@ -254,14 +254,9 @@ impl<'source> Collector<'source> {
                     callee,
                 });
             }
-            let children = children(issued.operation()).iter().filter_map(|&kind| {
-                let child = entered.region(operation, kind)?;
-                child
-                    .input_tables()
-                    .iter()
-                    .any(Option::is_some)
-                    .then_some((kind, child))
-            });
+            let children = children(issued.operation())
+                .iter()
+                .filter_map(|&kind| Some((kind, entered.region(operation, kind)?)));
             for (kind, child) in children {
                 path.push((operation, kind));
                 self.region(&child, path, edges);
@@ -279,5 +274,73 @@ fn children(operation: &SolveOperation) -> &'static [LiteralInputRegion] {
         O::Fold { .. } => &[R::FoldTransition, R::FoldContinuation],
         O::Conditional { .. } | O::AssignedConditional { .. } => &[R::IfTrue, R::Otherwise],
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packed_substitution::tests::symmetric_table;
+
+    #[test]
+    fn scalar_call_reaches_tables_constructed_in_a_typed_region() {
+        let target = SolveTargetProfile::current_dense_host();
+        for descending in [true, false] {
+            let table = symmetric_table(descending, false);
+            let mut row: Vec<_> = (0..9)
+                .map(|dst| LinearOp::LoadY {
+                    dst,
+                    index: dst as usize,
+                })
+                .collect();
+            let ordinal = row.len();
+            row.push(LinearOp::PureCall {
+                dst_start: 9,
+                input_starts: Box::new([0, 6]),
+                site: table.owners()[2].call_site(),
+            });
+            let mut collector = Collector {
+                table: &table,
+                target: &target,
+                paths: PackedCallPaths::default(),
+                contexts: BTreeMap::new(),
+                attempted: BTreeSet::new(),
+                active: BTreeSet::new(),
+            };
+            collector
+                .visit_linear_op_slice(
+                    LinearOpSliceKind::ScalarProgram {
+                        program_index: 0,
+                        span: None,
+                    },
+                    &row,
+                )
+                .unwrap();
+            let keys = ScalarLiteralInputs::in_program(&row);
+            let Some(context) = collector.paths.root(&keys[&ordinal]) else {
+                assert!(
+                    !descending,
+                    "the local tables should admit the ordered kernel"
+                );
+                continue;
+            };
+            assert!(
+                descending,
+                "an incorrect accumulation order must refuse the route"
+            );
+            let root = collector.paths.context(context).unwrap();
+            let [edge] = root.edges.as_slice() else {
+                panic!("expected one packed call from the true arm");
+            };
+            assert!(matches!(
+                edge.regions.as_slice(),
+                [(_, LiteralInputRegion::IfTrue)]
+            ));
+            let leaf = collector.paths.context(edge.callee).unwrap();
+            assert!(matches!(
+                &leaf.leaf,
+                Some(PackedHostLeaf::SymmetricProduct(_))
+            ));
+        }
     }
 }

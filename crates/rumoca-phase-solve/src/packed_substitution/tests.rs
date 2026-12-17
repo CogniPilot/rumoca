@@ -48,7 +48,7 @@ fn symmetric_body<'p>(
     b.store(outputs[0], result, at)
 }
 
-fn symmetric_table(descending: bool, local_result: bool) -> SolvePureCallTable {
+pub(super) fn symmetric_table(descending: bool, local_result: bool) -> SolvePureCallTable {
     let at = Span::from_offsets(SourceId::from_source_name("packedSymmetricProduct"), 1, 10);
     let real = SolveScalarType::real(PROFILE);
     let integer = SolveScalarType::integer(PROFILE);
@@ -71,7 +71,7 @@ fn symmetric_table(descending: bool, local_result: bool) -> SolvePureCallTable {
         table.add_owner(
             identity(2),
             vec![vector(real, 6), vector(real, 3)],
-            outputs,
+            outputs.clone(),
             at,
             |b, inputs, outputs| {
                 let matrix = b.load(inputs[0], at)?;
@@ -85,6 +85,38 @@ fn symmetric_table(descending: bool, local_result: bool) -> SolvePureCallTable {
                     result[0]
                 };
                 b.store(outputs[0], value, at)
+            },
+        )?;
+        table.add_owner(
+            identity(3),
+            vec![vector(real, 6), vector(real, 3)],
+            outputs,
+            at,
+            |b, inputs, outputs| {
+                let matrix = b.load(inputs[0], at)?;
+                let vector_value = b.load(inputs[1], at)?;
+                let leading = b.project_element(vector_value, vec![0], at)?;
+                let coefficient = b.project_element(matrix, vec![0], at)?;
+                let condition = b.compare(Compare::Greater, leading, coefficient, at)?;
+                let result = b.conditional(
+                    condition,
+                    &[matrix, vector_value],
+                    vec![vector(real, 3)],
+                    at,
+                    |region, captures, outputs| {
+                        let matrix = region.load(captures[0], at)?;
+                        let vector = region.load(captures[1], at)?;
+                        let columns = literals(region, &[1, 1, 2, 1, 2, 3], at)?;
+                        let row_ends = literals(region, &[1, 3, 6], at)?;
+                        let result = region.call(leaf, &[matrix, columns, row_ends, vector], at)?;
+                        region.store(outputs[0], result[0], at)
+                    },
+                    |region, captures, outputs| {
+                        let vector = region.load(captures[1], at)?;
+                        region.store(outputs[0], vector, at)
+                    },
+                )?;
+                b.store(outputs[0], result[0], at)
             },
         )?;
         Ok(())

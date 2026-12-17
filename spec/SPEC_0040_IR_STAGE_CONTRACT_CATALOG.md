@@ -390,6 +390,11 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 
 ### Packed substitution
 
+An invocation path may start with runtime inputs and still reach a packed
+operation through a checked owner or region that constructs literal Integer
+tables locally. The phase issues a nested route only after proving the exact
+tables and the selected packed arithmetic on that path.
+
 | Rule | Contract | Owner |
 |---|---|---|
 | SOLVE-C122 | A portable host may link packed Binary64 substitution for an invocation whose checked reaching scalar writes and typed captures fix the complete Integer row ends and columns. The phase checks the original callee for those inputs with the Real cells symbolic. The ordered descending updates, inverse diagonal multiplication, forward reduction, zero guards and every predicate must agree exactly. An unsupported operation, unresolved fault or observation, dynamic layout or exhausted budget retains ordinary execution. The phase reuses one proof for equivalent inputs of the same original owner and carries its exact nested call paths. Content-addressed generic owners can share storage while specialized entries refer to the original owner of their proof. The host renderer consumes the issued paths and ordered plan without a runtime layout test. The original dynamic, directional and observation entries remain available. | Solve phase literal-input propagation and arithmetic proof, native host renderer |

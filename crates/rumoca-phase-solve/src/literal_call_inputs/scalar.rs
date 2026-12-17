@@ -8,13 +8,13 @@ use rumoca_ir_solve::{
 
 use super::{IntegerVector, LiteralCallInputs, SolvePureCallTable};
 
-/// A scalar call's exact literal vector operands. This key can also be read
-/// from a projected scalar row when selecting an already verified entry.
+/// The exact literal vector operands of a scalar call. A call with no
+/// imported vectors can still reach literals constructed inside its body.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ScalarLiteralInputs {
     owner: u32,
     outputs: usize,
-    values: Vec<Option<IntegerVector>>,
+    values: Vec<(usize, IntegerVector)>,
 }
 
 impl ScalarLiteralInputs {
@@ -23,55 +23,52 @@ impl ScalarLiteralInputs {
     }
 
     pub fn in_program(row: &[LinearOp]) -> BTreeMap<usize, Self> {
-        let mut candidates = row
-            .iter()
-            .enumerate()
-            .filter_map(|(position, op)| {
-                let LinearOp::PureCall {
-                    site, input_starts, ..
-                } = op
-                else {
-                    return None;
-                };
-                let has_vector = site.inputs().iter().any(|ty| {
-                    matches!(ty.element_type(), SolveScalarType::Integer(_))
-                        && ty.dimensions().len() == 1
-                });
-                has_vector.then_some((position, site, input_starts.as_ref()))
-            })
-            .peekable();
-        if candidates.peek().is_none() {
-            return BTreeMap::new();
-        }
-        let Some(versions) = RegisterVersionProgram::derive(row) else {
-            return BTreeMap::new();
-        };
+        let candidates = row.iter().enumerate().filter_map(|(position, op)| {
+            let LinearOp::PureCall {
+                site, input_starts, ..
+            } = op
+            else {
+                return None;
+            };
+            Some((position, site, input_starts.as_ref()))
+        });
+        let versions = candidates
+            .clone()
+            .any(|(_, site, _)| site.inputs().iter().any(super::is_integer_vector))
+            .then(|| RegisterVersionProgram::derive(row))
+            .flatten();
         candidates
-            .filter_map(|(position, site, starts)| {
-                let key = Self::read(row, &versions, position, site, starts);
-                key.values
-                    .iter()
-                    .any(Option::is_some)
-                    .then_some((position, key))
+            .map(|(position, site, starts)| {
+                (
+                    position,
+                    Self::read(row, versions.as_ref(), position, site, starts),
+                )
             })
             .collect()
     }
 
     fn read(
         row: &[LinearOp],
-        versions: &RegisterVersionProgram,
+        versions: Option<&RegisterVersionProgram>,
         operation: usize,
         site: &SolvePureCallSite,
         starts: &[Reg],
     ) -> Self {
+        let values = versions.map_or_else(Vec::new, |versions| {
+            starts
+                .iter()
+                .zip(site.inputs())
+                .enumerate()
+                .filter_map(|(index, (&start, ty))| {
+                    let literal = literal_vector(row, versions, operation, start, ty)?;
+                    Some((index, literal))
+                })
+                .collect()
+        });
         Self {
             owner: site.owner().index(),
             outputs: site.outputs().len(),
-            values: starts
-                .iter()
-                .zip(site.inputs())
-                .map(|(&start, ty)| literal_vector(row, versions, operation, start, ty))
-                .collect(),
+            values,
         }
     }
 
@@ -84,7 +81,9 @@ impl ScalarLiteralInputs {
             return None;
         }
         let mut scope = LiteralCallInputs::entry(table, site.owner())?;
-        scope.inputs.clone_from(&self.values);
+        for (index, table) in &self.values {
+            scope.inputs[*index] = Some(table.clone());
+        }
         Some(scope)
     }
 }
@@ -105,7 +104,8 @@ impl<'table> LiteralCallInputs<'table> {
             return None;
         };
         let versions = RegisterVersionProgram::derive(row)?;
-        ScalarLiteralInputs::read(row, &versions, operation, site, input_starts).enter(table, site)
+        ScalarLiteralInputs::read(row, Some(&versions), operation, site, input_starts)
+            .enter(table, site)
     }
 }
 
