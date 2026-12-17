@@ -230,7 +230,7 @@ if(!present{{ x.source }})return 1;
 {% for result in results -%}
 {% set scalar = ctype(register_types[result.source]) -%}
 const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
-    (const {{ scalar }} (*)[{{ result.extent }}])(*retained ? retained_inputs[{{ loop.index0 }}] : r{{ result.source }});
+    (const {{ scalar }} (*)[{{ result.extent }}])(retained[{{ loop.index0 }}] ? retained_inputs[{{ loop.index0 }}] : r{{ result.source }});
 (void)view{{ result.source }};
 #undef r{{ result.source }}
 #define r{{ result.source }} (*view{{ result.source }})
@@ -416,7 +416,7 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {% if device -%}
 { const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
 {% else -%}
-{ {% if retained_fold %}bool kept=false; {% endif %}int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, {% if retained_fold %}(const void*[]){ {% for carry in retained_fold.carries %}r{{ op.destinations[carry] }},{% endfor %} }, &kept, {% endif %}observer RMC_TYPED_CHILD); if (status) return status; }
+{ {% if retained_fold %}bool kept[{{ retained_fold.carries|length }}]={false}; {% endif %}int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, {% if retained_fold %}(const void*[]){ {% for carry in retained_fold.carries %}r{{ op.destinations[carry] }},{% endfor %} }, kept, {% endif %}observer RMC_TYPED_CHILD); if (status) return status; }
 {% endif -%}
 {% endif -%}
 {% if deferred %} } {% endif -%}
@@ -472,8 +472,8 @@ size_t map_point=0;
 {% if in_place and (in_place.step|string in deferred_folds or program.operations[in_place.prepare].operation.unread_outputs is defined) -%}
 {% set in_place = none -%}
 {% endif -%}
-{% set retained_stores = retention.results|map(attribute="store")|list if retention else [] -%}
-{% set retained_outputs = retention.results|map(attribute="output")|list if retention else [] -%}
+{% set retained_stores = retention.stores if retention else {} -%}
+{% set retained_outputs = retention.outputs if retention else {} -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs else [] -%}
@@ -554,11 +554,14 @@ size_t map_point=0;
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], {% if retention %}const void* const retained_inputs[], bool* retained, {% endif %}const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], {% if retention %}const void* const retained_inputs[], bool retained[], {% endif %}const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
 RMC_TYPED_FRAME({{ frame.child_offset if frame else 0 }});
 {% if retention and not retention.branch -%}
-*retained = {% for argument in retention.arguments %}in[{{ argument }}] == retained_inputs[{{ loop.index0 }}]{% if not loop.last %} && {% endif %}{% endfor %};
+(void)retained_inputs;
+{% for source in retention.sources -%}
+retained[{{ loop.index0 }}] = {% if source.kind == "same" %}true{% else %}in[{{ source.argument }}] == retained_inputs[{{ loop.index0 }}]{% endif %};
+{% endfor -%}
 {% endif -%}
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
@@ -665,9 +668,10 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set route = retention.branch if retention and retention.branch and retention.branch.operation == ordinal else none -%}
 {% set keep = retained_folds[ordinal|string]|default(none) -%}
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
-{% if ordinal in retained_stores %}if (!*retained) { {% endif -%}
+{% set retained_store = retained_stores[ordinal|string]|default(none) -%}
+{% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
 {{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or (bound_updates and ordinal in bound_updates.consumed)) -}}
-{% if ordinal in retained_stores %} } {% endif -%}
+{% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
 #endif
@@ -679,10 +683,11 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% if slot.storage == "output" -%}
 {% if not slot.omitted|default(false) and not (staged_call_output and output.index == staged_call_output.caller_output) and not (already_published and output.index == already_published.output) -%}
 {% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
+{% set retained_output = retained_outputs[output.index|string]|default(none) -%}
 {% if publication and publication not in bound_tensors -%}
-{% if output.index in retained_outputs %}if (!*retained) {% endif -%}
+{% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif -%}
 {% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
-{% elif slot.id not in edited_slots %}{% if output.index in retained_outputs %}if (!*retained) {% endif %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% elif slot.id not in edited_slots %}{% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
 {% endif -%}
 {% set output.index = output.index + 1 -%}

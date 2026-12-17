@@ -18,7 +18,31 @@ pub struct RetainedFold {
 struct Region {
     results: Vec<ResultSlot>,
     branch: Option<Branch>,
-    arguments: Vec<usize>,
+    sources: Vec<CarrySource>,
+    stores: BTreeMap<usize, usize>,
+    outputs: BTreeMap<usize, usize>,
+}
+
+impl Region {
+    fn new(results: Vec<ResultSlot>, sources: Vec<CarrySource>, branch: Option<Branch>) -> Self {
+        let stores = results
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| (slot.store, i))
+            .collect();
+        let outputs = results
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| (slot.output, i))
+            .collect();
+        Self {
+            results,
+            branch,
+            sources,
+            stores,
+            outputs,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -30,7 +54,9 @@ struct Branch {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 struct ResultSlot {
+    #[serde(skip)]
     output: usize,
+    #[serde(skip)]
     store: usize,
     source: usize,
     extent: u32,
@@ -38,12 +64,25 @@ struct ResultSlot {
 
 struct Route {
     steps: Vec<((usize, bool), ResultSlot)>,
-    leaf: (ResultSlot, usize),
+    leaf: (ResultSlot, CarrySource),
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum CarrySource {
+    Same,
+    Deferred { argument: usize },
+}
+
+#[derive(Clone, Copy)]
+struct Origin {
+    carry: usize,
+    may_materialize: bool,
 }
 
 struct Trace<'a> {
     body: &'a TypedProgram,
-    origins: &'a [Option<usize>],
+    origins: &'a [Option<Origin>],
     deferred: Option<&'a BTreeSet<usize>>,
 }
 
@@ -87,7 +126,14 @@ fn prove_fold(
         .iter()
         .map(|&reg| private_root(homes, reg.index()))
         .collect();
-    let origins: Vec<_> = (0..destinations.len()).map(Some).collect();
+    let origins: Vec<_> = (0..destinations.len())
+        .map(|carry| {
+            Some(Origin {
+                carry,
+                may_materialize: false,
+            })
+        })
+        .collect();
     let trace = Trace {
         body,
         origins: &origins,
@@ -108,7 +154,6 @@ fn prove_fold(
             groups.entry(path).or_default().push((carry, route));
         }
     }
-    // One path shares one comparison and a single publication decision.
     // Choose the path retaining the most cells.
     let (path, group) = groups.into_iter().max_by_key(|(_, group)| {
         group
@@ -117,25 +162,21 @@ fn prove_fold(
             .sum::<u64>()
     })?;
     let carries = group.iter().map(|(carry, _)| *carry).collect();
-    let (results, arguments) = group.iter().map(|(_, route)| route.leaf).unzip();
-    let mut region = Region {
-        results,
-        arguments,
-        branch: None,
-    };
+    let (results, sources) = group.iter().map(|(_, route)| route.leaf).unzip();
+    let mut region = Region::new(results, sources, None);
     for (depth, (operation, when_true)) in path.into_iter().enumerate().rev() {
-        region = Region {
-            results: group
+        region = Region::new(
+            group
                 .iter()
                 .map(|(_, route)| route.steps[depth].1)
                 .collect(),
-            arguments: Vec::new(),
-            branch: Some(Branch {
+            Vec::new(),
+            Some(Branch {
                 operation,
                 when_true,
                 region: Box::new(region),
             }),
-        };
+        );
     }
     Some(RetainedFold {
         carries,
@@ -170,11 +211,17 @@ impl Trace<'_> {
         let op = self.body.operations()[producer].operation();
         if let Op::Load { slot, .. } = op
             && let Some(argument) = argument(self.body, slot.index())
-            && self.origins.get(argument) == Some(&Some(carry))
+            && let Some(Some(origin)) = self.origins.get(argument)
+            && origin.carry == carry
         {
+            let source = if origin.may_materialize {
+                CarrySource::Deferred { argument }
+            } else {
+                CarrySource::Same
+            };
             return vec![Route {
                 steps: Vec::new(),
-                leaf: (result, argument),
+                leaf: (result, source),
             }];
         }
         self.arm_routes(carry, result, producer, op)
@@ -211,7 +258,7 @@ impl Trace<'_> {
         routes
     }
 
-    fn origin(&self, register: usize, before: usize) -> Option<usize> {
+    fn origin(&self, register: usize, before: usize) -> Option<Origin> {
         let producer = writer(self.body, register)?;
         if producer >= before {
             return None;
@@ -227,7 +274,9 @@ impl Trace<'_> {
                 .is_some_and(|deferred| deferred.contains(&register)) =>
             {
                 let position = destinations.iter().position(|id| id.index() == register)?;
-                self.origin(initial.get(position)?.index(), producer)
+                let mut origin = self.origin(initial.get(position)?.index(), producer)?;
+                origin.may_materialize = true;
+                Some(origin)
             }
             _ => None,
         }

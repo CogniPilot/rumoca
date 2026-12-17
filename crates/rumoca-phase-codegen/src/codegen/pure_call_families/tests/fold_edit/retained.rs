@@ -8,6 +8,7 @@ use solve::{
 #[derive(Clone, Copy)]
 enum FoldMode {
     Retained,
+    RetainedPair,
     Counted,
     Edited,
 }
@@ -22,7 +23,7 @@ fn fixture(mode: FoldMode) -> solve::SolvePureCallTable {
         solve::SolvePureCallOutput::result(vector()),
         solve::SolvePureCallOutput::result(real),
     ];
-    if matches!(mode, FoldMode::Edited) {
+    if matches!(mode, FoldMode::Edited | FoldMode::RetainedPair) {
         inputs.push(vector());
         outputs.push(solve::SolvePureCallOutput::result(vector()));
     }
@@ -77,12 +78,25 @@ fn build_fixture_body<'a>(
             let first = r.compare(SolveCompareOperator::Equal, iteration, one, at)?;
             let replace = r.binary(solve::SolveBinaryOperator::And, first, replace, at)?;
             let snapshot = guarded_fold(r, old, bound, zero_shift)?;
-            let next = selected(r, replace, old, snapshot)?;
+            let (next, other) = if matches!(mode, FoldMode::RetainedPair) {
+                let other = r.load(carried[2], at)?;
+                let pair = selected_pair(r, replace, old, snapshot, other)?;
+                (pair[0], Some(pair[1]))
+            } else {
+                (selected(r, replace, old, snapshot)?, None)
+            };
             let index = r.select(first, one, probe, at)?;
             let sample = after_branch(r, next, index)?;
+            let sample = if let Some(other) = other {
+                let other_sample = after_branch(r, other, index)?;
+                r.store(out[2], other, at)?;
+                r.binary(solve::SolveBinaryOperator::Add, sample, other_sample, at)?
+            } else {
+                sample
+            };
             r.store(out[0], next, at)?;
-            if let Some(&log) = carried.get(2) {
-                let old_log = r.load(log, at)?;
+            if matches!(mode, FoldMode::Edited) {
+                let old_log = r.load(carried[2], at)?;
                 let next_log = r.update_element(old_log, sample, &[iteration], at)?;
                 r.store(out[2], next_log, at)?;
             }
@@ -93,6 +107,37 @@ fn build_fixture_body<'a>(
         b.store(slot, value, at)?;
     }
     Ok(())
+}
+
+fn selected_pair<'a>(
+    b: &mut TypedProgramBuilder<'a>,
+    replace: ProgramRegister<'a>,
+    old: ProgramRegister<'a>,
+    snapshot: ProgramRegister<'a>,
+    other: ProgramRegister<'a>,
+) -> Result<[ProgramRegister<'a>; 2], SolveProgramConstructionError> {
+    let at = span(1813);
+    let results = b.conditional(
+        replace,
+        &[old, snapshot, other],
+        vec![vector(), vector()],
+        at,
+        |r, inputs, out| {
+            let old = r.load(inputs[0], at)?;
+            let value = r.unary(SolveUnaryOperator::Negate, old, at)?;
+            let other = r.load(inputs[2], at)?;
+            let other = r.unary(SolveUnaryOperator::Negate, other, at)?;
+            r.store(out[0], value, at)?;
+            r.store(out[1], other, at)
+        },
+        |r, inputs, out| {
+            let snapshot = r.load(inputs[1], at)?;
+            let other = r.load(inputs[2], at)?;
+            r.store(out[0], snapshot, at)?;
+            r.store(out[1], other, at)
+        },
+    )?;
+    Ok([results[0], results[1]])
 }
 
 fn selected<'a>(
@@ -162,6 +207,55 @@ fn retained_matrix_remains_visible_to_a_later_reader_and_faults_publish_nothing(
 }
 
 #[test]
+fn changing_one_matrix_keeps_the_other_carry_in_place() {
+    let table = fixture(FoldMode::RetainedPair);
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("retention_pair", EMIT).unwrap();
+    let source = env
+        .get_template("retention_pair")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert!(source.contains("retained[1] = true;"), "{source}");
+    let mut source = count_leaf_publications(&source, 2);
+    source.push_str(
+        r#"
+int main(void) {
+    double matrix[3] = {2,3,5}, other[3] = {7,11,13}, out[7];
+    double bound=2, replace=0, probe=3;
+    const double* args[]={matrix, &bound, &replace, &probe, other};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==-1 && out[1]==3 && out[2]==5 && out[3]==18);
+    assert(out[4]==7 && out[5]==11 && out[6]==13);
+    assert(retained_leaf_calls==2 && retained_leaf_copies==2);
+    bound=1;
+    replace=1;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==-2 && out[1]==-3 && out[2]==-5 && out[3]==-18);
+    assert(out[4]==-7 && out[5]==-11 && out[6]==-13);
+    bound=2;
+    replace=0;
+    probe=4;
+    for (size_t k=0;k<7;++k) out[k]=91;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    for (size_t k=0;k<7;++k) assert(out[k]==91);
+    assert(matrix[0]==2 && matrix[1]==3 && matrix[2]==5);
+    assert(other[0]==7 && other[1]==11 && other[2]==13);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}
+
+#[test]
 fn counted_fold_keeps_its_limit_and_publishes_only_after_success() {
     let mut source = emit_without_retention(FoldMode::Counted);
     assert!(source.contains("int64_t fold_bound ="));
@@ -224,7 +318,7 @@ fn emit_without_retention(mode: FoldMode) -> String {
     match mode {
         FoldMode::Counted => assert!(body.print_plan().has_fold_limit(fold)),
         FoldMode::Edited => assert!(body.print_plan().has_fold_edit(fold)),
-        FoldMode::Retained => unreachable!(),
+        FoldMode::Retained | FoldMode::RetainedPair => unreachable!(),
     }
     let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table);
     assert!(
@@ -242,7 +336,7 @@ fn emit_without_retention(mode: FoldMode) -> String {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert!(!source.contains("*retained = in["));
+    assert!(!source.contains("bool kept["));
     source
 }
 
@@ -268,7 +362,7 @@ fn check_c(families: &PureCallFamilies, workspace: usize) {
         })
         .unwrap();
     assert!(source.contains("view") && source.contains("retained_inputs"));
-    source = count_leaf_publications(&source);
+    source = count_leaf_publications(&source, 1);
     if workspace == 0 {
         source.push_str("\n#define EVAL(args, out) rumoca_scalar_pure_0(args,out,NULL)\n");
     } else {
@@ -310,12 +404,12 @@ int main(void) {
     );
 }
 
-fn count_leaf_publications(source: &str) -> String {
-    let marker = "*retained = in[";
+fn count_leaf_publications(source: &str, publications: usize) -> String {
+    let marker = "retained[0] = in[";
     assert_eq!(source.matches(marker).count(), 1, "{source}");
     let (before, leaf) = source.split_once(marker).unwrap();
     let (leaf, after) = leaf.split_once("\nreturn 0;").unwrap();
-    assert_eq!(leaf.matches("memcpy(").count(), 1, "{leaf}");
+    assert_eq!(leaf.matches("memcpy(").count(), publications, "{leaf}");
     let instrumentation = r#"
 #include <stddef.h>
 #include <string.h>

@@ -259,7 +259,7 @@ int main(void) {
 
 fn without_retained_leaf(source: &str) -> String {
     assert!(
-        !source.contains("*retained = in["),
+        !source.contains("bool kept["),
         "a fold with an edit keeps no retained route: {source}"
     );
     format!("#include <assert.h>\n#include <stddef.h>\n{source}")
