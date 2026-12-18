@@ -4,7 +4,7 @@
 
 use rumoca::Compiler;
 use rumoca_ir_solve::SolveTargetProfile;
-use rumoca_phase_solve::map_workers::{SolveMapCompletion, prove_fold_workers};
+use rumoca_phase_solve::map_workers::{SolveMapCompletion, host_forks, prove_fold_workers};
 
 const SOURCE: &str = r#"
 package FoldWorkers
@@ -160,4 +160,40 @@ fn a_recurrence_does_not_run_on_independent_workers() {
             .map(|proof| (proof.passes(), proof.work()))
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn a_host_target_forks_the_outermost_fold_whose_work_reaches_its_threshold() {
+    let compiled = compiled("FoldWorkers.Rows");
+    let lowered = lowered(&compiled);
+    let table = &lowered.model().pure_calls;
+    let proofs = prove_fold_workers(table, &SolveTargetProfile::current_dense_host());
+    let [inner, outer] = sorted(&proofs)[..] else {
+        panic!("both loops are proven: {}", census(&proofs));
+    };
+    let profile = |min_fork_work: Option<u64>| -> SolveTargetProfile {
+        let threshold =
+            min_fork_work.map_or(String::new(), |work| format!("min_fork_work = {work}\n"));
+        toml::from_str(&format!(
+            "schema_version = 2\nname = \"host\"\nlayout = \"dense-host-v1\"\n\
+             max_unrolled_passes = 32\nmax_unrolled_operations = 1024\n\
+             admits_nested_map_frames = false\nmax_call_partition_operations = 256\n\
+             local_budget_bytes = 4096\n{threshold}"
+        ))
+        .expect("a host specialization")
+    };
+    let forked = |min_fork_work| {
+        host_forks(table, &profile(min_fork_work))
+            .iter()
+            .map(|fork| fork.work())
+            .collect::<Vec<_>>()
+    };
+    // A target that declares no threshold forks nothing.
+    assert_eq!(forked(None), Vec::<u64>::new());
+    // The row loop forks; the column loop in each row pass then does not.
+    assert_eq!(forked(Some(1)), vec![outer.work()]);
+    assert_eq!(forked(Some(inner.work())), vec![outer.work()]);
+    // A row pass runs the column loop, so the row loop costs at least as
+    // much: above its work, neither forks.
+    assert_eq!(forked(Some(outer.work() + 1)), Vec::<u64>::new());
 }

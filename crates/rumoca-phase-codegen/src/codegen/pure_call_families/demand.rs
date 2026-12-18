@@ -15,34 +15,31 @@ mod program;
 
 #[derive(Default)]
 struct PreparedCalls<'a, 'table> {
+    /// The selected target's declared specialization, when it has one.
+    target: Option<&'a solve::SolveTargetProfile>,
     deferred: Option<&'a PreparedDeferredCarries<'table>>,
     grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     portable: bool,
     packed: Arc<PackedCallPaths>,
 }
 
-/// The smallest work estimate ([`SolveFoldWorkers::work`]) for which a host
-/// fold forks its passes: below it a fork and join cost more than the passes.
-///
-/// [`SolveFoldWorkers::work`]: rumoca_phase_solve::map_workers::SolveFoldWorkers::work
-const PARALLEL_FOLD_MIN_WORK: u64 = 1 << 14;
-
-/// The work estimate of every outermost fold of `table` whose passes may run
-/// on independent host workers and whose work pays for a fork, keyed by the
-/// address of its enclosing program and its operation index. A proven fold
-/// within a pass of another runs on that pass's worker.
-fn parallel_folds(table: &solve::SolvePureCallTable) -> BTreeMap<(usize, usize), u64> {
-    rumoca_phase_solve::map_workers::prove_fold_workers(
-        table,
-        &solve::SolveTargetProfile::current_dense_host(),
-    )
-    .into_iter()
-    .filter(|proof| !proof.nested() && proof.work() >= PARALLEL_FOLD_MIN_WORK)
-    .map(|proof| {
-        let (_, program, index) = proof.site();
-        ((std::ptr::from_ref(program).addr(), index), proof.work())
-    })
-    .collect()
+/// The work estimate of every fold of `table` that Solve forks onto host
+/// threads for `target` (`host_forks`), keyed by the address of its enclosing
+/// program and its operation index. None without a target specialization.
+fn parallel_folds(
+    table: &solve::SolvePureCallTable,
+    target: Option<&solve::SolveTargetProfile>,
+) -> BTreeMap<(usize, usize), u64> {
+    let Some(target) = target else {
+        return BTreeMap::new();
+    };
+    rumoca_phase_solve::map_workers::host_forks(table, target)
+        .into_iter()
+        .map(|proof| {
+            let (_, program, index) = proof.site();
+            ((std::ptr::from_ref(program).addr(), index), proof.work())
+        })
+        .collect()
 }
 
 pub(crate) fn demand_suffix(reads: &[bool]) -> String {
@@ -258,6 +255,7 @@ impl PureCallFamilies {
             fixed,
             component.integer_deployment(),
             PreparedCalls {
+                target: component.target_profile(),
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
                 portable,
@@ -335,7 +333,7 @@ impl PureCallFamilies {
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
-            parallel_folds: parallel_folds(table),
+            parallel_folds: parallel_folds(table, prepared.target),
             private_outputs: prepared.portable.then(|| {
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table)
             }),

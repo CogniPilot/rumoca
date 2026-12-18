@@ -113,7 +113,9 @@ pub struct SolveFoldWorkers<'table> {
     passes: usize,
     work: u64,
     completion: SolveMapCompletion,
-    nested: bool,
+    /// The index, among the proofs of one call, of the nearest proven fold
+    /// whose pass runs this one.
+    parent: Option<usize>,
 }
 
 impl<'table> SolveFoldWorkers<'table> {
@@ -148,7 +150,7 @@ impl<'table> SolveFoldWorkers<'table> {
     /// owner body, so that fold's workers already cover its passes.
     #[must_use]
     pub const fn nested(&self) -> bool {
-        self.nested
+        self.parent.is_some()
     }
 }
 
@@ -171,6 +173,37 @@ pub fn prove_fold_workers<'table>(
     target: &SolveTargetProfile,
 ) -> Vec<SolveFoldWorkers<'table>> {
     prove_workers_for_arithmetic(table, target.device_arithmetic()).folds
+}
+
+/// The folds of the installed primal call table whose passes a host target
+/// forks onto threads: each proven fold whose work reaches the target's
+/// declared `min_fork_work`, unless a fold whose pass runs it already forks.
+/// A fold within a pass of a proven fold that does not fork may fork itself.
+/// Empty for a target that declares no fork threshold.
+#[must_use]
+pub fn host_forks<'table>(
+    table: &'table SolvePureCallTable,
+    target: &SolveTargetProfile,
+) -> Vec<SolveFoldWorkers<'table>> {
+    let Some(min_work) = target.min_fork_work() else {
+        return Vec::new();
+    };
+    let folds = prove_fold_workers(table, target);
+    // A parent is recorded after the folds within it, so walking from the
+    // last proof decides every parent before its children.
+    let mut forks = vec![false; folds.len()];
+    let mut under_fork = vec![false; folds.len()];
+    for index in (0..folds.len()).rev() {
+        under_fork[index] = folds[index]
+            .parent
+            .is_some_and(|parent| forks[parent] || under_fork[parent]);
+        forks[index] = !under_fork[index] && folds[index].work >= min_work;
+    }
+    folds
+        .into_iter()
+        .zip(forks)
+        .filter_map(|(fold, forks)| forks.then_some(fold))
+        .collect()
 }
 
 /// Every Map and Fold proof of one call table.
@@ -405,9 +438,11 @@ impl<'table> WorkerChecker<'table> {
         let (Some(completion), Ok(passes)) = (completion(class), domain.scalar_count()) else {
             return;
         };
-        // The proofs recorded while this fold's regions were visited.
+        // The proofs recorded while this fold's regions were visited; those
+        // not already within a deeper one are directly within this one.
+        let this = self.folds.len();
         for inner in &mut self.folds[within..] {
-            inner.nested = true;
+            inner.parent.get_or_insert(this);
         }
         self.folds.push(SolveFoldWorkers {
             owner,
@@ -416,7 +451,7 @@ impl<'table> WorkerChecker<'table> {
             passes,
             work,
             completion,
-            nested: false,
+            parent: None,
         });
     }
 }

@@ -30,6 +30,7 @@ admits_nested_map_frames = false
 max_call_partition_operations = 256
 local_budget_bytes = 4096
 integer_deployment = "compact"
+min_fork_work = 16384
 
 [capabilities]
 continuous_states = true
