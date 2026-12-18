@@ -308,6 +308,9 @@ impl PureCallFamilies {
                 .portable
                 .then(|| rumoca_phase_solve::identity_results::PreparedIdentityResults::new(table)),
             packed: &self.packed,
+            read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
+                table,
+            ),
             private_outputs: prepared.portable.then(|| {
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table)
             }),

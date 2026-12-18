@@ -9,15 +9,8 @@
     and a failed warning-level assertion is ignored.
 
     Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import integer, declaration, copy, import_scalars, arithmetic %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, trip_count %}
 {%- from "fmi-typed-tensors.jinja" import tensor %}
-
-{%- macro trip_count(binder) -%}
-{% set directed = (binder.upper - binder.lower) * binder.step -%}
-{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
-{%- endmacro %}
-
-{%- macro ctype(ty) -%}{% if ty.scalar.kind == "real" %}double{% elif ty.scalar.kind == "integer" %}int64_t{% else %}bool{% endif %}{%- endmacro %}
 
 {%- macro call(name, inputs, outputs, obs="obs") -%}
 { const void* ci[]={ {% for input in inputs %}r{{ input }},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in outputs %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ name }}(ci, co, {{ obs }}); if (status) return status; }

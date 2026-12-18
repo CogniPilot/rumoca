@@ -8,6 +8,11 @@
 {%- else -%}INT64_C({{ value }}){%- endif -%}
 {%- endmacro %}
 
+{%- macro trip_count(binder) -%}
+{% set directed = (binder.upper - binder.lower) * binder.step -%}
+{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
+{%- endmacro %}
+
 {%- macro binary32(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" %}1{% endif %}{%- endmacro %}
 
 {%- macro signed_type(width) -%}

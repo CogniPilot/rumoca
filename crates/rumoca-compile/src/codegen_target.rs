@@ -1127,10 +1127,10 @@ fn supports_periodic_clock(solve: &rumoca_ir_solve::SolveProblem) -> bool {
         .iter()
         .flat_map(|assignment| assignment.target_ranges())
         .filter_map(|range| match range.base() {
-            rumoca_ir_solve::ScalarSlot::P { index, .. } if range.count() == 1 => Some(index),
+            rumoca_ir_solve::ScalarSlot::P { index, .. } => Some(index..index + range.count()),
             _ => None,
         })
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<Vec<_>>();
     solve
             .discrete
             .row_roles
@@ -1145,7 +1145,7 @@ fn supports_periodic_clock(solve: &rumoca_ir_solve::SolveProblem) -> bool {
             .solve_layout
             .pre_param_bindings
             .iter()
-            .all(|binding| matches!(binding.source, rumoca_ir_solve::PreParamSource::P { index } if held.contains(&index)))
+            .all(|binding| matches!(binding.source, rumoca_ir_solve::PreParamSource::P { index } if held.iter().any(|range| range.contains(&index))))
         && solve.events.scheduled_time_events.is_empty()
         && solve.events.actions.is_empty()
         && solve.discrete.post_commit_assignment_rhs.is_empty()

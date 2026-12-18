@@ -1003,6 +1003,10 @@ fn register_render_functions(env: &mut Environment<'static>) {
         "render_solve_fallback_wgsl_statements",
         render_solve::render_solve_fallback_wgsl_statements_function,
     );
+    env.add_function(
+        "render_solve_wgsl_tuple_statements",
+        render_solve::render_solve_wgsl_tuple_statements,
+    );
     env.add_function("solve_affine_loop", render_solve::solve_affine_loop);
     env.add_function(
         "render_solve_native_family_jax",

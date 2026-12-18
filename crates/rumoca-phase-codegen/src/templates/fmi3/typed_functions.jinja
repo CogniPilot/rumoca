@@ -1,16 +1,11 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
     span by a negative step, so both are scaled by the step: span * step and
     step * step are non-negative, and their quotient is the exact count - 1. -#}
-{%- macro trip_count(binder) -%}
-{% set directed = (binder.upper - binder.lower) * binder.step -%}
-{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
-{%- endmacro %}
-
 {%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
 {% if not initialized -%}
 int64_t b{{ axis }}[1]={ {{ integer(binder.lower) }} };
@@ -553,9 +548,9 @@ size_t map_point=0;
 {% set frame = program.storage.host_workspace if workspace else none -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
-{% set uniform_zeros = {} if carries or device else program.uniform_zeros|default({}) -%}
-{% set zero_tensors = uniform_zeros.registers|default([]) -%}
-{% set omitted_zero_inputs = uniform_zeros.omitted_registers|default([]) -%}
+{% set read_only_fills = {} if carries or device else program.read_only_fills|default({}) -%}
+{% set static_fills = read_only_fills.values|default({}) -%}
+{% set omitted_fill_inputs = read_only_fills.omitted_registers|default([]) -%}
 {% set selection_groups = {} if carries or device else program.shared_selections|default({}) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
@@ -649,9 +644,13 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% set width = (program.integer_frame|default({}))[id|string]|default("i64") -%}
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string], width) -}}
-{% elif id in zero_tensors -%}
-static const {{ ctype(ty) }} r{{ id }}[{{ ty.scalar_count }}]={0}; (void)r{{ id }};
-{% elif id|string in unused_literals or id in omitted_zero_inputs -%}
+{% elif id|string in static_fills -%}
+{% set initializer = static_fills[id|string] -%}
+static const {{ ctype(ty, width) }} r{{ id }}[{{ ty.scalar_count }}]={
+{%- if initializer.kind == "zero" %}0
+{%- else %}{% for _ in range(ty.scalar_count) %}{{ integer(initializer.value) }},{% endfor %}
+{%- endif %}}; (void)r{{ id }};
+{% elif id|string in unused_literals or id in omitted_fill_inputs -%}
 {% elif early_fold_outputs and id|string in early_fold_outputs.registers -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ early_fold_outputs.registers[id|string] }}], {{ ctype(ty) }})))
 {% elif id|string in carry_registers -%}
@@ -691,7 +690,7 @@ const {{ ctype(ty, width) }}* r{{ id }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination in zero_tensors or op.destination in omitted_zero_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
+{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination|string in static_fills or op.destination in omitted_fill_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
 {% set group = selection_groups.starts[loop.index0|string] -%}
 if (r{{ group.condition }}[0]) {
 {% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_true) }}{% endfor -%}

@@ -31,15 +31,17 @@ remain outside this profile.
 For an explicit ODE with a single certified periodic clock, the manifest includes
 its rational phase, period, anchor, and entry point. The browser splits RK4
 steps at ticks and dispatches the generated kernel once per tick, including a
-start-time tick when due. Scalar guarded updates to P slots run in the issued
-clock-partition order. Pulse memories release and ordinary `pre` bindings
+start-time tick when due. Guarded updates to P ranges run in the issued
+clock-partition order. Each update evaluates its complete selected result
+into private storage before publishing its destination ranges. Pulse
+memories release and ordinary `pre` bindings
 commit after all updates. Source parameters and live inputs share the P buffer.
 
 ## Unsupported
 
 The target does not implement an integrator or event iteration. Residual
 systems, linear solves, root or dynamic-time events, multiple clocks, event
-actions, clocked history, multi-target assignments, callbacks, dynamic shapes, and unsupported
+actions, clocked history, callbacks, dynamic shapes, and unsupported
 operations fail closed.
 Its current `f32` numerical profile must not be called equivalent to an `f64`
 kernel without tolerance-qualified differential evidence.

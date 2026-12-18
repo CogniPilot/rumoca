@@ -25,6 +25,51 @@ equation
 end AcceptanceFixture;
 ";
 
+#[test]
+fn wgsl_periodic_update_publishes_its_whole_parameter_range() {
+    let dir = tempdir().expect("tempdir");
+    let model = dir.path().join("ClockedVector.mo");
+    fs::write(
+        &model,
+        r#"
+model ClockedVector
+  input Real command(start=0);
+  output Real values[2](each start=0, each fixed=true);
+protected
+  Clock tick = Clock(1, 1000);
+equation
+  when tick then
+    values = {sample(command), 2.0 * sample(command)};
+  end when;
+end ClockedVector;
+"#,
+    )
+    .expect("write clock fixture");
+    let generated = dir.path().join("generated");
+    let result = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .args(["compile", "--target", "wgsl-ode"])
+        .arg(model)
+        .arg("--output")
+        .arg(&generated)
+        .output()
+        .expect("render WGSL");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let shader =
+        fs::read_to_string(generated.join("ClockedVector_ode.wgsl")).expect("WGSL artifact");
+    let result_tuple = shader
+        .find("var next: array<f32, 2>")
+        .expect("private tuple");
+    let last_result = shader.find("next[1u] = ").expect("second result");
+    let publication = shader
+        .find("sampled_p[1u + i] = next[0u + i]")
+        .expect("range publication");
+    assert!(result_tuple < last_result && last_result < publication);
+}
+
 /// The stable tag every undeclared-capabilities refusal carries, whichever IR
 /// and whichever guard raised it.
 const UNDECLARED_CODE: &str = "unsupported-feature:target-capabilities-undeclared";
