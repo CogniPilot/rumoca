@@ -728,6 +728,24 @@ fn facts_are_derived_on_first_read_and_match_an_eager_walk() {
     assert_eq!(eager.execution_reads.inputs(), site.execution_reads());
 }
 
+/// A walk that cannot finish is not refused: the owner's facts fall back to
+/// the covering ones. Here the caller's callee is missing from the owners its
+/// walk may read, so the walk fails as an overflowing composition would.
+#[test]
+fn a_walk_that_cannot_finish_falls_back_to_covering_facts() {
+    let table = separated_outputs(32);
+    let [_, outer] = table.owners() else {
+        panic!("two owners");
+    };
+    let (inputs, outputs) = (outer.inputs().len(), outer.outputs().len());
+    let body = std::sync::Arc::new(outer.body().clone());
+    let facts = super::facts::CallFacts::deferred(body, inputs, outputs, &[]);
+    let covering = dependency::Execution::covering(inputs, outputs);
+    assert_eq!(facts.dependencies(), &*covering.dependencies);
+    assert_eq!(facts.execution_reads(), &covering.execution_reads);
+    assert_ne!(facts.dependencies(), outer.facts.dependencies());
+}
+
 #[test]
 fn covering_facts_depend_on_every_input_and_read_them_all() {
     // The fallback for a walk that cannot finish: each output depends on the

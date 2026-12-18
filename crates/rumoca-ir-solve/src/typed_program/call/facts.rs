@@ -106,6 +106,9 @@ impl CallFacts {
     }
 }
 
+// Equality compares the derived facts, so it derives both sides: a deferred
+// owner is walked on its first comparison. Compare only where facts are read
+// anyway (wire replay, site matching), never in a loop that should stay cheap.
 impl PartialEq for CallFacts {
     fn eq(&self, other: &Self) -> bool {
         self.execution() == other.execution()
