@@ -262,6 +262,7 @@ mod function_region_binder_captures;
 mod function_run_time_for_bound;
 mod function_runtime_slice_reduction;
 mod function_runtime_slice_updates;
+mod function_runtime_windows;
 mod function_scratch_arrays;
 mod function_single_body;
 mod function_slice_compaction_rank_position;

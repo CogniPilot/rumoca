@@ -39,10 +39,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let dae::SubscriptView::Slice { expression, .. } = subscript else {
                 return false;
             };
-            !self.view.expression(expression).is_some_and(|node| {
-                matches!(node.operation(), dae::ExpressionOperation::Range(range)
-                    if range.unit_interval().is_some_and(|interval| !interval.reversed))
-            })
+            matches!(
+                self.slice_subscript(expression),
+                slice_windows::SliceSubscript::Selection
+            )
         })
     }
 
