@@ -14,6 +14,18 @@ pub struct WorkspaceSymbolSnapshotTiming {
     session_assemble_ms: u64,
 }
 
+impl WorkspaceSymbolSnapshotTiming {
+    /// Whether the snapshot came from the cache.
+    pub fn cache_hit(&self) -> bool {
+        self.cache_hit
+    }
+
+    /// Whether the snapshot was rebuilt from the source-set snapshot.
+    pub fn used_source_set_rebuild_snapshot(&self) -> bool {
+        self.used_source_set_rebuild_snapshot
+    }
+}
+
 impl std::fmt::Display for WorkspaceSymbolSnapshotTiming {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

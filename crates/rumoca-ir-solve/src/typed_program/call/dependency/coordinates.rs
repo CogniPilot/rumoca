@@ -627,16 +627,17 @@ mod tests {
     fn whole_access_comparison_matches_the_explicit_relation() {
         use super::super::operations::whole_access;
 
-        for dimensions in [&[][..], &[1][..], &[2, 0][..], &[3, 4][..]] {
-            for rank in 0..=3 {
-                let expected = whole_access(rank, dimensions);
-                let identity = Coordinates::identity(dimensions.len());
-                for candidate in [&expected, &identity] {
-                    assert_eq!(
-                        candidate.is_whole_access(rank, dimensions),
-                        *candidate == expected,
-                    );
-                }
+        let cases = [&[][..], &[1][..], &[2, 0][..], &[3, 4][..]]
+            .into_iter()
+            .flat_map(|dimensions| (0..=3).map(move |rank| (dimensions, rank)));
+        for (dimensions, rank) in cases {
+            let expected = whole_access(rank, dimensions);
+            let identity = Coordinates::identity(dimensions.len());
+            for candidate in [&expected, &identity] {
+                assert_eq!(
+                    candidate.is_whole_access(rank, dimensions),
+                    *candidate == expected,
+                );
             }
         }
 

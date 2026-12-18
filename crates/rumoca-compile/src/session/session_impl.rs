@@ -80,11 +80,13 @@ pub(super) fn resolve_source_definition_closure<'source>(
     let sources: Vec<_> = sources.collect();
     let definitions = sources
         .into_par_iter()
-        .map(|(uri, parsed)| {
-            let mut parsed = parsed.clone();
-            retain_definition_closure(&mut parsed, retained_names);
-            (uri.to_owned(), parsed)
-        })
+        .map(in_current_capture(
+            |(uri, parsed): (&str, &ast::StoredDefinition)| {
+                let mut parsed = parsed.clone();
+                retain_definition_closure(&mut parsed, retained_names);
+                (uri.to_owned(), parsed)
+            },
+        ))
         .collect();
     let merged = merge_stored_definitions(definitions).map_err(|error| {
         let mut diagnostics = CommonDiagnostics::new();
@@ -506,7 +508,9 @@ impl Session {
             .collect();
         let definitions = definitions
             .into_par_iter()
-            .map(|(uri, parsed)| (uri.to_owned(), parsed.clone()))
+            .map(in_current_capture(
+                |(uri, parsed): (&str, &ast::StoredDefinition)| (uri.to_owned(), parsed.clone()),
+            ))
             .collect();
         let merged = merge_stored_definitions(definitions).map_err(|e| {
             let mut diags = CommonDiagnostics::new();
