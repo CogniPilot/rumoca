@@ -21,7 +21,7 @@ use super::fault_flow::FaultFlow;
 use super::{
     IndependentPasses, SolveConditionalArm, SolveIndexForm, SolveOperation, SolveProgramRegion,
     SolveRegisterId, SolveScalarType, SolveSlotId, SolveSpannedOperation, SolveStorageClass,
-    SolveValueType, TypedProgram, invariant_guard,
+    SolveTensorViewAxis, SolveValueType, TypedProgram, invariant_guard,
 };
 use crate::SolveValueKind;
 use rumoca_core::StructuredIndexDomain;
@@ -264,21 +264,8 @@ impl Accesses {
                     values[destination.index()] = value;
                 }
             }
-            O::UpdateElement {
-                destination,
-                aggregate,
-                value,
-                indices,
-            } => {
-                self.consume(&[*value], values)?;
-                values[destination.index()] = match values[aggregate.index()] {
-                    Value::Carried(ordinal) | Value::Written(ordinal) => {
-                        self.writes
-                            .push((ordinal, key_of(indices, values, frame.faults)));
-                        Value::Written(ordinal)
-                    }
-                    _ => Value::Plain,
-                };
+            O::UpdateElement { .. } | O::UpdateView { .. } | O::ProjectView { .. } => {
+                self.access(frame, operation, values)?;
             }
             O::ProjectElementDynamic {
                 destination,
@@ -406,6 +393,67 @@ impl Accesses {
         Some(())
     }
 
+    /// An element update, a view update or a view read: the elements it
+    /// covers are recorded against the carried array it reads or writes.
+    fn access(
+        &mut self,
+        frame: &Frame,
+        operation: &SolveOperation,
+        values: &mut [Value],
+    ) -> Option<()> {
+        match operation {
+            SolveOperation::UpdateElement {
+                destination,
+                aggregate,
+                value,
+                indices,
+            } => {
+                let key = key_of(indices, values, frame.faults);
+                values[destination.index()] = self.update(values, *aggregate, *value, key)?;
+            }
+            SolveOperation::UpdateView {
+                destination,
+                aggregate,
+                value,
+                axes,
+            } => {
+                let key = view_key(axes, values, frame.faults);
+                values[destination.index()] = self.update(values, *aggregate, *value, key)?;
+            }
+            SolveOperation::ProjectView {
+                destination,
+                aggregate,
+                axes,
+            } => {
+                self.read(values[aggregate.index()], || {
+                    view_key(axes, values, frame.faults)
+                });
+                values[destination.index()] = plain_result(frame.program, *destination, false);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// A functional update of `aggregate` at the elements `key` covers: a
+    /// carried array becomes that array with the pass's elements written.
+    fn update(
+        &mut self,
+        values: &[Value],
+        aggregate: SolveRegisterId,
+        value: SolveRegisterId,
+        key: Key,
+    ) -> Option<Value> {
+        self.consume(&[value], values)?;
+        Some(match values[aggregate.index()] {
+            Value::Carried(ordinal) | Value::Written(ordinal) => {
+                self.writes.push((ordinal, key));
+                Value::Written(ordinal)
+            }
+            _ => Value::Plain,
+        })
+    }
+
     fn read(&mut self, aggregate: Value, key: impl FnOnce() -> Key) {
         if let Value::Carried(ordinal) | Value::Written(ordinal) = aggregate {
             self.reads.push((ordinal, key()));
@@ -447,9 +495,44 @@ fn key_of(indices: &[SolveRegisterId], values: &[Value], faults: &FaultFlow) -> 
         .collect()
 }
 
+/// The elements a tensor view covers, one coordinate per axis of the
+/// aggregate. A runtime index is the coordinate its register holds. A static
+/// span covers its one-based interval and is the same on every pass. A
+/// window from a runtime start covers `extent` elements from it, so it is a
+/// range that may move from pass to pass.
+fn view_key(axes: &[SolveTensorViewAxis], values: &[Value], faults: &FaultFlow) -> Key {
+    axes.iter()
+        .map(|axis| match *axis {
+            SolveTensorViewAxis::Index(index) => Coordinate {
+                form: form_of(values[index.index()]),
+                bounds: faults
+                    .interval(index)
+                    .map(|bound| (bound.low(), bound.high())),
+            },
+            SolveTensorViewAxis::Span { origin, extent } => Coordinate {
+                form: SolveIndexForm::Invariant(None),
+                bounds: Some((i64::from(origin) + 1, i64::from(origin) + i64::from(extent))),
+            },
+            SolveTensorViewAxis::Window { start, extent } => Coordinate {
+                form: SolveIndexForm::Varying,
+                bounds: faults.interval(start).and_then(|bound| {
+                    Some((
+                        bound.low(),
+                        bound
+                            .high()
+                            .checked_add(i64::from(extent))?
+                            .checked_sub(1)?,
+                    ))
+                }),
+            },
+        })
+        .collect()
+}
+
 /// Two accesses are independent across passes if one axis separates their
 /// intervals. Otherwise their addresses can be equal only in the same pass
-/// when every binder-determining axis of the write has the same affine form.
+/// when, for every binder, some axis holds that binder in the same affine
+/// form in both: a nonzero scale makes equal coordinates there equal binders.
 fn pass_local(write: &[Coordinate], other: &[Coordinate]) -> bool {
     write.len() == other.len()
         && (write.iter().zip(other).any(|(write, other)| {
@@ -457,8 +540,14 @@ fn pass_local(write: &[Coordinate], other: &[Coordinate]) -> bool {
                 .bounds
                 .zip(other.bounds)
                 .is_some_and(|((a, b), (c, d))| b < c || d < a)
-        }) || write.iter().zip(other).all(|(write, other)| {
-            !matches!(write.form, SolveIndexForm::Binder { .. }) || write.form == other.form
+        }) || write.iter().all(|coordinate| {
+            let SolveIndexForm::Binder { ordinal, .. } = coordinate.form else {
+                return true;
+            };
+            write.iter().zip(other).any(|(write, other)| {
+                matches!(write.form, SolveIndexForm::Binder { ordinal: own, .. } if own == ordinal)
+                    && write.form == other.form
+            })
         }))
 }
 
@@ -481,18 +570,16 @@ fn merge(first: Value, second: Value) -> Option<Value> {
 }
 
 /// Whether an index tuple of forms determines the binder tuple: every binder
-/// of the loop appears, each in one index, and every other index is invariant.
+/// of the loop appears in some index, and every other index is invariant. A
+/// binder may appear in several indices (a diagonal `A[i, i]`): each form has
+/// a nonzero scale, so any one of them determines it.
 fn determines_binders(key: &[Coordinate], binders: usize) -> bool {
     let mut seen = vec![false; binders];
     for form in key {
         match &form.form {
             SolveIndexForm::Invariant(_) => {}
-            SolveIndexForm::Binder { ordinal, .. } => {
-                if std::mem::replace(&mut seen[*ordinal], true) {
-                    return false;
-                }
-            }
-            _ => return false,
+            SolveIndexForm::Binder { ordinal, .. } => seen[*ordinal] = true,
+            SolveIndexForm::Varying => return false,
         }
     }
     seen.iter().all(|seen| *seen)

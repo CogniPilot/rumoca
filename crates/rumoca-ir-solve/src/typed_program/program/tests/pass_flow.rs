@@ -450,3 +450,99 @@ fn index_forms_follow_affine_integer_arithmetic_of_the_binders() {
     // The square of a varying form is varying.
     assert_eq!(forms[5], SolveIndexForm::Varying);
 }
+
+/// The view of row `row` of a `rows` by `columns` aggregate.
+fn row_view<'r>(row: ProgramRegister<'r>, columns: u32) -> [ProgramTensorViewAxis<'r>; 2] {
+    [
+        ProgramTensorViewAxis::Index(row),
+        ProgramTensorViewAxis::Span {
+            origin: 0,
+            extent: columns,
+        },
+    ]
+}
+
+#[test]
+fn a_pass_writing_its_own_row_and_diagonal_is_independent() {
+    // y[i, :] := source[i, :]; y[i, i] := 1, as a dense assembly writes a row
+    // and then fixes its diagonal.
+    let arithmetic = profile();
+    let program = array_fold(&[("i", 1, 4)], vec![4, 4], |region, y, source, at| {
+        let row = region.project_view(source, &row_view(at[0], 4), span(10))?;
+        let y = region.update_view(y, row, &row_view(at[0], 4), span(11))?;
+        let one = region.constant(SolveValue::real(arithmetic, 1.0), span(12))?;
+        region.update_element(y, one, &[at[0], at[0]], span(13))
+    });
+    assert!(
+        passes_of_fold(&program).is_some(),
+        "row and diagonal writes are pass-local"
+    );
+    // Without the diagonal write's own row, y[i + 1, i + 1] lands in the row
+    // the next pass writes.
+    let shifted = array_fold(&[("i", 1, 3)], vec![4, 4], |region, y, source, at| {
+        let row = region.project_view(source, &row_view(at[0], 4), span(10))?;
+        let y = region.update_view(y, row, &row_view(at[0], 4), span(11))?;
+        let one = region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(12))?;
+        let next = region.binary(SolveBinaryOperator::Add, at[0], one, span(13))?;
+        let unit = region.constant(SolveValue::real(arithmetic, 1.0), span(14))?;
+        region.update_element(y, unit, &[next, next], span(15))
+    });
+    assert_eq!(passes_of_fold(&shifted), None);
+}
+
+#[test]
+fn a_pass_reading_the_next_row_it_does_not_write_is_not_independent() {
+    // y[i, :] := y[i + 1, :] reads the row the next pass writes.
+    let arithmetic = profile();
+    let next_row = array_fold(&[("i", 1, 3)], vec![4, 4], |region, y, _, at| {
+        let one = region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(10))?;
+        let next = region.binary(SolveBinaryOperator::Add, at[0], one, span(11))?;
+        let row = region.project_view(y, &row_view(next, 4), span(12))?;
+        region.update_view(y, row, &row_view(at[0], 4), span(13))
+    });
+    assert_eq!(passes_of_fold(&next_row), None);
+    // y[i, :] := 2 * y[i, :] reads only its own row.
+    let own_row = array_fold(&[("i", 1, 4)], vec![4, 4], |region, y, _, at| {
+        let row = region.project_view(y, &row_view(at[0], 4), span(10))?;
+        let doubled = region.binary(SolveBinaryOperator::Add, row, row, span(11))?;
+        region.update_view(y, doubled, &row_view(at[0], 4), span(12))
+    });
+    assert!(passes_of_fold(&own_row).is_some());
+}
+
+#[test]
+fn a_view_write_that_does_not_pin_the_binder_is_not_independent() {
+    // y[:, 1] := source[i, :] writes the same column on every pass.
+    let program = array_fold(&[("i", 1, 4)], vec![4, 4], |region, y, source, at| {
+        let row = region.project_view(source, &row_view(at[0], 4), span(10))?;
+        let first = region.constant(SolveValue::integer(profile(), 1).unwrap(), span(11))?;
+        region.update_view(
+            y,
+            row,
+            &[
+                ProgramTensorViewAxis::Span {
+                    origin: 0,
+                    extent: 4,
+                },
+                ProgramTensorViewAxis::Index(first),
+            ],
+            span(12),
+        )
+    });
+    assert_eq!(passes_of_fold(&program), None);
+}
+
+#[test]
+fn a_window_moving_with_the_binder_stays_ordered() {
+    // y[i : i + 1] := source[i : i + 1] may overlap the next pass's window, so
+    // a window start is never taken to pin the binder.
+    let program = array_fold(&[("i", 1, 7)], vec![8], |region, y, source, at| {
+        let window = [ProgramTensorViewAxis::Window {
+            start: at[0],
+            extent: 2,
+        }];
+        let values = region.project_view(source, &window, span(10))?;
+        region.update_view(y, values, &window, span(11))
+    });
+    assert_eq!(passes_of_fold(&program), None);
+}
