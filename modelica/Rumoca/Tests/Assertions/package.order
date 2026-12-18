@@ -5,6 +5,8 @@ isFiniteMatrix
 determinant3
 spdResidual
 spdAccepted
+solveResidual
+solveAccepted
 boxQPCheck
 boxQPWarmStartIterations
 frictionConeQPCheck

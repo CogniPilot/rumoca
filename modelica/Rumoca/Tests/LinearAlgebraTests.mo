@@ -28,10 +28,24 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
     1.0, 2.0, 3.0;
     4.0, 5.0, 6.0;
     7.0, 8.0, 9.0];
+  constant Real exchange3[3, 3] = [
+    0.0, 2.0, 1.0;
+    1.0, 1.0, 1.0;
+    3.0, 0.0, 2.0] "Zero leading pivot: elimination must exchange rows";
+  constant Real shifted40[40, 40] = {{1.0 / (1 + abs(i - j))
+    + (if j == mod(i, 40) + 1 then 3.0 else 0.0) for j in 1:40} for i in 1:40}
+    "Dominant cyclic shift: every column pivots off the diagonal, across two
+     32-row tiles and a padded border";
+  constant Real B40[40, 2] = {{1.0 / i, (-1.0)^i} for i in 1:40};
   Real residual1;
   Real residual3;
   Real residual5;
   Real acceptedIndefinite;
+  Real solveResidual1;
+  Real solveResidual3;
+  Real solveResidual40;
+  Real acceptedSingular;
+  Real acceptedScaled40;
   Real symmetric3[3, 3];
   Real joseph[3, 3];
 equation
@@ -39,6 +53,11 @@ equation
   residual3 = Tests.Assertions.spdResidual(A3, B3);
   residual5 = Tests.Assertions.spdResidual(A5, B5);
   acceptedIndefinite = Tests.Assertions.spdAccepted(indefinite);
+  solveResidual1 = Tests.Assertions.solveResidual(A1, B1);
+  solveResidual3 = Tests.Assertions.solveResidual(exchange3, B3);
+  solveResidual40 = Tests.Assertions.solveResidual(shifted40, B40);
+  acceptedSingular = Tests.Assertions.solveAccepted(asymmetric);
+  acceptedScaled40 = Tests.Assertions.solveAccepted(5.0 * identity(40), 1.0);
   symmetric3 = LinearAlgebra.symmetrize(asymmetric);
   joseph = LinearAlgebra.josephUpdate(
     identity(3),
@@ -47,6 +66,12 @@ equation
     identity(2));
 
   assert(acceptedIndefinite < 0.5, "solveSPD accepted an indefinite matrix");
+  assert(solveResidual1 < tolerance, "solve 1x1 residual exceeded tolerance");
+  assert(solveResidual3 < tolerance, "solve 3x3 row-exchange residual exceeded tolerance");
+  assert(solveResidual40 < tolerance, "solve 40x40 two-tile residual exceeded tolerance");
+  assert(acceptedSingular < 0.5, "solve accepted a singular matrix");
+  assert(acceptedScaled40 > 0.5,
+    "solve rejected the identity border's pivots against a tolerance above one");
   assert(residual1 < tolerance,
     "solveSPD 1x1 residual exceeded tolerance");
   assert(residual3 < tolerance,
