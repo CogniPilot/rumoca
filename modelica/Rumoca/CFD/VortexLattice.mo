@@ -40,6 +40,28 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     velocity:=trailingVelocity(p,b,downstream,core)-trailingVelocity(p,a,downstream,core);
   end wakeVelocity;
 
+  function horseshoeVelocity "Bound segment plus both trailing legs, sharing their regularized distances"
+    input Real p[3],a[3],b[3],downstream[3],core;
+    output Real velocity[3] "Equal to boundVelocity(p,a,b,core)+wakeVelocity(p,a,b,downstream,core)";
+  protected
+    Real first[3],last[3],axis[3],perpendicular[3],rootNormal[3],tipNormal[3];
+    Real coreSquared,firstLength,lastLength;
+  algorithm
+    first:=p-a;
+    last:=p-b;
+    axis:=b-a;
+    coreSquared:=core^2;
+    firstLength:=sqrt(first*first+coreSquared);
+    lastLength:=sqrt(last*last+coreSquared);
+    perpendicular:=cross(first,last);
+    rootNormal:=cross(downstream,first);
+    tipNormal:=cross(downstream,last);
+    velocity:=inverseFourPi*perpendicular*(axis*(first/firstLength-last/lastLength))/
+      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))+
+      (inverseFourPi*tipNormal*(1+(downstream*last)/lastLength)/(tipNormal*tipNormal+coreSquared)-
+      inverseFourPi*rootNormal*(1+(downstream*first)/firstLength)/(rootNormal*rootNormal+coreSquared));
+  end horseshoeVelocity;
+
   function geometry "Quarter-chord bound segment and core radius used by the solver"
     input Real corners[4,3];
     output Real root[3],tip[3],core;
@@ -58,8 +80,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     output Real velocity[3]=incident;
   algorithm
     for j in 1:size(root,1) loop
-      velocity:=velocity+gamma[j]*(boundVelocity(p,root[j,:],tip[j,:],core[j])
-        +wakeVelocity(p,root[j,:],tip[j,:],downstream,core[j]));
+      velocity:=velocity+gamma[j]*horseshoeVelocity(p,root[j,:],tip[j,:],downstream,core[j]);
     end for;
   end velocityAt;
 
@@ -165,8 +186,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
       if active[i] then
         for j in 1:size(corners,1) loop
           if active[j] then
-            induced:=boundVelocity(collocation[i,:],root[j,:],tip[j,:],core[j])+
-              wakeVelocity(collocation[i,:],root[j,:],tip[j,:],downstream,core[j]);
+            induced:=horseshoeVelocity(collocation[i,:],root[j,:],tip[j,:],downstream,core[j]);
             influence[j]:=normal[i,:]*induced;
           end if;
         end for;
@@ -185,9 +205,10 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
       effectiveAir[i,:]:=air[i,:];
       for j in 1:size(corners,1) loop
         if abs(circulation[j])>0 then
-          induced:=wakeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
           if i<>j then
-            induced:=induced+boundVelocity(center,root[j,:],tip[j,:],core[j]);
+            induced:=horseshoeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
+          else
+            induced:=wakeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
           end if;
           effectiveAir[i,:]:=effectiveAir[i,:]+circulation[j]*induced;
         end if;
