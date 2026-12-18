@@ -1503,6 +1503,26 @@ impl BlockRecord {
     }
 
     /// Place the retained storage at these offsets.
+    /// What a block's retained factorization is formed from besides the
+    /// values its key compares, when it reads a stored Jacobian: its size,
+    /// pattern and stored sources. Two blocks of one class form the same
+    /// factorization from the same key bits, so they can keep one: the
+    /// retained key (Jacobian and both scales, compared bit for bit) decides
+    /// at run time whether the kept factors serve. `None` for a block that
+    /// retains anything else (an elimination or a linearization) or reads its
+    /// Jacobian by directional evaluation.
+    pub(super) fn factor_class(&self, table: &ProgramTable) -> Option<Vec<usize>> {
+        if !self.stored || self.elimination || self.lin_certified {
+            return None;
+        }
+        self.retained()?;
+        let mut class = vec![self.n, self.nnz];
+        class.extend_from_slice(table.pooled(self.row_ptr, self.n.checked_add(1)?));
+        class.extend_from_slice(table.pooled(self.col_idx, self.nnz));
+        class.extend_from_slice(table.pooled(self.stored_entries, self.nnz.checked_mul(2)?));
+        Some(class)
+    }
+
     pub(super) fn keep_at(&mut self, (doubles, sizes): Retained) {
         (self.keep, self.keep_d, self.keep_s) = (true, doubles, sizes);
         if self.lin_certified {

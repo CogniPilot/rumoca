@@ -129,6 +129,19 @@ fn the_rendered_c_ode_reads_the_stored_matrix_and_solves() {
                 file.content.contains("if (RMC_BS(b, stored)) {"),
                 "the projection reads a stored Jacobian"
             );
+            // The two columns' blocks keep one factorization: an instance
+            // resets one retained key.
+            let resets = file
+                .content
+                .split("{ m->rmc_keep_s[")
+                .nth(1)
+                .and_then(|rest| rest.split('}').next())
+                .expect("a retained-key reset");
+            assert_eq!(
+                resets.matches("rmc_keep_s[").count(),
+                0,
+                "one retained key, reset once: {resets}"
+            );
             units.push(path);
         } else if file.path.ends_with("_ode.h") {
             header = Some(path);
