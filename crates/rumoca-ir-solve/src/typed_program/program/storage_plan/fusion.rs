@@ -50,10 +50,12 @@ pub struct SolveFusionPlan {
 }
 
 impl SolveFusionPlan {
+    /// `views` marks the registers that read an input buffer in place.
     pub(super) fn of(
         register_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         last_reads: &[Option<usize>],
+        views: &[bool],
     ) -> Self {
         let flow = Flow::of(register_types.len(), operations);
         let shapes = operations
@@ -101,9 +103,11 @@ impl SolveFusionPlan {
             });
         }
         // A row update evaluates its omitted operations inside its own loop.
-        let row_updates = RowUpdates::of(register_types, operations);
-        for (omitted, update) in row_updates.deferred() {
-            extend_operands(&operations[omitted].operation, update, &mut last_reads);
+        let row_updates = RowUpdates::of(register_types, operations, views);
+        for (register, update) in row_updates.reads() {
+            if let Some(last) = last_reads.get_mut(register.index()) {
+                *last = Some(last.map_or(update, |last| last.max(update)));
+            }
         }
         Self {
             fused: fused.into_boxed_slice(),
