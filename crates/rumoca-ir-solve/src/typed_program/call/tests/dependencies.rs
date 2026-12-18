@@ -700,3 +700,50 @@ fn structural_dependencies_of_a_run_summary_cover_every_leaf_of_the_run() {
     assert_eq!(actual[0], (0..WIDE_LEAVES).collect::<BTreeSet<_>>());
     assert_eq!(actual[1], BTreeSet::from([WIDE_LEAVES - 1]));
 }
+
+/// An owner's facts are derived on first read and once. Building the table
+/// and matching a site derive nothing. The caller's walk derives its callee
+/// through the cell they share, and issues what an eager walk against the
+/// whole table issues.
+#[test]
+fn facts_are_derived_on_first_read_and_match_an_eager_walk() {
+    let table = separated_outputs(32);
+    let [inner, outer] = table.owners() else {
+        panic!("two owners");
+    };
+    let site = outer.call_site();
+    assert!(table.matches_site(&site));
+    assert!(!inner.facts.is_derived() && !outer.facts.is_derived());
+    let summaries = site.output_dependencies();
+    assert!(outer.facts.is_derived() && inner.facts.is_derived());
+    assert!(std::ptr::eq(summaries, outer.facts.dependencies()));
+    let eager = dependency::derive_with_execution(
+        outer.body(),
+        outer.inputs().len(),
+        outer.outputs().len(),
+        SolvePureCallTableView::primal(table.owners()),
+    )
+    .unwrap();
+    assert_eq!(&*eager.dependencies, summaries);
+    assert_eq!(eager.execution_reads.inputs(), site.execution_reads());
+}
+
+#[test]
+fn covering_facts_depend_on_every_input_and_read_them_all() {
+    // The fallback for a walk that cannot finish: each output depends on the
+    // whole run of inputs, and every input is an execution read.
+    let covering = dependency::Execution::covering(3, 2);
+    assert_eq!(covering.dependencies.len(), 2);
+    for output in covering.dependencies.iter() {
+        let [run] = &**output else {
+            panic!("one whole-input run per output")
+        };
+        assert!(run.is_whole_input());
+        assert_eq!(run.inputs(), 0..3);
+    }
+    assert_eq!(covering.execution_reads.inputs(), [0, 1, 2]);
+    assert!(covering.execution_reads.has_obligations());
+    let none = dependency::Execution::covering(0, 1);
+    assert!(none.dependencies[0].is_empty());
+    assert!(none.execution_reads.inputs().is_empty());
+}

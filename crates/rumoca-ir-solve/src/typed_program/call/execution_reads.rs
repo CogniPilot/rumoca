@@ -25,6 +25,14 @@ impl ExecutionReads {
         }
     }
 
+    /// Every input read, with an obligation: covers any execution.
+    pub(in crate::typed_program) fn every(input_count: usize) -> Self {
+        Self {
+            inputs: (0..input_count).collect(),
+            present: true,
+        }
+    }
+
     pub(in crate::typed_program) fn inputs(&self) -> &[usize] {
         &self.inputs
     }
@@ -75,8 +83,9 @@ impl ExecutionReadBuilder {
                     provenance: body.operations()[index].provenance(),
                 },
             )?;
-            self.present |= callee.execution_reads.present;
-            for &input in callee.execution_reads.inputs() {
+            let reads = callee.facts.execution_reads();
+            self.present |= reads.present;
+            for &input in reads.inputs() {
                 self.extend(&registers[arguments[input].index()]);
             }
             // A handed-on assigned state (#686) may be read checked inside the
@@ -135,7 +144,7 @@ fn has_operation_obligation(
     match body.operations()[index].operation() {
         SolveOperation::Call { owner, .. } => available
             .get(owner.index() as usize)
-            .is_none_or(|callee| callee.execution_reads.present),
+            .is_none_or(|callee| callee.facts.execution_reads().present),
         SolveOperation::CheckAssertion { .. } => true,
         SolveOperation::AssignedConditional { program } => {
             has_obligations(program.if_true().body(), available)
