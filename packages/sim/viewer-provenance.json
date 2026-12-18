@@ -12,6 +12,7 @@
   "regatta.mjs": "loads the rain recording from the library",
   "sailing-live.mjs": "named Rumoca Sim",
   "sitl/index.html": "named Rumoca Sim",
+  "sitl/rdd2.parm": "telemetry rates under the names the pinned ArduPilot registers (MAV1_*, not SR0_*)",
   "wreck-mesh.html": "named Rumoca Sim",
   "wreck-volume.html": "named Rumoca Sim",
   "wreck-volume.mjs": "named Rumoca Sim",
