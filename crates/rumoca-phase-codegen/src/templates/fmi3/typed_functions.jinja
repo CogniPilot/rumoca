@@ -3,9 +3,6 @@
 {%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 
-{#- A binder's trip count. The template engine's `//` does not floor a negative
-    span by a negative step, so both are scaled by the step: span * step and
-    step * step are non-negative, and their quotient is the exact count - 1. -#}
 {%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
 {% if not initialized -%}
 int64_t b{{ axis }}[1]={ {{ integer(binder.lower) }} };
@@ -931,7 +928,8 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
 }
 {% endif -%}
 {% if private_entry -%}
-static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{#- The packed ABI also serves callers whose output cannot be written in place. -#}
+RMC_UNUSED static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
     return {{ symbol }}_with_result(in, out, observer RMC_TYPED_SAME, false);
 }
 {% endif -%}

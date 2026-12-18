@@ -8,6 +8,9 @@
 {%- else -%}INT64_C({{ value }}){%- endif -%}
 {%- endmacro %}
 
+{#- A binder's trip count. The template engine's `//` does not floor a negative
+    span by a negative step, so both are scaled by the step: span * step and
+    step * step are non-negative, and their quotient is the exact count - 1. -#}
 {%- macro trip_count(binder) -%}
 {% set directed = (binder.upper - binder.lower) * binder.step -%}
 {{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
