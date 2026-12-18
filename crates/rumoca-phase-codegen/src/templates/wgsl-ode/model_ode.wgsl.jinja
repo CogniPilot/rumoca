@@ -114,17 +114,27 @@ fn periodic_tick() {
     sampled_p[{{ solve.clocks.activation_parameter_indices[0] }}] = 1.0;
 {%- for update in solve.periodic_assignments %}
 {%- if update is none %}
-{{ fail("unsupported-feature:events: WGSL periodic assignment needs one scalar parameter target and an uncaptured conditional") }}
+{{ fail("unsupported-feature:events: WGSL periodic assignment requires parameter ranges and a supported body") }}
 {%- endif %}
     {
-{%- for arm in update.arms %}
+        var next: array<f32, {{ update.output_count }}>;
+{%- if update.body.kind == "conditional" %}
+{%- for arm in update.body.arms %}
         {% if not loop.first %}else {% endif %}if (({{ render_solve_row_output_wgsl(arm.condition, 0, event_cfg) }}) != 0.0) {
-            sampled_p[{{ update.target }}] = {{ render_solve_row_output_wgsl(arm.result, 0, event_cfg) }};
+            {{ render_solve_wgsl_tuple_statements(arm.result, update.output_count, event_cfg) }}
         }
 {%- endfor %}
         else {
-            sampled_p[{{ update.target }}] = {{ render_solve_row_output_wgsl(update.fallback, 0, event_cfg) }};
+            {{ render_solve_wgsl_tuple_statements(update.body.fallback, update.output_count, event_cfg) }}
         }
+{%- else %}
+        {{ render_solve_wgsl_tuple_statements(update.body.program, update.output_count, event_cfg) }}
+{%- endif %}
+{%- for target in update.targets %}
+        for (var i = 0u; i < {{ target.count }}u; i++) {
+            sampled_p[{{ target.start }}u + i] = next[{{ target.output_start }}u + i];
+        }
+{%- endfor %}
     }
 {%- endfor %}
     sampled_p[{{ solve.clocks.activation_parameter_indices[0] }}] = 0.0;

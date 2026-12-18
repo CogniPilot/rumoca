@@ -25,6 +25,64 @@ equation
 end AcceptanceFixture;
 ";
 
+#[test]
+fn gpu_periodic_update_publishes_its_whole_parameter_range() {
+    let dir = tempdir().expect("tempdir");
+    let model = dir.path().join("ClockedVector.mo");
+    fs::write(
+        &model,
+        r#"
+model ClockedVector
+  input Real command(start=0) = 0;
+  output Real values[2](each start=0, each fixed=true);
+protected
+  Clock tick = Clock(1, 1000);
+equation
+  when tick then
+    values = {sample(command), 2.0 * sample(command)};
+  end when;
+end ClockedVector;
+"#,
+    )
+    .expect("write clock fixture");
+    for (target, extension, declaration, last_store, range_store) in [
+        (
+            "wgsl-ode",
+            "wgsl",
+            "var next: array<f32, 2>",
+            "next[1u] = ",
+            "sampled_p[1u + i] = next[0u + i]",
+        ),
+        (
+            "cuda-ode",
+            "cu",
+            "double next[2]",
+            "next[1] = ",
+            "batch_p[1 + i] = next[0 + i]",
+        ),
+    ] {
+        let generated = dir.path().join(target);
+        let result = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .args(["compile", "--target", target])
+            .arg(&model)
+            .arg("--output")
+            .arg(&generated)
+            .output()
+            .expect("render GPU artifact");
+        assert!(
+            result.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let shader = fs::read_to_string(generated.join(format!("ClockedVector_ode.{extension}")))
+            .expect("GPU artifact");
+        let result_tuple = shader.find(declaration).expect("private tuple");
+        let last_result = shader.find(last_store).expect("second result");
+        let publication = shader.find(range_store).expect("range publication");
+        assert!(result_tuple < last_result && last_result < publication);
+    }
+}
+
 /// The stable tag every undeclared-capabilities refusal carries, whichever IR
 /// and whichever guard raised it.
 const UNDECLARED_CODE: &str = "unsupported-feature:target-capabilities-undeclared";
@@ -346,11 +404,34 @@ end M;
 /// missing definition.
 #[test]
 fn flat_modelica_output_defines_the_functions_it_calls_and_recompiles_alone() {
-    let source = "function Square
+    let source = "function Parts
+  input Real x;
+  output Real first;
+  output Real unused;
+  output Real last;
+algorithm
+  first := x;
+  unused := 0;
+  last := x;
+end Parts;
+
+function Square
   input Real x;
   output Real y;
+protected
+  Real terms[2];
+  Real first;
+  Real last;
+  Integer axis;
 algorithm
-  y := x*x;
+  (first, , last) := Parts(x);
+  terms := {0, 0};
+  axis := 1;
+  while axis <= 2 loop
+    terms[axis] := first*last;
+    axis := axis + 1;
+  end while;
+  y := sum(terms);
 end Square;
 
 model M
@@ -381,8 +462,12 @@ end M;
     );
     let flat = fs::read_to_string(generated.join("M_flat.mo")).expect("M_flat.mo");
     assert!(
-        flat.contains("function Square") && flat.contains("end Square;"),
-        "the class must define the function it calls:\n{flat}"
+        flat.contains("function Square")
+            && flat.contains("terms[axis] :=")
+            && flat.contains("(first, , last) := Parts(x)")
+            && flat.contains("end while;")
+            && flat.contains("end Square;"),
+        "the class must preserve the called function and its indexed assignment:\n{flat}"
     );
     let alone = dir.path().join("alone");
     fs::create_dir(&alone).expect("alone dir");

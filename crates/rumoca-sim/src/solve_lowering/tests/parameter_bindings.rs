@@ -152,6 +152,49 @@ end WidenedParameterCalls;
 }
 
 #[test]
+fn record_call_parameter_binding_evaluates_the_whole_array_once() {
+    let model = compile(
+        r#"
+record Weights
+  Real values[3];
+end Weights;
+function computeWeights
+  input Real scale;
+  output Weights weights;
+algorithm
+  weights := Weights({scale, 2*scale, 3*scale});
+end computeWeights;
+model RecordParameterBinding
+  parameter Real scale = 2;
+  final parameter Weights weights = computeWeights(scale);
+  output Real values[3] = weights.values;
+end RecordParameterBinding;
+"#,
+        "RecordParameterBinding",
+    );
+    let lowered =
+        crate::lower_correlated_for_simulation_with_overrides(&model, &SimOptions::default())
+            .expect("lower the dependent record binding");
+    let block = lowered.model().problem.initialization.update_rhs();
+    let programs: Vec<_> = block
+        .programs()
+        .iter()
+        .filter(|program| {
+            program
+                .iter()
+                .any(|op| matches!(op, rumoca_ir_solve::LinearOp::PureCall { .. }))
+        })
+        .collect();
+    let [program] = programs.as_slice() else {
+        panic!("expected one call binding, found {}", programs.len());
+    };
+    assert_eq!(
+        rumoca_ir_solve::ScalarProgramBlock::checked_program_output_count(program),
+        Some(3)
+    );
+}
+
+#[test]
 fn dependent_parameter_updates_preserve_explicit_scalar_overrides() {
     let model = compile(
         r#"

@@ -57,9 +57,11 @@
 {%- if op.lanes != 1 or op.seed_start is defined %}
 {{ fail("unsupported-feature:scalar.op.TensorLoad.directional") }}
 {%- endif %}
+{%- if not op.borrowed_tensor_load|default(false) %}
 {%- for offset in range(op.count) %}
     const double __r{{ op.dst + offset }} = {% if op.input == "Y" %}{{ y }}{% elif op.input == "P" %}batch_p{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %}[{{ op.input_start + offset }}]; (void)__r{{ op.dst + offset }};
 {%- endfor %}
+{%- endif %}
 {%- elif op.kind == "MatrixMultiply" %}
 {%- if op.lanes != 1 %}
 {{ fail("unsupported-feature:scalar.op.MatrixMultiply.directional") }}
@@ -134,7 +136,7 @@
                 double *__out = __condition;
 {%- for child in arm.condition.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -144,7 +146,7 @@
                 __taken = 1;
 {%- for child in arm.result.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -155,7 +157,7 @@
             double *__out = __result;
 {%- for child in op.fallback.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
             (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -176,7 +178,12 @@
     {
 {%- for width in shape.inputs %}
 {%- set start = op.input_starts[loop.index0] %}
+{%- set borrowed = (op.borrowed_call_inputs|default([]))[loop.index0]|default(none) %}
+{%- if borrowed %}
+        const double *__in{{ loop.index0 }} = {% if borrowed.source == "P" %}batch_p{% elif borrowed.source == "Y" %}{{ y }}{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %} + {{ borrowed.start }};
+{%- else %}
         const double __in{{ loop.index0 }}[{{ width if width > 0 else 1 }}] = { {% for offset in range(width) %}__r{{ start + offset }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+{%- endif %}
 {%- endfor %}
         const double *__inputs[{{ shape.inputs | length if shape.inputs | length > 0 else 1 }}] = { {% for width in shape.inputs %}__in{{ loop.index0 }}{{ ", " if not loop.last else "" }}{% else %}NULL{% endfor %} };
         double __result[{{ result_count if result_count > 0 else 1 }}];
@@ -209,7 +216,7 @@
 {%- for op in program.ops %}
 {{ scalar_op(op, y=y, out=out) }}
 {%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
+{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none and not op.borrowed_tensor_load|default(false) %}
         (void)__r{{ op.dst }};
 {%- endif %}{% endfor %}
     }
@@ -934,6 +941,84 @@ extern "C" __global__ void {{ name }}_event_update_batch(
     }
 }
 
+{%- if ev.periodic %}
+{%- set tick = ev.periodic %}
+#ifndef __CUDACC_RTC__
+// The host dispatches one tick at each occurrence of this exact lattice.
+extern "C" const char {{ name }}_clock_schedule[] =
+    {{ tick.schedule | tojson | tojson }};
+#endif
+
+static __device__ void {{ name }}_commit_clock_pre(double *batch_p)
+{
+{%- for binding in tick.pre_bindings %}
+    const double pre_{{ loop.index0 }} = batch_p[{{ binding.source.P.index }}];
+{%- endfor %}
+{%- for binding in tick.pre_bindings %}
+    batch_p[{{ binding.dest_p_index }}] = pre_{{ loop.index0 }};
+{%- endfor %}
+    (void)batch_p;
+}
+
+static __device__ int {{ name }}_clock_tick(double time, double *batch_y, double *batch_p)
+{
+    if ({{ name }}_refresh(time, batch_y, batch_p)) return -1;
+    double rollback[{{ tick.rollback_count }}];
+{%- for update in tick.assignments %}
+{%- for range in update.targets %}
+    for (int i = 0; i < {{ range.count }}; ++i)
+        rollback[{{ update.rollback_start + range.output_start }} + i] = batch_p[{{ range.start }} + i];
+{%- endfor %}
+{%- endfor %}
+    batch_p[{{ tick.activation }}] = 1.0;
+    bool failed = false;
+    do {
+{%- for update in tick.assignments %}
+        {
+            double next[{{ update.output_count }}];
+{{ programs(update.rows, out="next") }}
+            for (int i = 0; i < {{ update.output_count }}; ++i) failed |= !isfinite(next[i]);
+            if (failed) break;
+{%- for range in update.targets %}
+            for (int i = 0; i < {{ range.count }}; ++i)
+                batch_p[{{ range.start }} + i] = next[{{ range.output_start }} + i];
+{%- endfor %}
+        }
+{%- endfor %}
+    } while (false);
+    batch_p[{{ tick.activation }}] = 0.0;
+    const int passes = failed ? -1 : {{ name }}_event_iterate(time, batch_y, batch_p);
+    if (passes < 0) {
+{%- for update in tick.assignments %}
+{%- for range in update.targets %}
+        for (int i = 0; i < {{ range.count }}; ++i)
+            batch_p[{{ range.start }} + i] = rollback[{{ update.rollback_start + range.output_start }} + i];
+{%- endfor %}
+{%- endfor %}
+        return -1;
+    }
+    {{ name }}_commit_clock_pre(batch_p);
+    return passes;
+}
+
+extern "C" __global__ void {{ name }}_clock_tick_batch(
+    double time,
+    double *y,
+    double *p,
+    int *passes,
+    int y_stride,
+    int p_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) return;
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+    int taken = {{ name }}_clock_tick(time, batch_y, batch_p);
+    if (passes) passes[batch] = taken;
+}
+{%- endif %}
+
 #ifndef RUMOCA_OMIT_INITIALIZATION
 // ---------------------------------------------------------------------------
 // Initialization (MLS 8.6). Launch after `{{ name }}_load_starts_batch`
@@ -970,13 +1055,29 @@ __device__ __noinline__ int {{ name }}_initial_projection(double time, double *b
 // event. `status` (may be null) receives 0, or 1 when the initial event did
 // not settle or a refresh failed.
 
+{%- if init.bindings | length > 1 %}
+{%- for run in init.bindings %}
+static __device__ __noinline__ void {{ name }}_binding_run{{ loop.index0 }}(double time, double *batch_y, double *batch_p)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{{ programs(run.rows, out="batch_" ~ run.column) }}
+}
+{%- endfor %}
+{%- endif %}
+
 __device__ __noinline__ void {{ name }}_bindings(double time, double *batch_y, double *batch_p)
 {
     (void)time;
     (void)batch_y;
     (void)batch_p;
 {%- for run in init.bindings %}
+{%- if init.bindings | length > 1 %}
+    {{ name }}_binding_run{{ loop.index0 }}(time, batch_y, batch_p);
+{%- else %}
 {{ programs(run.rows, out="batch_" ~ run.column) }}
+{%- endif %}
 {%- endfor %}
 }
 {%- endif %}
@@ -1008,6 +1109,9 @@ extern "C" __global__ void {{ name }}_initialize_batch(
     {{ name }}_bindings(time, batch_y, batch_p);
 {%- endif %}
     int unsettled = {{ name }}_event_iterate(time, batch_y, batch_p) < 0;
+{%- if ev.periodic %}
+    if (!unsettled) {{ name }}_commit_clock_pre(batch_p);
+{%- endif %}
 {%- if ev.initial_flag is not none %}
     batch_p[{{ ev.initial_flag }}] = 0.0;
 {%- endif %}

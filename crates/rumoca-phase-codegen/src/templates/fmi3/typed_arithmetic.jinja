@@ -8,6 +8,14 @@
 {%- else -%}INT64_C({{ value }}){%- endif -%}
 {%- endmacro %}
 
+{#- A binder's trip count. The template engine's `//` does not floor a negative
+    span by a negative step, so both are scaled by the step: span * step and
+    step * step are non-negative, and their quotient is the exact count - 1. -#}
+{%- macro trip_count(binder) -%}
+{% set directed = (binder.upper - binder.lower) * binder.step -%}
+{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
+{%- endmacro %}
+
 {%- macro binary32(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" %}1{% endif %}{%- endmacro %}
 
 {%- macro signed_type(width) -%}
@@ -155,3 +163,54 @@ if ({{ a }} == INT64_MIN) return 1;
 {{ domain_check(dst, ty) -}}
 {% endif -%}
 {% endmacro %}
+
+{%- macro region_pointers(cells) -%}
+{% for cell in cells -%}
+{{ {"register":"r","present":"&present","payload":"v"}[cell.kind] }}{{ cell.id }},
+{%- endfor %}NULL
+{%- endmacro %}
+{%- macro input_count(program) -%}{{ program.slots|selectattr("storage","equalto","input")|list|length }}{%- endmacro %}
+{%- macro output_count(program) -%}{{ program.slots|selectattr("storage","equalto","output")|list|length }}{%- endmacro %}
+{%- macro assigned_operation(x, program, state_borrows, state_projections, state_publications) -%}
+{% if x.state == "absent" %}present{{ x.destination }}=false;
+{% elif x.state == "present" -%}
+present{{ x.destination }}=true;
+{% if x.destination in state_borrows %}v{{ x.destination }}=r{{ x.source }};
+{% else %}{{ copy("v" ~ x.destination,"r" ~ x.source) }}{% endif -%}
+{% elif x.state == "input" -%}
+{% if x.input in program.storage.assigned_payloads.read_inputs -%}
+{% set address = "in[" ~ input_count(program) ~ "+2*" ~ x.input -%}
+present{{ x.destination }}=*(const bool*){{ address }}];
+v{{ x.destination }}=(const {{ ctype(program.assigned_states.types[x.destination]) }}*){{ address }}+1];
+{% endif -%}
+{% elif x.state == "output" -%}
+{% set ty = program.assigned_states.types[x.source] -%}
+*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }};
+{% if x.output not in state_publications|map(attribute="output")|list -%}
+if(present{{ x.source }}) memcpy(RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ x.output }}+1], {{ ctype(ty) }}),v{{ x.source }},{{ ty.scalar_count if ty.scalar_count else 1 }}*sizeof(v{{ x.source }}[0]));
+{% endif -%}
+{% elif x.state == "is_present" %}r{{ x.destination }}[0]=present{{ x.source }};
+{% elif x.state == "all_present" %}r{{ x.destination }}[0]=true{% for i in x.sources %} && present{{ i }}{% endfor %};
+{% elif x.state == "project_checked" -%}
+if(!present{{ x.source }})return 1;
+{% if x.destination in state_projections %}const {{ ctype(program.register_types[x.destination]) }}* r{{ x.destination }}=v{{ x.source }}; (void)r{{ x.destination }};
+{% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
+{% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
+{%- endmacro -%}
+{%- macro device_arithmetic_guard(nvptx_f32) -%}
+{% if nvptx_f32 -%}
+#if !defined(__NVPTX__) || !defined(RMC_CUDA_NUMERIC_LANE)
+#error "This arithmetic profile requires the NVIDIA PTX device compilation"
+#endif
+{% endif -%}
+{%- endmacro -%}
+{%- macro retained_views(results, register_types) -%}
+{% for result in results -%}
+{% set scalar = ctype(register_types[result.source]) -%}
+const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
+    (const {{ scalar }} (*)[{{ result.extent }}])(retained[{{ loop.index0 }}] ? retained_inputs[{{ loop.index0 }}] : r{{ result.source }});
+(void)view{{ result.source }};
+#undef r{{ result.source }}
+#define r{{ result.source }} (*view{{ result.source }})
+{% endfor -%}
+{%- endmacro %}

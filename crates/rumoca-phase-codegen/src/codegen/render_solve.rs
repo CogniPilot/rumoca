@@ -506,6 +506,20 @@ pub(in crate::codegen) fn render_solve_fallback_wgsl_statements_function(
     Ok(statements)
 }
 
+pub(in crate::codegen) fn render_solve_wgsl_tuple_statements(
+    row: Value,
+    count: usize,
+    config: Value,
+) -> RenderResult {
+    let row = row
+        .downcast_object_ref::<SolveRowValue>()
+        .ok_or_else(|| render_err("WGSL tuple rendering requires a typed Solve row"))?;
+    let targets = (0..count)
+        .map(|index| (index, format!("next[{index}u]")))
+        .collect();
+    render_solve_program_wgsl_statements(row.ops(), &targets, &SolveRowCConfig::from_value(&config))
+}
+
 enum NativeFamilyLoadSource {
     Y,
     P,

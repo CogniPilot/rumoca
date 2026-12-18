@@ -99,12 +99,17 @@ impl SolveProblem {
     /// bindings, and no unclocked equation rows. Condition memories may remain;
     /// they are updated at event commit and do not participate in the pass.
     pub fn single_pass_clock_partition(&self) -> bool {
+        self.events.root_conditions.output_count() == 0 && self.single_pass_periodic_owners()
+    }
+
+    /// Whether the clock and discrete owners admit a single periodic pass.
+    /// The caller owns admission of its event root projection.
+    pub fn single_pass_periodic_owners(&self) -> bool {
         let clocks = &self.clocks;
         let events = &self.events;
         let discrete = &self.discrete;
         if crate::solve_has_runtime_events(self)
             || clocks.periodic_event_schedules.len() != 1
-            || events.root_conditions.output_count() != 0
             || !events.scheduled_root_conditions.is_empty()
             || !events.dynamic_time_event_rhs.is_empty()
             || !events.dynamic_time_event_names.is_empty()

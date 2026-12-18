@@ -1,15 +1,7 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count, region_pointers, output_count, assigned_operation %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
-
-{#- A binder's trip count. The template engine's `//` does not floor a negative
-    span by a negative step, so both are scaled by the step: span * step and
-    step * step are non-negative, and their quotient is the exact count - 1. -#}
-{%- macro trip_count(binder) -%}
-{% set directed = (binder.upper - binder.lower) * binder.step -%}
-{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
-{%- endmacro %}
 
 {%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
 {% if not initialized -%}
@@ -42,11 +34,6 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ values|length }}]={
     arrays are named. -#}
 {%- macro register_pointers(registers, unused, forwarded_output=none) -%}
 {% for register in registers %}{% if forwarded_output and loop.index0 == forwarded_output.child_output %}out[{{ forwarded_output.caller_output }}]{% elif unused[loop.index0]|default(false) %}NULL{% else %}r{{ register }}{% endif %},{% else %}NULL{% endfor %}
-{%- endmacro %}
-{%- macro region_pointers(cells) -%}
-{% for cell in cells -%}
-{{ {"register":"r","present":"&present","payload":"v"}[cell.kind] }}{{ cell.id }},
-{%- endfor %}NULL
 {%- endmacro %}
 {%- macro call(name, inputs, outputs, device=false, unused_inputs=[], unread_outputs=[], forward_retained=false, forwarded_output=none, private_result=false, rank_work=none) -%}
 {% if device -%}
@@ -155,8 +142,6 @@ return status;
 {% endif -%}
 {% endmacro %}
 
-{%- macro input_count(program) -%}{{ program.slots|selectattr("storage","equalto","input")|list|length }}{%- endmacro %}
-{%- macro output_count(program) -%}{{ program.slots|selectattr("storage","equalto","output")|list|length }}{%- endmacro %}
 {%- macro fold_items(op) -%}
 {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% for i in op.state_captures %}&present{{ i }},v{{ i }},{% endfor %}NULL
 {%- endmacro %}
@@ -202,49 +187,6 @@ for (; b0[0]<=fold_count; ++b0[0]) {
 for (; {% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(limit.end) }} && b0[0] {{ tests[limit.comparison] }} fold_bound; b0[0] += {{ integer(binder.step) }}) {
 {% endif -%}
 {% endmacro %}
-{%- macro assigned_operation(x, program, state_borrows, state_projections, state_publications) -%}
-{% if x.state == "absent" %}present{{ x.destination }}=false;
-{% elif x.state == "present" -%}
-present{{ x.destination }}=true;
-{% if x.destination in state_borrows %}v{{ x.destination }}=r{{ x.source }};
-{% else %}{{ copy("v" ~ x.destination,"r" ~ x.source) }}{% endif -%}
-{% elif x.state == "input" -%}
-{% if x.input in program.storage.assigned_payloads.read_inputs -%}
-{% set address = "in[" ~ input_count(program) ~ "+2*" ~ x.input -%}
-present{{ x.destination }}=*(const bool*){{ address }}];
-v{{ x.destination }}=(const {{ ctype(program.assigned_states.types[x.destination]) }}*){{ address }}+1];
-{% endif -%}
-{% elif x.state == "output" -%}
-{% set ty = program.assigned_states.types[x.source] -%}
-*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }};
-{% if x.output not in state_publications|map(attribute="output")|list -%}
-if(present{{ x.source }}) memcpy(RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ x.output }}+1], {{ ctype(ty) }}),v{{ x.source }},{{ ty.scalar_count if ty.scalar_count else 1 }}*sizeof(v{{ x.source }}[0]));
-{% endif -%}
-{% elif x.state == "is_present" %}r{{ x.destination }}[0]=present{{ x.source }};
-{% elif x.state == "all_present" %}r{{ x.destination }}[0]=true{% for i in x.sources %} && present{{ i }}{% endfor %};
-{% elif x.state == "project_checked" -%}
-if(!present{{ x.source }})return 1;
-{% if x.destination in state_projections %}const {{ ctype(program.register_types[x.destination]) }}* r{{ x.destination }}=v{{ x.source }}; (void)r{{ x.destination }};
-{% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
-{% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
-{%- endmacro -%}
-{%- macro device_arithmetic_guard(nvptx_f32) -%}
-{% if nvptx_f32 -%}
-#if !defined(__NVPTX__) || !defined(RMC_CUDA_NUMERIC_LANE)
-#error "This arithmetic profile requires the NVIDIA PTX device compilation"
-#endif
-{% endif -%}
-{%- endmacro -%}
-{%- macro retained_views(results, register_types) -%}
-{% for result in results -%}
-{% set scalar = ctype(register_types[result.source]) -%}
-const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
-    (const {{ scalar }} (*)[{{ result.extent }}])(retained[{{ loop.index0 }}] ? retained_inputs[{{ loop.index0 }}] : r{{ result.source }});
-(void)view{{ result.source }};
-#undef r{{ result.source }}
-#define r{{ result.source }} (*view{{ result.source }})
-{% endfor -%}
-{%- endmacro %}
 {%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, roots=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
@@ -553,9 +495,9 @@ size_t map_point=0;
 {% set frame = program.storage.host_workspace if workspace else none -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
-{% set uniform_zeros = {} if carries or device else program.uniform_zeros|default({}) -%}
-{% set zero_tensors = uniform_zeros.registers|default([]) -%}
-{% set omitted_zero_inputs = uniform_zeros.omitted_registers|default([]) -%}
+{% set read_only_fills = {} if carries or device else program.read_only_fills|default({}) -%}
+{% set static_fills = read_only_fills.values|default({}) -%}
+{% set omitted_fill_inputs = read_only_fills.omitted_registers|default([]) -%}
 {% set selection_groups = {} if carries or device else program.shared_selections|default({}) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
@@ -649,9 +591,13 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% set width = (program.integer_frame|default({}))[id|string]|default("i64") -%}
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string], width) -}}
-{% elif id in zero_tensors -%}
-static const {{ ctype(ty) }} r{{ id }}[{{ ty.scalar_count }}]={0}; (void)r{{ id }};
-{% elif id|string in unused_literals or id in omitted_zero_inputs -%}
+{% elif id|string in static_fills -%}
+{% set initializer = static_fills[id|string] -%}
+static const {{ ctype(ty, width) }} r{{ id }}[{{ ty.scalar_count }}]={
+{%- if initializer.kind == "zero" %}0
+{%- else %}{% for _ in range(ty.scalar_count) %}{{ integer(initializer.value) }},{% endfor %}
+{%- endif %}}; (void)r{{ id }};
+{% elif id|string in unused_literals or id in omitted_fill_inputs -%}
 {% elif early_fold_outputs and id|string in early_fold_outputs.registers -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ early_fold_outputs.registers[id|string] }}], {{ ctype(ty) }})))
 {% elif id|string in carry_registers -%}
@@ -691,7 +637,7 @@ const {{ ctype(ty, width) }}* r{{ id }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination in zero_tensors or op.destination in omitted_zero_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
+{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination|string in static_fills or op.destination in omitted_fill_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
 {% set group = selection_groups.starts[loop.index0|string] -%}
 if (r{{ group.condition }}[0]) {
 {% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_true) }}{% endfor -%}
@@ -932,7 +878,8 @@ static RMC_ALWAYS_INLINE int {{ symbol }}_with_result(const void* const in[], vo
 }
 {% endif -%}
 {% if private_entry -%}
-static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{#- The packed ABI also serves callers whose output cannot be written in place. -#}
+RMC_UNUSED static int {{ symbol }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
     return {{ symbol }}_with_result(in, out, observer RMC_TYPED_SAME, false);
 }
 {% endif -%}

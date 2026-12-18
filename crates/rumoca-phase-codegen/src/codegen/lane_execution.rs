@@ -28,10 +28,13 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_eval_solve::lower_scalar_ops;
 use rumoca_ir_solve as solve;
+use rumoca_phase_solve::periodic_updates::observes_call_assertion;
 use serde::Serialize;
 
 use super::solve_lazy::SolveRenderHandle;
 use crate::errors::CodegenError;
+
+mod periodic;
 
 fn refuse(feature: &str, reason: impl std::fmt::Display) -> CodegenError {
     CodegenError::dae_preparation_failed(
@@ -222,13 +225,16 @@ fn zero_domain(domain: solve::RootZeroDomain) -> i8 {
 }
 
 /// Refuse the event shapes a per-lane event iteration does not execute.
-fn require_lane_events(problem: &solve::SolveProblem) -> Result<(), CodegenError> {
+fn require_lane_events(
+    problem: &solve::SolveProblem,
+    has_periodic_plan: bool,
+) -> Result<(), CodegenError> {
     const FEATURE: &str = "events";
     let discrete = &problem.discrete;
     let events = &problem.events;
     let checks: [(bool, &str); 14] = [
         (
-            !discrete.event_iteration_plan.runs.is_empty(),
+            !has_periodic_plan && !discrete.event_iteration_plan.runs.is_empty(),
             "the event iteration plan has partition runs",
         ),
         (
@@ -240,7 +246,7 @@ fn require_lane_events(problem: &solve::SolveProblem) -> Result<(), CodegenError
             "post-commit assignments are present",
         ),
         (
-            !discrete.guarded_assignments.is_empty(),
+            !has_periodic_plan && !discrete.guarded_assignments.is_empty(),
             "guarded assignments are present",
         ),
         (
@@ -291,13 +297,14 @@ fn require_lane_events(problem: &solve::SolveProblem) -> Result<(), CodegenError
                 .iter()
                 .zip(&discrete.pre_modes)
                 .any(|(role, mode)| {
-                    !matches!(
-                        (role, mode),
-                        (
-                            solve::DiscreteRowRole::Equation,
-                            solve::DiscreteEventPreMode::FollowCurrent
-                        ) | (solve::DiscreteRowRole::ConditionMemory, _)
-                    )
+                    !(has_periodic_plan && *role == solve::DiscreteRowRole::PulseConditionMemory
+                        || matches!(
+                            (role, mode),
+                            (
+                                solve::DiscreteRowRole::Equation,
+                                solve::DiscreteEventPreMode::FollowCurrent
+                            ) | (solve::DiscreteRowRole::ConditionMemory, _)
+                        ))
                 }),
             "a discrete row is not a current-value equation or a condition memory",
         ),
@@ -312,7 +319,8 @@ fn events_value(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<Value, CodegenError> {
-    require_lane_events(problem)?;
+    let periodic = periodic::value(problem, pure_calls)?;
+    require_lane_events(problem, !periodic.is_none())?;
     let events = &problem.events;
     let discrete = &problem.discrete;
     let (roots, root_count) = lane_roots_value(&events.root_conditions, pure_calls)?;
@@ -336,7 +344,7 @@ fn events_value(
             if !roots
                 .program_index_for_output(root)
                 .and_then(|program| roots.program(program))
-                .is_some_and(observes_call)
+                .is_some_and(observes_call_assertion)
             {
                 crossings.push(minijinja::context! { root => root, zero => zero });
             }
@@ -384,19 +392,12 @@ fn events_value(
         discrete_count => row_count,
         discrete_targets => targets,
         discrete_memory => memory,
+        periodic => periodic,
         time_events => instants.iter().map(|time| float_literal(*time)).collect::<Vec<_>>(),
         initial_flag => problem.solve_layout.initial_event_parameter_index,
         terminal_flag => problem.solve_layout.terminal_event_parameter_index,
         homotopy_lambda => problem.solve_layout.initial_homotopy_parameter_index,
     })
-}
-
-/// Whether a root program is that of a function assertion: it observes the
-/// call that checks the assertion (only an assertion observation may).
-fn observes_call(program: &[solve::LinearOp]) -> bool {
-    program
-        .iter()
-        .any(|op| matches!(op, solve::LinearOp::PureCallObservation { .. }))
 }
 
 /// The root programs a lane evaluates, and the dense root count: those of
@@ -410,7 +411,7 @@ fn lane_roots_value(
     let mut spans = Vec::new();
     let mut outputs = Vec::new();
     for (index, program) in block.programs().iter().enumerate() {
-        if observes_call(program) {
+        if observes_call_assertion(program) {
             continue;
         }
         let (Some(ordinals), Some(span)) = (
@@ -667,18 +668,11 @@ fn initialization_value(
             "the initialization retains residual blocks, which only the shared projection kernel (`me_refresh`) solves",
         ));
     }
-    // Consecutive bindings of one column form one block, written straight
-    // into that column.
-    let mut runs: Vec<(&'static str, Vec<Binding>)> = Vec::new();
-    for binding in ordered_bindings(init, FEATURE)? {
-        match runs.last_mut() {
-            Some((column, run)) if *column == binding.column => run.push(binding),
-            _ => runs.push((binding.column, vec![binding])),
-        }
-    }
-    let runs = runs
+    let runs = device_binding_runs(ordered_bindings(init, FEATURE)?)
         .into_iter()
-        .map(|(column, run)| {
+        .map(|run| {
+            let column = run.column;
+            let run = run.bindings;
             let mut programs = Vec::with_capacity(run.len());
             let mut spans = Vec::with_capacity(run.len());
             let mut outputs = Vec::new();
@@ -692,6 +686,40 @@ fn initialization_value(
         })
         .collect::<Result<Vec<_>, CodegenError>>()?;
     Ok(minijinja::context! { bindings => runs })
+}
+
+struct DeviceBindingRun {
+    column: &'static str,
+    scalar_operations: usize,
+    bindings: Vec<Binding>,
+}
+
+fn device_binding_runs(bindings: Vec<Binding>) -> Vec<DeviceBindingRun> {
+    let mut runs: Vec<DeviceBindingRun> = Vec::new();
+    for binding in bindings {
+        // CUDA prints a scalar declaration per destination cell in a
+        // linear tensor operation. Count the extent before enumerating it.
+        let cost = binding
+            .program
+            .iter()
+            .map(|op| op.dst_register_count().max(1))
+            .fold(0usize, usize::saturating_add);
+        if let Some(run) = runs.last_mut()
+            && run.column == binding.column
+            && run.scalar_operations.saturating_add(cost)
+                <= super::me_projection::DEVICE_CHUNK_MAX_OPS
+        {
+            run.scalar_operations += cost;
+            run.bindings.push(binding);
+        } else {
+            runs.push(DeviceBindingRun {
+                column: binding.column,
+                scalar_operations: cost,
+                bindings: vec![binding],
+            });
+        }
+    }
+    runs
 }
 
 fn float_literal(value: f64) -> String {

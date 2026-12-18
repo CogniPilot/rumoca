@@ -1116,39 +1116,8 @@ pub fn validate_solve_target_capabilities_with_calls(
 // The construction-issued partition order is complete for this single clock.
 // The WGSL event kernel releases pulse memories and commits ordinary pre(P).
 fn supports_periodic_clock(solve: &rumoca_ir_solve::SolveProblem) -> bool {
-    if !solve.single_pass_clock_partition() || solve.discrete.guarded_assignments.is_empty() {
-        return false;
-    }
-    // These values are held between ticks, so their committed pre slots remain
-    // valid until the next tick even when the host changes live inputs.
-    let held = solve
-        .discrete
-        .guarded_assignments
-        .iter()
-        .flat_map(|assignment| assignment.target_ranges())
-        .filter_map(|range| match range.base() {
-            rumoca_ir_solve::ScalarSlot::P { index, .. } if range.count() == 1 => Some(index),
-            _ => None,
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    solve
-            .discrete
-            .row_roles
-            .iter()
-            .all(|role| *role == rumoca_ir_solve::DiscreteRowRole::PulseConditionMemory)
-        && solve
-            .discrete
-            .update_targets
-            .iter()
-            .all(|slot| matches!(slot, rumoca_ir_solve::ScalarSlot::P { .. }))
-        && solve
-            .solve_layout
-            .pre_param_bindings
-            .iter()
-            .all(|binding| matches!(binding.source, rumoca_ir_solve::PreParamSource::P { index } if held.contains(&index)))
-        && solve.events.scheduled_time_events.is_empty()
-        && solve.events.actions.is_empty()
-        && solve.discrete.post_commit_assignment_rhs.is_empty()
+    solve.events.actions.is_empty()
+        && rumoca_phase_codegen::periodic_parameter_clock_admissible(solve)
 }
 
 fn defers_periodic_clock_check(

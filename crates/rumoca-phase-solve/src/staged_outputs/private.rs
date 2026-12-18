@@ -2,12 +2,10 @@
 
 mod early_publication;
 mod in_place;
-mod uniform_zeros;
 
 pub use early_publication::{EarlyFoldOutputs, PublishedFoldOutputs};
 
 pub use in_place::InPlaceCarry;
-pub use uniform_zeros::UniformZeroStorage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -53,7 +51,6 @@ pub struct PrivateStagedOutputs<'a> {
     early_outputs: BTreeMap<usize, BTreeMap<usize, EarlyFoldOutputs>>,
     local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
     direct_fold_edits: BTreeMap<usize, BTreeMap<usize, Vec<SolveFoldEdit>>>,
-    uniform_zeros: BTreeMap<usize, UniformZeroStorage>,
     source: PhantomData<&'a TypedProgram>,
 }
 
@@ -122,10 +119,6 @@ impl<'a> PrivateStagedOutputs<'a> {
     ) -> Option<&BTreeMap<usize, Vec<SolveFoldEdit>>> {
         self.direct_fold_edits.get(&std::ptr::from_ref(body).addr())
     }
-
-    pub fn uniform_zeros(&self, body: &TypedProgram) -> Option<&UniformZeroStorage> {
-        self.uniform_zeros.get(&std::ptr::from_ref(body).addr())
-    }
 }
 
 // Only the constructors can populate plans. The walk follows regions owned
@@ -139,9 +132,6 @@ impl SolveVisitor for Collector<'_, '_> {
         walk_typed_program(self, program)?;
         let updates = bound_updates(program);
         let key = std::ptr::from_ref(program).addr();
-        if let Some(zeros) = uniform_zeros::prepare(program) {
-            self.0.uniform_zeros.insert(key, zeros);
-        }
         if !updates.is_empty() {
             self.0.updates.insert(key, updates);
         }

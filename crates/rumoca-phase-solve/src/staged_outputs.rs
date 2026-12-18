@@ -4,7 +4,7 @@ mod private;
 
 pub use private::{
     BoundUpdates, EarlyFoldOutputs, InPlaceCarry, LocalCallResult, PrivateStagedOutputs,
-    PublishedFoldOutputs, UniformZeroStorage,
+    PublishedFoldOutputs,
 };
 
 use std::collections::HashSet;

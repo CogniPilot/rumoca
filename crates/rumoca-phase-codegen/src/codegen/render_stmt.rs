@@ -7,7 +7,7 @@
 
 use super::render_expr::{
     get_binop_string, get_field, get_unop_string, is_exp_op, is_mul_elem_op, is_variant,
-    render_args, render_expression, subscript_index_value,
+    render_args, render_expression, render_subscript, subscript_index_value,
 };
 use super::{ExprConfig, IfStyle, RenderResult, render_vec_with_capacity};
 use crate::errors::render_err;
@@ -460,11 +460,12 @@ fn extract_for_range_from_ast_range(
 fn render_while_statement(while_stmt: &Value, cfg: &ExprConfig, indent: &str) -> RenderResult {
     let mut result = String::new();
 
-    let cond = while_stmt
+    let block = required_attr(while_stmt, "block", "while statement")?;
+    let cond = block
         .get_attr("cond")
         .and_then(|c| render_ast_expression(&c, cfg))
         .map_err(|err| render_err(format!("while condition failed to render: {err}")))?;
-    let stmts = statement_block_statements(while_stmt);
+    let stmts = statement_block_statements(&block);
 
     match cfg.if_style {
         IfStyle::Ternary => {
@@ -657,7 +658,12 @@ fn render_function_call_statement(
             "FunctionCall statement missing 'comp': {func_call}"
         )));
     }
-    let comp = render_component_ref(&comp_val, cfg)?;
+    let name = super::render_expr::render_serialized_name(&required_attr(
+        &comp_val,
+        "name",
+        "function call reference",
+    )?);
+    let comp = super::emitted_symbol(&name, cfg)?;
     if comp.trim().is_empty() {
         return Err(render_err(format!(
             "FunctionCall statement target resolved to empty component reference: {func_call}"
@@ -674,7 +680,11 @@ fn render_function_call_statement(
     // Check if there are output assignments: (a, b) := func(x)
     if let Some(out_strs) = extract_output_assignments(func_call, cfg)? {
         return Ok(format_func_call_with_outputs(
-            indent, &out_strs, &comp, &args,
+            indent,
+            &out_strs,
+            &comp,
+            &args,
+            cfg.if_style,
         ));
     }
 
@@ -699,9 +709,12 @@ fn extract_output_assignments(
 
     let mut out_strs = Vec::new();
     for i in 0..len {
-        if let Ok(o) = outputs.get_item(&Value::from(i)) {
-            out_strs.push(render_expression(&o, cfg)?);
-        }
+        let output = outputs.get_item(&Value::from(i))?;
+        out_strs.push(if output.is_none() {
+            String::new()
+        } else {
+            render_component_ref(&output, cfg)?
+        });
     }
 
     Ok(Some(out_strs))
@@ -713,11 +726,17 @@ fn format_func_call_with_outputs(
     outputs: &[String],
     comp: &str,
     args: &str,
+    style: IfStyle,
 ) -> String {
-    if outputs.len() == 1 {
-        format!("{indent}{} = {}({});", outputs[0], comp, args)
+    let assign = if matches!(style, IfStyle::Modelica) {
+        ":="
     } else {
-        format!("{indent}({}) = {}({});", outputs.join(", "), comp, args)
+        "="
+    };
+    if outputs.len() == 1 {
+        format!("{indent}{} {assign} {comp}({args});", outputs[0])
+    } else {
+        format!("{indent}({}) {assign} {comp}({args});", outputs.join(", "))
     }
 }
 
@@ -864,8 +883,8 @@ fn render_ast_subscript(sub: &Value, cfg: &ExprConfig) -> RenderResult {
     if let Ok(index) = get_field(sub, "Index") {
         return Ok(subscript_index_value(&index)?.to_string());
     }
-    if let Ok(expr) = get_field(sub, "Expr") {
-        return render_expression(&expr, cfg);
+    if get_field(sub, "Expr").is_ok() {
+        return render_subscript(sub, cfg);
     }
     // Subscripts can be Expression, Range, or Empty (colon)
     if let Ok(expr) = get_field(sub, "Expression") {

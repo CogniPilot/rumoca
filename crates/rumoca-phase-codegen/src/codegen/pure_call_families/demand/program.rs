@@ -9,6 +9,7 @@ use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use rumoca_phase_solve::identity_results::{IdentityResults, PreparedIdentityResults};
 use rumoca_phase_solve::literal_call_inputs::LiteralInputRegion as Region;
 use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths};
+use rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills;
 use rumoca_phase_solve::staged_outputs::{PreparedStagedOutputs, PrivateStagedOutputs};
 use rumoca_phase_solve::status_call_demands;
 use std::collections::BTreeSet;
@@ -24,6 +25,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) packed: &'a PackedCallPaths,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
+    pub(super) read_only_fills: PreparedReadOnlyFills<'table>,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -62,6 +64,7 @@ impl<'table> Linker<'_, 'table> {
             pending,
             deferred: self.deferred,
             private_outputs: self.private_outputs.as_ref().filter(|_| !directional),
+            read_only_fills: &self.read_only_fills,
             prefix_context: None,
         };
         for view in views {
@@ -99,6 +102,7 @@ impl<'table> Linker<'_, 'table> {
         let bound;
         let bound_deferred;
         let bound_outputs;
+        let bound_fills;
         let mut entry = Entry {
             linker: self,
             directional: demand.directional,
@@ -108,6 +112,7 @@ impl<'table> Linker<'_, 'table> {
                 .private_outputs
                 .as_ref()
                 .filter(|_| !demand.directional),
+            read_only_fills: &self.read_only_fills,
             prefix_context: demand.prefix_context.map(|(context, _)| context),
         };
         let (body, outputs) = entry.interface(source_owner)?;
@@ -149,6 +154,8 @@ impl<'table> Linker<'_, 'table> {
                 bound_outputs = PrivateStagedOutputs::for_body(&bound);
                 entry.private_outputs = Some(&bound_outputs);
             }
+            bound_fills = PreparedReadOnlyFills::for_body(&bound);
+            entry.read_only_fills = &bound_fills;
             (bound.as_ref(), bytes, identities)
         };
         let view = owner_entry_json(owner, demand.directional, body)?;
@@ -263,6 +270,7 @@ struct Entry<'a, 'table> {
     pending: &'a mut BTreeSet<Demand>,
     deferred: Option<&'a PreparedDeferredCarries<'a>>,
     private_outputs: Option<&'a PrivateStagedOutputs<'a>>,
+    read_only_fills: &'a PreparedReadOnlyFills<'a>,
     prefix_context: Option<usize>,
 }
 
@@ -337,7 +345,7 @@ impl<'table> Entry<'_, 'table> {
         }
         self.attach_bound_updates(body, view)?;
         self.attach_direct_fold_edits(body, view)?;
-        self.attach_uniform_zeros(body, view)?;
+        self.attach_read_only_fills(body, view)?;
         let deployment = self.linker.integer_deployment;
         let frame = intervals.integer_frame(deployment);
         view["integer_frame"] = serde_json::to_value(frame)
@@ -444,16 +452,13 @@ impl<'table> Entry<'_, 'table> {
         Ok(())
     }
 
-    fn attach_uniform_zeros(
+    fn attach_read_only_fills(
         &self,
         body: &solve::TypedProgram,
         view: &mut Json,
     ) -> Result<(), CodegenError> {
-        if let Some(zeros) = self
-            .private_outputs
-            .and_then(|plans| plans.uniform_zeros(body))
-        {
-            view["uniform_zeros"] = serde_json::to_value(zeros)
+        if let Some(fills) = self.read_only_fills.get(body) {
+            view["read_only_fills"] = serde_json::to_value(fills)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         Ok(())

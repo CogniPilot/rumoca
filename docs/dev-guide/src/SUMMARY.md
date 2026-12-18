@@ -28,6 +28,7 @@
 # Architecture Reference
 
 - [Crate Map](./architecture/crate-boundaries.md)
+- [Target Template Layout Proposal](./architecture/target-template-layout-proposal.md)
 - [Totality Debt Audit, 2026-08-22](./architecture/totality-debt-audit-2026-08-22.md)
 
 # Tooling
