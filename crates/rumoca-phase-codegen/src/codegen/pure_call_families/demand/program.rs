@@ -588,21 +588,12 @@ impl<'table> Entry<'_, 'table> {
         }
     }
 
-    /// The work estimate of fold `index` of `body` when its passes may run on
-    /// independent workers and its printed loop keeps nothing between passes:
-    /// one binder, no counted limit, no continuation or one that no pass can
-    /// change (`invariant_guard`, tested once before the passes), and no
-    /// deferred or retained carry. `None` prints the sequential loop.
+    /// The work estimate of fold `index` of `body` when Solve forks it for this
+    /// target (`host_forks`) and this unit prints it with nothing kept between
+    /// passes: a primal form, and no deferred or retained carry. `None` prints
+    /// the sequential loop.
     fn parallel_fold(&self, body: &solve::TypedProgram, index: usize, op: &Op) -> Option<u64> {
-        let Op::Fold {
-            domain,
-            continuation,
-            ..
-        } = op
-        else {
-            return None;
-        };
-        if self.directional {
+        if !matches!(op, Op::Fold { .. }) || self.directional {
             return None;
         }
         let work = *self
@@ -612,13 +603,11 @@ impl<'table> Entry<'_, 'table> {
         let carries = self
             .deferred
             .and_then(|plan| plan.private_staged_host(body));
-        (domain.binders.len() == 1
-            && !body.print_plan().has_fold_limit(index)
-            && (continuation.is_none() || solve::invariant_guard(op).is_some())
-            && carries.is_none_or(|plan| {
+        carries
+            .is_none_or(|plan| {
                 !plan.folds().contains_key(&index) && !plan.retained().contains_key(&index)
-            }))
-        .then_some(work)
+            })
+            .then_some(work)
     }
 
     fn entered_prefix_context(

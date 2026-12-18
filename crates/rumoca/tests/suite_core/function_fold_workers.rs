@@ -55,6 +55,28 @@ package FoldWorkers
     end for;
   end gather;
 
+  function grid "A loop over two binders whose every pass builds a row"
+    input Real x[64];
+    output Real A[2, 2, 64];
+  protected
+    Real row[64];
+  algorithm
+    for i in 1:2 loop
+      for k in 1:2 loop
+        row := zeros(64);
+        for j in 1:64 loop
+          row[j] := weight(x[i] * k, x[j]);
+        end for;
+        A[i, k, :] := row;
+      end for;
+    end for;
+  end grid;
+
+  model Grid
+    input Real u = 1;
+    Real A[2, 2, 64] = grid({u * j for j in 1:64});
+  end Grid;
+
   model Gather
     input Real u = 1;
     parameter Integer index[4] = {4, 3, 2, 1};
@@ -171,19 +193,8 @@ fn a_host_target_forks_the_outermost_fold_whose_work_reaches_its_threshold() {
     let [inner, outer] = sorted(&proofs)[..] else {
         panic!("both loops are proven: {}", census(&proofs));
     };
-    let profile = |min_fork_work: Option<u64>| -> SolveTargetProfile {
-        let threshold =
-            min_fork_work.map_or(String::new(), |work| format!("min_fork_work = {work}\n"));
-        toml::from_str(&format!(
-            "schema_version = 2\nname = \"host\"\nlayout = \"dense-host-v1\"\n\
-             max_unrolled_passes = 32\nmax_unrolled_operations = 1024\n\
-             admits_nested_map_frames = false\nmax_call_partition_operations = 256\n\
-             local_budget_bytes = 4096\n{threshold}"
-        ))
-        .expect("a host specialization")
-    };
     let forked = |min_fork_work| {
-        host_forks(table, &profile(min_fork_work))
+        host_forks(table, &host(min_fork_work))
             .iter()
             .map(|fork| fork.work())
             .collect::<Vec<_>>()
@@ -196,4 +207,32 @@ fn a_host_target_forks_the_outermost_fold_whose_work_reaches_its_threshold() {
     // A row pass runs the column loop, so the row loop costs at least as
     // much: above its work, neither forks.
     assert_eq!(forked(Some(outer.work() + 1)), Vec::<u64>::new());
+}
+
+#[test]
+fn a_fold_that_cannot_fork_leaves_the_fold_in_its_pass_free_to() {
+    let compiled = compiled("FoldWorkers.Grid");
+    let lowered = lowered(&compiled);
+    let table = &lowered.model().pure_calls;
+    let proofs = prove_fold_workers(table, &SolveTargetProfile::current_dense_host());
+    let passes: Vec<_> = sorted(&proofs).iter().map(|proof| proof.passes()).collect();
+    // The row loop over (i, k) and the column loop within each of its passes.
+    assert_eq!(passes, vec![64, 4], "{}", census(&proofs));
+    // The row loop has two binders, so it is not printed as one forked loop;
+    // the column loop within it forks instead.
+    let forks = host_forks(table, &host(Some(1)));
+    let forks: Vec<_> = forks.iter().map(|fork| fork.passes()).collect();
+    assert_eq!(forks, vec![64]);
+}
+
+/// A host target specialization that declares `min_fork_work`, or none.
+fn host(min_fork_work: Option<u64>) -> SolveTargetProfile {
+    let threshold = min_fork_work.map_or(String::new(), |work| format!("min_fork_work = {work}\n"));
+    toml::from_str(&format!(
+        "schema_version = 2\nname = \"host\"\nlayout = \"dense-host-v1\"\n\
+         max_unrolled_passes = 32\nmax_unrolled_operations = 1024\n\
+         admits_nested_map_frames = false\nmax_call_partition_operations = 256\n\
+         local_budget_bytes = 4096\n{threshold}"
+    ))
+    .expect("a host specialization")
 }

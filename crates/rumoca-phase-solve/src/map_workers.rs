@@ -152,6 +152,18 @@ impl<'table> SolveFoldWorkers<'table> {
     pub const fn nested(&self) -> bool {
         self.parent.is_some()
     }
+
+    /// Whether the printed loop of this fold keeps nothing between passes but
+    /// its binder: it has one binder and the print plan gives it no counted
+    /// limit. Its continuation, if any, is an invariant guard (the proof
+    /// requires one), tested once before the passes.
+    fn forkable(&self) -> bool {
+        let one_binder = matches!(
+            self.enclosing.operations()[self.operation].operation(),
+            SolveOperation::Fold { domain, .. } if domain.binders.len() == 1
+        );
+        one_binder && !self.enclosing.print_plan().has_fold_limit(self.operation)
+    }
 }
 
 /// Prove independent scalar workers for the exact installed primal call table.
@@ -176,10 +188,11 @@ pub fn prove_fold_workers<'table>(
 }
 
 /// The folds of the installed primal call table whose passes a host target
-/// forks onto threads: each proven fold whose work reaches the target's
-/// declared `min_fork_work`, unless a fold whose pass runs it already forks.
-/// A fold within a pass of a proven fold that does not fork may fork itself.
-/// Empty for a target that declares no fork threshold.
+/// forks onto threads: each proven fold over one binder, printed without a
+/// counted limit, whose work reaches the target's declared `min_fork_work`,
+/// unless a fold whose pass runs it already forks. A fold within a pass of a
+/// proven fold that does not fork may fork itself. Empty for a target that
+/// declares no fork threshold.
 #[must_use]
 pub fn host_forks<'table>(
     table: &'table SolvePureCallTable,
@@ -197,7 +210,8 @@ pub fn host_forks<'table>(
         under_fork[index] = folds[index]
             .parent
             .is_some_and(|parent| forks[parent] || under_fork[parent]);
-        forks[index] = !under_fork[index] && folds[index].work >= min_work;
+        forks[index] =
+            !under_fork[index] && folds[index].work >= min_work && folds[index].forkable();
     }
     folds
         .into_iter()
