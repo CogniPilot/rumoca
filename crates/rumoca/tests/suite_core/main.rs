@@ -214,6 +214,7 @@ mod function_exclusive_row_definitions;
 mod function_exit_flag_definitions;
 mod function_fact_bounded_loops;
 mod function_fold_projection;
+mod function_fold_workers;
 mod function_generic_loop_definedness;
 mod function_guard_bounded_ranges;
 mod function_guard_fact_definedness;
