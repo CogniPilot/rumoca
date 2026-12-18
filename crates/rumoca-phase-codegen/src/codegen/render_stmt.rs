@@ -658,7 +658,12 @@ fn render_function_call_statement(
             "FunctionCall statement missing 'comp': {func_call}"
         )));
     }
-    let comp = render_component_ref(&comp_val, cfg)?;
+    let name = super::render_expr::render_serialized_name(&required_attr(
+        &comp_val,
+        "name",
+        "function call reference",
+    )?);
+    let comp = super::emitted_symbol(&name, cfg)?;
     if comp.trim().is_empty() {
         return Err(render_err(format!(
             "FunctionCall statement target resolved to empty component reference: {func_call}"
@@ -675,7 +680,11 @@ fn render_function_call_statement(
     // Check if there are output assignments: (a, b) := func(x)
     if let Some(out_strs) = extract_output_assignments(func_call, cfg)? {
         return Ok(format_func_call_with_outputs(
-            indent, &out_strs, &comp, &args,
+            indent,
+            &out_strs,
+            &comp,
+            &args,
+            cfg.if_style,
         ));
     }
 
@@ -700,9 +709,12 @@ fn extract_output_assignments(
 
     let mut out_strs = Vec::new();
     for i in 0..len {
-        if let Ok(o) = outputs.get_item(&Value::from(i)) {
-            out_strs.push(render_expression(&o, cfg)?);
-        }
+        let output = outputs.get_item(&Value::from(i))?;
+        out_strs.push(if output.is_none() {
+            String::new()
+        } else {
+            render_component_ref(&output, cfg)?
+        });
     }
 
     Ok(Some(out_strs))
@@ -714,11 +726,17 @@ fn format_func_call_with_outputs(
     outputs: &[String],
     comp: &str,
     args: &str,
+    style: IfStyle,
 ) -> String {
-    if outputs.len() == 1 {
-        format!("{indent}{} = {}({});", outputs[0], comp, args)
+    let assign = if matches!(style, IfStyle::Modelica) {
+        ":="
     } else {
-        format!("{indent}({}) = {}({});", outputs.join(", "), comp, args)
+        "="
+    };
+    if outputs.len() == 1 {
+        format!("{indent}{} {assign} {comp}({args});", outputs[0])
+    } else {
+        format!("{indent}({}) {assign} {comp}({args});", outputs.join(", "))
     }
 }
 

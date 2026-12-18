@@ -404,17 +404,31 @@ end M;
 /// missing definition.
 #[test]
 fn flat_modelica_output_defines_the_functions_it_calls_and_recompiles_alone() {
-    let source = "function Square
+    let source = "function Parts
+  input Real x;
+  output Real first;
+  output Real unused;
+  output Real last;
+algorithm
+  first := x;
+  unused := 0;
+  last := x;
+end Parts;
+
+function Square
   input Real x;
   output Real y;
 protected
   Real terms[2];
+  Real first;
+  Real last;
   Integer axis;
 algorithm
+  (first, , last) := Parts(x);
   terms := {0, 0};
   axis := 1;
   while axis <= 2 loop
-    terms[axis] := x*x;
+    terms[axis] := first*last;
     axis := axis + 1;
   end while;
   y := sum(terms);
@@ -450,6 +464,7 @@ end M;
     assert!(
         flat.contains("function Square")
             && flat.contains("terms[axis] :=")
+            && flat.contains("(first, , last) := Parts(x)")
             && flat.contains("end while;")
             && flat.contains("end Square;"),
         "the class must preserve the called function and its indexed assignment:\n{flat}"
