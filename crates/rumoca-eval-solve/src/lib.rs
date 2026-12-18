@@ -101,10 +101,10 @@ pub use ops::{eval_binary, eval_compare, eval_unary};
 pub use prepared::{
     ComputeNodeOutputRangeRequest, PreparedComputeBlock, PreparedEvaluationBlock,
     PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep, StoredEntry,
-    StoredSource, TargetAssignmentOutputRequest, TargetIsolationProgram, TornSweepComposite,
-    TornSweepRun, TornSweepStatus, YGradientColumn, parameter_static_y_gradient_params,
-    replaced_programs, stored_y_gradients, target_assignment_shape, target_assignment_shapes,
-    y_gradient_inputs,
+    StoredSource, StoredValue, TargetAssignmentOutputRequest, TargetIsolationProgram,
+    TornSweepComposite, TornSweepRun, TornSweepStatus, YGradientColumn,
+    parameter_static_y_gradient_params, replaced_programs, stored_y_gradients,
+    target_assignment_shape, target_assignment_shapes, y_gradient_inputs,
 };
 pub use prepared_event_transaction::PreparedEventTransactionProgram;
 pub use prepared_guarded_assignment::PreparedGuardedAssignmentProgram;

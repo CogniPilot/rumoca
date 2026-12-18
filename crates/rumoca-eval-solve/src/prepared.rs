@@ -13,8 +13,10 @@ mod capability_tests;
 mod construction;
 mod dependency;
 mod gradient_inputs;
+mod stored_block;
 mod stored_jacobian;
 pub use gradient_inputs::{YGradientColumn, y_gradient_inputs};
+pub use stored_block::StoredValue;
 pub use stored_jacobian::{StoredEntry, StoredSource, stored_y_gradients};
 mod isolated_value;
 #[cfg(test)]

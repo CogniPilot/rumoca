@@ -151,10 +151,10 @@ pub(super) struct BlockRecord {
     lin_fallback: usize,
     lin_d: usize,
     lin_s: usize,
-    /// Whether every Jacobian entry of an affine block is a stored value its
-    /// row programs prove (`rumoca_eval_solve::stored_y_gradients`), read in
-    /// place of the directional evaluation; and the offset of its `(kind,
-    /// index)` pairs in pattern order (`StoredKind`).
+    /// Whether eval-solve reads an affine block's Jacobian from storage
+    /// (`PreparedScalarProgramBlock::stored_block_jacobian`), in place of the
+    /// directional evaluation; and the offset of its `(kind, index)` pairs in
+    /// pattern order (`StoredKind`).
     stored: bool,
     stored_entries: usize,
     /// The block's ES016 fold message, read from the problem of the chart
@@ -596,7 +596,7 @@ pub(super) fn block_record(
     record.col_idx = table.push(csr.col_idx.iter().copied());
     record.nnz = csr.col_idx.len();
     if affine && !singleton_exact {
-        record_stored(sources, table, block, &positions, &csr, &mut record);
+        record_stored(sources, table, block, structure.pattern(), &mut record);
     }
     // An exact singleton settles or declines through its isolator alone; no
     // path of the linked projection linearizes it.
@@ -636,21 +636,20 @@ pub(super) fn block_record(
     Ok(record)
 }
 
-/// The stored Jacobian of an affine block whose every entry its rows prove a
-/// stored value (`super::stored`); nothing for any other block.
+/// The stored Jacobian of an affine block whose Jacobian eval-solve reads
+/// from storage (`super::stored`); nothing for any other block.
 fn record_stored(
     sources: &BlockSources<'_>,
     table: &mut ProgramTable,
     block: &solve::AlgebraicProjectionBlock,
-    positions: &[(usize, usize)],
-    csr: &Csr,
+    pattern: &solve::StructuralPattern,
     record: &mut BlockRecord,
 ) {
     if let Some(pairs) = super::stored::stored_entries(
         sources.implicit,
-        &block.y_indices,
-        positions,
-        (&csr.row_ptr, &csr.col_idx),
+        (&block.rows, &block.y_indices),
+        pattern,
+        table,
     ) {
         record.stored = true;
         record.stored_entries = table.push(pairs);
