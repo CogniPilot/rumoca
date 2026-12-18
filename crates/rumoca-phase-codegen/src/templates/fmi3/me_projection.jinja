@@ -686,7 +686,7 @@ typedef struct RmcBlockDescS {
     size_t lane_max; size_t nsplit; size_t split; size_t row_split; size_t inv_len;
     size_t tangent_lanes; bool tangent_directional; size_t ntangent_steps; size_t tangent_steps;
     size_t tangent_residuals; bool keep; size_t keep_d; size_t keep_s;
-    bool lin; size_t nlin_params; size_t lin_params; size_t nlin_fallback; size_t lin_fallback; size_t lin_d; size_t lin_s;
+    bool lin; size_t nlin_params; size_t lin_params; size_t nlin_fallback; size_t lin_fallback; size_t lin_d; size_t lin_s;{% if me.stored %} bool stored; size_t stored_entries;{% endif %}
 } RmcBlockDesc;
 {{ q }} const size_t rmc_pool[{{ me.table.pool|length }}] = {
 {%- for chunk in me.table.pool|batch(24) %}
@@ -696,7 +696,7 @@ typedef struct RmcBlockDescS {
 #define RMC_P(offset) (rmc_pool + (offset))
 {{ q }} const RmcBlockDesc rmc_block_desc[{{ me.blocks|length }}] = {
 {%- for b in me.blocks %}
-    { {{ loop.index0 }}, {{ b.canonical }}, {{ b.n }}, {{ b.y }}, {{ b.row_target }}, {{ b.row_program }}, {{ b.row_offset }}, {{ b.max_outputs }}, {{ "true" if b.affine else "false" }}, {{ "true" if b.singleton_exact else "false" }}, {{ "true" if b.has_tearing else "false" }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ b.nnz }}, {{ b.ncolors }}, {{ b.colors }}, {{ b.color_seeds }}, {{ b.color_calls }}, {{ b.placements }}, {{ b.jvp_max_outputs }}, {{ "true" if b.torn else "false" }}, {{ b.k }}, {{ b.tear_col }}, {{ b.residual_row }}, {{ b.ncausal }}, {{ b.ncruns }}, {{ b.cruns }}, {{ b.causal_target }}, {{ b.causal_col }}, {{ "true" if b.elimination else "false" }}, {{ b.nelim }}, {{ b.elim_row }}, {{ b.elim_col }}, {{ b.nelim_tear }}, {{ b.elim_residual }}, {{ b.elim_tear }}, {{ b.nguards }}, {{ b.guards }}, {{ b.guard_step }}, {{ b.elim_capacity }}, {{ b.iso_default }}, {{ b.iso_start }}, {{ b.iso_entries }}, {{ b.nlane_calls }}, {{ b.lane_calls }}, {{ b.lane_max_outputs }}, {{ b.lane_max }}, {{ b.nsplit }}, {{ b.split }}, {{ b.row_split }}, {{ b.inv_len }}, {{ b.tangent_lanes }}, {{ "true" if b.tangent_directional else "false" }}, {{ b.ntangent_steps }}, {{ b.tangent_steps }}, {{ b.tangent_residuals }}, {{ "true" if b.keep else "false" }}, {{ b.keep_d }}, {{ b.keep_s }}, {{ "true" if b.lin else "false" }}, {{ b.nlin_params }}, {{ b.lin_params }}, {{ b.nlin_fallback }}, {{ b.lin_fallback }}, {{ b.lin_d }}, {{ b.lin_s }} },
+    { {{ loop.index0 }}, {{ b.canonical }}, {{ b.n }}, {{ b.y }}, {{ b.row_target }}, {{ b.row_program }}, {{ b.row_offset }}, {{ b.max_outputs }}, {{ "true" if b.affine else "false" }}, {{ "true" if b.singleton_exact else "false" }}, {{ "true" if b.has_tearing else "false" }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ b.nnz }}, {{ b.ncolors }}, {{ b.colors }}, {{ b.color_seeds }}, {{ b.color_calls }}, {{ b.placements }}, {{ b.jvp_max_outputs }}, {{ "true" if b.torn else "false" }}, {{ b.k }}, {{ b.tear_col }}, {{ b.residual_row }}, {{ b.ncausal }}, {{ b.ncruns }}, {{ b.cruns }}, {{ b.causal_target }}, {{ b.causal_col }}, {{ "true" if b.elimination else "false" }}, {{ b.nelim }}, {{ b.elim_row }}, {{ b.elim_col }}, {{ b.nelim_tear }}, {{ b.elim_residual }}, {{ b.elim_tear }}, {{ b.nguards }}, {{ b.guards }}, {{ b.guard_step }}, {{ b.elim_capacity }}, {{ b.iso_default }}, {{ b.iso_start }}, {{ b.iso_entries }}, {{ b.nlane_calls }}, {{ b.lane_calls }}, {{ b.lane_max_outputs }}, {{ b.lane_max }}, {{ b.nsplit }}, {{ b.split }}, {{ b.row_split }}, {{ b.inv_len }}, {{ b.tangent_lanes }}, {{ "true" if b.tangent_directional else "false" }}, {{ b.ntangent_steps }}, {{ b.tangent_steps }}, {{ b.tangent_residuals }}, {{ "true" if b.keep else "false" }}, {{ b.keep_d }}, {{ b.keep_s }}, {{ "true" if b.lin else "false" }}, {{ b.nlin_params }}, {{ b.lin_params }}, {{ b.nlin_fallback }}, {{ b.lin_fallback }}, {{ b.lin_d }}, {{ b.lin_s }}{% if me.stored %}, {{ "true" if b.stored else "false" }}, {{ b.stored_entries }}{% endif %} },
 {%- endfor %}
 };
 {{ q }} inline const RmcBlock* rmc_block(size_t id) { return &rmc_block_desc[id]; }
@@ -896,6 +896,20 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
 }
 {%- endif %}
 {{ q }} int rmc_jacobian(ModelInstance* m, const RmcBlock* b, double* values) {
+{%- if me.stored %}
+    /* stored.rs: every entry is a stored value the block's rows prove, read
+       in pattern order as (kind, index): y, p, the unit or a structural zero,
+       an odd kind negated. */
+    if (RMC_BS(b, stored)) {
+        const size_t b_nnz = RMC_BS(b, nnz); const size_t* const entries = RMC_BP(b, stored_entries);
+        for (size_t e = 0; e < b_nnz; ++e) {
+            const size_t kind = entries[2 * e], index = entries[2 * e + 1];
+            const double value = kind < 2 ? m->y[index] : kind < 4 ? m->p[index] : kind < 6 ? 1.0 : 0.0;
+            values[e] = (kind & 1) != 0 ? -value : value;
+        }
+        return 0;
+    }
+{%- endif %}
 {%- if me.lane_max > 0 %}
     /* A block with lane calls reads none of the colored fields below. */
     if (RMC_BS(b, nlane_calls) > 0) return rmc_jacobian_lanes(m, b, values);

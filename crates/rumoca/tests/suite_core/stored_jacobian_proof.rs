@@ -105,3 +105,103 @@ fn a_matrix_solve_reads_its_jacobian_from_the_stored_matrix() {
         }
     }
 }
+
+/// The rendered c-ode reads both blocks' Jacobians from `aic` and its refresh
+/// solves `aic * g = rhs`: the residual of the refreshed `g`, formed in the
+/// driver, is at rounding level.
+#[test]
+fn the_rendered_c_ode_reads_the_stored_matrix_and_solves() {
+    let compiled = Compiler::new()
+        .model("StoredMatrix")
+        .compile_str(SOURCE, "StoredMatrix.mo")
+        .expect("compiles");
+    let files = rumoca::render_target_files(&compiled, "StoredMatrix", "c-ode", None)
+        .unwrap_or_else(|error| panic!("c-ode renders: {error:#}"));
+    let work = tempfile::tempdir().expect("work directory");
+    let mut units = Vec::new();
+    let mut header = None;
+    for file in &files {
+        let path = work.path().join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("rendered file directory")).unwrap();
+        std::fs::write(&path, &file.content).unwrap();
+        if file.path.ends_with(".c") {
+            assert!(
+                file.content.contains("if (RMC_BS(b, stored)) {"),
+                "the projection reads a stored Jacobian"
+            );
+            units.push(path);
+        } else if file.path.ends_with("_ode.h") {
+            header = Some(path);
+        }
+    }
+    let header = header.expect("rendered c-ode header");
+    let input = work.path().join("solve.c");
+    let binary = work.path().join("solve");
+    std::fs::write(&input, SOLVE_DRIVER).unwrap();
+    let compilation = std::process::Command::new("cc")
+        .args([
+            "-std=c11",
+            "-ffp-contract=off",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+        ])
+        .arg(format!(
+            "-I{}",
+            header.parent().expect("header directory").display()
+        ))
+        .arg(&input)
+        .args(&units)
+        .args(["-lm", "-o"])
+        .arg(&binary)
+        .output()
+        .expect("run cc");
+    assert!(
+        compilation.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("run the driver");
+    assert!(run.status.success(), "{run:?}");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let residual: f64 = stdout
+        .trim()
+        .strip_prefix("residual ")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("a residual line: {stdout}"));
+    assert!(residual < 1e-14, "max |aic * g - rhs| = {residual}");
+}
+
+/// Refreshes at t = 0.5 from the declared defaults and prints the largest
+/// residual of `aic * g = rhs` over both columns.
+const SOLVE_DRIVER: &str = r#"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "StoredMatrix_ode.h"
+int main(void) {
+    double p[RUMOCA_STOREDMATRIX_P_LEN], y[RUMOCA_STOREDMATRIX_Y_LEN] = {0};
+    memcpy(p, StoredMatrix_default_p, sizeof p);
+    if (StoredMatrix_init_params(p) != 0 || StoredMatrix_refresh_algebraics(0.5, y, p) != 0) {
+        return 2;
+    }
+    int aic = StoredMatrix_y_slot("aic"), g = StoredMatrix_y_slot("g"), rhs = StoredMatrix_y_slot("rhs");
+    if (aic < 0 || g < 0 || rhs < 0) {
+        return 3;
+    }
+    double worst = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 2; ++k) {
+            double sum = -y[rhs + 2 * i + k];
+            for (int j = 0; j < 3; ++j) {
+                sum += y[aic + 3 * i + j] * y[g + 2 * j + k];
+            }
+            worst = fmax(worst, fabs(sum));
+        }
+    }
+    printf("residual %.17g\n", worst);
+    return 0;
+}
+"#;

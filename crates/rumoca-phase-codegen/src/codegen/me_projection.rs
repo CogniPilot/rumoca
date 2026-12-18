@@ -19,6 +19,7 @@ mod initial;
 mod lane_render_tests;
 mod manifold;
 mod source;
+mod stored;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -704,6 +705,7 @@ pub(super) fn me_refresh_view(
         keep => minijinja::context! { doubles => keep.0.0, sizes => keep.0.1, flags => keep.1 },
         seed_len => seed_len,
         lane_max => lane_max,
+        stored => records.iter().any(BlockRecord::stored),
         lane_seed => lane_seed,
         variable_scales => variable_scales,
         policy => policy_value(),

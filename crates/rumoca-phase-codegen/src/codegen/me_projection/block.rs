@@ -151,6 +151,12 @@ pub(super) struct BlockRecord {
     lin_fallback: usize,
     lin_d: usize,
     lin_s: usize,
+    /// Whether every Jacobian entry of an affine block is a stored value its
+    /// row programs prove (`rumoca_eval_solve::stored_y_gradients`), read in
+    /// place of the directional evaluation; and the offset of its `(kind,
+    /// index)` pairs in pattern order (`StoredKind`).
+    stored: bool,
+    stored_entries: usize,
     /// The block's ES016 fold message, read from the problem of the chart
     /// the block belongs to; the C table holds its offset in a pool instead.
     #[serde(skip)]
@@ -589,6 +595,9 @@ pub(super) fn block_record(
     record.row_ptr = table.push(csr.row_ptr.iter().copied());
     record.col_idx = table.push(csr.col_idx.iter().copied());
     record.nnz = csr.col_idx.len();
+    if affine && !singleton_exact {
+        record_stored(sources, table, block, &positions, &csr, &mut record);
+    }
     // An exact singleton settles or declines through its isolator alone; no
     // path of the linked projection linearizes it.
     if !singleton_exact {
@@ -625,6 +634,27 @@ pub(super) fn block_record(
     record.scalar = scalar_stage(table, canonical, sources.seed_len, &record);
     record.split_rows = split_residual(table, &record);
     Ok(record)
+}
+
+/// The stored Jacobian of an affine block whose every entry its rows prove a
+/// stored value (`super::stored`); nothing for any other block.
+fn record_stored(
+    sources: &BlockSources<'_>,
+    table: &mut ProgramTable,
+    block: &solve::AlgebraicProjectionBlock,
+    positions: &[(usize, usize)],
+    csr: &Csr,
+    record: &mut BlockRecord,
+) {
+    if let Some(pairs) = super::stored::stored_entries(
+        sources.implicit,
+        &block.y_indices,
+        positions,
+        (&csr.row_ptr, &csr.col_idx),
+    ) {
+        record.stored = true;
+        record.stored_entries = table.push(pairs);
+    }
 }
 
 /// The certified parameter slots of a coupled affine block whose rows all
@@ -1490,6 +1520,11 @@ impl BlockRecord {
 
     pub(super) const fn lane_max(&self) -> usize {
         self.lane_max
+    }
+
+    /// Whether the block reads its Jacobian from stored values.
+    pub(super) const fn stored(&self) -> bool {
+        self.stored
     }
 
     /// Upper bound of the arena this block's deepest projection frame uses,
