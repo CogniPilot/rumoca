@@ -411,6 +411,7 @@ protected
   Real terms[2];
   Integer axis;
 algorithm
+  terms := {0, 0};
   axis := 1;
   while axis <= 2 loop
     terms[axis] := x*x;

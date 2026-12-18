@@ -44,9 +44,12 @@ function {{ qname(fname) }}
 {%- for param in func.outputs %}
   output {{ function_param(param) }};
 {%- endfor %}
+{%- if func.locals %}
+protected
 {%- for param in func.locals %}
   {{ function_param(param) }};
 {%- endfor %}
+{%- endif %}
 algorithm
 {{ render_statements(func.body, function_cfg, "  ") }}
 end {{ qname(fname) }};
