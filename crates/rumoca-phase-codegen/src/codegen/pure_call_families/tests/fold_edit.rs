@@ -16,6 +16,7 @@ mod panel_in_place;
 mod panel_storage;
 mod projection;
 mod retained;
+mod row_updates;
 mod tensor_publication;
 mod zero_storage;
 
