@@ -564,17 +564,36 @@ impl<'table> Entry<'_, 'table> {
         true
     }
 
-    /// The work estimate of fold `index` of `body` when its passes may run on
-    /// independent workers and its printed loop keeps nothing between passes:
-    /// one binder, no counted limit, a continuation tested once or none, and
-    /// no deferred or retained carry. `None` prints the sequential loop.
-    fn parallel_fold(
+    /// Issue fold `index` of `body` as a parallel loop when it admits one. Its
+    /// guard, if any, is invariant (`invariant_guard`), so it is tested once.
+    fn attach_parallel_fold(
         &self,
         body: &solve::TypedProgram,
         index: usize,
         op: &Op,
-        view: &Json,
-    ) -> Option<u64> {
+        view: &mut Json,
+    ) {
+        let Some(work) = self.parallel_fold(body, index, op) else {
+            return;
+        };
+        view["parallel"] = serde_json::json!({ "work": work });
+        if matches!(
+            op,
+            Op::Fold {
+                continuation: Some(_),
+                ..
+            }
+        ) {
+            view["invariant_continuation"] = Json::Bool(true);
+        }
+    }
+
+    /// The work estimate of fold `index` of `body` when its passes may run on
+    /// independent workers and its printed loop keeps nothing between passes:
+    /// one binder, no counted limit, no continuation or one that no pass can
+    /// change (`invariant_guard`, tested once before the passes), and no
+    /// deferred or retained carry. `None` prints the sequential loop.
+    fn parallel_fold(&self, body: &solve::TypedProgram, index: usize, op: &Op) -> Option<u64> {
         let Op::Fold {
             domain,
             continuation,
@@ -595,8 +614,7 @@ impl<'table> Entry<'_, 'table> {
             .and_then(|plan| plan.private_staged_host(body));
         (domain.binders.len() == 1
             && !body.print_plan().has_fold_limit(index)
-            && (continuation.is_none()
-                || view.get("invariant_continuation") == Some(&Json::Bool(true)))
+            && (continuation.is_none() || solve::invariant_guard(op).is_some())
             && carries.is_none_or(|plan| {
                 !plan.folds().contains_key(&index) && !plan.retained().contains_key(&index)
             }))
@@ -698,9 +716,7 @@ impl<'table> Entry<'_, 'table> {
                 {
                     view["invariant_continuation"] = Json::Bool(true);
                 }
-                if let Some(work) = self.parallel_fold(intervals.program(), index, op, view) {
-                    view["parallel"] = serde_json::json!({ "work": work });
-                }
+                self.attach_parallel_fold(intervals.program(), index, op, view);
                 if let Some(predicate) = continuation {
                     self.entered_body(
                         predicate.body(),

@@ -163,14 +163,16 @@ fn run(binary: &Path, threads: Option<usize>) -> String {
     String::from_utf8(output.stdout).expect("hexadecimal bits")
 }
 
-#[test]
-fn independent_row_passes_fork_and_return_the_same_bits() {
+/// Render `model` of `source` to FMI 3, check the folds that fork, and check
+/// that the unit returns the same bits serial and at one, two and four OpenMP
+/// threads. Returns the rendered pure functions.
+fn forks_with_the_same_bits(source: &str, model: &str, forks: usize) -> String {
     let compiled = rumoca::Compiler::new()
-        .model("ParallelRows")
-        .compile_str(SOURCE, "ParallelRows.mo")
-        .unwrap_or_else(|error| panic!("compile ParallelRows: {error:#}"));
-    let files = rumoca::render_target_files(&compiled, "ParallelRows", "fmi3", None)
-        .unwrap_or_else(|error| panic!("render ParallelRows: {error:#}"));
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .unwrap_or_else(|error| panic!("compile {model}: {error:#}"));
+    let files = rumoca::render_target_files(&compiled, model, "fmi3", None)
+        .unwrap_or_else(|error| panic!("render {model}: {error:#}"));
     let work = tempfile::tempdir().expect("a work directory");
     std::fs::create_dir_all(work.path().join("sources")).expect("create the sources directory");
     for file in &files {
@@ -184,9 +186,11 @@ fn independent_row_passes_fork_and_return_the_same_bits() {
         .lines()
         .filter_map(|line| line.strip_prefix("/* independent passes, work estimate "))
         .collect();
-    // The row fold forks; the column fold within each row pass does not.
-    assert_eq!(estimates.len(), 1, "forked folds: {estimates:?}");
-    assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
+    assert_eq!(
+        estimates.len(),
+        forks,
+        "{model} forked folds: {estimates:?}"
+    );
 
     let description = std::fs::read_to_string(work.path().join("modelDescription.xml"))
         .expect("the model description is rendered");
@@ -194,6 +198,92 @@ fn independent_row_passes_fork_and_return_the_same_bits() {
     let openmp = build(work.path(), &description, true);
     assert_eq!(serial.lines().count(), 9);
     for threads in [1, 2, 4] {
-        assert_eq!(run(&openmp, Some(threads)), serial, "{threads} threads");
+        assert_eq!(
+            run(&openmp, Some(threads)),
+            serial,
+            "{model}, {threads} threads"
+        );
     }
+    functions
+}
+
+#[test]
+fn independent_row_passes_fork_and_return_the_same_bits() {
+    // The row fold forks; the column fold within each row pass does not.
+    let functions = forks_with_the_same_bits(SOURCE, "ParallelRows", 1);
+    assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
+}
+
+/// The row sweep runs after an early `return` its enclosing loop can take, so
+/// it is guarded by a flag no row pass writes.
+const GUARDED: &str = r#"
+model GuardedRows
+  function weight
+    input Real a;
+    input Real b;
+    output Real w;
+  algorithm
+    w := sqrt(a * a + b * b + 1);
+  end weight;
+
+  function sweep "Two sweeps of row updates; a vanishing pivot ends the function"
+    input Real x[64];
+    output Real A[64, 64];
+  protected
+    Real row[64];
+    Real scratch[1024] "Large enough to live in the instance workspace";
+  algorithm
+    A := zeros(64, 64);
+    for sweep in 1:2 loop
+      if abs(x[sweep]) < 1e-12 then
+        return;
+      end if;
+      for i in 1:64 loop
+        row := A[i, :];
+        scratch := fill(x[i] * sweep, 1024);
+        for j in 1:64 loop
+          row[j] := row[j] + weight(scratch[i + j], x[j]) / (i + j);
+        end for;
+        A[i, :] := row;
+      end for;
+    end for;
+  end sweep;
+
+  function summary
+    input Real x[64];
+    output Real total;
+    output Real first;
+    output Real last;
+  protected
+    Real A[64, 64];
+  algorithm
+    A := sweep(x);
+    total := sum(A);
+    first := A[1, 2];
+    last := A[64, 63];
+  end summary;
+
+  input Real u = 1;
+  Real total;
+  Real first;
+  Real last;
+equation
+  (total, first, last) = summary({u * k for k in 1:64});
+end GuardedRows;
+"#;
+
+#[test]
+fn a_row_fold_under_an_invariant_guard_tests_it_once_and_forks() {
+    let functions = forks_with_the_same_bits(GUARDED, "GuardedRows", 1);
+    // The guard is tested once, before the forked passes.
+    let fork = functions
+        .find("RMC_PARALLEL_FOR(pass_fork)")
+        .expect("the row fold forks");
+    let guard = functions[..fork]
+        .rfind("if (fold_continue[0]) {")
+        .expect("a guard tested once precedes the fork");
+    assert!(
+        !functions[guard..fork].contains("for ("),
+        "no loop between the guard and the fork"
+    );
 }

@@ -13,7 +13,8 @@ use rumoca_core::native_body::NativeBody;
 use rumoca_ir_solve::{
     FaultClass, SolveDeviceArithmetic, SolveIntegerIntervals, SolveOperation,
     SolvePureCallOutputKind, SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat,
-    SolveSlotAccess, SolveStorageClass, SolveTargetProfile, SolveValueKind, TypedProgram,
+    SolveRegisterId, SolveSlotAccess, SolveStorageClass, SolveTargetProfile, SolveValueKind,
+    TypedProgram,
 };
 
 /// How independently executed map points may complete.
@@ -129,9 +130,9 @@ impl<'table> SolveFoldWorkers<'table> {
     }
 
     /// An estimate of the operations one evaluation of the fold performs:
-    /// one per operation, a loop's body once per point, a call by its callee's
-    /// estimate and a conditional by its costlier arm, saturating at
-    /// `u64::MAX`.
+    /// one per element each operation writes (an update writes its value in
+    /// place), a loop's body once per point, a call by its callee's estimate
+    /// and a conditional by its costlier arm, saturating at `u64::MAX`.
     #[must_use]
     pub const fn work(&self) -> u64 {
         self.work
@@ -257,7 +258,7 @@ impl<'table> WorkerChecker<'table> {
                     join_regions(arms, joined, region)
                 });
             let own = self.operation(program, op, local, base);
-            let cost = self.cost(op, inner);
+            let cost = self.cost(program, op, inner);
             match op {
                 SolveOperation::Map { domain, .. } => {
                     self.record(owner, program, index, domain, own);
@@ -275,8 +276,9 @@ impl<'table> WorkerChecker<'table> {
         (body, work)
     }
 
-    /// The work estimate of one operation whose regions cost `inner`.
-    fn cost(&self, op: &SolveOperation, inner: u64) -> u64 {
+    /// The work estimate of one operation of `program` whose regions cost
+    /// `inner`.
+    fn cost(&self, program: &TypedProgram, op: &SolveOperation, inner: u64) -> u64 {
         let repeated = match op {
             SolveOperation::Map { domain, .. } | SolveOperation::Fold { domain, .. } => domain
                 .scalar_count()
@@ -288,7 +290,30 @@ impl<'table> WorkerChecker<'table> {
                 .get(owner.index() as usize)
                 .copied()
                 .unwrap_or(u64::MAX),
-            _ => inner,
+            // A load or store binds a value's storage; it computes nothing.
+            SolveOperation::Conditional { .. }
+            | SolveOperation::Load { .. }
+            | SolveOperation::Store { .. } => inner,
+            _ => {
+                // A tensor operation does one unit of work per element it
+                // writes; an update writes only its value, in place.
+                let cells = |register: SolveRegisterId| {
+                    program
+                        .register_types()
+                        .get(register.index())
+                        .map_or(1, |value| u64::from(value.scalar_count()))
+                };
+                let mut written = 0_u64;
+                match op {
+                    SolveOperation::UpdateElement { value, .. }
+                    | SolveOperation::UpdateSlice { value, .. }
+                    | SolveOperation::UpdateView { value, .. } => written = cells(*value),
+                    _ => op.visit_output_registers(|register| {
+                        written = written.saturating_add(cells(register));
+                    }),
+                }
+                inner.saturating_add(written.saturating_sub(1))
+            }
         };
         repeated.saturating_add(1)
     }
