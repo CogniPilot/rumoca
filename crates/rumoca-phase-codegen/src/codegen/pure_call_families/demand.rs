@@ -21,6 +21,30 @@ struct PreparedCalls<'a, 'table> {
     packed: Arc<PackedCallPaths>,
 }
 
+/// The smallest work estimate ([`SolveFoldWorkers::work`]) for which a host
+/// fold forks its passes: below it a fork and join cost more than the passes.
+///
+/// [`SolveFoldWorkers::work`]: rumoca_phase_solve::map_workers::SolveFoldWorkers::work
+const PARALLEL_FOLD_MIN_WORK: u64 = 1 << 14;
+
+/// The work estimate of every outermost fold of `table` whose passes may run
+/// on independent host workers and whose work pays for a fork, keyed by the
+/// address of its enclosing program and its operation index. A proven fold
+/// within a pass of another runs on that pass's worker.
+fn parallel_folds(table: &solve::SolvePureCallTable) -> BTreeMap<(usize, usize), u64> {
+    rumoca_phase_solve::map_workers::prove_fold_workers(
+        table,
+        &solve::SolveTargetProfile::current_dense_host(),
+    )
+    .into_iter()
+    .filter(|proof| !proof.nested() && proof.work() >= PARALLEL_FOLD_MIN_WORK)
+    .map(|proof| {
+        let (_, program, index) = proof.site();
+        ((std::ptr::from_ref(program).addr(), index), proof.work())
+    })
+    .collect()
+}
+
 pub(crate) fn demand_suffix(reads: &[bool]) -> String {
     let mut name = String::from("_reads");
     for (index, &read) in reads.iter().enumerate() {
@@ -311,6 +335,7 @@ impl PureCallFamilies {
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
+            parallel_folds: parallel_folds(table),
             private_outputs: prepared.portable.then(|| {
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table)
             }),

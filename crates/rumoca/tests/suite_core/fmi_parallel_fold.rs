@@ -1,0 +1,199 @@
+//! A function loop whose passes Solve proves independent, and whose work pays
+//! for a fork, prints as an OpenMP loop in the FMI 3 C. The fold within each
+//! pass stays sequential. Built with and without OpenMP, at one, two and four
+//! threads, the unit returns the same bits.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SOURCE: &str = r#"
+model ParallelRows
+  function weight
+    input Real a;
+    input Real b;
+    output Real w;
+  algorithm
+    w := sqrt(a * a + b * b + 1);
+  end weight;
+
+  function rows "Each pass builds its row in fresh local vectors and writes it once"
+    input Real x[64];
+    output Real A[64, 64];
+  protected
+    Real row[64];
+    Real scratch[1024] "Large enough to live in the instance workspace";
+  algorithm
+    for i in 1:64 loop
+      row := zeros(64);
+      scratch := fill(x[i], 1024);
+      for j in 1:64 loop
+        row[j] := weight(scratch[i + j], x[j]) / (i + j);
+      end for;
+      row[i] := 0;
+      A[i, :] := row;
+    end for;
+  end rows;
+
+  function summary "Three readings of the rows, so the unit holds no matrix"
+    input Real x[64];
+    output Real total;
+    output Real first;
+    output Real last;
+  protected
+    Real A[64, 64];
+  algorithm
+    A := rows(x);
+    total := sum(A);
+    first := A[1, 2];
+    last := A[64, 63];
+  end summary;
+
+  input Real u = 1;
+  Real total;
+  Real first;
+  Real last;
+equation
+  (total, first, last) = summary({u * k for k in 1:64});
+end ParallelRows;
+"#;
+
+const DRIVER: &str = r#"
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include "fmi3Functions.h"
+int main(void) {
+  fmi3Instance m = fmi3InstantiateModelExchange("m", TOKEN, "", fmi3False, fmi3False, NULL, NULL);
+  if (!m || fmi3EnterInitializationMode(m, fmi3False, 0, 0, fmi3False, 0) > fmi3Warning
+      || fmi3ExitInitializationMode(m) > fmi3Warning) return 2;
+  const fmi3ValueReference input = INPUT, outputs[3] = { TOTAL, FIRST, LAST };
+  for (int call = 0; call < 3; ++call) {
+    double u = 1.25 + 0.5 * call, y[3];
+    if (fmi3SetFloat64(m, &input, 1, &u, 1) > fmi3Warning
+        || fmi3GetFloat64(m, outputs, 3, y, 3) > fmi3Warning) return 3;
+    for (int k = 0; k < 3; ++k) { uint64_t bits; memcpy(&bits, &y[k], 8); printf("%016llx\n", (unsigned long long)bits); }
+  }
+  fmi3FreeInstance(m);
+  return 0;
+}
+"#;
+
+fn headers() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers")
+}
+
+/// The quoted value of `attribute` in the first `<tag` element that has
+/// `name="{name}"`, or in the root element when `name` is empty.
+fn attribute<'a>(description: &'a str, name: &str, attribute: &str) -> &'a str {
+    let element = if name.is_empty() {
+        description
+    } else {
+        let at = description
+            .find(&format!("name=\"{name}\""))
+            .unwrap_or_else(|| panic!("the model description declares {name}"));
+        &description[at..]
+    };
+    let start = element
+        .find(&format!("{attribute}=\""))
+        .unwrap_or_else(|| panic!("{name} has {attribute}"))
+        + attribute.len()
+        + 2;
+    let length = element[start..].find('"').expect("a closing quote");
+    &element[start..start + length]
+}
+
+fn build(dir: &Path, description: &str, openmp: bool) -> PathBuf {
+    let sources = dir.join("sources");
+    let units = std::fs::read_dir(&sources)
+        .expect("read the rendered sources")
+        .map(|entry| entry.expect("a source entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "c"));
+    let binary = dir.join(if openmp { "openmp" } else { "serial" });
+    let mut cc = Command::new("cc");
+    cc.args(["-std=c11", "-O2", "-w", "-DFMI3_OVERRIDE_FUNCTION_PREFIX=1"])
+        .arg(format!(
+            "-DTOKEN=\"{}\"",
+            attribute(description, "", "instantiationToken")
+        ));
+    for (name, macro_name) in [
+        ("u", "INPUT"),
+        ("total", "TOTAL"),
+        ("first", "FIRST"),
+        ("last", "LAST"),
+    ] {
+        cc.arg(format!(
+            "-D{macro_name}={}",
+            attribute(description, name, "valueReference")
+        ));
+    }
+    if openmp {
+        cc.arg("-fopenmp");
+    }
+    let output = cc
+        .arg(format!("-I{}", sources.display()))
+        .arg(format!("-I{}", headers().display()))
+        .args(units)
+        .arg(dir.join("driver.c"))
+        .arg("-lm")
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("start the C compiler");
+    assert!(
+        output.status.success(),
+        "the unit (OpenMP {openmp}) did not build:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    binary
+}
+
+fn run(binary: &Path, threads: Option<usize>) -> String {
+    let mut command = Command::new(binary);
+    if let Some(threads) = threads {
+        command.env("OMP_NUM_THREADS", threads.to_string());
+    }
+    let output = command.output().expect("run the unit");
+    assert!(
+        output.status.success(),
+        "{} with {threads:?} threads failed: {:?}",
+        binary.display(),
+        output.status
+    );
+    String::from_utf8(output.stdout).expect("hexadecimal bits")
+}
+
+#[test]
+fn independent_row_passes_fork_and_return_the_same_bits() {
+    let compiled = rumoca::Compiler::new()
+        .model("ParallelRows")
+        .compile_str(SOURCE, "ParallelRows.mo")
+        .unwrap_or_else(|error| panic!("compile ParallelRows: {error:#}"));
+    let files = rumoca::render_target_files(&compiled, "ParallelRows", "fmi3", None)
+        .unwrap_or_else(|error| panic!("render ParallelRows: {error:#}"));
+    let work = tempfile::tempdir().expect("a work directory");
+    std::fs::create_dir_all(work.path().join("sources")).expect("create the sources directory");
+    for file in &files {
+        std::fs::write(work.path().join(&file.path), &file.content).expect("write a rendered file");
+    }
+    std::fs::write(work.path().join("driver.c"), DRIVER).expect("write the driver");
+
+    let functions = std::fs::read_to_string(work.path().join("sources/rmc_functions.c"))
+        .expect("the pure functions are rendered");
+    let estimates: std::collections::BTreeSet<&str> = functions
+        .lines()
+        .filter_map(|line| line.strip_prefix("/* independent passes, work estimate "))
+        .collect();
+    // The row fold forks; the column fold within each row pass does not.
+    assert_eq!(estimates.len(), 1, "forked folds: {estimates:?}");
+    assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
+
+    let description = std::fs::read_to_string(work.path().join("modelDescription.xml"))
+        .expect("the model description is rendered");
+    let serial = run(&build(work.path(), &description, false), None);
+    let openmp = build(work.path(), &description, true);
+    assert_eq!(serial.lines().count(), 9);
+    for threads in [1, 2, 4] {
+        assert_eq!(run(&openmp, Some(threads)), serial, "{threads} threads");
+    }
+}

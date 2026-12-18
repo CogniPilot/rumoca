@@ -112,6 +112,7 @@ pub struct SolveFoldWorkers<'table> {
     passes: usize,
     work: u64,
     completion: SolveMapCompletion,
+    nested: bool,
 }
 
 impl<'table> SolveFoldWorkers<'table> {
@@ -140,6 +141,13 @@ impl<'table> SolveFoldWorkers<'table> {
     #[must_use]
     pub const fn completion(&self) -> SolveMapCompletion {
         self.completion
+    }
+
+    /// Whether the fold runs within a pass of another proven fold of the same
+    /// owner body, so that fold's workers already cover its passes.
+    #[must_use]
+    pub const fn nested(&self) -> bool {
+        self.nested
     }
 }
 
@@ -242,6 +250,7 @@ impl<'table> WorkerChecker<'table> {
                 return (FaultClass::HasEffect, u64::MAX);
             };
             let arms = matches!(op, SolveOperation::Conditional { .. });
+            let within = self.folds.len();
             let (local, inner) = regions
                 .map(|region| self.body(owner, region))
                 .fold((FaultClass::CannotFault, 0_u64), |joined, region| {
@@ -256,7 +265,7 @@ impl<'table> WorkerChecker<'table> {
                 SolveOperation::Fold { domain, .. }
                     if program.independent_passes(index).is_some() =>
                 {
-                    self.record_fold(owner, program, index, domain, own, cost);
+                    self.record_fold(owner, program, index, domain, (own, cost), within);
                 }
                 _ => {}
             }
@@ -365,12 +374,16 @@ impl<'table> WorkerChecker<'table> {
         enclosing: &'table TypedProgram,
         operation: usize,
         domain: &'table StructuredIndexDomain,
-        class: FaultClass,
-        work: u64,
+        (class, work): (FaultClass, u64),
+        within: usize,
     ) {
         let (Some(completion), Ok(passes)) = (completion(class), domain.scalar_count()) else {
             return;
         };
+        // The proofs recorded while this fold's regions were visited.
+        for inner in &mut self.folds[within..] {
+            inner.nested = true;
+        }
         self.folds.push(SolveFoldWorkers {
             owner,
             enclosing,
@@ -378,6 +391,7 @@ impl<'table> WorkerChecker<'table> {
             passes,
             work,
             completion,
+            nested: false,
         });
     }
 }

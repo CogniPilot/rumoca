@@ -175,6 +175,8 @@ mod fmi_integer_of_enumeration;
 mod fmi_ls_dae_package;
 mod fmi_me_host_divergence;
 mod fmi_output_demand;
+#[cfg(target_os = "linux")]
+mod fmi_parallel_fold;
 mod fmi_parameter_folds;
 mod fmi_projection_descriptors;
 mod fmi_pure_call_families;

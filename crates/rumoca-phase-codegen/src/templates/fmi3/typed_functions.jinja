@@ -299,6 +299,9 @@ const RmcAssertionObserver* observer=&forwarded;
 {% endif -%}
 {% elif op.operation == "fold" -%}
 {% set borrowed = retained_fold.borrowed if retained_fold else {} -%}
+{% set parallel = op.parallel|default(none) if not device else none -%}
+{% set fail = "{ RMC_PASS_FAILED(pass_status, pass, status) }" if parallel else "return status;" -%}
+{% set fold_child = "RMC_PASS_CHILD" if parallel else "RMC_TYPED_CHILD" -%}
 {
 {% for dst in op.destinations -%}
 {% set src = op.initial[loop.index0] -%}
@@ -328,9 +331,20 @@ if (fold_continue[0]) {
 {% else -%}
 int fold_done=0; (void)fold_done;
 {% endif -%}
+{% if parallel -%}
+{% set binder = op.domain.binders[0] -%}
+RmcPassStatus pass_status={0, INT64_MAX};
+/* independent passes, work estimate {{ parallel.work }} */
+const int pass_fork=RMC_PASS_FORK(); (void)pass_fork;
+RMC_PARALLEL_FOR(pass_fork)
+for (int64_t pass=0; pass<(int64_t){{ trip_count(binder) }}; ++pass) {
+RMC_PASS_FRAME(pass_fork);
+int64_t b0[1]={ {{ integer(binder.lower) }}+pass*{{ integer(binder.step) }} };
+{% else -%}
 {% for binder in op.domain.binders -%}
 {{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), "" if once else " && !fold_done", once) }}
 {% endfor -%}
+{% endif -%}
 {% if op.continuation and not once -%}
 { {{ fold_continue(op, region_name, device)|trim }} fold_done = !fold_continue[0]; }
 if (!fold_done)
@@ -361,7 +375,7 @@ for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
 {% endfor -%}
 const void* call_in[]={ {{ fold_items(op) }} };
 void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e or e.change.kind == "direct" %}{{ fold_target(output, loop.index0, deferred) }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
-int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status;
+int status={{ region_name }}_fold(call_in, call_out, observer {{ fold_child }}); if (status) {{ fail }}
 {% for e in fold_edit -%}
 {% set dest=fold_target(op.destinations[e.output], e.output, deferred) -%}
 {% set delta="delta" ~ e.output -%}
@@ -379,13 +393,13 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 }
 {% else -%}
 {% if device -%}
-{ const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) return status; }
+{ const void* call_in[]={ {{ fold_items(op) }} }; void* call_out[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(call_in, call_out, observer RMC_TYPED_CHILD); if (status) {{ fail }} }
 {% else -%}
 {
 {% if retained_fold %}bool kept[{{ retained_fold.carries|length }}]={false};
 {% endif -%}
-int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, {% if retained_fold %}(const void*[]){ {% for carry in retained_fold.carries %}r{{ op.destinations[carry] }},{% endfor %} }, kept, {% endif %}observer RMC_TYPED_CHILD);
-if (status) return status;
+int status={{ region_name }}_fold({{ fold_inputs(op) }}, (void*[]){ {% for output in op.destinations %}{{ fold_target(output, loop.index0, deferred) }},{% else %}NULL{% endfor %} }, {% if retained_fold %}(const void*[]){ {% for carry in retained_fold.carries %}r{{ op.destinations[carry] }},{% endfor %} }, kept, {% endif %}observer {{ fold_child }});
+if (status) {{ fail }}
 {% for carry in deferred if carry|string in borrowed and op.destinations[carry]|string not in consumed_deferred -%}
 {% set dst = op.destinations[carry] -%}
 if (!kept[{{ borrowed[carry|string] }}]) r{{ dst }}=carry{{ dst }};
@@ -395,6 +409,8 @@ if (!kept[{{ borrowed[carry|string] }}]) r{{ dst }}=carry{{ dst }};
 {% endif -%}
 {% if deferred %} } {% endif -%}
 {% for binder in op.domain.binders %} } {% endfor %}
+{% if parallel %}if (pass_status.status) return pass_status.status;
+{% endif -%}
 {% if not limit and op.invariant_continuation|default(false) %} } {% endif %}
 {% endif -%}
 }
@@ -940,6 +956,36 @@ static int {{ symbol }}(const void* const in[], void* const out[], const RmcAsse
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
+/* A fold whose passes Solve proved independent, and whose work Solve found
+ * to pay for a fork, forks them onto OpenMP threads when no OpenMP
+ * region is active; a failing pass publishes nothing and the lowest failing
+ * pass reports. A forked pass runs its frame in its thread's own copy of the
+ * typed workspace, which bounds every frame; a fold within a forked pass does
+ * not fork, so that copy has one user. Without OpenMP this is the sequential
+ * loop, stopping at the first failing pass. */
+typedef struct { int status; int64_t pass; } RmcPassStatus;
+#if defined(_OPENMP) && !defined(__CUDA_ARCH__)
+#include <omp.h>
+#define RMC_PRAGMA(text) _Pragma(#text)
+#define RMC_PASS_FORK() (!omp_in_parallel())
+#define RMC_PARALLEL_FOR(fork) RMC_PRAGMA(omp parallel for schedule(static) if(fork))
+#define RMC_PASS_FAILED(first, at, failure) { _Pragma("omp critical(rmc_pass_status)") { if ((at) < (first).pass) { (first).pass = (at); (first).status = (failure); } } continue; }
+#ifdef RMC_TYPED_WORKSPACE_BYTES
+static _Thread_local _Alignas(max_align_t) unsigned char rmc_pass_workspace[RMC_TYPED_WORKSPACE_BYTES];
+#define RMC_PASS_FRAME(fork) unsigned char* const rmc_pass_frame = (fork) ? rmc_pass_workspace : rmc_child_workspace; (void)rmc_pass_frame
+#define RMC_PASS_CHILD , rmc_pass_frame
+#elif defined(RMC_TYPED_WORKSPACE_OFFSET)
+#error "a forked pass bounds its private frame by RMC_TYPED_WORKSPACE_BYTES"
+#endif
+#else
+#define RMC_PASS_FORK() 0
+#define RMC_PARALLEL_FOR(fork)
+#define RMC_PASS_FAILED(first, at, failure) { (first).pass = (at); (first).status = (failure); break; }
+#endif
+#ifndef RMC_PASS_FRAME
+#define RMC_PASS_FRAME(fork) (void)0
+#define RMC_PASS_CHILD RMC_TYPED_CHILD
+#endif
 {#- A nested region the print plan places inline at its one call (see
     `definition`). A unit that includes model.h has the macro already. #}
 #ifndef RMC_ALWAYS_INLINE

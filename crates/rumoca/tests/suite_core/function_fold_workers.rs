@@ -106,6 +106,8 @@ fn a_loop_writing_its_own_rows_runs_on_independent_workers() {
     // square root) counts in the estimate, and a row pass runs four columns.
     assert!(inner.work() >= 4 * 5, "{}", census(&proofs));
     assert!(outer.work() >= 4 * inner.work(), "{}", census(&proofs));
+    // The column fold runs within each row pass, on that pass's worker.
+    assert_eq!((inner.nested(), outer.nested()), (true, false));
 }
 
 #[test]
@@ -121,6 +123,7 @@ fn a_gather_through_a_runtime_index_completes_in_pass_order() {
     };
     // x[index[i]] can fail at any pass; the lowest failing pass reports.
     assert_eq!(gather.completion(), SolveMapCompletion::OrderedFault);
+    assert!(!gather.nested());
 }
 
 fn sorted<'a, 'table>(

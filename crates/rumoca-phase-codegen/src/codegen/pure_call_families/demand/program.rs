@@ -26,6 +26,10 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
     pub(super) read_only_fills: PreparedReadOnlyFills<'table>,
+    /// The work estimate of every outermost fold whose passes may run on
+    /// independent workers (`prove_fold_workers`) and whose work pays for a
+    /// fork, by enclosing program address and operation index.
+    pub(super) parallel_folds: std::collections::BTreeMap<(usize, usize), u64>,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -560,6 +564,45 @@ impl<'table> Entry<'_, 'table> {
         true
     }
 
+    /// The work estimate of fold `index` of `body` when its passes may run on
+    /// independent workers and its printed loop keeps nothing between passes:
+    /// one binder, no counted limit, a continuation tested once or none, and
+    /// no deferred or retained carry. `None` prints the sequential loop.
+    fn parallel_fold(
+        &self,
+        body: &solve::TypedProgram,
+        index: usize,
+        op: &Op,
+        view: &Json,
+    ) -> Option<u64> {
+        let Op::Fold {
+            domain,
+            continuation,
+            ..
+        } = op
+        else {
+            return None;
+        };
+        if self.directional {
+            return None;
+        }
+        let work = *self
+            .linker
+            .parallel_folds
+            .get(&(std::ptr::from_ref(body).addr(), index))?;
+        let carries = self
+            .deferred
+            .and_then(|plan| plan.private_staged_host(body));
+        (domain.binders.len() == 1
+            && !body.print_plan().has_fold_limit(index)
+            && (continuation.is_none()
+                || view.get("invariant_continuation") == Some(&Json::Bool(true)))
+            && carries.is_none_or(|plan| {
+                !plan.folds().contains_key(&index) && !plan.retained().contains_key(&index)
+            }))
+        .then_some(work)
+    }
+
     fn entered_prefix_context(
         &self,
         body: &solve::TypedProgram,
@@ -654,6 +697,9 @@ impl<'table> Entry<'_, 'table> {
                     && intervals.program().unrolled_passes(index, false).is_some()
                 {
                     view["invariant_continuation"] = Json::Bool(true);
+                }
+                if let Some(work) = self.parallel_fold(intervals.program(), index, op, view) {
+                    view["parallel"] = serde_json::json!({ "work": work });
                 }
                 if let Some(predicate) = continuation {
                     self.entered_body(
