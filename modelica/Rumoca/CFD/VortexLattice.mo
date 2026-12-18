@@ -157,7 +157,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
   protected
     Real root[size(corners,1),3],tip[size(corners,1),3],collocation[size(corners,1),3];
     Real normal[size(corners,1),3],core[size(corners,1)],center[3],span[3],chord[3],downstream[3],induced[3],diagonal;
-    Real a[3],b[3],radius;
+    Real a[3],b[3],radius,centerAir[3];
     Real coefficients[size(corners,1),size(corners,1)],rhs[size(corners,1)],influence[size(corners,1)];
     Boolean active[size(corners,1)];
   algorithm
@@ -202,7 +202,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     circulation:=solveCirculation(coefficients,rhs);
     for i in 1:size(corners,1) loop
       center:=.5*(root[i,:]+tip[i,:]);
-      effectiveAir[i,:]:=air[i,:];
+      centerAir:=air[i,:];
       for j in 1:size(corners,1) loop
         if abs(circulation[j])>0 then
           if i<>j then
@@ -210,10 +210,11 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
           else
             induced:=wakeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
           end if;
-          effectiveAir[i,:]:=effectiveAir[i,:]+circulation[j]*induced;
+          centerAir:=centerAir+circulation[j]*induced;
         end if;
       end for;
-      force[i,:]:=density*circulation[i]*cross(effectiveAir[i,:],tip[i,:]-root[i,:]);
+      effectiveAir[i,:]:=centerAir;
+      force[i,:]:=density*circulation[i]*cross(centerAir,tip[i,:]-root[i,:]);
     end for;
   end solve;
 end VortexLattice;
