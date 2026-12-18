@@ -338,7 +338,7 @@ RmcPassStatus pass_status={0, INT64_MAX};
 const int pass_fork=RMC_PASS_FORK(); (void)pass_fork;
 RMC_PARALLEL_FOR(pass_fork)
 for (int64_t pass=0; pass<(int64_t){{ trip_count(binder) }}; ++pass) {
-RMC_PASS_FRAME(pass_fork);
+RMC_PASS_FRAME(pass_fork, pass_status, pass);
 int64_t b0[1]={ {{ integer(binder.lower) }}+pass*{{ integer(binder.step) }} };
 {% else -%}
 {% for binder in op.domain.binders -%}
@@ -959,9 +959,12 @@ typedef struct { size_t offset; void* values; } RmcFoldSpan;
 /* A fold whose passes Solve proved independent, and whose work Solve found
  * to pay for a fork, forks them onto OpenMP threads when no OpenMP
  * region is active; a failing pass publishes nothing and the lowest failing
- * pass reports. A forked pass runs its frame in its thread's own copy of the
- * typed workspace, which bounds every frame; a fold within a forked pass does
- * not fork, so that copy has one user. Without OpenMP this is the sequential
+ * pass reports. A forked pass runs its frame in its thread's own block the
+ * size of the typed workspace, which bounds every frame. The block is
+ * allocated at the thread's first forked pass and kept for the thread's
+ * life, so only the pages a frame uses are committed; a thread that cannot
+ * get one fails its pass as a fault. A fold within a forked pass does not
+ * fork, so the block has one user. Without OpenMP this is the sequential
  * loop, stopping at the first failing pass. */
 typedef struct { int status; int64_t pass; } RmcPassStatus;
 #if defined(_OPENMP) && !defined(__CUDA_ARCH__)
@@ -971,8 +974,13 @@ typedef struct { int status; int64_t pass; } RmcPassStatus;
 #define RMC_PARALLEL_FOR(fork) RMC_PRAGMA(omp parallel for schedule(static) if(fork))
 #define RMC_PASS_FAILED(first, at, failure) { _Pragma("omp critical(rmc_pass_status)") { if ((at) < (first).pass) { (first).pass = (at); (first).status = (failure); } } continue; }
 #ifdef RMC_TYPED_WORKSPACE_BYTES
-static _Thread_local _Alignas(max_align_t) unsigned char rmc_pass_workspace[RMC_TYPED_WORKSPACE_BYTES];
-#define RMC_PASS_FRAME(fork) unsigned char* const rmc_pass_frame = (fork) ? rmc_pass_workspace : rmc_child_workspace; (void)rmc_pass_frame
+#include <stdlib.h>
+static _Thread_local unsigned char* rmc_pass_workspace;
+static inline unsigned char* rmc_thread_pass_workspace(void) {
+    if (!rmc_pass_workspace) rmc_pass_workspace = malloc(RMC_TYPED_WORKSPACE_BYTES);
+    return rmc_pass_workspace;
+}
+#define RMC_PASS_FRAME(fork, first, at) unsigned char* const rmc_pass_frame = (fork) ? rmc_thread_pass_workspace() : rmc_child_workspace; if (!rmc_pass_frame) RMC_PASS_FAILED(first, at, 1)
 #define RMC_PASS_CHILD , rmc_pass_frame
 #elif defined(RMC_TYPED_WORKSPACE_OFFSET)
 #error "a forked pass bounds its private frame by RMC_TYPED_WORKSPACE_BYTES"
@@ -983,7 +991,7 @@ static _Thread_local _Alignas(max_align_t) unsigned char rmc_pass_workspace[RMC_
 #define RMC_PASS_FAILED(first, at, failure) { (first).pass = (at); (first).status = (failure); break; }
 #endif
 #ifndef RMC_PASS_FRAME
-#define RMC_PASS_FRAME(fork) (void)0
+#define RMC_PASS_FRAME(fork, first, at) (void)0
 #define RMC_PASS_CHILD RMC_TYPED_CHILD
 #endif
 {#- A nested region the print plan places inline at its one call (see
