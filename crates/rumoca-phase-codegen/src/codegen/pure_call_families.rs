@@ -80,6 +80,35 @@ enum PreparedOwner {
     Body(u32, Json, Option<Json>),
 }
 
+fn publish_prepared_owner(
+    view: PreparedOwner,
+    families: &mut BTreeMap<String, u32>,
+    symbols: &mut Vec<u32>,
+    owners: &mut Vec<Json>,
+    directional: &mut Vec<Json>,
+) -> Result<(), CodegenError> {
+    let (id, mut primal, mut direction) = match view {
+        PreparedOwner::Shared(source) => {
+            symbols.push(symbols[source.index() as usize]);
+            return Ok(());
+        }
+        PreparedOwner::Body(id, primal, direction) => (id, primal, direction),
+    };
+    route_family(&mut primal, id, symbols)?;
+    if let Some(direction) = &mut direction {
+        route_family(direction, id, symbols)?;
+    }
+    let key = canonical::key(&primal, direction.as_ref())
+        .map_err(|error| CodegenError::template(error.to_string()))?;
+    let representative = *families.entry(key).or_insert(id);
+    symbols.push(representative);
+    if representative == id {
+        owners.push(primal);
+        directional.extend(direction);
+    }
+    Ok(())
+}
+
 /// The owners one C component emits and the symbol every call site uses.
 #[derive(Debug)]
 pub(super) struct PureCallFamilies {
@@ -126,25 +155,13 @@ impl PureCallFamilies {
                 })
                 .collect::<Vec<_>>();
             for view in views {
-                let (id, mut primal, mut direction) = match view? {
-                    PreparedOwner::Shared(source) => {
-                        symbols.push(symbols[source.index() as usize]);
-                        continue;
-                    }
-                    PreparedOwner::Body(id, primal, direction) => (id, primal, direction),
-                };
-                route_family(&mut primal, id, &symbols)?;
-                if let Some(direction) = &mut direction {
-                    route_family(direction, id, &symbols)?;
-                }
-                let key = canonical::key(&primal, direction.as_ref())
-                    .map_err(|error| CodegenError::template(error.to_string()))?;
-                let representative = *families.entry(key).or_insert(id);
-                symbols.push(representative);
-                if representative == id {
-                    owners.push(primal);
-                    directional.extend(direction);
-                }
+                publish_prepared_owner(
+                    view?,
+                    &mut families,
+                    &mut symbols,
+                    &mut owners,
+                    &mut directional,
+                )?;
             }
         }
         let forwards_assertions = owners.iter().chain(&directional).any(forwards_assertion);

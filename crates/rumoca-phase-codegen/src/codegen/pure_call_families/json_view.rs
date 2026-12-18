@@ -27,11 +27,9 @@ impl Object for JsonArray {
         let index = key.as_usize()?;
         let json = self.0.get(index)?;
         Some(node_value(json, || {
-            Cursor::new(Owner::Array(Arc::clone(&self.0)), |owner| {
-                let Owner::Array(entries) = owner else {
-                    unreachable!("a root node borrows its catalog")
-                };
-                &entries[index]
+            Cursor::new(Owner::Array(Arc::clone(&self.0)), |owner| match owner {
+                Owner::Array(entries) => &entries[index],
+                Owner::Parent(_) => unreachable!("a root node borrows its catalog"),
             })
         }))
     }
@@ -87,11 +85,11 @@ impl JsonNode {
     ) -> Option<Value> {
         let json = get(self.json())?;
         Some(node_value(json, || {
-            Cursor::new(Owner::Parent(Arc::clone(self)), |owner| {
-                let Owner::Parent(parent) = owner else {
-                    unreachable!("a nested node borrows its parent")
-                };
-                get(parent.json()).expect("the selected child is immutable")
+            Cursor::new(Owner::Parent(Arc::clone(self)), |owner| match owner {
+                Owner::Parent(parent) => {
+                    get(parent.json()).expect("the selected child is immutable")
+                }
+                Owner::Array(_) => unreachable!("a nested node borrows its parent"),
             })
         }))
     }

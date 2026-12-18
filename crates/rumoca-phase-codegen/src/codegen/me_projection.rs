@@ -651,11 +651,9 @@ pub(super) fn me_refresh_view(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
-    let tables_ref = &mut tables.table;
-    let switch_records = chart_records(component, &systems, (&implicits, seed_len), tables_ref)?;
-    let variable_scales = (0..y_len)
-        .map(|index| float_literal(component.solver_variable_scale(index)))
-        .collect::<Vec<_>>();
+    let table = &mut tables.table;
+    let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
+    let variable_scales = scale_literals(component, y_len);
     let ComponentTables {
         mut table,
         assignments,
@@ -719,6 +717,12 @@ pub(super) fn me_refresh_view(
         emits_directional,
         retains_affine_factors,
     })
+}
+
+fn scale_literals(component: &impl RefreshSource, solver_scalars: usize) -> Vec<String> {
+    (0..solver_scalars)
+        .map(|index| float_literal(component.solver_variable_scale(index)))
+        .collect()
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {
