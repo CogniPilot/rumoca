@@ -691,6 +691,24 @@ pub(super) fn statements_assign_name(
     })
 }
 
+/// Whether any statement writes an element selected by a subscript that reads
+/// `name`, such as `y[i, j] := ...` for the binder `i`.
+pub(super) fn statements_write_at_name(
+    statements: &[rumoca_core::Statement],
+    name: &VarName,
+) -> bool {
+    statements_write_where(statements, &|component| {
+        component.parts().iter().any(|part| {
+            part.subs.iter().any(|subscript| match subscript {
+                rumoca_core::Subscript::Expr { expr, .. } => expression_reads_name(expr, name),
+                rumoca_core::Subscript::Index { .. } | rumoca_core::Subscript::Colon { .. } => {
+                    false
+                }
+            })
+        })
+    })
+}
+
 /// Whether any statement writes through a component reference `writes` accepts.
 ///
 /// The two write questions this module asks differ only in which references

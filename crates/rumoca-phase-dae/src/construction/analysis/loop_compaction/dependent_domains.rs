@@ -153,7 +153,7 @@ fn rectangularize_for(
         };
         require_entry_invariant_range(&index.range, equations, range_span)?;
         if indices.len() == 1
-            && let Some(window) = window::Window::of(index, &envelope, &index_shapes, range_span)
+            && let Some(window) = dependent_window(index, equations, &envelope, &index_shapes)?
         {
             bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
             return lower_window(window, equations, span, scope, &bounds, &mut body_facts);
@@ -204,6 +204,23 @@ fn rectangularize_for(
         equations,
         span,
     })
+}
+
+/// The offset window of a single dependent range. The definedness proof
+/// covers an output from the writes its binders select, so a binder that
+/// selects a written element keeps its own range and membership guard.
+fn dependent_window(
+    index: &rumoca_core::ForIndex,
+    equations: &[rumoca_core::Statement],
+    envelope: &DependentEnvelope,
+    shapes: &ShapeEnvironment,
+) -> Result<Option<window::Window>, ToDaeError> {
+    let binder = VarName::new(&index.ident);
+    if super::loop_local_substitution::statements_write_at_name(equations, &binder) {
+        return Ok(None);
+    }
+    let range_span = expression_span(&index.range)?;
+    Ok(window::Window::of(index, envelope, shapes, range_span))
 }
 
 fn static_masked_window<'a>(
