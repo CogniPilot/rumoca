@@ -141,7 +141,7 @@
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
 {%- set alg_plan = alg.scalar_plan if alg else none %}
 {%- set projection = me_refresh is defined and me_refresh.init.rows > 0 %}
-{%- set shared_refresh = me_refresh is defined and me_refresh.blocks|length > 0 and not alg_plan %}
+{%- set shared_refresh = host_shared_refresh is defined and host_shared_refresh %}
 
 #include "{{ model_name }}_ode.h"
 
@@ -164,8 +164,10 @@ static ModelInstance *rmc_host_instance(double time, const double *y, const doub
     if (!instance) return NULL;
     instance->time = time;
     instance->parameters_dirty = true;
+{%- if me_refresh.kernel %}
     instance->rmc_tol = RMC_TOL;
     instance->rmc_certify = true;
+{%- endif %}
     memcpy(instance->y, y, {{ solve.layout.y_scalars }} * sizeof(*y));
 {%- if solve.layout.p_scalars > 0 %}
     memcpy(instance->p, p, {{ solve.layout.p_scalars }} * sizeof(*p));
