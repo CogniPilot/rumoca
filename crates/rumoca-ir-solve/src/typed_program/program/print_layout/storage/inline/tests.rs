@@ -1,4 +1,4 @@
-use rumoca_core::{BytePos, SourceId, Span};
+use rumoca_core::{SourceId, Span};
 
 use super::{Inlining, ReadState, Reads, inlines_counted};
 use crate::typed_program::program::{
@@ -11,7 +11,11 @@ use crate::{
 };
 
 fn span(start: usize) -> Span {
-    Span::new(SourceId(1), BytePos(start), BytePos(start + 1))
+    Span::from_offsets(
+        SourceId::from_source_name("solve_print_layout_inlining_fixture.mo"),
+        start,
+        start + 1,
+    )
 }
 
 fn real() -> SolveValueType {

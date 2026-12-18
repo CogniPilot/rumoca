@@ -1,10 +1,13 @@
 //! Ordered dense triangular sweeps, including the partial block.
 
+use std::num::NonZeroUsize;
+
 use rumoca_ir_solve::{SolveBinaryOperator as B, SolveCompareOperator as C};
 
 use super::{Buffer, Index, LoopProgram, Predicate, Real, Step, independent_range, range};
 
-const WIDTH: usize = 4;
+const FULL_BLOCK: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
+const WIDTH: usize = FULL_BLOCK.get();
 const FIRST: Index = Index::Local("first");
 const COLUMN: Index = Index::Local("column");
 
@@ -21,12 +24,12 @@ pub(in crate::packed_substitution) fn solve_blocked(rows: usize) -> LoopProgram 
         WIDTH,
         forward(rows, WIDTH),
     )];
-    if tail != 0 {
+    if let Some(tail) = NonZeroUsize::new(tail) {
         let mut partial = vec![Step::LetIndex {
             name: "first",
             value: end.clone(),
         }];
-        partial.extend(forward(rows, tail));
+        partial.extend(forward(rows, tail.get()));
         partial.extend(backward(rows, tail));
         body.push(Step::Scope { body: partial });
     }
@@ -36,7 +39,7 @@ pub(in crate::packed_substitution) fn solve_blocked(rows: usize) -> LoopProgram 
         end,
         true,
         WIDTH,
-        backward(rows, WIDTH),
+        backward(rows, FULL_BLOCK),
     ));
     LoopProgram {
         symbol_hint: "blocked_solve",
@@ -140,7 +143,8 @@ fn prefix(rows: usize, width: usize) -> Vec<Step> {
     body
 }
 
-fn backward(rows: usize, width: usize) -> Vec<Step> {
+fn backward(rows: usize, width: NonZeroUsize) -> Vec<Step> {
+    let width = width.get();
     let mut body = Vec::new();
     for row in (0..width).rev() {
         let at = FIRST.plus(row);
@@ -157,16 +161,16 @@ fn backward(rows: usize, width: usize) -> Vec<Step> {
                 .store("x", value.binary(B::Multiply, at.read("inverse"))),
         );
     }
-    let nonzero = (0..width)
-        .rev()
-        .map(|row| {
-            FIRST
-                .plus(row)
-                .read("x")
-                .compare(C::NotEqual, Real::Literal(0.0))
-        })
-        .reduce(|lhs, rhs| Predicate::Or(Box::new(lhs), Box::new(rhs)))
-        .expect("nonempty block");
+    let row_nonzero = |row| {
+        FIRST
+            .plus(row)
+            .read("x")
+            .compare(C::NotEqual, Real::Literal(0.0))
+    };
+    let last = width - 1;
+    let nonzero = (0..last).rev().fold(row_nonzero(last), |lhs, row| {
+        Predicate::Or(Box::new(lhs), Box::new(row_nonzero(row)))
+    });
     body.push(Step::If {
         test: nonzero,
         body: vec![independent_range(

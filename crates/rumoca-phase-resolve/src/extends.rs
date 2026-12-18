@@ -21,9 +21,7 @@ impl Resolver {
         let mut next_level = Vec::new();
         while !level.is_empty() {
             for class in level.drain(..) {
-                if !class.extends.is_empty() || class.is_redeclare {
-                    self.resolve_extends_single(class, emit_errors);
-                }
+                self.resolve_extends_single(class, emit_errors);
                 next_level.extend(class.classes.values_mut());
             }
             std::mem::swap(&mut level, &mut next_level);
@@ -54,6 +52,9 @@ impl Resolver {
 
     /// Resolve the bases and redeclaration target of one class.
     fn resolve_extends_single(&mut self, class: &mut ast::ClassDef, emit_errors: bool) {
+        if class.extends.is_empty() && !class.is_redeclare {
+            return;
+        }
         let class_scope = class
             .scope_id
             .expect("Class scope should be set in registration phase");

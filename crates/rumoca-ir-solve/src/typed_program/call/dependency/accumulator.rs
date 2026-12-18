@@ -123,11 +123,12 @@ impl Dependencies {
                 continue;
             }
             let leaf = self.exact.entry(input).or_default();
-            if leaf.coordinates.insert(&coordinates) {
-                leaf.terms += terms;
-                if leaf.terms > LEAF_TERM_BUDGET {
-                    self.insert_whole(input, input + 1);
-                }
+            if !leaf.coordinates.insert(&coordinates) {
+                continue;
+            }
+            leaf.terms += terms;
+            if leaf.terms > LEAF_TERM_BUDGET {
+                self.insert_whole(input, input + 1);
             }
         }
     }
