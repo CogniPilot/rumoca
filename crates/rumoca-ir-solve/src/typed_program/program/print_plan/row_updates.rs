@@ -33,7 +33,7 @@ use crate::{SolveRealFormat, SolveScalarType};
 const MAX_FUSED_OPERATIONS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
-pub(super) struct RowUpdates {
+pub(in crate::typed_program::program) struct RowUpdates {
     /// Per update operation: its fused value.
     kernels: BTreeMap<usize, RowUpdate>,
     /// The operations each kernel evaluates in place; printers skip them.
@@ -82,7 +82,10 @@ struct Stride {
 }
 
 impl RowUpdates {
-    pub(super) fn of(types: &[SolveValueType], operations: &[SolveSpannedOperation]) -> Self {
+    pub(in crate::typed_program::program) fn of(
+        types: &[SolveValueType],
+        operations: &[SolveSpannedOperation],
+    ) -> Self {
         let mut rows = Self::default();
         let uses = RegisterUses::new(types.len(), operations);
         for (update, issued) in operations.iter().enumerate() {
@@ -128,6 +131,19 @@ impl RowUpdates {
 
     pub(super) fn is_empty(&self) -> bool {
         self.kernels.is_empty()
+    }
+
+    /// Each omitted operation with the update that evaluates it. Its operands
+    /// are read there, so their storage must live until that update: the
+    /// fusion plan extends their last reads, and aliases and frame cells
+    /// follow.
+    pub(in crate::typed_program::program) fn deferred(
+        &self,
+    ) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.omitted_operations.iter().filter_map(|&omitted| {
+            let (&update, _) = self.kernels.range(omitted + 1..).next()?;
+            Some((omitted, update))
+        })
     }
 }
 

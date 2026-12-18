@@ -13,7 +13,7 @@ mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
 mod region_link;
-mod row_updates;
+pub(super) mod row_updates;
 mod scalar;
 mod span;
 mod tensor;
@@ -399,7 +399,7 @@ impl SolvePrintPlan {
                 })
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
-            row_updates: row_updates::RowUpdates::of(register_types, operations),
+            row_updates: storage.fusion().row_updates().clone(),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
             region_links: operations
                 .iter()
