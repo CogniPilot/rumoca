@@ -11,8 +11,9 @@ MOT_THST_HOVER 0.474
 MOT_HOVER_LEARN 2
 # The simulator supplies RC (standard SITL); its mode switch sits low, so make that position GUIDED.
 FLTMODE1 4
-# Telemetry rates for the page.
-SR0_POSITION 10
-SR0_EXTRA1 10
-SR0_EXTRA2 10
-SR0_EXT_STAT 2
+# Telemetry rates for the page, on the first MAVLink channel (serial0). ArduPilot names a channel's stream
+# rates MAVn_*; this build registers no SRn_* parameter, so the older names set nothing.
+MAV1_POSITION 10
+MAV1_EXTRA1 10
+MAV1_EXTRA2 10
+MAV1_EXT_STAT 2
