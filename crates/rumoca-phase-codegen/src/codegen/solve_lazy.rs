@@ -654,7 +654,7 @@ pub fn explicit_algebraic_assignment_complete_with_calls(
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> bool {
     algebraic_assignment_ownership_complete(problem)
-        && materialized_assignment_programs(problem, pure_calls).is_some()
+        && materialized_assignment_programs(problem, pure_calls).is_ok()
 }
 
 fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> bool {
@@ -726,18 +726,20 @@ fn algebraic_assignment_ownership_complete(problem: &solve::SolveProblem) -> boo
     assigned == expected_targets && rows.len() == continuous.algebraic_projection_plan.blocks.len()
 }
 
-/// Every ordered exact assignment program, materialized and lowered to scalar
-/// ops, with the `y` slots it assigns. `None` when a program cannot be
-/// materialized or contains an op no scalar template renders.
 /// One materialized assignment program: its scalar ops, its provenance, and
 /// the `y` slots it assigns (in its store order).
 type MaterializedAssignment = (Vec<solve::LinearOp>, rumoca_core::Span, Vec<usize>);
 
+/// Every ordered exact assignment program, materialized and lowered to scalar
+/// ops, with the `y` slots it assigns. The error names the first program whose
+/// scalar lowering is refused, or is `None` when a program cannot be
+/// materialized at all.
 fn materialized_assignment_programs(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
-) -> Option<Vec<MaterializedAssignment>> {
-    let assignments = ordered_exact_algebraic_assignments(&problem.continuous.refresh_owners)?;
+) -> Result<Vec<MaterializedAssignment>, Option<UnloweredRow>> {
+    let assignments =
+        ordered_exact_algebraic_assignments(&problem.continuous.refresh_owners).ok_or(None)?;
     let mut programs = Vec::new();
     let mut previous: Option<&solve::ExactRefreshAssignmentProgram> = None;
     for (program, _) in assignments {
@@ -749,20 +751,36 @@ fn materialized_assignment_programs(
         previous = Some(program);
         let block = program
             .final_scalar_program(&problem.continuous.implicit_rhs)
-            .ok()?;
+            .map_err(|_| None)?;
         let [ops] = block.programs() else {
-            return None;
+            return Err(None);
         };
-        let span = block.program_span(0)?;
+        let span = block.program_span(0).ok_or(None)?;
         let lowered = rumoca_eval_solve::lower_scalar_ops(
             ops,
             pure_calls,
             rumoca_eval_solve::AssertionLowering::TypedCall,
         )
-        .ok()?;
+        .map_err(|refusal| Some(UnloweredRow { refusal, span }))?;
         programs.push((lowered, span, program.target_indices().to_vec()));
     }
-    Some(programs)
+    Ok(programs)
+}
+
+/// Why the issued exact refresh assignments of a model with algebraic or
+/// output slots have no scalar rows: the first assignment whose scalar
+/// lowering is refused, or `None` when the rows exist, the model has no such
+/// slots, or the assignments do not own every slot.
+pub(super) fn unlowered_algebraic_assignment(
+    problem: &solve::SolveProblem,
+    pure_calls: Option<&solve::SolvePureCallTable>,
+) -> Option<UnloweredRow> {
+    if non_state_scalar_count(problem) == 0 || !algebraic_assignment_ownership_complete(problem) {
+        return None;
+    }
+    materialized_assignment_programs(problem, pure_calls)
+        .err()
+        .flatten()
 }
 
 /// One scalar program of a block that has no scalar expansion.
@@ -969,12 +987,13 @@ pub(super) fn explicit_algebraic_assignment_block(
         return Ok(unavailable_algebraic_assignment_block());
     }
     materialized_assignment_programs(problem, pure_calls)
+        .ok()
         .map(materialize_output_assignments)
         .transpose()
 }
 
 /// The algebraic and output solver slots: the ones a refresh assigns.
-fn non_state_scalar_count(problem: &solve::SolveProblem) -> usize {
+pub(super) fn non_state_scalar_count(problem: &solve::SolveProblem) -> usize {
     let layout = &problem.solve_layout;
     layout.solver_scalar_count() - layout.state_scalar_count()
 }
