@@ -27,12 +27,14 @@ pub(super) fn register_native_call<'dae>(
         .into_iter()
         .map(solve::SolvePureCallOutput::result)
         .collect();
+    let declaration = function.declaration().span();
     let owner = table.add_owner(
         identity,
         inputs,
         outputs,
-        provenance,
+        solve::SolvePureCallProvenance::declared(provenance, declaration),
         |builder, inputs, outputs| {
+            let provenance = declaration;
             let mut parameters = HashMap::new();
             for ((parameter, value_type), range) in function
                 .parameters()
@@ -45,41 +47,10 @@ pub(super) fn register_native_call<'dae>(
                     .collect::<Result<Vec<_>, _>>()?;
                 parameters.insert(parameter.id(), LoweredValue::fixed(value_type, leaves));
             }
-            let mut lowerer = ExpressionLowerer {
-                view,
-                builder,
-                model_coordinates: HashMap::new(),
-                parameters,
-                function_values: HashMap::new(),
-                fold_parameters: HashMap::new(),
-                fold_values: HashMap::new(),
-                binders: HashMap::new(),
-                callees: Default::default(),
-                predicate_ranges: Default::default(),
-                cache: HashMap::new(),
-                call_values: HashMap::new(),
-                call_runtime_tensors: HashMap::new(),
-                call_states: HashMap::new(),
-                predicate_values: Vec::new(),
-                assertion_slots: std::sync::Arc::from(Vec::new()),
-                next_direct_assertion: 0,
-                direct_assertion_count: 0,
-                direct_assertions: std::sync::Arc::from([]),
-                assertion_output_base: result_layout.leaves.len(),
-                loop_statements: Default::default(),
-                conditional_statements: Default::default(),
-                assigned_values: HashMap::new(),
-                carried_results: Default::default(),
-                parameter_states: HashMap::new(),
-                checked_reads: std::sync::Arc::default(),
-                deferred_results: Vec::new(),
-                totality: HashMap::new(),
-                zero_coefficients: Default::default(),
-                selected_values: Default::default(),
-                selected_calls: Default::default(),
-                implied_guards: Vec::new(),
-                eager: EagerScope::default(),
-            };
+            let mut lowerer =
+                ExpressionLowerer::for_model_coordinates(view, builder, HashMap::new());
+            lowerer.parameters = parameters;
+            lowerer.assertion_output_base = result_leaf_count;
             let operands = binding
                 .inputs()
                 .map(|input| lowerer.expression(input)?.only_register(provenance))

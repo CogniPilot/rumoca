@@ -1,3 +1,4 @@
+use super::super::Coordinates;
 use super::*;
 use rumoca_core::{AffineForm, SourceId, Span};
 
@@ -76,6 +77,10 @@ fn substituted(
     reads: &[(usize, Option<Coordinates>)],
     registers: &[Vec<SolveCallDependency>],
 ) -> Vec<SolveCallDependency> {
+    let reads: Vec<_> = reads
+        .iter()
+        .map(|(register, access)| (*register, access.clone().map(CoordinateRelation::from)))
+        .collect();
     substitution
         .output(
             reads.iter().map(|(register, access)| Read {
@@ -83,12 +88,53 @@ fn substituted(
                 access: access.as_ref(),
             }),
             registers,
-            |source, access| super::super::may_depend_coordinates(source, access, span()),
-            || super::super::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: span(),
-            },
+            span(),
         )
         .unwrap()
+}
+
+#[test]
+fn followed_pass_reuses_coordinate_composition_and_refreshes_the_arguments() {
+    let meter = Cell::new(100);
+    let mut retained = Substitution::metered(&meter);
+    let reads = [(0, Some(Coordinates::identity(1)))];
+    for leaf in [0, 5] {
+        let registers = vec![vec![SolveCallDependency::exact(
+            leaf,
+            Coordinates::identity(1),
+        )]];
+        let previous = meter.get();
+        let actual = substituted(&mut retained, &reads, &registers);
+        let fresh_meter = Cell::new(previous);
+        let mut fresh = Substitution::metered(&fresh_meter);
+        assert_eq!(actual, substituted(&mut fresh, &reads, &registers));
+        assert_eq!(meter.get(), fresh_meter.get());
+        assert_eq!(actual[0].first_input(), leaf);
+        assert_eq!(retained.composed.len(), 1);
+        retained.advance_pass();
+    }
+}
+
+#[test]
+fn finished_outputs_match_borrowed_relations_and_type() {
+    let mut substitution = Substitution::unmetered();
+    let summary = [SolveCallDependency::whole_run(0, 2)];
+    let equal_summary = [SolveCallDependency::whole_run(0, 2)];
+    let result = [SolveCallDependency::whole_run(3, 6)];
+    let boolean = SolveValueType::scalar(crate::SolveScalarType::Boolean);
+    let integer = SolveValueType::scalar(crate::SolveScalarType::integer(
+        crate::SolveArithmeticProfile::BINARY64,
+    ));
+    substitution.finish(&summary, &boolean, &result);
+
+    assert_eq!(
+        substitution
+            .finished(&equal_summary, &boolean)
+            .map(Vec::as_slice),
+        Some(result.as_slice())
+    );
+    assert!(substitution.finished(&summary, &integer).is_none());
+    assert!(substitution.finished(&[], &boolean).is_none());
 }
 
 #[test]
@@ -211,7 +257,7 @@ fn a_composition_proven_empty_is_cached_but_never_interned_or_read() {
         substitution
             .composed
             .values()
-            .all(|composition| matches!(composition, Composition::Empty))
+            .all(|composition| matches!(composition.result, Composition::Empty))
     );
     assert!(!substitution.composed.is_empty());
     assert!(

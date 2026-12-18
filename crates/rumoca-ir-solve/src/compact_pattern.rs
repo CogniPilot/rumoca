@@ -2,9 +2,9 @@
 
 use crate::StructuralPattern;
 
-/// The storage order of a pattern's certified entries: row by row, columns
+/// The storage order of packed entries: row by row, columns
 /// ascending within a row, exactly the order
-/// [`StructuralPattern::visit_row_columns`] yields them. A value stored for
+/// [`StructuralPattern::visit_row_columns`] yields them. For a certified pattern, a value stored for
 /// every entry in this order, and nothing else, is the compact form of a
 /// matrix that is zero outside the pattern; its slot of `(row, column)` is
 /// [`Self::slot`].
@@ -33,6 +33,27 @@ impl CompactPatternLayout {
             row_offsets: row_offsets.into_boxed_slice(),
             row_columns: row_columns.into_boxed_slice(),
         }
+    }
+
+    /// An explicit square storage layout proves addresses only. It does
+    /// not certify zeros or construct a structural dependency pattern.
+    pub fn packed_square(row_offsets: Box<[usize]>, row_columns: Box<[usize]>) -> Option<Self> {
+        let rows = row_offsets.len().checked_sub(1)?;
+        if rows == 0 || row_offsets[0] != 0 || row_offsets[rows] != row_columns.len() {
+            return None;
+        }
+        for bounds in row_offsets.windows(2) {
+            let columns = row_columns.get(bounds[0]..bounds[1])?;
+            if !columns.is_sorted_by(|a, b| a < b) || columns.last().is_none_or(|&c| c >= rows) {
+                return None;
+            }
+        }
+        Some(Self {
+            rows,
+            columns: rows,
+            row_offsets,
+            row_columns,
+        })
     }
 
     #[must_use]

@@ -2,6 +2,8 @@ use indexmap::{IndexMap, IndexSet};
 use rumoca_core::{ClassType, Span};
 use rumoca_ir_ast as ast;
 
+use super::dependency_fingerprint::ClassDependencyEdges;
+
 /// What a class can be for compilation, by its specialized-class kind
 /// (MLS 3.7 §4.7). The one owner of the rule: the model listing and the
 /// requested-root check both ask it.
@@ -117,25 +119,12 @@ impl<'a> ReachabilityPlanner<'a> {
     }
 
     pub(crate) fn reachable_classes(&self, requested_model: &str) -> Vec<String> {
-        let mut visited = IndexSet::new();
-        let mut stack = vec![requested_model.to_string()];
-
-        while let Some(current) = stack.pop() {
-            if !visited.insert(current.clone()) {
-                continue;
-            }
-
-            let mut deps: Vec<_> = self
-                .graph
-                .get(&current)
+        reachable_classes(requested_model, |name| {
+            self.graph
+                .get(name)
                 .map(|set| set.iter().cloned().collect())
-                .unwrap_or_default();
-            // Stable traversal order for deterministic planning and tests.
-            deps.sort_unstable_by(|a, b| b.cmp(a));
-            stack.extend(deps.into_iter().filter(|dep| !visited.contains(dep)));
-        }
-
-        visited.into_iter().collect()
+                .unwrap_or_default()
+        })
     }
 
     pub(crate) fn model_closure(
@@ -148,4 +137,43 @@ impl<'a> ReachabilityPlanner<'a> {
             compile_target: requested_root(tree, requested_model),
         }
     }
+}
+
+/// Select a target directly from a resolved lookup tree. The strict proof
+/// retains the result, so selection needs no whole-tree fingerprint inventory.
+pub(super) fn select_model_closure(
+    tree: &ast::ClassTree,
+    requested_model: &str,
+) -> ReachableModelClosure {
+    let mut edges = ClassDependencyEdges::new(tree);
+    let reachable_classes = reachable_classes(requested_model, |name| {
+        tree.name_map.get(name).map_or_else(Vec::new, |&id| {
+            edges.dependencies(name, id).into_iter().collect()
+        })
+    });
+    ReachableModelClosure {
+        reachable_classes,
+        compile_target: requested_root(tree, requested_model),
+    }
+}
+
+fn reachable_classes(
+    requested_model: &str,
+    mut dependencies: impl FnMut(&str) -> Vec<String>,
+) -> Vec<String> {
+    let mut visited = IndexSet::new();
+    let mut stack = vec![requested_model.to_string()];
+
+    while let Some(current) = stack.pop() {
+        if !visited.insert(current.clone()) {
+            continue;
+        }
+
+        let mut deps = dependencies(&current);
+        // Stable traversal order for deterministic planning and tests.
+        deps.sort_unstable_by(|a, b| b.cmp(a));
+        stack.extend(deps.into_iter().filter(|dep| !visited.contains(dep)));
+    }
+
+    visited.into_iter().collect()
 }

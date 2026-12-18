@@ -56,6 +56,7 @@ fn unsupported_profile_choices_refuse_instead_of_using_host_defaults() {
         ("local_budget_bytes", serde_json::json!(-1)),
         ("name", serde_json::json!(" ")),
         ("layout", serde_json::json!("sparse")),
+        ("integer_deployment", serde_json::json!("i24")),
         ("max_unrolled_passes", serde_json::json!(33)),
         ("max_unrolled_operations", serde_json::json!(1025)),
         ("wcet_budget", serde_json::json!(100)),
@@ -143,12 +144,21 @@ fn resource_declarations_are_selected_as_declared() {
     let mut declared = declaration("small");
     declared["max_call_partition_operations"] = serde_json::json!(32);
     declared["local_budget_bytes"] = serde_json::json!(512);
+    declared["integer_deployment"] = serde_json::json!("compact");
     let small: SolveTargetProfile = serde_json::from_value(declared).unwrap();
     assert_eq!(small.select().max_call_partition_operations(), 32);
     assert_eq!(small.select().local_budget_bytes(), 512);
+    assert_eq!(
+        small.select().integer_deployment(),
+        SolveIntegerDeployment::Compact
+    );
     let host = SolveTargetProfile::current_dense_host();
     assert_eq!(host.select().max_call_partition_operations(), 256);
     assert_eq!(host.select().local_budget_bytes(), 1 << 20);
+    assert_eq!(
+        host.select().integer_deployment(),
+        SolveIntegerDeployment::Wide
+    );
     assert_eq!(
         serde_json::from_value::<SolveTargetProfile>(serde_json::to_value(&host).unwrap()).unwrap(),
         host

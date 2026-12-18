@@ -67,6 +67,64 @@ fn a_slice_whose_bounds_share_a_loop_variable_has_an_exact_extent() {
     }
 }
 
+#[test]
+fn a_comprehension_captures_results_from_a_checked_enclosing_call() {
+    let source = r#"
+model CheckedMapCapture
+  function assemble
+    input Real x[4];
+    input Real n;
+    output Real r[4];
+    output Real count;
+  algorithm
+    assert(n >= 0.0, "nonnegative count");
+    r := x;
+    count := n;
+  end assemble;
+
+  function evaluate
+    input Real x[4];
+    input Real n;
+    output Real y[4];
+  protected
+    Real r[4], count;
+  algorithm
+    (r,count) := assemble(x,n);
+    if n == 0.0 then
+      y := zeros(4);
+      return;
+    end if;
+    y := {if i <= integer(count) then 1.0/r[i] else 0.0 for i in 1:4};
+  end evaluate;
+
+  output Real y[4] = evaluate({2.0, 4.0, 0.0, 0.0}, 2.0 + time);
+end CheckedMapCapture;
+"#;
+    let result = simulate(source, "CheckedMapCapture");
+    for (index, expected) in [0.5, 0.25, 0.0, 0.0].into_iter().enumerate() {
+        let name = format!("y[{}]", index + 1);
+        assert_eq!(final_value(&result, &name), expected, "{name}");
+    }
+
+    let rejected = source.replace("2.0 + time", "time - 1.0");
+    let compiled = Compiler::new()
+        .model("CheckedMapCapture")
+        .compile_str(&rejected, "function_loop_offset_slices.mo")
+        .unwrap();
+    let failure = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 0.1,
+            ..Default::default()
+        },
+    )
+    .expect_err("the enclosing assertion remains observable");
+    assert!(
+        failure.to_string().contains("nonnegative count"),
+        "{failure}"
+    );
+}
+
 const CHAINED_STATE: &str = r#"
 model ChainedState
   function step

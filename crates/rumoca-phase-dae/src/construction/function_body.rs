@@ -411,6 +411,18 @@ fn lower_one_total_function_array_definition<'dae>(
         unreachable!("analysis proves total array-definition statements")
     };
     require_proven_function_reads(construction, input.symbols, body, assignment.proven_reads())?;
+    let array = lower_total_function_array_value(construction, body, input, value)?;
+    let provenance = dae::DaeProvenance::source(*span)?;
+    let target = function_value_coordinate(input.symbols.coordinates, assignment.target());
+    construction.functions(|functions| functions.assign(body, target, array, provenance))
+}
+
+fn lower_total_function_array_value<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    body: &dae::FunctionBody<'dae>,
+    input: &TotalArrayDefinition<'_, '_, 'dae>,
+    value: &Expression,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let element = body.with_comprehension_domain(input.domain, |body| {
         lower_function_expression_scoped(
             construction,
@@ -426,14 +438,37 @@ fn lower_one_total_function_array_definition<'dae>(
         dae::DaeGeneration::FunctionLoopLowering,
         input.owner.span(),
     )?;
-    let array = construction.expressions(|expressions| {
+    construction.expressions(|expressions| {
         expressions
             .at(generated)
             .comprehension(input.domain, element)
-    })?;
+    })
+}
+
+fn lower_nested_total_function_array_definition<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    mut parent: dae::FunctionLoop<'dae>,
+    input: TotalArrayDefinition<'_, '_, 'dae>,
+) -> Result<dae::FunctionLoop<'dae>, dae::DaeConstructionError> {
+    let (
+        [rumoca_core::Statement::Assignment { value, span, .. }],
+        [FunctionStatementPlan::Assignment(assignment)],
+    ) = (input.statements, input.plans)
+    else {
+        unreachable!("nested total array definition has one assignment")
+    };
+    require_proven_loop_reads(
+        construction,
+        input.symbols,
+        &mut parent,
+        assignment.proven_reads(),
+    )?;
+    let array = lower_total_function_array_value(construction, parent.body(), &input, value)?;
     let provenance = dae::DaeProvenance::source(*span)?;
     let target = function_value_coordinate(input.symbols.coordinates, assignment.target());
-    construction.functions(|functions| functions.assign(body, target, array, provenance))
+    construction
+        .functions(|functions| functions.assign_loop(&mut parent, target, array, provenance))?;
+    Ok(parent)
 }
 
 pub(super) struct FunctionFold<'scope, 'statement, 'dae> {
@@ -879,6 +914,20 @@ fn lower_nested_function_loop<'dae>(
         binders: &binders,
         domain: Some(child_domain),
     };
+    if matches!(lowering, FunctionLoopLowering::TotalArrayDefinition) {
+        return lower_nested_total_function_array_definition(
+            construction,
+            parent,
+            TotalArrayDefinition {
+                symbols: child_symbols,
+                domain: child_domain,
+                binders: &binders,
+                statements: child_statements,
+                plans: statements,
+                owner,
+            },
+        );
+    }
     let FunctionLoopLowering::Fold {
         targets,
         iteration_locals,
@@ -887,7 +936,7 @@ fn lower_nested_function_loop<'dae>(
         ..
     } = lowering
     else {
-        unreachable!("a nested total definition is compacted before fold lowering")
+        unreachable!("nested total definitions have been lowered")
     };
     let input = FunctionFold {
         domain: child_domain,
@@ -902,16 +951,34 @@ fn lower_nested_function_loop<'dae>(
         selected_condition: None,
         owner,
     };
+    lower_child_loop(
+        construction,
+        symbols,
+        parent,
+        child_symbols,
+        input,
+        selected_entry.as_deref(),
+    )
+}
+
+fn lower_child_loop<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    symbols: FunctionSymbols<'_, 'dae>,
+    parent: dae::FunctionLoop<'dae>,
+    child_symbols: FunctionSymbols<'_, 'dae>,
+    input: FunctionFold<'_, '_, 'dae>,
+    selected_entry: Option<&analysis::SelectedLoopEntry>,
+) -> Result<dae::FunctionLoop<'dae>, dae::DaeConstructionError> {
     if let Some(entry) = selected_entry
         && selected_loop::needs_selected_entry(
             construction,
             symbols,
             parent.body(),
-            (targets, entry_reads),
-            owner,
+            (input.targets, input.entry_reads),
+            input.owner,
         )?
     {
-        let condition = selected_loop_entry(entry, *span);
+        let condition = selected_loop_entry(entry, input.owner.span());
         return selected_loop::lower_selected_child(
             construction,
             symbols,

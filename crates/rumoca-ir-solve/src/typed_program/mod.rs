@@ -32,11 +32,11 @@ pub use call::{
     ScopedSolvePureCallTable, SolveAssertionLevel, SolveCallSiteCount, SolveCallValueRole,
     SolvePureCallDirectionalOwner, SolvePureCallDirectionalSite, SolvePureCallForms,
     SolvePureCallIdentity, SolvePureCallInputCoordinate, SolvePureCallOutput,
-    SolvePureCallOutputKind, SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallSite,
-    SolvePureCallTable, SolvePureCallTableBuilder, SolvePureCallWireError, SolvePureCallWireScope,
-    SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SolveScalarBoundary,
-    SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput, SolveScalarOutput,
-    SolveTrialFaultClear, SolveTrialFaultCode, SpecializedFrames,
+    SolvePureCallOutputKind, SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallProvenance,
+    SolvePureCallSite, SolvePureCallTable, SolvePureCallTableBuilder, SolvePureCallWireError,
+    SolvePureCallWireScope, SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember,
+    SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,
+    SolveScalarOutput, SolveTrialFaultClear, SolveTrialFaultCode, SpecializedFrames,
 };
 pub use demand::{SolveLiveness, SolveOutputDemand, visit_demanded_calls, visit_demanded_reads};
 pub use entry::{
@@ -52,7 +52,9 @@ pub use program::parameter_stage::{
     SolveParameterCallStep, SolveParameterStageCandidate, SolveParameterStageError,
     SolveParameterStageValue,
 };
-pub use program::print_plan::{SolveElementAxis, SolveTensorKernel, SolveTensorPart};
+pub use program::print_plan::{
+    FoldEdit as SolveFoldEdit, SolveElementAxis, SolveTensorKernel, SolveTensorPart,
+};
 pub use program::{
     MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, ProgramAssertion, ProgramAssignedState,
     ProgramCall, ProgramRegister, ProgramRuntimeTensor, ProgramSlot, ProgramTensorViewAxis,
@@ -63,15 +65,17 @@ pub use program::{
     SolveBinaryOperator, SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveChainSource,
     SolveCheckedToken, SolveCompareOperator, SolveConditionalArm, SolveConversionOperator,
     SolveConversionToken, SolveDomainCheck, SolveElementOperand, SolveElementToken,
-    SolveFiniteCheck, SolveFrameCells, SolveFrameItem, SolveFusedRegister, SolveFusionPlan,
-    SolveGuardOutputs, SolveIntegerIntervals, SolveIntegerLiteral, SolveKernel, SolveLiteral,
-    SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintPlan,
-    SolveProgramConstructionError, SolveProgramRegion, SolveReductionOperator, SolveRegisterFrame,
-    SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement, SolveScalarLifetime, SolveSlot,
-    SolveSlotAccess, SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass,
-    SolveStoragePlan, SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator,
-    SolveUnaryToken, TypedProgram, TypedProgramBuilder, conditional_regions, index_forms,
-    invariant_guard, promoted_concatenate_dimensions,
+    SolveFiniteCheck, SolveFoldHome, SolveFrameCells, SolveFrameItem, SolveFusedRegister,
+    SolveFusionPlan, SolveGuardOutputs, SolveHostPrintView, SolveIntegerDeployment,
+    SolveIntegerFrame, SolveIntegerIntervals, SolveIntegerLiteral, SolveIntegerWidth, SolveKernel,
+    SolveLiteral, SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintFacts,
+    SolvePrintPlan, SolveProgramConstructionError, SolveProgramRegion, SolveReductionOperator,
+    SolveRegisterFrame, SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement,
+    SolveRowContraction, SolveScalarLifetime, SolveSlot, SolveSlotAccess, SolveSlotId,
+    SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass, SolveStoragePlan,
+    SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator, SolveUnaryToken,
+    TypedProgram, TypedProgramBuilder, conditional_regions, index_forms, invariant_guard,
+    promoted_concatenate_dimensions,
 };
 pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,
@@ -87,6 +91,6 @@ pub use types::{
 };
 
 pub use target_specialization::{
-    SolveMaterializedJacobian, SolveSpecializationIdentity, SolveTargetLayout, SolveTargetProfile,
-    SolveTargetProfileError, SolveTargetSelection,
+    SolveDeviceArithmetic, SolveMaterializedJacobian, SolveSpecializationIdentity,
+    SolveTargetLayout, SolveTargetProfile, SolveTargetProfileError, SolveTargetSelection,
 };

@@ -15,30 +15,37 @@ impl Coordinates {
     /// relations composed through different call paths deduplicate instead of
     /// multiplying.
     pub(in super::super) fn restricted(mut self, form: AffineForm, lower: i64, upper: i64) -> Self {
-        let constant = self.output_rank.checked_add(self.free_dimensions.len())
-            == Some(form.coeffs.len())
-            && form.coeffs.iter().all(|&c| c == 0);
-        if constant && (lower..=upper).contains(&form.constant) {
-            return self;
-        }
         let mut guards = self.guards.into_vec();
-        match guards.iter_mut().find(|existing| existing.form == form) {
-            Some(existing) => {
-                existing.lower = existing.lower.max(lower);
-                existing.upper = existing.upper.min(upper);
-            }
-            None => guards.push(Guard { form, lower, upper }),
-        }
-        guards.sort_by(|a, b| {
-            (&a.form.coeffs, a.form.constant, a.lower, a.upper).cmp(&(
-                &b.form.coeffs,
-                b.form.constant,
-                b.lower,
-                b.upper,
-            ))
-        });
-        self.guards = guards.into();
+        guards.push(Guard { form, lower, upper });
+        self.guards = Self::canonical_guards(
+            guards,
+            self.output_rank.checked_add(self.free_dimensions.len()),
+        );
         self
+    }
+
+    pub(super) fn canonical_guards(mut guards: Vec<Guard>, arity: Option<usize>) -> Box<[Guard]> {
+        guards.retain(|guard| {
+            let constant = arity == Some(guard.form.coeffs.len())
+                && guard
+                    .form
+                    .coeffs
+                    .iter()
+                    .all(|&coefficient| coefficient == 0);
+            !(constant && (guard.lower..=guard.upper).contains(&guard.form.constant))
+        });
+        guards.sort_unstable_by(|a, b| {
+            (&a.form.coeffs, a.form.constant).cmp(&(&b.form.coeffs, b.form.constant))
+        });
+        guards.dedup_by(|next, kept| {
+            if next.form != kept.form {
+                return false;
+            }
+            kept.lower = kept.lower.max(next.lower);
+            kept.upper = kept.upper.min(next.upper);
+            true
+        });
+        guards.into()
     }
 
     pub(in super::super) fn is_empty(&self) -> bool {

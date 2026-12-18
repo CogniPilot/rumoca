@@ -384,6 +384,41 @@ fn a_device_assignment_program_stores_its_outputs_together() {
     );
 }
 
+#[test]
+fn device_projection_calls_the_linked_status_owned_value_entry() {
+    let source = r#"
+model DeviceStatusDemand
+  function bounded
+    input Real u;
+    output Real y;
+  algorithm
+    assert(u >= 0, "Nonnegative input required: " + String(u));
+    y := u + 1;
+  end bounded;
+  input Real u = 1;
+  output Real y = bounded(u);
+end DeviceStatusDemand;
+"#;
+    let compiled = rumoca::Compiler::new()
+        .model("DeviceStatusDemand")
+        .compile_str(source, "DeviceStatusDemand.mo")
+        .unwrap();
+    let unit = solve_device_unit(&compiled);
+    let call = unit
+        .lines()
+        .filter_map(|line| line.split_once("status=rumoca_scalar_pure_"))
+        .filter_map(|(_, call)| call.split_once('('))
+        .map(|(symbol, _)| symbol)
+        .find(|symbol| symbol.ends_with("_reads_0"))
+        .expect("the device value call uses the issued value-only output demand");
+    let signature = format!("int rumoca_scalar_pure_{call}(");
+    assert!(
+        unit.lines()
+            .any(|line| line.contains(&signature) && line.ends_with('{')),
+        "the device unit must define the scalar specialization it calls"
+    );
+}
+
 /// A lowered model reaches the device kernel through the admission of the C
 /// component: one whose initial vector disagrees with its layout is refused
 /// before any unit is rendered, with the component's reason.

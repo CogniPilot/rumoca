@@ -1,0 +1,326 @@
+use super::*;
+use rumoca_core::native_body::PtxArithmetic;
+use rumoca_core::{IndexBinderProvenance, SourceId, Span, StructuredIndexBinder};
+use rumoca_ir_solve::{
+    ProgramTensorViewAxis, SolveArithmeticProfile, SolveBinaryOperator, SolveIntegerDomain,
+    SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallTableBuilder, SolveRealFormat,
+    SolveScalarType, SolveTargetProfile, SolveUnaryOperator, SolveValue, SolveValueType,
+};
+use std::num::NonZeroU64;
+
+#[derive(Clone, Copy)]
+enum PointBody {
+    Total,
+    CheckedGather,
+    DeviceArithmetic,
+}
+
+fn identity(index: u64) -> SolvePureCallIdentity {
+    SolvePureCallIdentity::issued(NonZeroU64::new(index).unwrap())
+}
+
+fn reduction_table(reverse_operands: bool, reuse_map: bool) -> SolvePureCallTable {
+    let source = Span::from_offsets(SourceId::from_source_name("reduction.mo"), 1, 2);
+    let profile = SolveArithmeticProfile::BINARY64;
+    let real = SolveScalarType::real(profile);
+    let values = SolveValueType::tensor(real, vec![32, 3]).unwrap();
+    let column_sums = SolveValueType::tensor(real, vec![3]).unwrap();
+    let mut table = SolvePureCallTable::builder(profile);
+    let reduction = table
+        .add_owner(
+            identity(1),
+            vec![values.clone()],
+            vec![SolvePureCallOutput::result(column_sums.clone())],
+            source,
+            |builder, inputs, outputs| {
+                let mut rows = builder.load(inputs[0], source)?;
+                for offset in [16, 8, 4, 2] {
+                    let left = builder.project_slice(rows, vec![0, 0], vec![offset, 3], source)?;
+                    let right =
+                        builder.project_slice(rows, vec![offset, 0], vec![offset, 3], source)?;
+                    rows = builder.binary(SolveBinaryOperator::Add, left, right, source)?;
+                }
+                let mut row = |index| {
+                    let index =
+                        builder.constant(SolveValue::integer(profile, index).unwrap(), source)?;
+                    builder.project_view(
+                        rows,
+                        &[
+                            ProgramTensorViewAxis::Index(index),
+                            ProgramTensorViewAxis::Span {
+                                origin: 0,
+                                extent: 3,
+                            },
+                        ],
+                        source,
+                    )
+                };
+                let left = row(1)?;
+                let right = row(2)?;
+                let (left, right) = if reverse_operands {
+                    (right, left)
+                } else {
+                    (left, right)
+                };
+                let result = builder.binary(SolveBinaryOperator::Add, left, right, source)?;
+                builder.store(outputs[0], result, source)
+            },
+        )
+        .unwrap();
+    let mut outputs = vec![SolvePureCallOutput::result(column_sums.clone())];
+    if reuse_map {
+        outputs.push(SolvePureCallOutput::result(values));
+    }
+    table
+        .add_owner(
+            identity(2),
+            vec![column_sums.clone()],
+            outputs,
+            source,
+            |builder, inputs, outputs| {
+                let columns = builder.load(inputs[0], source)?;
+                let domain = StructuredIndexDomain {
+                    binders: vec![StructuredIndexBinder {
+                        provenance: IndexBinderProvenance::Generated,
+                        id: 0,
+                        display_name: "point".into(),
+                        lower: 1,
+                        upper: 32,
+                        step: 1,
+                    }],
+                };
+                let mapped = builder.map(
+                    domain,
+                    &[columns],
+                    column_sums,
+                    source,
+                    |worker, captures, _, out| {
+                        let row = worker.load(captures[0], source)?;
+                        worker.store(out, row, source)
+                    },
+                )?;
+                let result = builder.call(reduction, &[mapped], source)?[0];
+                builder.store(outputs[0], result, source)?;
+                if let Some(output) = outputs.get(1) {
+                    builder.store(*output, mapped, source)?;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    table.finish()
+}
+
+#[test]
+fn links_the_exact_ordered_reduction_to_its_only_map_use() {
+    let table = reduction_table(false, false);
+    let proofs = prove_map_workers(&table, &SolveTargetProfile::current_dense_host());
+    let [worker] = proofs.as_slice() else {
+        panic!("expected one checked map");
+    };
+    let reduction = worker.ordered_lane_reduction().unwrap();
+    assert_eq!(reduction.offsets(), &[16, 8, 4, 2, 1]);
+    assert_eq!(reduction.columns(), 3);
+    let (ordinal, owner) = reduction.consumer();
+    assert_eq!(ordinal, worker.site().2 + 1);
+    assert!(std::ptr::eq(owner, &table.owners()[0]));
+}
+
+#[test]
+fn refuses_reordered_addition_and_maps_with_an_additional_use() {
+    for (reverse_operands, reuse_map) in [(true, false), (false, true)] {
+        let table = reduction_table(reverse_operands, reuse_map);
+        let proofs = prove_map_workers(&table, &SolveTargetProfile::current_dense_host());
+        let [worker] = proofs.as_slice() else {
+            panic!("expected independent map points");
+        };
+        assert!(worker.ordered_lane_reduction().is_none());
+    }
+}
+
+fn table(point_body: PointBody, consumer_width: Option<i64>) -> SolvePureCallTable {
+    let source = Span::from_offsets(SourceId::from_source_name("worker.mo"), 1, 2);
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary32, SolveIntegerDomain::FULL);
+    let real_type = SolveScalarType::real(profile);
+    let real = SolveValueType::scalar(real_type);
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile));
+    let data = SolveValueType::tensor(real_type, vec![4]).unwrap();
+    let mut table = SolvePureCallTable::builder(profile);
+    let point = table
+        .add_owner(
+            identity(1),
+            vec![data.clone(), integer.clone()],
+            vec![SolvePureCallOutput::result(real.clone())],
+            source,
+            |builder, inputs, outputs| {
+                let data = builder.load(inputs[0], source)?;
+                let value = match point_body {
+                    PointBody::Total => {
+                        let first = builder.project_element(data, vec![0], source)?;
+                        builder.unary(SolveUnaryOperator::Abs, first, source)?
+                    }
+                    PointBody::CheckedGather => {
+                        let index = builder.load(inputs[1], source)?;
+                        builder.project_element_dynamic(data, &[index], source)?
+                    }
+                    PointBody::DeviceArithmetic => {
+                        let first = builder.project_element(data, vec![0], source)?;
+                        builder.native(
+                            NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot),
+                            &[first],
+                            source,
+                        )?[0]
+                    }
+                };
+                builder.store(outputs[0], value, source)
+            },
+        )
+        .unwrap();
+    let wrapper = table
+        .add_owner(
+            identity(2),
+            vec![data.clone(), integer],
+            vec![SolvePureCallOutput::result(real.clone())],
+            source,
+            |builder, inputs, outputs| {
+                let data = builder.load(inputs[0], source)?;
+                let index = builder.load(inputs[1], source)?;
+                let result = builder.call(point, &[data, index], source)?;
+                builder.store(outputs[0], result[0], source)
+            },
+        )
+        .unwrap();
+    let result_type = SolveValueType::tensor(real_type, vec![8]).unwrap();
+    let consumer = consumer_width.map(|_| add_consumer(&mut table, &result_type, profile, source));
+    table
+        .add_owner(
+            identity(3),
+            vec![data],
+            vec![SolvePureCallOutput::result(result_type)],
+            source,
+            |builder, inputs, outputs| {
+                let data = builder.load(inputs[0], source)?;
+                let domain = StructuredIndexDomain {
+                    binders: vec![StructuredIndexBinder {
+                        provenance: IndexBinderProvenance::Generated,
+                        id: 0,
+                        display_name: "point".into(),
+                        lower: 1,
+                        upper: 8,
+                        step: 1,
+                    }],
+                };
+                let mapped = builder.map(
+                    domain,
+                    &[data],
+                    real,
+                    source,
+                    |point, captures, binders, out| {
+                        let data = point.load(captures[0], source)?;
+                        let index = point.load(binders[0], source)?;
+                        let value = point.call(wrapper, &[data, index], source)?;
+                        point.store(out, value[0], source)
+                    },
+                )?;
+                let result = if let Some((width, consumer)) = consumer_width.zip(consumer) {
+                    let width = builder.constant(
+                        rumoca_ir_solve::SolveValue::integer(profile, width).unwrap(),
+                        source,
+                    )?;
+                    builder.call(consumer, &[mapped, width], source)?[0]
+                } else {
+                    mapped
+                };
+                builder.store(outputs[0], result, source)
+            },
+        )
+        .unwrap();
+    table.finish()
+}
+
+fn add_consumer(
+    table: &mut SolvePureCallTableBuilder,
+    result_type: &SolveValueType,
+    profile: SolveArithmeticProfile,
+    source: Span,
+) -> SolvePureCallOwnerId {
+    table
+        .add_owner(
+            identity(4),
+            vec![
+                result_type.clone(),
+                SolveValueType::scalar(SolveScalarType::integer(profile)),
+            ],
+            vec![SolvePureCallOutput::result(result_type.clone())],
+            source,
+            |builder, inputs, outputs| {
+                let aggregate = builder.load(inputs[0], source)?;
+                builder.store(outputs[0], aggregate, source)
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn linked_maps_retain_exact_sites_and_require_an_ordered_join_for_faults() {
+    let target = SolveTargetProfile::current_dense_host();
+    for (point, completion) in [
+        (PointBody::Total, SolveMapCompletion::Infallible),
+        (PointBody::CheckedGather, SolveMapCompletion::OrderedFault),
+    ] {
+        let table = table(point, None);
+        let proofs = prove_map_workers(&table, &target);
+        let [proof] = proofs.as_slice() else {
+            panic!("expected one map")
+        };
+        let (owner, enclosing, index) = proof.site();
+        assert_eq!(owner, table.owners()[2].id());
+        assert!(std::ptr::eq(enclosing, table.owners()[2].body()));
+        assert!(
+            !enclosing
+                .independent_passes(index)
+                .unwrap()
+                .admits_scalar_workers()
+        );
+        assert_eq!(proof.domain().scalar_count(), Ok(8));
+        assert_eq!(proof.device_arithmetic(), target.device_arithmetic());
+        assert_eq!(proof.completion(), completion);
+    }
+}
+
+#[test]
+fn native_device_workers_require_the_selected_arithmetic() {
+    let table = table(PointBody::DeviceArithmetic, None);
+    let target = SolveTargetProfile::current_dense_host();
+    assert!(prove_map_workers(&table, &target).is_empty());
+    let mut declaration = serde_json::to_value(target).unwrap();
+    declaration["device_arithmetic"] = serde_json::json!("nvptx-f32");
+    let target: SolveTargetProfile = serde_json::from_value(declaration).unwrap();
+    let proofs = prove_map_workers(&table, &target);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(
+        proofs[0].device_arithmetic(),
+        SolveDeviceArithmetic::NvptxF32
+    );
+    assert_eq!(proofs[0].completion(), SolveMapCompletion::Infallible);
+}
+
+#[test]
+fn binds_only_a_sole_call_consumer_with_the_complete_point_count() {
+    let target = SolveTargetProfile::current_dense_host();
+    let table_with_consumer = table(PointBody::Total, Some(8));
+    let proofs = prove_map_workers(&table_with_consumer, &target);
+    let (_, _, index) = proofs[0].site();
+    assert_eq!(
+        proofs[0].full_domain_consumer(),
+        Some((index + 2, table_with_consumer.owners()[2].id()))
+    );
+
+    let partial_count = table(PointBody::Total, Some(7));
+    assert!(
+        prove_map_workers(&partial_count, &target)[0]
+            .full_domain_consumer()
+            .is_none()
+    );
+}

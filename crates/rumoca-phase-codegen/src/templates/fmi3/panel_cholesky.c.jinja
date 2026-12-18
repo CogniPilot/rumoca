@@ -1,0 +1,204 @@
+#include <math.h>
+#include <string.h>
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+
+#if defined(RMC_GROUPED_PREFIX_AVX)
+static inline double {{ name }}_lane_sum(__m256d value) {
+    const __m128d pairs = _mm_add_pd(_mm256_castpd256_pd128(value), _mm256_extractf128_pd(value, 1));
+    return _mm_cvtsd_f64(_mm_add_sd(pairs, _mm_unpackhi_pd(pairs, pairs)));
+}
+
+#endif
+
+static inline double {{ name }}_dot(const double *a, const double *b, int count) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const int full = count & ~3;
+    double total = 0.0;
+    if (full) {
+#if defined(RMC_GROUPED_PREFIX_AVX)
+        __m256d products = _mm256_mul_pd(_mm256_loadu_pd(a), _mm256_loadu_pd(b));
+        for (int k = 4; k < full; k += 4) {
+            products = _mm256_add_pd(products, _mm256_mul_pd(_mm256_loadu_pd(a+k), _mm256_loadu_pd(b+k)));
+        }
+        total = {{ name }}_lane_sum(products);
+#else
+        double lanes[4];
+        for (int lane = 0; lane < 4; ++lane) {
+            lanes[lane] = a[lane] * b[lane];
+        }
+        for (int k = 4; k < full; k += 4) {
+            for (int lane = 0; lane < 4; ++lane) {
+                lanes[lane] += a[k + lane] * b[k + lane];
+            }
+        }
+        total = (lanes[0] + lanes[2]) + (lanes[1] + lanes[3]);
+#endif
+    }
+    if (full != count) {
+        double tail = a[full] * b[full];
+        for (int k = full + 1; k < count; ++k) tail += a[k] * b[k];
+        total += tail;
+    }
+    return total;
+}
+
+static inline double {{ name }}_panel_prefix(const double *a, const double *b, int start, double entry, int has_entry) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const int full = start & ~3;
+    double total = {{ name }}_dot(a, b, full);
+    if (full != start) {
+        double tail = a[full]*b[full] + a[full+1]*b[full+1];
+        if (has_entry) tail += entry;
+        return total + tail;
+    }
+    return has_entry ? total + entry : total;
+}
+
+static int {{ name }}_factor_column(double *matrix, int n, int column, double floor) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    double *row = matrix + column*n;
+    double pivot = row[column];
+    if (column) pivot -= {{ name }}_dot(row, row, column);
+    const int good = pivot >= floor;
+    row[column] = sqrt(good ? pivot : floor);
+    if (good) {
+        const double inverse = 1.0 / row[column];
+        for (int j = column + 1; j < n; ++j) {
+            double *next = matrix + j*n;
+            double entry = next[column];
+            if (column) entry -= {{ name }}_dot(next, row, column);
+            next[column] = entry * inverse;
+        }
+    } else {
+        for (int j = column + 1; j < n; ++j) matrix[j*n+column] = 0.0;
+    }
+    return !good;
+}
+
+#if defined(RMC_GROUPED_PREFIX_AVX)
+static inline __m256d {{ name }}_lane_sum_rows(__m256d a, __m256d b, __m256d c, __m256d d) {
+    const __m256d ab0 = _mm256_unpacklo_pd(a,b);
+    const __m256d ab1 = _mm256_unpackhi_pd(a,b);
+    const __m256d cd0 = _mm256_unpacklo_pd(c,d);
+    const __m256d cd1 = _mm256_unpackhi_pd(c,d);
+    const __m256d even = _mm256_add_pd(_mm256_permute2f128_pd(ab0,cd0,0x20), _mm256_permute2f128_pd(ab0,cd0,0x31));
+    const __m256d odd = _mm256_add_pd(_mm256_permute2f128_pd(ab1,cd1,0x20), _mm256_permute2f128_pd(ab1,cd1,0x31));
+    return _mm256_add_pd(even, odd);
+}
+
+static inline void {{ name }}_update_four(double *rows[4], const double *p0, const double *p1, int c,
+                               double inv0, double inv1, double couple) {
+    const int full = c & ~3;
+    __m256d dot0 = _mm256_setzero_pd(), dot1 = dot0;
+    if (full) {
+        __m256d s0[4], s1[4];
+        const __m256d first0 = _mm256_loadu_pd(p0), first1 = _mm256_loadu_pd(p1);
+        for (int row = 0; row < 4; ++row) {
+            const __m256d values = _mm256_loadu_pd(rows[row]);
+            s0[row] = _mm256_mul_pd(values, first0);
+            s1[row] = _mm256_mul_pd(values, first1);
+        }
+        for (int k = 4; k < full; k += 4) {
+            const __m256d basis0 = _mm256_loadu_pd(p0+k), basis1 = _mm256_loadu_pd(p1+k);
+            for (int row = 0; row < 4; ++row) {
+                const __m256d values = _mm256_loadu_pd(rows[row]+k);
+                s0[row] = _mm256_add_pd(s0[row], _mm256_mul_pd(values,basis0));
+                s1[row] = _mm256_add_pd(s1[row], _mm256_mul_pd(values,basis1));
+            }
+        }
+        dot0 = {{ name }}_lane_sum_rows(s0[0],s0[1],s0[2],s0[3]);
+        dot1 = {{ name }}_lane_sum_rows(s1[0],s1[1],s1[2],s1[3]);
+    }
+    const __m256d a0 = _mm256_setr_pd(rows[0][c], rows[1][c], rows[2][c], rows[3][c]);
+    const __m256d a1 = _mm256_setr_pd(rows[0][c+1], rows[1][c+1], rows[2][c+1], rows[3][c+1]);
+    __m256d x0, x1;
+    if (c != full) {
+        const __m256d t0 = _mm256_setr_pd(rows[0][full], rows[1][full], rows[2][full], rows[3][full]);
+        const __m256d t1 = _mm256_setr_pd(rows[0][full+1], rows[1][full+1], rows[2][full+1], rows[3][full+1]);
+        const __m256d r0 = _mm256_add_pd(_mm256_mul_pd(t0,_mm256_set1_pd(p0[full])), _mm256_mul_pd(t1,_mm256_set1_pd(p0[full+1])));
+        const __m256d r1 = _mm256_add_pd(_mm256_mul_pd(t0,_mm256_set1_pd(p1[full])), _mm256_mul_pd(t1,_mm256_set1_pd(p1[full+1])));
+        x0 = _mm256_mul_pd(_mm256_sub_pd(a0,_mm256_add_pd(dot0,r0)),_mm256_set1_pd(inv0));
+        x1 = _mm256_sub_pd(a1,_mm256_add_pd(dot1,_mm256_add_pd(r1,_mm256_mul_pd(x0,_mm256_set1_pd(couple)))));
+    } else {
+        x0 = _mm256_mul_pd(_mm256_sub_pd(a0,dot0),_mm256_set1_pd(inv0));
+        x1 = _mm256_sub_pd(a1,_mm256_add_pd(dot1,_mm256_mul_pd(x0,_mm256_set1_pd(couple))));
+    }
+    double o0[4], o1[4];
+    _mm256_storeu_pd(o0,x0);
+    _mm256_storeu_pd(o1,_mm256_mul_pd(x1,_mm256_set1_pd(inv1)));
+    for (int row = 0; row < 4; ++row) {
+        rows[row][c] = o0[row];
+        rows[row][c+1] = o1[row];
+    }
+}
+
+#endif
+
+static int64_t {{ name }}(double* matrix, double floor) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const int n = {{ plan.rows }};
+    int64_t rank = n;
+    for (int c = 0; c + 1 < n; c += 2) {
+        double *p0 = matrix + c*n, *p1 = p0+n;
+        const double pivot0 = p0[c] - {{ name }}_panel_prefix(p0,p0,c,0.0,0);
+        if (pivot0 >= floor) {
+            const double d0 = sqrt(pivot0), inv0 = 1.0/d0;
+            const double coupling = (p1[c] - {{ name }}_panel_prefix(p1,p0,c,0.0,0))*inv0;
+            const double pivot1 = p1[c+1] - {{ name }}_panel_prefix(p1,p1,c,coupling*coupling,1);
+            if (pivot1 >= floor) {
+                p0[c] = d0;
+                p1[c] = coupling;
+                p1[c+1] = sqrt(pivot1);
+                const double inv1 = 1.0/p1[c+1];
+                int row = c + 2;
+#if defined(RMC_GROUPED_PREFIX_AVX)
+                if (c) {
+                    for (; row + 4 <= n; row += 4) {
+                        double *r = matrix + row*n;
+                        double *rows[4] = {r,r+n,r+2*n,r+3*n};
+                        {{ name }}_update_four(rows,p0,p1,c,inv0,inv1,coupling);
+                    }
+                }
+#endif
+                for (; row < n; ++row) {
+                    double *r = matrix + row*n;
+                    const double left = c ? r[c] - {{ name }}_panel_prefix(r,p0,c,0.0,0) : r[c];
+                    const double x0 = left*inv0;
+                    r[c+1] = (r[c+1] - {{ name }}_panel_prefix(r,p1,c,x0*coupling,1))*inv1;
+                    r[c] = x0;
+                }
+                continue;
+            }
+        }
+        rank -= {{ name }}_factor_column(matrix,n,c,floor);
+        rank -= {{ name }}_factor_column(matrix,n,c+1,floor);
+    }
+    if (n % 2) rank -= {{ name }}_factor_column(matrix,n,n-1,floor);
+    return rank;
+}
+
+static RMC_ALWAYS_INLINE int64_t {{ name }}_staged(
+    const double* input, const double* floor_input, double* output
+) {
+    double local_factor[{{ plan.rows * plan.rows }}];
+    double* const matrix = output ? output : local_factor;
+    const double floor = *floor_input;
+    if (matrix != input) memmove(matrix, input, sizeof(local_factor));
+    return {{ name }}(matrix, floor);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

@@ -1345,7 +1345,7 @@ fn simulation_compile_keeps_sibling_namespace_fingerprint_warm_after_subtree_ref
         let server = service.inner();
         {
             let mut session = server.session.write().await;
-            session.replace_parsed_source_set(
+            session.replace_in_memory_source_set(
                 &source_set_id,
                 SourceRootKind::Workspace,
                 parsed.documents,

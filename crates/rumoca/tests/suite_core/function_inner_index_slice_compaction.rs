@@ -123,6 +123,169 @@ fn max_loop_depth(statements: dae::FunctionStatements<'_>) -> usize {
         .unwrap_or(0)
 }
 
+#[test]
+fn a_total_array_definition_inside_a_carried_loop_stays_a_comprehension() {
+    let source = r#"
+function dotRows
+  input Real a[2, 3];
+  input Real b[3];
+  output Real total;
+protected
+  Real scratch[3];
+algorithm
+  total := 0.0;
+  for i in 1:2 loop
+    for j in 1:3 loop
+      scratch[j] := a[i, j] * b[j];
+    end for;
+    total := total + sum(scratch);
+  end for;
+end dotRows;
+
+model NestedArrayDefinition
+  Real state(start = 0.0, fixed = true);
+equation
+  der(state) = dotRows({{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}}, {2.0, 3.0, 4.0});
+end NestedArrayDefinition;
+"#;
+    let compiled = Compiler::new()
+        .model("NestedArrayDefinition")
+        .compile_str(source, "NestedArrayDefinition.mo")
+        .expect("the inner loop defines every scratch element");
+    compiled.dae.inspect(|view| {
+        let function = (0..view.function_count())
+            .filter_map(|index| view.function_id(index).and_then(|id| view.function(id)))
+            .find(|function| function.name().as_str().ends_with("dotRows"))
+            .expect("the constructed function remains visible");
+        assert_eq!(max_loop_depth(function.statements()), 1);
+        let transition = function
+            .statements()
+            .into_iter()
+            .find_map(|statement| match statement {
+                dae::FunctionStatementView::For { statements, .. } => Some(statements),
+                _ => None,
+            })
+            .expect("the sum still owns a carried loop");
+        assert!(transition.into_iter().any(|statement| matches!(
+            statement,
+            dae::FunctionStatementView::Assignment { definition }
+                if view.expression(definition.rhs()).is_some_and(|expression|
+                    matches!(expression.operation(), dae::ExpressionOperation::Comprehension { .. }))
+        )));
+    });
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0).unwrap();
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    assert_eq!(probe.report.derivatives[0].value, 67.0);
+}
+
+#[test]
+fn a_nested_comprehension_reports_the_first_fault_and_returns_no_result() {
+    use rumoca_eval_solve::{TypedProgramEvalError, TypedValue, eval_pure_call_checked};
+    use rumoca_ir_solve::{SolveOperation, SolveValueKind};
+
+    let source = r#"
+function gatherRows
+  input Integer address[2, 3];
+  input Real values[3];
+  output Real total;
+protected
+  Real scratch[3];
+algorithm
+  total := 0.0;
+  for row in 1:2 loop
+    for column in 1:3 loop
+      scratch[column] := values[address[row, column]] * values[column];
+    end for;
+    total := total + sum(scratch);
+  end for;
+end gatherRows;
+
+model NestedArrayFault
+  input Integer address[2, 3] = {{1, 2, 3}, {1, 2, 3}};
+  input Real values[3] = {2.0, 3.0, 4.0};
+  Real state(start = 0.0, fixed = true);
+equation
+  der(state) = gatherRows(address, values);
+end NestedArrayFault;
+"#;
+    let compiled = Compiler::new()
+        .model("NestedArrayFault")
+        .compile_str(source, "NestedArrayFault.mo")
+        .expect("the indexed read retains a runtime bounds check");
+    let lowered =
+        rumoca_phase_solve::lower_solve_model(&compiled.dae, &Default::default(), |_| {}).unwrap();
+    let table = &lowered.model().pure_calls;
+    let [owner] = table.owners() else {
+        panic!("the fixture has one pure call");
+    };
+    assert!(owner.body().operations().iter().any(|operation| matches!(
+        operation.operation(),
+        SolveOperation::Fold { transition, .. }
+            if transition.body().operations().iter().any(|step|
+                matches!(step.operation(), SolveOperation::Map { .. }))
+    )));
+    let values = TypedValue::construct(
+        owner.inputs()[1].clone(),
+        [2.0_f64, 3.0, 4.0]
+            .map(|value| SolveValueKind::Real64(value.to_bits()))
+            .to_vec(),
+    )
+    .unwrap();
+    let evaluate = |address: [i64; 6]| {
+        let indices = TypedValue::construct(
+            owner.inputs()[0].clone(),
+            address.map(SolveValueKind::Integer).to_vec(),
+        )
+        .unwrap();
+        eval_pure_call_checked(table, owner.id(), &[indices, values.clone()])
+    };
+    assert!(matches!(
+        evaluate([1, 2, 3, 1, 6, 5]),
+        Err(TypedProgramEvalError::TensorIndexOutOfBounds { index: 6, .. })
+    ));
+    let result = evaluate([1, 2, 3, 1, 2, 3]).unwrap();
+    assert_eq!(
+        result[0].elements(),
+        &[SolveValueKind::Real64(58.0_f64.to_bits())]
+    );
+}
+
+#[test]
+fn shadowed_loop_binders_do_not_cover_the_whole_array() {
+    let source = r#"
+function updateDiagonal
+  input Real values[2];
+  output Real total;
+protected
+  Real scratch[2, 2];
+algorithm
+  total := 0.0;
+  for step in 1:2 loop
+    scratch := fill(10.0, 2, 2);
+    for j in 1:2 loop
+      for j in 1:2 loop
+        scratch[j, j] := values[j];
+      end for;
+    end for;
+    total := total + sum(scratch);
+  end for;
+end updateDiagonal;
+
+model ShadowedBinders
+  Real state(start = 0.0, fixed = true);
+equation
+  der(state) = updateDiagonal({1.0, 2.0});
+end ShadowedBinders;
+"#;
+    let compiled = Compiler::new()
+        .model("ShadowedBinders")
+        .compile_str(source, "ShadowedBinders.mo")
+        .expect("the two loop indices have distinct scopes");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0).unwrap();
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    assert_eq!(probe.report.derivatives[0].value, 46.0);
+}
+
 /// Refusing the slice rewrite must not cost the function its compact owner.
 ///
 /// The whole point of `compact_function_loops` is that a function loop never

@@ -17,7 +17,7 @@ impl<'program> TypedProgramBuilder<'program> {
         require_provenance(provenance)?;
         let inputs = body
             .inputs()
-            .map(|input| self.native_type(input, provenance))
+            .map(|input| self.native_type(body, input, provenance))
             .collect::<Result<Vec<_>, _>>()?;
         if inputs.len() != operands.len()
             || inputs
@@ -46,7 +46,7 @@ impl<'program> TypedProgramBuilder<'program> {
         let destinations = body
             .outputs()
             .map(|output| {
-                let value_type = self.native_type(output, provenance)?;
+                let value_type = self.native_type(body, output, provenance)?;
                 self.issue_register(value_type, provenance)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -67,6 +67,7 @@ impl<'program> TypedProgramBuilder<'program> {
     /// The value type one catalog argument has under this program's profile.
     fn native_type(
         &self,
+        body: NativeBody,
         argument: NativeArgument,
         provenance: Span,
     ) -> Result<SolveValueType, SolveProgramConstructionError> {
@@ -78,8 +79,17 @@ impl<'program> TypedProgramBuilder<'program> {
             {
                 SolveScalarType::integer(self.arithmetic)
             }
-            // A C `double` is binary64; no other Real format represents it.
-            NativeElement::Real if self.arithmetic.real_format() == SolveRealFormat::Binary64 => {
+            // Native arithmetic declares its typed format. Real results of
+            // the remaining C rows retain their C double representation.
+            NativeElement::Real
+                if match body {
+                    NativeBody::FusedMultiplyAdd => true,
+                    NativeBody::Ptx(_) => {
+                        self.arithmetic.real_format() == SolveRealFormat::Binary32
+                    }
+                    _ => self.arithmetic.real_format() == SolveRealFormat::Binary64,
+                } =>
+            {
                 SolveScalarType::real(self.arithmetic)
             }
             NativeElement::Integer | NativeElement::Real => {

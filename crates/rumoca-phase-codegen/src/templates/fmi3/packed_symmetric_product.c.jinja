@@ -1,0 +1,44 @@
+#include <stdint.h>
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+static void {{ name }}(const double* matrix, const double* vector, double*{% if plan.schedule.kind == "counted" %} restrict{% endif %} result) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+{% if plan.schedule.kind == "expanded" %}
+{% for row in plan.schedule.ordered_rows %}
+{% set index = loop.index0 %}
+    const double x{{ index }} = vector[{{ index }}];
+    double y{{ index }} = matrix[{{ row.diagonal }}] * x{{ index }};
+{% for entry, column in row.descending %}
+    y{{ index }} += matrix[{{ entry }}] * x{{ column }};
+    y{{ column }} += matrix[{{ entry }}] * x{{ index }};
+{% endfor %}
+{% endfor %}
+{% for index in range(plan.rows) %}
+    result[{{ index }}] = y{{ index }};
+{% endfor %}
+{% else %}
+    static const int32_t offsets[] = { {{ plan.schedule.offsets|join(", ") }} };
+    static const int32_t columns[] = { {{ plan.schedule.columns|join(", ") }} };
+    for (int32_t row = 0; row < {{ plan.rows }}; ++row) {
+        const int32_t first = offsets[row];
+        const int32_t diagonal = offsets[row+1] - 1;
+        const double x = vector[row];
+        double sum = matrix[diagonal] * x;
+        for (int32_t entry = diagonal - 1; entry >= first; --entry) {
+            const int32_t column = columns[entry];
+            const double coefficient = matrix[entry];
+            sum += coefficient * vector[column];
+            result[column] += coefficient * x;
+        }
+        result[row] = sum;
+    }
+{% endif %}
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

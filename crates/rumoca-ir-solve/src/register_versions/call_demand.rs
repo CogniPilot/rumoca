@@ -15,7 +15,16 @@ pub struct ScalarCallDemand {
 
 impl ScalarCallDemand {
     pub fn in_program(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
-        let mut calls = Self::value_calls(ops);
+        Self::with_assertion_outputs(ops, |_| true)
+    }
+
+    /// Derive one register-version read mask per value call, seeded with any
+    /// outputs the consuming interface requires independently of reads.
+    pub fn with_assertion_outputs(
+        ops: &[LinearOp],
+        retain_assertions: impl Fn(&LinearOp) -> bool,
+    ) -> BTreeMap<usize, Self> {
+        let mut calls = Self::value_calls(ops, retain_assertions);
         // Observation registers contain compact predicates. They never name
         // the ordinary return leaves of the original function. Preserve all
         // assertion predicates and captures, including forwarded assertions.
@@ -44,7 +53,10 @@ impl ScalarCallDemand {
         calls
     }
 
-    fn value_calls(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
+    fn value_calls(
+        ops: &[LinearOp],
+        retain_assertions: impl Fn(&LinearOp) -> bool,
+    ) -> BTreeMap<usize, Self> {
         let mut calls = BTreeMap::new();
         let mut leaves = BTreeMap::new();
         for (index, op) in ops.iter().enumerate() {
@@ -57,13 +69,19 @@ impl ScalarCallDemand {
                 } => (site.owner(), true, *dst_start, site.outputs()),
                 _ => continue,
             };
-            if outputs.len() < 2 {
+            let retain_assertions = retain_assertions(op);
+            if outputs.len() < 2
+                && (retain_assertions
+                    || !outputs
+                        .iter()
+                        .any(|output| output.assertion_level().is_some()))
+            {
                 continue;
             }
             leaves.insert(index, output_ranges(start as usize, outputs));
             let reads = outputs
                 .iter()
-                .map(|result| result.kind() != SolvePureCallOutputKind::Result)
+                .map(|output| retain_assertions && output.kind() != SolvePureCallOutputKind::Result)
                 .collect();
             calls.insert(
                 index,

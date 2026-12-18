@@ -2,12 +2,15 @@
 use crate::projection::HashMap;
 use std::sync::Arc;
 
-use crate::projection::{FieldPath, FunctionParameterDependency, domain_context::Context};
+use crate::projection::{
+    FieldPath, FunctionParameterDependency, IntegerBinding, domain_context::Context,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::projection) struct Key {
     pub(in crate::projection) activation: crate::projection::Activation,
     pub(in crate::projection) function: u32,
+    pub(in crate::projection) integer_profile: Arc<[IntegerBinding]>,
     pub(in crate::projection) expression: u32,
     pub(in crate::projection) field: Option<FieldPath>,
     pub(in crate::projection) scalar: usize,
@@ -39,6 +42,7 @@ impl Cache {
         let charge = values
             .len()
             .saturating_mul(std::mem::size_of::<FunctionParameterDependency>())
+            .saturating_add(std::mem::size_of_val(key.integer_profile.as_ref()))
             .saturating_add(2 * std::mem::size_of::<Key>() + 64);
         if self.values.len() < 65_536
             && self.retained_charge.saturating_add(charge) <= 64 * 1024 * 1024

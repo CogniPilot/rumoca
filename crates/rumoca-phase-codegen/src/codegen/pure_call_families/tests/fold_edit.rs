@@ -1,11 +1,23 @@
 //! Execute generated C with an incoming array that is also a read-only capture.
 use super::*;
 mod assigned_payloads;
+mod coexisting;
+mod consumed;
+mod cursor;
+mod deferred_seed;
 mod direct;
+mod early_publication;
+mod grouped_prefix;
+mod integer_deployment;
 mod limits;
+mod linked_indices;
 mod matrix_rows;
+mod panel_in_place;
+mod panel_storage;
 mod projection;
+mod retained;
 mod tensor_publication;
+mod zero_storage;
 
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {

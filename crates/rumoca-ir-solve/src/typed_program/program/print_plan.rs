@@ -8,6 +8,7 @@
 //! item naming the audit ledger row that owns its remaining printer decision.
 
 mod fold_edit;
+pub use fold_edit::FoldEdit;
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
@@ -279,6 +280,40 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// Integer fills whose complete body only reads their Real widening.
+    #[must_use]
+    pub fn converted_fills(&self) -> &[usize] {
+        &self.converted_fills
+    }
+
+    /// The checked edit interfaces for every operation with a fold edit.
+    pub fn fold_edit_plans(&self) -> impl Iterator<Item = (usize, &[fold_edit::FoldEdit])> {
+        self.fold_edits
+            .iter()
+            .map(|(&operation, edits)| (operation, edits.as_slice()))
+    }
+
+    /// The original store of a tensor that can publish from stable backing
+    /// storage in the staged output ABI.
+    #[must_use]
+    pub fn staged_tensor_output_store(&self, output: usize) -> Option<usize> {
+        self.tensor_publications
+            .iter()
+            .find_map(|publication| publication.staged_store(output))
+    }
+
+    /// Whether the issued fold plan edits any carry in place.
+    #[must_use]
+    pub fn has_fold_edit(&self, operation: usize) -> bool {
+        self.fold_edits.contains_key(&operation)
+    }
+
+    /// Whether the issued fold plan lowers the continuation to a counted limit.
+    #[must_use]
+    pub fn has_fold_limit(&self, operation: usize) -> bool {
+        self.fold_limits.contains_key(&operation)
+    }
+
     /// For the fold at `operation`, each whole-carry output this plan edits
     /// in place (a Direct fold edit), with the transition-body registers that
     /// keep that carry's storage. A target that runs a fold's transition on
@@ -341,7 +376,7 @@ impl SolvePrintPlan {
             fold_edits: operations
                 .iter()
                 .enumerate()
-                .filter_map(|(i, op)| Some((i, fold_edit::plan(op.operation())?)))
+                .filter_map(|(i, op)| Some((i, fold_edit::plan(op)?)))
                 .collect(),
             fold_limits: operations
                 .iter()

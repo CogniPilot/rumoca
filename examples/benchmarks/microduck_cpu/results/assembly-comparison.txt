@@ -1,0 +1,9 @@
+MuJoCo one rotation, four rows 25 instructions 10 YMM [1, 4, 1] add/mul/sub
+Rumoca one rotation, four rows 23 instructions 10 YMM [1, 4, 1] add/mul/sub
+MuJoCo two rotations, four rows 44 instructions 22 YMM [2, 8, 2] add/mul/sub
+Rumoca two rotations, four rows 41 instructions 22 YMM [2, 8, 2] add/mul/sub
+MuJoCo four-row line search 31 instructions 26 YMM [5, 7, 1] add/mul/sub
+Rumoca four-row line search 29 instructions 26 YMM [5, 7, 1] add/mul/sub
+rank arithmetic before ['memcpy', 'memcpy'] after []
+panel caller before ['memcpy', 'memcpy'] after ['memmove']
+contact caller before ['memcpy', 'memcpy', 'memcpy', 'memcpy', 'memcpy', 'memcpy', 'memcpy'] after ['memcpy', 'memcpy', 'memcpy', 'memcpy', 'memcpy']

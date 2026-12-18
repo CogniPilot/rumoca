@@ -27,6 +27,9 @@ mod assigned;
 mod conditional;
 mod number;
 mod shape;
+mod straight_line;
+
+pub use straight_line::{StraightLineRealResult, project_straight_line_real_result};
 
 use super::{AssertionLowering, ExpansionBudget, ScalarLoweringRefusal};
 use crate::typed_program::element_matches_type;
@@ -90,6 +93,7 @@ pub(super) struct Inliner<'a> {
     budget: &'a mut ExpansionBudget,
     provenance: Option<Span>,
     assertions: AssertionLowering,
+    require_true_assertions: bool,
     named: &'a mut Option<ScalarLoweringRefusal>,
 }
 
@@ -110,6 +114,7 @@ impl<'a> Inliner<'a> {
             budget,
             provenance: None,
             assertions,
+            require_true_assertions: false,
             named,
         }
     }
@@ -240,6 +245,21 @@ impl<'a> Inliner<'a> {
         self.depth += 1;
         let results = self.program(owner.body(), arguments, states, owner.outputs().len());
         self.depth -= 1;
+        if self.require_true_assertions {
+            let (values, _) = results.as_ref()?;
+            owner
+                .outputs()
+                .iter()
+                .zip(values)
+                .all(|(output, value)| {
+                    output.kind() != SolvePureCallOutputKind::AssertionPredicate
+                        || matches!(
+                            value.one(),
+                            Some(Elem::Const(SolveValueKind::Boolean(true)))
+                        )
+                })
+                .then_some(())?;
+        }
         results
     }
 
@@ -391,6 +411,9 @@ impl Frame<'_> {
 
 impl Inliner<'_> {
     fn push(&mut self, op: LinearOp) -> Option<()> {
+        if self.require_true_assertions && !straight_line::arithmetic_only(&op) {
+            return None;
+        }
         self.budget.reserve(1)?;
         self.out.push(op);
         Some(())
@@ -918,7 +941,7 @@ impl Inliner<'_> {
                 runtime_destinations,
             } => {
                 // A forwarded assertion is observed through the typed call.
-                if !assertion_forwarding.is_empty()
+                if (!self.require_true_assertions && !assertion_forwarding.is_empty())
                     || !runtime_arguments.is_empty()
                     || !runtime_destinations.is_empty()
                 {
@@ -946,7 +969,22 @@ impl Inliner<'_> {
             // that has no message value (`publishes`). The body stores each
             // predicate to its output like any other value, so the check
             // itself emits nothing.
-            SolveOperation::CheckAssertion { .. } => Some(()),
+            SolveOperation::CheckAssertion {
+                condition,
+                destinations,
+                ..
+            } => {
+                if self.require_true_assertions
+                    && (!destinations.is_empty()
+                        || !matches!(
+                            frame.read(*condition)?.one()?,
+                            Elem::Const(SolveValueKind::Boolean(true))
+                        ))
+                {
+                    return None;
+                }
+                Some(())
+            }
             SolveOperation::CheckFinite { .. }
             | SolveOperation::LinearSolve { .. }
             | SolveOperation::RuntimeTensor { .. }

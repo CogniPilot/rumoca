@@ -1,0 +1,120 @@
+{%- from "fmi-ordered-arithmetic.c.jinja" import arithmetic -%}
+
+{%- macro rows(second_active, count) %}
+        for (; row <= n - {{ count }}; row += {{ count }}) {
+{%- for lane in range(count) %}
+            double* const element_{{ lane }} = factor + (row + {{ lane }}) * n + column;
+            {{ name }}_cell cell_{{ lane }} =
+                {{ name }}_rotate(element_{{ lane }}[0], work[row + {{ lane }}], first);
+{%- endfor %}
+{%- for lane in range(count) %}
+            element_{{ lane }}[0] = cell_{{ lane }}.factor;
+{%- endfor %}
+{%- if second_active %}
+{%- for lane in range(count) %}
+            cell_{{ lane }} =
+                {{ name }}_rotate(element_{{ lane }}[1], cell_{{ lane }}.vector, second);
+{%- endfor %}
+{%- for lane in range(count) %}
+            element_{{ lane }}[1] = cell_{{ lane }}.factor;
+{%- endfor %}
+{%- endif %}
+{%- for lane in range(count) %}
+            work[row + {{ lane }}] = cell_{{ lane }}.vector;
+{%- endfor %}
+        }
+{%- endmacro %}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+
+typedef struct {
+    double cosine, inverse_cosine, sine, signed_sine;
+} {{ name }}_rotation;
+
+typedef struct {
+    double factor, vector;
+} {{ name }}_cell;
+
+static RMC_ALWAYS_INLINE bool {{ name }}_active(double entry) {
+    bool result;
+{{ arithmetic(plan.arithmetic.active, [["entry"]], ["result"]) }}
+    return result;
+}
+
+static RMC_ALWAYS_INLINE {{ name }}_rotation
+{{ name }}_pivot(double* diagonal, double entry, bool add, int64_t* rank) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    {{ name }}_rotation result;
+    bool accepted;
+{{ arithmetic(plan.arithmetic.pivot, [["*diagonal", "entry", "add"]], ["accepted", "*diagonal", "result.cosine", "result.inverse_cosine", "result.sine", "result.signed_sine"]) }}
+    if (!accepted) --*rank;
+    return result;
+}
+
+static RMC_ALWAYS_INLINE {{ name }}_cell
+{{ name }}_rotate(double factor, double vector, {{ name }}_rotation rotation) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    {{ name }}_cell result;
+{{ arithmetic(plan.arithmetic.row, [["factor", "vector"], ["rotation.cosine", "rotation.inverse_cosine", "rotation.sine", "rotation.signed_sine"]], ["result.factor", "result.vector"]) }}
+    return result;
+}
+
+static int64_t {{ name }}(double* factor, double* work, bool add) {
+    enum { n = {{ plan.rows }} };
+    int64_t rank = n;
+
+    for (int column = 0; column < n; ++column) {
+        const double entry = work[column];
+        if (!{{ name }}_active(entry)) continue;
+        const {{ name }}_rotation first =
+            {{ name }}_pivot(&factor[column * (n + 1)], entry, add, &rank);
+        const int next = column + 1;
+        if (next == n) break;
+
+        double* const leading = factor + next * n + column;
+        const {{ name }}_cell next_cell = {{ name }}_rotate(leading[0], work[next], first);
+        leading[0] = next_cell.factor;
+        work[next] = next_cell.vector;
+
+        int row = next + 1;
+        if (!{{ name }}_active(work[next])) {
+{{ rows(false, plan.row_lanes) }}
+{{ rows(false, 1) }}
+        } else {
+            const {{ name }}_rotation second =
+                {{ name }}_pivot(&leading[1], work[next], add, &rank);
+{{ rows(true, plan.row_lanes) }}
+{{ rows(true, 1) }}
+        }
+        ++column;
+    }
+
+    return rank;
+}
+
+static RMC_ALWAYS_INLINE int64_t {{ name }}_staged(
+    const double* input, const double* vector, const bool* sign, double* output, bool private_result,
+    double* private_work
+) {
+    enum { n = {{ plan.rows }} };
+    double staged[n * n], local_work[n];
+    double* const work = private_work ? private_work : local_work;
+    double* const factor = private_result && output ? output : staged;
+    const bool add = *sign;
+    if (factor != input) memcpy(factor, input, sizeof(staged));
+    if (!private_work) memcpy(local_work, vector, sizeof(local_work));
+    const int64_t rank = {{ name }}(factor, work, add);
+    if (output && !private_result) memcpy(output, factor, sizeof(staged));
+    return rank;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

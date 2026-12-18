@@ -41,9 +41,10 @@ pub use generated::modelica_parser;
 
 pub use components::{ComponentList, TokenList};
 pub use definitions::{BoxedClassDef, Composition, ElementList};
+pub use equations::{ParsedEquation, ParsedEquationBlock, ParsedStatement, ParsedStatementBlock};
 pub use expressions::{
-    ArraySubscripts, BoxedExpression, ExpressionList, FunctionArgumentsTail, FunctionCallArguments,
-    ModificationArg,
+    ArraySubscripts, BoxedExpression, BoxedSubscript, ExpressionList, FunctionArgumentsTail,
+    FunctionCallArguments, ModificationArg, OutputExpressions, PrecedenceExpression,
 };
 pub use sections::{AlgorithmSection, EquationSection};
 
@@ -76,14 +77,14 @@ pub struct SyntaxFile {
 
 #[derive(Debug, Clone)]
 enum CurrentSyntaxTree {
-    Parsed(ast::StoredDefinition),
+    Parsed(Arc<ast::StoredDefinition>),
     Recovered(ast::StoredDefinition),
 }
 
 impl SyntaxFile {
-    pub fn from_parsed(parsed: ast::StoredDefinition) -> Self {
+    pub fn from_parsed(parsed: impl Into<Arc<ast::StoredDefinition>>) -> Self {
         Self {
-            current: CurrentSyntaxTree::Parsed(parsed),
+            current: CurrentSyntaxTree::Parsed(parsed.into()),
             fallback_parsed: None,
             parse_errors: Vec::new(),
             parse_error: None,
@@ -142,17 +143,6 @@ impl SyntaxFile {
             self.fallback_parsed = fallback_parsed;
         }
         self
-    }
-
-    fn into_parsed_result(self) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
-        if self.has_errors() {
-            Err(self.parse_errors)
-        } else {
-            Ok(match self.current {
-                CurrentSyntaxTree::Parsed(parsed) => parsed,
-                CurrentSyntaxTree::Recovered(_) => unreachable!("clean syntax must be parsed"),
-            })
-        }
     }
 }
 
@@ -393,7 +383,8 @@ pub fn parse_to_ast_with_errors(
     source: &str,
     file_name: &str,
 ) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
-    parse_to_syntax(source, file_name).into_parsed_result()
+    parse_once_to_ast(source, file_name)
+        .map_err(|errors| collect_recovered_parse_errors(source, file_name, errors))
 }
 
 /// Parse a Modelica source string under an explicit unknown-string-escape
@@ -430,21 +421,6 @@ pub fn parse_to_syntax(source: &str, file_name: &str) -> SyntaxFile {
 }
 
 const MAX_SEMICOLON_RECOVERY_PASSES: usize = 32;
-
-#[cfg(test)]
-fn parse_to_ast_internal(
-    source: &str,
-    file_name: &str,
-) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
-    match parse_once_to_ast(source, file_name) {
-        Ok(ast) => Ok(ast),
-        Err(initial_errors) => Err(collect_recovered_parse_errors(
-            source,
-            file_name,
-            initial_errors,
-        )),
-    }
-}
 
 fn parse_once_to_ast(
     source: &str,
@@ -1688,7 +1664,7 @@ equation
 end Broken
 "#;
 
-        let result = parse_to_ast_internal(source, "test.mo");
+        let result = parse_to_ast_with_errors(source, "test.mo");
         assert!(result.is_err(), "Expected parse failure");
 
         let errors = result.expect_err("parse should fail");

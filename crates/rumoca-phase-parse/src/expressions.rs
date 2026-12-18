@@ -46,19 +46,48 @@ macro_rules! boxed_expression_payload {
     )*};
 }
 
-boxed_expression_payload!(
-    FunctionArgument,
-    Primary,
-    Factor,
-    Term,
-    ArithmeticExpression,
-    Relation,
-    LogicalFactor,
-    LogicalTerm,
-    LogicalExpression,
-    SimpleExpression,
-    Expression,
-);
+boxed_expression_payload!(FunctionArgument, Expression,);
+
+/// The precedence grammar moves a completed operand through intermediate
+/// productions until a parent actually introduces an operator.
+#[derive(Clone, Debug)]
+pub struct PrecedenceExpression(TakeCell<Box<rumoca_ir_ast::Expression>>);
+
+impl PrecedenceExpression {
+    fn new(expression: rumoca_ir_ast::Expression) -> Self {
+        Self(TakeCell::new(Box::new(expression)))
+    }
+
+    fn take(&self) -> Box<rumoca_ir_ast::Expression> {
+        self.0.take()
+    }
+}
+
+impl TryFrom<&modelica_grammar_trait::Primary> for PrecedenceExpression {
+    type Error = anyhow::Error;
+
+    fn try_from(ast: &modelica_grammar_trait::Primary) -> anyhow::Result<Self> {
+        match ast {
+            modelica_grammar_trait::Primary::ComponentPrimary(comp) => {
+                Ok(Self(TakeCell::new(comp.component_primary.take())))
+            }
+            _ => Ok(Self::new(ast.try_into()?)),
+        }
+    }
+}
+
+fn infix(
+    op: rumoca_core::OpBinary,
+    lhs: Box<rumoca_ir_ast::Expression>,
+    rhs: Box<rumoca_ir_ast::Expression>,
+) -> Box<rumoca_ir_ast::Expression> {
+    Box::new(rumoca_ir_ast::Expression::Binary {
+        op,
+        span: binary_span(&lhs, &rhs),
+        lhs: Arc::from(lhs),
+        rhs: Arc::from(rhs),
+    })
+}
 
 fn empty_expr(span: Span) -> rumoca_ir_ast::Expression {
     rumoca_ir_ast::Expression::Empty { span }
@@ -214,9 +243,10 @@ impl TryFrom<&modelica_grammar_trait::ArraySubscripts> for ArraySubscripts {
     fn try_from(
         ast: &modelica_grammar_trait::ArraySubscripts,
     ) -> std::result::Result<Self, Self::Error> {
-        let mut subscripts = vec![ast.subscript.clone()];
+        let mut subscripts = Vec::with_capacity(1 + ast.array_subscripts_list.len());
+        subscripts.push(*ast.subscript.0.take());
         for subscript in &ast.array_subscripts_list {
-            subscripts.push(subscript.subscript.clone());
+            subscripts.push(*subscript.subscript.0.take());
         }
         Ok(ArraySubscripts {
             subscripts,
@@ -225,18 +255,23 @@ impl TryFrom<&modelica_grammar_trait::ArraySubscripts> for ArraySubscripts {
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::Subscript> for rumoca_ir_ast::Subscript {
+/// Keep array-index expressions off the inline parser stack.
+#[derive(Clone, Debug)]
+pub struct BoxedSubscript(TakeCell<Box<rumoca_ir_ast::Subscript>>);
+
+impl TryFrom<&modelica_grammar_trait::Subscript> for BoxedSubscript {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Subscript) -> std::result::Result<Self, Self::Error> {
-        match ast {
-            modelica_grammar_trait::Subscript::Colon(tok) => Ok(rumoca_ir_ast::Subscript::Range {
-                token: tok.colon.clone().into(),
-            }),
-            modelica_grammar_trait::Subscript::Expression(expr) => Ok(
-                rumoca_ir_ast::Subscript::Expression((*expr.expression).clone()),
-            ),
-        }
+        let subscript = match ast {
+            modelica_grammar_trait::Subscript::Colon(tok) => rumoca_ir_ast::Subscript::Range {
+                token: (&tok.colon).into(),
+            },
+            modelica_grammar_trait::Subscript::Expression(expr) => {
+                rumoca_ir_ast::Subscript::Expression((*expr.expression).clone())
+            }
+        };
+        Ok(Self(TakeCell::new(Box::new(subscript))))
     }
 }
 
@@ -1064,36 +1099,36 @@ impl TryFrom<&modelica_grammar_trait::Argument> for ModificationArg {
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::OutputExpressionList> for ExpressionList {
+/// A tuple or parenthesized expression has no modification flags.
+#[derive(Clone, Debug)]
+pub struct OutputExpressions(TakeCell<Vec<rumoca_ir_ast::Expression>>);
+
+impl OutputExpressions {
+    pub(crate) fn take(&self) -> Vec<rumoca_ir_ast::Expression> {
+        self.0.take()
+    }
+}
+
+impl TryFrom<&modelica_grammar_trait::OutputExpressionList> for OutputExpressions {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::OutputExpressionList,
     ) -> std::result::Result<Self, Self::Error> {
-        let mut v = Vec::new();
+        let mut args = Vec::new();
         if let Some(opt) = &ast.output_expression_list_opt {
-            v.push((*opt.expression).clone());
+            args.push((*opt.expression).clone());
         } else if let Some(first) = ast.output_expression_list_list.first() {
-            v.push(empty_expr(token_span(&first.comma)?));
+            args.push(empty_expr(token_span(&first.comma)?));
         }
         for expr in &ast.output_expression_list_list {
             let output = match &expr.output_expression_list_opt0 {
                 Some(opt) => (*opt.expression).clone(),
                 None => empty_expr(token_span(&expr.comma)?),
             };
-            v.push(output);
+            args.push(output);
         }
-        let each_flags = vec![false; v.len()];
-        let final_flags = vec![false; v.len()];
-        let redeclare_flags = vec![false; v.len()];
-        let replaceable_flags = vec![false; v.len()];
-        Ok(ExpressionList {
-            args: v,
-            each_flags,
-            final_flags,
-            redeclare_flags,
-            replaceable_flags,
-        })
+        Ok(Self(TakeCell::new(args)))
     }
 }
 
@@ -1186,21 +1221,14 @@ fn convert_output_primary(
     primary: &modelica_grammar_trait::OutputPrimary,
 ) -> Result<rumoca_ir_ast::Expression, anyhow::Error> {
     let span = merge_spans(token_span(&primary.l_paren)?, token_span(&primary.r_paren)?);
-    let base = if primary.output_expression_list.args.len() > 1 {
-        // Multiple outputs like (a, b) = func() - create a Tuple
-        rumoca_ir_ast::Expression::Tuple {
+    let mut elements = primary.output_expression_list.take();
+    let base = match elements.len() {
+        0 => empty_expr(span),
+        1 => rumoca_ir_ast::Expression::Parenthesized {
             span,
-            elements: primary.output_expression_list.args.clone(),
-        }
-    } else if primary.output_expression_list.args.len() == 1 {
-        // Single expression in parentheses - preserve with Parenthesized wrapper
-        rumoca_ir_ast::Expression::Parenthesized {
-            span,
-            inner: Arc::new(primary.output_expression_list.args[0].clone()),
-        }
-    } else {
-        // Empty parentheses - return Empty expression
-        empty_expr(span)
+            inner: Arc::new(elements.pop().unwrap()),
+        },
+        _ => rumoca_ir_ast::Expression::Tuple { span, elements },
     };
 
     if let Some(opt) = &primary.output_primary_opt {
@@ -1290,40 +1318,40 @@ fn convert_unsigned_number(
     }
 }
 
+impl TryFrom<&modelica_grammar_trait::ComponentPrimary> for PrecedenceExpression {
+    type Error = anyhow::Error;
+
+    fn try_from(primary: &modelica_grammar_trait::ComponentPrimary) -> anyhow::Result<Self> {
+        let Some(args) = &primary.component_primary_opt else {
+            return Ok(Self::new(rumoca_ir_ast::Expression::ComponentReference(
+                primary.component_reference.clone(),
+            )));
+        };
+        let comp = primary.component_reference.clone();
+        let func_call = rumoca_ir_ast::Expression::FunctionCall {
+            span: parsed_call_span(&comp, &args.function_call_args),
+            comp,
+            args: args.function_call_args.args.clone(),
+            is_partial_application: false,
+        };
+        Ok(Self::new(match &args.component_primary_opt0 {
+            Some(subs) => rumoca_ir_ast::Expression::ArrayIndex {
+                span: merge_spans(func_call.span(), subs.array_subscripts.delimiter_span),
+                base: Arc::new(func_call),
+                subscripts: subs.array_subscripts.subscripts.clone(),
+            },
+            None => func_call,
+        }))
+    }
+}
+
 impl TryFrom<&modelica_grammar_trait::Primary> for rumoca_ir_ast::Expression {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Primary) -> std::result::Result<Self, Self::Error> {
         match &ast {
             modelica_grammar_trait::Primary::ComponentPrimary(comp) => {
-                match &comp.component_primary.component_primary_opt {
-                    Some(args) => {
-                        // Function call: f(x) or f(x)[i]
-                        let comp_ref = comp.component_primary.component_reference.clone();
-                        let args_vec = args.function_call_args.args.clone();
-                        let func_call = rumoca_ir_ast::Expression::FunctionCall {
-                            span: parsed_call_span(&comp_ref, &args.function_call_args),
-                            comp: comp_ref,
-                            args: args_vec,
-                            is_partial_application: false,
-                        };
-                        // Check for optional subscripts: f(x)[i]
-                        match &args.component_primary_opt0 {
-                            Some(subs) => Ok(rumoca_ir_ast::Expression::ArrayIndex {
-                                span: merge_spans(
-                                    func_call.span(),
-                                    subs.array_subscripts.delimiter_span,
-                                ),
-                                base: Arc::new(func_call),
-                                subscripts: subs.array_subscripts.subscripts.clone(),
-                            }),
-                            None => Ok(func_call),
-                        }
-                    }
-                    None => Ok(rumoca_ir_ast::Expression::ComponentReference(
-                        comp.component_primary.component_reference.clone(),
-                    )),
-                }
+                Ok(*comp.component_primary.take())
             }
             modelica_grammar_trait::Primary::UnsignedNumber(unsigned_num) => {
                 convert_unsigned_number(&unsigned_num.unsigned_number)
@@ -1386,225 +1414,170 @@ impl TryFrom<&modelica_grammar_trait::Primary> for rumoca_ir_ast::Expression {
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::Factor> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::Factor> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Factor) -> std::result::Result<Self, Self::Error> {
-        if ast.factor_list.is_empty() {
-            Ok((*ast.primary).clone())
-        } else if ast.factor_list.len() > 1 {
+        let value = match ast.factor_list.as_slice() {
+            [] => ast.primary.take(),
+            [power] => {
+                let op = match &*power.factor_list_group {
+                    modelica_grammar_trait::FactorListGroup::Circumflex(_) => {
+                        rumoca_core::OpBinary::Exp
+                    }
+                    modelica_grammar_trait::FactorListGroup::DotCircumflex(_) => {
+                        rumoca_core::OpBinary::ExpElem
+                    }
+                };
+                infix(op, ast.primary.take(), power.primary.take())
+            }
             // Modelica's factor grammar permits at most one exponentiation
             // operator.  The recovery grammar is more permissive, so reject
             // the extra operators here instead of silently dropping them.
-            Err(anyhow::anyhow!(
-                "multiple exponentiation operators require explicit parentheses"
-            ))
-        } else {
-            let op = match &*ast.factor_list[0].factor_list_group {
-                modelica_grammar_trait::FactorListGroup::Circumflex(_) => {
-                    rumoca_core::OpBinary::Exp
-                }
-                modelica_grammar_trait::FactorListGroup::DotCircumflex(_) => {
-                    rumoca_core::OpBinary::ExpElem
-                }
-            };
-            let rhs = (*ast.factor_list[0].primary).clone();
-            Ok(rumoca_ir_ast::Expression::Binary {
-                op,
-                span: binary_span(&ast.primary, &rhs),
-                lhs: Arc::new((*ast.primary).clone()),
-                rhs: Arc::new(rhs),
-            })
-        }
+            _ => anyhow::bail!("multiple exponentiation operators require explicit parentheses"),
+        };
+        Ok(Self(TakeCell::new(value)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::Term> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::Term> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Term) -> std::result::Result<Self, Self::Error> {
-        if ast.term_list.is_empty() {
-            return Ok((*ast.factor).clone());
-        }
-        let mut lhs = (*ast.factor).clone();
+        let mut lhs = ast.factor.take();
         for factor in &ast.term_list {
-            let rhs = (*factor.factor).clone();
-            let span = binary_span(&lhs, &rhs);
-            lhs = rumoca_ir_ast::Expression::Binary {
-                span,
-                lhs: Arc::new(lhs),
-                op: mul_op_to_binary(&factor.mul_operator),
-                rhs: Arc::new(rhs),
-            };
+            lhs = infix(
+                mul_op_to_binary(&factor.mul_operator),
+                lhs,
+                factor.factor.take(),
+            );
         }
-        Ok(lhs)
+        Ok(Self(TakeCell::new(lhs)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::ArithmeticExpression> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::ArithmeticExpression> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::ArithmeticExpression,
     ) -> std::result::Result<Self, Self::Error> {
+        let term = ast.term.take();
         let mut lhs = match &ast.arithmetic_expression_opt {
-            Some(opt) => rumoca_ir_ast::Expression::Unary {
+            Some(opt) => Box::new(rumoca_ir_ast::Expression::Unary {
                 op: add_op_to_unary(&opt.add_operator),
-                span: merge_spans(add_op_span(&opt.add_operator)?, ast.term.span()),
-                rhs: Arc::new((*ast.term).clone()),
-            },
-            None => (*ast.term).clone(),
+                span: merge_spans(add_op_span(&opt.add_operator)?, term.span()),
+                rhs: Arc::from(term),
+            }),
+            None => term,
         };
 
-        // if has term list, process expressions
         for term in &ast.arithmetic_expression_list {
-            let rhs = (*term.term).clone();
-            let span = binary_span(&lhs, &rhs);
-            lhs = rumoca_ir_ast::Expression::Binary {
-                span,
-                lhs: Arc::new(lhs),
-                op: add_op_to_binary(&term.add_operator),
-                rhs: Arc::new(rhs),
-            };
+            lhs = infix(add_op_to_binary(&term.add_operator), lhs, term.term.take());
         }
-        Ok(lhs)
+        Ok(Self(TakeCell::new(lhs)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::Relation> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::Relation> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Relation) -> std::result::Result<Self, Self::Error> {
-        match &ast.relation_opt {
+        let lhs = ast.arithmetic_expression.take();
+        let value = match &ast.relation_opt {
             Some(relation) => {
-                let rhs = (*relation.arithmetic_expression).clone();
-                Ok(rumoca_ir_ast::Expression::Binary {
-                    span: binary_span(&ast.arithmetic_expression, &rhs),
-                    lhs: Arc::new((*ast.arithmetic_expression).clone()),
-                    op: match &*relation.relational_operator {
-                        modelica_grammar_trait::RelationalOperator::EquEqu(_) => {
-                            rumoca_core::OpBinary::Eq
-                        }
-                        modelica_grammar_trait::RelationalOperator::GT(_) => {
-                            rumoca_core::OpBinary::Gt
-                        }
-                        modelica_grammar_trait::RelationalOperator::LT(_) => {
-                            rumoca_core::OpBinary::Lt
-                        }
-                        modelica_grammar_trait::RelationalOperator::GTEqu(_) => {
-                            rumoca_core::OpBinary::Ge
-                        }
-                        modelica_grammar_trait::RelationalOperator::LTEqu(_) => {
-                            rumoca_core::OpBinary::Le
-                        }
-                        modelica_grammar_trait::RelationalOperator::LTGT(_) => {
-                            rumoca_core::OpBinary::Neq
-                        }
-                    },
-                    rhs: Arc::new(rhs),
-                })
+                let op = match &*relation.relational_operator {
+                    modelica_grammar_trait::RelationalOperator::EquEqu(_) => {
+                        rumoca_core::OpBinary::Eq
+                    }
+                    modelica_grammar_trait::RelationalOperator::GT(_) => rumoca_core::OpBinary::Gt,
+                    modelica_grammar_trait::RelationalOperator::LT(_) => rumoca_core::OpBinary::Lt,
+                    modelica_grammar_trait::RelationalOperator::GTEqu(_) => {
+                        rumoca_core::OpBinary::Ge
+                    }
+                    modelica_grammar_trait::RelationalOperator::LTEqu(_) => {
+                        rumoca_core::OpBinary::Le
+                    }
+                    modelica_grammar_trait::RelationalOperator::LTGT(_) => {
+                        rumoca_core::OpBinary::Neq
+                    }
+                };
+                infix(op, lhs, relation.arithmetic_expression.take())
             }
-            None => Ok((*ast.arithmetic_expression).clone()),
-        }
+            None => lhs,
+        };
+        Ok(Self(TakeCell::new(value)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::LogicalFactor> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::LogicalFactor> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::LogicalFactor,
     ) -> std::result::Result<Self, Self::Error> {
-        match &ast.logical_factor_opt {
-            Some(opt) => Ok(rumoca_ir_ast::Expression::Unary {
+        let relation = ast.relation.take();
+        let value = match &ast.logical_factor_opt {
+            Some(opt) => Box::new(rumoca_ir_ast::Expression::Unary {
                 op: rumoca_core::OpUnary::Not,
-                span: merge_spans(
-                    token_span(&opt.not.not.clone().into())?,
-                    ast.relation.span(),
-                ),
-                rhs: Arc::new((*ast.relation).clone()),
+                span: merge_spans(token_span(&opt.not.not)?, relation.span()),
+                rhs: Arc::from(relation),
             }),
-            None => Ok((*ast.relation).clone()),
-        }
+            None => relation,
+        };
+        Ok(Self(TakeCell::new(value)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::LogicalTerm> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::LogicalTerm> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::LogicalTerm,
     ) -> std::result::Result<Self, Self::Error> {
-        if ast.logical_term_list.is_empty() {
-            Ok((*ast.logical_factor).clone())
-        } else {
-            let mut lhs = (*ast.logical_factor).clone();
-            for term in &ast.logical_term_list {
-                let rhs = (*term.logical_factor).clone();
-                let span = binary_span(&lhs, &rhs);
-                lhs = rumoca_ir_ast::Expression::Binary {
-                    span,
-                    lhs: Arc::new(lhs),
-                    op: rumoca_core::OpBinary::And,
-                    rhs: Arc::new(rhs),
-                };
-            }
-            Ok(lhs)
+        let mut lhs = ast.logical_factor.take();
+        for term in &ast.logical_term_list {
+            lhs = infix(rumoca_core::OpBinary::And, lhs, term.logical_factor.take());
         }
+        Ok(Self(TakeCell::new(lhs)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::LogicalExpression> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::LogicalExpression> for PrecedenceExpression {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::LogicalExpression,
     ) -> std::result::Result<Self, Self::Error> {
-        if ast.logical_expression_list.is_empty() {
-            Ok((*ast.logical_term).clone())
-        } else {
-            let mut lhs = (*ast.logical_term).clone();
-            for term in &ast.logical_expression_list {
-                let rhs = (*term.logical_term).clone();
-                let span = binary_span(&lhs, &rhs);
-                lhs = rumoca_ir_ast::Expression::Binary {
-                    span,
-                    lhs: Arc::new(lhs),
-                    op: rumoca_core::OpBinary::Or,
-                    rhs: Arc::new(rhs),
-                };
-            }
-            Ok(lhs)
+        let mut lhs = ast.logical_term.take();
+        for term in &ast.logical_expression_list {
+            lhs = infix(rumoca_core::OpBinary::Or, lhs, term.logical_term.take());
         }
+        Ok(Self(TakeCell::new(lhs)))
     }
 }
 
-impl TryFrom<&modelica_grammar_trait::SimpleExpression> for rumoca_ir_ast::Expression {
+impl TryFrom<&modelica_grammar_trait::SimpleExpression> for BoxedExpression {
     type Error = anyhow::Error;
 
     fn try_from(
         ast: &modelica_grammar_trait::SimpleExpression,
     ) -> std::result::Result<Self, Self::Error> {
-        match &ast.simple_expression_opt {
-            Some(opt) => match &opt.simple_expression_opt0 {
-                Some(opt0) => Ok(rumoca_ir_ast::Expression::Range {
-                    span: merge_spans(
-                        ast.logical_expression.span(),
-                        opt0.logical_expression.span(),
-                    ),
-                    start: Arc::new((*ast.logical_expression).clone()),
-                    step: Some(Arc::new((*opt.logical_expression).clone())),
-                    end: Arc::new((*opt0.logical_expression).clone()),
-                }),
-                None => Ok(rumoca_ir_ast::Expression::Range {
-                    span: merge_spans(ast.logical_expression.span(), opt.logical_expression.span()),
-                    start: Arc::new((*ast.logical_expression).clone()),
-                    step: None,
-                    end: Arc::new((*opt.logical_expression).clone()),
-                }),
-            },
-            None => Ok((*ast.logical_expression).clone()),
-        }
+        let start = ast.logical_expression.take();
+        let Some(range) = &ast.simple_expression_opt else {
+            return Ok(Self(start));
+        };
+        let first = range.logical_expression.take();
+        let (step, end) = match &range.simple_expression_opt0 {
+            Some(tail) => (Some(Arc::from(first)), tail.logical_expression.take()),
+            None => (None, first),
+        };
+        Ok(Self(Box::new(rumoca_ir_ast::Expression::Range {
+            span: merge_spans(start.span(), end.span()),
+            start: Arc::from(start),
+            step,
+            end: Arc::from(end),
+        })))
     }
 }
 

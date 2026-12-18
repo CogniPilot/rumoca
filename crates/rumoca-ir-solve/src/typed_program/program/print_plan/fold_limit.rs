@@ -1,5 +1,7 @@
 //! Turn a checked monotone continuation into the limit of a counted loop.
 
+mod span;
+
 use rumoca_core::StructuredIndexBinder;
 use serde::Serialize;
 
@@ -9,10 +11,11 @@ use super::super::{
 };
 use crate::{SolveIntegerDomain, SolveScalarType, SolveValueKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct FoldLimit {
     /// A representable one-past value for the static domain.
     end: i64,
+    span: Option<span::CursorSpan>,
     comparison: Compare,
     bound: Bound,
     guard: Option<usize>,
@@ -42,6 +45,7 @@ impl FoldLimit {
         let Op::Fold {
             domain,
             initial,
+            transition,
             captures,
             continuation: Some(predicate),
             ..
@@ -59,7 +63,20 @@ impl FoldLimit {
             captures,
             first,
         };
-        let (comparison, bound, guard) = proof.limit()?;
+        let (comparison, bound, guard, input) = proof.limit()?;
+        let span = if input == first + captures.len() {
+            None
+        } else {
+            if input >= first || axis.lower != 1 || axis.step != 1 || comparison != Compare::Less {
+                return None;
+            }
+            let step = Predicate {
+                body: transition.body(),
+                captures,
+                first,
+            };
+            Some(step.span(input)?)
+        };
         let ends_loop = if axis.step > 0 {
             matches!(comparison, Compare::Less | Compare::LessEqual)
         } else {
@@ -67,6 +84,7 @@ impl FoldLimit {
         };
         ends_loop.then_some(Self {
             end,
+            span,
             comparison,
             bound,
             guard,
@@ -108,7 +126,7 @@ struct Predicate<'a> {
 }
 
 impl Predicate<'_> {
-    fn limit(&self) -> Option<(Compare, Bound, Option<usize>)> {
+    fn limit(&self) -> Option<(Compare, Bound, Option<usize>, usize)> {
         let (store, operations) = self.body.operations().split_last()?;
         let Op::Store { slot, source } = store.operation() else {
             return None;
@@ -135,11 +153,11 @@ impl Predicate<'_> {
             }
         }
         let (test, guard) = self.test(*source)?;
-        let (comparison, bound) = self.comparison(test)?;
+        let (comparison, bound, input) = self.comparison(test)?;
         // The adjustment, even under an eager Select, can fail. Refuse any
         // extra arithmetic, including arithmetic whose result is unread.
         (adjustments == usize::from(bound.adjustment.is_some()))
-            .then_some((comparison, bound, guard))
+            .then_some((comparison, bound, guard, input))
     }
 
     fn test(&self, source: Register) -> Option<(Register, Option<usize>)> {
@@ -157,20 +175,21 @@ impl Predicate<'_> {
         }
     }
 
-    fn comparison(&self, test: Register) -> Option<(Compare, Bound)> {
+    fn comparison(&self, test: Register) -> Option<(Compare, Bound, usize)> {
         let Op::Compare {
             operator, lhs, rhs, ..
         } = self.definition(test)?
         else {
             return None;
         };
-        let binder = self.first + self.captures.len();
-        if self.loaded_input(*lhs) == Some(binder) {
-            Some((*operator, self.bound(*rhs)?))
-        } else if self.loaded_input(*rhs) == Some(binder) {
-            Some((reverse(*operator), self.bound(*lhs)?))
+        let varying = |r| {
+            self.loaded_input(r)
+                .filter(|&i| i < self.first || i == self.first + self.captures.len())
+        };
+        if let Some(input) = varying(*lhs) {
+            Some((*operator, self.bound(*rhs)?, input))
         } else {
-            None
+            Some((reverse(*operator), self.bound(*lhs)?, varying(*rhs)?))
         }
     }
 

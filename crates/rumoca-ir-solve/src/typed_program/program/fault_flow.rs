@@ -10,6 +10,8 @@
 //! pruning pass reads the stored classes, so "pure and cannot fault" has one
 //! definition.
 
+mod calls;
+
 use super::{
     LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveConditionalArm,
     SolveFiniteCheck, SolveOperation, SolveProgramRegion, SolveRegisterId, SolveScalarType,
@@ -48,7 +50,18 @@ impl FaultFlow {
         slots: &[SolveSlot],
         inputs: &[Interval],
     ) -> Self {
+        Self::linked(operations, register_types, slots, inputs, None)
+    }
+
+    fn linked(
+        operations: &[SolveSpannedOperation],
+        register_types: &[SolveValueType],
+        slots: &[SolveSlot],
+        inputs: &[Interval],
+        calls: Option<&crate::SolvePureCallTable>,
+    ) -> Self {
         let mut flow = Analysis {
+            calls,
             register_types,
             slots,
             intervals: vec![None; register_types.len()],
@@ -121,10 +134,37 @@ impl FaultFlow {
 /// [`super::TypedProgram::integer_intervals`]).
 #[derive(Debug, Clone, Copy)]
 pub struct SolveIntegerIntervals<'a> {
+    pub(super) body: &'a super::TypedProgram,
     pub(super) flow: &'a FaultFlow,
 }
 
 impl<'a> SolveIntegerIntervals<'a> {
+    /// The exact program or region whose entry facts this view carries.
+    #[must_use]
+    pub const fn program(self) -> &'a super::TypedProgram {
+        self.body
+    }
+
+    /// The operation's fault class under the captures and binders on entry.
+    #[must_use]
+    pub fn fault_class(self, operation: usize) -> Option<FaultClass> {
+        self.flow.classes().get(operation).copied()
+    }
+
+    /// Child regions paired with the construction facts at their entries.
+    #[must_use]
+    pub fn regions(self, operation: usize) -> Option<impl Iterator<Item = Self> + 'a> {
+        let op = self.body.operations().get(operation)?.operation();
+        let bodies = crate::typed_program::target_admission::regions(op);
+        let flows = self.flow.regions(operation);
+        (bodies.len() == flows.len()).then(move || {
+            bodies
+                .into_iter()
+                .zip(flows)
+                .map(|(body, flow)| Self { body, flow })
+        })
+    }
+
     /// The interval of `register`, when one is proven.
     #[must_use]
     pub fn register(self, register: SolveRegisterId) -> Option<SolveIntegerInterval> {
@@ -139,8 +179,9 @@ impl<'a> SolveIntegerIntervals<'a> {
     /// The zero-based axes guaranteed inside the tensor by this entered
     /// region. Each dynamic subscript is a one-based Modelica coordinate.
     #[must_use]
-    pub fn proven_subscript_axes(self, program: &super::TypedProgram, index: usize) -> Vec<usize> {
+    pub fn proven_subscript_axes(self, index: usize) -> Vec<usize> {
         use SolveOperation as O;
+        let program = self.body;
         let Some(operation) = program.operations().get(index) else {
             return vec![];
         };
@@ -179,10 +220,10 @@ impl<'a> SolveIntegerIntervals<'a> {
     /// assertion its message 0.
     #[must_use]
     pub fn region(self, operation: usize, index: usize) -> Option<Self> {
-        self.flow
-            .regions(operation)
-            .get(index)
-            .map(|flow| Self { flow })
+        let flow = self.flow.regions(operation).get(index)?;
+        let op = self.body.operations().get(operation)?.operation();
+        let body = *crate::typed_program::target_admission::regions(op).get(index)?;
+        Some(Self { body, flow })
     }
 }
 
@@ -226,6 +267,7 @@ struct RegionFacts {
 }
 
 struct Analysis<'a> {
+    calls: Option<&'a crate::SolvePureCallTable>,
     register_types: &'a [SolveValueType],
     slots: &'a [SolveSlot],
     intervals: Vec<Interval>,
@@ -284,17 +326,25 @@ impl Analysis<'_> {
                 // The early-exit predicate is entered like the transition.
                 let predicate = continuation.as_deref().map(|predicate| {
                     self.region(initial.len(), captures, &domain.binders, predicate)
-                        .flow
                 });
+                let class = match &predicate {
+                    None if state_captures.is_empty() => region.class,
+                    Some(predicate)
+                        if state_captures.is_empty()
+                            && region.class.is_prunable()
+                            && predicate.class.is_prunable() =>
+                    {
+                        FaultClass::CannotFault
+                    }
+                    _ => FaultClass::HasEffect,
+                };
                 Facts {
-                    class: if state_captures.is_empty() && continuation.is_none() {
-                        region.class
-                    } else {
-                        FaultClass::HasEffect
-                    },
+                    class,
                     lanes: LaneExactness::PassOrdered,
                     pass_lanes: Some(region.lanes),
-                    regions: std::iter::once(region.flow).chain(predicate).collect(),
+                    regions: std::iter::once(region.flow)
+                        .chain(predicate.map(|facts| facts.flow))
+                        .collect(),
                 }
             }
             O::Conditional {
@@ -364,6 +414,7 @@ impl Analysis<'_> {
     /// The class of an operation that has no region of its own to analyse.
     fn leaf_class(&mut self, operation: &SolveOperation) -> FaultClass {
         use SolveOperation as O;
+        self.transfer_call(operation);
         transfer_integer_intervals(
             operation,
             self.register_types,
@@ -429,6 +480,10 @@ impl Analysis<'_> {
             | O::UpdateElement {
                 aggregate, indices, ..
             } => self.subscript(*aggregate, indices),
+            O::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                ..
+            } => FaultClass::CannotFault,
             O::LinearSolve { .. } => FaultClass::MayFault(FaultKind::SingularSystem),
             _ => FaultClass::HasEffect,
         }
@@ -487,7 +542,11 @@ impl Analysis<'_> {
             O::ProjectElement { .. }
             | O::ProjectElementDynamic { .. }
             | O::SelectElement { .. }
-            | O::UpdateElement { .. } => cannot_fault,
+            | O::UpdateElement { .. }
+            | O::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                ..
+            } => cannot_fault,
             _ => false,
         };
         if exact {
@@ -548,11 +607,12 @@ impl Analysis<'_> {
                 _ => None,
             });
         }
-        let flow = FaultFlow::of(
+        let flow = FaultFlow::linked(
             body.operations(),
             body.register_types(),
             body.slots(),
             &intervals,
+            self.calls,
         );
         RegionFacts {
             class: flow.region_class(body.operations(), body.slots()),
@@ -613,6 +673,7 @@ pub(crate) fn mapped_points_bounded(
         });
     }
     let mut flow = Analysis {
+        calls: None,
         register_types: body.register_types(),
         slots: body.slots(),
         intervals: vec![None; body.register_types().len()],

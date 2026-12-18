@@ -1,12 +1,15 @@
-//! Native DAE compilation reuses the resolution's source selection between processes.
+//! Native compilation reuses the resolution's source selection between processes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rumoca_compile::compile::Session;
-use rumoca_compile::source_roots::StrictSourceCache;
+use rumoca_compile::parsing::collect_compile_unit_source_files;
+use rumoca_compile::source_roots::{StrictSourceCache, StrictSourceSelection};
 
-use super::{Compiler, DaeCompilationResult, local_compile_unit_siblings, report_compile_warnings};
+use crate::error::CompilerError;
+
+use super::{Compiler, report_compile_warnings};
 
 pub(super) struct StrictSourceInputs {
     pub(super) cache: StrictSourceCache,
@@ -55,24 +58,55 @@ impl Compiler {
         Some(StrictSourceInputs { cache, local })
     }
 
-    pub(super) fn replay_strict_sources(
+    pub(super) fn replay_strict_sources<T>(
         &self,
         inputs: &StrictSourceInputs,
         model_name: &str,
-    ) -> Option<Box<DaeCompilationResult>> {
+        compile: impl FnOnce(&mut Session, &str, StrictSourceSelection) -> Option<T>,
+    ) -> Option<T> {
         let mut session = Session::new(self.session_config());
         let selection = inputs.cache.restore(&mut session, &inputs.local).ok()?;
         let file_count = selection.file_count();
-        let result = session.compile_dae_from_source_selection(model_name, selection)?;
+        let result = compile(&mut session, model_name, selection)?;
         self.log_verbose(format!(
             "[rumoca] Reused strict source closure: {file_count} files"
         ));
         report_compile_warnings(&mut session, model_name);
         Some(result)
     }
+
+    pub(super) fn publish_strict_sources(
+        &self,
+        inputs: Option<&StrictSourceInputs>,
+        session: &mut Session,
+        source: &str,
+        file_name: &str,
+        model_name: &str,
+    ) {
+        if let Some(inputs) = inputs
+            && let Some(selection) = session.strict_compile_source_selection(model_name)
+            && let Some(checked) = self.strict_source_inputs(source, file_name, model_name)
+        {
+            let _ = inputs.cache.publish(&checked.cache, &selection);
+        }
+    }
 }
 
 fn file_belongs_to_root(file: &Path, roots: &[PathBuf]) -> bool {
     file.canonicalize()
         .map_or(true, |file| roots.iter().any(|root| file.starts_with(root)))
+}
+
+pub(super) fn local_compile_unit_siblings(path: &Path) -> Result<Vec<PathBuf>, CompilerError> {
+    let files = collect_compile_unit_source_files(path)
+        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
+    // Directory walks can spell the requested file differently (`./Solo.mo`
+    // versus `Solo.mo`). The requested file registers exactly once.
+    let canonical = path.canonicalize().ok();
+    Ok(files
+        .into_iter()
+        .filter(|sibling| {
+            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
+        })
+        .collect())
 }

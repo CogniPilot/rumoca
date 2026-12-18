@@ -7,6 +7,11 @@
 // SPEC_0021 file-size exception - split plan: extract the Solve program validation and invariant checks into ir-solve/src/program_checks.rs, leaving this file as the module facade and re-exports; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 
 mod affinity;
+mod ancestry_elimination;
+pub use ancestry_elimination::{
+    AncestryChain, AncestryElimination, AncestryRankUpdates, AncestryRootFront,
+    EliminationContribution,
+};
 mod assertion_observation;
 mod cartesian_pairs;
 mod geometric_step;
@@ -67,6 +72,8 @@ mod static_parameters;
 mod storage_run_index;
 mod tangent_lanes;
 mod tangent_workspace;
+#[cfg(test)]
+mod test_fixtures;
 mod typed_program;
 mod variable_bounds;
 mod visible;
@@ -923,28 +930,7 @@ pub use structural_pattern::{
 };
 
 #[cfg(test)]
-pub(crate) fn fixture_pattern(rows: usize, columns: usize, diagonal: bool) -> StructuralPattern {
-    let dependencies = (0..rows)
-        .map(|row| {
-            if diagonal {
-                (row < columns).then_some(row).into_iter().collect()
-            } else {
-                (0..columns).collect()
-            }
-        })
-        .collect::<Vec<_>>();
-    let provenance = PatternProvenance::derived(
-        PatternDerivation::TensorOperand,
-        Span::from_offsets(
-            SourceId::from_source_name("solve_ir_pattern_fixture.mo"),
-            0,
-            1,
-        ),
-    )
-    .expect("fixture provenance");
-    StructuralPattern::from_row_dependencies(rows, columns, &dependencies, provenance)
-        .expect("fixture pattern")
-}
+pub(crate) use test_fixtures::fixture_pattern;
 
 mod solver_views;
 mod tensor;
@@ -1174,20 +1160,6 @@ impl SolveProblem {
     /// Validate the complete finalized Solve-IR stage contract.
     pub fn validate(&self) -> Result<(), SolveProblemShapeContractError> {
         self.validate_shape_contract()
-    }
-}
-
-/// An owned, immutable model that has passed the complete Solve contract.
-pub struct ValidatedSolveModel(SolveModel);
-
-impl ValidatedSolveModel {
-    pub fn new(model: SolveModel) -> Result<Self, SolveProblemShapeContractError> {
-        model.validate()?;
-        Ok(Self(model))
-    }
-
-    pub fn into_model(self) -> SolveModel {
-        self.0
     }
 }
 

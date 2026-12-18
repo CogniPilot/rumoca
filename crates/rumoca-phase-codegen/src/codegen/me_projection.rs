@@ -594,6 +594,7 @@ fn chart_records(
 pub(super) struct MeRefreshView {
     pub(super) value: Value,
     pub(super) assignment_registers: usize,
+    pub(super) emits_directional: bool,
     /// Retention is issued only for reconstructible coupled affine factors.
     pub(super) retains_affine_factors: bool,
     /// The typed facts of the same view.
@@ -650,11 +651,9 @@ pub(super) fn me_refresh_view(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
-    let tables_ref = &mut tables.table;
-    let switch_records = chart_records(component, &systems, (&implicits, seed_len), tables_ref)?;
-    let variable_scales = (0..y_len)
-        .map(|index| float_literal(component.solver_variable_scale(index)))
-        .collect::<Vec<_>>();
+    let table = &mut tables.table;
+    let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
+    let variable_scales = scale_literals(component, y_len);
     let ComponentTables {
         mut table,
         assignments,
@@ -668,6 +667,7 @@ pub(super) fn me_refresh_view(
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
     let kernel = !records.is_empty() || init_doubles > 0;
+    let emits_directional = !records.is_empty() || !table.jvp.is_empty();
     let lane_seed = table.lane_seed_storage(seed_len, lane_max)?;
     let (table, table_single_lane) = table.into_value(&implicits)?;
     let iso_doubles = table.get_attr("iso_max_outputs")?.as_usize().unwrap_or(1);
@@ -714,8 +714,15 @@ pub(super) fn me_refresh_view(
         value,
         admission,
         assignment_registers,
+        emits_directional,
         retains_affine_factors,
     })
+}
+
+fn scale_literals(component: &impl RefreshSource, solver_scalars: usize) -> Vec<String> {
+    (0..solver_scalars)
+        .map(|index| float_literal(component.solver_variable_scale(index)))
+        .collect()
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {

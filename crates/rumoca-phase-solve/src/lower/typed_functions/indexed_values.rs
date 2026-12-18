@@ -227,14 +227,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
                             provenance: at,
                         })?;
-                    if range.effective_step() != 1 {
-                        return Err(solve::SolveProgramConstructionError::InvalidProjection {
+                    let interval = range
+                        .unit_interval()
+                        .filter(|interval| !interval.reversed)
+                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
                             provenance: at,
-                        });
-                    }
-                    range
+                        })?;
+                    interval
                         .start()
-                        .value()
                         .checked_sub(1)
                         .and_then(|index| u32::try_from(index).ok())
                         .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
@@ -280,14 +280,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
                             provenance: at,
                         })?;
-                    if range.effective_step() != 1 {
-                        return Err(solve::SolveProgramConstructionError::InvalidProjection {
+                    let interval = range
+                        .unit_interval()
+                        .filter(|interval| !interval.reversed)
+                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
                             provenance: at,
-                        });
-                    }
-                    let origin = range
+                        })?;
+                    let origin = interval
                         .start()
-                        .value()
                         .checked_sub(1)
                         .and_then(|index| u32::try_from(index).ok())
                         .ok_or(solve::SolveProgramConstructionError::InvalidProjection {

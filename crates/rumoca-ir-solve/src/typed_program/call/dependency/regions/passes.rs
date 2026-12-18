@@ -134,6 +134,7 @@ pub(super) fn follow(
     // its walked operations and the substitution work it caused (carries
     // only grow more exact pass by pass), and at least its operations.
     let mut price = cost;
+    let mut substitution = Substitution::metered(context.work);
     for tuple in domain.index_tuple_iter().map_err(|_| error())? {
         for (binder, value) in known[binders..].iter_mut().zip(&tuple) {
             *binder = Some(*value);
@@ -155,7 +156,6 @@ pub(super) fn follow(
             &known,
             context.work,
         )?;
-        let mut substitution = Substitution::metered(context.work);
         let next = execution
             .summaries
             .iter()
@@ -178,6 +178,7 @@ pub(super) fn follow(
         }
         let spent = before.saturating_sub(context.work.get());
         price = spent.max(cost);
+        substitution.advance_pass();
         #[cfg(test)]
         FOLLOWED.with(|followed| {
             let (mut current, most) = followed.get();

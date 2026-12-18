@@ -201,3 +201,86 @@ fn a_foreign_error_fails_the_call_in_every_evaluator() {
     assert!(error.to_string().contains("not initialized"), "{error}");
     assert_eq!(error.source_span(), Some(expected_span));
 }
+
+#[test]
+fn fused_multiply_add_keeps_one_rounding_for_each_real_format() {
+    use solve::{SolveRealFormat as Format, SolveValueKind as Kind};
+    let delta32 = f32::EPSILON;
+    let delta64 = f64::EPSILON;
+    for (format, inputs, expected) in [
+        (
+            Format::Binary32,
+            [1.0 + delta32, 1.0 - delta32, -1.0].map(|v| Kind::Real32(v.to_bits())),
+            Kind::Real32((-(delta32 * delta32)).to_bits()),
+        ),
+        (
+            Format::Binary64,
+            [1.0 + delta64, 1.0 - delta64, -1.0].map(|v| Kind::Real64(v.to_bits())),
+            Kind::Real64((-(delta64 * delta64)).to_bits()),
+        ),
+    ] {
+        let arithmetic =
+            solve::SolveArithmeticProfile::construct(format, solve::SolveIntegerDomain::FULL);
+        let value_type = solve::SolveValueType::scalar(solve::SolveScalarType::real(arithmetic));
+        let at = rumoca_core::Span::from_offsets(
+            rumoca_core::SourceId::from_source_name("fused.mo"),
+            1,
+            2,
+        );
+        let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+            table.add_owner(
+                solve::SolvePureCallIdentity::issued(std::num::NonZeroU64::new(909).unwrap()),
+                vec![value_type.clone(); 3],
+                vec![solve::SolvePureCallOutput::result(value_type.clone())],
+                at,
+                |builder, inputs, outputs| {
+                    let operands = inputs
+                        .iter()
+                        .map(|i| builder.load(*i, at))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let values = builder.native(NativeBody::FusedMultiplyAdd, &operands, at)?;
+                    builder.store(outputs[0], values[0], at)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let bits = |value| match value {
+            Kind::Real32(bits) => u64::from(bits),
+            Kind::Real64(bits) => bits,
+            _ => unreachable!(),
+        };
+        let args =
+            inputs.map(|value| TypedValue::construct(value_type.clone(), vec![value]).unwrap());
+        let owner = &table.owners()[0];
+        let evaluated = eval_pure_call(&table, owner.id(), &args).unwrap();
+        assert_eq!(evaluated[0].elements(), &[expected]);
+
+        let compiled = CompiledPureCallTable::compile(&table).unwrap();
+        let site = owner.call_site();
+        let mut outputs = [0];
+        compiled
+            .call_cells(
+                rumoca_eval_solve::PureCallInvocation::Primal(&site),
+                &inputs.map(bits),
+                &mut outputs,
+            )
+            .unwrap();
+        assert_eq!(outputs[0], bits(expected));
+
+        let (zero, one) = match format {
+            Format::Binary32 => (Kind::Real32(0), Kind::Real32(1.0_f32.to_bits())),
+            Format::Binary64 => (Kind::Real64(0), Kind::Real64(1.0_f64.to_bits())),
+        };
+        let seeded = [inputs[0], one, inputs[1], zero, inputs[2], zero];
+        let mut directional = [0; 2];
+        compiled
+            .call_cells(
+                rumoca_eval_solve::PureCallInvocation::Directional(site.directional().unwrap()),
+                &seeded.map(bits),
+                &mut directional,
+            )
+            .unwrap();
+        assert_eq!(directional, [bits(expected), bits(inputs[1])]);
+    }
+}

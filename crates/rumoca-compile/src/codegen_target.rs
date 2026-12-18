@@ -952,7 +952,9 @@ pub fn validate_dae_target_capabilities(
             format!("{residual_owner_count} equation(s)"),
         )?;
     }
-    if capabilities.external_functions == Some(false) && dae_has_external_functions(dae) {
+    if capabilities.external_functions == Some(false)
+        && dae_has_external_functions(dae, manifest.ir)
+    {
         unsupported_feature(
             manifest,
             "external_functions",
@@ -1354,31 +1356,7 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     if let Some(capabilities) = &manifest.capabilities {
         validate_target_capabilities(manifest, capabilities)?;
     }
-    if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
-        bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
-    }
-    if manifest.fmi_co_simulation_accuracy.is_some() && manifest.ir != TargetTemplateIr::Fmi {
-        bail!("fmi_co_simulation_accuracy is only valid for ir = \"fmi\" targets");
-    }
-    if let Some(precision) = manifest.fmi_call_precision {
-        if manifest.ir != TargetTemplateIr::Fmi {
-            bail!("fmi_call_precision is only valid for ir = \"fmi\" targets");
-        }
-        let dtype = match precision {
-            FmiCallPrecision::F32 => "f32",
-            FmiCallPrecision::F64 => "f64",
-        };
-        let tensor = manifest
-            .capabilities
-            .as_ref()
-            .and_then(|caps| caps.tensor.as_ref());
-        if !tensor_dtypes(tensor)
-            .iter()
-            .any(|supported| supported == dtype)
-        {
-            bail!("fmi_call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
-        }
-    }
+    validate_fmi_options(manifest)?;
     for file in &manifest.files {
         if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
             bail!(
@@ -1405,6 +1383,44 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
             "[integer] minimum ({}) must not exceed maximum ({})",
             integer.minimum,
             integer.maximum
+        );
+    }
+    Ok(())
+}
+
+fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
+    if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
+        bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
+    }
+    if manifest.fmi_co_simulation_accuracy.is_some() && manifest.ir != TargetTemplateIr::Fmi {
+        bail!("fmi_co_simulation_accuracy is only valid for ir = \"fmi\" targets");
+    }
+    if let Some(precision) = manifest.fmi_call_precision {
+        if manifest.ir != TargetTemplateIr::Fmi {
+            bail!("fmi_call_precision is only valid for ir = \"fmi\" targets");
+        }
+        let dtype = match precision {
+            FmiCallPrecision::F32 => "f32",
+            FmiCallPrecision::F64 => "f64",
+        };
+        let tensor = manifest
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.tensor.as_ref());
+        if !tensor_dtypes(tensor)
+            .iter()
+            .any(|supported| supported == dtype)
+        {
+            bail!("fmi_call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
+        }
+    }
+    if manifest.specialization.as_ref().is_some_and(|profile| {
+        profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
+    }) && (manifest.ir != TargetTemplateIr::Fmi
+        || !matches!(manifest.fmi_call_precision, Some(FmiCallPrecision::F32)))
+    {
+        bail!(
+            "device_arithmetic = \"nvptx-f32\" requires ir = \"fmi\" and fmi_call_precision = \"f32\""
         );
     }
     Ok(())

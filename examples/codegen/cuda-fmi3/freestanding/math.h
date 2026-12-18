@@ -6,6 +6,8 @@
 #define fabs __builtin_fabs
 #define fmax __builtin_fmax
 #define fmin __builtin_fmin
+#define fma __builtin_fma
+#define fmaf __builtin_fmaf
 #define sqrt __builtin_sqrt
 #define trunc __builtin_trunc
 #define floor __builtin_floor

@@ -98,7 +98,8 @@ fn declared(frame_members: serde_json::Value) -> String {
 
 /// Each issued member is declared once, in issued order, with its C element
 /// type and extent; the name spells the regions that lead to its program
-/// (`x<operation>_` and the region's letter) and then the member.
+/// (`x<operation>_` and the region's letter) and then the member. The fold's
+/// binder is a local of its scope, so the frame declares none.
 #[test]
 fn the_frame_declares_each_issued_member_under_its_dereferenced_name() {
     let issued = owner().frame_layout().unwrap();
@@ -107,7 +108,6 @@ fn the_frame_declares_each_issued_member_under_its_dereferenced_name() {
         "
     float rumoca_galec_s0[3];
     bool rumoca_galec_x1_tx2_done;
-    int64_t rumoca_galec_x1_tx2_b0[1];
     bool rumoca_galec_x1_tx2_more[1];"
     );
 }

@@ -68,68 +68,46 @@ impl Resolver {
     /// A qualified reference can cross components declared in a class that
     /// appears later in source order. This prepass makes those exact type
     /// identities available deterministically.
-    pub(crate) fn resolve_component_types_all(&mut self, def: &mut StoredDefinition, prefix: &str) {
-        for (name, class) in def.classes.iter_mut() {
-            let qualified_name = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}.{name}")
-            };
-            self.resolve_component_types_class(class, &qualified_name);
+    pub(crate) fn resolve_component_types_all(&mut self, def: &mut StoredDefinition) {
+        for class in def.classes.values_mut() {
+            self.resolve_component_types_class(class);
         }
     }
 
-    fn resolve_component_types_class(&mut self, class: &mut ClassDef, qualified_name: &str) {
+    fn resolve_component_types_class(&mut self, class: &mut ClassDef) {
         let class_scope = class
             .scope_id
             .expect("class scope must be assigned before component type resolution");
+        let owner = class
+            .def_id
+            .expect("class identity must be assigned before component type resolution");
         for component in class.components.values_mut() {
-            self.resolve_component_type_identity(component, class_scope, qualified_name);
+            self.resolve_component_type_identity(component, class_scope, owner);
         }
-        for (name, nested) in class.classes.iter_mut() {
-            self.resolve_component_types_class(nested, &format!("{qualified_name}.{name}"));
+        for nested in class.classes.values_mut() {
+            self.resolve_component_types_class(nested);
         }
     }
 
     /// Resolve equations, statements, expressions in a StoredDefinition (Phase 2c).
-    pub(crate) fn resolve_contents_all(
-        &mut self,
-        def: &mut StoredDefinition,
-        scope: ScopeId,
-        prefix: &str,
-    ) {
-        for (name, class) in def.classes.iter_mut() {
-            let qualified_name = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{}.{}", prefix, name)
-            };
-            self.resolve_contents_class(class, scope, &qualified_name);
+    pub(crate) fn resolve_contents_all(&mut self, def: &mut StoredDefinition, scope: ScopeId) {
+        for class in def.classes.values_mut() {
+            self.resolve_contents_class(class, scope);
         }
     }
 
     /// Resolve equations, statements, expressions in a ClassDef (Phase 2c).
-    pub(crate) fn resolve_contents_class(
-        &mut self,
-        class: &mut ClassDef,
-        enclosing_scope: ScopeId,
-        qualified_name: &str,
-    ) {
+    fn resolve_contents_class(&mut self, class: &mut ClassDef, enclosing_scope: ScopeId) {
         let owner = class
             .def_id
             .expect("class identity should be set in registration phase");
         let outer_owner = self.contents_owner.replace(owner);
-        self.resolve_owned_contents(class, enclosing_scope, qualified_name);
+        self.resolve_owned_contents(class, enclosing_scope);
         self.contents_owner = outer_owner;
     }
 
     /// The contents of `class`, whose identity is the current contents owner.
-    fn resolve_owned_contents(
-        &mut self,
-        class: &mut ClassDef,
-        enclosing_scope: ScopeId,
-        qualified_name: &str,
-    ) {
+    fn resolve_owned_contents(&mut self, class: &mut ClassDef, enclosing_scope: ScopeId) {
         let class_scope = class
             .scope_id
             .expect("Class scope should be set in registration phase");
@@ -217,9 +195,8 @@ impl Resolver {
         }
 
         // Recursively resolve nested classes' contents
-        for (name, nested) in class.classes.iter_mut() {
-            let nested_qualified = format!("{}.{}", qualified_name, name);
-            self.resolve_contents_class(nested, class_scope, &nested_qualified);
+        for nested in class.classes.values_mut() {
+            self.resolve_contents_class(nested, class_scope);
         }
     }
 
@@ -227,7 +204,7 @@ impl Resolver {
         &mut self,
         comp: &mut ast::Component,
         class_scope: ScopeId,
-        qualified_name: &str,
+        owner: DefId,
     ) {
         if comp.type_name.name.len() > 1
             && let Some(root_def_id) = self.dynamic_type_root(&comp.type_name, class_scope)
@@ -253,7 +230,7 @@ impl Resolver {
             comp.type_def_id = Some(type_def_id);
             self.stats.types_fully_resolved += 1;
         } else if !comp.type_name.name.is_empty() {
-            self.try_partial_type_resolution(comp, class_scope, qualified_name);
+            self.try_partial_type_resolution(comp, class_scope, owner);
         }
         if let (Some(component), Some(component_type)) = (comp.def_id, comp.type_def_id) {
             if self.dynamic_member_root_ids.contains(&component_type) {
@@ -434,7 +411,7 @@ impl Resolver {
         &mut self,
         comp: &mut rumoca_ir_ast::Component,
         class_scope: ScopeId,
-        qualified_name: &str,
+        owner: DefId,
     ) {
         let first_part = &comp.type_name.name[0].text;
 
@@ -463,7 +440,7 @@ impl Resolver {
         self.stats.types_unresolved += 1;
         self.stats
             .types_unresolved_details
-            .push((comp.type_name.to_string(), qualified_name.to_string()));
+            .push((comp.type_name.to_string(), self.def_names[&owner].clone()));
     }
 
     /// DefIds of the classes enclosing `scope`, innermost first, walked through

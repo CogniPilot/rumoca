@@ -1,3 +1,4 @@
+mod ancestry;
 mod arithmetic;
 mod assertions;
 mod assigned_state;
@@ -10,9 +11,14 @@ mod construction_error;
 mod directional;
 mod entry_interface;
 mod fault_flow;
+mod fold_carry;
 pub use fault_flow::SolveIntegerIntervals;
+pub use fold_carry::SolveFoldHome;
 mod finite;
+mod integer_deployment;
+pub use integer_deployment::{SolveIntegerDeployment, SolveIntegerFrame, SolveIntegerWidth};
 mod linear_solve;
+mod literals;
 mod loop_flow;
 mod native;
 mod operation_visit;
@@ -22,6 +28,7 @@ mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
 mod register_uses;
+mod row_contraction;
 mod runtime_tensor;
 mod storage_class;
 mod storage_plan;
@@ -56,8 +63,8 @@ pub use directional::{
     SolveUnaryDirectionalSource,
 };
 pub use print_layout::{
-    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
-    SolveRegionField, SolveRegionStep,
+    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolveHostPrintView,
+    SolvePooledProgram, SolvePrintFacts, SolveRegionField, SolveRegionStep,
 };
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
@@ -77,6 +84,7 @@ use value_numbering::ValueKey;
 
 pub use loop_flow::{MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, invariant_guard};
 pub use pass_flow::index_forms;
+pub use row_contraction::SolveRowContraction;
 pub use tensor::promoted_concatenate_dimensions;
 
 use std::marker::PhantomData;
@@ -172,6 +180,7 @@ pub struct SolveSlot {
     value_type: SolveValueType,
     storage: SolveStorageClass,
     access: SolveSlotAccess,
+    #[serde(skip_serializing_if = "print_layout::omit_host_provenance")]
     provenance: Span,
 }
 
@@ -602,6 +611,7 @@ pub struct SolveProgramRegion {
     inputs: Box<[SolveValueType]>,
     outputs: Box<[SolveValueType]>,
     body: TypedProgram,
+    #[serde(skip_serializing_if = "print_layout::omit_host_provenance")]
     provenance: Span,
     /// The input slot the body stores unchanged as its one output, issued
     /// at construction (see [`Self::broadcast_input`]).
@@ -640,10 +650,40 @@ impl SolveProgramRegion {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolveSpannedOperation {
     operation: SolveOperation,
     provenance: Span,
+    /// For a fold: per carried output, the update chain Solve lowering
+    /// issued to keep that carry in its own storage ([`SolveFoldHome`]).
+    fold_homes: Option<Box<[Option<SolveFoldHome>]>>,
+    row_contraction: Option<Box<SolveRowContraction>>,
+}
+
+impl Serialize for SolveSpannedOperation {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let host_view = print_layout::in_host_view();
+        let count = if host_view {
+            1 + usize::from(self.fold_homes.is_some()) + usize::from(self.row_contraction.is_some())
+        } else {
+            2
+        };
+        let mut fields = serializer.serialize_struct("SolveSpannedOperation", count)?;
+        fields.serialize_field("operation", &self.operation)?;
+        if host_view {
+            if let Some(homes) = &self.fold_homes {
+                fields.serialize_field("fold_homes", homes)?;
+            }
+            if let Some(contraction) = &self.row_contraction {
+                fields.serialize_field("row_contraction", contraction)?;
+            }
+        } else {
+            fields.serialize_field("provenance", &self.provenance)?;
+        }
+        fields.end()
+    }
 }
 
 impl SolveSpannedOperation {
@@ -655,6 +695,19 @@ impl SolveSpannedOperation {
     #[must_use]
     pub const fn provenance(&self) -> Span {
         self.provenance
+    }
+
+    /// For a fold: per carried output, the checked update chain issued to
+    /// keep that carry in its own storage, if any was.
+    #[must_use]
+    pub fn fold_homes(&self) -> Option<&[Option<SolveFoldHome>]> {
+        self.fold_homes.as_deref()
+    }
+
+    /// The checked source refinement of this ordinary fold, if present.
+    #[must_use]
+    pub fn row_contraction(&self) -> Option<&SolveRowContraction> {
+        self.row_contraction.as_deref()
     }
 }
 
@@ -762,8 +815,8 @@ impl TypedProgram {
     /// The independent-passes property of loop operation `operation`, proven
     /// once when this program was constructed (SPEC_0040 SOLVE-C104): no pass
     /// reads a value another pass writes or carries a value to the next, and
-    /// the exactness of the operations of one pass says whether passes may be
-    /// evaluated in lanes. `None` for an operation that is not such a loop.
+    /// the operations of a pass determine whether it can run on a scalar
+    /// worker or in vector lanes. `None` for other operations.
     #[must_use]
     pub fn independent_passes(&self, operation: usize) -> Option<IndependentPasses> {
         self.pass_flow.passes(operation)
@@ -804,6 +857,7 @@ impl TypedProgram {
     #[must_use]
     pub fn integer_intervals(&self) -> SolveIntegerIntervals<'_> {
         SolveIntegerIntervals {
+            body: self,
             flow: &self.fault_flow,
         }
     }
@@ -830,6 +884,13 @@ impl TypedProgram {
     pub fn register_moves_at(&self, register: SolveRegisterId, operation: usize) -> bool {
         self.read_flow
             .register_moves_at(register.index(), operation)
+    }
+
+    /// The operation that lists this register exactly once, when no other
+    /// operation in this program reads it. Region captures are reads.
+    #[must_use]
+    pub fn register_sole_read(&self, register: SolveRegisterId) -> Option<usize> {
+        self.read_flow.register_sole_read(register.index())
     }
 
     /// Whether `operation` is the last load of the read-only `slot`, whose
@@ -1880,6 +1941,8 @@ impl<'program> TypedProgramBuilder<'program> {
         self.operations.push(SolveSpannedOperation {
             operation,
             provenance,
+            fold_homes: None,
+            row_contraction: None,
         });
     }
 }

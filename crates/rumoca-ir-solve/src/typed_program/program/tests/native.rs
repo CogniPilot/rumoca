@@ -1,5 +1,5 @@
 use super::*;
-use rumoca_core::native_body::NativeBody;
+use rumoca_core::native_body::{NativeBody, PtxArithmetic};
 
 fn binary64() -> SolveArithmeticProfile {
     SolveArithmeticProfile::construct(SolveRealFormat::Binary64, crate::SolveIntegerDomain::FULL)
@@ -88,4 +88,26 @@ fn native_body_outside_its_interface_is_refused() {
         ),
         2
     )));
+}
+
+#[test]
+fn ptx_arithmetic_admits_only_binary32_scalar_operands() {
+    let unary = NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot);
+    let f32 = SolveArithmeticProfile::construct(
+        SolveRealFormat::Binary32,
+        crate::SolveIntegerDomain::FULL,
+    );
+    let build = |profile, body| {
+        TypedProgram::construct(profile, |builder| {
+            let value = builder.constant(SolveValue::real(profile, 2.0), span(0))?;
+            builder.native(body, &[value], span(1))?;
+            Ok(())
+        })
+    };
+    let checked = build(f32, unary).expect("the device arithmetic has an exact Float32 interface");
+    let replayed: TypedProgram =
+        serde_json::from_value(serde_json::to_value(&checked).unwrap()).unwrap();
+    assert_eq!(replayed, checked);
+    assert!(build(binary64(), unary).is_err());
+    assert!(build(f32, NativeBody::Ptx(PtxArithmetic::DivideFtz)).is_err());
 }

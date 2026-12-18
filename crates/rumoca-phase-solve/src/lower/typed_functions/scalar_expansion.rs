@@ -63,16 +63,19 @@ fn statements_hold_assertion_or_loop(statements: dae::FunctionStatements<'_>) ->
     })
 }
 
-/// Whether this body alone reads only Integer values scalar row storage holds
-/// exactly and converts no Real to an Integer, whose out-of-range fault only
-/// the checked typed owner raises. A registered callee interface carries the
-/// transitive fact, composed from each callee's own.
-pub(super) fn body_is_scalar_storable<'dae>(
-    view: dae::DaeView<'dae>,
-    body: dae::FunctionView<'dae>,
-) -> bool {
-    body.is_external()
-        || (!holds_inexact_integer(view, body) && !converts_real_to_integer(view, body))
+/// Whether this operation can use Binary64 scalar row storage. The checked
+/// typed owner handles the exact Integer literals and checked conversions.
+pub(super) fn operation_is_scalar_storable(operation: dae::ExpressionOperation<'_>) -> bool {
+    match operation {
+        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) => {
+            integer_is_exact_binary64(*value)
+        }
+        dae::ExpressionOperation::Builtin {
+            builtin: dae::PureBuiltin::Integer,
+            ..
+        } => false,
+        _ => true,
+    }
 }
 
 /// Whether `accepts` holds for the body of `function` and of every function
@@ -159,8 +162,8 @@ fn selects_partial_derivative_arm<'dae>(
     }
     let mut selects = has_conditional_statement(body.statements());
     let mut partial = false;
-    for root in body_roots(body) {
-        dae::for_each_expression(view, root, |_, node| match node.operation() {
+    dae::ExpressionTraversal::new().visit_pruned(view, body_roots(body), |_, node| {
+        match node.operation() {
             dae::ExpressionOperation::Conditional(_)
             | dae::ExpressionOperation::FunctionConditionalOutput { .. } => selects = true,
             dae::ExpressionOperation::Builtin {
@@ -173,8 +176,9 @@ fn selects_partial_derivative_arm<'dae>(
                 ..
             } => partial = true,
             _ => {}
-        });
-    }
+        }
+        !(selects && partial)
+    });
     selects && partial
 }
 
@@ -187,8 +191,10 @@ fn holds_partial_derivative_builtin<'dae>(
     statements: dae::FunctionStatements<'dae>,
 ) -> bool {
     let mut found = false;
-    for root in statement_roots(statements, &|_, _| false) {
-        dae::for_each_expression(view, root, |_, node| {
+    dae::ExpressionTraversal::new().visit_pruned(
+        view,
+        statement_roots(statements, &|_, _| false),
+        |_, node| {
             found |= matches!(
                 node.operation(),
                 dae::ExpressionOperation::Builtin {
@@ -200,27 +206,10 @@ fn holds_partial_derivative_builtin<'dae>(
                     ..
                 }
             );
-        });
-    }
+            !found
+        },
+    );
     found
-}
-
-/// Whether the body converts a Real to an Integer with `integer`, a conversion
-/// whose target domain the scalar row programs do not check.
-fn converts_real_to_integer<'dae>(view: dae::DaeView<'dae>, body: dae::FunctionView<'dae>) -> bool {
-    let mut converts = false;
-    for root in body_roots(body) {
-        dae::for_each_expression(view, root, |_, node| {
-            converts |= matches!(
-                node.operation(),
-                dae::ExpressionOperation::Builtin {
-                    builtin: dae::PureBuiltin::Integer,
-                    ..
-                }
-            );
-        });
-    }
-    converts
 }
 
 /// Whether the body reads an Integer literal binary64 cannot hold exactly.
@@ -242,14 +231,12 @@ pub(crate) fn expressions_hold_inexact_integer<'dae>(
     roots: impl IntoIterator<Item = dae::ExprId<'dae>>,
 ) -> bool {
     let mut inexact = false;
-    for root in roots {
-        dae::for_each_expression(view, root, |_, node| {
-            if let dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) =
-                node.operation()
-            {
-                inexact |= !integer_is_exact_binary64(*value);
-            }
-        });
-    }
+    dae::ExpressionTraversal::new().visit_pruned(view, roots, |_, node| {
+        if let dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) = node.operation()
+        {
+            inexact |= !integer_is_exact_binary64(*value);
+        }
+        !inexact
+    });
     inexact
 }

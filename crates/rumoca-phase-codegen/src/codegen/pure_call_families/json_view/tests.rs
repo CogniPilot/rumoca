@@ -19,9 +19,8 @@ fn nested_catalog_views_preserve_values_and_borrow_the_same_json_nodes() {
     let nodes = body.get_attr("nodes").unwrap();
     let node = nodes.get_item(&Value::from(0)).unwrap();
     let borrowed = node.downcast_object_ref::<JsonNode>().unwrap();
-    assert!(Arc::ptr_eq(&borrowed.entries, &entries));
     assert!(std::ptr::eq(
-        borrowed.json().unwrap(),
+        borrowed.json(),
         &entries[0]["body"]["nodes"][0]
     ));
     assert_eq!(

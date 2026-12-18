@@ -266,7 +266,7 @@ pub(super) fn normalize_function_returns(
             break;
         }
         normalized.push(match &active {
-            Some(active) => guarded_statement(statement, active.clone()),
+            Some(active) => guarded_statement(statement, active.clone())?,
             None => statement.clone(),
         });
     }
@@ -281,17 +281,28 @@ pub(super) fn normalize_function_returns(
 pub(super) fn guarded_statement(
     statement: &rumoca_core::Statement,
     condition: Expression,
-) -> rumoca_core::Statement {
-    rumoca_core::Statement::If {
+) -> Result<rumoca_core::Statement, ToDaeError> {
+    guarded_sequence(vec![statement.clone()], condition)
+}
+
+fn guarded_sequence(
+    statements: Vec<rumoca_core::Statement>,
+    condition: Expression,
+) -> Result<rumoca_core::Statement, ToDaeError> {
+    let first = statements
+        .first()
+        .ok_or_else(|| ToDaeError::MissingProvenance {
+            owner: "guarded function continuation".into(),
+        })?;
+    let span = required_statement_span(first, "guarded function continuation")?;
+    Ok(rumoca_core::Statement::If {
         cond_blocks: vec![rumoca_core::StatementBlock {
             cond: condition,
-            stmts: vec![statement.clone()],
+            stmts: statements,
         }],
         else_block: None,
-        span: statement
-            .source_span()
-            .expect("a guarded statement preserves its source provenance"),
-    }
+        span,
+    })
 }
 
 pub(super) fn certify_nonleading_return_branches(
@@ -547,7 +558,7 @@ fn continue_branch_return(
     }
     let continued = branches.continued_by(rest);
     Ok(Some(match active {
-        Some(active) => guarded_statement(&continued, active.clone()),
+        Some(active) => guarded_statement(&continued, active.clone())?,
         None => continued,
     }))
 }

@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use super::super::register_uses::RegisterUses;
 use super::super::{
-    SolveOperation, SolveRegisterId, SolveRegisterPlacement, SolveSlotPlacement, SolveStorageClass,
-    TypedProgram,
+    SolveFoldHome, SolveOperation, SolveRegisterId, SolveRegisterPlacement, SolveSlotPlacement,
+    SolveSpannedOperation, SolveStorageClass, TypedProgram,
 };
 use updates::SparseUpdates;
 
@@ -13,7 +13,7 @@ mod direct;
 mod updates;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct FoldEdit {
+pub struct FoldEdit {
     output: usize,
     slot: usize,
     store: usize,
@@ -21,6 +21,11 @@ pub(super) struct FoldEdit {
     producer: usize,
     capacity: u32,
     change: Change,
+    /// A checked direct trace for a sparse edit. An update must also match
+    /// the home issued by Solve lowering. A branch retains this trace when
+    /// both arms consume the same private carry or leave it unchanged.
+    #[serde(skip)]
+    home: Option<direct::Trace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +41,24 @@ enum Change {
 }
 
 impl FoldEdit {
+    /// The checked whole-carry interface for a sparse branch, if available.
+    #[must_use]
+    pub fn direct_branch(&self) -> Option<Self> {
+        if !matches!(self.change, Change::Branch { .. }) {
+            return None;
+        }
+        Some(Self {
+            output: self.output,
+            slot: self.slot,
+            store: self.store,
+            result: self.result,
+            producer: self.producer,
+            capacity: 1,
+            change: Change::Direct(self.home.clone()?),
+            home: None,
+        })
+    }
+
     pub(super) fn arms(&self, operation: usize) -> Option<[&Self; 2]> {
         match &self.change {
             Change::Branch { yes, no } if self.producer == operation => Some([yes, no]),
@@ -44,19 +67,31 @@ impl FoldEdit {
         }
     }
 
-    /// For a whole-carry Direct edit: the carried output and the transition
-    /// registers that keep that carry's storage.
+    /// For a whole-carry edit that keeps the carry in its own storage: the
+    /// carried output and the transition registers that keep that storage.
+    /// A Direct edit always does. Sparse updates do when their chain also
+    /// traces to the carried input as a Direct edit would (`home`): one
+    /// checked element update of a large carry is planned as sparse
+    /// updates, and the same chain can still run on the carry's own cells.
     pub(super) fn direct_carry(&self) -> Option<(usize, &[usize])> {
-        match &self.change {
-            Change::Direct(trace) => Some((self.output, trace.registers())),
-            Change::Unchanged | Change::Updates(_) | Change::Branch { .. } => None,
+        match (&self.change, &self.home) {
+            (Change::Direct(trace), _) | (Change::Updates(_), Some(trace)) => {
+                Some((self.output, trace.registers()))
+            }
+            (Change::Unchanged | Change::Updates(_) | Change::Branch { .. }, _) => None,
         }
     }
 }
 
-pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
-    let SolveOperation::Fold { transition, .. } = op else {
+pub(super) fn plan(spanned: &SolveSpannedOperation) -> Option<Vec<FoldEdit>> {
+    let SolveOperation::Fold { transition, .. } = spanned.operation() else {
         return None;
+    };
+    let issued = |output: usize| {
+        spanned
+            .fold_homes()
+            .and_then(|homes| homes.get(output))
+            .and_then(Option::as_ref)
     };
     let uses = RegisterUses::for_program(transition.body());
     let edits: Vec<_> = transition
@@ -64,7 +99,16 @@ pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
         .iter()
         .enumerate()
         .filter(|(_, ty)| ty.scalar_count() > 1)
-        .filter_map(|(output, _)| region(transition.body(), &uses, output, &[output], true))
+        .filter_map(|(output, _)| {
+            region(
+                transition.body(),
+                &uses,
+                output,
+                &[output],
+                true,
+                issued(output),
+            )
+        })
         .collect();
     (!edits.is_empty()).then_some(edits)
 }
@@ -86,10 +130,50 @@ fn region(
     output: usize,
     inputs: &[usize],
     whole_carry_abi: bool,
+    issued: Option<&SolveFoldHome>,
 ) -> Option<FoldEdit> {
     let output_write = OutputWrite::find(program, uses, output)?;
     let change = change(program, uses, &output_write, inputs, whole_carry_abi)?;
-    Some(output_write.edit(change))
+    let home = match &change {
+        Change::Branch { .. } => {
+            whole_carry_trace(program, uses, &output_write, inputs, whole_carry_abi)
+        }
+        Change::Updates(_) => issued.and_then(|issued| {
+            whole_carry_trace(program, uses, &output_write, inputs, whole_carry_abi)
+                .filter(|trace| traces(trace, issued))
+        }),
+        _ => None,
+    };
+    let mut edit = output_write.edit(change);
+    edit.home = home;
+    Some(edit)
+}
+
+/// Whether `trace` (from the output store's source back) is the issued
+/// chain (first link to last).
+fn traces(trace: &direct::Trace, issued: &SolveFoldHome) -> bool {
+    trace
+        .registers()
+        .iter()
+        .rev()
+        .copied()
+        .eq(issued.registers().iter().map(|register| register.index()))
+}
+
+/// The Direct trace of a whole carry's output write, when it reaches one of
+/// the carried `inputs` and the carry has the whole-carry interface.
+fn whole_carry_trace(
+    program: &TypedProgram,
+    uses: &RegisterUses,
+    output: &OutputWrite,
+    inputs: &[usize],
+    whole_carry_abi: bool,
+) -> Option<direct::Trace> {
+    if !whole_carry_abi {
+        return None;
+    }
+    let (argument, trace) = direct::trace(program, uses, output.result, output.store)?;
+    inputs.contains(&argument).then_some(trace)
 }
 
 struct OutputWrite {
@@ -149,6 +233,7 @@ impl OutputWrite {
                 Change::Branch { yes, no } => yes.capacity.max(no.capacity),
             },
             change,
+            home: None,
         }
     }
 }
@@ -206,6 +291,7 @@ fn change(
                         0,
                         &child_inputs,
                         false,
+                        None,
                     )
                     .map(Box::new)
                 };
@@ -218,10 +304,6 @@ fn change(
         _ => None,
     };
     sparse.or_else(|| {
-        if !whole_carry_abi {
-            return None;
-        }
-        let (argument, trace) = direct::trace(program, uses, result, store)?;
-        inputs.contains(&argument).then_some(Change::Direct(trace))
+        whole_carry_trace(program, uses, output, inputs, whole_carry_abi).map(Change::Direct)
     })
 }

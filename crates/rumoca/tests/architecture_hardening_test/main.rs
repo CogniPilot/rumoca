@@ -1943,7 +1943,11 @@ fn test_checked_solve_derivation_and_wire_have_one_evaluation_owner() {
     assert!(!metadata.contains("FmiComponentWireRef"));
     let fresh =
         fs::read_to_string(root.join("crates/rumoca-phase-solve/src/model_values.rs")).unwrap();
-    assert!(fresh.contains("rumoca_eval_solve::artifacts::lower_solve_artifacts_with_calls"));
+    assert!(fresh.contains("package.executable_artifacts()"));
+    assert!(
+        phase.contains("pub fn executable_artifacts(")
+            && phase.contains("rumoca_eval_solve::artifacts::lower_solve_artifacts_with_calls")
+    );
     let replay =
         fs::read_to_string(root.join("crates/rumoca-eval-solve/src/model_wire.rs")).unwrap();
     assert!(replay.contains("super::artifacts::lower_solve_artifacts_with_calls"));

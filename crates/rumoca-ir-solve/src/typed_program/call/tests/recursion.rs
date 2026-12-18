@@ -391,10 +391,20 @@ fn host_workspace_reserves_the_larger_directional_frame() {
     })
     .unwrap();
     let owner = &table.owners()[0];
-    for body in [owner.body(), owner.directional().unwrap().body()] {
-        place_host_frames(body);
-    }
+    place_host_frames(owner.body());
     let primal = owner.body().host_frame_bytes().unwrap();
+    let primal_frames = crate::SpecializedFrames::from_linked_owners(
+        &table,
+        vec![0],
+        crate::SolvePureCallForms::Primal,
+    )
+    .unwrap();
+    assert_eq!(
+        table.host_workspace_bytes(&primal_frames),
+        Ok(primal as usize)
+    );
+
+    place_host_frames(owner.directional().unwrap().body());
     let directional = owner
         .directional()
         .unwrap()
@@ -402,8 +412,9 @@ fn host_workspace_reserves_the_larger_directional_frame() {
         .host_frame_bytes()
         .unwrap();
     assert!(directional > primal);
-    assert!(crate::SpecializedFrames::from_linked_owners(&table, vec![]).is_none());
-    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![0]).unwrap();
+    let forms = crate::SolvePureCallForms::PrimalAndDirectional;
+    assert!(crate::SpecializedFrames::from_linked_owners(&table, vec![], forms).is_none());
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![0], forms).unwrap();
     assert_eq!(
         table.host_workspace_bytes(&frames),
         Ok(directional as usize)
@@ -411,7 +422,7 @@ fn host_workspace_reserves_the_larger_directional_frame() {
     let foreign_table = SolvePureCallTable::construct(profile(), |_| Ok(())).unwrap();
     assert_eq!(foreign_table.host_workspace_bytes(&frames), Err(None));
     let larger = directional + 8;
-    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger]).unwrap();
+    let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger], forms).unwrap();
     assert_eq!(table.host_workspace_bytes(&frames), Ok(larger as usize));
 }
 
@@ -433,9 +444,12 @@ fn recursive_host_workspace_reserves_the_largest_specialized_member_at_each_dept
     }
 
     let largest_specialized = largest_ordinary + 16;
-    let frames =
-        crate::SpecializedFrames::from_linked_owners(&table, vec![0, 0, largest_specialized])
-            .unwrap();
+    let frames = crate::SpecializedFrames::from_linked_owners(
+        &table,
+        vec![0, 0, largest_specialized],
+        crate::SolvePureCallForms::PrimalAndDirectional,
+    )
+    .unwrap();
     assert_eq!(
         table.host_workspace_bytes(&frames),
         Ok(group.depth_limit() as usize * largest_specialized as usize)

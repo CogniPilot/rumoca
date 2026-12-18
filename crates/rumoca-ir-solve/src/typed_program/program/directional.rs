@@ -247,7 +247,7 @@ fn program_supports_directional(
                                 .all(|output| output.assertion_level().is_none())
                     })
             }
-            SolveOperation::Native { .. } => true,
+            SolveOperation::Native { body, .. } => !matches!(body, NativeBody::Ptx(_)),
             SolveOperation::Conditional {
                 if_true,
                 else_ifs,
@@ -1680,8 +1680,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         self.bind_expanded(destinations, call.registers(), provenance)
     }
 
-    /// A native body reads only Integer operands, so none carries a tangent
-    /// and every Real result has the zero tangent.
+    /// Derive a tangent only for catalog rows that define a sensitivity.
     fn derive_native(
         &mut self,
         body: NativeBody,
@@ -1689,6 +1688,12 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         destinations: &[SolveRegisterId],
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
+        if body == NativeBody::FusedMultiplyAdd {
+            return self.derive_fused_multiply_add(body, operands, destinations, provenance);
+        }
+        if matches!(body, NativeBody::Ptx(_)) {
+            return Err(SolveProgramConstructionError::UnavailableDirectionalCall { provenance });
+        }
         let operands = operands
             .iter()
             .map(|operand| self.get(*operand, provenance).map(|value| value.primal))
@@ -1702,6 +1707,43 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
             self.bind(*destination, Directional { primal, tangent }, provenance)?;
         }
         Ok(())
+    }
+
+    fn derive_fused_multiply_add(
+        &mut self,
+        body: NativeBody,
+        operands: &[SolveRegisterId],
+        destinations: &[SolveRegisterId],
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        use SolveBinaryOperator::{Add, Multiply};
+
+        let ([a, b, c], [destination]) = (operands, destinations) else {
+            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+        };
+        let [a, b, c] = [
+            self.get(*a, provenance)?,
+            self.get(*b, provenance)?,
+            self.get(*c, provenance)?,
+        ];
+        let [Some(da), Some(db), Some(dc)] = [a.tangent, b.tangent, c.tangent] else {
+            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+        };
+        let primal = self
+            .builder
+            .native(body, &[a.primal, b.primal, c.primal], provenance)?[0];
+        let df_a = self.builder.binary(Multiply, da, b.primal, provenance)?;
+        let df_b = self.builder.binary(Multiply, a.primal, db, provenance)?;
+        let product = self.builder.binary(Add, df_a, df_b, provenance)?;
+        let tangent = self.builder.binary(Add, product, dc, provenance)?;
+        self.bind(
+            *destination,
+            Directional {
+                primal,
+                tangent: Some(tangent),
+            },
+            provenance,
+        )
     }
 }
 

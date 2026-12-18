@@ -40,6 +40,24 @@ impl<'dae> FoldRecipe<'dae> {
     }
 }
 
+#[derive(Debug, Default)]
+pub(super) struct FoldReads {
+    dependencies: fragments::Recording,
+    edges: Vec<usize>,
+    membership: HashSet<usize>,
+}
+
+impl FoldReads {
+    fn edge(&mut self, index: usize) -> bool {
+        if self.membership.insert(index) {
+            self.edges.push(index);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// A reachable dependency graph, not a collection of reusable partial walks.
 /// Pending and cyclic edges are retained until every node has been checked.
 #[derive(Debug, Default)]
@@ -48,10 +66,9 @@ pub(super) struct FoldGraph<'dae> {
     nodes: Vec<Node<'dae>>,
     from_source: Vec<bool>,
     edges: Vec<Vec<usize>>,
-    direct: Vec<Arc<[FunctionParameterDependency]>>,
+    direct: Vec<Option<Arc<[FunctionParameterDependency]>>>,
     direct_inventory: fragments::Inventories,
-    active_dependencies: fragments::Recording,
-    edge_membership: Vec<HashSet<usize>>,
+    active_reads: FoldReads,
     active: Option<usize>,
     cursor: usize,
     #[cfg(test)]
@@ -67,14 +84,10 @@ pub(super) struct FoldGraph<'dae> {
 impl<'dae> FoldGraph<'dae> {
     pub(super) fn enqueue(&mut self, node: Node<'dae>) {
         let index = self.node_index(node);
-        if let Some(active) = self.active
-            && self.edge_membership[active].insert(index)
-        {
-            self.edges[active].push(index);
-            #[cfg(test)]
-            {
-                self.recorded_edges += 1;
-            }
+        let _inserted = self.active.is_some() && self.active_reads.edge(index);
+        #[cfg(test)]
+        if _inserted {
+            self.recorded_edges += 1;
         }
     }
 
@@ -91,8 +104,7 @@ impl<'dae> FoldGraph<'dae> {
             self.nodes.push(node);
             self.from_source.push(true);
             self.edges.push(Vec::new());
-            self.edge_membership.push(HashSet::default());
-            self.direct.push(Arc::from([]));
+            self.direct.push(None);
             index
         }
     }
@@ -103,15 +115,15 @@ impl<'dae> FoldGraph<'dae> {
     pub(super) fn replay_edges(&mut self, recipe: &FoldRecipe<'dae>) {
         let active = self.active.expect("a replay has one active node");
         assert!(
-            self.edges[active].is_empty(),
+            self.active_reads.edges.is_empty(),
             "replay replaces no source walk"
         );
-        self.edges[active] = recipe
-            .edges
-            .iter()
-            .cloned()
-            .map(|node| self.node_index(node))
-            .collect();
+        for node in recipe.edges.iter().cloned() {
+            let _index = self.node_index(node);
+            #[cfg(test)]
+            self.active_reads.edges.push(_index);
+        }
+        self.direct[active] = Some(Arc::clone(&recipe.direct));
         self.from_source[active] = false;
         #[cfg(test)]
         {
@@ -128,22 +140,53 @@ impl<'dae> FoldGraph<'dae> {
 
     pub(super) fn finish_node(&mut self) {
         let index = self.active.expect("only an active checked node can finish");
-        let completed = self
-            .direct_inventory
-            .finish(std::mem::take(&mut self.active_dependencies));
-        self.direct[index] = completed;
+        if self.from_source[index] {
+            let completed = self
+                .direct_inventory
+                .finish(std::mem::take(&mut self.active_reads.dependencies));
+            self.direct[index] = Some(completed);
+        }
+        self.edges[index] = std::mem::take(&mut self.active_reads.edges);
+        self.active_reads.membership.clear();
         self.active = None;
     }
 
     pub(super) fn capture(&mut self, dependency: &FunctionParameterDependency) {
         if self.active.is_some() {
-            self.active_dependencies.scalar(dependency);
+            self.active_reads.dependencies.scalar(dependency);
         }
     }
 
     pub(super) fn capture_completed(&mut self, dependencies: &Arc<[FunctionParameterDependency]>) {
         if self.active.is_some() {
-            self.active_dependencies.completed(dependencies);
+            self.active_reads.dependencies.completed(dependencies);
+        }
+    }
+
+    pub(super) fn begin_fragment(&mut self) -> FoldReads {
+        std::mem::take(&mut self.active_reads)
+    }
+
+    pub(super) fn finish_fragment(&mut self, previous: FoldReads) -> FoldRecipe<'dae> {
+        let fragment = std::mem::replace(&mut self.active_reads, previous);
+        let direct = self.direct_inventory.finish(fragment.dependencies);
+        self.capture_completed(&direct);
+        let edges = fragment
+            .edges
+            .into_iter()
+            .map(|index| {
+                self.active_reads.edge(index);
+                self.nodes[index].clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        FoldRecipe { direct, edges }
+    }
+
+    pub(super) fn replay_fragment(&mut self, recipe: &FoldRecipe<'dae>) {
+        self.capture_completed(&recipe.direct);
+        for node in recipe.edges.iter().cloned() {
+            self.enqueue(node);
         }
     }
 
@@ -189,7 +232,11 @@ impl<'dae> FoldGraph<'dae> {
                 (
                     node.clone(),
                     FoldRecipe {
-                        direct: Arc::clone(&self.direct[index]),
+                        direct: Arc::clone(
+                            self.direct[index]
+                                .as_ref()
+                                .expect("the source node finished"),
+                        ),
                         edges: edges.into(),
                     },
                 )
@@ -205,7 +252,12 @@ impl<'dae> FoldGraph<'dae> {
             "the whole reachable graph was checked"
         );
         assert!(self.active.is_none(), "no active node can be completed");
-        let (closures, _) = closure::complete(&self.edges, &self.direct);
+        let direct = self
+            .direct
+            .into_iter()
+            .map(Option::unwrap)
+            .collect::<Vec<_>>();
+        let (closures, _) = closure::complete(&self.edges, &direct);
         self.nodes
             .into_iter()
             .map(|node| (*node).clone())

@@ -302,3 +302,33 @@ fn repeated_fault<'dae>(view: dae::DaeView<'dae>, disabled: bool) -> Vec<(i64, u
     }
     errors
 }
+
+#[test]
+fn a_dynamic_self_read_shares_the_update_and_preserves_ordered_fold_edges() {
+    let case = Case {
+        update: Update::DynamicSelfRead,
+        lower: 4,
+        step: -1,
+        upper: 1,
+        ..Default::default()
+    };
+    fixture::model(&case).unwrap().inspect(|view| {
+        let mut optimized = ScalarCoordinateProjectionCache::default();
+        let mut reference = ScalarCoordinateProjectionCache {
+            uncached_indexed_write_folds: true,
+            ..Default::default()
+        };
+        for scalar in [2, 0, 3, 1] {
+            assert_eq!(
+                project(view, scalar, &mut optimized),
+                project(view, scalar, &mut reference),
+            );
+        }
+        assert_eq!(optimized.function_results, reference.function_results);
+        assert_eq!(optimized.fold_edges, reference.fold_edges);
+        assert_eq!(optimized.completed_folds, reference.completed_folds);
+        assert!(optimized.dynamic_write_replays > 0);
+        assert_eq!(reference.dynamic_write_replays, 0);
+        assert!(optimized.fold_point_walks < reference.fold_point_walks);
+    });
+}

@@ -1,3 +1,4 @@
+mod discrete_folding;
 mod domain_point_scope;
 mod function_states;
 mod invariant_guards;
@@ -26,6 +27,7 @@ use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_dae as dae;
 use rustc_hash::FxHashMap;
 
+use discrete_folding::discrete_folding_refusal;
 use native_calls::native_function_call;
 use tensor_values::{
     combine_extremum, diagonal_values, expand_flat_indices, expect_same_length,
@@ -125,6 +127,7 @@ pub struct NumericEvaluator<'dae, F = fn(dae::VariableView<'dae>, usize) -> Opti
     /// read without the presence check, exactly once.
     forwarding: Option<u32>,
     work: NumericWork,
+    discrete_folding_budget: Option<usize>,
 }
 
 impl<'dae> NumericEvaluator<'dae> {
@@ -206,6 +209,7 @@ where
             input_initializations: vec![None; view.variable_count()],
             forwarding: None,
             work: NumericWork::default(),
+            discrete_folding_budget: None,
         }
     }
 
@@ -245,6 +249,7 @@ where
             && node.function_scope().is_none();
         let forwarded = self.forwarding.take() == Some(id.index());
         let span = node.provenance().span();
+        self.admit_discrete_expression(node, span)?;
         if cacheable && let Some(value) = self.cached_expression(id, context_independent) {
             let value = value.clone();
             self.admit_absent(&value, operation, forwarded, span)?;
@@ -678,6 +683,7 @@ where
             .domain(fold_view.domain())
             .expect("checked function loop domain resolves");
         for point_index in 0..domain.scalar_count() as usize {
+            self.charge_discrete_folding(1, span)?;
             let point = function_loop_point(domain, point_index, span)?;
             self.function_fold_values.push((fold, values));
             self.domain_points.push((fold_view.domain(), point));
@@ -765,6 +771,9 @@ where
         // body executes, and any other external body fails with the call's
         // exact provenance instead of substituting a plausible value.
         if let Some(external) = definition.external() {
+            if self.discrete_folding_budget.is_some() {
+                return Err(discrete_folding_refusal(span));
+            }
             let Some(binding) = external.native_body() else {
                 return Err(external_function_failure(definition.name(), external, span));
             };
@@ -866,6 +875,9 @@ where
                     ..
                 } => match self.source_expression(condition)?.as_slice() {
                     [Scalar::Boolean(true)] => {}
+                    [Scalar::Boolean(false)] if self.discrete_folding_budget.is_some() => {
+                        return Err(discrete_folding_refusal(self.expression_span(condition)));
+                    }
                     [Scalar::Boolean(false)] => {
                         self.assertion_message(message)?;
                     }
@@ -1068,6 +1080,10 @@ where
             .view
             .variable(id)
             .expect("finalized parameter identity resolves");
+        if self.discrete_folding_budget.is_some() && variable.role() != dae::VariableRole::Constant
+        {
+            return Err(discrete_folding_refusal(variable.declaration().span()));
+        }
         if variable.scalar_count() == 0 {
             self.values[index] = Some(NumericInitialValues::default());
             return Ok(NumericInitialValues::default());

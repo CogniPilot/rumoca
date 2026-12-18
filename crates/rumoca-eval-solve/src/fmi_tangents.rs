@@ -196,9 +196,12 @@ pub struct FmiDerivativePlans<'component> {
 impl<'component> FmiDerivativePlans<'component> {
     /// Derive the complete profile once from the same retained component.
     pub fn derive(component: &'component FmiCCodegenView) -> Result<Self, FmiTangentPlanError> {
+        // The exported capability requires all three modes. Establish the
+        // initialization preconditions before deriving any numerical kernels.
+        let initialization = initialization::admit(component)?;
         Ok(Self {
             continuous: FmiTangentPlan::derive(component)?,
-            initialization: FmiTangentPlan::derive_initialization(component)?,
+            initialization: initialization::derive_admitted(initialization)?,
             post_initialization: FmiTangentPlan::derive_event_or_step(component)?,
         })
     }

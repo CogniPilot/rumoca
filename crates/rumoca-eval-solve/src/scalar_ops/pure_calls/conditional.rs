@@ -216,6 +216,7 @@ impl Inliner<'_> {
             budget: self.budget,
             provenance: Some(guard.provenance()),
             assertions: self.assertions,
+            require_true_assertions: self.require_true_assertions,
             named: self.named,
         };
         let mut index = 1;
@@ -269,6 +270,7 @@ impl Inliner<'_> {
             budget: self.budget,
             provenance: Some(region.provenance()),
             assertions: self.assertions,
+            require_true_assertions: self.require_true_assertions,
             named: self.named,
         };
         let mut index = 1;

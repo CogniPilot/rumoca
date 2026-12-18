@@ -296,7 +296,7 @@ impl Session {
             }
         };
         let inserted_file_count =
-            self.replace_parsed_source_set(source_set_id, kind, parsed.documents, exclude_uri);
+            self.replace_in_memory_source_set(source_set_id, kind, parsed.documents, exclude_uri);
         let _ = self.sync_source_root_semantic_summary_cache(
             source_set_id,
             source_root_path,

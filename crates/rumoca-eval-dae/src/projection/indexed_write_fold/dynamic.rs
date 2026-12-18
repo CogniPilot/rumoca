@@ -1,0 +1,86 @@
+//! Share the scalar-independent part of an unresolved indexed fold update.
+
+use super::super::{
+    Activation, HashMap, Projection, ProjectionError,
+    domain_context::Context,
+    fold_graph::{FoldNode, FoldRecipe},
+};
+use super::{ScalarWrite, scalar_write};
+use rumoca_ir_dae as dae;
+use std::sync::Arc;
+
+type WriteOwner<'dae> = (dae::FunctionFoldId<'dae>, u32, dae::ExprId<'dae>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Invocation<'dae> {
+    owner: WriteOwner<'dae>,
+    activation: Activation,
+    parent: Arc<Context>,
+}
+
+#[derive(Default, Debug)]
+pub(in crate::projection) struct DynamicIndexedWrites<'dae> {
+    writes: HashMap<WriteOwner<'dae>, Option<ScalarWrite<'dae>>>,
+    fragments: HashMap<Invocation<'dae>, FoldRecipe<'dae>>,
+}
+
+impl<'dae> Projection<'_, 'dae> {
+    pub(in crate::projection) fn project_dynamic_indexed_write(
+        &mut self,
+        node: &FoldNode<'dae>,
+    ) -> Result<bool, ProjectionError> {
+        #[cfg(test)]
+        if self.cache.uncached_fold_reference || self.cache.uncached_indexed_write_folds {
+            return Ok(false);
+        }
+        let view = self.view;
+        let owner = (node.fold, node.carried, node.update);
+        let function = node.fold.function();
+        let capture = self.fold_summary_capture(function).unwrap();
+        let checked = capture
+            .dynamic_writes
+            .writes
+            .entry(owner)
+            .or_insert_with(|| {
+                let write = scalar_write(view, node)?;
+                let address = view.expression(write.address)?;
+                (address.variability() != dae::ExpressionVariability::Constant).then_some(write)
+            });
+        let Some(write) = *checked else {
+            return Ok(false);
+        };
+        let domain = view.function_fold(node.fold).unwrap().domain();
+        let points = view.domain(domain).unwrap().structured().scalar_count();
+        if matches!(points, Ok(0)) {
+            return Ok(true);
+        }
+        // An unresolved scalar write reads the incoming cell first. Its
+        // replacement and address then read the same coordinates for every
+        // destination cell, in that order.
+        self.enqueue_fold(node.fold, node.carried, None, node.scalar)?;
+        let key = Invocation {
+            owner,
+            activation: self.activation,
+            parent: Arc::clone(&node.parent),
+        };
+        let capture = self.fold_summary_capture(function).unwrap();
+        if let Some(recipe) = capture.dynamic_writes.fragments.get(&key) {
+            // The original walk recorded these reads in this summary.
+            capture.folds.replay_fragment(recipe);
+            #[cfg(test)]
+            {
+                self.cache.dynamic_write_replays += 1;
+            }
+            return Ok(true);
+        }
+        let previous = capture.folds.begin_fragment();
+        self.project_fold_points(domain, |projection| {
+            projection.expression(write.value, 0)?;
+            projection.expression(write.address, 0)
+        })?;
+        let capture = self.fold_summary_capture(function).unwrap();
+        let recipe = capture.folds.finish_fragment(previous);
+        capture.dynamic_writes.fragments.insert(key, recipe);
+        Ok(true)
+    }
+}

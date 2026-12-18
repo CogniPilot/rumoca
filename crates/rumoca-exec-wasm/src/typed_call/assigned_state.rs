@@ -203,47 +203,6 @@ pub(super) fn payload(state: CellRange) -> CellRange {
     }
 }
 
-/// Whether an operation of `program` reads each assigned-state input: as a
-/// presence or payload, as a forwarded output, or as a capture of a nested
-/// region.
-fn read_state_inputs(program: &solve::TypedProgram) -> Vec<bool> {
-    use solve::SolveAssignedStateOperation as S;
-    let mut input_of = vec![None; program.assigned_state_types().len()];
-    let mut read = vec![false; program.assigned_state_inputs().len()];
-    for operation in program.operations() {
-        if let solve::SolveOperation::AssignedState {
-            operation: S::Input { destination, input },
-        } = operation.operation()
-        {
-            input_of[destination.index()] = Some(*input);
-        }
-    }
-    let mut mark = |state: &solve::SolveAssignedStateId| {
-        if let Some(input) = input_of[state.index()] {
-            read[input] = true;
-        }
-    };
-    for operation in program.operations() {
-        match operation.operation() {
-            solve::SolveOperation::AssignedState { operation } => match operation {
-                S::Output { source, .. }
-                | S::IsPresent { source, .. }
-                | S::ProjectChecked { source, .. } => mark(source),
-                S::AllPresent { sources, .. } => sources.iter().for_each(&mut mark),
-                S::Absent { .. } | S::Present { .. } | S::Input { .. } => {}
-            },
-            solve::SolveOperation::AssignedConditional { program } => {
-                program.state_captures().iter().for_each(&mut mark);
-            }
-            solve::SolveOperation::Fold { state_captures, .. } => {
-                state_captures.iter().for_each(&mut mark);
-            }
-            _ => {}
-        }
-    }
-    read
-}
-
 impl Emitter<'_> {
     /// Copy the states `region` reads into its input cells; an input no
     /// operation of the region reads is never copied.
@@ -253,11 +212,8 @@ impl Emitter<'_> {
         plan: &super::layout::FramePlan,
         sources: &[CellRange],
     ) {
-        let read = read_state_inputs(region);
-        for ((destination, source), read) in plan.assigned_inputs.iter().zip(sources).zip(read) {
-            if read {
-                self.copy_assigned_state(*destination, *source);
-            }
+        for input in region.storage_plan().read_assigned_inputs() {
+            self.copy_assigned_state(plan.assigned_inputs[input], sources[input]);
         }
     }
 }

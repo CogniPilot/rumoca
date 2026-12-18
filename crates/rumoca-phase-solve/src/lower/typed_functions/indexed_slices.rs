@@ -41,7 +41,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             };
             !self.view.expression(expression).is_some_and(|node| {
                 matches!(node.operation(), dae::ExpressionOperation::Range(range)
-                    if range.effective_step() == 1)
+                    if range.unit_interval().is_some_and(|interval| !interval.reversed))
             })
         })
     }
@@ -90,6 +90,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 builder.store(outputs[0], result, at)
             },
         )?;
+        crate::lower::fold_carry::retain(self.builder);
         results
             .first()
             .copied()
@@ -127,6 +128,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 builder.store(outputs[0], updated, at)
             },
         )?;
+        crate::lower::fold_carry::retain(self.builder);
         values
             .first()
             .copied()

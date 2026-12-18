@@ -15,9 +15,10 @@
 //! end the loop `k0` strictly rises while staying within `[L, U]`, the hull
 //! of those intervals. A uniformly negative change instead proves strictly
 //! decreasing progress over the same interval. In either direction at most
-//! `U - L + 1` such passes run; with an exit flag, a `break` or a `return`
-//! (each ends its path) the pass that ends the loop is one more. The facts at the loop head
-//! are its invariant (`GuardFacts::while_head`), so `L` covers every pass.
+//! `U - L + 1` passes complete and continue. One further attempt preserves
+//! the final guard and any body execution that exits or faults before
+//! advancing. Bounds learned from completed accesses only cover passes that
+//! reach those accesses successfully.
 
 use super::super::super::guard_facts::{FactScope, GuardFacts};
 use super::*;
@@ -257,9 +258,7 @@ impl PassProof<'_> {
         }
         let (lower, upper) = start.bounds()?;
         let advancing = upper.checked_sub(lower)?.checked_add(1)?.max(0);
-        advancing.checked_add(i64::from(
-            self.flag.is_some() || statements_break(statements) || contains_return(statements),
-        ))
+        advancing.checked_add(1)
     }
 
     fn sequence(&self, statements: &[rumoca_core::Statement], mut paths: Paths) -> Option<Paths> {

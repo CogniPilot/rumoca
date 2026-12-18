@@ -45,17 +45,17 @@ use rumoca_compile::codegen::{
 };
 use rumoca_compile::compile::{
     Dae, DaeCompilationResult as CompileDaeCompilationResult, FlatModel, ParsedSourceRootLoad,
-    SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, StrictCompileFailure,
-    VariableRole,
+    SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, StrictCompilation,
+    StrictCompileFailure, VariableRole,
 };
-use rumoca_compile::parsing::{StoredDefinition, collect_compile_unit_source_files};
+use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::source_roots::{
     PackageLayoutError, canonical_path_key, parse_source_root_with_cache,
     render_source_root_status_message, resolve_source_root_cache_dir, source_root_source_set_key,
 };
 use rumoca_core::DiagnosticSeverity;
 use rumoca_phase_resolve::ResolvedTree;
-use rumoca_sim::{lower_solve_artifacts, lower_solve_package, lower_solve_problem};
+use rumoca_sim::{lower_solve_package, lower_solve_problem};
 
 use crate::error::CompilerError;
 
@@ -63,6 +63,7 @@ mod libraries;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
 mod strict_sources;
+use strict_sources::local_compile_unit_siblings;
 
 #[cfg(test)]
 mod tuple_calls_tests;
@@ -137,33 +138,38 @@ pub enum TemplateIr {
     Ast,
 }
 
-fn build_solve_template_renderer(dae_model: &Dae) -> Result<SolveTemplateRenderer, CompilerError> {
-    let package = lower_solve_package(dae_model)
-        .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
-    rumoca_sim::report_solve_lowering_warnings(&package.warnings);
-    let artifacts = lower_solve_artifacts(&package.problem)
-        .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
-    SolveTemplateRenderer::new_owned_with_dae_and_calls(
-        package.problem,
-        artifacts,
-        package.pure_calls,
-        dae_model,
-    )
-    .map_err(CompilerError::TemplateError)
-}
-
-/// The Solve view with its artifacts and without the DAE: for a target that
-/// declares it reads Solve and not the DAE.
-fn build_solve_template_renderer_without_dae(
+fn build_solve_template_renderer(
     dae_model: &Dae,
+    with_dae: bool,
 ) -> Result<SolveTemplateRenderer, CompilerError> {
     let package = lower_solve_package(dae_model)
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
     rumoca_sim::report_solve_lowering_warnings(&package.warnings);
-    let artifacts = lower_solve_artifacts(&package.problem)
+    let artifacts = package
+        .executable_artifacts()
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
-    SolveTemplateRenderer::new_owned_with_calls(package.problem, artifacts, package.pure_calls, "")
-        .map_err(CompilerError::TemplateError)
+    solve_renderer_from_lowered_package(
+        package.problem,
+        artifacts,
+        package.pure_calls,
+        with_dae.then_some(dae_model),
+    )
+}
+
+/// Render the Solve problem and typed call table already issued by lowering.
+pub(crate) fn solve_renderer_from_lowered_package(
+    problem: rumoca_ir_solve::SolveProblem,
+    artifacts: rumoca_ir_solve::SolveArtifacts,
+    pure_calls: rumoca_ir_solve::SolvePureCallTable,
+    dae: Option<&Dae>,
+) -> Result<SolveTemplateRenderer, CompilerError> {
+    match dae {
+        Some(dae) => {
+            SolveTemplateRenderer::new_owned_with_dae_and_calls(problem, artifacts, pure_calls, dae)
+        }
+        None => SolveTemplateRenderer::new_owned_with_calls(problem, artifacts, pure_calls, ""),
+    }
+    .map_err(CompilerError::TemplateError)
 }
 
 impl CompilationResult {
@@ -224,7 +230,7 @@ impl CompilationResult {
                 // seconds of round-trip on large models with the actual
                 // template rendering measured in milliseconds.
                 if self.solve_template_renderer.get().is_none() {
-                    let renderer = build_solve_template_renderer(&self.dae)?;
+                    let renderer = build_solve_template_renderer(&self.dae, true)?;
                     let _ = self.solve_template_renderer.set(renderer);
                 }
                 let renderer = self.solve_template_renderer.get().ok_or_else(|| {
@@ -258,15 +264,9 @@ impl CompilationResult {
             .map_err(CompilerError::TemplateError)
     }
 
-    pub(crate) fn require_scalar_target_projection(&self) -> Result<(), CompilerError> {
-        self.solve_renderer_without_dae()?
-            .require_scalar_derivative_programs()
-            .map_err(CompilerError::TemplateError)
-    }
-
     fn solve_renderer_without_dae(&self) -> Result<&SolveTemplateRenderer, CompilerError> {
         self.solve_template_renderer_without_dae
-            .get_or_init(|| build_solve_template_renderer_without_dae(&self.dae))
+            .get_or_init(|| build_solve_template_renderer(&self.dae, false))
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -438,7 +438,7 @@ impl Compiler {
                 "{path}: source root was not loaded because the session changed while it was parsed"
             )));
         }
-        // The one-shot strict DAE path builds its plan directly from parsed
+        // One-shot strict compilation builds its plan from the loaded
         // documents. A root summary would build a second plan in isolation.
         if matches!(mode, SourceRootLoadMode::WithSemanticSummary) {
             let cache_dir = resolve_source_root_cache_dir();
@@ -570,8 +570,19 @@ impl Compiler {
             eprintln!("[rumoca] Source file: {}", file_name);
         }
 
+        let strict_inputs = self.strict_source_inputs(source, file_name, model_name);
+        if let Some(inputs) = &strict_inputs
+            && let Some(compilation) = self.replay_strict_sources(
+                inputs,
+                model_name,
+                Session::compile_from_source_selection,
+            )
+        {
+            return Ok(self.finish_compilation(compilation));
+        }
+
         let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::WithSemanticSummary;
+        let load_mode = SourceRootLoadMode::ParsedDocuments;
         self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
@@ -587,16 +598,26 @@ impl Compiler {
             );
         }
 
-        let compilation = session.compile_model_strict(model_name).map_err(|report| {
-            CompilerError::CompileDiagnosticsError {
+        let compilation = session
+            .compile_model_strict_once(model_name)
+            .map_err(|report| CompilerError::CompileDiagnosticsError {
                 summary: report.failure_summary(usize::MAX),
                 failures: report.failures,
                 source_map: report.source_map.map(Box::new),
-            }
-        })?;
-        let (result, resolved) = compilation.into_parts();
+            })?;
+        self.publish_strict_sources(
+            strict_inputs.as_ref(),
+            &mut session,
+            source,
+            file_name,
+            model_name,
+        );
         report_compile_warnings(&mut session, model_name);
+        Ok(self.finish_compilation(compilation))
+    }
 
+    fn finish_compilation(&self, compilation: StrictCompilation) -> CompilationResult {
+        let (result, resolved) = compilation.into_parts();
         if self.verbose {
             eprintln!("[rumoca] Compilation complete.");
             let counts = dae_counts(&result.dae);
@@ -610,12 +631,7 @@ impl Compiler {
             eprintln!("[rumoca]   Balance: {}", result.balance_detail.balance());
         }
 
-        Ok(CompilationResult::new(
-            result.dae,
-            result.balance_detail,
-            result.flat,
-            resolved,
-        ))
+        CompilationResult::new(result.dae, result.balance_detail, result.flat, resolved)
     }
 
     /// Parse Modelica source code into its syntax tree (SPEC_0007 Stage 1).
@@ -704,14 +720,18 @@ impl Compiler {
 
         let strict_inputs = self.strict_source_inputs(source, file_name, model_name);
         if let Some(inputs) = &strict_inputs
-            && let Some(result) = self.replay_strict_sources(inputs, model_name)
+            && let Some(result) = self.replay_strict_sources(
+                inputs,
+                model_name,
+                Session::compile_dae_from_source_selection,
+            )
         {
             self.report_dae_compilation_complete(&result);
             return Ok(*result);
         }
 
         let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::ForStrictDae;
+        let load_mode = SourceRootLoadMode::ParsedDocuments;
         self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
@@ -735,12 +755,13 @@ impl Compiler {
                 })
             })?;
 
-        if let Some(inputs) = &strict_inputs
-            && let Some(selection) = session.strict_compile_source_selection(model_name)
-            && let Some(checked) = self.strict_source_inputs(source, file_name, model_name)
-        {
-            let _ = inputs.cache.publish(&checked.cache, &selection);
-        }
+        self.publish_strict_sources(
+            strict_inputs.as_ref(),
+            &mut session,
+            source,
+            file_name,
+            model_name,
+        );
         report_compile_warnings(&mut session, model_name);
         self.report_dae_compilation_complete(&result);
         Ok(*result)
@@ -760,20 +781,6 @@ impl Compiler {
             eprintln!("[rumoca]   Balance: {}", result.balance_detail.balance());
         }
     }
-}
-
-fn local_compile_unit_siblings(path: &Path) -> Result<Vec<std::path::PathBuf>, CompilerError> {
-    let files = collect_compile_unit_source_files(path)
-        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
-    // Directory walks can spell the requested file differently (`./Solo.mo`
-    // versus `Solo.mo`). The requested file registers exactly once.
-    let canonical = path.canonicalize().ok();
-    Ok(files
-        .into_iter()
-        .filter(|sibling| {
-            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
-        })
-        .collect())
 }
 
 /// Return the URI of the loaded source-root document that serves `path`, when
@@ -839,10 +846,9 @@ fn strict_failure_error(
 /// strict target resolution the compile retained, so reporting resolves
 /// nothing again and covers exactly the classes the model reaches. The body and
 /// model-stage warnings (synthesized inners and WD001 structural selections)
-/// are not rebuilt after a successful strict DAE compile, which keeps them, nor
-/// after `compile_model_strict`, whose cached stage queries the report reads.
-/// After the uncached strict flat compile the report builds those stages once
-/// more.
+/// come from the successful strict full or DAE compilation. The strict Flat
+/// compile only retains the resolved input, so reporting can request later
+/// stages there.
 fn report_compile_warnings(session: &mut Session, model_name: &str) {
     let diagnostics = session.semantic_diagnostics_query(model_name, SemanticDiagnosticsMode::Save);
     let source_map = diagnostics.source_map;

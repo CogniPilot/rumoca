@@ -221,16 +221,6 @@ impl ScopeTree {
             .is_some_and(|scope| scope.members.values().any(|def_id| *def_id == target))
     }
 
-    /// Whether `target` is the unique inherited declaration visible in `scope`.
-    pub fn inherits_unique(&self, scope: ScopeId, target: DefId) -> bool {
-        self.get(scope).is_some_and(|scope| {
-            scope
-                .inherited_members
-                .values()
-                .any(|member| *member == InheritedMember::Unique(target))
-        })
-    }
-
     /// Look up a name, optionally excluding a specific DefId from results.
     ///
     /// This is used for extends resolution where we don't want a class to find itself.

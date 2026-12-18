@@ -21,6 +21,7 @@ mod tarjan;
 pub mod tearing;
 mod time_invariant;
 mod types;
+mod update_storage;
 
 use std::collections::HashSet;
 
@@ -68,6 +69,9 @@ pub use tearing::{TearingResult, tear_algebraic_loop, tear_algebraic_loop_with_c
 pub use types::{
     BltBlock, EquationRef, SingularBlockWitness, SortedDae, StructuralError,
     StructuredFamilyContext, StructuredScalarBlock, UnknownId,
+};
+pub use update_storage::{
+    InPlaceUpdates, InPlaceWrite, RegionAxis, UpdateRegion, preserves_function_target,
 };
 
 /// Analyze and BLT-sort a checked DAE view.

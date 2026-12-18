@@ -154,6 +154,56 @@ fn a_loop_reading_the_element_it_writes_is_independent() {
 }
 
 #[test]
+fn a_pass_can_read_another_row_at_its_own_binder() {
+    // The second axis ties any collision to one column pass, regardless
+    // of which row is selected for the read.
+    let arithmetic = profile();
+    let program = array_fold(&[("column", 1, 2)], vec![2, 2], |region, y, _, at| {
+        let write_row = region.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(11))?;
+        let value = region.project_element_dynamic(y, &[at[0], at[0]], span(12))?;
+        region.update_element(y, value, &[write_row, at[0]], span(13))
+    });
+    assert!(passes_of_fold(&program).unwrap().admits_lanes());
+}
+
+#[test]
+fn index_intervals_separate_a_read_from_every_write() {
+    // Read the cell at column 1, then update columns 2 to 8. Moving the
+    // lower bound back to 1 introduces a cross-pass dependence.
+    for (start, independent) in [(2, true), (1, false)] {
+        let program = array_fold(&[("column", start, 8)], vec![8], |region, y, _, at| {
+            let value = region.project_element(y, vec![0], span(10))?;
+            region.update_element(y, value, at, span(11))
+        });
+        assert_eq!(
+            passes_of_fold(&program).is_some_and(|p| p.admits_lanes()),
+            independent
+        );
+    }
+}
+
+#[test]
+fn two_writes_per_pass_must_be_pass_local_to_each_other() {
+    let arithmetic = profile();
+    for (row, independent) in [(2, true), (1, false)] {
+        let program = array_fold(&[("column", 1, 7)], vec![2, 8], |region, y, source, at| {
+            let first_row =
+                region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(10))?;
+            let second_row =
+                region.constant(SolveValue::integer(arithmetic, row).unwrap(), span(11))?;
+            let next = region.binary(SolveBinaryOperator::Add, at[0], first_row, span(12))?;
+            let value = region.project_element_dynamic(source, &[first_row, at[0]], span(13))?;
+            let y = region.update_element(y, value, &[first_row, at[0]], span(14))?;
+            region.update_element(y, value, &[second_row, next], span(15))
+        });
+        assert_eq!(
+            passes_of_fold(&program).is_some_and(|p| p.admits_lanes()),
+            independent
+        );
+    }
+}
+
+#[test]
 fn a_write_at_an_offset_of_the_binder_is_disjoint_but_a_shared_element_is_not() {
     let arithmetic = profile();
     // y[i + 1] := source[i] writes distinct elements.
@@ -194,6 +244,7 @@ fn an_unproven_subscript_keeps_pass_order_and_a_proven_one_is_exact() {
     });
     let passes = passes_of_fold(&past_the_end).expect("the writes are still disjoint");
     assert_eq!(passes.exactness(), LaneExactness::PassOrdered);
+    assert!(!passes.admits_scalar_workers());
     let inside = array_fold(&[("i", 1, 8)], vec![8], |region, y, source, at| {
         let _ = arithmetic;
         let own = region.project_element_dynamic(source, &[at[0]], span(12))?;
@@ -206,7 +257,7 @@ fn an_unproven_subscript_keeps_pass_order_and_a_proven_one_is_exact() {
 }
 
 #[test]
-fn an_operation_without_an_exact_lane_form_keeps_pass_order() {
+fn an_operation_without_an_exact_lane_form_is_not_vectorized() {
     // y[i] := sin(source[i]) is independent; the host's sine is not a lane form.
     let program = array_fold(&[("i", 1, 8)], vec![8], |region, y, source, at| {
         let own = region.project_element_dynamic(source, at, span(12))?;
@@ -216,6 +267,7 @@ fn an_operation_without_an_exact_lane_form_keeps_pass_order() {
     let passes = passes_of_fold(&program).unwrap();
     assert_eq!(passes.exactness(), LaneExactness::PassOrdered);
     assert!(!passes.admits_lanes());
+    assert!(passes.admits_scalar_workers());
 }
 
 #[test]
@@ -270,9 +322,83 @@ fn every_map_has_independent_passes() {
     .unwrap();
     assert_eq!(
         program.independent_passes(0),
-        Some(IndependentPasses::new(LaneExactness::Exact))
+        Some(IndependentPasses::new(LaneExactness::Exact, true))
     );
     assert_eq!(program.independent_passes(1), None);
+}
+
+fn map_with_local_fold(end: i64) -> TypedProgram {
+    let arithmetic = profile();
+    let array = SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![2]).unwrap();
+    TypedProgram::construct(arithmetic, |builder| {
+        let input = builder.declare_slot(
+            array.clone(),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(0),
+        )?;
+        let input = builder.load(input, span(1))?;
+        builder.map(
+            domain(&[("lane", 1, 32)]),
+            &[input],
+            real(arithmetic),
+            span(2),
+            |lane, captures, binders, output| {
+                let source = lane.load(captures[0], span(3))?;
+                let ordinal = lane.load(binders[0], span(4))?;
+                let initial =
+                    lane.convert(SolveConversionOperator::IntegerToReal, ordinal, span(5))?;
+                let result = lane.fold_while(
+                    domain(&[("row", 1, end)]),
+                    &[initial],
+                    &[source, ordinal],
+                    span(6),
+                    |guard, _, captures, binders, outputs| {
+                        let index = guard.load(binders[0], span(7))?;
+                        let limit = guard.load(captures[1], span(8))?;
+                        let proceed = guard.compare(
+                            SolveCompareOperator::LessEqual,
+                            index,
+                            limit,
+                            span(9),
+                        )?;
+                        guard.store(outputs[0], proceed, span(10))
+                    },
+                    |row, carried, captures, binders, outputs| {
+                        let sum = row.load(carried[0], span(11))?;
+                        let source = row.load(captures[0], span(12))?;
+                        let index = row.load(binders[0], span(13))?;
+                        let value = row.project_element_dynamic(source, &[index], span(14))?;
+                        let next = row.binary(SolveBinaryOperator::Add, sum, value, span(15))?;
+                        row.store(outputs[0], next, span(16))
+                    },
+                )?;
+                lane.store(output, result[0], span(17))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn pure_local_folds_allow_scalar_workers_and_keep_their_inner_order() {
+    for (end, expected) in [(2, true), (3, false)] {
+        let program = map_with_local_fold(end);
+        let (index, body) = program
+            .operations()
+            .iter()
+            .enumerate()
+            .find_map(|(index, op)| match op.operation() {
+                SolveOperation::Map { body, .. } => Some((index, body.body())),
+                _ => None,
+            })
+            .unwrap();
+        let outer = program.independent_passes(index).unwrap();
+        assert_eq!(outer.admits_scalar_workers(), expected);
+        assert!(!outer.admits_lanes());
+        assert_eq!(passes_of_fold(body), None);
+    }
 }
 
 #[test]

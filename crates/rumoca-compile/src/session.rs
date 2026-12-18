@@ -23,7 +23,9 @@ use rumoca_phase_instantiate::{
     InstantiateError, InstantiateOptions, InstantiateWarning, InstantiationOutcome,
     instantiate_model_with_outcome_options,
 };
-use rumoca_phase_resolve::{ResolvedTree, resolve_with_diagnostics};
+use rumoca_phase_resolve::{
+    ResolutionLookup, ResolvedTree, resolve_lookup, resolve_with_diagnostics,
+};
 use rumoca_phase_typecheck::{UnitMetadataPolicy, typecheck_instanced_with_unit_metadata_policy};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -160,6 +162,7 @@ mod session_impl_source_roots;
 mod session_impl_symbols;
 mod session_impl_workspace_symbol_queries;
 mod session_snapshot;
+pub use session_snapshot::WorkspaceSymbolSnapshotTiming;
 
 const MAX_SESSION_COMPILE_CACHE_ENTRIES: usize = 256;
 const MAX_SESSION_SEMANTIC_NAVIGATION_CACHE_ENTRIES: usize = 64;
@@ -342,6 +345,7 @@ struct TypedModelQueryState {
 struct FlatModelArtifactData {
     flat: flat::Model,
     synthesized: SynthesizedInners,
+    reachable_classes: Arc<[String]>,
 }
 
 #[derive(Debug, Clone)]
@@ -715,6 +719,7 @@ impl SemanticDiagnosticsMode {
 struct ResolvedBuildCache {
     standard: Option<StandardResolutionArtifact>,
     strict_compile_recovery: Option<ResolutionPlanningArtifact>,
+    strict_lookup: Option<Arc<ResolutionLookup>>,
 }
 
 #[derive(Debug, Clone)]
@@ -744,6 +749,7 @@ impl ResolvedBuildCache {
     fn clear(&mut self) {
         self.standard = None;
         self.strict_compile_recovery = None;
+        self.strict_lookup = None;
     }
 
     fn clear_mode(&mut self, mode: ResolveBuildMode) {
@@ -751,6 +757,7 @@ impl ResolvedBuildCache {
             ResolveBuildMode::Standard => self.standard = None,
             ResolveBuildMode::StrictCompileRecovery => {
                 self.strict_compile_recovery = None;
+                self.strict_lookup = None;
             }
         }
     }
@@ -764,6 +771,7 @@ impl ResolvedBuildCache {
                     .as_ref()
                     .map(|artifact| artifact.tree.tree())
             })
+            .or_else(|| self.strict_lookup.as_ref().map(|lookup| lookup.tree()))
     }
 
     #[cfg(test)]
@@ -872,20 +880,17 @@ struct SessionQuerySignature {
     detached: SummarySignature,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DocumentQueryFingerprints {
-    summary: Fingerprint,
+#[derive(Debug, Clone, Copy)]
+struct DocumentBodyFingerprints {
     body: Fingerprint,
     outline: Fingerprint,
     navigation: Fingerprint,
 }
 
-impl DocumentQueryFingerprints {
-    fn from_definition(definition: &ast::StoredDefinition) -> Self {
-        let summary = file_summary::summary_fingerprint(definition);
+impl DocumentBodyFingerprints {
+    fn from_definition(definition: &ast::StoredDefinition, summary: Fingerprint) -> Self {
         let (body, outline_body) = class_body::class_body_fingerprints(definition);
         Self {
-            summary,
             body,
             outline: hash_query_fingerprint_pair(summary, outline_body),
             navigation: hash_query_fingerprint_pair(summary, body),
@@ -1546,37 +1551,6 @@ fn fresh_session_snapshot_caches() -> (
     )
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct WorkspaceSymbolSnapshotTiming {
-    cache_hit: bool,
-    used_source_set_rebuild_snapshot: bool,
-    source_set_validation_ms: u64,
-    source_set_documents_ms: u64,
-    detached_documents_ms: u64,
-    detached_file_ids_ms: u64,
-    source_set_signatures_ms: u64,
-    ast_state_ms: u64,
-    session_assemble_ms: u64,
-}
-
-impl std::fmt::Display for WorkspaceSymbolSnapshotTiming {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "hit={} rebuild={} validate={}ms srcdocs={}ms docs={}ms ids={}ms sigs={}ms ast={}ms assemble={}ms",
-            self.cache_hit as u8,
-            self.used_source_set_rebuild_snapshot as u8,
-            self.source_set_validation_ms,
-            self.source_set_documents_ms,
-            self.detached_documents_ms,
-            self.detached_file_ids_ms,
-            self.source_set_signatures_ms,
-            self.ast_state_ms,
-            self.session_assemble_ms,
-        )
-    }
-}
-
 /// A document in the session.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -1593,12 +1567,12 @@ pub struct Document {
     /// The embedded packages whose names the text contains, found once.
     embedded_package_names: std::sync::OnceLock<Vec<&'static str>>,
     syntax: Arc<crate::parse::SyntaxFile>,
-    query_fingerprints: DocumentQueryFingerprints,
+    summary_fingerprint: std::sync::OnceLock<Fingerprint>,
+    body_fingerprints: std::sync::OnceLock<DocumentBodyFingerprints>,
 }
 
 impl Document {
     pub(crate) fn new(uri: String, content: String, syntax: crate::parse::SyntaxFile) -> Self {
-        let query_fingerprints = DocumentQueryFingerprints::from_definition(syntax.best_effort());
         Self {
             uri,
             content: Arc::<str>::from(content),
@@ -1606,7 +1580,8 @@ impl Document {
             disk_text: std::sync::OnceLock::new(),
             embedded_package_names: std::sync::OnceLock::new(),
             syntax: Arc::new(syntax),
-            query_fingerprints,
+            summary_fingerprint: std::sync::OnceLock::new(),
+            body_fingerprints: std::sync::OnceLock::new(),
         }
     }
 
@@ -1650,19 +1625,30 @@ impl Document {
     }
 
     pub(crate) fn summary_fingerprint(&self) -> Fingerprint {
-        self.query_fingerprints.summary
+        *self
+            .summary_fingerprint
+            .get_or_init(|| file_summary::summary_fingerprint(self.best_effort()))
     }
 
     pub(crate) fn body_fingerprint(&self) -> Fingerprint {
-        self.query_fingerprints.body
+        self.body_fingerprints().body
     }
 
     pub(crate) fn outline_fingerprint(&self) -> Fingerprint {
-        self.query_fingerprints.outline
+        self.body_fingerprints().outline
     }
 
     pub(crate) fn navigation_fingerprint(&self) -> Fingerprint {
-        self.query_fingerprints.navigation
+        self.body_fingerprints().navigation
+    }
+
+    fn body_fingerprints(&self) -> &DocumentBodyFingerprints {
+        self.body_fingerprints.get_or_init(|| {
+            DocumentBodyFingerprints::from_definition(
+                self.best_effort(),
+                self.summary_fingerprint(),
+            )
+        })
     }
 }
 

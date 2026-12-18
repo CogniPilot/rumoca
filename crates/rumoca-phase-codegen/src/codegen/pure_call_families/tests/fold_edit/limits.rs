@@ -1,6 +1,86 @@
 use super::*;
 use solve::{SolveBinaryOperator as Binary, SolveCompareOperator as Compare};
 
+fn invariant_guarded_fold(table: &mut Builder) -> Owner {
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper: 4,
+            step: 1,
+        }],
+    };
+    let at = span(1679);
+    table.add_owner(
+        identity(1679),
+        vec![boolean],
+        vec![solve::SolvePureCallOutput::result(integer)],
+        at,
+        |b, inputs, outputs| {
+            let enabled = b.load(inputs[0], at)?;
+            let seed = b.constant(solve::SolveValue::integer(profile(), 0).unwrap(), at)?;
+            let values = b.fold_while(
+                domain,
+                &[seed],
+                &[enabled],
+                at,
+                |r, _, captures, _, out| {
+                    let enabled = r.load(captures[0], at)?;
+                    r.store(out[0], enabled, at)
+                },
+                |r, carried, _, binders, out| {
+                    let total = r.load(carried[0], at)?;
+                    let pass = r.load(binders[0], at)?;
+                    let next = r.binary(Binary::Add, total, pass, at)?;
+                    r.store(out[0], next, at)
+                },
+            )?;
+            b.store(outputs[0], values[0], at)
+        },
+    )
+}
+
+#[test]
+fn an_invariant_fmi_fold_guard_runs_before_the_counted_loop() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        invariant_guarded_fold(table)?;
+        Ok(())
+    })
+    .unwrap();
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("invariant_guard", EMIT).unwrap();
+    let mut source = env
+        .get_template("invariant_guard")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert!(source.contains("if (fold_continue[0]) {\nfor"), "{source}");
+    assert!(!source.contains("fold_done"), "{source}");
+    source.push_str(
+        r#"
+int main(void) {
+    bool enabled=false;
+    int64_t result=-1;
+    const void* args[]={&enabled};
+    void* out[]={&result};
+    assert(rumoca_pure_0(args,out,NULL)==0 && result==0);
+    enabled=true;
+    assert(rumoca_pure_0(args,out,NULL)==0 && result==10);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute(&source);
+}
+
 fn bounded_fold(table: &mut Builder, key: u64, (lower, step, upper): (i64, i64, i64)) -> Owner {
     let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
     let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);

@@ -5,26 +5,27 @@
 //! here, once, and a printer reads them instead of re-deriving them from the
 //! program's serialized form.
 
-use std::sync::OnceLock;
+use std::{cell::Cell, sync::OnceLock};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer, ser::SerializeStruct};
 
-use super::assigned_state::AssignedStateLayout;
 use super::{
-    SolveOperation, SolvePrintPlan, SolveSlot, SolveSpannedOperation, SolveStoragePlan,
-    SolveValueType, TypedProgram, storage_plan,
+    SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType, TypedProgram, storage_plan,
 };
-use crate::{SolveArithmeticProfile, SolveScalarType};
+use crate::SolveScalarType;
 
 mod constant_tables;
+mod facts;
 mod frame;
 mod storage;
 use constant_tables::ConstantTables;
+pub use facts::SolvePrintFacts;
 pub use frame::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
     SolveRegionField, SolveRegionStep,
 };
 use storage::{StorageInputs, StorageLayout};
+pub(super) use storage::{output_slot, single_store};
 
 /// Everything a C printer reads beside the program: the loads read in place,
 /// the region links of nested conditionals and the storage decisions specific to printing.
@@ -37,7 +38,6 @@ pub(super) struct PrintLayout {
     alias_of: Box<[Option<usize>]>,
     region_links: Box<[Option<SolveRegionLink>]>,
     storage_layout: StorageLayout,
-    constant_tables: ConstantTables,
 }
 
 /// Why a [`PrintLayout`] could not be built: a form its storage decisions
@@ -61,13 +61,11 @@ impl PrintLayout {
             alias_of: &alias_of,
             static_offsets: program.storage_plan().element_offsets(),
             fold_carries: &|operation| program.print_plan().fold_carry_registers(operation),
-        })
-        .map_err(|error| format!("print layout: {error}"))?;
+        });
         Ok(Self {
             alias_of,
             region_links,
             storage_layout,
-            constant_tables: ConstantTables::of(program),
         })
     }
 }
@@ -81,7 +79,10 @@ impl PrintLayout {
 /// output does not say whether it has been built: a program reads the same
 /// before and after its first print.
 #[derive(Clone, Default)]
-pub(super) struct PrintLayoutCell(OnceLock<Result<PrintLayout, PrintLayoutError>>);
+pub(super) struct PrintLayoutCell {
+    layout: OnceLock<Result<PrintLayout, PrintLayoutError>>,
+    constant_tables: OnceLock<ConstantTables>,
+}
 
 impl std::fmt::Debug for PrintLayoutCell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -102,10 +103,16 @@ impl TypedProgram {
     /// asked for.
     fn print_layout(&self) -> Result<&PrintLayout, &str> {
         self.print_layout
-            .0
+            .layout
             .get_or_init(|| PrintLayout::of(self))
             .as_ref()
             .map_err(String::as_str)
+    }
+
+    /// The checked host view whose placement and region links come from the
+    /// typed storage and print plans. Nested programs use the same view.
+    pub fn host_print_view(&self) -> SolveHostPrintView<'_> {
+        SolveHostPrintView(self)
     }
 }
 
@@ -124,7 +131,7 @@ impl<'a, T> PrintLayoutTable<'a, T> {
 }
 
 impl<T: Serialize> Serialize for PrintLayoutTable<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let layout = self
             .program
             .print_layout()
@@ -133,50 +140,91 @@ impl<T: Serialize> Serialize for PrintLayoutTable<'_, T> {
     }
 }
 
+struct ConstantTablesView<'a>(&'a TypedProgram);
+
+impl Serialize for ConstantTablesView<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0
+            .print_layout
+            .constant_tables
+            .get_or_init(|| ConstantTables::of(self.0))
+            .serialize(serializer)
+    }
+}
+
+/// Thread-bound projection for one synchronous serialization, including
+/// typed programs nested in regions of its checked operation graph.
+#[derive(Debug)]
+pub struct SolveHostPrintView<'a>(&'a TypedProgram);
+
+thread_local! {
+    static HOST_PRINT_VIEW: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn omit_host_provenance(_: &rumoca_core::Span) -> bool {
+    in_host_view()
+}
+
+pub(super) fn in_host_view() -> bool {
+    HOST_PRINT_VIEW.get()
+}
+
+struct HostPrintScope(bool);
+
+impl Drop for HostPrintScope {
+    fn drop(&mut self) {
+        HOST_PRINT_VIEW.set(self.0);
+    }
+}
+
+impl Serialize for SolveHostPrintView<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let _scope = HostPrintScope(HOST_PRINT_VIEW.replace(true));
+        self.0.serialize(serializer)
+    }
+}
+
+struct Derived<T>(T);
+
+impl<T: Serialize> Serialize for Derived<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        storage_plan::derived(&self.0, serializer)
+    }
+}
+
 impl Serialize for TypedProgram {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// The serialized form: the program, its derived plans, and the
-        /// print-layout tables under the names a printer reads.
-        #[derive(Serialize)]
-        #[serde(rename = "TypedProgram")]
-        struct Form<'a> {
-            arithmetic: &'a SolveArithmeticProfile,
-            slots: &'a [SolveSlot],
-            register_types: &'a [SolveValueType],
-            runtime_tensor_inputs: &'a [crate::SolveRuntimeTensorType],
-            operations: &'a [SolveSpannedOperation],
-            assigned_states: &'a AssignedStateLayout,
-            #[serde(serialize_with = "storage_plan::derived")]
-            storage: &'a SolveStoragePlan,
-            #[serde(serialize_with = "storage_plan::derived")]
-            print: &'a SolvePrintPlan,
-            #[serde(serialize_with = "storage_plan::derived")]
-            alias_of: PrintLayoutTable<'a, Box<[Option<usize>]>>,
-            #[serde(serialize_with = "storage_plan::derived")]
-            static_offsets: &'a [Option<u32>],
-            #[serde(serialize_with = "storage_plan::derived")]
-            region_links: PrintLayoutTable<'a, Box<[Option<SolveRegionLink>]>>,
-            #[serde(serialize_with = "storage_plan::derived")]
-            storage_layout: PrintLayoutTable<'a, StorageLayout>,
-            #[serde(serialize_with = "storage_plan::derived")]
-            constant_tables: PrintLayoutTable<'a, ConstantTables>,
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let host_view = HOST_PRINT_VIEW.get();
+        let mut fields =
+            serializer.serialize_struct("TypedProgram", if host_view { 9 } else { 13 })?;
+        fields.serialize_field("arithmetic", &self.arithmetic)?;
+        fields.serialize_field("slots", &self.slots)?;
+        fields.serialize_field("register_types", &self.register_types)?;
+        fields.serialize_field("runtime_tensor_inputs", self.runtime_tensor_inputs())?;
+        fields.serialize_field("operations", &self.operations)?;
+        fields.serialize_field("assigned_states", &self.assigned_states)?;
+        fields.serialize_field("storage", &Derived(&self.storage))?;
+        fields.serialize_field("print", &Derived(&self.print))?;
+        if !host_view {
+            fields.serialize_field(
+                "alias_of",
+                &Derived(PrintLayoutTable::new(self, |layout| &layout.alias_of)),
+            )?;
+            fields.serialize_field(
+                "static_offsets",
+                &Derived(self.storage_plan().element_offsets()),
+            )?;
+            fields.serialize_field(
+                "region_links",
+                &Derived(PrintLayoutTable::new(self, |layout| &layout.region_links)),
+            )?;
+            fields.serialize_field(
+                "storage_layout",
+                &Derived(PrintLayoutTable::new(self, |layout| &layout.storage_layout)),
+            )?;
         }
-        Form {
-            arithmetic: &self.arithmetic,
-            slots: &self.slots,
-            register_types: &self.register_types,
-            runtime_tensor_inputs: self.runtime_tensor_inputs(),
-            operations: &self.operations,
-            assigned_states: &self.assigned_states,
-            storage: &self.storage,
-            print: &self.print,
-            alias_of: PrintLayoutTable::new(self, |layout| &layout.alias_of),
-            static_offsets: self.storage_plan().element_offsets(),
-            region_links: PrintLayoutTable::new(self, |layout| &layout.region_links),
-            storage_layout: PrintLayoutTable::new(self, |layout| &layout.storage_layout),
-            constant_tables: PrintLayoutTable::new(self, |layout| &layout.constant_tables),
-        }
-        .serialize(serializer)
+        fields.serialize_field("constant_tables", &Derived(ConstantTablesView(self)))?;
+        fields.end()
     }
 }
 

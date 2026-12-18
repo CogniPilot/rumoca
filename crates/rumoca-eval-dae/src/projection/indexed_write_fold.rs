@@ -2,6 +2,9 @@
 use super::*;
 use crate::projection::fold_graph::FoldNode;
 
+mod dynamic;
+pub(super) use dynamic::DynamicIndexedWrites;
+
 /// Positive certificate for one checked, unconditional, scalar indexed write.
 /// Other update families retain the authoritative ordinary point traversal.
 struct IndexedWrite<'dae> {
@@ -52,6 +55,21 @@ fn indexed_write<'dae>(
     view: dae::DaeView<'dae>,
     node: &FoldNode<'dae>,
 ) -> Option<IndexedWrite<'dae>> {
+    let write = scalar_write(view, node)?;
+    prove_write_domain(view, node, write.value, write.address, write.extent)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ScalarWrite<'dae> {
+    value: dae::ExprId<'dae>,
+    address: dae::ExprId<'dae>,
+    extent: u32,
+}
+
+fn scalar_write<'dae>(
+    view: dae::DaeView<'dae>,
+    node: &FoldNode<'dae>,
+) -> Option<ScalarWrite<'dae>> {
     if node.field.is_some() {
         return None;
     }
@@ -82,7 +100,11 @@ fn indexed_write<'dae>(
     let Some(dae::SubscriptView::Index { expression, .. }) = subscripts.get(0) else {
         return None;
     };
-    prove_write_domain(view, node, value, expression, *extent)
+    Some(ScalarWrite {
+        value,
+        address: expression,
+        extent: *extent,
+    })
 }
 
 fn prove_write_domain<'dae>(

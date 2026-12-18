@@ -572,7 +572,12 @@ mod binding_execution;
 #[test]
 fn fmi_scalar_workspace_covers_assignments_and_all_tangent_modes() {
     let view = component(false).into_codegen_view().try_c().unwrap();
-    let frames = solve::SpecializedFrames::from_linked_owners(view.pure_calls(), vec![]).unwrap();
+    let frames = solve::SpecializedFrames::from_linked_owners(
+        view.pure_calls(),
+        vec![],
+        solve::SolvePureCallForms::Primal,
+    )
+    .unwrap();
     let workspace = |assignments, tangents| {
         view.workspace(
             assignments,
@@ -618,7 +623,12 @@ fn scalar_event_workspace_keeps_the_discrete_snapshot_live_during_evaluation() {
         .into_codegen_view()
         .try_c()
         .unwrap();
-    let frames = solve::SpecializedFrames::from_linked_owners(view.pure_calls(), vec![]).unwrap();
+    let frames = solve::SpecializedFrames::from_linked_owners(
+        view.pure_calls(),
+        vec![],
+        solve::SolvePureCallForms::Primal,
+    )
+    .unwrap();
     let plan = view
         .workspace(
             0,

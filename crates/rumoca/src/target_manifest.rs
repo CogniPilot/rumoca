@@ -1113,11 +1113,8 @@ enum ManifestRenderer {
     /// The Flat view, with the DAE-derived facts in its context exactly when
     /// the target declares it reads the DAE.
     Flat { with_dae: bool },
-    /// The generic Solve view with its artifacts, and the DAE and the facts
-    /// derived from it exactly when the target declares it reads the DAE.
-    Solve { with_dae: bool },
-    /// Checked renderer over the complete lowered Solve model.
-    SolveModel(rumoca_phase_codegen::SolveTemplateRenderer),
+    /// The checked Solve renderer retained by the target's capability gate.
+    Solve(rumoca_phase_codegen::SolveTemplateRenderer),
     /// One checked tensor-native FMI component plus its lazy Solve program.
     #[cfg(feature = "fmi")]
     Fmi {
@@ -1151,8 +1148,11 @@ fn resolve_manifest_renderer(
         });
     }
     let result = source.compiled()?;
-    if let Some(renderer) = validated.solve_model_renderer {
-        return Ok(ManifestRenderer::SolveModel(renderer));
+    if manifest.ir == TargetTemplateIr::Solve {
+        let renderer = validated
+            .solve_renderer
+            .context("Solve target renderer requires the package its capability gate checked")?;
+        return Ok(ManifestRenderer::Solve(renderer));
     }
     if matches!(
         manifest.ir,
@@ -1184,6 +1184,7 @@ fn resolve_manifest_renderer(
             let c_profile = deployment
                 .try_c()
                 .context("Project checked FMI component for a storage-backed target")?
+                .with_target_profile(manifest.specialization.as_ref())
                 .with_fixed_co_simulation_step(manifest.fmi_fixed_step)
                 .with_co_simulation_accuracy(
                     manifest.fmi_co_simulation_accuracy.unwrap_or_default(),
@@ -1202,11 +1203,6 @@ fn resolve_manifest_renderer(
             let artifact = crate::packaging::ArtifactSession::new(&manifest.files)?;
             return Ok(ManifestRenderer::Fmi { renderer, artifact });
         }
-    }
-    if manifest.ir == TargetTemplateIr::Solve {
-        return Ok(ManifestRenderer::Solve {
-            with_dae: manifest.reads(TargetStage::Dae),
-        });
     }
     Ok(ManifestRenderer::Ir(template_ir_to_cli(manifest.ir)))
 }
@@ -1243,15 +1239,7 @@ impl ManifestRenderer {
                 render_flat_template_with_name(source.flat(), template, model_identifier)
                     .map_err(Into::into)
             }
-            Self::Solve { with_dae: true } => source
-                .compiled()?
-                .render_template_str_with_name_and_ir(template, model_identifier, TemplateIr::Solve)
-                .map_err(Into::into),
-            Self::Solve { with_dae: false } => source
-                .compiled()?
-                .render_solve_template_str_without_dae(template, model_identifier)
-                .map_err(Into::into),
-            Self::SolveModel(renderer) => renderer
+            Self::Solve(renderer) => renderer
                 .render_with_name(template, model_identifier)
                 .map_err(Into::into),
             #[cfg(feature = "fmi")]
@@ -1292,7 +1280,7 @@ impl ManifestRenderer {
                 .render_with_name_and_artifact(template, model_identifier, artifact)
                 .map_err(anyhow::Error::from),
             // A view with no artifact facts renders as it does without one.
-            Self::Ir(_) | Self::Flat { .. } | Self::Solve { .. } | Self::SolveModel(_) => {
+            Self::Ir(_) | Self::Flat { .. } | Self::Solve(_) => {
                 self.render(TargetSource::Compiled(result), template, model_identifier)
             }
         }

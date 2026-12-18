@@ -30,7 +30,7 @@ impl TryFrom<&modelica_grammar_trait::EquationSection> for EquationSection {
             initial_keyword,
         };
         for eq in &ast.equation_section_list {
-            def.equations.push(eq.some_equation.clone());
+            def.equations.push(eq.some_equation.take());
         }
         Ok(def)
     }
@@ -64,7 +64,7 @@ impl TryFrom<&modelica_grammar_trait::AlgorithmSection> for AlgorithmSection {
             initial_keyword,
         };
         for alg in &ast.algorithm_section_list {
-            def.statements.push(alg.statement.clone());
+            def.statements.push(alg.statement.take());
         }
         Ok(def)
     }

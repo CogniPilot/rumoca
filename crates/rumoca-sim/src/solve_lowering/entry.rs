@@ -104,7 +104,10 @@ fn lower_correlated_for_inputs<'source>(
         &overrides,
         input_policy,
         profile,
-        call_arithmetic,
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: solve::SolveArithmeticProfile::BINARY64,
+            calls: call_arithmetic,
+        },
         |_| {},
     )?;
     super::overrides::apply_correlated_simulation_overrides(&mut lowered, model, opts)?;
@@ -180,7 +183,7 @@ fn lower_correlated_with_input_policy<'source>(
     parameter_overrides: &std::collections::HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     profile: RefreshProfile,
-    call_arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: impl Into<rumoca_phase_solve::SolveModelArithmetic>,
     mut begin_stage: impl FnMut(&'static str),
 ) -> Result<
     (
@@ -196,7 +199,7 @@ fn lower_correlated_with_input_policy<'source>(
         &overrides,
         input_policy,
         profile,
-        call_arithmetic,
+        arithmetic,
         |stage| match stage {
             rumoca_phase_solve::SolveModelLoweringStage::Programs => begin_stage("ir_solve"),
             rumoca_phase_solve::SolveModelLoweringStage::RuntimeValues => {

@@ -2,6 +2,7 @@ use super::super::preservation_corpus::{
     ENTRY_VALUES, assign, assign_element, binary, element, for_loop, integer, real, span, var,
 };
 use super::super::preservation_interpreter::interpret;
+use super::super::preservation_values::Value;
 use super::*;
 
 fn dynamic_loop(
@@ -35,6 +36,311 @@ fn ordered_update() -> rumoca_core::Statement {
             var("j"),
         ),
     )
+}
+
+#[test]
+fn bounds_a_moving_window_without_changing_selected_points_or_order() {
+    assert_moving_window(1, 455);
+    assert_moving_window(-1, 784);
+}
+
+fn assert_moving_window(step: i64, expected: i64) {
+    let issued = rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(84));
+    let coordinate = Expression::VarRef {
+        name: issued.reference("j", span()).unwrap(),
+        subscripts: Vec::new(),
+        span: span(),
+    };
+    let clipped = Expression::BuiltinCall {
+        function: BuiltinFunction::Min,
+        args: vec![binary(OpBinary::Add, var("i"), integer(3)), integer(19)],
+        span: span(),
+    };
+    let (start, end) = if step == 1 {
+        (var("i"), clipped)
+    } else {
+        (clipped, var("i"))
+    };
+    let mut inner = dynamic_loop(
+        start,
+        (step == -1).then_some(step),
+        end,
+        vec![assign(
+            "y",
+            Expression::BuiltinCall {
+                function: BuiltinFunction::Mod,
+                args: vec![
+                    binary(
+                        OpBinary::Add,
+                        binary(OpBinary::Mul, var("y"), integer(10)),
+                        coordinate,
+                    ),
+                    integer(997),
+                ],
+                span: span(),
+            },
+        )],
+    );
+    let rumoca_core::Statement::For { indices, .. } = &mut inner else {
+        unreachable!()
+    };
+    indices[0].binder = issued;
+    let source = vec![assign("y", integer(0)), for_loop("i", 21, vec![inner])];
+    let compacted = rectangularize_dependent_loops(
+        &source,
+        &HashMap::new(),
+        &ShapeEnvironment::default(),
+        &ValueKinds::default(),
+    )
+    .unwrap();
+    let rumoca_core::Statement::For { equations, .. } = &compacted[1] else {
+        panic!("outer domain")
+    };
+    let rumoca_core::Statement::For { indices, .. } = &equations[0] else {
+        panic!("window domain")
+    };
+    assert_eq!(indices[0].range, oriented_integer_range(0, 3, step, span()));
+    for entry in ENTRY_VALUES {
+        let result = VarName::new("y");
+        let mut environment = entry.environment();
+        environment.insert(result.clone(), Value::Integer(0));
+        let before = interpret(&source, &environment).unwrap();
+        let after = interpret(&compacted, &environment).unwrap();
+        assert_eq!(before.get(&result), Some(&Value::Integer(expected)));
+        assert_eq!(before.get(&result), after.get(&result));
+    }
+}
+
+#[test]
+fn compacts_a_masked_window_using_its_preceding_end_assignment() {
+    for step in [1, -1] {
+        let source = masked_window(step, "unrelated");
+        assert_masked_window(&source, step);
+    }
+}
+
+#[test]
+fn a_written_width_operand_prevents_compacting_the_reverse_window() {
+    let source = masked_window(-1, "first");
+    let (compacted, _) = compact_masked_window(&source);
+    let range = masked_axis(&compacted);
+    assert_eq!(range, &oriented_integer_range(1, 21, -1, span()));
+}
+
+#[test]
+fn nested_triangular_iterations_reuse_the_checked_four_point_window() {
+    for step in [1, -1] {
+        let mut source = masked_window(step, "unrelated");
+        let child = triangular_part(step);
+        masked_body(&mut source).push(child);
+        let (mut compacted, last) = compact_masked_window(&source);
+        let [_, rumoca_core::Statement::For { indices, .. }] =
+            masked_body(&mut compacted).as_slice()
+        else {
+            panic!("inner domain");
+        };
+        let expected_span = Span::from_offsets(rumoca_core::SourceId::DUMMY, 2, 3);
+        assert_eq!(
+            indices[0].range,
+            oriented_integer_range(0, 3, step, expected_span)
+        );
+        for entry in ENTRY_VALUES {
+            let mut environment = entry.environment();
+            environment.insert(last.clone(), Value::Integer(1));
+            environment.insert(VarName::new("first"), Value::Integer(1));
+            environment.insert(VarName::new("unrelated"), Value::Integer(0));
+            assert_eq!(
+                interpret(&source, &environment).unwrap(),
+                interpret(&compacted, &environment).unwrap()
+            );
+        }
+    }
+}
+
+fn masked_body(statements: &mut [rumoca_core::Statement]) -> &mut Vec<rumoca_core::Statement> {
+    use rumoca_core::Statement;
+    let [Statement::For { equations, .. }] = statements else {
+        panic!("outer domain")
+    };
+    let Statement::For { equations, .. } = &mut equations[3] else {
+        panic!("window domain")
+    };
+    let [Statement::If { cond_blocks, .. }] = equations.as_mut_slice() else {
+        panic!("window selection")
+    };
+    &mut cond_blocks[0].stmts
+}
+
+fn triangular_part(step: i64) -> rumoca_core::Statement {
+    let point = source_scalar("k", 85);
+    let row = source_scalar("j", 84);
+    let (lower, upper) = if step == 1 {
+        (
+            binary(OpBinary::Ge, point.clone(), source_scalar("first", 3)),
+            binary(OpBinary::Lt, point.clone(), row),
+        )
+    } else {
+        (
+            binary(OpBinary::Gt, point.clone(), row),
+            binary(OpBinary::Le, point.clone(), source_scalar("last", 1)),
+        )
+    };
+    let at = Span::from_offsets(rumoca_core::SourceId::DUMMY, 2, 3);
+    rumoca_core::Statement::For {
+        indices: vec![rumoca_core::ForIndex {
+            binder: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(85)),
+            ident: "k".into(),
+            range: oriented_integer_range(1, 21, step, at),
+        }],
+        equations: vec![rumoca_core::Statement::If {
+            cond_blocks: vec![rumoca_core::StatementBlock {
+                cond: binary(OpBinary::And, lower, upper),
+                stmts: vec![assign("y", binary(OpBinary::Sub, point, var("y")))],
+            }],
+            else_block: None,
+            span: at,
+        }],
+        span: at,
+    }
+}
+
+fn source_scalar(name: &str, identity: u64) -> Expression {
+    Expression::VarRef {
+        name: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(identity))
+            .reference(name, span())
+            .unwrap(),
+        subscripts: Vec::new(),
+        span: span(),
+    }
+}
+
+fn masked_window(step: i64, reset: &str) -> Vec<rumoca_core::Statement> {
+    let id = rumoca_core::DefId::new(84);
+    let issued = rumoca_core::IndexBinderProvenance::Source(id);
+    let coordinate = Expression::VarRef {
+        name: issued.reference("j", span()).unwrap(),
+        subscripts: Vec::new(),
+        span: span(),
+    };
+    let upper = Expression::VarRef {
+        name: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(1))
+            .reference("last", span())
+            .unwrap(),
+        subscripts: Vec::new(),
+        span: span(),
+    };
+    let clipped = Expression::BuiltinCall {
+        function: BuiltinFunction::Min,
+        args: vec![binary(OpBinary::Add, var("first"), integer(3)), integer(19)],
+        span: span(),
+    };
+    let selection = binary(
+        OpBinary::And,
+        binary(OpBinary::Ge, coordinate.clone(), source_scalar("first", 3)),
+        binary(OpBinary::Le, coordinate.clone(), upper),
+    );
+    let mut masked = dynamic_loop(
+        integer(if step == 1 { 1 } else { 21 }),
+        (step == -1).then_some(step),
+        integer(if step == 1 { 21 } else { 1 }),
+        vec![rumoca_core::Statement::If {
+            cond_blocks: vec![rumoca_core::StatementBlock {
+                cond: selection,
+                stmts: vec![assign("y", binary(OpBinary::Sub, coordinate, var("y")))],
+            }],
+            else_block: None,
+            span: span(),
+        }],
+    );
+    let rumoca_core::Statement::For { indices, .. } = &mut masked else {
+        unreachable!()
+    };
+    indices[0].binder = issued;
+    let mut reset = assign(reset, integer(1));
+    let rumoca_core::Statement::Assignment { comp, .. } = &mut reset else {
+        unreachable!()
+    };
+    let mut target = comp.parts()[0].clone();
+    target.def_id = rumoca_core::DefId::new(2);
+    *comp = comp.with_replaced_parts(vec![target]).unwrap();
+    vec![for_loop(
+        "i",
+        21,
+        vec![
+            assign("first", var("i")),
+            assign("last", clipped),
+            reset,
+            masked,
+        ],
+    )]
+}
+
+fn compact_masked_window(
+    source: &[rumoca_core::Statement],
+) -> (Vec<rumoca_core::Statement>, VarName) {
+    let mut shapes = ShapeEnvironment::default();
+    let last = VarName::new("last");
+    shapes.bind_integer_bounds(VarName::new("first"), 1, 21);
+    shapes.bind_integer_bounds(last.clone(), 1, 19);
+    let compacted =
+        rectangularize_dependent_loops(source, &HashMap::new(), &shapes, &ValueKinds::default())
+            .unwrap();
+    (compacted, last)
+}
+
+fn masked_axis(statements: &[rumoca_core::Statement]) -> &Expression {
+    let rumoca_core::Statement::For { equations, .. } = &statements[0] else {
+        panic!("outer domain")
+    };
+    let rumoca_core::Statement::For { indices, .. } = &equations[3] else {
+        panic!("window domain")
+    };
+    &indices[0].range
+}
+
+fn assert_masked_window(source: &[rumoca_core::Statement], step: i64) {
+    let (compacted, last) = compact_masked_window(source);
+    assert_eq!(
+        masked_axis(&compacted),
+        &oriented_integer_range(0, 3, step, span())
+    );
+    let mut capacity = compacted.clone();
+    use_entire_window_as_an_array_index(&mut capacity);
+    for entry in ENTRY_VALUES {
+        let mut environment = entry.environment();
+        environment.insert(last.clone(), Value::Integer(1));
+        environment.insert(VarName::new("first"), Value::Integer(1));
+        environment.insert(VarName::new("unrelated"), Value::Integer(0));
+        assert_eq!(
+            interpret(source, &environment).unwrap(),
+            interpret(&compacted, &environment).unwrap()
+        );
+        environment.insert(VarName::new("t"), Value::Array(vec![Value::Real(0.0); 21]));
+        interpret(&capacity, &environment).expect("masked offsets also have in-range coordinates");
+    }
+}
+
+fn use_entire_window_as_an_array_index(statements: &mut [rumoca_core::Statement]) {
+    use rumoca_core::Statement;
+    let [Statement::For { equations, .. }] = statements else {
+        panic!("outer domain")
+    };
+    let Statement::For { equations, .. } = &mut equations[3] else {
+        panic!("window domain")
+    };
+    let [Statement::If { cond_blocks, .. }] = equations.as_slice() else {
+        panic!("window selection")
+    };
+    let [
+        Statement::Assignment {
+            value: Expression::Binary { lhs, .. },
+            ..
+        },
+    ] = cond_blocks[0].stmts.as_slice()
+    else {
+        panic!("selected coordinate")
+    };
+    *equations = vec![assign_element("t", (**lhs).clone(), real(1.0))];
 }
 
 #[test]

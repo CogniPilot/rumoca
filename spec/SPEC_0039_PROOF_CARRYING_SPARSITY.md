@@ -55,6 +55,24 @@ records decode through the same pattern operations. Derived patterns are absent
 from canonical Solve wire data and are reconstructed deterministically from
 the decoded programs and domains.
 
+### Packed layout facts at exact call sites
+
+The Solve phase can bind an Integer index vector to the call or region entry
+that supplies it. The accepted origins are aggregate cells with exact issued
+Integer intervals and direct reads of existing immutable bindings. A scalar-row call
+must establish every cell from its checked reaching write and the callee's
+Integer domain. Model storage reads supply no literal value. Typed calls
+preserve operand order, and compact regions can forward invariant captures.
+Fold carries and binders supply no immutable input fact. Each result stays
+scoped to its invocation path and does not refine other sites of the same
+owner or an independently entered runtime frame.
+
+For packed triangular rows, inclusive row ends and one-based columns can
+construct the same checked storage layout and parent-order witness as a
+directly supplied offset table. The source facts establish storage and
+dependency order. Numerical specialization needs the original operation and
+fault proof as well.
+
 ### Dependency Derivation
 
 Every initialized register carries one exact may-depend set. Absence from the
@@ -120,6 +138,69 @@ The versioned execution policy compares deterministic operation, storage, and
 symbolic-fill estimates. A tie selects dense execution. The first native
 consumer is the Diffsol/Faer Model Exchange host; generated and additional
 runtime targets consume the same artifact rather than re-deriving sparsity.
+
+#### Parent-ordered forward schedules
+
+A checked square lower-triangular pattern whose rows each contain exactly
+their parent's complete column prefix followed by their own diagonal can issue
+an ancestry schedule. The checker follows the ordered support directly and
+admits the ancestry before constructing packed storage. A diagonal-only row
+is a root. A forward schedule may group maximal single-child paths into
+stages. Each row appears once, every chain starts at a root or reads a parent
+from a completed stage, and chains in one stage have disjoint destinations.
+A chain preserves parent-first order.
+
+A maximal single-child chain starting at a root also owns the root update of
+its tree. Its destinations are its packed matrix cells and right-hand-side
+rows. Each destination receives the same descendant pivots in descending
+order before the chain's own pivots execute. The tail's contribution list
+issues this order once, because every off-chain descendant inherits the
+tail's complete prefix. Distinct destinations can run concurrently when
+their arithmetic and failure contracts are preserved.
+
+A typed call can also supply an explicit packed layout through its one-based
+Integer vectors of row offsets and column indices. Admission checks the exact
+argument definitions, the initial and final offsets, each row range and its
+strictly increasing columns, then applies the same parent-prefix check.
+An eager selection between bitwise identical literal tensors preserves
+their value. Computing the condition retains its original effects and faults.
+An explicit layout certifies addresses only. It cannot supply a derivative
+pattern or certify zeros outside its stored entries.
+
+The schedule only proves dependencies in that pattern. An execution plan
+must tie the pattern to the original operations and prove their arithmetic,
+reads, writes, and fault order before using the schedule. Lane count and
+storage remain target choices. A matrix pattern alone cannot certify a
+separate kinematics producer or a numerical precondition such as positivity.
+
+For a Binary64 packed substitution, Solve preparation may verify the native
+ordered update schedule of an exact entered call by a bounded trace. The trace
+uses distinct symbols for its unknown Real input cells, evaluates checked
+Integer addresses and branch decisions, and preserves ordered Real operators
+and unresolved Real predicates as value terms. The numerical witness requires
+equality of the result terms and successful completion of the original
+assertion outputs. The selected schedule keeps only the checked compact row
+layout. A trace with unsupported operations, unproved bounds or failure,
+or exhaustion of the checking budget leaves the original call available.
+
+#### Rank updates on an ancestry pattern
+
+A checked ancestry schedule can admit the potential updates from a diagonal
+weighted product of a checked row pattern, such as `Jᵀ W J`. Each row's
+support must fit inside the complete ancestry prefix of its last supported
+coordinate. The prefix property then proves that every pair of coordinates
+in that row has a storage slot in the original lower triangle. Empty rows
+have no destinations. A row that spans separate branches or roots declines
+the whole admission.
+
+The view retains the original Jacobian pattern and packed layout. It proves
+storage closure without generating per-entry outer-product operations. An
+executable refinement also checks the original tensor operations, activation,
+row order, and arithmetic and failure contracts. Target preparation can group
+independent destinations across lanes or tile widths using the declared target
+profile in SPEC_0048. The final emitter lowers those groups. When several
+source rows update the same destination, the executor retains the authored
+update order for that destination.
 
 ### Complex Values
 

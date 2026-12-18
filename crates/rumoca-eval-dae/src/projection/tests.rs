@@ -792,6 +792,7 @@ fn function_index_parameter_preserves_call_site_specialization() {
 /// Expression ids of [`exact_index_model`].
 struct ExactIndexIds {
     base: u32,
+    literal: u32,
     exact: u32,
     difference: u32,
     dynamic: u32,
@@ -904,6 +905,7 @@ fn exact_index_model() -> (dae::Dae, ExactIndexIds) {
             }
             Ok(ExactIndexIds {
                 base: base.index(),
+                literal: one.index(),
                 exact: indexed[0],
                 difference: difference.index(),
                 dynamic: indexed[1],
@@ -918,6 +920,27 @@ fn exact_index_model() -> (dae::Dae, ExactIndexIds) {
     .unwrap();
 
     (model, ids.unwrap())
+}
+
+#[test]
+fn a_literal_checks_its_scalar_index_without_visiting_coordinates() {
+    let (model, ids) = exact_index_model();
+    model.inspect(|view| {
+        let literal = view.expression_id(ids.literal as usize).unwrap();
+        let unexpected = |_, _| panic!("a literal reads no coordinates");
+        assert_eq!(
+            for_each_scalar_coordinate(view, literal, 0, None, unexpected),
+            Ok(())
+        );
+        assert!(matches!(
+            for_each_scalar_coordinate(view, literal, 1, None, unexpected),
+            Err(ProjectionError::ScalarOutOfBounds {
+                index: 1,
+                count: 1,
+                ..
+            })
+        ));
+    });
 }
 
 #[test]

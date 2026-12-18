@@ -6,6 +6,7 @@
 use super::*;
 use rumoca_core::native_body::{
     NativeArgument, NativeBody, NativeBodyError, NativeElement, NativeScalar,
+    UNSUPPORTED_PTX_ARITHMETIC,
 };
 
 const NATIVE_HOST_SYMBOL: &str = "rumoca_host_native";
@@ -17,6 +18,12 @@ impl ProgramLowerer<'_, '_> {
         operands: &[solve::SolveRegisterId],
         destinations: &[solve::SolveRegisterId],
     ) -> Result<(), CompileError> {
+        if body == NativeBody::FusedMultiplyAdd {
+            return self.lower_fused_multiply_add(operands, destinations);
+        }
+        if matches!(body, NativeBody::Ptx(_)) {
+            return Err(CompileError::Backend(UNSUPPORTED_PTX_ARITHMETIC.into()));
+        }
         let input = self.packed_tape(operands, "native body input")?;
         let output_cells = self.register_cell_count(destinations, "native body output")?;
         let output = create_tape(self.builder, self.pointer_type, output_cells)?;
@@ -39,6 +46,24 @@ impl ProgramLowerer<'_, '_> {
         super::super::native_fault::emit_span(self.module, self.builder, self.operation)?;
         status::propagate(self.builder, status);
         self.unpack_registers(output, destinations)
+    }
+
+    fn lower_fused_multiply_add(
+        &mut self,
+        operands: &[solve::SolveRegisterId],
+        destinations: &[solve::SolveRegisterId],
+    ) -> Result<(), CompileError> {
+        let ([a, b, c], [destination]) = (operands, destinations) else {
+            return Err(CompileError::Backend(
+                "invalid fused multiply-add interface".into(),
+            ));
+        };
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let a = self.load_scalar(&self.register(*a)?.clone(), zero)?;
+        let b = self.load_scalar(&self.register(*b)?.clone(), zero)?;
+        let c = self.load_scalar(&self.register(*c)?.clone(), zero)?;
+        let result = self.builder.ins().fma(a, b, c);
+        self.store_scalar(&self.register(*destination)?.clone(), zero, result)
     }
 }
 

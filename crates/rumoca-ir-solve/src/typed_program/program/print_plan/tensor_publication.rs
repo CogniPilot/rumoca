@@ -16,6 +16,13 @@ pub(super) struct TensorPublication {
     store: usize,
     source: usize,
     private_outputs_only: bool,
+    bind_private: bool,
+}
+
+impl TensorPublication {
+    pub(super) fn staged_store(&self, output: usize) -> Option<usize> {
+        (self.output == output && !self.private_outputs_only).then_some(self.store)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,7 +102,10 @@ pub(super) fn plan(
                     SolveOperation::Call { .. }
                     | SolveOperation::Conditional { .. }
                     | SolveOperation::AssignedConditional { .. }
-                    | SolveOperation::Fold { .. },
+                    | SolveOperation::Fold { .. }
+                    | SolveOperation::UpdateElement { .. }
+                    | SolveOperation::UpdateSlice { .. }
+                    | SolveOperation::UpdateView { .. },
                     SolveRegisterPlacement::Frame { .. },
                 ) => false,
                 // Returning an argument without staging requires private
@@ -109,6 +119,10 @@ pub(super) fn plan(
                 store,
                 source: source.index(),
                 private_outputs_only,
+                // A private destination can back the producer itself. Keep
+                // borrowed inputs and consumed registers in their own homes.
+                bind_private: !private_outputs_only
+                    && matches!(homes[source.index()], SolveRegisterHome::OutputSlot { .. }),
             })
         })
         .collect()

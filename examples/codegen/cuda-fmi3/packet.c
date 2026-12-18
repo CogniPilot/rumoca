@@ -42,17 +42,19 @@ __attribute__((noinline)) static void rmc_advance_packet(void *instances, double
         return;
     }
     const RmcFmi3PacketLane *ports = packet + lane;
+    rmc_cuda_bind_workspace(instances, (size_t)count, lane);
     const fmi3Status written = rmc_packet_runs(instance, true, runs, ports->input_start,
         ports->input_count, refs, reals, flags, fmi3OK);
-    if (written > fmi3Warning) {
-        statuses[lane] = written;
-        return;
+    fmi3Status status = written;
+    if (status <= fmi3Warning) {
+        status = rmc_cuda_do_step(instance, current, dt);
+        if (status <= fmi3Warning) {
+            status = rmc_packet_runs(instance, false, runs, ports->output_start,
+                ports->output_count, refs, reals, flags, status > written ? status : written);
+        }
     }
-    rmc_step_lane(instances, current, dt, statuses, count, lane);
-    const fmi3Status advanced = statuses[lane];
-    if (advanced > fmi3Warning) return;
-    statuses[lane] = rmc_packet_runs(instance, false, runs, ports->output_start,
-        ports->output_count, refs, reals, flags, advanced > written ? advanced : written);
+    instance->rmc_workspace = NULL;
+    statuses[lane] = status;
 }
 
 #ifdef RMC_CUDA_PACKET_WORKERS

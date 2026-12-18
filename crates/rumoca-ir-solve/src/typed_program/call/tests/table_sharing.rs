@@ -103,3 +103,58 @@ fn shared_lineage_does_not_bypass_arithmetic_profile_guard() {
     assert_eq!(original == altered, original_eq(&original, &altered));
     assert_ne!(original, altered);
 }
+
+#[test]
+fn a_shared_body_keeps_separate_invocation_proofs() {
+    let real = SolveValueType::scalar(SolveScalarType::real(profile()));
+    let foreign = table(SolveBinaryOperator::Add).owners()[0].call_site();
+    let declaration = span(6);
+    let table = SolvePureCallTable::construct(profile(), |table| {
+        let synthetic = add_passthrough_owner(table, identity(1), &real, span(0))?;
+        let synthetic = table.call_site(synthetic).unwrap();
+        assert!(matches!(
+            table.add_invocation_of(&foreign, identity(2), span(0)),
+            Err(SolveProgramConstructionError::UnknownCallOwner { .. })
+        ));
+        assert!(matches!(
+            table.add_invocation_of(&synthetic, identity(2), span(1)),
+            Err(SolveProgramConstructionError::InvalidCallInterface { .. })
+        ));
+        let owner = table.add_owner(
+            identity(2),
+            vec![real.clone()],
+            vec![SolvePureCallOutput::result(real)],
+            SolvePureCallProvenance::declared(span(1), declaration),
+            |builder, inputs, outputs| {
+                let value = builder.load(inputs[0], declaration)?;
+                builder.store(outputs[0], value, declaration)
+            },
+        )?;
+        let first = table.call_site(owner).unwrap();
+        assert!(matches!(
+            table.add_invocation_of(&first, identity(3), Span::DUMMY),
+            Err(SolveProgramConstructionError::MissingProvenance)
+        ));
+        let second = table.add_invocation_of(&first, identity(3), span(2))?;
+        assert_ne!(first.owner(), second.owner());
+        assert!(!Arc::ptr_eq(&first.proof_issuer, &second.proof_issuer));
+        assert!(Arc::ptr_eq(&first.dependencies, &second.dependencies));
+        Ok(())
+    })
+    .unwrap();
+    let [_, first, second] = table.owners() else {
+        panic!("expected a synthetic owner and two invocations");
+    };
+    assert_eq!(first.provenance(), span(1));
+    assert_eq!(second.provenance(), span(2));
+    assert_eq!(table.shared_body_source(second.id()), Some(first.id()));
+    assert_eq!(second.body().slots()[0].provenance(), declaration);
+    assert!(std::ptr::eq(first.body(), second.body()));
+    assert!(std::ptr::eq(
+        first.directional().unwrap().body(),
+        second.directional().unwrap().body()
+    ));
+    let replay: SolvePureCallTable =
+        serde_json::from_value(serde_json::to_value(&table).unwrap()).unwrap();
+    assert_eq!(replay, table);
+}

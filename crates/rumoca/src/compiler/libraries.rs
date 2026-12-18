@@ -11,7 +11,7 @@ use crate::error::CompilerError;
 #[derive(Clone, Copy)]
 pub(super) enum SourceRootLoadMode {
     WithSemanticSummary,
-    ForStrictDae,
+    ParsedDocuments,
 }
 
 impl Compiler {

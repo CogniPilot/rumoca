@@ -354,6 +354,71 @@ return out[0] == -6.0 ? 0 : 6;
     );
 }
 
+#[test]
+fn a_map_can_call_a_loop_whose_break_preserves_local_definitions() {
+    let source = r#"
+function scanLane
+  input Real u;
+  input Integer lane;
+  input Integer active;
+  output Real total;
+protected
+  Integer row;
+  Real value;
+  Real values[4];
+algorithm
+  total := 0;
+  values := {u, 2*u, 3*u, 4*u};
+  for batch in 0:1 loop
+    row := lane + 2*batch;
+    if row > active then
+      break;
+    end if;
+    value := values[row];
+    total := total + value;
+    total := total + value*value;
+  end for;
+end scanLane;
+
+function sumLanes
+  input Real u;
+  output Real result;
+protected
+  Real totals[2];
+  Integer active;
+algorithm
+  active := integer(u);
+  for lane in 1:2 loop
+    totals[lane] := scanLane(u, lane, active);
+  end for;
+  result := sum(totals);
+end sumLanes;
+
+model Probe
+  Real x(start = 0, fixed = true);
+equation
+  der(x) = sumLanes(x);
+end Probe;
+"#;
+    for (value, expected) in [(0.0, 0.0), (1.0, 2.0), (3.0, 144.0), (4.0, 520.0)] {
+        assert_eq!(native_rhs(source, value).unwrap(), expected);
+    }
+    #[cfg(feature = "fmi")]
+    {
+        let compiled = Compiler::new()
+            .model("Probe")
+            .compile_str(source, "Probe.mo")
+            .expect("the mapped call owns a checked loop");
+        let files = rumoca::render_target_files(&compiled, "Probe", "fmi3", None)
+            .expect("FMI emits the compact mapped call");
+        let functions = files
+            .iter()
+            .find(|file| file.path.ends_with("/rmc_functions.c"))
+            .expect("FMI emits the typed functions");
+        assert!(functions.content.contains("size_t map_point"));
+    }
+}
+
 /// cuda-ode keeps the checked body as a typed device function: the failing
 /// call leaves NaN derivatives, which the lane status counts, instead of
 /// being expanded away.

@@ -112,23 +112,21 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
       slot := diagonal-1;
       while slot >= first loop
         ancestor := column[slot];
-        multiplier := -lower[slot]*inverse;
+        multiplier := lower[slot]*inverse;
         target := start[ancestor];
         endTarget := start[ancestor+1];
         source := first;
         // An ancestor row is a prefix of the leaf row, so elimination
         // updates only represented entries and introduces no fill.
         while target < endTarget loop
-          lower[target] := lower[target]+multiplier*lower[source];
+          lower[target] := lower[target]-multiplier*lower[source];
           target := target+1;
           source := source+1;
         end while;
+        // Each remaining ancestor reads a strictly shorter prefix of this
+        // row. The unscaled entry at slot has just had its last use.
+        lower[slot] := multiplier;
         slot := slot-1;
-      end while;
-      slot := first;
-      while slot < diagonal loop
-        lower[slot] := lower[slot]*inverse;
-        slot := slot+1;
       end while;
     end for;
     ok := true;

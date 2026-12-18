@@ -45,9 +45,10 @@ RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
 {% endmacro %}
 
-{%- macro tensor(op, program, edit=none, consumed=false) -%}
+{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
+{% set packed = (program.integer_frame|default({}))[op.destination|string]|default(none) -%}
 {% if op.operation in ["scale", "matrix_multiply", "cross"] and ty.scalar.kind != "real" %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
 {% if edit and edit.span|default(none) -%}
 {
@@ -61,6 +62,8 @@ memcpy(RMC_TYPED_OUTPUT(delta->values, {{ ctype(program.register_types[op.value]
 {% elif op.operation == "fill" -%}
 {% if op.destination in program.print.converted_fills|default([]) -%}
 const int64_t fill_value{{ op.destination }}=r{{ op.value }}[0];
+{% elif packed -%}
+for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=({{ ctype(ty, packed) }})r{{ op.value }}[0];
 {% else -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=r{{ op.value }}[0];
 {% endif -%}
@@ -100,8 +103,12 @@ memcpy(&{{ dst }}[{{ row }}{{ cursor.value }}], &r{{ operand }}[{{ src }}], {{ w
 {% endif -%}
 {% elif op.operation == "construct_aggregate" -%}
 {% for element in op.elements -%}
+{% if packed -%}
+{{ dst }}[{{ loop.index0 }}]=({{ ctype(ty, packed) }})r{{ element }}[0];
+{% else -%}
 {% set width = program.register_types[element].scalar_count -%}
 memcpy(&{{ dst }}[{{ loop.index0 * width }}], r{{ element }}, {{ width if width > 0 else 1 }} * sizeof(r{{ element }}[0]));
+{% endif -%}
 {% endfor -%}
 {% elif op.operation == "scale" -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=r{{ op.aggregate }}[k]*r{{ op.scalar }}[0];
@@ -150,7 +157,7 @@ for (size_t k=1; k<{{ count }}; ++k) {
 {% if op.operation == "project_element" -%}
 index=index*{{ shape[loop.index0] }}+{{ index }};
 {% else -%}
-{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}{% endif -%}
+{% if not checked_span and loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}{% endif -%}
 index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 {% endif -%}
 {% endfor -%}

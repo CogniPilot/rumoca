@@ -39,6 +39,7 @@ impl<'dae> Projection<'_, 'dae> {
         let reusable = reuse::Key {
             activation: self.activation,
             function,
+            integer_profile: Arc::clone(&capture.integer_profile),
             expression: expression.index(),
             field,
             scalar,
@@ -103,15 +104,21 @@ impl<'dae> Projection<'_, 'dae> {
         expression: dae::ExprId<'dae>,
         scalar_index: usize,
     ) -> Result<(), ProjectionError> {
-        if self.omitted.is_some_and(|omitted| omitted(expression)) {
+        if self.omitted.is_some_and(|omitted| omitted(expression))
+            || self.expression_is_query_free(expression)
+        {
             return Ok(());
+        }
+        let node = self.node(expression);
+        if node.kind() == dae::ExpressionKind::Literal {
+            return self.expect_scalar_index(node, scalar_index);
         }
         let fragment = self.begin_parameter_fragment(expression, None, scalar_index);
         if let Start::Cached(dependencies) | Start::Imported(dependencies) = &fragment {
             self.replay_parameter_fragment(dependencies, matches!(fragment, Start::Imported(_)));
             return Ok(());
         }
-        let result = self.expression_uncached(expression, scalar_index);
+        let result = self.expression_uncached(expression, node, scalar_index);
         if matches!(fragment, Start::Checking) {
             self.finish_parameter_fragment(result.is_ok());
         }

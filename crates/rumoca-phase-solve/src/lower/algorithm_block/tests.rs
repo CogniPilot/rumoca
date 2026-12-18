@@ -1,6 +1,7 @@
 mod bounded_selection;
 mod bounded_store;
 mod coverage_regressions;
+mod row_contraction;
 
 use super::*;
 use rumoca_core::SourceId;

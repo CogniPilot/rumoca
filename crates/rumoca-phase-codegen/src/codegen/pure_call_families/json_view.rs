@@ -1,9 +1,10 @@
-//! Read-only, demand-driven projection of the routed family catalog.
+//! Borrow nested values from the immutable routed family catalog.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
+use self_cell::self_cell;
 use serde_json::Value as Json;
 
 #[derive(Debug)]
@@ -25,48 +26,72 @@ impl Object for JsonArray {
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let index = key.as_usize()?;
         let json = self.0.get(index)?;
-        Some(node_value(Arc::clone(&self.0), index, Vec::new(), json))
+        Some(node_value(json, || {
+            Cursor::new(Owner::Array(Arc::clone(&self.0)), |owner| match owner {
+                Owner::Array(entries) => &entries[index],
+                Owner::Parent(_) => unreachable!("a root node borrows its catalog"),
+            })
+        }))
     }
 }
 
-#[derive(Debug, Clone)]
-enum Step {
-    Field(String),
-    Index(usize),
+enum Owner {
+    Array(Arc<Vec<Json>>),
+    Parent(Arc<JsonNode>),
 }
 
-#[derive(Debug)]
+type JsonRef<'a> = &'a Json;
+
+self_cell! {
+    struct Cursor {
+        owner: Owner,
+
+        #[covariant]
+        dependent: JsonRef,
+    }
+}
+
 struct JsonNode {
-    entries: Arc<Vec<Json>>,
-    owner: usize,
-    path: Vec<Step>,
+    cursor: Cursor,
     repr: ObjectRepr,
 }
 
-fn node_value(entries: Arc<Vec<Json>>, owner: usize, path: Vec<Step>, json: &Json) -> Value {
+impl fmt::Debug for JsonNode {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_tuple("JsonNode").field(&self.repr).finish()
+    }
+}
+
+fn node_value(json: &Json, cursor: impl FnOnce() -> Cursor) -> Value {
     let repr = match json {
         Json::Array(_) => ObjectRepr::Seq,
         Json::Object(_) => ObjectRepr::Map,
         _ => return Value::from_serialize(json),
     };
     Value::from_object(JsonNode {
-        entries,
-        owner,
-        path,
+        cursor: cursor(),
         repr,
     })
 }
 
 impl JsonNode {
-    fn json(&self) -> Option<&Json> {
-        let mut node = self.entries.get(self.owner)?;
-        for step in &self.path {
-            node = match step {
-                Step::Field(key) => node.get(key)?,
-                Step::Index(index) => node.get(*index)?,
-            };
-        }
-        Some(node)
+    fn json(&self) -> &Json {
+        self.cursor.borrow_dependent()
+    }
+
+    fn child(
+        self: &Arc<Self>,
+        get: impl for<'a> Fn(&'a Json) -> Option<&'a Json>,
+    ) -> Option<Value> {
+        let json = get(self.json())?;
+        Some(node_value(json, || {
+            Cursor::new(Owner::Parent(Arc::clone(self)), |owner| match owner {
+                Owner::Parent(parent) => {
+                    get(parent.json()).expect("the selected child is immutable")
+                }
+                Owner::Array(_) => unreachable!("a nested node borrows its parent"),
+            })
+        }))
     }
 }
 
@@ -77,8 +102,8 @@ impl Object for JsonNode {
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         match self.json() {
-            Some(Json::Array(items)) => Enumerator::Seq(items.len()),
-            Some(Json::Object(fields)) => Enumerator::Iter(Box::new(
+            Json::Array(items) => Enumerator::Seq(items.len()),
+            Json::Object(fields) => Enumerator::Iter(Box::new(
                 fields
                     .keys()
                     .cloned()
@@ -91,25 +116,18 @@ impl Object for JsonNode {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
-        let (step, child) = match self.json()? {
-            Json::Array(items) => {
+        match self.repr {
+            ObjectRepr::Map => self.get_value_by_str(key.as_str()?),
+            ObjectRepr::Seq => {
                 let index = key.as_usize()?;
-                (Step::Index(index), items.get(index)?)
+                self.child(|json| json.get(index))
             }
-            Json::Object(fields) => {
-                let key = key.as_str()?;
-                (Step::Field(key.to_owned()), fields.get(key)?)
-            }
-            _ => return None,
-        };
-        let mut path = self.path.clone();
-        path.push(step);
-        Some(node_value(
-            Arc::clone(&self.entries),
-            self.owner,
-            path,
-            child,
-        ))
+            _ => None,
+        }
+    }
+
+    fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+        self.child(|json| json.get(key))
     }
 }
 

@@ -2,6 +2,33 @@
 
 use crate::errors::{semantic_error_from_expression, semantic_error_from_token};
 use crate::generated::modelica_grammar_trait;
+use crate::take_cell::TakeCell;
+
+macro_rules! parsed_payload {
+    ($payload:ident, $grammar:ident, $node:ident) => {
+        #[derive(Debug, Clone)]
+        pub struct $payload(TakeCell<Box<rumoca_ir_ast::$node>>);
+
+        impl TryFrom<&modelica_grammar_trait::$grammar> for $payload {
+            type Error = anyhow::Error;
+
+            fn try_from(ast: &modelica_grammar_trait::$grammar) -> anyhow::Result<Self> {
+                Ok(Self(TakeCell::new(Box::new(ast.try_into()?))))
+            }
+        }
+
+        impl $payload {
+            pub(crate) fn take(&self) -> rumoca_ir_ast::$node {
+                *self.0.take()
+            }
+        }
+    };
+}
+
+parsed_payload!(ParsedEquation, SomeEquation, Equation);
+parsed_payload!(ParsedEquationBlock, EquationBlock, EquationBlock);
+parsed_payload!(ParsedStatement, Statement, Statement);
+parsed_payload!(ParsedStatementBlock, StatementBlock, StatementBlock);
 
 impl TryFrom<&modelica_grammar_trait::Ident> for rumoca_core::Token {
     type Error = anyhow::Error;
@@ -52,7 +79,7 @@ impl TryFrom<&modelica_grammar_trait::EquationBlock> for rumoca_ir_ast::Equation
             eqs: ast
                 .equation_block_list
                 .iter()
-                .map(|x| x.some_equation.clone())
+                .map(|x| x.some_equation.take())
                 .collect(),
         })
     }
@@ -69,7 +96,7 @@ impl TryFrom<&modelica_grammar_trait::StatementBlock> for rumoca_ir_ast::Stateme
             stmts: ast
                 .statement_block_list
                 .iter()
-                .map(|x| x.statement.clone())
+                .map(|x| x.statement.take())
                 .collect(),
         })
     }
@@ -133,30 +160,30 @@ impl TryFrom<&modelica_grammar_trait::SomeEquation> for rumoca_ir_ast::Equation 
                     .for_equation
                     .for_equation_list
                     .iter()
-                    .map(|eq_item| eq_item.some_equation.clone())
+                    .map(|eq_item| eq_item.some_equation.take())
                     .collect();
 
                 Ok(rumoca_ir_ast::Equation::For { indices, equations })
             }
             modelica_grammar_trait::SomeEquationOption::IfEquation(eq) => {
-                let mut blocks = vec![eq.if_equation.if0.clone()];
+                let mut blocks = vec![eq.if_equation.if0.take()];
                 for when in &eq.if_equation.if_equation_list {
-                    blocks.push(when.elseif0.clone());
+                    blocks.push(when.elseif0.take());
                 }
                 Ok(rumoca_ir_ast::Equation::If {
                     cond_blocks: blocks,
                     else_block: eq.if_equation.if_equation_opt.as_ref().map(|opt| {
                         opt.if_equation_opt_list
                             .iter()
-                            .map(|x| x.some_equation.clone())
+                            .map(|x| x.some_equation.take())
                             .collect()
                     }),
                 })
             }
             modelica_grammar_trait::SomeEquationOption::WhenEquation(eq) => {
-                let mut cond_blocks = vec![eq.when_equation.when0.clone()];
+                let mut cond_blocks = vec![eq.when_equation.when0.take()];
                 for when in &eq.when_equation.when_equation_list {
-                    cond_blocks.push(when.elsewhen0.clone());
+                    cond_blocks.push(when.elsewhen0.take());
                 }
                 Ok(rumoca_ir_ast::Equation::When(cond_blocks))
             }
@@ -245,21 +272,21 @@ impl TryFrom<&modelica_grammar_trait::Statement> for rumoca_ir_ast::Statement {
                     .for_statement
                     .for_statement_list
                     .iter()
-                    .map(|stmt_item| stmt_item.statement.clone())
+                    .map(|stmt_item| stmt_item.statement.take())
                     .collect();
                 Ok(rumoca_ir_ast::Statement::For { indices, equations })
             }
             modelica_grammar_trait::StatementOption::IfStatement(stmt) => {
                 let if_stmt = &stmt.if_statement;
-                let mut cond_blocks = vec![if_stmt.r#if0.clone()];
+                let mut cond_blocks = vec![if_stmt.r#if0.take()];
                 for elseif_item in &if_stmt.if_statement_list {
-                    cond_blocks.push(elseif_item.elseif0.clone());
+                    cond_blocks.push(elseif_item.elseif0.take());
                 }
                 let else_block = if_stmt.if_statement_opt.as_ref().map(|else_opt| {
                     else_opt
                         .if_statement_opt_list
                         .iter()
-                        .map(|item| item.r#else.clone())
+                        .map(|item| item.r#else.take())
                         .collect()
                 });
                 Ok(rumoca_ir_ast::Statement::If {
@@ -271,9 +298,9 @@ impl TryFrom<&modelica_grammar_trait::Statement> for rumoca_ir_ast::Statement {
                 let when_stmt = &stmt.when_statement;
 
                 // Build blocks: first the when block, then all elsewhen blocks
-                let mut blocks = vec![when_stmt.when0.clone()];
+                let mut blocks = vec![when_stmt.when0.take()];
                 for elsewhen_item in &when_stmt.when_statement_list {
-                    blocks.push(elsewhen_item.elsewhen0.clone());
+                    blocks.push(elsewhen_item.elsewhen0.take());
                 }
 
                 Ok(rumoca_ir_ast::Statement::When(blocks))
@@ -285,7 +312,7 @@ impl TryFrom<&modelica_grammar_trait::Statement> for rumoca_ir_ast::Statement {
                 let stmts: Vec<rumoca_ir_ast::Statement> = while_stmt
                     .while_statement_list
                     .iter()
-                    .map(|item| item.statement.clone())
+                    .map(|item| item.statement.take())
                     .collect();
 
                 Ok(rumoca_ir_ast::Statement::While(
@@ -302,7 +329,7 @@ impl TryFrom<&modelica_grammar_trait::Statement> for rumoca_ir_ast::Statement {
                 Ok(rumoca_ir_ast::Statement::FunctionCall {
                     comp: fcall.component_reference.clone(),
                     args: fcall.function_call_args.args.clone(),
-                    outputs: fcall.output_expression_list.args.clone(),
+                    outputs: fcall.output_expression_list.take(),
                 })
             }
         }

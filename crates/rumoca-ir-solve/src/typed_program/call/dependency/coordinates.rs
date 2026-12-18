@@ -1,7 +1,14 @@
 //! Compact affine relations between output coordinates and input coordinates.
 
+use std::{
+    hash::{Hash, Hasher},
+    ops::Deref,
+    sync::Arc,
+};
+
 use rumoca_core::AffineForm;
-use serde::{Deserialize, Serialize};
+use rustc_hash::FxHasher;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod guards;
 mod projection;
@@ -13,6 +20,64 @@ pub(super) struct Coordinates {
     free_dimensions: Box<[u32]>,
     subscripts: Box<[AffineForm]>,
     guards: Box<[Guard]>,
+}
+
+/// An immutable relation shared by issued summaries and construction sets.
+/// The cached hash only selects candidates. Their coordinates still decide
+/// equality, including when two distinct relations have the same hash.
+#[derive(Clone, Debug)]
+pub(super) struct CoordinateRelation(Arc<SharedCoordinates>);
+
+#[derive(Debug)]
+struct SharedCoordinates {
+    coordinates: Coordinates,
+    fingerprint: u64,
+}
+
+impl From<Coordinates> for CoordinateRelation {
+    fn from(coordinates: Coordinates) -> Self {
+        let mut hasher = FxHasher::default();
+        coordinates.hash(&mut hasher);
+        Self(Arc::new(SharedCoordinates {
+            coordinates,
+            fingerprint: hasher.finish(),
+        }))
+    }
+}
+
+impl Deref for CoordinateRelation {
+    type Target = Coordinates;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0.coordinates
+    }
+}
+
+impl Hash for CoordinateRelation {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0.fingerprint);
+    }
+}
+
+impl PartialEq for CoordinateRelation {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.fingerprint == other.0.fingerprint && **self == **other)
+    }
+}
+
+impl Eq for CoordinateRelation {}
+
+impl Serialize for CoordinateRelation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.deref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CoordinateRelation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Coordinates::deserialize(deserializer).map(Self::from)
+    }
 }
 
 /// Free axes plus guards a may-depend relation may carry. Composing an
@@ -45,7 +110,37 @@ impl Coordinates {
     }
 
     pub(super) fn is_identity(&self, dimensions: &[u32]) -> bool {
-        self.free_dimensions.is_empty() && *self == Self::identity(dimensions.len())
+        self.is_identity_rank(dimensions.len())
+    }
+
+    fn is_identity_rank(&self, rank: usize) -> bool {
+        self.output_rank == rank
+            && self.free_dimensions.is_empty()
+            && self.guards.is_empty()
+            && self.subscripts.len() == rank
+            && self.has_unit_subscripts(0, rank)
+    }
+
+    /// Exact equality with the unguarded access over every input coordinate.
+    /// Compare the stored forms so callers need not build a second relation.
+    pub(super) fn is_whole_access(&self, output_rank: usize, input: &[u32]) -> bool {
+        self.output_rank == output_rank
+            && self.free_dimensions.as_ref() == input
+            && self.guards.is_empty()
+            && self.subscripts.len() == input.len()
+            && self.has_unit_subscripts(output_rank, output_rank + input.len())
+    }
+
+    fn has_unit_subscripts(&self, first: usize, width: usize) -> bool {
+        self.subscripts.iter().enumerate().all(|(axis, subscript)| {
+            subscript.constant == 0
+                && subscript.coeffs.len() == width
+                && subscript
+                    .coeffs
+                    .iter()
+                    .enumerate()
+                    .all(|(column, &coefficient)| coefficient == i64::from(column == first + axis))
+        })
     }
 
     /// Proves every existing scalar mapping check over its complete box.
@@ -119,6 +214,12 @@ impl Coordinates {
         {
             return None;
         }
+        if self.retained_by_identity_access(access) {
+            return Some(self.clone());
+        }
+        if self.retains_access_as_identity(access) {
+            return Some(access.clone());
+        }
         let free_dimensions: Box<[_]> = access
             .free_dimensions
             .iter()
@@ -147,16 +248,42 @@ impl Coordinates {
             .iter()
             .map(&substitute)
             .collect::<Option<Vec<_>>>()?;
-        let mut result = Self::access(access.output_rank, &free_dimensions, subscripts);
+        let mut guards = Vec::with_capacity(access.guards.len() + self.guards.len());
         for guard in &access.guards {
-            let mut form = guard.form.clone();
-            form.coeffs.resize(count, 0);
-            result = result.restricted(form, guard.lower, guard.upper);
+            let mut guard = guard.clone();
+            guard.form.coeffs.resize(count, 0);
+            guards.push(guard);
         }
         for guard in &self.guards {
-            result = result.restricted(substitute(&guard.form)?, guard.lower, guard.upper);
+            guards.push(Guard {
+                form: substitute(&guard.form)?,
+                lower: guard.lower,
+                upper: guard.upper,
+            });
         }
+        let result = Self {
+            output_rank: access.output_rank,
+            free_dimensions,
+            subscripts: subscripts.into(),
+            guards: Self::canonical_guards(guards, Some(count)),
+        };
         Some(result.without_unused_axes())
+    }
+
+    /// An unguarded source with no existential axes survives an identity access.
+    pub(super) fn retained_by_identity_access(&self, access: &Self) -> bool {
+        self.free_dimensions.is_empty()
+            && self.guards.is_empty()
+            && access.is_identity_rank(self.output_rank)
+            && self.valid_arity()
+    }
+
+    /// An unguarded access with no existential axes survives an identity source.
+    pub(super) fn retains_access_as_identity(&self, access: &Self) -> bool {
+        access.free_dimensions.is_empty()
+            && access.guards.is_empty()
+            && self.is_identity_rank(access.subscripts.len())
+            && access.valid_arity()
     }
 
     fn valid_arity(&self) -> bool {
@@ -178,10 +305,15 @@ impl Coordinates {
     /// (or the relation is empty). Composed call paths otherwise each keep a
     /// private copy of such axes and equal relations never deduplicate.
     fn without_unused_axes(mut self) -> Self {
+        if self.free_dimensions.is_empty() {
+            return self;
+        }
         // A guard that is a checked flat index over its own existential axes
         // is decided by its image first; the axes it leaves unguarded then
         // project out below like any other unused axis.
-        while let Some((index, feasible)) = self.isolated_flat_index_guard() {
+        while self.free_dimensions.len() >= 2
+            && let Some((index, feasible)) = self.isolated_flat_index_guard()
+        {
             if !feasible {
                 return self.empty();
             }
@@ -490,6 +622,28 @@ impl Coordinates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_access_comparison_matches_the_explicit_relation() {
+        use super::super::operations::whole_access;
+
+        for dimensions in [&[][..], &[1][..], &[2, 0][..], &[3, 4][..]] {
+            for rank in 0..=3 {
+                let expected = whole_access(rank, dimensions);
+                let identity = Coordinates::identity(dimensions.len());
+                for candidate in [&expected, &identity] {
+                    assert_eq!(
+                        candidate.is_whole_access(rank, dimensions),
+                        *candidate == expected,
+                    );
+                }
+            }
+        }
+
+        let mut only_one_lane = whole_access(0, &[2]);
+        only_one_lane.subscripts[0].coeffs[0] = 0;
+        assert!(!only_one_lane.is_whole_access(0, &[2]));
+    }
 
     #[test]
     fn the_term_budget_admits_thirty_two_terms_and_refuses_thirty_three() {

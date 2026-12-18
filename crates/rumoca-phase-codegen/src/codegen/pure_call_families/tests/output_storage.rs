@@ -239,3 +239,188 @@ int main(void) {
         &["-DRMC_FMI_CALL_REAL_BITS=32"],
     );
 }
+
+#[test]
+fn the_scalar_call_boundary_rejects_an_integer_it_cannot_represent() {
+    let arithmetic = profile();
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(arithmetic));
+    let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            identity(1220),
+            vec![integer.clone()],
+            vec![solve::SolvePureCallOutput::result(integer)],
+            span(1220),
+            |builder, input, output| {
+                let base = builder.load(input[0], span(1221))?;
+                let one = builder.constant(
+                    solve::SolveValue::integer(arithmetic, 1).unwrap(),
+                    span(1222),
+                )?;
+                let next =
+                    builder.binary(solve::SolveBinaryOperator::Add, base, one, span(1223))?;
+                builder.store(output[0], next, span(1224))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut environment = super::super::super::create_environment();
+    let source = CONTROL.split("int main(void)").next().unwrap().to_owned()
+        + r#"
+int main(void) {
+    double base=0x1p53, result=7;
+    const double* args[]={&base};
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==1 && result==7);
+    base=0x1p53-1;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==0 && result==0x1p53);
+    base=-0x1p63;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==1 && result==0x1p53);
+    int64_t exact=INT64_C(9007199254740992), next=0;
+    const void* typed_args[]={&exact};
+    void* typed_result[]={&next};
+    assert(rumoca_pure_0(typed_args,typed_result,NULL)==0 && next==exact+1);
+    return 0;
+}
+"#;
+    environment
+        .add_template("integer_boundary", &source)
+        .unwrap();
+    let source = environment
+        .get_template("integer_boundary")
+        .unwrap()
+        .render(minijinja::context! {
+            table => families.owners_value(), directional => families.directional_value(),
+        })
+        .unwrap();
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-fsanitize=undefined"],
+    );
+}
+
+fn conditional_fill_owner(table: &mut Builder) -> Owner {
+    let arithmetic = binary32_profile();
+    let integer = solve::SolveScalarType::integer(arithmetic);
+    let integer_vector = solve::SolveValueType::tensor(integer, vec![128]).unwrap();
+    let real =
+        solve::SolveValueType::tensor(solve::SolveScalarType::real(arithmetic), vec![128]).unwrap();
+    table.add_owner(
+        identity(1250),
+        vec![
+            solve::SolveValueType::scalar(integer),
+            solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
+        ],
+        vec![
+            solve::SolvePureCallOutput::result(real.clone()),
+            solve::SolvePureCallOutput::result(integer_vector.clone()),
+        ],
+        span(1250),
+        |b, inputs, outputs| {
+            let value = b.load(inputs[0], span(1251))?;
+            let test = b.load(inputs[1], span(1252))?;
+            let fill = b.fill(value, vec![128], span(1253))?;
+            let widened = b.convert(
+                solve::SolveConversionOperator::IntegerToReal,
+                fill,
+                span(1254),
+            )?;
+            let selected = b.conditional(
+                test,
+                &[widened, fill],
+                vec![real, integer_vector],
+                span(1255),
+                |b, inputs, out| {
+                    let real = b.load(inputs[0], span(1256))?;
+                    let integer = b.load(inputs[1], span(1257))?;
+                    b.store(out[0], real, span(1258))?;
+                    b.store(out[1], integer, span(1259))
+                },
+                |b, inputs, out| {
+                    let real = b.load(inputs[0], span(1260))?;
+                    let negated = b.unary(solve::SolveUnaryOperator::Negate, real, span(1261))?;
+                    let integer = b.load(inputs[1], span(1262))?;
+                    b.store(out[0], negated, span(1263))?;
+                    b.store(out[1], integer, span(1264))
+                },
+            )?;
+            b.store(outputs[0], selected[0], span(1265))?;
+            b.store(outputs[1], selected[1], span(1266))
+        },
+    )
+}
+
+#[test]
+fn widening_a_fill_ignores_only_conditional_captures_removed_by_demand() {
+    let arithmetic = binary32_profile();
+    let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+        let leaf = conditional_fill_owner(table)?;
+        table.add_owner(
+            identity(1251),
+            vec![
+                solve::SolveValueType::scalar(solve::SolveScalarType::integer(arithmetic)),
+                solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
+            ],
+            vec![solve::SolvePureCallOutput::result(
+                solve::SolveValueType::tensor(solve::SolveScalarType::real(arithmetic), vec![128])
+                    .unwrap(),
+            )],
+            span(1267),
+            |b, input, output| {
+                let value = b.load(input[0], span(1268))?;
+                let test = b.load(input[1], span(1269))?;
+                let result = b.call(leaf, &[value, test], span(1270))?;
+                b.store(output[0], result[0], span(1271))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
+    let source = CONTROL.split("int main(void)").next().unwrap().to_owned()
+        + r#"
+int main(void) {
+    const int64_t input=INT64_C(36028799166447617);
+    for (int i=0; i<2; ++i) {
+        const bool test=i!=0;
+        const void* in[]={&input,&test};
+        float reduced[128], full[128];
+        int64_t original[128];
+        assert(rumoca_pure_1(in,(void*[]){reduced},NULL)==0);
+        assert(rumoca_pure_0(in,(void*[]){full,original},NULL)==0);
+        assert(memcmp(reduced,full,sizeof(full))==0);
+        for (size_t k=0; k<128; ++k) {
+            assert(reduced[k]==(test ? (float)input : -(float)input));
+            assert(original[k]==input);
+        }
+    }
+    return 0;
+}
+"#;
+    let mut environment = super::super::super::create_environment();
+    environment.add_template("demanded_fill", &source).unwrap();
+    let generated = environment
+        .get_template("demanded_fill")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value(), directional => serde_json::json!([]) })
+        .unwrap();
+    let reduced = generated
+        .rsplit("int rumoca_pure_0_reads_0(")
+        .next()
+        .unwrap()
+        .split("\nstatic ")
+        .next()
+        .unwrap();
+    assert!(
+        reduced.contains("const float widened_fill2="),
+        "{generated}"
+    );
+    assert!(!reduced.contains("int64_t r2[128]"), "{reduced}");
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &generated,
+        &["-DRMC_FMI_CALL_REAL_BITS=32"],
+    );
+}

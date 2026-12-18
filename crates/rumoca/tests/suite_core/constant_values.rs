@@ -369,7 +369,7 @@ end FunctionBodyConstantCall;";
 fn body_calls(model: &rumoca_ir_solve::SolveModel) -> usize {
     serde_json::to_string(&model.pure_calls)
         .expect("the pure-call table serializes")
-        .matches("\"Call\"")
+        .matches("\"operation\":\"call\"")
         .count()
 }
 
@@ -396,6 +396,74 @@ fn a_constant_call_in_a_function_body_folds_once_instead_of_running_per_invocati
     let y = result.names.iter().position(|n| n == "y").expect("y");
     let last = *result.data[y].last().expect("a sample");
     assert!((last - 4.0).abs() < 1e-9, "y(1) = 2*2*1: {last}");
+}
+
+const CONDITIONAL_DISCRETE_CALL: &str = r#"
+model ConditionalDiscreteCall
+  function table
+    input Integer first;
+    output Integer values[3];
+  algorithm
+    assert(first > 0, "The table must start above zero", CHECK_LEVEL);
+    for i in 1:3 loop
+      values[i] := first + i;
+    end for;
+  end table;
+  function useTable
+    input Real u;
+    output Real value;
+  algorithm
+    if u > 0.5 then
+      value := table(TABLE_START)[2];
+    else
+      value := u;
+    end if;
+  end useTable;
+  Real value;
+equation
+  value = useTable(time);
+end ConditionalDiscreteCall;
+"#;
+
+#[test]
+fn closed_integer_tables_fold_inside_runtime_branches() {
+    let model = "ConditionalDiscreteCall";
+    let source = CONDITIONAL_DISCRETE_CALL
+        .replace("CHECK_LEVEL", "AssertionLevel.error")
+        .replace("TABLE_START", "4");
+    assert_eq!(body_calls(&lowered(model, &source)), 0);
+
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(&source, "ConditionalDiscreteCall.mo")
+        .expect("the model is well formed");
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..Default::default()
+        },
+    )
+    .expect("the selected branch evaluates its table");
+    let value = result
+        .names
+        .iter()
+        .position(|name| name == "value")
+        .unwrap();
+    assert_eq!(result.data[value].last(), Some(&6.0));
+}
+
+#[test]
+fn failing_assertions_and_warnings_keep_their_conditional_call() {
+    for level in ["AssertionLevel.error", "AssertionLevel.warning"] {
+        let source = CONDITIONAL_DISCRETE_CALL
+            .replace("CHECK_LEVEL", level)
+            .replace("TABLE_START", "0");
+        assert!(
+            body_calls(&lowered("ConditionalDiscreteCall", &source)) > 0,
+            "{level}"
+        );
+    }
 }
 
 #[test]

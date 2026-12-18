@@ -13,6 +13,8 @@ mod call_level_tests;
 mod frame_member_tests;
 #[cfg(test)]
 mod nan_payload_tests;
+#[cfg(test)]
+mod nested_carry_tests;
 mod pass_through;
 
 use std::collections::{BTreeMap, HashSet};
@@ -257,6 +259,7 @@ fn mark_aliased_loads(json: &mut serde_json::Value) {
             if let Some(serde_json::Value::Object(layout)) = fields.remove("storage_layout") {
                 fields.extend(layout);
             }
+            apply_prepared_same_as(fields);
             mark_static_offsets(fields);
             for value in fields.values_mut() {
                 mark_aliased_loads(value);
@@ -291,6 +294,101 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
         }
     }
     mark_fold_in_place(program);
+    mark_prepared_same_as(program);
+    mark_fold_seeded(program);
+    mark_fold_binder_local(program);
+}
+
+/// Copy each fold's issued `fold_transition_seeded` (Solve IR's storage
+/// layout: the inner folds of a transition kept in a carry's own storage
+/// whose seed is that carry) onto each such inner fold as `seeded`, one flag
+/// per carry, where the templates skip the seed copy. Nothing is decided
+/// here.
+fn mark_fold_seeded(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(tables) = program
+        .get("fold_transition_seeded")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, table) in operations.iter_mut().zip(tables) {
+        let Some(table) = table.as_array() else {
+            continue;
+        };
+        let Some(inner) = issued["operation"]["transition"]["body"]["operations"].as_array_mut()
+        else {
+            continue;
+        };
+        for pair in table {
+            let (Some(index), Some(carry)) = (
+                pair[0]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok()),
+                pair[1]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok()),
+            ) else {
+                continue;
+            };
+            let Some(fold) = inner.get_mut(index) else {
+                continue;
+            };
+            let carries = fold["operation"]["destinations"]
+                .as_array()
+                .map_or(0, Vec::len);
+            let seeded = &mut fold["operation"]["seeded"];
+            if !seeded.is_array() {
+                *seeded = serde_json::Value::Array(vec![false.into(); carries]);
+            }
+            if let Some(flag) = seeded.get_mut(carry) {
+                *flag = true.into();
+            }
+        }
+    }
+}
+
+/// Copy each fold's issued `fold_transition_same_as` (Solve IR's storage
+/// layout: the final `same_as` table of a transition that keeps an update
+/// chain in a carry's own storage) onto that transition as
+/// `prepared_same_as`; [`apply_prepared_same_as`] puts it in place of the
+/// transition's own table once that table is lifted. Nothing is decided here.
+fn mark_prepared_same_as(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(tables) = program
+        .get("fold_transition_same_as")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, table) in operations.iter_mut().zip(tables) {
+        if let (false, Some(body)) = (
+            table.is_null(),
+            issued["operation"]["transition"]["body"].as_object_mut(),
+        ) {
+            body.insert("prepared_same_as".to_owned(), table);
+        }
+    }
+}
+
+/// The issued final `same_as` of a transition (`prepared_same_as`, from
+/// [`mark_prepared_same_as`]) replaces the transition's own, unchanged.
+fn apply_prepared_same_as(program: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(table) = program.remove("prepared_same_as") {
+        program.insert("same_as".to_owned(), table);
+    }
 }
 
 /// Copy each fold's issued `fold_in_place` (Solve IR's storage layout: the
@@ -618,6 +716,30 @@ fn reads_occurrence(body: &str, start: usize, end: usize) -> bool {
         .map(|(_, after)| after.trim_start())
         .is_some_and(|after| after.starts_with('=') && !after.starts_with("=="));
     !assigned
+}
+
+/// Copy each fold's issued `fold_binder_local` (Solve IR's storage layout:
+/// the binder axes that are C locals of the fold's own scope) onto that fold
+/// as `binder_local`, where the templates read it. Nothing is decided here.
+fn mark_fold_binder_local(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(placed) = program
+        .get("fold_binder_local")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, local) in operations.iter_mut().zip(placed) {
+        if !local.is_null() {
+            issued["operation"]["binder_local"] = local;
+        }
+    }
 }
 
 #[cfg(test)]

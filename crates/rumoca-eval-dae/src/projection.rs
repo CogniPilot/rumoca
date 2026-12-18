@@ -107,6 +107,8 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     #[cfg(test)]
     indexed_write_folds: usize,
     #[cfg(test)]
+    dynamic_write_replays: usize,
+    #[cfg(test)]
     uncached_parameter_fragments: bool,
     #[cfg(test)]
     uncached_literal_update_sweeps: bool,
@@ -453,6 +455,7 @@ struct FunctionSummaryCapture<'dae> {
     folds: fold_graph::FoldGraph<'dae>,
     fragments: parameter_fragments::ParameterFragments<'dae>,
     sweeps: literal_update_sweeps::LiteralUpdateSweeps<'dae>,
+    dynamic_writes: indexed_write_fold::DynamicIndexedWrites<'dae>,
 }
 
 impl FunctionSummaryCapture<'_> {
@@ -478,15 +481,20 @@ impl<'dae> Projection<'_, 'dae> {
     fn expression_uncached(
         &mut self,
         expression: dae::ExprId<'dae>,
+        node: dae::ExpressionView<'dae>,
         scalar_index: usize,
     ) -> Result<(), ProjectionError> {
-        if self.expression_is_query_free(expression) {
+        self.expect_scalar_index(node, scalar_index)?;
+        let operation = node.operation();
+        let is_fold_boundary = matches!(
+            operation,
+            dae::ExpressionOperation::FunctionFoldParameter { .. }
+                | dae::ExpressionOperation::FunctionFoldOutput { .. }
+        );
+        if !is_fold_boundary && !self.visit_expression_once(expression, None, scalar_index) {
             return Ok(());
         }
-        let Some(node) = self.expression_to_project(expression, scalar_index)? else {
-            return Ok(());
-        };
-        match node.operation() {
+        match operation {
             dae::ExpressionOperation::Literal(_) => Ok(()),
             dae::ExpressionOperation::AssignedParameter { parameter, .. } => {
                 self.function_parameter(parameter, scalar_index, node.provenance().span())
@@ -574,24 +582,6 @@ impl<'dae> Projection<'_, 'dae> {
                 self.expression(source, scalar_index)
             }
         }
-    }
-
-    fn expression_to_project(
-        &mut self,
-        expression: dae::ExprId<'dae>,
-        scalar_index: usize,
-    ) -> Result<Option<dae::ExpressionView<'dae>>, ProjectionError> {
-        let node = self.node(expression);
-        self.expect_scalar_index(node, scalar_index)?;
-        let is_fold_boundary = matches!(
-            node.operation(),
-            dae::ExpressionOperation::FunctionFoldParameter { .. }
-                | dae::ExpressionOperation::FunctionFoldOutput { .. }
-        );
-        Ok(
-            (is_fold_boundary || self.visit_expression_once(expression, None, scalar_index))
-                .then_some(node),
-        )
     }
 
     /// Visit the coordinates one carried loop value depends on.
@@ -745,6 +735,9 @@ impl<'dae> Projection<'_, 'dae> {
             .fold_summary_capture(function)
             .and_then(|capture| capture.folds.begin_next())
         {
+            if self.replay_fold_node(function, &node) {
+                continue;
+            }
             let parent = node
                 .parent
                 .iter()
@@ -760,7 +753,7 @@ impl<'dae> Projection<'_, 'dae> {
             let previous = self.domain_contexts.replace(parent);
             self.fold_summary_capture(function).unwrap().visited.clear();
             let projected = self.with_activation(node.activation, |projection| {
-                projection.project_or_replay_fold_node(&node)
+                projection.project_fold_node(&node)
             });
             self.domain_contexts.replace(previous);
             let capture = self.fold_summary_capture(function).unwrap();
@@ -778,25 +771,35 @@ impl<'dae> Projection<'_, 'dae> {
         if self.project_indexed_write_fold(node)? {
             return Ok(());
         }
-        if self.project_literal_update_sweep(node)? {
+        if self.project_literal_update_sweep(node)? || self.project_dynamic_indexed_write(node)? {
             return Ok(());
         }
-        let fold = self.view.function_fold(node.fold).unwrap();
+        let domain = self.view.function_fold(node.fold).unwrap().domain();
+        self.project_fold_points(domain, |projection| {
+            projection.projected_value(node.update, node.field.as_ref(), node.scalar)
+        })
+    }
+
+    fn project_fold_points(
+        &mut self,
+        domain: dae::DomainId<'dae>,
+        mut point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
+    ) -> Result<(), ProjectionError> {
         let points = self
             .view
-            .domain(fold.domain())
+            .domain(domain)
             .unwrap()
             .structured()
             .index_tuples()
             .expect("checked fold domain remains representable");
         let reads = self.binder_reads.len();
-        for (pass, point) in points.into_iter().enumerate() {
+        for (pass, indices) in points.into_iter().enumerate() {
             #[cfg(test)]
             {
                 self.cache.fold_point_walks += 1;
             }
-            self.domain_contexts.push(fold.domain(), point);
-            let projected = self.projected_value(node.update, node.field.as_ref(), node.scalar);
+            self.domain_contexts.push(domain, indices);
+            let projected = point(self);
             self.domain_contexts.pop();
             projected?;
             // A pass reaches its point only through a binder value of this
@@ -806,11 +809,11 @@ impl<'dae> Projection<'_, 'dae> {
             // summary records once each in first-occurrence order. A `while`
             // loop compacted to `for w in 1:B loop if c then S end if` is such
             // a fold whenever its body never reads `w`.
-            if pass == 0 && !self.read_binder_within(reads, fold.domain()) {
+            if pass == 0 && !self.read_binder_within(reads, domain) {
                 break;
             }
         }
-        self.forget_binder_reads_within(reads, fold.domain());
+        self.forget_binder_reads_within(reads, domain);
         Ok(())
     }
 
@@ -1260,10 +1263,6 @@ impl<'dae> Projection<'_, 'dae> {
         if !self.function_call_active.insert(dependency.clone()) {
             return Err(ProjectionError::FunctionRecursion { span });
         }
-        // Fold nodes carry the exact Integer profile; fragment keys do not.
-        // Only fragments still require isolation for a specialized invocation.
-        let isolated =
-            (!integers.is_empty()).then(|| std::mem::take(&mut self.cache.parameter_fragments));
         self.function_summary_captures.push(FunctionSummaryCapture {
             function: function.index(),
             integer_profile: Arc::from(integers),
@@ -1276,6 +1275,7 @@ impl<'dae> Projection<'_, 'dae> {
                 &self.cache.parameter_eligibility,
             )),
             sweeps: literal_update_sweeps::LiteralUpdateSweeps::default(),
+            dynamic_writes: indexed_write_fold::DynamicIndexedWrites::default(),
         });
         self.push_frame(FunctionFrame::Summary {
             function,
@@ -1292,9 +1292,6 @@ impl<'dae> Projection<'_, 'dae> {
             .pop()
             .expect("function summary capture was just pushed");
         self.function_call_active.remove(dependency);
-        if let Some(fragments) = isolated {
-            self.cache.parameter_fragments = fragments;
-        }
         projected?;
         #[cfg(test)]
         {
@@ -1309,10 +1306,8 @@ impl<'dae> Projection<'_, 'dae> {
         if !capture.cacheable {
             return Ok(FunctionSummaryEntry::Direct);
         }
-        if integers.is_empty() {
-            for (key, values) in capture.fragments.into_reusable() {
-                self.cache.parameter_fragments.insert(key, values);
-            }
+        for (key, values) in capture.fragments.into_reusable() {
+            self.cache.parameter_fragments.insert(key, values);
         }
         let available = 65_536usize.saturating_sub(self.cache.fold_recipes.len());
         for (node, recipe) in capture.folds.recipes(available) {

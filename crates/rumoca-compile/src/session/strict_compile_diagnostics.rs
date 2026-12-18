@@ -325,13 +325,30 @@ pub(super) fn collect_target_source_files(
     tree: &ast::ClassTree,
     targets: &[String],
 ) -> IndexSet<String> {
+    collect_target_class_sources(tree, targets, |_| {})
+}
+
+/// Visit the declarations and source files selected by the same exact
+/// lexical ancestry.
+pub(super) fn collect_target_class_sources(
+    tree: &ast::ClassTree,
+    targets: &[String],
+    mut visit_name: impl FnMut(&str),
+) -> IndexSet<String> {
     let class_index = ast::ClassDefIndex::from_tree(tree);
     let mut files = IndexSet::new();
+    let mut visited = std::collections::HashSet::new();
     for target in targets {
         let Some(def_id) = class_index.def_id_by_qualified_name(target) else {
             continue;
         };
         for ancestor in class_index.def_ancestry(def_id) {
+            if !visited.insert(ancestor) {
+                continue;
+            }
+            if let Some(name) = class_index.qualified_name(ancestor) {
+                visit_name(name);
+            }
             if let Some(class) = class_index.get(ancestor) {
                 files.extend(source_file_key(&tree.source_map, class.location.source));
             }

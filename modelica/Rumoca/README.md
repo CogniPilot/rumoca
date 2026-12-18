@@ -36,6 +36,7 @@ end Example;
 | Package | |
 |---|---|
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
+| [`Benchmarks`](Benchmarks/MuJoCo/README.md) | MuJoCo and MuJoCo Warp reference solvers and replay instructions |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
 | `Control` | Reusable control algorithms |

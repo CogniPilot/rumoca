@@ -1,0 +1,107 @@
+{%- from "fmi-typed-functions.jinja" import definition, output_alignment -%}
+{%- from "fmi-typed-arithmetic.jinja" import integer -%}
+
+{%- macro stage_symbol(stage) -%}rmc_ordered_lane_{{ stage.owner }}_{{ stage.operation }}{%- endmacro -%}
+
+{#- The entry takes one row of immutable device capture pointers per world,
+    in the typed Map's capture order. It publishes one row of column sums.
+    scratch has one disjoint, 64-byte-aligned workspace per worker. Fault
+    ordinals are zero-based in source domain order, with UINT32_MAX on success. -#}
+{%- macro entry(stage) -%}
+{% set name = stage_symbol(stage) -%}
+{{ definition(stage.worker, name ~ "_point", inline=true, workspace=true) -}}
+__attribute__((nvptx_kernel))
+void {{ name }}(const void* const* captures, float* results, int* statuses,
+               uint32_t* fault_ordinals, unsigned char* scratch, uint32_t worlds) {
+    const unsigned world = __nvvm_read_ptx_sreg_ctaid_x();
+    const unsigned lane = __nvvm_read_ptx_sreg_tid_x();
+    if (world >= worlds || __nvvm_read_ptx_sreg_ctaid_y() || __nvvm_read_ptx_sreg_ctaid_z()) return;
+    if (__nvvm_read_ptx_sreg_ntid_x() != {{ stage.lanes }} ||
+        __nvvm_read_ptx_sreg_ntid_y() != 1 || __nvvm_read_ptx_sreg_ntid_z() != 1) {
+        if (!lane && !__nvvm_read_ptx_sreg_tid_y() && !__nvvm_read_ptx_sreg_tid_z()) {
+            statuses[world] = 1;
+            fault_ordinals[world] = UINT32_MAX;
+        }
+        return;
+    }
+    const uint64_t index_bits = (uint64_t){{ integer(stage.lower) }} +
+                                (uint64_t)lane * (uint64_t){{ integer(stage.step) }};
+    int64_t point;
+    memcpy(&point, &index_bits, sizeof(point));
+    const void* inputs[] = {
+{% for capture in range(stage.captures) -%}
+        captures[(size_t)world * {{ stage.captures }} + {{ capture }}],
+{% else -%}
+        /* No captures. */
+{% endfor -%}
+        &point
+    };
+{% if not stage.captures %}    (void)captures;
+{% endif -%}
+    float local[{{ stage.columns }}];
+    void* outputs[] = { local };
+    const size_t stride = ((size_t)RMC_TYPED_WORKSPACE_BYTES + 63u) & ~(size_t)63u;
+    const int status = {{ name }}_point(inputs, outputs, NULL,
+        scratch + ((size_t)world * {{ stage.lanes }} + lane) * stride);
+{% if stage.ordered_faults -%}
+    unsigned failures;
+    __asm__ volatile("{ .reg .pred fault; setp.ne.s32 fault, %1, 0;"
+                     " vote.sync.ballot.b32 %0,fault,0xffffffff; }"
+                     : "=r"(failures) : "r"(status));
+    if (failures) {
+        const unsigned first = __builtin_ctz(failures);
+        const unsigned code = rmc_stage_shuffle((unsigned)status, first, false);
+        if (!lane) {
+            statuses[world] = (int)code;
+            fault_ordinals[world] = first;
+        }
+        return;
+    }
+{% else -%}
+    (void)status;
+{% endif -%}
+    for (unsigned column = 0; column < {{ stage.columns }}; ++column) {
+        float value = local[column];
+{% for offset in stage.offsets %}
+        {
+            unsigned bits;
+            float right;
+            memcpy(&bits, &value, sizeof(bits));
+            bits = rmc_stage_shuffle(bits, {{ offset }}, true);
+            memcpy(&right, &bits, sizeof(right));
+            if (lane < {{ offset }}) {
+                __asm__("add.rn.f32 %0,%1,%2;" : "=f"(value) : "f"(value), "f"(right));
+            }
+        }
+{% endfor -%}
+        if (!lane) results[(size_t)world * {{ stage.columns }} + column] = value;
+    }
+    if (!lane) {
+        fault_ordinals[world] = UINT32_MAX;
+        statuses[world] = 0;
+    }
+}
+{%- endmacro -%}
+
+{%- macro ordered_lane_stages(stages) -%}
+{% if stages -%}
+#if defined(__NVPTX__) && defined(RMC_CUDA_NUMERIC_LANE)
+{{ output_alignment() -}}
+static inline unsigned rmc_stage_shuffle(unsigned bits, unsigned source, bool xor_source) {
+    unsigned value;
+    if (xor_source) {
+        __asm__ volatile("shfl.sync.bfly.b32 %0,%1,%2,31,0xffffffff;"
+                         : "=r"(value) : "r"(bits), "r"(source));
+    } else {
+        __asm__ volatile("shfl.sync.idx.b32 %0,%1,%2,31,0xffffffff;"
+                         : "=r"(value) : "r"(bits), "r"(source));
+    }
+    return value;
+}
+{% for stage in stages -%}
+{{ entry(stage) }}
+{% endfor -%}
+#undef RMC_TYPED_OUTPUT
+#endif
+{% endif -%}
+{%- endmacro -%}

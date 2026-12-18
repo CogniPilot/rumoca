@@ -40,6 +40,46 @@ fn assert_purity(model: &dae::Dae, expected: dae::FunctionPurity, symbol: &str) 
 }
 
 #[test]
+fn ptx_binding_requires_a_pure_return_form_without_linkage_overrides() {
+    use rumoca_core::native_body::{NativeBody, PtxArithmetic};
+    let declaration = r#"external "C" y = rumoca_ptx_rsqrt_approx_f32(u);"#;
+    let cases = [
+        (source("pure", declaration), true),
+        (
+            source("impure", declaration).replace(
+                "  y = shifted(x);",
+                "  when initial() then\n    y = shifted(x);\n  end when;",
+            ),
+            false,
+        ),
+        (
+            source("pure", r#"external "C" rumoca_ptx_rsqrt_approx_f32(u, y);"#),
+            false,
+        ),
+        (
+            source(
+                "pure",
+                r#"external "C" y = rumoca_ptx_rsqrt_approx_f32(u)
+                  annotation(Library = "some_library");"#,
+            ),
+            false,
+        ),
+    ];
+    for (source, admitted) in cases {
+        let found = compile(&source).inspect(|view| {
+            (0..view.function_count()).find_map(|index| {
+                let function = view.function(view.function_id(index)?)?;
+                function.external()?.native_body().map(|body| body.body())
+            })
+        });
+        assert_eq!(
+            found,
+            admitted.then_some(NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot))
+        );
+    }
+}
+
+#[test]
 fn external_builtin_exp_lowers_without_explicit_purity() {
     let model = compile(&source("", r#"external "builtin" y = exp(2*u);"#));
     assert_purity(&model, dae::FunctionPurity::Impure, "exp");
@@ -179,4 +219,105 @@ fn external_builtin_math_preserves_argument_mapping_and_wire_replay() {
         assert_actual_argument(&replayed, body);
         rumoca_phase_solve::lower_solve_problem(&replayed).expect("replayed math lowers");
     }
+}
+
+fn fma_source(purity: &str, arguments: &str) -> String {
+    format!(
+        r##"model ExternalMath
+  {purity} function fused
+    input Real a;
+    input Real b;
+    input Real c;
+    output Real y;
+    external "C" y = fma({arguments}) annotation(Include="#include <math.h>");
+  end fused;
+  input Real a;
+  input Real b;
+  input Real c;
+  output Real y = fused(a,b,c);
+end ExternalMath;"##
+    )
+}
+
+#[test]
+fn c99_fma_binds_only_the_pure_scalar_real_return_form() {
+    let original = compile(&fma_source("pure", "a,b,c"));
+    let replay =
+        serde_json::from_slice::<dae::Dae>(&serde_json::to_vec(&original).unwrap()).unwrap();
+    for model in [&*original, &replay] {
+        let lowered = rumoca_phase_solve::lower_solve_package(model).expect("C99 fma lowers");
+        assert!(lowered.pure_calls.owners().iter().any(|owner| {
+            owner.body().operations().iter().any(|operation| {
+                matches!(
+                    operation.operation(),
+                    rumoca_ir_solve::SolveOperation::Native { body, .. }
+                        if *body == rumoca_core::native_body::NativeBody::FusedMultiplyAdd
+                )
+            })
+        }));
+    }
+    let alternate_library =
+        fma_source("pure", "a,b,c").replace("Include=", "Library=\"other_math\", Include=");
+    let impure = fma_source("impure", "a,b,c").replace(
+        "output Real y = fused(a,b,c);",
+        "output Real y; equation when sample(0,1) then y = fused(a,b,c); end when;",
+    );
+    for text in [
+        impure,
+        fma_source("pure", "a,b"),
+        fma_source("pure", "{a},b,c"),
+        alternate_library,
+    ] {
+        let model = compile(&text);
+        model.inspect(|view| {
+            let external = (0..view.function_count())
+                .filter_map(|index| view.function(view.function_id(index)?))
+                .find_map(|function| function.external())
+                .expect("foreign declaration remains visible");
+            assert!(
+                external.native_body().is_none(),
+                "an unchecked external declaration must retain its original linkage: {text}"
+            );
+        });
+    }
+}
+
+#[cfg(feature = "fmu-packaging")]
+#[test]
+fn c99_fma_packages_as_typed_arithmetic_in_fmi3() {
+    let build = |source: &str| {
+        Compiler::new()
+            .model("ExternalMath")
+            .compile_str(source, "ExternalMath.mo")
+            .expect("external declaration compiles")
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = fma_source("pure", "a,b,c");
+    rumoca::compile_packaged_target(
+        &build(&source),
+        "ExternalMath",
+        "fmi3",
+        work.path().join("checked"),
+    )
+    .expect("FMI lowers explicit FMA without opening the external-function capability");
+    let functions = std::fs::read_to_string(
+        work.path()
+            .join("checked/ExternalMath/sources/rmc_functions.c"),
+    )
+    .unwrap();
+    assert!(functions.contains(" = fma("), "{functions}");
+
+    let arbitrary = source.replace("= fma(", "= arbitrary_foreign_body(");
+    let error = rumoca::compile_packaged_target(
+        &build(&arbitrary),
+        "ExternalMath",
+        "fmi3",
+        work.path().join("foreign"),
+    )
+    .expect_err("a real foreign call remains unavailable");
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported-feature:external_functions")
+    );
 }

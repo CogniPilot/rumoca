@@ -1,6 +1,6 @@
 use super::host_jit_builder;
 use crate::emit::owned_jit_module::OwnedJitModule;
-use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
+use cranelift_codegen::ir::{AbiParam, InstBuilder, LibCall, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{Linkage, Module};
@@ -57,7 +57,7 @@ fn issue_422_memcmp_relocation_needs_no_process_symbol_export() {
     assert!(unsafe { compare(left.as_ptr(), right.as_ptr(), left.len()) } < 0);
 }
 
-fn compile_memory_libcall(libcall: cranelift_codegen::ir::LibCall) -> (OwnedJitModule, *const u8) {
+fn compile_libcall(libcall: LibCall) -> (OwnedJitModule, *const u8) {
     use cranelift_codegen::ir::{ExtFuncData, ExternalName};
 
     let mut builder = host_jit_builder().expect("host JIT configuration");
@@ -69,8 +69,8 @@ fn compile_memory_libcall(libcall: cranelift_codegen::ir::LibCall) -> (OwnedJitM
     let mut context = module.make_context();
     context.func.signature = libcall.signature(config.default_call_conv, config.pointer_type());
     let function = module
-        .declare_function("memory_libcall", Linkage::Local, &context.func.signature)
-        .expect("declare native memory ABI");
+        .declare_function("host_libcall", Linkage::Local, &context.func.signature)
+        .expect("declare native libcall ABI");
     let mut frontend = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
@@ -93,20 +93,18 @@ fn compile_memory_libcall(libcall: cranelift_codegen::ir::LibCall) -> (OwnedJitM
     }
     module
         .define_function(function, &mut context)
-        .expect("define memory call");
+        .expect("define native libcall");
     module
         .finalize_definitions()
-        .expect("relocate native memory call");
+        .expect("relocate native libcall");
     let address = module.get_finalized_function(function);
     (module, address)
 }
 
 #[test]
 fn issue_422_memory_libcalls_relocate_without_process_symbol_export() {
-    use cranelift_codegen::ir::LibCall;
-
     for libcall in [LibCall::Memcpy, LibCall::Memmove] {
-        let (_module, address) = compile_memory_libcall(libcall);
+        let (_module, address) = compile_libcall(libcall);
         // SAFETY: LibCall's checked signature is the native C pointer/pointer/size
         // ABI, and the owning module remains live for all calls below.
         let copy: unsafe extern "C" fn(*mut u8, *const u8, usize) -> *mut u8 =
@@ -129,7 +127,7 @@ fn issue_422_memory_libcalls_relocate_without_process_symbol_export() {
             assert_eq!(overlap, [1, 2, 3, 4, 5, 6, 5, 6]);
         }
     }
-    let (_module, address) = compile_memory_libcall(LibCall::Memset);
+    let (_module, address) = compile_libcall(LibCall::Memset);
     // SAFETY: LibCall::Memset's native C ABI uses an i32 fill argument;
     // the owning module remains live and the destination is writable.
     let fill: unsafe extern "C" fn(*mut u8, i32, usize) -> *mut u8 =
@@ -143,6 +141,28 @@ fn issue_422_memory_libcalls_relocate_without_process_symbol_export() {
     // SAFETY: dst remains valid; a zero count writes no bytes.
     assert_eq!(unsafe { fill(dst, 0, 0) }, dst);
     assert_eq!(bytes, [99, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 99]);
+}
+
+#[test]
+fn fma_libcalls_round_once_for_each_float_format() {
+    // Explicit libcalls exercise the callbacks even on CPUs with native FMA.
+    let (_f32_module, f32_address) = compile_libcall(LibCall::FmaF32);
+    let (_f64_module, f64_address) = compile_libcall(LibCall::FmaF64);
+    // SAFETY: each module owns code with the corresponding C ABI of three
+    // floating-point arguments and one result, and both modules remain live.
+    let fma_f32: unsafe extern "C" fn(f32, f32, f32) -> f32 =
+        unsafe { std::mem::transmute(f32_address) };
+    let fma_f64: unsafe extern "C" fn(f64, f64, f64) -> f64 =
+        unsafe { std::mem::transmute(f64_address) };
+
+    let delta32 = f32::EPSILON;
+    let delta64 = f64::EPSILON;
+    // SAFETY: the owning modules remain live, and the arguments match their ABIs.
+    let result32 = unsafe { fma_f32(1.0 + delta32, 1.0 - delta32, -1.0) };
+    let result64 = unsafe { fma_f64(1.0 + delta64, 1.0 - delta64, -1.0) };
+    // Separate multiply and add would round the product to 1.0 first.
+    assert_eq!(result32.to_bits(), (-(delta32 * delta32)).to_bits());
+    assert_eq!(result64.to_bits(), (-(delta64 * delta64)).to_bits());
 }
 
 #[test]

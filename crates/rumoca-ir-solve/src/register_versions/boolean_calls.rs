@@ -24,6 +24,24 @@ pub struct ScalarBooleanCall {
 
 impl ScalarBooleanCall {
     pub fn in_program(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
+        let mut calls = Self::origins_in_program(ops);
+        if !calls.is_empty() {
+            Self::attach_demands(&mut calls, &ScalarCallDemand::in_program(ops));
+        }
+        calls
+    }
+
+    /// Pair Boolean input origins with the caller's issued output demand.
+    pub fn with_demands(
+        ops: &[LinearOp],
+        demands: &BTreeMap<usize, ScalarCallDemand>,
+    ) -> BTreeMap<usize, Self> {
+        let mut calls = Self::origins_in_program(ops);
+        Self::attach_demands(&mut calls, demands);
+        calls
+    }
+
+    fn origins_in_program(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
         let calls = ops.iter().enumerate().filter_map(call_interface);
         // The enclosing checked program owns capture bounds. The local
         // inventory needs only the reaching writes within each region.
@@ -52,15 +70,18 @@ impl ScalarBooleanCall {
                 result.insert(index, Self { origins, ..call });
             }
         }
-        if result.is_empty() {
-            return result;
-        }
-        for (index, demand) in ScalarCallDemand::in_program(ops) {
-            if let Some(call) = result.get_mut(&index) {
-                call.demand = Some(demand.reads);
+        result
+    }
+
+    fn attach_demands(
+        calls: &mut BTreeMap<usize, Self>,
+        demands: &BTreeMap<usize, ScalarCallDemand>,
+    ) {
+        for (index, call) in calls {
+            if let Some(demand) = demands.get(index) {
+                call.demand = Some(demand.reads.clone());
             }
         }
-        result
     }
 
     pub fn owner(&self) -> SolvePureCallOwnerId {

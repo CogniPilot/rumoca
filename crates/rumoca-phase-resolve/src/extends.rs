@@ -10,27 +10,21 @@ use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
 
 impl Resolver {
-    /// Resolve all imports and extends clauses level-by-level (Phase 2a).
-    ///
-    /// This processes extends clauses in breadth-first order by nesting depth:
-    /// 1. First, resolve extends for ALL top-level classes
-    /// 2. Then, resolve extends for ALL depth-1 nested classes
-    /// 3. Continue until no more nested classes
-    ///
-    /// This ensures that when resolving extends for a nested class that needs
-    /// inherited member lookup, all sibling classes at the same or higher level
-    /// have had their extends resolved, making their inheritance edges available.
+    /// Resolve extends in source order within each nesting level so earlier
+    /// levels publish their base edges before nested class lookup.
     pub(crate) fn resolve_extends_all(
         &mut self,
         def: &mut ast::StoredDefinition,
-        prefix: &str,
         emit_errors: bool,
     ) {
-        // Process level by level using recursive depth-limited traversal
-        let max_depth = self.compute_max_nesting_depth_stored(def);
-
-        for depth in 0..=max_depth {
-            self.resolve_extends_at_depth(def, prefix, 0, depth, emit_errors);
+        let mut level: Vec<_> = def.classes.values_mut().collect();
+        let mut next_level = Vec::new();
+        while !level.is_empty() {
+            for class in level.drain(..) {
+                self.resolve_extends_single(class, emit_errors);
+                next_level.extend(class.classes.values_mut());
+            }
+            std::mem::swap(&mut level, &mut next_level);
         }
     }
 
@@ -56,89 +50,11 @@ impl Resolver {
         }
     }
 
-    /// Compute maximum nesting depth of classes in a ast::StoredDefinition.
-    fn compute_max_nesting_depth_stored(&self, def: &ast::StoredDefinition) -> usize {
-        def.classes
-            .values()
-            .map(|c| self.compute_max_nesting_depth_class(c))
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Compute maximum nesting depth of a class and its nested classes.
-    fn compute_max_nesting_depth_class(&self, class: &ast::ClassDef) -> usize {
-        if class.classes.is_empty() {
-            0
-        } else {
-            1 + class
-                .classes
-                .values()
-                .map(|c| self.compute_max_nesting_depth_class(c))
-                .max()
-                .unwrap_or(0)
+    /// Resolve the bases and redeclaration target of one class.
+    fn resolve_extends_single(&mut self, class: &mut ast::ClassDef, emit_errors: bool) {
+        if class.extends.is_empty() && !class.is_redeclare {
+            return;
         }
-    }
-
-    /// Resolve extends for all classes at a specific depth.
-    fn resolve_extends_at_depth(
-        &mut self,
-        def: &mut ast::StoredDefinition,
-        prefix: &str,
-        current_depth: usize,
-        target_depth: usize,
-        emit_errors: bool,
-    ) {
-        for (name, class) in def.classes.iter_mut() {
-            let qualified_name = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{}.{}", prefix, name)
-            };
-            self.resolve_extends_class_at_depth(
-                class,
-                &qualified_name,
-                current_depth,
-                target_depth,
-                emit_errors,
-            );
-        }
-    }
-
-    /// Resolve extends for a class if at target depth, or recurse to nested classes.
-    fn resolve_extends_class_at_depth(
-        &mut self,
-        class: &mut ast::ClassDef,
-        qualified_name: &str,
-        current_depth: usize,
-        target_depth: usize,
-        emit_errors: bool,
-    ) {
-        if current_depth == target_depth {
-            // At target depth - resolve imports and extends for this class
-            self.resolve_extends_single(class, qualified_name, emit_errors);
-        } else if current_depth < target_depth {
-            // Not deep enough yet - recurse into nested classes
-            for (nested_name, nested) in class.classes.iter_mut() {
-                let nested_qualified = format!("{}.{}", qualified_name, nested_name);
-                self.resolve_extends_class_at_depth(
-                    nested,
-                    &nested_qualified,
-                    current_depth + 1,
-                    target_depth,
-                    emit_errors,
-                );
-            }
-        }
-        // If current_depth > target_depth, we've gone too deep - do nothing
-    }
-
-    /// Resolve imports and extends for a single class (no recursion).
-    fn resolve_extends_single(
-        &mut self,
-        class: &mut ast::ClassDef,
-        qualified_name: &str,
-        emit_errors: bool,
-    ) {
         let class_scope = class
             .scope_id
             .expect("Class scope should be set in registration phase");
@@ -146,21 +62,10 @@ impl Resolver {
             .def_id
             .expect("Class DefId should be set in registration phase");
 
-        // Add this class to the resolving set for circular inheritance detection
-        self.resolving_extends.insert(class_def_id);
-
-        // Resolve extends clauses (MLS §7.1)
-        // Use class_scope so that class-local imports (like `import D = Package`) are visible.
-        // The `exclude` parameter in resolve_qualified_name_excluding handles self-references
-        // (e.g., `record ThermodynamicState extends ThermodynamicState` won't find itself).
-        for extend in class.extends.iter_mut() {
-            self.resolve_extends(
-                extend,
-                class_scope,
-                qualified_name,
-                class_def_id,
-                emit_errors,
-            );
+        // Class-local imports are visible here. Excluding the declaration
+        // itself lets a redeclaration extend the same slot in its base.
+        for extend in &mut class.extends {
+            self.resolve_extends(extend, class_scope, class_def_id, emit_errors);
         }
 
         if class.is_redeclare {
@@ -184,8 +89,6 @@ impl Resolver {
                 .or(inherited_target)
                 .filter(|target| *target != class_def_id);
         }
-
-        self.resolving_extends.remove(&class_def_id);
     }
 
     /// Resolve an extends clause (MLS §7.1).
@@ -193,11 +96,10 @@ impl Resolver {
     /// Looks up the base class name in the scope tree and sets base_def_id.
     /// Records the inheritance edge for later cycle detection.
     /// Also checks for direct circular inheritance (A extends A).
-    pub(crate) fn resolve_extends(
+    fn resolve_extends(
         &mut self,
         extend: &mut ast::Extend,
         scope: ScopeId,
-        class_name: &str,
         current_class_def_id: DefId,
         emit_errors: bool,
     ) {
@@ -216,44 +118,35 @@ impl Resolver {
         // class extends an inherited class with the same short name. Without exclusion,
         // the class would find itself and trigger a false circular inheritance error.
         //
-        // Direct self-extension (model A extends A) and indirect cycles (A→B→A) are
-        // detected by the `resolving_extends` set and Phase 3 cycle detection.
+        // Direct self-extension is refused here. Phase 3 checks longer cycles.
         let def_id =
             self.resolve_qualified_name_excluding(base_name, scope, Some(current_class_def_id));
 
         match def_id {
-            Some(base_def_id) => self.record_resolved_base(
-                extend,
-                class_name,
-                current_class_def_id,
-                base_def_id,
-                emit_errors,
-            ),
+            Some(base_def_id) => {
+                self.record_resolved_base(extend, current_class_def_id, base_def_id, emit_errors)
+            }
             None => {
-                self.resolve_base_by_inheritance(
-                    extend,
-                    class_name,
-                    current_class_def_id,
-                    emit_errors,
-                );
+                self.resolve_base_by_inheritance(extend, current_class_def_id, emit_errors);
             }
         }
     }
 
-    /// Bind `extend` to an already-resolved base class, unless that base is
-    /// itself mid-resolution and would close an inheritance cycle.
+    /// Bind `extend` to its base identity after checking for self-extension.
     fn record_resolved_base(
         &mut self,
         extend: &mut ast::Extend,
-        class_name: &str,
         current_class_def_id: DefId,
         base_def_id: DefId,
         emit_errors: bool,
     ) {
-        // Catches indirect cycles like: model A extends B; model B extends A;
-        if self.resolving_extends.contains(&base_def_id) {
+        if base_def_id == current_class_def_id {
             if emit_errors {
-                self.emit_circular_extends(&extend.location, class_name, &extend.base_name);
+                self.emit_circular_extends(
+                    &extend.location,
+                    current_class_def_id,
+                    &extend.base_name,
+                );
                 self.stats.extends_unresolved += 1;
             }
             return;
@@ -269,20 +162,13 @@ impl Resolver {
     fn resolve_base_by_inheritance(
         &mut self,
         extend: &mut ast::Extend,
-        class_name: &str,
         current_class_def_id: DefId,
         emit_errors: bool,
     ) {
         if let Some(inherited_def_id) =
             self.try_inherited_member_lookup(&extend.base_name, current_class_def_id)
         {
-            self.record_extends_result(
-                extend,
-                class_name,
-                current_class_def_id,
-                inherited_def_id,
-                emit_errors,
-            );
+            self.record_extends_result(extend, current_class_def_id, inherited_def_id, emit_errors);
             self.stats.extends_inherited += 1;
             return;
         }
@@ -328,14 +214,17 @@ impl Resolver {
     fn record_extends_result(
         &mut self,
         extend: &mut ast::Extend,
-        class_name: &str,
         current_class_def_id: DefId,
         base_def_id: DefId,
         emit_errors: bool,
     ) {
-        if self.resolving_extends.contains(&base_def_id) {
+        if base_def_id == current_class_def_id {
             if emit_errors {
-                self.emit_circular_extends(&extend.location, class_name, &extend.base_name);
+                self.emit_circular_extends(
+                    &extend.location,
+                    current_class_def_id,
+                    &extend.base_name,
+                );
             }
         } else {
             extend.base_def_id = Some(base_def_id);
@@ -346,7 +235,7 @@ impl Resolver {
     fn emit_circular_extends(
         &mut self,
         location: &rumoca_core::Location,
-        class_name: &str,
+        class: DefId,
         base_name: impl std::fmt::Display,
     ) {
         let Some(span) = crate::location_span_or_emit(
@@ -357,6 +246,7 @@ impl Resolver {
         ) else {
             return;
         };
+        let class_name = &self.def_names[&class];
         self.diagnostics.emit(Diagnostic::error(
             "ER004",
             format!(

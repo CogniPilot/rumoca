@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::portable_source_root_cache::{parse_version_components, strip_trailing_version_suffix};
+use crate::session::ParsedSourceDocument;
 
 #[derive(Debug, Clone, Error)]
 #[error(
@@ -55,17 +56,12 @@ impl PackageLayoutError {
     }
 }
 
-fn build_package_layout_source_map(docs: &[(String, StoredDefinition)]) -> Result<SourceMap> {
+fn build_package_layout_source_map(docs: &[ParsedSourceDocument]) -> SourceMap {
     let mut source_map = SourceMap::new();
-    let mut paths: Vec<&str> = docs.iter().map(|(uri, _)| uri.as_str()).collect();
-    paths.sort();
-    paths.dedup();
-    for path in paths {
-        let source = fs::read_to_string(path)
-            .with_context(|| format!("read package-layout source '{}'", path))?;
-        source_map.add(path, &source);
+    for document in docs {
+        source_map.add(document.uri(), document.source());
     }
-    Ok(source_map)
+    source_map
 }
 
 fn location_has_valid_span(location: &Location) -> bool {
@@ -228,7 +224,7 @@ pub(crate) fn collect_source_root_source_files(path: &Path) -> Result<Vec<PathBu
 /// Validate package-directory structure and within-clauses (MLS §13.4.1, §13.4.3).
 pub(crate) fn validate_source_root_package_layout(
     path: &Path,
-    docs: &[(String, StoredDefinition)],
+    docs: &[ParsedSourceDocument],
 ) -> Result<()> {
     let roots = discover_package_roots(path)?;
     if roots.is_empty() {
@@ -236,8 +232,8 @@ pub(crate) fn validate_source_root_package_layout(
     }
 
     let mut docs_by_path: HashMap<PathBuf, &StoredDefinition> = HashMap::new();
-    for (uri, definition) in docs {
-        docs_by_path.insert(PathBuf::from(uri), definition);
+    for document in docs {
+        docs_by_path.insert(PathBuf::from(document.uri()), document.definition());
     }
 
     let mut violations = Vec::new();
@@ -249,7 +245,7 @@ pub(crate) fn validate_source_root_package_layout(
         return Ok(());
     }
 
-    let source_map = build_package_layout_source_map(docs)?;
+    let source_map = build_package_layout_source_map(docs);
     let mut violations = Vec::new();
     for root in roots {
         validate_package_root(&root, &docs_by_path, Some(&source_map), &mut violations)?;
@@ -959,14 +955,15 @@ fn select_one_provider_per_package(path: &Path, roots: Vec<PathBuf>) -> Result<V
 mod tests {
     use super::*;
 
-    fn parse_doc(path: &Path, parse_uri: &str, source: &str) -> Result<(String, StoredDefinition)> {
-        Ok((
+    fn parse_doc(path: &Path, parse_uri: &str, source: &str) -> Result<ParsedSourceDocument> {
+        Ok(ParsedSourceDocument::from_parsed(
             path.display().to_string(),
+            source.into(),
             rumoca_phase_parse::parse_to_ast(source, parse_uri)?,
         ))
     }
 
-    fn parse_docs(files: &[(&Path, &str)]) -> Result<Vec<(String, StoredDefinition)>> {
+    fn parse_docs(files: &[(&Path, &str)]) -> Result<Vec<ParsedSourceDocument>> {
         files
             .iter()
             .map(|(path, source)| parse_doc(path, &path.display().to_string(), source))

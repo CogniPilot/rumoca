@@ -14,6 +14,15 @@ use super::{
 pub(super) fn derive(
     component: &FmiCCodegenView,
 ) -> Result<FmiTangentPlan<'_>, FmiTangentPlanError> {
+    derive_admitted(admit(component)?)
+}
+
+/// The component has the initialization ownership this sensitivity needs.
+pub(super) struct InitializationTangent<'a>(&'a FmiCCodegenView);
+
+pub(super) fn admit(
+    component: &FmiCCodegenView,
+) -> Result<InitializationTangent<'_>, FmiTangentPlanError> {
     let problem = component.problem();
     let continuous = &problem.continuous;
     if !continuous.reduced_chart_set.charts.is_empty()
@@ -41,6 +50,15 @@ pub(super) fn derive(
             "initialization continuation, discrete iteration or history needs its sensitivity owner".into(),
         ));
     }
+    Ok(InitializationTangent(component))
+}
+
+pub(super) fn derive_admitted(
+    InitializationTangent(component): InitializationTangent<'_>,
+) -> Result<FmiTangentPlan<'_>, FmiTangentPlanError> {
+    let problem = component.problem();
+    let continuous = &problem.continuous;
+    let init = &problem.initialization;
     let y_len = problem.layout.y_scalars();
     let seed_len = y_len
         .checked_add(problem.layout.p_scalars())

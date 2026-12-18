@@ -25,7 +25,7 @@ use crate::CompilationResult;
 /// rendered, and the model is lowered once per invocation.
 #[derive(Debug, Default)]
 pub(super) struct ValidatedTarget {
-    pub(super) solve_model_renderer: Option<rumoca_phase_codegen::SolveTemplateRenderer>,
+    pub(super) solve_renderer: Option<rumoca_phase_codegen::SolveTemplateRenderer>,
     #[cfg(feature = "fmi")]
     pub(super) fmi_component: Option<rumoca_ir_solve::fmi::FmiComponent>,
 }
@@ -128,36 +128,15 @@ fn validate_requirements(
                 if casadi {
                     renderer.admit_casadi_host(affine)?;
                 }
-                validated.solve_model_renderer = Some(if affine {
+                validated.solve_renderer = Some(if affine {
                     renderer.with_casadi_affine_refresh()?
                 } else {
                     renderer
                 });
                 return Ok(validated);
             }
-            // The renderer inlines pure calls from the owners lowered with
-            // the problem (`build_solve_template_renderer`), so the gate reads
-            // the same pair.
-            let solve = rumoca_sim::lower_solve_package(&result.dae)
-                .context("Lower Solve IR for target capability validation")?;
-            if builtin_name == Some("c-ode")
-                && (has_host_c_refresh(&solve.problem, &solve.pure_calls)
-                    || !solve.problem.initialization.residual().is_empty())
-            {
-                validated.solve_model_renderer =
-                    Some(validate_host_c_projection(result, manifest, capabilities)?);
-                return Ok(validated);
-            }
-            validate_solve_target_capabilities_with_calls(
-                &solve.problem,
-                Some(&solve.pure_calls),
-                manifest,
-                capabilities,
-            )?;
-            if manifest.ir == TargetTemplateIr::Solve && capabilities.scalar_fallback == Some(true)
-            {
-                result.require_scalar_target_projection()?;
-            }
+            validated.solve_renderer =
+                validate_standard_solve_export(result, manifest, capabilities, builtin_name)?;
         }
         // A Flat template that declares a `[capabilities]` table is held to
         // it: `events` / `algorithms` declared unsupported refuse a model whose
@@ -170,6 +149,47 @@ fn validate_requirements(
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
+}
+
+fn validate_standard_solve_export(
+    result: &CompilationResult,
+    manifest: &TargetManifest,
+    capabilities: &TargetCapabilities,
+    builtin_name: Option<&str>,
+) -> Result<Option<rumoca_phase_codegen::SolveTemplateRenderer>> {
+    let solve = rumoca_sim::lower_solve_package(&result.dae)
+        .context("Lower Solve IR for target capability validation")?;
+    if builtin_name == Some("c-ode")
+        && (has_host_c_refresh(&solve.problem, &solve.pure_calls)
+            || !solve.problem.initialization.residual().is_empty())
+    {
+        return validate_host_c_projection(result, manifest, capabilities).map(Some);
+    }
+    validate_solve_target_capabilities_with_calls(
+        &solve.problem,
+        Some(&solve.pure_calls),
+        manifest,
+        capabilities,
+    )?;
+    if manifest.ir != TargetTemplateIr::Solve {
+        return Ok(None);
+    }
+    rumoca_sim::report_solve_lowering_warnings(&solve.warnings);
+    let artifacts = solve
+        .executable_artifacts()
+        .context("Prepare Solve artifacts")?;
+    let renderer = crate::compiler::solve_renderer_from_lowered_package(
+        solve.problem,
+        artifacts,
+        solve.pure_calls,
+        manifest
+            .reads(TargetStage::Dae)
+            .then_some(result.dae.as_ref()),
+    )?;
+    if capabilities.scalar_fallback == Some(true) {
+        renderer.require_scalar_derivative_programs()?;
+    }
+    Ok(Some(renderer))
 }
 
 /// Select the checked numeric refresh only for the built-in CasADi target.

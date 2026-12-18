@@ -148,6 +148,29 @@ struct Query<'a> {
     read: Vec<bool>,
 }
 
+fn total_loop_assignment<'a>(
+    plan: Option<&'a FunctionStatementPlan>,
+    body: &'a [rumoca_core::Statement],
+) -> Option<(&'a VarName, &'a Expression)> {
+    let Some(FunctionStatementPlan::For {
+        domain,
+        lowering: super::super::FunctionLoopLowering::TotalArrayDefinition,
+        statements,
+        ..
+    }) = plan
+    else {
+        return None;
+    };
+    let (
+        [rumoca_core::Statement::Assignment { value, .. }],
+        [FunctionStatementPlan::Assignment(assignment)],
+    ) = (body, statements.as_slice())
+    else {
+        return None;
+    };
+    (domain.scalar_count().ok()? > 0).then_some((assignment.target(), value))
+}
+
 fn read_incoming(
     sequences: &[StatementSequence<'_>],
     names: &[&VarName],
@@ -381,6 +404,18 @@ impl Query<'_> {
         let scope = self.scope;
         let mut entry = self.unread(undefined);
         self.advance(&mut entry, |paths| paths.loop_entry(body, &binders, scope));
+        if let Some((target, value)) = total_loop_assignment(plan, body) {
+            let reads = entry.keys().copied().filter(|&index| {
+                let name = self.names[index];
+                !binders.contains(name) && expression_reads_name(value, name)
+            });
+            for index in reads.collect::<Vec<_>>() {
+                self.mark_read(&mut entry, index);
+            }
+            entry.retain(|index, _| self.names[*index] != target);
+            *undefined = entry;
+            return;
+        }
         // The child may execute zero times. Its writes cannot remove its
         // entry's undefined paths, and facts about anything it writes do not
         // survive it.

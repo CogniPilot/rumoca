@@ -205,7 +205,13 @@ impl Inliner<'_> {
                 source,
                 ..
             } => {
-                let payload = frame.read_assigned(*source)?.payload.clone()?;
+                let state = frame.read_assigned(*source)?;
+                if self.require_true_assertions
+                    && !matches!(state.presence, Elem::Const(SolveValueKind::Boolean(true)))
+                {
+                    return None;
+                }
+                let payload = state.payload.clone()?;
                 frame.write_val(*destination, payload)
             }
         }

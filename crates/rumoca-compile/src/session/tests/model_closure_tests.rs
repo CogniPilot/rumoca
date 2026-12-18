@@ -421,6 +421,9 @@ fn a_prepared_strict_plan_serves_compiles_until_the_sources_change() {
         .compile_model_dae_strict_reachable_uncached_with_recovery("Lib.Base")
         .expect("the prepared plan should compile the model");
     assert!(session.strict_compile_plan_ready());
+    let document = session.get_document("lib.mo").expect("loaded source");
+    assert!(document.summary_fingerprint.get().is_none());
+    assert!(document.body_fingerprints.get().is_none());
     assert!(
         session
             .update_document(

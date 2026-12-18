@@ -158,3 +158,10 @@ assertion decisions and trajectories, so compare tolerances on the intended
 workload. `RMC_FMI_CALL_REAL_BITS` in the generated `model.h` records
 the selected width. The checked typed dense linear-solve operation currently
 requires binary64.
+
+`[specialization].integer_deployment` selects physical Integer widths for
+typed C and CUDA functions. The built-in FMI 3 target uses `"compact"`. Solve
+may issue 32-bit arithmetic for a proved range and 8-, 16-, or 32-bit cells for
+private lookup tensors. Use `"word"` to limit narrowing to 32 bits, or
+`"wide"` to use 64-bit cells and arithmetic throughout. All choices preserve
+the same checked Integer semantics and FMI interface.

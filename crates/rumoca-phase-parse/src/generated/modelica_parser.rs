@@ -7960,7 +7960,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 136,
         production: &[ParseType::N(137), ParseType::N(133), ParseType::N(138)],
     },
-    // 288 - equation_sectionList: some_equation : rumoca_ir_ast::Equation  ';'^ /* Clipped */ equation_sectionList;
+    // 288 - equation_sectionList: some_equation : crate::ParsedEquation  ';'^ /* Clipped */ equation_sectionList;
     Production {
         lhs: 137,
         production: &[ParseType::N(137), ParseType::T(72), ParseType::N(268)],
@@ -7985,7 +7985,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 2,
         production: &[ParseType::N(3), ParseType::N(1), ParseType::N(4)],
     },
-    // 293 - algorithm_sectionList: statement : rumoca_ir_ast::Statement  ';'^ /* Clipped */ algorithm_sectionList;
+    // 293 - algorithm_sectionList: statement : crate::ParsedStatement  ';'^ /* Clipped */ algorithm_sectionList;
     Production {
         lhs: 3,
         production: &[ParseType::N(3), ParseType::T(72), ParseType::N(271)],
@@ -8105,7 +8105,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 67,
         production: &[ParseType::N(176)],
     },
-    // 317 - function_call_output_statement: '('^ /* Clipped */ output_expression_list : crate::ExpressionList  ')'^ /* Clipped */ ':='^ /* Clipped */ component_reference : rumoca_ir_ast::ComponentReference  function_call_args : crate::FunctionCallArguments ;
+    // 317 - function_call_output_statement: '('^ /* Clipped */ output_expression_list : crate::OutputExpressions  ')'^ /* Clipped */ ':='^ /* Clipped */ component_reference : rumoca_ir_ast::ComponentReference  function_call_args : crate::FunctionCallArguments ;
     Production {
         lhs: 178,
         production: &[
@@ -8127,7 +8127,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 134,
         production: &[ParseType::N(135), ParseType::N(285), ParseType::N(140)],
     },
-    // 320 - equation_blockList: some_equation : rumoca_ir_ast::Equation  ';'^ /* Clipped */ equation_blockList;
+    // 320 - equation_blockList: some_equation : crate::ParsedEquation  ';'^ /* Clipped */ equation_blockList;
     Production {
         lhs: 135,
         production: &[ParseType::N(135), ParseType::T(72), ParseType::N(268)],
@@ -8137,7 +8137,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 135,
         production: &[],
     },
-    // 322 - if_equation: if^ /* Clipped */ equation_block@if : rumoca_ir_ast::EquationBlock  if_equationList /* Vec */ if_equationOpt /* Option */ end^ /* Clipped */ if^ /* Clipped */;
+    // 322 - if_equation: if^ /* Clipped */ equation_block@if : crate::ParsedEquationBlock  if_equationList /* Vec */ if_equationOpt /* Option */ end^ /* Clipped */ if^ /* Clipped */;
     Production {
         lhs: 187,
         production: &[
@@ -8149,7 +8149,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(186),
         ],
     },
-    // 323 - if_equationList: elseif^ /* Clipped */ equation_block@elseif : rumoca_ir_ast::EquationBlock  if_equationList;
+    // 323 - if_equationList: elseif^ /* Clipped */ equation_block@elseif : crate::ParsedEquationBlock  if_equationList;
     Production {
         lhs: 188,
         production: &[ParseType::N(188), ParseType::N(134), ParseType::N(122)],
@@ -8164,7 +8164,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 189,
         production: &[ParseType::N(190), ParseType::N(121)],
     },
-    // 326 - if_equationOptList: some_equation : rumoca_ir_ast::Equation  ';'^ /* Clipped */ if_equationOptList;
+    // 326 - if_equationOptList: some_equation : crate::ParsedEquation  ';'^ /* Clipped */ if_equationOptList;
     Production {
         lhs: 190,
         production: &[ParseType::N(190), ParseType::T(72), ParseType::N(268)],
@@ -8184,7 +8184,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 272,
         production: &[ParseType::N(273), ParseType::N(285), ParseType::N(140)],
     },
-    // 330 - statement_blockList: statement : rumoca_ir_ast::Statement  ';'^ /* Clipped */ statement_blockList;
+    // 330 - statement_blockList: statement : crate::ParsedStatement  ';'^ /* Clipped */ statement_blockList;
     Production {
         lhs: 273,
         production: &[ParseType::N(273), ParseType::T(72), ParseType::N(271)],
@@ -8194,7 +8194,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 273,
         production: &[],
     },
-    // 332 - if_statement: if^ /* Clipped */ statement_block@if : rumoca_ir_ast::StatementBlock  if_statementList /* Vec */ if_statementOpt /* Option */ end^ /* Clipped */ if^ /* Clipped */;
+    // 332 - if_statement: if^ /* Clipped */ statement_block@if : crate::ParsedStatementBlock  if_statementList /* Vec */ if_statementOpt /* Option */ end^ /* Clipped */ if^ /* Clipped */;
     Production {
         lhs: 193,
         production: &[
@@ -8206,7 +8206,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(186),
         ],
     },
-    // 333 - if_statementList: elseif^ /* Clipped */ statement_block@elseif : rumoca_ir_ast::StatementBlock  if_statementList;
+    // 333 - if_statementList: elseif^ /* Clipped */ statement_block@elseif : crate::ParsedStatementBlock  if_statementList;
     Production {
         lhs: 194,
         production: &[ParseType::N(194), ParseType::N(272), ParseType::N(122)],
@@ -8221,7 +8221,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 195,
         production: &[ParseType::N(196), ParseType::N(121)],
     },
-    // 336 - if_statementOptList: statement@else : rumoca_ir_ast::Statement  ';'^ /* Clipped */ if_statementOptList;
+    // 336 - if_statementOptList: statement@else : crate::ParsedStatement  ';'^ /* Clipped */ if_statementOptList;
     Production {
         lhs: 196,
         production: &[ParseType::N(196), ParseType::T(72), ParseType::N(271)],
@@ -8248,7 +8248,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(159),
         ],
     },
-    // 340 - for_equationList: some_equation : rumoca_ir_ast::Equation  ';'^ /* Clipped */ for_equationList;
+    // 340 - for_equationList: some_equation : crate::ParsedEquation  ';'^ /* Clipped */ for_equationList;
     Production {
         lhs: 161,
         production: &[ParseType::N(161), ParseType::T(72), ParseType::N(268)],
@@ -8270,7 +8270,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(159),
         ],
     },
-    // 343 - for_statementList: statement : rumoca_ir_ast::Statement  ';'^ /* Clipped */ for_statementList;
+    // 343 - for_statementList: statement : crate::ParsedStatement  ';'^ /* Clipped */ for_statementList;
     Production {
         lhs: 167,
         production: &[ParseType::N(167), ParseType::T(72), ParseType::N(271)],
@@ -8322,7 +8322,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(308),
         ],
     },
-    // 352 - while_statementList: statement : rumoca_ir_ast::Statement  ';'^ /* Clipped */ while_statementList;
+    // 352 - while_statementList: statement : crate::ParsedStatement  ';'^ /* Clipped */ while_statementList;
     Production {
         lhs: 310,
         production: &[ParseType::N(310), ParseType::T(72), ParseType::N(271)],
@@ -8332,7 +8332,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 310,
         production: &[],
     },
-    // 354 - when_equation: when^ /* Clipped */ equation_block@when : rumoca_ir_ast::EquationBlock  when_equationList /* Vec */ end^ /* Clipped */ when^ /* Clipped */;
+    // 354 - when_equation: when^ /* Clipped */ equation_block@when : crate::ParsedEquationBlock  when_equationList /* Vec */ end^ /* Clipped */ when^ /* Clipped */;
     Production {
         lhs: 304,
         production: &[
@@ -8343,7 +8343,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(303),
         ],
     },
-    // 355 - when_equationList: elsewhen^ /* Clipped */ equation_block@elsewhen : rumoca_ir_ast::EquationBlock  when_equationList;
+    // 355 - when_equationList: elsewhen^ /* Clipped */ equation_block@elsewhen : crate::ParsedEquationBlock  when_equationList;
     Production {
         lhs: 305,
         production: &[ParseType::N(305), ParseType::N(134), ParseType::N(123)],
@@ -8353,7 +8353,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 305,
         production: &[],
     },
-    // 357 - when_statement: when^ /* Clipped */ statement_block@when : rumoca_ir_ast::StatementBlock  when_statementList /* Vec */ end^ /* Clipped */ when^ /* Clipped */;
+    // 357 - when_statement: when^ /* Clipped */ statement_block@when : crate::ParsedStatementBlock  when_statementList /* Vec */ end^ /* Clipped */ when^ /* Clipped */;
     Production {
         lhs: 306,
         production: &[
@@ -8364,7 +8364,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::N(303),
         ],
     },
-    // 358 - when_statementList: elsewhen^ /* Clipped */ statement_block@elsewhen : rumoca_ir_ast::StatementBlock  when_statementList;
+    // 358 - when_statementList: elsewhen^ /* Clipped */ statement_block@elsewhen : crate::ParsedStatementBlock  when_statementList;
     Production {
         lhs: 307,
         production: &[ParseType::N(307), ParseType::N(272), ParseType::N(123)],
@@ -8425,17 +8425,17 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 192,
         production: &[],
     },
-    // 366 - simple_expression: logical_expression : crate::BoxedExpression  simple_expressionOpt /* Option */;
+    // 366 - simple_expression: logical_expression : crate::PrecedenceExpression  simple_expressionOpt /* Option */;
     Production {
         lhs: 265,
         production: &[ParseType::N(266), ParseType::N(215)],
     },
-    // 367 - simple_expressionOpt: ':'^ /* Clipped */ logical_expression : crate::BoxedExpression  simple_expressionOpt0 /* Option */;
+    // 367 - simple_expressionOpt: ':'^ /* Clipped */ logical_expression : crate::PrecedenceExpression  simple_expressionOpt0 /* Option */;
     Production {
         lhs: 266,
         production: &[ParseType::N(267), ParseType::N(215), ParseType::T(76)],
     },
-    // 368 - simple_expressionOpt0: ':'^ /* Clipped */ logical_expression : crate::BoxedExpression ;
+    // 368 - simple_expressionOpt0: ':'^ /* Clipped */ logical_expression : crate::PrecedenceExpression ;
     Production {
         lhs: 267,
         production: &[ParseType::N(215), ParseType::T(76)],
@@ -8450,12 +8450,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 266,
         production: &[],
     },
-    // 371 - logical_expression: logical_term : crate::BoxedExpression  logical_expressionList /* Vec */;
+    // 371 - logical_expression: logical_term : crate::PrecedenceExpression  logical_expressionList /* Vec */;
     Production {
         lhs: 215,
         production: &[ParseType::N(216), ParseType::N(219)],
     },
-    // 372 - logical_expressionList: or^ /* Clipped */ logical_term : crate::BoxedExpression  logical_expressionList;
+    // 372 - logical_expressionList: or^ /* Clipped */ logical_term : crate::PrecedenceExpression  logical_expressionList;
     Production {
         lhs: 216,
         production: &[ParseType::N(216), ParseType::N(219), ParseType::N(235)],
@@ -8465,12 +8465,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 216,
         production: &[],
     },
-    // 374 - logical_term: logical_factor : crate::BoxedExpression  logical_termList /* Vec */;
+    // 374 - logical_term: logical_factor : crate::PrecedenceExpression  logical_termList /* Vec */;
     Production {
         lhs: 219,
         production: &[ParseType::N(220), ParseType::N(217)],
     },
-    // 375 - logical_termList: and^ /* Clipped */ logical_factor : crate::BoxedExpression  logical_termList;
+    // 375 - logical_termList: and^ /* Clipped */ logical_factor : crate::PrecedenceExpression  logical_termList;
     Production {
         lhs: 220,
         production: &[ParseType::N(220), ParseType::N(217), ParseType::N(5)],
@@ -8480,7 +8480,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 220,
         production: &[],
     },
-    // 377 - logical_factor: logical_factorOpt /* Option */ relation : crate::BoxedExpression ;
+    // 377 - logical_factor: logical_factorOpt /* Option */ relation : crate::PrecedenceExpression ;
     Production {
         lhs: 217,
         production: &[ParseType::N(256), ParseType::N(218)],
@@ -8495,12 +8495,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 218,
         production: &[],
     },
-    // 380 - relation: arithmetic_expression : crate::BoxedExpression  relationOpt /* Option */;
+    // 380 - relation: arithmetic_expression : crate::PrecedenceExpression  relationOpt /* Option */;
     Production {
         lhs: 256,
         production: &[ParseType::N(257), ParseType::N(15)],
     },
-    // 381 - relationOpt: relational_operator arithmetic_expression : crate::BoxedExpression ;
+    // 381 - relationOpt: relational_operator arithmetic_expression : crate::PrecedenceExpression ;
     Production {
         lhs: 257,
         production: &[ParseType::N(15), ParseType::N(258)],
@@ -8540,12 +8540,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 258,
         production: &[ParseType::T(89)],
     },
-    // 389 - arithmetic_expression: arithmetic_expressionOpt /* Option */ term : crate::BoxedExpression  arithmetic_expressionList /* Vec */;
+    // 389 - arithmetic_expression: arithmetic_expressionOpt /* Option */ term : crate::PrecedenceExpression  arithmetic_expressionList /* Vec */;
     Production {
         lhs: 15,
         production: &[ParseType::N(16), ParseType::N(283), ParseType::N(17)],
     },
-    // 390 - arithmetic_expressionList: add_operator term : crate::BoxedExpression  arithmetic_expressionList;
+    // 390 - arithmetic_expressionList: add_operator term : crate::PrecedenceExpression  arithmetic_expressionList;
     Production {
         lhs: 16,
         production: &[ParseType::N(16), ParseType::N(283), ParseType::N(0)],
@@ -8585,12 +8585,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 0,
         production: &[ParseType::T(93)],
     },
-    // 398 - term: factor : crate::BoxedExpression  termList /* Vec */;
+    // 398 - term: factor : crate::PrecedenceExpression  termList /* Vec */;
     Production {
         lhs: 283,
         production: &[ParseType::N(284), ParseType::N(153)],
     },
-    // 399 - termList: mul_operator factor : crate::BoxedExpression  termList;
+    // 399 - termList: mul_operator factor : crate::PrecedenceExpression  termList;
     Production {
         lhs: 284,
         production: &[ParseType::N(284), ParseType::N(153), ParseType::N(227)],
@@ -8620,12 +8620,12 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 227,
         production: &[ParseType::T(95)],
     },
-    // 405 - factor: primary : crate::BoxedExpression  factorList /* Vec */;
+    // 405 - factor: primary : crate::PrecedenceExpression  factorList /* Vec */;
     Production {
         lhs: 153,
         production: &[ParseType::N(154), ParseType::N(248)],
     },
-    // 406 - factorList: factorListGroup primary : crate::BoxedExpression  factorList;
+    // 406 - factorList: factorListGroup primary : crate::PrecedenceExpression  factorList;
     Production {
         lhs: 154,
         production: &[ParseType::N(154), ParseType::N(248), ParseType::N(155)],
@@ -8670,7 +8670,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 248,
         production: &[ParseType::N(182)],
     },
-    // 415 - primary: component_primary;
+    // 415 - primary: component_primary : crate::PrecedenceExpression ;
     Production {
         lhs: 248,
         production: &[ParseType::N(57)],
@@ -8720,7 +8720,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 58,
         production: &[],
     },
-    // 425 - output_primary: '(' output_expression_list : crate::ExpressionList  ')' output_primaryOpt /* Option */;
+    // 425 - output_primary: '(' output_expression_list : crate::OutputExpressions  ')' output_primaryOpt /* Option */;
     Production {
         lhs: 242,
         production: &[
@@ -9141,7 +9141,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
         lhs: 142,
         production: &[],
     },
-    // 505 - array_subscripts: '[' subscript : rumoca_ir_ast::Subscript  array_subscriptsList /* Vec */ ']';
+    // 505 - array_subscripts: '[' subscript : crate::BoxedSubscript  array_subscriptsList /* Vec */ ']';
     Production {
         lhs: 26,
         production: &[
@@ -9151,7 +9151,7 @@ pub const PRODUCTIONS: &[Production; 519] = &[
             ParseType::T(98),
         ],
     },
-    // 506 - array_subscriptsList: ','^ /* Clipped */ subscript : rumoca_ir_ast::Subscript  array_subscriptsList;
+    // 506 - array_subscriptsList: ','^ /* Clipped */ subscript : crate::BoxedSubscript  array_subscriptsList;
     Production {
         lhs: 27,
         production: &[ParseType::N(27), ParseType::N(282), ParseType::T(77)],

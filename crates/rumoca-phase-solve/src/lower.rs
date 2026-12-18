@@ -8,13 +8,15 @@ use rumoca_ir_solve as solve;
 use rumoca_phase_structural::{self as structural, BltBlock, EquationRef, UnknownId};
 
 use crate::LowerError;
-use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_call_arithmetic};
+use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_arithmetic};
 
 mod algebraic_family;
 pub(crate) mod algorithm_block;
 mod clipped_feedback;
+mod literal_power;
 mod matched_projection;
 mod matching_rows;
+pub(crate) use literal_power::{LiteralPower, literal_power_plan};
 use matched_projection::{MatchedProjection, lower_algebraic_projection};
 use matching_rows::MatchingRows;
 pub(crate) mod call_scoped_actions;
@@ -27,6 +29,8 @@ mod dae_faults;
 use continuous_rows::{ContinuousRowIndex, index_continuous_rows};
 mod events;
 mod fmi_dae_mode;
+pub(crate) use fmi_dae_mode::prepare_fmi_dae_mode as lower_fmi_dae_mode;
+pub(crate) mod fold_carry;
 mod implicit_derivative;
 mod initial_discrete;
 mod initial_given_states;
@@ -51,7 +55,7 @@ pub(crate) fn lower_solve_problem(
     overrides: &HashMap<String, f64>,
     primary: Option<&solve::SolveProblem>,
     profile: crate::RefreshProfile,
-    call_arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: crate::SolveModelArithmetic,
 ) -> Result<
     (
         solve::SolveProblem,
@@ -77,7 +81,7 @@ pub(crate) fn lower_solve_problem(
             "the model has no variables or equations to simulate",
         ));
     }
-    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic)?;
+    let mut lowered = lower_layout_with_arithmetic(view, arithmetic)?;
     lowered.refresh_profile = profile;
     lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
         profile,
@@ -129,9 +133,7 @@ pub(crate) fn lower_solve_problem(
         discrete,
         events,
         clocks: clocks.partition,
-        // One arithmetic for the problem: its rows are evaluated in the
-        // profile the compile request issued for its calls.
-        row_arithmetic: pure_calls.arithmetic(),
+        row_arithmetic: arithmetic.rows,
     };
     solve::validate_problem_call_references(&problem, &pure_calls)?;
     crate::proven_tearing::retear_unproven_blocks(&mut problem).map_err(eval_error)?;
@@ -172,46 +174,6 @@ struct StructuralMatching<'dae> {
 struct AlgebraicBlockMatch<'dae> {
     matches: Vec<(usize, UnknownId<'dae>)>,
     tearing: Option<structural::TearingResult>,
-}
-
-/// The fmi-ls-dae DAE mode of the primary `problem` lowered from `prepared`
-/// for the scalar profile. Only an fmi-ls-dae export asks for it: the layout,
-/// the matching and the row index are derived again from the same prepared
-/// system, and the residual owners are compiled here, not with every model.
-pub(crate) fn lower_fmi_dae_mode(
-    prepared: structural::PreparedSystem<'_, '_>,
-    problem: &solve::SolveProblem,
-    call_arithmetic: solve::SolveArithmeticProfile,
-) -> solve::fmi::FmiDaeModeOutcome {
-    let structural::PreparedSystem {
-        view,
-        manifold,
-        structural,
-        ..
-    } = prepared;
-    let failed = |error: LowerError| solve::fmi::FmiDaeModeError::new(error.to_string());
-    let profile = crate::RefreshProfile::Scalar;
-    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic).map_err(failed)?;
-    lowered.refresh_profile = profile;
-    lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
-        profile,
-        lowered.solve_layout.state_scalar_count(),
-    );
-    let structural = structural_matching(view, &lowered, structural.as_ref()).map_err(failed)?;
-    let derivatives = index_continuous_rows(
-        view,
-        &structural.rows,
-        &structural.algebraic_blocks,
-        &lowered,
-    )
-    .map_err(failed)?;
-    // What each state derivative reads, for the dependencies of the DAE mode.
-    let derivative_reads =
-        rumoca_eval_solve::to_scalar_program_block(&problem.continuous.derivative_rhs)
-            .ok()
-            .and_then(|block| solve::fmi::FmiDaeReads::of_block(&block));
-    fmi_dae_mode::lower_fmi_dae_mode(view, &lowered, &structural.rows, &derivatives, manifold)
-        .map(|mode| mode.with_derivative_reads(derivative_reads))
 }
 
 fn structural_matching<'dae>(
@@ -2676,86 +2638,4 @@ fn owner_provenance(owner: dae::ContinuousOwnerView<'_>) -> dae::DaeProvenance {
 fn first_model_span(view: dae::DaeView<'_>) -> Span {
     view.responsible_span()
         .expect("nonempty checked DAE has responsible provenance")
-}
-
-/// A literal Integer exponent `n` of a Real power, lowered for every `n` as the
-/// operation sequence of `rumoca_core::modelica_integer_power`: the base is
-/// inverted first when `n` is negative, then multiplied in square-and-multiply
-/// order over the magnitude of `n`. The sequence is `O(log |n|)` long, so no
-/// exponent needs a different algorithm, and every lowering of `x ^ n` (scalar
-/// rows, typed bodies, synthesized family owners) rounds alike. An elementwise
-/// power `.^` of an aggregate base applies the same plan to each element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LiteralPower {
-    pub(crate) reciprocal: bool,
-    pub(crate) magnitude: u64,
-}
-
-impl LiteralPower {
-    pub(crate) fn new(exponent: i64) -> Self {
-        Self {
-            reciprocal: exponent < 0,
-            magnitude: exponent.unsigned_abs(),
-        }
-    }
-
-    /// The signed source exponent this plan was read from.
-    pub(crate) fn exponent(self) -> i64 {
-        if self.reciprocal {
-            // `magnitude` is at most `2^63`, whose negation is `i64::MIN`.
-            0i64.wrapping_sub_unsigned(self.magnitude)
-        } else {
-            self.magnitude as i64
-        }
-    }
-
-    /// The multiplications of the product, in the order of the canonical rule
-    /// (`IntegerPower::products`). Value 0 is the (possibly inverted) base
-    /// and step `k` defines value `k + 1` as the product of the two named
-    /// earlier values; the last step is the result, or the base itself when
-    /// there is no step. A magnitude below 2 has no steps; a zero magnitude's
-    /// result is the constant 1.
-    pub(crate) fn steps(self) -> Vec<(usize, usize)> {
-        solve::IntegerPower::new(self.exponent())
-            .map_or_else(Vec::new, solve::IntegerPower::products)
-    }
-}
-
-/// The constructor-backed source proof shared by scalar owner routing and
-/// typed expression lowering for the literal-exponent product plan.
-fn literal_power_plan<'dae>(
-    view: dae::DaeView<'dae>,
-    operator: dae::BinaryOperator,
-    base: dae::ExprId<'dae>,
-    exponent: dae::ExprId<'dae>,
-) -> Option<LiteralPower> {
-    if !matches!(
-        operator,
-        dae::BinaryOperator::Power | dae::BinaryOperator::ElementwisePower
-    ) {
-        return None;
-    }
-    let base = view.expression(base)?.value_type();
-    // `.^` applies the scalar rule to each element of an aggregate base; a
-    // plain power of an aggregate is matrix power (MLS §10.6.8).
-    let pointwise = base.is_scalar() || operator == dae::BinaryOperator::ElementwisePower;
-    if !pointwise || base.scalar_type() != dae::ScalarType::Real {
-        return None;
-    }
-    match view.expression(exponent)?.operation() {
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(exponent)) => {
-            Some(LiteralPower::new(*exponent))
-        }
-        // A negated Integer literal is the same source constant.
-        dae::ExpressionOperation::Unary {
-            operator: dae::UnaryOperator::Negate,
-            operand,
-        } => match view.expression(operand)?.operation() {
-            dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(exponent)) => {
-                Some(LiteralPower::new(exponent.checked_neg()?))
-            }
-            _ => None,
-        },
-        _ => None,
-    }
 }

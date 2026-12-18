@@ -20,6 +20,58 @@ node "$example/build.mjs" /tmp/cuda-timed/TimedCrossing /tmp/cuda-timed/gpu
 
 The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token, workspace metadata and the precision of retained typed function calls (`callRealBits`). The built-in target uses 64 bits. Select 32 bits at FMI export time using the [target precision setting](../../../crates/rumoca-phase-codegen/src/templates/fmi3/README.md#internal-arithmetic-precision).
 
+## Ordered lane stages
+
+A Binary32 export with `device_arithmetic = "nvptx-f32"` lists checked stages in
+`sources/rmc_ordered_lane_stages.json` when the Solve pass proves an ordered
+Map and reduction. Build the stage identified by its owner and operation.
+The adapter requires source manifest version 2 and records it as
+`orderedLaneStageVersion` in `ensemble.json`.
+
+```sh
+node "$example/build.mjs" EXTRACTED_FMU OUTPUT_DIRECTORY --ordered-lane=OWNER:OPERATION
+```
+
+Launch the kernel from `ensemble.json` with one block per world and
+`threadsPerBlock` threads. Its arguments, in order, are a device array of
+capture pointers, flattened Float32 results, signed 32-bit statuses,
+unsigned 32-bit fault ordinals, a device workspace, and the unsigned 32-bit
+world count. Supply each world's exact typed Map captures in manifest order.
+Allocate one result row of `columns` floats per world, one status and one
+fault ordinal per world, and `workspaceBytesPerWorker` bytes per thread in
+the active blocks. The manifest's `cType` names the physical capture type.
+Integer captures use signed 64-bit storage and encode domain bounds as
+decimal strings so JSON readers can preserve every bit. The domain's
+`lower` and `step` fields use decimal strings for the same reason. Align the
+workspace to 64 bytes. Keep captures, results,
+statuses, ordinals and workspace in disjoint storage.
+
+If a worker faults, its status and original zero-based domain ordinal are
+reported and that world's result row is untouched. Successful stages publish
+the checked ordered column sums and the fault ordinal is `UINT32_MAX`. This
+entry runs the selected stage from its prepared captures, separate from the
+co-simulation step.
+
+## Packed gather stages
+
+A Binary32 NVPTX export includes `sources/rmc_packed_gather_stages.json` for
+call contexts whose literal addresses and ordered fused operations Solve has
+checked. Choose a stage by its `owner` and `context`.
+
+```sh
+node "$example/build.mjs" EXTRACTED_FMU OUTPUT_DIRECTORY --packed-gather=OWNER:CONTEXT
+```
+
+The adapter records the selected entry under `packedGather` in
+`ensemble.json`. Its arguments are device pointers to the Binary32 packed
+matrix, Binary32 input vector, one-byte skip flags and Binary32 output,
+followed by the unsigned 32-bit world count. The packed matrix, input vector
+and output have strides `matrixCells`, `vectorCells` and `vectorCells`
+respectively. Bind disjoint output storage. Use `threadsPerBlock` and round
+the product of worlds and vector cells up to the next block. The native
+`rumoca-exec-mlir` launch binding checks this geometry once and enqueues
+the same resident buffers. A skipped world keeps its existing output.
+
 ## Hardware clock test
 
 ```sh
@@ -82,6 +134,11 @@ Pass `--resident-buffers` in place of the default launch or `--block-copies` to 
 Upload a `RmcFmi3CudaBuffers` descriptor from [resident.h](resident.h). It contains optional Float64 and Boolean input and output groups. Each group shares one device reference list across the batch and has a device values buffer with one row per instance. The stride and value count are in elements of the group's FMI type. The value count includes the flattened lengths of array references. Set both counts to zero for an unused group. Allocate the complete rows on the device and keep the descriptor, reference lists, input values, output values, statuses and instances in disjoint device ranges.
 
 The kernel applies the generated FMI setters, advances the existing solver, and calls the generated getters. Queue a policy kernel on the same stream to read the observations and write the next actions. State and port buffers can stay on the GPU between calls. The caller supplies the shared communication time for each launch. Check the status per lane before using its observation. A status more severe than `fmi3Warning` disables that lane on subsequent launches. After a failed step or port access, reinitialize its instance and status before resuming it. An unsuccessful read may leave an earlier output group populated.
+
+Resident and packet entries bind each component's checked workspace through
+its input writes, step, and output reads. FMI getters can refresh values
+before reading them. The entry clears the workspace pointer before returning
+the transferable instance.
 
 Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
 

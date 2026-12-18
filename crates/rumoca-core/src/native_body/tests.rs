@@ -247,20 +247,19 @@ fn foreign_state_rows_report_their_foreign_errors() {
 fn foreign_state_rows_thread_their_declared_interface() {
     for body in NativeBody::ALL {
         let Some(access) = body.foreign_state() else {
-            assert_eq!(
-                body.interface().len(),
-                if matches!(
-                    body,
-                    NativeBody::BuiltinExp
-                        | NativeBody::BuiltinLog10
-                        | NativeBody::BuiltinLog
-                        | NativeBody::BuiltinAcos
-                ) {
-                    2
-                } else {
-                    3
-                }
-            );
+            let arity = match body {
+                NativeBody::BuiltinExp
+                | NativeBody::BuiltinLog10
+                | NativeBody::BuiltinLog
+                | NativeBody::BuiltinAcos
+                | NativeBody::Ptx(
+                    PtxArithmetic::ReciprocalSquareRoot | PtxArithmetic::SquareRootFtz,
+                ) => 2,
+                NativeBody::FusedMultiplyAdd
+                | NativeBody::Ptx(PtxArithmetic::SubtractQuotientFtz) => 4,
+                _ => 3,
+            };
+            assert_eq!(body.interface().len(), arity);
             continue;
         };
         let cell = Some(access.cell.extent());

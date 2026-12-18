@@ -23,6 +23,7 @@ use rumoca_compile::compile::{
     CompilePhaseEvent, DaeCompilationResult, FailedPhase, Session, SessionConfig, SourceRootKind,
     VariableRole, install_compile_phase_observer,
 };
+use rumoca_compile::source_roots::parse_source_root_with_cache;
 use rumoca_sim::{
     BuildSimulationTimings, PreparedSimulation, SimError, SimFailureStage, SimOptions, SimResult,
     SimSolverMode, build_simulation_with_stage_timing_and_lowered_model,
@@ -373,26 +374,24 @@ struct WorkerSourceRoot {
 /// be constructed is recorded on every row, and each compile then starts cold.
 fn load_source_root(path: &Path) -> Result<WorkerSourceRoot, String> {
     let started = Instant::now();
+    let parsed = parse_source_root_with_cache(path)
+        .map_err(|error| format!("failed to load source root '{}': {error:#}", path.display()))?;
     let mut session = Session::new(SessionConfig::default());
-    let report =
-        session.load_source_root_tolerant("msl", SourceRootKind::DurableExternal, path, None);
-    if report.diagnostics.is_empty() {
-        let plan_error = session
-            .prepare_strict_compile_plan()
-            .err()
-            .map(|error| error.to_string());
-        Ok(WorkerSourceRoot {
-            session,
-            prepare_seconds: started.elapsed().as_secs_f64(),
-            plan_error,
-        })
-    } else {
-        Err(format!(
-            "failed to load source root '{}': {}",
-            path.display(),
-            report.diagnostics.join("; ")
-        ))
-    }
+    session.replace_in_memory_source_set(
+        "msl",
+        SourceRootKind::DurableExternal,
+        parsed.documents,
+        None,
+    );
+    let plan_error = session
+        .prepare_strict_compile_plan()
+        .err()
+        .map(|error| error.to_string());
+    Ok(WorkerSourceRoot {
+        session,
+        prepare_seconds: started.elapsed().as_secs_f64(),
+        plan_error,
+    })
 }
 
 fn artifact_path(request: &ModelWorkerRequest, file_name: &str) -> PathBuf {

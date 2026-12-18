@@ -2,7 +2,9 @@
 //! template strings (split from `codegen/mod.rs` to stay under the
 //! SPEC_0021 file-size limit).
 
-use minijinja::Value;
+use std::sync::LazyLock;
+
+use minijinja::{Environment, Value};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
@@ -12,6 +14,10 @@ use super::{
     dae_template_json_for_solve_context, solve_template_blocks_value,
 };
 use crate::views::solve_variables::solve_variables;
+
+// Shared partials and filters belong to the compiler build. Each export still
+// supplies its own checked context and compiles only its requested root text.
+static SOLVE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(create_environment);
 
 #[derive(Debug)]
 pub struct SolveTemplateRenderer {
@@ -72,6 +78,7 @@ impl SolveTemplateRenderer {
             &model.pure_calls,
             &model.problem,
             &model.artifacts,
+            refresh.emits_directional,
         )?;
         let assertion_observations =
             super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
@@ -206,32 +213,27 @@ impl SolveTemplateRenderer {
         let component = component
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
+        let device_arithmetic = component
+            .admit_device_arithmetic()
+            .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
-        for owner in component.pure_calls().owners() {
-            let bodies = std::iter::once(owner.body())
-                .chain(owner.directional().map(|directional| directional.body()));
-            for body in bodies {
-                rumoca_pass_workspace::prepare_host_program(body).ok_or(
-                    CodegenError::UnboundedFmiWorkspace {
-                        span: Some(owner.provenance()),
-                    },
-                )?;
-            }
-        }
+        let fixed_booleans = component.immutable_boolean_parameters().collect();
         let refresh = super::me_projection::me_refresh_view(&component)?;
         let requests_serialized_state =
             component.requests_serialized_state() && !refresh.admission.switching;
-        let me_refresh = refresh.value;
-        let (fmi_tangents, tangent_registers) = super::fmi_tangents::value(&component)?;
-        let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
-        let fixed_booleans = component.immutable_boolean_parameters().collect();
+        let tangents = super::fmi_tangents::value(&component)?;
+        let emit_directional = refresh.emits_directional || tangents.available;
         let (pure_calls, specialized_frames) =
-            super::pure_call_families::PureCallFamilies::for_model_with_booleans(
-                component.pure_calls(),
-                component.problem(),
-                component.artifacts(),
+            super::pure_call_families::PureCallFamilies::for_fmi_model(
+                &component,
                 &fixed_booleans,
+                emit_directional,
             )?;
+        let me_refresh = refresh.value;
+        let fmi_tangents = tangents.value;
+        let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
+        let ordered_lane_stages = pure_calls
+            .ordered_lane_stages_value(component.pure_calls(), component.device_arithmetic())?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -253,7 +255,7 @@ impl SolveTemplateRenderer {
         let workspace = component
             .workspace(
                 refresh.assignment_registers,
-                tangent_registers,
+                tangents.registers,
                 &specialized_frames,
                 rumoca_pass_workspace::place_workspace_ranges,
             )
@@ -262,6 +264,7 @@ impl SolveTemplateRenderer {
         let (event_regions, event_workspace) =
             super::event_conditional_regions::event_values(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
+        let packed_gather_stages = super::packed_substitution::device_gather_stages(&component);
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
@@ -272,9 +275,12 @@ impl SolveTemplateRenderer {
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
+            fmi_device_arithmetic_ptx => device_arithmetic == solve::SolveDeviceArithmetic::NvptxF32,
             fmi_constant_parameters => constant_parameters,
             fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
+            typed_ordered_lane_stages => ordered_lane_stages,
+            typed_packed_gather_stages => packed_gather_stages,
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),
@@ -282,6 +288,7 @@ impl SolveTemplateRenderer {
             fmi_workspace => fmi_workspace,
             fmi_event_regions => event_regions,
             fmi_event_workspace => event_workspace,
+            fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(fixed_booleans.clone()),
             fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,
@@ -297,10 +304,7 @@ impl SolveTemplateRenderer {
     }
 
     pub fn render(&self, template: &str) -> Result<String, CodegenError> {
-        let mut env = create_environment();
-        env.add_template("inline", template)?;
-        let tmpl = env.get_template("inline")?;
-        Ok(tmpl.render(&self.context)?)
+        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, &self.context)?)
     }
 
     /// Admit the issued view for the built-in C ODE target before any file is
@@ -344,14 +348,12 @@ impl SolveTemplateRenderer {
         model_name: &str,
         artifact: &T,
     ) -> Result<String, CodegenError> {
-        let mut env = create_environment();
-        env.add_template("inline", template)?;
-        let tmpl = env.get_template("inline")?;
-        Ok(tmpl.render(minijinja::context! {
+        let context = minijinja::context! {
             model_name => model_name,
             artifact => Value::from_serialize(artifact),
             ..self.context.clone()
-        })?)
+        };
+        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, context)?)
     }
 }
 

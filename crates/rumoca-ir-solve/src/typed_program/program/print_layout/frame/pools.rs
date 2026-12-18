@@ -29,7 +29,7 @@ pub(super) struct Allocation {
 /// Assign the array registers of the serialized owner `owner` to pools.
 pub(super) fn allocate(owner: &Value) -> Result<Allocation, String> {
     let mut walk = Walk::default();
-    walk.collect(owner, Vec::new())?;
+    walk.collect(owner, Vec::new(), &[])?;
     let Walk {
         mut demands,
         mut programs,
@@ -108,12 +108,23 @@ struct Walk {
 impl Walk {
     /// Number the operations of `program` and of every program nested in it,
     /// and record the demands of its registers after those of the nested
-    /// programs.
-    fn collect(&mut self, program: &Value, path: Vec<SolveRegionStep>) -> Result<(), String> {
+    /// programs. `homed` registers keep an enclosing fold's carry in its own
+    /// storage (the fold's issued `fold_homes`) and need none of their own.
+    fn collect(
+        &mut self,
+        program: &Value,
+        path: Vec<SolveRegionStep>,
+        homed: &[usize],
+    ) -> Result<(), String> {
         let Some(register_types) = program.get("register_types").and_then(Value::as_array) else {
             return Ok(());
         };
-        let pooled = pooled_registers(program, register_types);
+        let mut pooled = pooled_registers(program, register_types);
+        for &register in homed {
+            if let Some(entry) = pooled.get_mut(register) {
+                *entry = false;
+            }
+        }
         let root = storage_roots(program, register_types.len());
         let mut interval: Vec<Option<(usize, usize)>> = vec![None; register_types.len()];
         let operations = program.get("operations").and_then(Value::as_array);
@@ -123,10 +134,13 @@ impl Walk {
             let operation = &issued["operation"];
             let mut nested = Vec::new();
             nested_programs(operation, &mut Vec::new(), &mut nested);
+            let homes = fold_homes(program, index);
             for (place, child) in nested {
                 let mut path = path.clone();
-                path.push(region_step(index, &place)?);
-                self.collect(child, path)?;
+                let step = region_step(index, &place)?;
+                let homed = transition_homes(&step, &homes);
+                path.push(step);
+                self.collect(child, path, homed)?;
             }
             let end = self.clock.max(start + 1) - 1;
             let mut referenced = Vec::new();
@@ -186,6 +200,30 @@ fn pooled_registers(program: &Value, register_types: &[Value]) -> Vec<bool> {
                 .any(|table| served(table, register))
                 && layout["unread"].get(register) != Some(&Value::from("dead"))
         })
+        .collect()
+}
+
+/// The homed registers a nested program at `step` receives: only a fold's
+/// own transition keeps its carries' homes.
+fn transition_homes<'h>(step: &SolveRegionStep, homes: &'h [usize]) -> &'h [usize] {
+    if step.region == SolveRegionField::Transition {
+        homes
+    } else {
+        &[]
+    }
+}
+
+/// The transition registers the fold at `operation` of `program` keeps in
+/// its carries' own storage (its issued `fold_homes`).
+fn fold_homes(program: &Value, operation: usize) -> Vec<usize> {
+    program["storage_layout"]["fold_homes"]
+        .get(operation)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|home| home.get("registers").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|register| register.as_u64().and_then(|id| usize::try_from(id).ok()))
         .collect()
 }
 

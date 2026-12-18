@@ -1,0 +1,75 @@
+<mujoco><compiler angle="radian" alignfree="false" />
+<option gravity="0 0 -9.80665" timestep="0.005" solver="Newton" integrator="Euler" jacobian="dense" cone="pyramidal" iterations="24" tolerance="1e-13" ls_iterations="56" ls_tolerance="1e-13" /><default><joint armature=".001573222677933975" /></default>
+<worldbody><body name="trunk_base" pos="0 0 0" quat="1 0 0 0">
+<freejoint name="trunk_base_freejoint" />
+<inertial pos="-0.0226332 -2.70828e-05 0.00280064" mass="0.199224" fullinertia="0.000123975 0.000145931 0.000115351 7.1651e-08 -2.06915e-05 1.32429e-07" />
+
+<body name="yaw2roll" pos="0.006 0.0175 -0.005" quat="0 -0.707107 -0.707107 -0">
+<joint axis="0 0 1" name="left_hip_yaw" type="hinge" />
+<inertial pos="-8.8e-11 0.00099414 0.0168917" mass="0.0230406" fullinertia="4.1964e-06 3.41752e-06 2.3265e-06 -0 -0 -5.0881e-08" />
+<body name="hip_l" pos="0 0.0165 0.0125" quat="0.707107 -0.707107 0 -0">
+<joint axis="0 0 1" name="left_hip_roll" type="hinge" />
+<inertial pos="0.014815 1.6179e-08 -0.00829992" mass="0.00618934" fullinertia="8.60626e-07 1.15753e-06 6.51588e-07 1e-12 3.89882e-07 -1e-12" />
+<body name="upper_leg_left" pos="0.025 0 -0.0185" quat="0.5 -0.5 0.5 -0.5">
+<joint axis="0 0 1" name="left_hip_pitch" type="hinge" />
+<inertial pos="0.006766 0.0228838 0.0134531" mass="0.0482067" fullinertia="1.68753e-05 1.03691e-05 1.98269e-05 -4.41852e-06 2.27982e-07 3.89298e-07" />
+<body name="leg" pos="0.022 0.0357771 -0.004" quat="0 0.707107 0.707107 0">
+<joint axis="0 0 1" name="left_knee" type="hinge" />
+<inertial pos="-1.52e-10 0.0318937 -0.00953505" mass="0.0215844" fullinertia="5.25056e-06 2.15507e-06 4.33925e-06 -1e-12 0 7.65005e-07" />
+<body name="ankle_left" pos="-0 0.042 -0.026" quat="0 -1 -0 0">
+<joint axis="0 0 1" name="left_ankle" type="hinge" />
+<inertial pos="-0.00615742 -0.0137483 -0.0156585" mass="0.0300246" fullinertia="5.91525e-06 1.11534e-05 7.74016e-06 -2.05354e-07 8.218e-08 5.6722e-08" />
+<geom type="sphere" name="left_-0.035_-0.02" size=".003" pos="0.035 -.0238146 -0.0340852" contype="2" conaffinity="1" />
+<geom type="sphere" name="left_-0.035_0.02" size=".003" pos="0.035 -.0238146 0.0059148" contype="2" conaffinity="1" />
+<geom type="sphere" name="left_0.035_-0.02" size=".003" pos="-0.035 -.0238146 -0.0340852" contype="2" conaffinity="1" />
+<geom type="sphere" name="left_0.035_0.02" size=".003" pos="-0.035 -.0238146 0.0059148" contype="2" conaffinity="1" />
+</body>
+</body>
+</body>
+</body>
+</body>
+<body name="neck" pos="0.026 0.0145 0.0324215" quat="0 0 0.707107 -0.707107">
+<joint axis="0 0 1" name="neck_pitch" type="hinge" />
+<inertial pos="-0 -0.025 0.0141665" mass="0.0368414" fullinertia="1.72925e-05 3.12694e-06 1.63707e-05 -0 0 -0" />
+<body name="neck_pitch" pos="-0 -0.05 0" quat="0 1 -0 -0">
+<joint axis="0 0 1" name="head_pitch" type="hinge" />
+<inertial pos="-6.533e-09 0.0116641 -0.0145" mass="0.00572" fullinertia="1.09186e-06 9.66855e-07 5.12111e-07 0 0 0" />
+<body name="yaw_roll_motion" pos="-0 0.0186931 -0.0145" quat="0 -0 -0.707107 -0.707107">
+<joint axis="0 0 1" name="head_yaw" type="hinge" />
+<inertial pos="-0.000166657 -0.00500964 0.0178065" mass="0.0486" fullinertia="6.97903e-06 8.10293e-06 9.57884e-06 3.21657e-07 -3.4797e-08 3.4295e-07" />
+<body name="jaw_soft" pos="-0.0179 0 0.0145" quat="0.707107 0 -0.707107 -0">
+<joint axis="0 0 1" name="head_roll" type="hinge" />
+<inertial pos="0.00460523 0.00120047 -0.0324761" mass="0.188766" fullinertia="0.000320812 0.0002541 0.000149882 -6.32289e-07 6.57154e-06 4.18475e-06" />
+
+
+
+
+</body>
+</body>
+</body>
+</body>
+<body name="bearing_roll" pos="0.006 -0.0175 -0.005" quat="0 -0.707107 -0.707107 0">
+<joint axis="0 0 1" name="right_hip_yaw" type="hinge" />
+<inertial pos="-8.8e-11 0.00099414 0.0168917" mass="0.0230406" fullinertia="4.1964e-06 3.41752e-06 2.3265e-06 -0 -0 -5.0881e-08" />
+<body name="hip_l_2" pos="-0 0.0165 0.0125" quat="0 0 0.707107 0.707107">
+<joint axis="0 0 1" name="right_hip_roll" type="hinge" />
+<inertial pos="0.014815 1.6212e-08 -0.00829992" mass="0.00618934" fullinertia="8.60626e-07 1.15753e-06 6.51588e-07 1e-12 3.89882e-07 -1e-12" />
+<body name="upper_leg_right" pos="0.025 0 -0.0185" quat="0.5 -0.5 0.5 -0.5">
+<joint axis="0 0 1" name="right_hip_pitch" type="hinge" />
+<inertial pos="-0.006766 0.0228838 0.0134531" mass="0.0482067" fullinertia="1.68753e-05 1.03691e-05 1.98269e-05 4.41852e-06 -2.27982e-07 3.89298e-07" />
+<body name="leg_2" pos="-0.022 0.0357771 -0.004" quat="0 1 -0 -0">
+<joint axis="0 0 1" name="right_knee" type="hinge" />
+<inertial pos="-0.0318937 -1.52e-10 -0.00953505" mass="0.0215844" fullinertia="2.15507e-06 5.25056e-06 4.33925e-06 1e-12 -7.65005e-07 0" />
+<body name="ankle_right" pos="-0.042 0 -0.026" quat="0 -0.707107 -0.707107 0">
+<joint axis="0 0 1" name="right_ankle" type="hinge" />
+<inertial pos="0.00615539 -0.0137482 -0.0156566" mass="0.0300251" fullinertia="5.91534e-06 1.11534e-05 7.74015e-06 2.04877e-07 -8.2467e-08 5.7017e-08" />
+<geom type="sphere" name="right_-0.035_-0.02" size=".003" pos="-0.035 -.0238146 0.0059148" contype="2" conaffinity="1" />
+<geom type="sphere" name="right_-0.035_0.02" size=".003" pos="-0.035 -.0238146 -0.0340852" contype="2" conaffinity="1" />
+<geom type="sphere" name="right_0.035_-0.02" size=".003" pos="0.035 -.0238146 0.0059148" contype="2" conaffinity="1" />
+<geom type="sphere" name="right_0.035_0.02" size=".003" pos="0.035 -.0238146 -0.0340852" contype="2" conaffinity="1" />
+</body>
+</body>
+</body>
+</body>
+</body>
+</body><geom name="floor" type="plane" size="2 2 .01" contype="1" conaffinity="2" /></worldbody><contact><pair geom1="floor" geom2="left_-0.035_-0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="left_-0.035_0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="left_0.035_-0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="left_0.035_0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="right_-0.035_-0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="right_-0.035_0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="right_0.035_-0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /><pair geom1="floor" geom2="right_0.035_0.02" condim="3" friction="0.8 0.8 0 0 0" solref=".02 1" solimp=".9 .95 .001 .5 2" /></contact></mujoco>

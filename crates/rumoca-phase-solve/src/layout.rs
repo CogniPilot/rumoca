@@ -35,6 +35,7 @@ pub(crate) struct LoweredLayout<'dae> {
     pub(crate) buffered_quotients: BufferedQuotients<'dae>,
     pub(crate) clock_activations: Vec<usize>,
     pub(crate) delay_values: Vec<usize>,
+    pub(crate) row_arithmetic: solve::SolveArithmeticProfile,
     pub(crate) layout: solve::VarLayout,
     pub(crate) solve_layout: solve::SolveLayout,
     pub(crate) call_scoped_actions: std::cell::RefCell<CallScopedActionCollector<'dae>>,
@@ -100,14 +101,17 @@ pub fn build_var_layout(dae: &dae::Dae) -> Result<solve::VarLayout, LowerError> 
 pub(crate) fn lower_layout<'dae>(
     view: dae::DaeView<'dae>,
 ) -> Result<LoweredLayout<'dae>, LowerError> {
-    lower_layout_with_call_arithmetic(view, crate::lower::typed_functions::arithmetic_profile())
+    lower_layout_with_arithmetic(
+        view,
+        crate::lower::typed_functions::arithmetic_profile().into(),
+    )
 }
 
-pub(crate) fn lower_layout_with_call_arithmetic<'dae>(
+pub(crate) fn lower_layout_with_arithmetic<'dae>(
     view: dae::DaeView<'dae>,
-    arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: crate::SolveModelArithmetic,
 ) -> Result<LoweredLayout<'dae>, LowerError> {
-    refuse_integer_row_targets_without_domain(view, arithmetic)?;
+    refuse_integer_row_targets_without_domain(view, arithmetic.rows)?;
     let mut bindings = IndexMap::new();
     let mut shapes = IndexMap::new();
     let mut shape_spans = IndexMap::new();
@@ -193,11 +197,12 @@ pub(crate) fn lower_layout_with_call_arithmetic<'dae>(
         buffered_quotients: runtime.buffered_quotients,
         clock_activations: runtime.clock_activations,
         delay_values: runtime.delay_values,
+        row_arithmetic: arithmetic.rows,
         layout,
         solve_layout,
         call_scoped_actions: std::cell::RefCell::default(),
         pure_calls: std::cell::RefCell::new(
-            crate::lower::typed_functions::PureCallRegistry::with_arithmetic(arithmetic),
+            crate::lower::typed_functions::PureCallRegistry::with_arithmetic(arithmetic.calls),
         ),
         assertion_roots: AssertionRoots::Event,
         refresh_profile: crate::RefreshProfile::default(),

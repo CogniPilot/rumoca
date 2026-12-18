@@ -163,7 +163,7 @@ fn exact_profiles_keep_fold_results_separate_and_restore_generic_shared_caches()
         let fragments=(0..view.expression_count()).flat_map(|expression| (0..3).map(move |scalar| (expression,scalar)))
             .filter_map(|(expression,scalar)| {
                 let key=parameter_fragments::reuse::Key { activation: crate::projection::Activation::Guaranteed,function:0,expression:expression as u32,
-                    field:None,scalar,parent:Arc::new(Vec::new())};
+                    field:None,scalar,parent:Arc::new(Vec::new()),integer_profile:Arc::from([])};
                 cache.parameter_fragments.get(&key).map(|values| (key,values))
             }).collect::<Vec<_>>();
         assert!(!fragments.is_empty());

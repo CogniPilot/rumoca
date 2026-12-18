@@ -154,6 +154,8 @@ pub(super) fn attest_row_contraction(
         element.count,
         iterator.clone(),
         extent,
+        scale.clone(),
+        part.clone(),
     ))
 }
 

@@ -4,6 +4,7 @@
 //! references. It validates and attaches each `StoreOutput` to its checked
 //! output slot, but deliberately contains no target-language text.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -20,8 +21,12 @@ const ASSIGNMENT_STORE_MAX_RANGE: usize = 64;
 #[derive(Debug)]
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
-    call_demands: std::collections::BTreeMap<usize, String>,
+    call_demands: BTreeMap<usize, String>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    packed_calls: std::collections::BTreeMap<
+        usize,
+        rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
+    >,
     call_inputs: solve::BorrowedCallInputs,
     output_count: usize,
     temporary_count: usize,
@@ -275,6 +280,12 @@ impl Object for PlanOpValue {
         }
         let metadata = &self.metadata[self.program_index];
         match key.as_str()? {
+            "packed_call" => {
+                return metadata
+                    .packed_calls
+                    .get(&self.op_index)
+                    .map(super::pure_call_families::scalar_packed_call_value);
+            }
             "borrowed_call_inputs" => {
                 return metadata
                     .call_inputs
@@ -419,26 +430,36 @@ fn build_program_metadata(
             &mut output_count,
         )?);
     }
+    let demands = rumoca_phase_solve::status_call_demands::scalar_demands(program);
     let metadata = ProgramMetadata {
         output_targets,
         output_count,
         temporary_count,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
-        boolean_calls: solve::ScalarBooleanCall::in_program(program),
-        call_demands: solve::ScalarCallDemand::in_program(program)
-            .into_iter()
-            .map(|(index, demand)| {
-                (
-                    index,
-                    super::pure_call_families::demand_suffix(&demand.reads),
-                )
-            })
-            .collect(),
+        boolean_calls: solve::ScalarBooleanCall::with_demands(program, &demands),
+        packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
+            program,
+        ),
+        call_demands: scalar_call_symbols(demands),
         passed: solve::passed_pure_call_inputs(program),
         deferred: OnceLock::new(),
     };
     Ok(metadata)
+}
+
+pub(super) fn scalar_call_symbols(
+    demands: BTreeMap<usize, solve::ScalarCallDemand>,
+) -> BTreeMap<usize, String> {
+    demands
+        .into_iter()
+        .map(|(index, demand)| {
+            (
+                index,
+                super::pure_call_families::demand_suffix(&demand.reads),
+            )
+        })
+        .collect()
 }
 
 fn take_output_target(

@@ -316,6 +316,7 @@ struct CallRegistration<'dae> {
     reserved: Option<solve::SolvePureCallIdentity>,
     next: u64,
     calls: HashMap<dae::ExprId<'dae>, RegisteredCall<'dae>>,
+    checked_bodies: HashMap<registration::CallBodyKey<'dae>, RegisteredCall<'dae>>,
     /// SOLVE-C70 owners, keyed by the DAE family they lower.
     families: HashMap<dae::ContinuousFamilyId<'dae>, solve::SolvePureCallSite>,
     expressions: HashMap<dae::ExprId<'dae>, expression_owner::RegisteredExactExpression<'dae>>,
@@ -332,6 +333,7 @@ impl CallRegistration<'_> {
             reserved,
             next: 1,
             calls: HashMap::new(),
+            checked_bodies: HashMap::new(),
             families: HashMap::new(),
             expressions: HashMap::new(),
             selected_calls: HashMap::new(),
@@ -896,41 +898,47 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     ) -> Vec<usize> {
         let mut pending = BTreeSet::new();
         for root in expressions {
-            dae::for_each_expression(self.view, root, |id, node| {
-                self.collect_pending_call_predicates(id, node, &mut pending);
+            dae::for_each_expression_pruned(self.view, root, |id, node| {
+                self.visit_pending_predicates(id, node, &mut pending)
             });
         }
         pending.into_iter().collect()
     }
 
-    fn collect_pending_call_predicates(
+    fn visit_pending_predicates(
         &self,
         id: dae::ExprId<'dae>,
         node: dae::ExpressionView<'dae>,
         pending: &mut BTreeSet<usize>,
-    ) {
-        // A checked read of a parameter that may arrive absent settles its own
-        // slot where it runs, like a call settles its callee's slots.
-        if let dae::ExpressionOperation::AssignedParameter { checked: true, .. } = node.operation()
-        {
-            if let Some(&slot) = self.checked_reads.get(&id)
-                && self.predicate_values.get(slot).is_some_and(Option::is_none)
+    ) -> bool {
+        let is_open = |&slot: &usize| self.predicate_values.get(slot).is_some_and(Option::is_none);
+        match node.operation() {
+            // Captured definitions already ran their producer in the
+            // enclosing scope, including any assertions on that path.
+            dae::ExpressionOperation::FunctionValue { definition, .. }
+            | dae::ExpressionOperation::FunctionConditionalOutput { definition, .. }
+            | dae::ExpressionOperation::FunctionFoldOutput { definition, .. }
+                if self.function_values.contains_key(&definition.id()) =>
             {
-                pending.insert(slot);
+                return false;
             }
-            return;
+            // A checked parameter read settles its own slot.
+            dae::ExpressionOperation::AssignedParameter { checked: true, .. } => {
+                pending.extend(self.checked_reads.get(&id).copied().filter(is_open));
+            }
+            dae::ExpressionOperation::Call { owner, .. } => {
+                pending.extend(
+                    self.predicate_ranges
+                        .get(&owner)
+                        .cloned()
+                        .into_iter()
+                        .flatten()
+                        .filter(is_open),
+                );
+            }
+            _ => {}
         }
-        let dae::ExpressionOperation::Call { owner, .. } = node.operation() else {
-            return;
-        };
-        let Some(range) = self.predicate_ranges.get(&owner) else {
-            return;
-        };
-        pending.extend(
-            range
-                .clone()
-                .filter(|&slot| self.predicate_values.get(slot).is_some_and(Option::is_none)),
-        );
+        true
     }
 
     fn assignment_conditional_chain(
@@ -1595,11 +1603,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         domain: rumoca_core::StructuredIndexDomain,
         at: rumoca_core::Span,
     ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
-        if !self.pending_predicates([body])?.is_empty() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        }
         let body_types = lower_value_type_leaves(
             self.view,
             self.view
@@ -1617,6 +1620,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .and_then(|node| node.function_scope());
         self.issue_constant_aggregates([body], function)?;
         let (captures, environment) = self.capture_environment_for([body])?;
+        // A read of an enclosing definition captures the issued value and
+        // observes any predicates its producer settled in the enclosing scope.
+        if !self.unissued_assertion_slots([body]).is_empty() {
+            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                provenance: at,
+            });
+        }
         let environment = std::rc::Rc::new(environment);
         let mut leaves = Vec::with_capacity(body_types.len());
         for (leaf, body_type) in body_types.into_iter().enumerate() {

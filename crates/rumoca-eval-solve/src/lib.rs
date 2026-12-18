@@ -34,6 +34,7 @@ mod block_residual_split;
 mod compute_block_scalarize;
 mod conditional_region;
 mod errors;
+use errors::eval_solve_f64_values;
 mod trial_fault;
 pub use trial_fault::{forward_trial_fault, with_trial_fault_scope};
 mod event_messages;
@@ -73,7 +74,10 @@ pub mod reverse;
 mod scalar_ops;
 #[cfg(test)]
 mod scalar_program_contract_tests;
-pub use scalar_ops::{AssertionLowering, ScalarLoweringRefusal, lower_scalar_ops};
+pub use scalar_ops::{
+    AssertionLowering, ScalarLoweringRefusal, StraightLineRealResult, lower_scalar_ops,
+    project_straight_line_real_result,
+};
 mod sparsity;
 mod table_runtime;
 mod tangent_lanes;
@@ -4185,27 +4189,6 @@ fn invalid_row(message: impl Into<String>) -> EvalSolveError {
         message: message.into(),
         span: None,
     }
-}
-
-fn eval_solve_f64_values(
-    len: usize,
-    value: f64,
-    context: &'static str,
-) -> Result<Vec<f64>, EvalSolveError> {
-    let mut values = eval_solve_vec_with_capacity(len, context)?;
-    values.resize(len, value);
-    Ok(values)
-}
-
-fn eval_solve_vec_with_capacity<T>(
-    capacity: usize,
-    context: &'static str,
-) -> Result<Vec<T>, EvalSolveError> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(capacity)
-        .map_err(|_| invalid_row(format!("{context} exceeds host memory limits")))?;
-    Ok(values)
 }
 
 fn set(

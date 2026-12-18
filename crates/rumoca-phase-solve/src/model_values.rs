@@ -50,7 +50,7 @@ impl From<LowerError> for SolveModelLoweringError {
 
 /// Complete checked Solve construction plus its phase-owned timing split.
 pub struct LoweredSolveModel<'source> {
-    model: solve::SolveModel,
+    model: solve::ValidatedSolveModel,
     prepared: rumoca_phase_structural::PreparedDae<'source>,
     formal_aliases: rumoca_phase_structural::AliasQuotientReport,
     withheld_preferences: Vec<rumoca_phase_structural::WithheldPreference>,
@@ -77,11 +77,19 @@ impl LoweredSolveModel<'_> {
         if self.refresh_profile != crate::RefreshProfile::Scalar {
             return refused("the model was not lowered with the FMI export's scalar profile");
         }
-        if self.model.problem.continuous.reduced_chart_set.charts.len() > 1 {
+        if self
+            .model()
+            .problem
+            .continuous
+            .reduced_chart_set
+            .charts
+            .len()
+            > 1
+        {
             return refused("the model switches between reduced state-selection charts");
         }
         self.prepared.inspect(|system| {
-            crate::lower::lower_fmi_dae_mode(system, &self.model.problem, self.call_arithmetic)
+            crate::lower::lower_fmi_dae_mode(system, &self.model().problem, self.call_arithmetic)
         })
     }
 
@@ -132,7 +140,7 @@ impl LoweredSolveModel<'_> {
     /// escape.
     #[must_use]
     pub fn model(&self) -> &solve::SolveModel {
-        &self.model
+        self.model.model()
     }
 
     /// Apply one checked experiment-level initial-state override without
@@ -147,16 +155,16 @@ impl LoweredSolveModel<'_> {
                 message: format!("start override for `{name}` must be finite"),
             });
         }
-        let state_count = self.model.state_scalar_count();
+        let state_count = self.model().state_scalar_count();
         let index = self
-            .model
+            .model()
             .problem
             .solver_index(name)
             .filter(|index| *index < state_count)
             .ok_or_else(|| SolveModelLoweringError::InvalidOverride {
                 message: format!("`{name}` is not a state of this model"),
             })?;
-        self.model.initial_y.set(index, value).map_err(|_| {
+        self.model.set_initial_value(index, value).map_err(|_| {
             SolveModelLoweringError::InvalidOverride {
                 message: format!(
                     "state `{name}` has no initial-value slot in the checked Solve model"
@@ -168,6 +176,11 @@ impl LoweredSolveModel<'_> {
 
     #[must_use]
     pub fn into_model(self) -> solve::SolveModel {
+        self.model.into_model()
+    }
+
+    #[must_use]
+    pub(crate) fn into_validated_model(self) -> solve::ValidatedSolveModel {
         self.model
     }
 }
@@ -220,30 +233,42 @@ pub fn lower_solve_model_for_profile<'source>(
     )
 }
 
+/// The arithmetic of scalar rows and typed call owners, before lowering either.
+#[derive(Clone, Copy)]
+pub struct SolveModelArithmetic {
+    pub rows: solve::SolveArithmeticProfile,
+    pub calls: solve::SolveArithmeticProfile,
+}
+
+impl From<solve::SolveArithmeticProfile> for SolveModelArithmetic {
+    fn from(profile: solve::SolveArithmeticProfile) -> Self {
+        Self {
+            rows: profile,
+            calls: profile,
+        }
+    }
+}
+
 /// Construct a product with explicit refresh and typed call arithmetic profiles.
 pub fn lower_solve_model_with_call_arithmetic<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     profile: crate::RefreshProfile,
-    call_arithmetic: solve::SolveArithmeticProfile,
+    arithmetic: impl Into<SolveModelArithmetic>,
     mut begin_stage: impl FnMut(SolveModelLoweringStage),
 ) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
     begin_stage(SolveModelLoweringStage::Programs);
     let program_start = rumoca_core::maybe_start_timer();
     let selection = prepare_selection(model, overrides, input_policy)?;
-    let package = lower_selection(&selection, overrides, profile, call_arithmetic)?;
+    let arithmetic = arithmetic.into();
+    let package = lower_selection(&selection, overrides, profile, arithmetic)?;
+    let artifacts = package.executable_artifacts()?;
     let prepared = selection.primary;
     let formal_aliases = selection.formal_aliases;
     let withheld_preferences = selection.withheld_preferences;
     let warnings = package.warnings;
     let problem = package.problem;
-    let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts_with_calls(
-        &problem,
-        &package.pure_calls,
-        solve::MassMatrix::Identity,
-    )
-    .map_err(crate::LowerError::from)?;
     let program_seconds = rumoca_core::maybe_elapsed_seconds(program_start);
 
     begin_stage(SolveModelLoweringStage::RuntimeValues);
@@ -259,10 +284,10 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         external_tables: solve::ExternalTables::new(model.external_tables().to_vec()),
         visible_projection: vectors.visible_projection,
     };
-    solve_model.validate().map_err(LowerError::from)?;
+    let model = solve::ValidatedSolveModel::new(solve_model).map_err(LowerError::from)?;
     let runtime_value_seconds = rumoca_core::maybe_elapsed_seconds(runtime_value_start);
     Ok(LoweredSolveModel {
-        model: solve_model,
+        model,
         prepared,
         formal_aliases,
         withheld_preferences,
@@ -271,7 +296,7 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         runtime_value_seconds,
         input_initializations: vectors.input_initializations,
         refresh_profile: profile,
-        call_arithmetic,
+        call_arithmetic: arithmetic.calls,
     })
 }
 

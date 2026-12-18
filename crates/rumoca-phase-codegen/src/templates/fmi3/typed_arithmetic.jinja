@@ -10,16 +10,20 @@
 
 {%- macro binary32(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" %}1{% endif %}{%- endmacro %}
 
-{%- macro ctype(ty) -%}
+{%- macro signed_type(width) -%}
+{{ {"i8":"int8_t", "i16":"int16_t", "i32":"int32_t", "i64":"int64_t"}[width] }}
+{%- endmacro %}
+
+{%- macro ctype(ty, width="i64") -%}
 {%- if binary32(ty) -%}float
 {%- elif ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" -%}double
-{%- elif ty.scalar.kind == "integer" -%}int64_t
+{%- elif ty.scalar.kind == "integer" -%}{{ signed_type(width) }}
 {%- elif ty.scalar.kind == "boolean" -%}bool
 {%- else -%}{{ fail("unsupported-feature:fmi.c.pure-call: scalar type") }}{% endif -%}
 {%- endmacro %}
 
-{%- macro declaration(name, ty) %}
-{{ ctype(ty) }} {{ name }}[{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}]; (void){{ name }};
+{%- macro declaration(name, ty, width="i64") %}
+{{ ctype(ty, width) }} {{ name }}[{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}]; (void){{ name }};
 {%- endmacro %}
 
 {%- macro real_math(name, ty) -%}{{ name }}{{ "f" if binary32(ty) else "" }}{%- endmacro %}
@@ -97,7 +101,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: integer binary " ~ operator) }}{% endif -%}
 {% endmacro %}
 
-{%- macro arithmetic(op, program) -%}
+{%- macro arithmetic(op, program, checked_span=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation == "constant" -%}
@@ -136,7 +140,10 @@ if ({{ a }} == INT64_MIN) return 1;
 {% set broadcast = "r" ~ op.scalar ~ "[0]" if op.operation == "broadcast_binary" else "" -%}
 {% set a = "r" ~ op.lhs ~ "[k]" if op.operation == "binary" else (broadcast if op.scalar_on_lhs else element) -%}
 {% set b = "r" ~ op.rhs ~ "[k]" if op.operation == "binary" else (element if op.scalar_on_lhs else broadcast) -%}
-{% if ty.scalar.kind == "integer" -%}
+{% if op.integer_width is defined -%}
+{% set word = signed_type(op.integer_width) -%}
+{{ dst }}[k] = (({{ word }})({{ a }})) {{ {"add":"+", "subtract":"-", "multiply":"*", "integer_quotient":"/"}[op.operator] }} (({{ word }})({{ b }}));
+{% elif ty.scalar.kind == "integer" and not checked_span -%}
 {{ integer_binary(op.operator, dst ~ "[k]", a, b) -}}
 {% else -%}
 {{ dst }}[k] = {{ binary(op.operator, a, b, ty) }};

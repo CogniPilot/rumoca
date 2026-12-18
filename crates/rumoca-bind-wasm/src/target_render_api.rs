@@ -241,7 +241,8 @@ fn render_solve_target_files(
         manifest,
         capabilities,
     )?;
-    let artifacts = rumoca_sim::lower_solve_artifacts(&package.problem)
+    let artifacts = package
+        .executable_artifacts()
         .context("Lower checked Solve artifacts")?;
     // The DAE and the facts derived from it only when the target reads it; the
     // artifacts always, whatever the target is called.

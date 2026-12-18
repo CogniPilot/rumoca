@@ -24,51 +24,54 @@ impl Resolver {
         &mut self,
         definitions: &rumoca_ir_ast::StoredDefinition,
     ) {
-        let mut class_ids: Vec<_> = self.class_def_scopes.keys().copied().collect();
+        let mut class_ids: Vec<_> = self.class_to_bases.keys().copied().collect();
+        if class_ids.is_empty() {
+            return;
+        }
         class_ids.sort_unstable_by_key(DefId::index);
 
         let declarations = collect_declarations(definitions);
-        let mut memo = HashMap::new();
-        let mut entries = Vec::with_capacity(class_ids.len());
-        for class_id in class_ids {
-            let members =
-                self.inherited_members_for(class_id, &declarations, &mut memo, &mut HashSet::new());
-            if let Some(&scope) = self.class_def_scopes.get(&class_id) {
-                entries.push((scope, members));
-            }
+        let mut memo = HashMap::with_capacity(class_ids.len());
+        let mut visiting = HashSet::new();
+        for &class_id in &class_ids {
+            self.build_inherited_members(class_id, &declarations, &mut memo, &mut visiting);
         }
 
-        for (scope, members) in entries {
+        for class_id in class_ids {
+            let scope = self.class_def_scopes[&class_id];
+            let members = memo
+                .remove(&class_id)
+                .expect("inherited members were built");
             self.scope_tree.set_inherited_members(scope, members);
         }
     }
 
-    fn inherited_members_for(
+    fn build_inherited_members(
         &self,
         class_id: DefId,
         declarations: &HashMap<DefId, InheritedDeclaration<'_>>,
         memo: &mut HashMap<DefId, InheritedMembers>,
         visiting: &mut HashSet<DefId>,
-    ) -> InheritedMembers {
-        if let Some(members) = memo.get(&class_id) {
-            return members.clone();
-        }
-        if !visiting.insert(class_id) {
-            return InheritedMembers::default();
+    ) {
+        let Some(bases) = self.class_to_bases.get(&class_id) else {
+            return;
+        };
+        if memo.contains_key(&class_id) || !visiting.insert(class_id) {
+            return;
         }
 
         let reconcilable = extends_modified_names(class_id, declarations);
         let mut inherited = InheritedMembers::default();
-        for base_id in self.class_to_bases.get(&class_id).into_iter().flatten() {
-            let mut visible = self.inherited_members_for(*base_id, declarations, memo, visiting);
+        for base_id in bases {
+            self.build_inherited_members(*base_id, declarations, memo, visiting);
+            let mut visible = memo.get(base_id).cloned().unwrap_or_default();
             self.add_direct_base_members(*base_id, &mut visible);
             merge_base_members(&mut inherited, visible, declarations, &reconcilable);
         }
         self.apply_extends_class_redeclarations(class_id, declarations, &mut inherited);
 
         visiting.remove(&class_id);
-        memo.insert(class_id, inherited.clone());
-        inherited
+        memo.insert(class_id, inherited);
     }
 
     /// Replace an inherited class element by the class an `extends`-clause

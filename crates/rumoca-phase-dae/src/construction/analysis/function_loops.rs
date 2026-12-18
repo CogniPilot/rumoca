@@ -261,7 +261,12 @@ fn classify_function_loop(
     inside_fold: bool,
 ) -> FunctionLoopLowering {
     let targets = function_loop_targets(plans);
-    if !inside_fold
+    let nested_array_definition = matches!(
+        (statements, plans),
+        ([rumoca_core::Statement::Assignment { value, .. }], [FunctionStatementPlan::Assignment(_)])
+            if expression_without_function_calls(value)
+    );
+    if (!inside_fold || nested_array_definition)
         && loop_is_ordered_total_array_definitions(
             domain, indices, statements, plans, function, shapes, &targets,
         )
@@ -278,6 +283,13 @@ fn classify_function_loop(
     }
 }
 
+fn expression_without_function_calls(expression: &Expression) -> bool {
+    !matches!(expression, Expression::FunctionCall { .. })
+        && expression_children(expression)
+            .into_iter()
+            .all(expression_without_function_calls)
+}
+
 fn loop_is_ordered_total_array_definitions(
     domain: &StructuredIndexDomain,
     indices: &[&rumoca_core::ForIndex],
@@ -287,6 +299,15 @@ fn loop_is_ordered_total_array_definitions(
     shapes: &ShapeEnvironment,
     targets: &[VarName],
 ) -> bool {
+    // The coverage and dependency checks below identify binders by name.
+    // A shadowed name denotes only its innermost binder in the loop body.
+    let mut binder_names = HashSet::with_capacity(indices.len());
+    if !indices
+        .iter()
+        .all(|index| binder_names.insert(index.ident.as_str()))
+    {
+        return false;
+    }
     let assignment_count = plans
         .iter()
         .filter(|plan| matches!(plan, FunctionStatementPlan::Assignment(_)))

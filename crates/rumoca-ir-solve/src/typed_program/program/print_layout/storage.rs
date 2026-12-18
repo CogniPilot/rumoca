@@ -11,10 +11,12 @@
 //! only through its operation's captures.
 
 use serde::Serialize;
-use serde_json::Value;
 
 use super::super::register_uses::RegisterUses;
-use super::super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
+use super::super::{
+    SolveOperation, SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation,
+    SolveValueType,
+};
 
 /// Whether the C reads a register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,10 @@ impl Serialize for ReadState {
 /// the carry back to itself.
 type UnchangedStores = Box<[Option<usize>]>;
 
+/// For one fold, the inner folds of its transition whose seed is a carry
+/// kept in its own storage, as (transition operation, carry).
+type SeededFolds = Box<[(usize, usize)]>;
+
 /// The storage decisions of one program, by the field names a printer reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::typed_program::program) struct StorageLayout {
@@ -62,11 +68,41 @@ pub(in crate::typed_program::program) struct StorageLayout {
     fold_in_place: Box<[Option<Box<[bool]>>]>,
     /// Per operation: for a fold, per carried output written in place, the
     /// transition's store that only writes the carry back to itself, which
-    /// the C need not print (see [`fold_scalar::unchanged_store`]).
+    /// the C need not print (see [`fold_unchanged`]).
     fold_unchanged: Box<[Option<UnchangedStores>]>,
+    /// Per operation: for a fold, per carried array written in place, the
+    /// transition's chain of element updates that names the carry's own
+    /// storage, and its output store, which the C need not print (see
+    /// [`fold_home`]).
+    fold_homes: Box<[Option<FoldHomes>]>,
+    /// Per operation: for a fold with [`fold_homes`], its transition's final
+    /// `same_as` table, in which each homed register names the carry's
+    /// storage (see [`fold_transition_same_as`]).
+    fold_transition_same_as: Box<[Option<SameAs>]>,
+    /// Per operation: for a fold with [`fold_homes`], the inner folds of its
+    /// transition seeded from the carry in the carry's own storage, as
+    /// (transition operation, carry): their seed copy is not printed (see
+    /// [`fold_home`]).
+    fold_transition_seeded: Box<[Option<SeededFolds>]>,
+    /// Per operation: for a fold, per binder axis, whether the binder is a C
+    /// local of the fold's own scope instead of a frame member (see
+    /// [`fold_binder_local`]).
+    fold_binder_local: Box<[Option<Box<[bool]>>]>,
 }
 
+/// For one fold, per carried output, its transition's update chain in the
+/// carry's storage.
+type FoldHomes = Box<[Option<fold_home::FoldHome>]>;
+
+/// Per register of one program: the register whose storage it is updated in.
+type SameAs = Box<[Option<usize>]>;
+
 impl StorageLayout {
+    /// Per register: the operation whose use the C prints it at.
+    pub(in crate::typed_program::program) fn inline_of(&self) -> &[Option<usize>] {
+        &self.inline_of
+    }
+
     /// Per register: the slot its value is computed straight into.
     pub(in crate::typed_program::program) fn forward_to(&self) -> &[Option<usize>] {
         &self.forward_to
@@ -90,10 +126,50 @@ impl StorageLayout {
     ) -> Option<&[bool]> {
         self.fold_in_place.get(operation)?.as_deref()
     }
+
+    /// For the fold at `operation`: whether each binder axis is a local of
+    /// the fold's scope; `None` for any other operation.
+    pub(in crate::typed_program::program) fn fold_binder_local(
+        &self,
+        operation: usize,
+    ) -> Option<&[bool]> {
+        self.fold_binder_local.get(operation)?.as_deref()
+    }
 }
 
-/// The program as its printer reads it: serialized operations, register types
-/// and slot types, plus the decisions already issued for it.
+impl StorageLayout {
+    /// For the fold at `operation`: the transition registers that keep its
+    /// carries in their own storage (see [`fold_home`]).
+    /// Whether the fold at `operation` keeps carried output `output` in its
+    /// own storage: written in place, with its update chain there.
+    pub(in crate::typed_program::program) fn fold_keeps_home(
+        &self,
+        operation: usize,
+        output: usize,
+    ) -> bool {
+        self.fold_homes
+            .get(operation)
+            .and_then(Option::as_deref)
+            .and_then(|homes| homes.get(output))
+            .is_some_and(Option::is_some)
+    }
+
+    pub(in crate::typed_program::program) fn fold_home_registers(
+        &self,
+        operation: usize,
+    ) -> Vec<usize> {
+        self.fold_homes
+            .get(operation)
+            .and_then(Option::as_deref)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|home| home.registers().iter().copied())
+            .collect()
+    }
+}
+
+/// The checked operations and placement facts of one program.
 pub(in crate::typed_program::program) struct StorageInputs<'a> {
     pub slots: &'a [SolveSlot],
     pub register_types: &'a [SolveValueType],
@@ -106,56 +182,26 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
 }
 
 impl StorageLayout {
-    pub(in crate::typed_program::program) fn of(
-        inputs: &StorageInputs<'_>,
-    ) -> Result<Self, serde_json::Error> {
-        let register_types: Vec<Value> = inputs
-            .register_types
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<_, _>>()?;
-        let slot_types: Vec<Value> = inputs
-            .slots
-            .iter()
-            .map(|slot| serde_json::to_value(slot.value_type()))
-            .collect::<Result<_, _>>()?;
-        let issued: Vec<Value> = inputs
-            .operations
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<_, _>>()?;
-        // The forms after constant-index accesses carry their direct offset.
-        let placed: Vec<Value> = issued
-            .iter()
-            .zip(inputs.static_offsets)
-            .map(|(issued, offset)| {
-                let mut issued = issued.clone();
-                if let (Some(offset), Some(operation)) =
-                    (offset, issued["operation"].as_object_mut())
-                {
-                    operation.insert("static_offset".to_owned(), Value::from(*offset));
-                }
-                issued
-            })
-            .collect();
+    pub(in crate::typed_program::program) fn of(inputs: &StorageInputs<'_>) -> Self {
+        let register_types = inputs.register_types;
         let printed = RegisterUses::printed(
             register_types.len(),
             inputs.operations,
             inputs.static_offsets,
         );
         let reads = Reads::of(&printed, inputs.operations.len());
-        let forward_to = forwards(&issued, &register_types, &slot_types, &reads.count);
+        let forward_to = forwards(inputs, &reads.count);
         let same_as = in_place(
-            &issued,
-            &register_types,
+            inputs.operations,
+            register_types,
             inputs.alias_of,
             &forward_to,
             &reads.count,
         );
-        let (unread, loaded_slots) = unread(&placed, &reads.count);
+        let (unread, loaded_slots) = unread(inputs.operations, &reads.count);
         let inline_of = inlines(&Inlining {
-            issued: &placed,
-            register_types: &register_types,
+            issued: inputs.operations,
+            register_types,
             reads: &reads,
             served: &|register: usize| {
                 inputs.alias_of.get(register).is_some_and(Option::is_some)
@@ -165,8 +211,23 @@ impl StorageLayout {
             unread: &unread,
         });
         let fold_in_place = fold_in_place(inputs, &forward_to, &same_as, &inline_of);
-        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place);
-        Ok(Self {
+        let fold_homes = fold_homes(inputs, &fold_in_place);
+        let fold_unchanged = fold_unchanged(inputs.operations, &fold_in_place, &fold_homes);
+        let fold_transition_same_as = fold_transition_same_as(inputs.operations, &fold_homes);
+        let fold_transition_seeded = fold_homes
+            .iter()
+            .map(|homes| {
+                let seeded: Box<[_]> = homes
+                    .as_deref()?
+                    .iter()
+                    .flatten()
+                    .flat_map(|home| home.seeded().iter().copied())
+                    .collect();
+                (!seeded.is_empty()).then_some(seeded)
+            })
+            .collect();
+        let fold_binder_local = fold_binder_local(inputs.operations);
+        Self {
             forward_to,
             same_as,
             unread,
@@ -174,34 +235,42 @@ impl StorageLayout {
             inline_of,
             fold_in_place,
             fold_unchanged,
-        })
+            fold_homes,
+            fold_transition_same_as,
+            fold_transition_seeded,
+            fold_binder_local,
+        }
     }
-}
-
-fn index(value: &Value) -> Option<usize> {
-    value.as_u64().and_then(|id| usize::try_from(id).ok())
 }
 
 /// Operations that compute element-wise into their destination and never
 /// fault (Integer results excepted, whose domain check can).
-const POINTWISE: [&str; 7] = [
-    "constant", "unary", "binary", "compare", "convert", "select", "fill",
-];
+fn pointwise_destination(operation: &SolveOperation) -> Option<SolveRegisterId> {
+    use SolveOperation as O;
+    match operation {
+        O::Constant { destination, .. }
+        | O::Unary { destination, .. }
+        | O::Binary { destination, .. }
+        | O::Compare { destination, .. }
+        | O::Convert { destination, .. }
+        | O::Select { destination, .. }
+        | O::Fill { destination, .. } => Some(*destination),
+        _ => None,
+    }
+}
 
-fn is_integer(value_type: &Value) -> bool {
-    value_type["scalar"]["kind"] == "integer"
+fn is_integer(value_type: &SolveValueType) -> bool {
+    matches!(value_type.element_type(), SolveScalarType::Integer(_))
 }
 
 /// A load, a store, or a pointwise operation with a non-Integer result.
-fn cannot_fault(operation: &Value, register_types: &[Value]) -> bool {
-    let kind = &operation["operation"];
-    if kind == "load" || kind == "store" {
-        return true;
-    }
-    let integer_result = index(&operation["destination"])
-        .and_then(|id| register_types.get(id))
-        .is_none_or(is_integer);
-    POINTWISE.iter().any(|pointwise| kind == *pointwise) && !integer_result
+fn cannot_fault(operation: &SolveOperation, register_types: &[SolveValueType]) -> bool {
+    matches!(
+        operation,
+        SolveOperation::Load { .. } | SolveOperation::Store { .. }
+    ) || pointwise_destination(operation)
+        .and_then(|id| register_types.get(id.index()))
+        .is_some_and(|ty| !is_integer(ty))
 }
 
 /// The registers the C reads, from the typed operations.
@@ -239,48 +308,41 @@ impl Reads {
 /// type; that slot is not loaded before the store, and nothing between the
 /// definition and the store stores it or may fault, so writing it early is
 /// unobservable (a non-Startup fault keeps earlier stores).
-fn forwards(
-    issued: &[Value],
-    register_types: &[Value],
-    slot_types: &[Value],
-    uses: &[usize],
-) -> Box<[Option<usize>]> {
+fn forwards(inputs: &StorageInputs<'_>, uses: &[usize]) -> Box<[Option<usize>]> {
+    let register_types = inputs.register_types;
+    let issued = inputs.operations;
     let mut forwards = vec![None; register_types.len()];
     for (store_index, store) in issued.iter().enumerate() {
-        let store = &store["operation"];
-        if store["operation"] != "store" {
+        let SolveOperation::Store { slot, source } = *store.operation() else {
+            continue;
+        };
+        let register = source.index();
+        let Some(value_type) = register_types.get(register) else {
+            continue;
+        };
+        let Some(target) = inputs.slots.get(slot.index()) else {
+            continue;
+        };
+        if uses[register] != 1 || target.value_type() != value_type || is_integer(value_type) {
             continue;
         }
-        let Some(register) = index(&store["source"]) else {
+        let earlier = &issued[..store_index];
+        let Some(definition) = earlier
+            .iter()
+            .position(|earlier| pointwise_destination(earlier.operation()) == Some(source))
+        else {
             continue;
         };
-        let slot = &store["slot"];
-        let (Some(slot_id), Some(value_type)) = (index(slot), register_types.get(register)) else {
-            continue;
-        };
-        let Some(slot_type) = slot_types.get(slot_id) else {
-            continue;
-        };
-        if uses[register] != 1 || slot_type != value_type || is_integer(value_type) {
-            continue;
-        }
-        let Some(definition) = issued[..store_index].iter().position(|earlier| {
-            earlier["operation"]["destination"].as_u64() == Some(register as u64)
-        }) else {
-            continue;
-        };
-        let defining = &issued[definition]["operation"];
-        let pointwise = POINTWISE.iter().any(|kind| defining["operation"] == *kind);
-        let loaded_before = issued[..store_index].iter().any(|earlier| {
-            earlier["operation"]["operation"] == "load" && earlier["operation"]["slot"] == *slot
+        let loaded_before = earlier.iter().any(|earlier| {
+            matches!(earlier.operation(), SolveOperation::Load { slot: read, .. } if *read == slot)
         });
-        let quiet_between = issued[definition + 1..store_index].iter().all(|later| {
-            let operation = &later["operation"];
-            let stores_slot = operation["operation"] == "store" && operation["slot"] == *slot;
-            !stores_slot && cannot_fault(operation, register_types)
+        let quiet_between = earlier[definition + 1..].iter().all(|later| {
+            let op = later.operation();
+            !matches!(op, SolveOperation::Store { slot: written, .. } if *written == slot)
+                && cannot_fault(op, register_types)
         });
-        if pointwise && !loaded_before && quiet_between && cannot_fault(defining, register_types) {
-            forwards[register] = Some(slot_id);
+        if !loaded_before && quiet_between {
+            forwards[register] = Some(slot.index());
         }
     }
     forwards.into_boxed_slice()
@@ -292,8 +354,8 @@ fn forwards(
 /// a chain of such updates. Registers are defined before use, so a chain
 /// cannot cycle.
 fn in_place(
-    issued: &[Value],
-    register_types: &[Value],
+    issued: &[SolveSpannedOperation],
+    register_types: &[SolveValueType],
     alias_of: &[Option<usize>],
     forward_to: &[Option<usize>],
     uses: &[usize],
@@ -302,16 +364,15 @@ fn in_place(
         |table: &[Option<usize>], register: usize| table.get(register).is_none_or(Option::is_none);
     let mut shared = vec![None; register_types.len()];
     for issued in issued {
-        let operation = &issued["operation"];
-        if operation["operation"] != "update_element" {
-            continue;
-        }
-        let (Some(destination), Some(aggregate)) = (
-            index(&operation["destination"]),
-            index(&operation["aggregate"]),
-        ) else {
+        let SolveOperation::UpdateElement {
+            destination,
+            aggregate,
+            ..
+        } = *issued.operation()
+        else {
             continue;
         };
+        let (destination, aggregate) = (destination.index(), aggregate.index());
         if uses.get(aggregate) == Some(&1)
             && unbound(alias_of, aggregate)
             && unbound(forward_to, aggregate)
@@ -333,12 +394,8 @@ fn in_place(
 }
 
 /// Which registers the C never reads, and which slots some load reads.
-fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) {
-    let loaded = placed
-        .iter()
-        .filter(|issued| issued["operation"]["operation"] == "load")
-        .filter_map(|issued| index(&issued["operation"]["slot"]))
-        .collect();
+fn unread(issued: &[SolveSpannedOperation], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) {
+    let mut loaded = Vec::new();
     let mut unread: Vec<ReadState> = uses
         .iter()
         .map(|count| {
@@ -349,16 +406,18 @@ fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) 
             }
         })
         .collect();
-    for issued in placed {
-        let operation = &issued["operation"];
-        if operation["operation"] == "constant"
-            && let Some(register) = index(&operation["destination"])
-            && uses.get(register) == Some(&0)
-        {
-            unread[register] = ReadState::Dead;
+    for issued in issued {
+        match *issued.operation() {
+            SolveOperation::Load { slot, .. } => loaded.push(slot.index()),
+            SolveOperation::Constant { destination, .. }
+                if uses.get(destination.index()) == Some(&0) =>
+            {
+                unread[destination.index()] = ReadState::Dead;
+            }
+            _ => {}
         }
     }
-    (unread.into_boxed_slice(), loaded)
+    (unread.into_boxed_slice(), loaded.into_boxed_slice())
 }
 
 /// Per operation: for a fold, whether each carried output is written in
@@ -431,27 +490,67 @@ fn fold_in_place(
         .collect()
 }
 
+/// Per operation: for a fold, per binder axis of its domain, whether the
+/// binder is a C local of the fold's own scope.
+///
+/// A binder qualifies when its value, and any address of it, stays within
+/// the generated invocation of that scope. The fold's loop header is the
+/// binder's only writer. Its only readers are the fold's continuation and
+/// transition, which take it as a region input: it is no register of the
+/// program the fold belongs to, and no operation outside the fold can name
+/// it. Those regions belong to the same frame owner as the fold, so they
+/// print inline inside the fold's scope in the owner's one invocation. A
+/// region that passes the binder's address to a call does so inside that
+/// scope, and the call returns before the scope ends. Its value is never
+/// read after a fault exit or across invocations, which is why the frame
+/// kept it only by habit. Every axis of every fold qualifies, each nested
+/// fold's binders included: they are locals of their own nested scope.
+fn fold_binder_local(operations: &[SolveSpannedOperation]) -> Box<[Option<Box<[bool]>>]> {
+    operations
+        .iter()
+        .map(|spanned| {
+            let SolveOperation::Fold { domain, .. } = &spanned.operation else {
+                return None;
+            };
+            Some(vec![true; domain.binders.len()].into_boxed_slice())
+        })
+        .collect()
+}
+
 /// Per operation: for a fold, per output written in place, its unchanged
-/// store (see [`fold_scalar::unchanged_store`]).
+/// store: a carry stored as loaded (see [`fold_scalar::unchanged_store`]),
+/// or the output store of an update chain kept in the carry (see
+/// [`fold_home`]). Either only writes the carry back to itself.
 fn fold_unchanged(
     operations: &[SolveSpannedOperation],
     fold_in_place: &[Option<Box<[bool]>>],
+    fold_homes: &[Option<FoldHomes>],
 ) -> Box<[Option<UnchangedStores>]> {
     operations
         .iter()
         .zip(fold_in_place)
-        .map(|(spanned, placed)| {
+        .zip(fold_homes)
+        .map(|((spanned, placed), homes)| {
             let SolveOperation::Fold { transition, .. } = &spanned.operation else {
                 return None;
             };
             let placed = placed.as_deref()?;
+            let home = |output: usize| {
+                homes
+                    .as_deref()
+                    .and_then(|homes| homes.get(output)?.as_ref())
+                    .map(fold_home::FoldHome::store)
+            };
             Some(
                 placed
                     .iter()
                     .enumerate()
                     .map(|(output, in_place)| {
                         in_place
-                            .then(|| fold_scalar::unchanged_store(transition.body(), output))
+                            .then(|| {
+                                fold_scalar::unchanged_store(transition.body(), output)
+                                    .or_else(|| home(output))
+                            })
                             .flatten()
                     })
                     .collect(),
@@ -460,6 +559,82 @@ fn fold_unchanged(
         .collect()
 }
 
+/// Per operation: for a fold whose transition keeps an update chain in a
+/// carry's own storage, the transition's final `same_as` table: its own,
+/// with each chain register naming the carried load that roots its chain.
+fn fold_transition_same_as(
+    operations: &[SolveSpannedOperation],
+    fold_homes: &[Option<FoldHomes>],
+) -> Box<[Option<SameAs>]> {
+    operations
+        .iter()
+        .zip(fold_homes)
+        .map(|(spanned, homes)| {
+            let SolveOperation::Fold { transition, .. } = &spanned.operation else {
+                return None;
+            };
+            let homes = homes.as_deref()?;
+            let layout = transition.body().print_layout().ok()?;
+            let mut same_as = layout.storage_layout.same_as.clone();
+            let placed = homes.iter().flatten().flat_map(|home| {
+                home.registers()
+                    .iter()
+                    .map(|&register| (register, home.root()))
+            });
+            for (register, root) in placed {
+                if let Some(entry) = same_as.get_mut(register) {
+                    *entry = Some(root);
+                }
+            }
+            Some(same_as)
+        })
+        .collect()
+}
+
+/// Per operation: for a fold, per carried array written in place, its
+/// transition's issued update chain in the carry's storage (see
+/// [`fold_home`]).
+fn fold_homes(
+    inputs: &StorageInputs<'_>,
+    fold_in_place: &[Option<Box<[bool]>>],
+) -> Box<[Option<FoldHomes>]> {
+    inputs
+        .operations
+        .iter()
+        .zip(fold_in_place)
+        .map(|(spanned, placed)| {
+            let SolveOperation::Fold {
+                destinations,
+                transition,
+                ..
+            } = &spanned.operation
+            else {
+                return None;
+            };
+            let placed = placed.as_deref()?;
+            let issued = spanned.fold_homes()?;
+            let homes: FoldHomes = placed
+                .iter()
+                .zip(destinations)
+                .enumerate()
+                .map(|(output, (in_place, destination))| {
+                    let array = inputs
+                        .register_types
+                        .get(destination.index())
+                        .is_some_and(|value_type| !value_type.dimensions().is_empty());
+                    let home = issued.get(output)?.as_ref()?;
+                    (*in_place && array)
+                        .then(|| fold_home::of(transition.body(), output, home))
+                        .flatten()
+                })
+                .collect();
+            homes.iter().any(Option::is_some).then_some(homes)
+        })
+        .collect()
+}
+
+mod fold_home;
 mod fold_scalar;
+pub(in crate::typed_program::program) use fold_scalar::{output_slot, printed_at, single_store};
 mod inline;
 use inline::{Inlining, inlines};

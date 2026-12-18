@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests;
+mod window;
 
 use super::super::guard_facts::{FactScope, GuardFacts, ValueKinds};
 use super::*;
@@ -27,6 +28,7 @@ pub(super) fn rectangularize_dependent_loops(
             shapes,
             bounds: &HashMap::new(),
             kinds,
+            active_window: None,
         },
         &mut facts,
     )
@@ -39,6 +41,7 @@ struct Scope<'a> {
     shapes: &'a ShapeEnvironment,
     bounds: &'a HashMap<VarName, (i64, i64)>,
     kinds: &'a ValueKinds,
+    active_window: Option<&'a window::Window>,
 }
 
 impl<'a> Scope<'a> {
@@ -56,12 +59,16 @@ fn rectangularize_loops_in_scope(
 ) -> Result<Vec<rumoca_core::Statement>, ToDaeError> {
     statements
         .iter()
-        .map(|statement| rectangularize_statement(statement, scope, facts))
+        .enumerate()
+        .map(|(index, statement)| {
+            rectangularize_statement(statement, &statements[..index], scope, facts)
+        })
         .collect()
 }
 
 fn rectangularize_statement(
     statement: &rumoca_core::Statement,
+    previous: &[rumoca_core::Statement],
     scope: Scope<'_>,
     facts: &mut GuardFacts,
 ) -> Result<rumoca_core::Statement, ToDaeError> {
@@ -82,6 +89,17 @@ fn rectangularize_statement(
         facts.after(statement, scope.facts());
         return Ok(statement.clone());
     };
+    rectangularize_for(indices, equations, *span, previous, scope, facts)
+}
+
+fn rectangularize_for(
+    indices: &[rumoca_core::ForIndex],
+    equations: &[rumoca_core::Statement],
+    span: Span,
+    previous: &[rumoca_core::Statement],
+    scope: Scope<'_>,
+    facts: &mut GuardFacts,
+) -> Result<rumoca_core::Statement, ToDaeError> {
     // MLS §11.2.2 evaluates the ranges once on entry, under the facts that
     // hold before the loop; the body sees only facts no iteration changes.
     let range_facts = facts.clone();
@@ -93,6 +111,16 @@ fn rectangularize_statement(
     let mut body_facts = head.loop_entry(&[], &binders);
     *facts = head;
     let mut bounds = scope.bounds.clone();
+    if let Some((window, selected)) = static_masked_window(
+        indices,
+        equations,
+        previous,
+        scope,
+        &range_facts,
+        &mut bounds,
+    ) {
+        return lower_window(window, selected, span, scope, &bounds, &mut body_facts);
+    }
     let mut rectangular = Vec::with_capacity(indices.len());
     let mut guards = Vec::new();
     for index in indices {
@@ -124,6 +152,12 @@ fn rectangularize_statement(
             continue;
         };
         require_entry_invariant_range(&index.range, equations, range_span)?;
+        if indices.len() == 1
+            && let Some(window) = window::Window::of(index, &envelope, &index_shapes, range_span)
+        {
+            bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
+            return lower_window(window, equations, span, scope, &bounds, &mut body_facts);
+        }
         // A body that never reads its binder still runs once per element of
         // the source range, so its guard reads the binder it introduces.
         guards.push(range_membership_guard(
@@ -145,7 +179,15 @@ fn rectangularize_statement(
         });
         bounds.insert(VarName::new(&index.ident), (envelope.lower, envelope.upper));
     }
-    let equations = rectangularize_loop_body(equations, scope, &bounds, &mut body_facts)?;
+    let equations = rectangularize_loop_body(
+        equations,
+        Scope {
+            active_window: None,
+            ..scope
+        },
+        &bounds,
+        &mut body_facts,
+    )?;
     let equations = match combine_guards(guards) {
         Some(condition) => vec![rumoca_core::Statement::If {
             cond_blocks: vec![rumoca_core::StatementBlock {
@@ -153,14 +195,79 @@ fn rectangularize_statement(
                 stmts: equations,
             }],
             else_block: None,
-            span: *span,
+            span,
         }],
         None => equations,
     };
     Ok(rumoca_core::Statement::For {
         indices: rectangular,
         equations,
-        span: *span,
+        span,
+    })
+}
+
+fn static_masked_window<'a>(
+    indices: &[rumoca_core::ForIndex],
+    equations: &'a [rumoca_core::Statement],
+    previous: &[rumoca_core::Statement],
+    scope: Scope<'_>,
+    facts: &GuardFacts,
+    bounds: &mut HashMap<VarName, (i64, i64)>,
+) -> Option<(window::Window, &'a [rumoca_core::Statement])> {
+    let [index] = indices else { return None };
+    let [rumoca_core::Statement::If { .. }] = equations else {
+        return None;
+    };
+    let (integers, mut shapes) = scoped_domain_facts(scope.static_integers, scope.shapes, bounds);
+    let (start, step, end) = static_function_range(&index.range, &integers, &shapes).ok()??;
+    if !matches!(step, -1 | 1) {
+        return None;
+    }
+    let (lower, upper) = ordered_range_bounds(start, step, end);
+    let span = expression_span(&index.range).ok()?;
+    let envelope = DependentEnvelope { lower, upper, step };
+    facts.refine(&mut shapes);
+    let selected = window::masked(
+        index,
+        equations,
+        previous,
+        &envelope,
+        (&shapes, scope.active_window),
+        span,
+    )?;
+    bounds.insert(VarName::new(&index.ident), (lower, upper));
+    Some(selected)
+}
+
+fn lower_window(
+    mut window: window::Window,
+    equations: &[rumoca_core::Statement],
+    span: Span,
+    scope: Scope<'_>,
+    bounds: &HashMap<VarName, (i64, i64)>,
+    facts: &mut GuardFacts,
+) -> Result<rumoca_core::Statement, ToDaeError> {
+    let equations = rectangularize_loop_body(
+        equations,
+        Scope {
+            active_window: Some(&window),
+            ..scope
+        },
+        bounds,
+        facts,
+    )?;
+    let active = window.rewrite(&equations);
+    Ok(rumoca_core::Statement::For {
+        indices: vec![window.axis],
+        equations: vec![rumoca_core::Statement::If {
+            cond_blocks: vec![rumoca_core::StatementBlock {
+                cond: window.select,
+                stmts: active,
+            }],
+            else_block: None,
+            span,
+        }],
+        span,
     })
 }
 
@@ -371,6 +478,7 @@ fn rectangularize_loop_body(
             shapes: &body_shapes,
             bounds,
             kinds: scope.kinds,
+            active_window: scope.active_window,
         },
         facts,
     )?;

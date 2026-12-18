@@ -3,9 +3,9 @@
 //! A loop has independent passes when no pass reads a value another pass
 //! writes and no value is carried from one pass to the next except an array
 //! whose passes write disjoint, binder-indexed elements. The program proves
-//! this once, when it is constructed, and states how far a backend may go with
-//! it: the exactness of the operations of one pass decides whether passes may
-//! be evaluated in lanes.
+//! this once during construction. Fault flow determines whether independent
+//! scalar workers are legal. The exactness of the operations inside a pass
+//! determines whether it also has a lane form.
 
 use super::SolveBinaryOperator;
 
@@ -16,16 +16,14 @@ pub enum LaneExactness {
     /// Every operation of a pass is pure, cannot fault and is one of the
     /// operations whose result for a pass is a function of that pass's
     /// operands alone, under the lane forms the SOLVE-C104 table states
-    /// (IEEE 754 Binary64 `+ - * /`, `sqrt`, negation, absolute value, the
+    /// (IEEE 754 `+ - * /`, `sqrt`, negation, absolute value, the
     /// comparisons, selection, the extrema of `real_extremum`, exact Integer
     /// arithmetic proven inside its domain, element access proven inside its
     /// extent). Passes may be evaluated in any order or in lanes.
     Exact,
-    /// Some operation of a pass depends on pass order: it can fault (the first
-    /// fault in pass order is the one reported), has an effect or records an
-    /// observation, is a reduction whose association order is fixed by the
-    /// scalar path, calls the host's math library, or is a loop of its own.
-    /// That operation keeps pass order.
+    /// Some operation requires its scalar execution form. This includes
+    /// operations that can fail or observe state and operations such as a
+    /// nested loop whose own evaluation order must be preserved.
     PassOrdered,
 }
 
@@ -44,11 +42,15 @@ impl LaneExactness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IndependentPasses {
     exactness: LaneExactness,
+    scalar_workers: bool,
 }
 
 impl IndependentPasses {
-    pub(super) const fn new(exactness: LaneExactness) -> Self {
-        Self { exactness }
+    pub(super) const fn new(exactness: LaneExactness, scalar_workers: bool) -> Self {
+        Self {
+            exactness,
+            scalar_workers,
+        }
     }
 
     /// The exactness of the operations of one pass.
@@ -62,6 +64,14 @@ impl IndependentPasses {
     #[must_use]
     pub const fn admits_lanes(self) -> bool {
         matches!(self.exactness, LaneExactness::Exact)
+    }
+
+    /// Whether each pass can run its original scalar program on a separate
+    /// worker. The shared fault analysis proved that no pass can fault or
+    /// observe the execution of another pass.
+    #[must_use]
+    pub const fn admits_scalar_workers(self) -> bool {
+        self.scalar_workers
     }
 }
 

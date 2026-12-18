@@ -65,6 +65,10 @@ fn lookup_table(update: bool, non_literal_element: bool) -> solve::SolvePureCall
 }
 
 fn render(table: &solve::SolvePureCallTable) -> String {
+    render_with_budget(table, 0)
+}
+
+fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u32) -> String {
     let families = PureCallFamilies::new(table).unwrap();
     let mut environment = super::super::super::create_environment();
     environment
@@ -76,8 +80,23 @@ fn render(table: &solve::SolvePureCallTable) -> String {
     environment
         .get_template("constant_tables")
         .unwrap()
-        .render(minijinja::context! { table => families.owners_value() })
+        .render(minijinja::context! {
+            table => families.owners_value(),
+            fmi => serde_json::json!({"local_tensor_bytes":bytes}),
+        })
         .unwrap()
+}
+
+#[test]
+fn a_private_tensor_moves_only_when_the_whole_declaration_fits() {
+    let table = lookup_table(false, true);
+    let required = 17 * 8;
+    let workspace = render(&table);
+    assert!(workspace.contains("(*)[17])(rmc_frame_workspace +"));
+    assert_eq!(render_with_budget(&table, required - 1), workspace);
+    let local = render_with_budget(&table, required);
+    assert!(!local.contains("(*)[17])(rmc_frame_workspace +"));
+    assert!(local.contains("[17]; (void)r"));
 }
 
 #[test]
@@ -122,4 +141,93 @@ fn workspace_render_is_byte_identical_after_solve_replay() {
     assert!(prepared.contains("rmc_frame_workspace +"));
     let replayed = serde_json::from_slice::<solve::SolvePureCallTable>(&wire).unwrap();
     assert_eq!(render(&replayed), prepared);
+}
+
+fn borrowed_table(update: bool) -> solve::SolvePureCallTable {
+    let p = profile();
+    let real = solve::SolveScalarType::real(p);
+    let scalar = solve::SolveValueType::scalar(real);
+    let tensor = solve::SolveValueType::tensor(real, vec![16]).unwrap();
+    let index = solve::SolveValueType::scalar(solve::SolveScalarType::integer(p));
+    solve::SolvePureCallTable::construct(p, |table| {
+        let lookup = table.add_owner(
+            identity(1910),
+            vec![tensor.clone(), index.clone()],
+            vec![solve::SolvePureCallOutput::result(scalar.clone())],
+            span(1910),
+            |b, inputs, outputs| {
+                let data = b.load(inputs[0], span(1911))?;
+                let i = b.load(inputs[1], span(1912))?;
+                let value = b.project_element_dynamic(data, &[i], span(1913))?;
+                b.store(outputs[0], value, span(1914))
+            },
+        )?;
+        table.add_owner(
+            identity(1920),
+            vec![index.clone()],
+            vec![solve::SolvePureCallOutput::result(scalar.clone())],
+            span(1920),
+            |b, inputs, outputs| {
+                let i = b.load(inputs[0], span(1921))?;
+                let elements = (0..16)
+                    .map(|v| b.constant(solve::SolveValue::real(p, f64::from(v)), span(1922)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let data = b.construct_aggregate(&elements, vec![16], span(1923))?;
+                let result = b.call(lookup, &[data, i], span(1924))?[0];
+                let value = if update {
+                    let edited = b.update_element(data, result, &[i], span(1925))?;
+                    b.project_element(edited, vec![0], span(1926))?
+                } else {
+                    result
+                };
+                b.store(outputs[0], value, span(1927))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn pure_calls_borrow_literal_arguments_unless_another_use_needs_storage() {
+    for update in [false, true] {
+        let table = borrowed_table(update);
+        let source = render(&table);
+        assert_eq!(source.contains("static const double"), !update, "{source}");
+        let wire = serde_json::to_vec(&table).unwrap();
+        assert_eq!(render(&serde_json::from_slice(&wire).unwrap()), source);
+    }
+}
+
+#[test]
+fn eager_selection_needs_bitwise_equal_tables_before_using_static_storage() {
+    let p = profile();
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let scalar = solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
+    for (other, equal) in [(-0.0, true), (0.0, false)] {
+        let table = solve::SolvePureCallTable::construct(p, |table| {
+            table.add_owner(
+                identity(1930),
+                vec![boolean.clone()],
+                vec![solve::SolvePureCallOutput::result(scalar.clone())],
+                span(1930),
+                |b, inputs, outputs| {
+                    let choice = b.load(inputs[0], span(1931))?;
+                    let left = b.constant(solve::SolveValue::real(p, -0.0), span(1932))?;
+                    let right = b.constant(solve::SolveValue::real(p, other), span(1933))?;
+                    let yes = b.construct_aggregate(&[left; 16], vec![16], span(1934))?;
+                    let no = b.construct_aggregate(&[right; 16], vec![16], span(1935))?;
+                    let selected = b.select(choice, yes, no, span(1936))?;
+                    let value = b.project_element(selected, vec![0], span(1937))?;
+                    b.store(outputs[0], value, span(1938))
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let source = render(&table);
+        assert_eq!(source.contains("static const double"), equal, "{source}");
+        let wire = serde_json::to_vec(&table).unwrap();
+        assert_eq!(render(&serde_json::from_slice(&wire).unwrap()), source);
+    }
 }

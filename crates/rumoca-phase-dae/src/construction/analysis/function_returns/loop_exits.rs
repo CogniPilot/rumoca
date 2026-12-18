@@ -6,11 +6,11 @@
 //! owns one return state, defined false on entry, and every loop whose body
 //! breaks owns one break state, defined false before each execution of that
 //! loop. An exit stores true in its state. Every statement that may run after
-//! an exit is selected by the conjunction of the active states being false:
-//! in a loop body that holds every statement, since from the second pass on
-//! each one may follow an exit of an earlier pass. A pass that exits therefore
-//! runs nothing after its exit, later passes change nothing, and every value
-//! keeps the value it held at the exit.
+//! an exit is selected by the conjunction of the active states being false.
+//! A loop body enters that selection once, then opens a new selection for
+//! any suffix following an exit. A suffix ends where the selection can
+//! change again. Each region keeps the definitions and reads of the
+//! executed path together.
 //!
 //! The selection is the same expression throughout one loop body, so it is the
 //! common selection the fold's continuation is derived from
@@ -148,7 +148,7 @@ pub(super) fn normalize(
         returned,
         broken: None,
     };
-    let body = exits.sequence(statements, &active, false, &mut normalized)?;
+    let body = exits.sequence(statements, &active, &mut normalized)?;
     normalized.extend(body);
     Ok(NormalizedFunctionReturns {
         statements: normalized,
@@ -233,26 +233,40 @@ impl LoopExits {
         }
     }
 
-    /// `statements` with their exits stored and every statement after a
-    /// possible exit selected. `resets` receives the definitions of the break
+    /// `statements` with their exits stored and suffixes selected after a
+    /// possible exit. `resets` receives the definitions of the break
     /// states of the loops `statements` hold outside any nested loop; the
     /// caller places them where each loop's every execution follows them.
     fn sequence(
         &mut self,
         statements: &[rumoca_core::Statement],
         active: &Active,
-        mut may_have_exited: bool,
         resets: &mut Vec<rumoca_core::Statement>,
     ) -> Result<Vec<rumoca_core::Statement>, ToDaeError> {
         let mut normalized = Vec::with_capacity(statements.len());
+        let mut selection: Option<Expression> = None;
+        let mut suffix = Vec::new();
         for statement in statements {
             let span = required_statement_span(statement, "function loop exit continuation")?;
             let next = self.statement(statement, active, span, resets)?;
-            normalized.push(match active.selection() {
-                Some(selection) if may_have_exited => guarded_statement(&next, selection),
-                _ => next,
-            });
-            may_have_exited |= active.exits(statement);
+            let exits = active.exits(statement);
+            let Some(condition) = &selection else {
+                normalized.push(next);
+                selection = exits.then(|| active.selection()).flatten();
+                continue;
+            };
+            suffix.push(next);
+            if exits {
+                normalized.push(guarded_sequence(
+                    std::mem::take(&mut suffix),
+                    condition.clone(),
+                )?);
+            }
+        }
+        if let Some(condition) = selection
+            && !suffix.is_empty()
+        {
+            normalized.push(guarded_sequence(suffix, condition)?);
         }
         Ok(normalized)
     }
@@ -319,13 +333,13 @@ impl LoopExits {
                     .map(|block| {
                         Ok(rumoca_core::StatementBlock {
                             cond: block.cond.clone(),
-                            stmts: self.sequence(&block.stmts, active, false, resets)?,
+                            stmts: self.sequence(&block.stmts, active, resets)?,
                         })
                     })
                     .collect::<Result<_, ToDaeError>>()?,
                 else_block: else_block
                     .as_ref()
-                    .map(|body| self.sequence(body, active, false, resets))
+                    .map(|body| self.sequence(body, active, resets))
                     .transpose()?,
                 span,
             },
@@ -376,9 +390,12 @@ impl LoopExits {
             broken,
         };
         let mut body = Vec::new();
-        let may_have_exited = active.returned.is_some() || active.broken.is_some();
-        let statements = self.sequence(equations, &active, may_have_exited, &mut body)?;
-        body.extend(statements);
+        let statements = self.sequence(equations, &active, &mut body)?;
+        if let Some(condition) = active.selection() {
+            body.push(guarded_sequence(statements, condition)?);
+        } else {
+            body.extend(statements);
+        }
         Ok(body)
     }
 }

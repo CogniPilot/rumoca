@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexSet;
+use rustc_hash::FxBuildHasher;
 
-use super::{Coordinates, SolveCallDependency};
+use super::{CoordinateRelation, Coordinates, SolveCallDependency};
 
 /// Construction-only state. Whole-input coverage is held as maximal disjoint
 /// runs of consecutive input leaves, so a dependency on a block of leaves is
@@ -21,27 +22,77 @@ use super::{Coordinates, SolveCallDependency};
 const LEAF_TERM_BUDGET: usize = 2048;
 
 #[derive(Default)]
+enum Relations {
+    #[default]
+    Empty,
+    One(CoordinateRelation),
+    Many(IndexSet<CoordinateRelation, FxBuildHasher>),
+}
+
+impl Relations {
+    fn insert(&mut self, relation: &CoordinateRelation) -> bool {
+        match self {
+            Self::Empty => {
+                *self = Self::One(relation.clone());
+                true
+            }
+            Self::One(only) if only == relation => false,
+            Self::One(only) => {
+                let mut entries = IndexSet::with_capacity_and_hasher(2, FxBuildHasher);
+                entries.insert(only.clone());
+                entries.insert(relation.clone());
+                *self = Self::Many(entries);
+                true
+            }
+            Self::Many(entries) => entries.insert(relation.clone()),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &CoordinateRelation> {
+        let (only, entries) = match self {
+            Self::Empty => (None, None),
+            Self::One(only) => (Some(only), None),
+            Self::Many(entries) => (None, Some(entries)),
+        };
+        only.into_iter().chain(entries.into_iter().flatten())
+    }
+
+    fn into_entries(self) -> impl Iterator<Item = CoordinateRelation> {
+        let (only, entries) = match self {
+            Self::Empty => (None, None),
+            Self::One(only) => (Some(only), None),
+            Self::Many(entries) => (None, Some(entries)),
+        };
+        only.into_iter().chain(entries.into_iter().flatten())
+    }
+}
+
+#[derive(Default)]
+struct ExactLeaf {
+    coordinates: Relations,
+    terms: usize,
+}
+
+#[derive(Default)]
 pub(super) struct Dependencies {
     /// Run start to exclusive run end; never overlapping, never adjacent.
     whole: BTreeMap<usize, usize>,
     /// Exact relations on leaves that no whole-input run covers.
-    exact: BTreeMap<usize, IndexSet<Coordinates>>,
-    /// Total relation terms held per exact leaf.
-    terms: BTreeMap<usize, usize>,
+    exact: BTreeMap<usize, ExactLeaf>,
 }
 
 /// Consecutive leaves `start..start + count` carrying the same ordered relations.
 struct ExactGroup {
     start: usize,
     count: usize,
-    coordinates: IndexSet<Coordinates>,
+    coordinates: Relations,
 }
 
 impl ExactGroup {
     fn into_dependencies(self) -> impl Iterator<Item = SolveCallDependency> {
         let (start, end) = (self.start, self.start + self.count);
         self.coordinates
-            .into_iter()
+            .into_entries()
             .map(move |coordinates| SolveCallDependency::exact_run(start, end, coordinates))
     }
 }
@@ -50,7 +101,7 @@ impl Dependencies {
     pub(super) fn insert(&mut self, dependency: SolveCallDependency) {
         if dependency
             .coordinates
-            .as_ref()
+            .as_deref()
             .is_some_and(Coordinates::is_empty)
         {
             return;
@@ -58,39 +109,38 @@ impl Dependencies {
         let inputs = dependency.inputs();
         match dependency.coordinates {
             None => self.insert_whole(inputs.start, inputs.end),
-            Some(coordinates) => self.insert_exact(inputs, &coordinates),
+            Some(coordinates) => self.insert_exact(inputs, coordinates),
         }
     }
 
-    fn insert_exact(&mut self, inputs: std::ops::Range<usize>, coordinates: &Coordinates) {
-        let uncovered: Vec<usize> = inputs
-            .filter(|input| !Self::covered(&self.whole, *input))
-            .collect();
-        let saturated: Vec<usize> = uncovered
-            .into_iter()
-            .filter(|&input| self.record_exact(input, coordinates))
-            .collect();
-        for input in saturated {
-            self.insert_whole(input, input + 1);
+    fn insert_exact(&mut self, inputs: std::ops::Range<usize>, coordinates: CoordinateRelation) {
+        if self.covers(inputs.clone()) {
+            return;
         }
-    }
-
-    /// Record one exact relation on `input`; whether the leaf's relations now
-    /// exceed [`LEAF_TERM_BUDGET`].
-    fn record_exact(&mut self, input: usize, coordinates: &Coordinates) -> bool {
-        let relations = self.exact.entry(input).or_default();
-        if relations.contains(coordinates) {
-            return false;
+        let terms = coordinates.terms();
+        for input in inputs {
+            if Self::covered(&self.whole, input) {
+                continue;
+            }
+            let leaf = self.exact.entry(input).or_default();
+            if !leaf.coordinates.insert(&coordinates) {
+                continue;
+            }
+            leaf.terms += terms;
+            if leaf.terms > LEAF_TERM_BUDGET {
+                self.insert_whole(input, input + 1);
+            }
         }
-        relations.insert(coordinates.clone());
-        let terms = self.terms.entry(input).or_default();
-        *terms += coordinates.terms();
-        *terms > LEAF_TERM_BUDGET
     }
 
     /// Whether whole-input runs already cover every leaf of `inputs`.
-    pub(super) fn covers(&self, mut inputs: std::ops::Range<usize>) -> bool {
-        inputs.all(|input| Self::covered(&self.whole, input))
+    pub(super) fn covers(&self, inputs: std::ops::Range<usize>) -> bool {
+        inputs.is_empty()
+            || self
+                .whole
+                .range(..=inputs.start)
+                .next_back()
+                .is_some_and(|(_, end)| *end >= inputs.end)
     }
 
     fn covered(whole: &BTreeMap<usize, usize>, input: usize) -> bool {
@@ -116,14 +166,13 @@ impl Dependencies {
         let absorbed: Vec<usize> = self.exact.range(start..end).map(|(&key, _)| key).collect();
         for key in absorbed {
             self.exact.remove(&key);
-            self.terms.remove(&key);
         }
         self.whole.insert(start, end);
     }
 
-    fn exact_groups(exact: BTreeMap<usize, IndexSet<Coordinates>>) -> Vec<ExactGroup> {
+    fn exact_groups(exact: BTreeMap<usize, ExactLeaf>) -> Vec<ExactGroup> {
         let mut groups: Vec<ExactGroup> = Vec::new();
-        for (input, coordinates) in exact {
+        for (input, ExactLeaf { coordinates, .. }) in exact {
             match groups.last_mut() {
                 Some(group)
                     if group.start + group.count == input

@@ -48,6 +48,16 @@ pub(super) fn build_refresh_stages(
             available.insert(rows[row].target_index());
             continue;
         }
+        if let Some(group) = exact_fused_rows(block, &exact_rows, rows, &static_targets)
+            && group.iter().all(|&row| {
+                dependencies(&rows[row], &targets)
+                    .is_some_and(|inputs| inputs.iter().all(|input| available.contains(input)))
+            })
+        {
+            assignments.extend(group);
+            available.extend(block.y_indices.iter().copied());
+            continue;
+        }
         flush_assignments(
             &mut stages,
             &mut assignments,
@@ -149,6 +159,37 @@ fn exact_singleton_row(
     exact_rows.get(&(*equation_index, *target_index)).copied()
 }
 
+/// A structurally coupled block can consist of direct projections of one
+/// fused program. Select its complete paired outputs in source order. The
+/// caller proves that none of their evaluated prefixes needs a block output.
+fn exact_fused_rows(
+    block: &solve::AlgebraicProjectionBlock,
+    exact_rows: &BTreeMap<(usize, usize), usize>,
+    rows: &[AlgebraicRefreshRow],
+    static_targets: &BTreeSet<usize>,
+) -> Option<Vec<usize>> {
+    if block.rows.len() < 2 || block.rows.len() != block.y_indices.len() {
+        return None;
+    }
+    let selected = block
+        .rows
+        .iter()
+        .copied()
+        .zip(block.y_indices.iter().copied())
+        .map(|pair| exact_rows.get(&pair).copied())
+        .collect::<Option<Vec<_>>>()?;
+    let first = &rows[selected[0]];
+    let is_static = static_targets.contains(&first.target_index());
+    let is_direct_source_order = selected.iter().map(|&index| &rows[index]).all(|row| {
+        row.source() == first.source()
+            && row.direct_assignment_certified()
+            && static_targets.contains(&row.target_index()) == is_static
+    }) && selected
+        .windows(2)
+        .all(|pair| rows[pair[0]].output_offset() < rows[pair[1]].output_offset());
+    is_direct_source_order.then_some(selected)
+}
+
 fn flush_assignments(
     stages: &mut Vec<RefreshStage>,
     assignments: &mut Vec<usize>,
@@ -187,11 +228,20 @@ mod tests {
     }
 
     fn exact_row_for_target(equation_index: usize, target_index: usize) -> AlgebraicRefreshRow {
+        exact_row_at(equation_index, target_index, equation_index, 0)
+    }
+
+    fn exact_row_at(
+        equation_index: usize,
+        target_index: usize,
+        program: usize,
+        output_offset: usize,
+    ) -> AlgebraicRefreshRow {
         AlgebraicRefreshRow::checked(solve::AlgebraicRefreshRowDraft {
             owner_id: super::super::RefreshRowOwnerId::checked(target_index).unwrap(),
-            source: solve::RefreshScalarProgramSource::checked(0, equation_index).unwrap(),
+            source: solve::RefreshScalarProgramSource::checked(0, program).unwrap(),
             equation_index,
-            output_offset: 0,
+            output_offset,
             target_index,
             assignment_target: Some(target_index),
             assignment_shape: Some(solve::TargetAssignmentShape::Direct {
@@ -204,6 +254,43 @@ mod tests {
             exact_assignment_certified: true,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn fused_block_needs_every_input_before_the_group() {
+        let rows = [exact_row_at(0, 0, 0, 0), exact_row_at(1, 1, 0, 1)];
+        let plan = solve::AlgebraicProjectionPlan {
+            blocks: vec![solve::AlgebraicProjectionBlock {
+                rows: vec![0, 1],
+                y_indices: vec![0, 1],
+                tearing: None,
+                alternate_charts: Vec::new(),
+            }]
+            .into(),
+        };
+        let static_rows = RefreshRowSelection::default();
+        let assign = build_refresh_stages(&plan, &[0], &rows, &static_rows, false, |_, _| {
+            Some(Vec::new())
+        })
+        .unwrap();
+        assert!(matches!(
+            assign.as_slice(),
+            [RefreshStage::ExactAssignments { dynamic_rows, .. }]
+                if dynamic_rows.indices() == [0, 1]
+        ));
+
+        let project = build_refresh_stages(&plan, &[0], &rows, &static_rows, false, |row, _| {
+            Some(if row.target_index() == 1 {
+                vec![0]
+            } else {
+                Vec::new()
+            })
+        })
+        .unwrap();
+        assert!(matches!(
+            project.as_slice(),
+            [RefreshStage::ProjectionBlock { .. }]
+        ));
     }
 
     fn numerical_seed_row(index: usize) -> AlgebraicRefreshRow {

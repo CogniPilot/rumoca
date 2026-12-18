@@ -9,3 +9,4 @@ lowPass3
 rateLimit
 squareRootRamp
 norm
+fusedMultiplyAdd

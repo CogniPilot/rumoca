@@ -88,6 +88,8 @@ pub enum SolveRegisterPlacement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveStoragePlan {
     slots: Box<[SolveSlotPlacement]>,
+    /// Whether the body contains a store to each typed slot.
+    stored_slots: Box<[bool]>,
     registers: Box<[SolveRegisterPlacement]>,
     element_offsets: Box<[Option<u32>]>,
     fusion: SolveFusionPlan,
@@ -168,6 +170,7 @@ impl SolveStoragePlan {
         Self {
             assigned_payloads,
             slots: slot_placements,
+            stored_slots: stored.into_boxed_slice(),
             registers,
             element_offsets: element_offsets(register_types, operations),
             fusion,
@@ -209,6 +212,12 @@ impl SolveStoragePlan {
     #[must_use]
     pub fn aliases(&self) -> &SolveAliasPlan {
         &self.aliases
+    }
+
+    /// Assigned input ordinals read by this body or its nested regions, in
+    /// interface order. Unread cells may be left untouched on region entry.
+    pub fn read_assigned_inputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.assigned_payloads.read_inputs.iter().copied()
     }
 
     /// Register and assigned-state output for each producer whose payload can

@@ -9,7 +9,7 @@ use super::*;
 pub struct ParsedSourceDocument {
     uri: String,
     source: Arc<str>,
-    definition: ast::StoredDefinition,
+    definition: Arc<ast::StoredDefinition>,
 }
 
 impl ParsedSourceDocument {
@@ -24,11 +24,7 @@ impl ParsedSourceDocument {
                 .into_owned(),
         );
         let definition = crate::parse::parse_source_to_ast(&source, &uri)?;
-        Ok(Self {
-            uri,
-            source,
-            definition,
-        })
+        Ok(Self::from_parsed(uri, source, definition))
     }
 
     /// Parse a document using an explicit string-escape compatibility policy.
@@ -60,14 +56,7 @@ impl ParsedSourceDocument {
                         rumoca_phase_parse::format_parse_errors(&errors, &uri, &source)
                     )
                 })?;
-        Ok((
-            Self {
-                uri,
-                source,
-                definition,
-            },
-            warnings,
-        ))
+        Ok((Self::from_parsed(uri, source, definition), warnings))
     }
 
     pub fn uri(&self) -> &str {
@@ -86,16 +75,16 @@ impl ParsedSourceDocument {
     pub(crate) fn from_parsed(
         uri: String,
         source: Arc<str>,
-        definition: ast::StoredDefinition,
+        definition: impl Into<Arc<ast::StoredDefinition>>,
     ) -> Self {
         Self {
             uri,
             source,
-            definition,
+            definition: definition.into(),
         }
     }
 
-    pub(super) fn into_parts(self) -> (String, Arc<str>, ast::StoredDefinition) {
+    pub(super) fn into_parts(self) -> (String, Arc<str>, Arc<ast::StoredDefinition>) {
         (self.uri, self.source, self.definition)
     }
 }
@@ -107,7 +96,7 @@ pub struct ParsedSourceRootLoad<'a> {
     pub cache_status: SourceRootCacheStatus,
     pub path_key: &'a str,
     pub current_document_path: Option<&'a str>,
-    pub documents: Vec<(String, ast::StoredDefinition)>,
+    pub documents: Vec<ParsedSourceDocument>,
     pub expected_epoch: u64,
 }
 

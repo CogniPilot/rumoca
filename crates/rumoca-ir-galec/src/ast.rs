@@ -1213,6 +1213,8 @@ pub struct RowContraction {
     count: u32,
     iterator: Name,
     extent: u32,
+    coefficient: Expression,
+    source: RefPart,
 }
 
 impl RowContraction {
@@ -1220,12 +1222,21 @@ impl RowContraction {
     /// nest may call this: the aliasing, purity and run facts above are its
     /// construction-time knowledge, and nothing downstream re-derives them.
     #[must_use]
-    pub fn new(target: Name, count: u32, iterator: Name, extent: u32) -> Self {
+    pub fn new(
+        target: Name,
+        count: u32,
+        iterator: Name,
+        extent: u32,
+        coefficient: Expression,
+        source: RefPart,
+    ) -> Self {
         Self {
             target,
             count,
             iterator,
             extent,
+            coefficient,
+            source,
         }
     }
 
@@ -1251,6 +1262,18 @@ impl RowContraction {
     #[must_use]
     pub fn extent(&self) -> u32 {
         self.extent
+    }
+
+    /// Original coefficient, before the generic loop body can be rewritten.
+    #[must_use]
+    pub fn coefficient(&self) -> &Expression {
+        &self.coefficient
+    }
+
+    /// Original source element access, including its contracted and row indices.
+    #[must_use]
+    pub fn source(&self) -> &RefPart {
+        &self.source
     }
 }
 

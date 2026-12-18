@@ -52,7 +52,7 @@ impl Session {
         &mut self,
         model_name: String,
         fingerprint: Fingerprint,
-        result: PhaseResult,
+        result: &PhaseResult,
     ) {
         self.insert_compile_cache_entry(
             model_name,

@@ -1,0 +1,89 @@
+{%- from "fmi-ordered-arithmetic.c.jinja" import arithmetic -%}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+
+#if defined(RMC_GROUPED_PREFIX_AVX)
+static inline double {{ name }}_sum(__m256d lanes) {
+    const __m128d halves[] = {_mm256_castpd256_pd128(lanes), _mm256_extractf128_pd(lanes, 1)};
+    const __m128d pairs = _mm_add_pd(halves[{{ plan.reduction_halves[0] }}], halves[{{ plan.reduction_halves[1] }}]);
+    return _mm_cvtsd_f64(_mm_add_sd(pairs, _mm_unpackhi_pd(pairs, pairs)));
+}
+#endif
+
+static bool {{ name }}(const void* const in[], void* const out[]) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    const int64_t first = *(const int64_t*)in[7];
+    const int64_t friction = *(const int64_t*)in[8];
+    const int64_t limit = *(const int64_t*)in[9];
+    if (friction != 0 || first < 0 || limit < first || limit > {{ plan.rows }}{% if plan.max_first < plan.rows %} || first > {{ plan.max_first }}{% endif %}) return false;
+
+    const double alpha = *(const double*)in[0];
+    const double* residual = in[1];
+    const double* direction = in[2];
+    const double* weights = in[3];
+    const double* smooth = in[6];
+    double linear = smooth[0];
+    double quadratic = smooth[1];
+    double cost = 0.0, slope = 0.0, curvature = 0.0;
+    const int start = (int)first;
+    const int end = (int)limit;
+    const int prefix = start + ((end - start) & ~{{ plan.lanes - 1 }});
+    if (prefix > start) {
+        double initial_slope;
+        {
+            {{ arithmetic(plan.slope_seed, [["alpha"], [], [], [], [], [], ["linear", "quadratic"]], ["initial_slope"]) }}
+        }
+#if defined(RMC_GROUPED_PREFIX_AVX)
+        const __m256d scale = _mm256_set1_pd(alpha);
+        __m256d costs = _mm256_setzero_pd();
+        __m256d slopes = _mm256_set1_pd(initial_slope);
+        __m256d curvatures = _mm256_setzero_pd();
+        for (int row = start; row < prefix; row += {{ plan.lanes }}) {
+            const __m256d initial = _mm256_loadu_pd(residual + row);
+            const __m256d velocity = _mm256_loadu_pd(direction + row);
+            const __m256d weight = _mm256_loadu_pd(weights + row);
+            {{ arithmetic(plan.group, [["scale"], ["initial"], ["velocity"], ["weight"], [], [], [], ["costs", "slopes", "curvatures"]], ["costs", "slopes", "curvatures"], true) }}
+        }
+        const double grouped_cost = {{ name }}_sum(costs);
+        const double grouped_slope = {{ name }}_sum(slopes);
+        const double grouped_curvature = {{ name }}_sum(curvatures);
+#else
+        double costs[{{ plan.lanes }}] = {0.0};
+        double slopes[{{ plan.lanes }}] = { {% for lane in range(plan.lanes) %}initial_slope, {% endfor %} };
+        double curvatures[{{ plan.lanes }}] = {0.0};
+        for (int first_row = start; first_row < prefix; first_row += {{ plan.lanes }}) {
+            for (int lane = 0; lane < {{ plan.lanes }}; ++lane) {
+                const int row = first_row + lane;
+                {{ arithmetic(plan.group, [["alpha"], ["residual[row]"], ["direction[row]"], ["weights[row]"], [], [], [], ["costs[lane]", "slopes[lane]", "curvatures[lane]"]], ["costs[lane]", "slopes[lane]", "curvatures[lane]"]) }}
+            }
+        }
+{% set a = plan.reduction_halves[0] * (plan.lanes // 2) -%}
+{% set b = plan.reduction_halves[1] * (plan.lanes // 2) -%}
+{% for buffer, result in [("costs", "cost"), ("slopes", "slope"), ("curvatures", "curvature")] %}
+        const double grouped_{{ result }} = ({{ buffer }}[{{ a }}] + {{ buffer }}[{{ b }}]) + ({{ buffer }}[{{ a + 1 }}] + {{ buffer }}[{{ b + 1 }}]);
+{% endfor %}
+#endif
+        {
+            {{ arithmetic(plan.grouped_result, [["alpha"], [], [], [], [], [], ["linear", "quadratic"], ["grouped_cost", "grouped_slope", "grouped_curvature"]], ["cost", "slope", "curvature"]) }}
+        }
+        linear = 0.0;
+        quadratic = 0.0;
+    }
+    for (int row = prefix; row < end; ++row) {
+        {{ arithmetic(plan.tail, [["alpha"], ["residual[row]"], ["direction[row]"], ["weights[row]"], [], [], [], ["cost", "slope", "curvature"]], ["cost", "slope", "curvature"]) }}
+    }
+    const double totals[3] = {cost, slope, curvature};
+    const double remaining[2] = {linear, quadratic};
+    if (out[0]) memcpy(out[0], totals, sizeof(totals));
+    if (out[1]) memcpy(out[1], remaining, sizeof(remaining));
+    return true;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

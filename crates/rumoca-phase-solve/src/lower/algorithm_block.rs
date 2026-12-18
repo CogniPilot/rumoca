@@ -29,6 +29,7 @@ mod definedness;
 mod expressions;
 mod faults;
 mod functions;
+mod row_contraction;
 
 #[cfg(test)]
 mod tests;
@@ -1331,6 +1332,7 @@ fn lower_for<'p>(
     for_loop: &ForLoop,
     span: Span,
 ) -> Result<(), SolveProgramConstructionError> {
+    let row_contraction = row_contraction::operands(scope, for_loop);
     let invalid = SolveProgramConstructionError::InvalidRegion { provenance: span };
     let iterator = for_loop.iterator.as_ref().ok_or(invalid.clone())?;
     let (start, stop, step) = loop_range(scope, for_loop).ok_or(invalid)?;
@@ -1399,6 +1401,10 @@ fn lower_for<'p>(
                 Ok(())
             },
         )?;
+        crate::lower::fold_carry::retain(builder);
+        if let Some(row) = row_contraction {
+            row.retain(builder, &carried, &captures);
+        }
         for (&id, value) in carried.iter().zip(results) {
             if let Some(slot) = env.slot(scope, id) {
                 builder.store(slot, value, span)?;
@@ -1498,6 +1504,7 @@ fn saturate_elements<'p>(
             region.store(outputs[0], updated, span)
         },
     )?;
+    crate::lower::fold_carry::retain(builder);
     env.write(builder, scope, id, results[0], span)
 }
 

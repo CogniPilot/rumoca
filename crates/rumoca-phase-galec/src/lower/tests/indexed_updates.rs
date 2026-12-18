@@ -856,3 +856,91 @@ fn integer_update_keeps_the_real_array_element_type() {
         );
     });
 }
+
+/// `q := {30, 40, 50, 60}; q[1] := 1; q[2] := v` where `v` is a 64-level
+/// shared DAG, `v[k + 1] = v[k] + v[k]`, so it names 65 nodes reached along
+/// 2^64 paths.
+fn define_shared_dag_update_function<'dae>(
+    dae: &mut dae::DaeConstruction<'dae>,
+    vector: dae::ValueTypeId<'dae>,
+    provenance: dae::DaeProvenance,
+) -> Result<(), dae::DaeConstructionError> {
+    let _ = dae.function(
+        dae::FunctionSignature::new(VarName::new("shared"), [], [vector], provenance),
+        |dae, reservation| {
+            let output = dae.functions(|functions| {
+                functions.output(&reservation, VarName::new("q"), 0, provenance)
+            })?;
+            let mut body = dae.functions(|functions| functions.begin(reservation, provenance))?;
+            let values = dae.expressions(|expressions| {
+                [30.0, 40.0, 50.0, 60.0]
+                    .into_iter()
+                    .map(|value| {
+                        expressions
+                            .at(provenance)
+                            .literal(dae::DaeLiteral::Real(value))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
+            let initial =
+                dae.expressions(|expressions| expressions.at(provenance).array(values))?;
+            assign_function_value(dae, &mut body, output, initial, provenance)?;
+            let base = read_function_value(dae, &body, output, provenance)?;
+            let first = indexed_real_update(dae, base, 1, provenance)?;
+            let mut shared = real_literal(dae, 2.0, provenance)?;
+            for _ in 0..64 {
+                shared = dae.expressions(|expressions| {
+                    expressions
+                        .at(provenance)
+                        .binary(dae::BinaryOperator::Add, shared, shared)
+                })?;
+            }
+            let second = indexed_update_with_value(dae, first, shared, 2, provenance)?;
+            assign_function_value(dae, &mut body, output, second, provenance)?;
+            dae.functions(|functions| functions.define(body, provenance))
+        },
+    )?;
+    Ok(())
+}
+
+/// The read-safety walk visits each node of a write's value once per proof
+/// query, so a deeply shared value is answered in its node count rather than
+/// its path count, and the chain still replays in place.
+#[test]
+fn a_deeply_shared_write_value_is_walked_once_per_node() {
+    let mut sources = SourceMap::new();
+    let source = sources.add("shared-dag-update.mo", "shared dag update");
+    let provenance = dae::DaeProvenance::source(Span::from_offsets(source, 0, 17)).unwrap();
+    let model = dae::Dae::construct(sources, |dae| {
+        let vector = dae.types(|types| {
+            types.derived(
+                dae::ValueType::array(dae::ScalarType::Real, [4]),
+                provenance,
+            )
+        })?;
+        define_shared_dag_update_function(dae, vector, provenance)
+    })
+    .unwrap();
+
+    model.inspect(|view| {
+        let function = view.function(view.function_id(0).unwrap()).unwrap();
+        let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
+        let lowered = user_functions::lower_reachable(
+            view,
+            &definitions,
+            HashSet::from([function.id().index()]),
+            EmissionFacts::structured(),
+        )
+        .unwrap();
+        let statements = &lowered
+            .iter()
+            .find(|lowered| lowered.name.lexeme() == "shared")
+            .unwrap()
+            .statements;
+        assert_eq!(
+            indexed_q_assignments(statements),
+            [1, 2],
+            "the shared value reads no element of q, so both writes replay in place:\n{statements:#?}"
+        );
+    });
+}

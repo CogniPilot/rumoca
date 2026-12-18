@@ -9,6 +9,10 @@ pub(super) mod finite_counter_bounds;
 mod indexed_update;
 mod tensor_loops;
 mod update_aliasing;
+mod value_dependencies;
+
+use value_dependencies::condition_depends_on;
+pub(super) use value_dependencies::{expression_depends_on, statement_depends_on};
 
 use indexed_update::{lower_indexed_function_update, preserves_function_target};
 /// Only the contraction-fission recognizer still asks this.
@@ -2081,6 +2085,14 @@ pub(super) fn partition_tensor_prefixes(
 /// dependent name, and its own targets become dependent in turn, so an
 /// accumulator reset whose value is a literal still travels with the loop that
 /// updates the accumulator.
+///
+/// It also joins when hoisting it would move its write across a dependent
+/// access: a dependent statement placed ahead of it reads or writes a name it
+/// defines (`selected := held; held := 7.0` would read 7.0 on the first
+/// iteration), or any dependent statement writes one (each later iteration
+/// would see that overwrite instead of its value). A dependent statement after
+/// it that only reads its value keeps the same value hoisted, so a producer
+/// still leaves the loop its consumer stays in.
 pub(super) fn partition_by_dependence(
     statements: Vec<gast::Spanned<gast::Statement>>,
     outer_indices: &[gast::Name],
@@ -2093,7 +2105,10 @@ pub(super) fn partition_by_dependence(
     loop {
         let mut changed = false;
         for (index, statement) in statements.iter().enumerate() {
-            if dependent[index] || !statement_depends_on(statement, &dependent_names) {
+            if dependent[index]
+                || !(statement_depends_on(statement, &dependent_names)
+                    || hoisting_crosses_a_dependent_access(index, &statements, &dependent))
+            {
                 continue;
             }
             dependent[index] = true;
@@ -2114,6 +2129,37 @@ pub(super) fn partition_by_dependence(
         }
     }
     (before, body)
+}
+
+/// Whether hoisting `statements[index]` out of the loop would move its write
+/// across an access on the dependent side: a dependent statement before it
+/// that reads or writes a name it defines, or any dependent statement that
+/// writes one.
+fn hoisting_crosses_a_dependent_access(
+    index: usize,
+    statements: &[gast::Spanned<gast::Statement>],
+    dependent: &[bool],
+) -> bool {
+    let mut defined = Vec::new();
+    collect_defined_names(&statements[index], &mut defined);
+    if defined.is_empty() {
+        return false;
+    }
+    statements
+        .iter()
+        .zip(dependent)
+        .enumerate()
+        .any(|(position, (other, &is_dependent))| {
+            if !is_dependent {
+                return false;
+            }
+            if position < index {
+                return statement_depends_on(other, &defined);
+            }
+            let mut written = Vec::new();
+            collect_defined_names(other, &mut written);
+            written.iter().any(|name| defined.contains(name))
+        })
 }
 
 fn split_loop_invariant_guards(
@@ -2323,95 +2369,4 @@ fn collect_defined_reference(reference: &gast::Reference, names: &mut Vec<gast::
     if !names.contains(&part.name) {
         names.push(part.name.clone());
     }
-}
-
-pub(super) fn statement_depends_on(
-    statement: &gast::Spanned<gast::Statement>,
-    names: &[gast::Name],
-) -> bool {
-    match &statement.node {
-        gast::Statement::Assignment { target, value } => {
-            reference_depends_on(target, names) || expression_depends_on(value, names)
-        }
-        gast::Statement::MultiAssignment { targets, call } => {
-            targets
-                .iter()
-                .any(|target| reference_depends_on(target, names))
-                || call_depends_on(call, names)
-        }
-        gast::Statement::Call(call) => call_depends_on(call, names),
-        gast::Statement::If(value) => {
-            value.branches.iter().any(|branch| {
-                condition_depends_on(&branch.condition, names)
-                    || branch
-                        .body
-                        .iter()
-                        .any(|statement| statement_depends_on(statement, names))
-            }) || value.else_body.as_ref().is_some_and(|body| {
-                body.iter()
-                    .any(|statement| statement_depends_on(statement, names))
-            })
-        }
-        gast::Statement::For(value) => {
-            expression_depends_on(&value.start, names)
-                || value
-                    .step
-                    .as_ref()
-                    .is_some_and(|step| expression_depends_on(step, names))
-                || expression_depends_on(&value.stop, names)
-                || value
-                    .body
-                    .iter()
-                    .any(|statement| statement_depends_on(statement, names))
-        }
-        gast::Statement::Limit(targets) => targets.iter().any(|target| match target {
-            gast::LimitTarget::SelfState => false,
-            gast::LimitTarget::Reference(reference) => reference_depends_on(reference, names),
-        }),
-        gast::Statement::Signal(_) => false,
-    }
-}
-
-fn condition_depends_on(condition: &gast::Condition, names: &[gast::Name]) -> bool {
-    match condition {
-        gast::Condition::Expression(expression) => expression_depends_on(expression, names),
-        gast::Condition::SignalCheck(check) => check
-            .fallback
-            .as_ref()
-            .is_some_and(|fallback| expression_depends_on(fallback, names)),
-    }
-}
-
-fn call_depends_on(call: &gast::FunctionCall, names: &[gast::Name]) -> bool {
-    call.arguments
-        .iter()
-        .any(|argument| expression_depends_on(argument, names))
-}
-
-/// Whether the expression reads any of `names`.
-///
-/// The reference-bearing nodes are answered here rather than left to the walk,
-/// because the name a reference carries is not an expression the walk can hand
-/// to a predicate; everything below such a node is reached through
-/// [`reference_depends_on`].
-pub(super) fn expression_depends_on(expression: &gast::Expression, names: &[gast::Name]) -> bool {
-    any_expression(expression, &mut |node| match node {
-        gast::Expression::Ref(reference) | gast::Expression::Neg(reference) => {
-            Some(reference_depends_on(reference, names))
-        }
-        gast::Expression::Size { array, dimension } => {
-            Some(reference_depends_on(array, names) || expression_depends_on(dimension, names))
-        }
-        _ => None,
-    })
-}
-
-fn reference_depends_on(reference: &gast::Reference, names: &[gast::Name]) -> bool {
-    reference_parts(reference).iter().any(|part| {
-        names.contains(&part.name)
-            || part
-                .subscripts
-                .iter()
-                .any(|subscript| expression_depends_on(subscript, names))
-    })
 }
