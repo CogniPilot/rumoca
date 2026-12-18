@@ -1324,6 +1324,8 @@ fn replay_view_axes<'program>(
             SolveTensorViewAxis::Span { origin, extent } => {
                 Ok(ProgramTensorViewAxis::Span { origin, extent })
             }
+            SolveTensorViewAxis::Window { start, extent } => register_at(registers, start)
+                .map(|start| ProgramTensorViewAxis::Window { start, extent }),
         })
         .collect()
 }

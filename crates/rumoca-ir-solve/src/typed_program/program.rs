@@ -144,6 +144,13 @@ pub enum ProgramTensorViewAxis<'program> {
     Index(ProgramRegister<'program>),
     /// One zero-based contiguous interval retained in the result.
     Span { origin: u32, extent: u32 },
+    /// `extent` contiguous elements from a runtime, one-based Modelica index,
+    /// retained in the result: XLA's `dynamic_slice` with a static size, but
+    /// a window past either end faults instead of being clamped.
+    Window {
+        start: ProgramRegister<'program>,
+        extent: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -151,6 +158,7 @@ pub enum ProgramTensorViewAxis<'program> {
 pub enum SolveTensorViewAxis {
     Index(SolveRegisterId),
     Span { origin: u32, extent: u32 },
+    Window { start: SolveRegisterId, extent: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

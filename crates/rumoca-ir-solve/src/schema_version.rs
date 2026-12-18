@@ -33,4 +33,6 @@
 /// 103 carries, on each pure-call owner, the declared owner whose body it
 /// is (`body_source`), so a replayed table shares an invocation's body as
 /// its construction did; replay checks the source is earlier and identical.
-pub const SOLVE_SCHEMA_VERSION: u16 = 103;
+/// 104 carries a tensor view axis whose start is a runtime Integer register
+/// (`SolveTensorViewAxis::Window`); a window past either end faults.
+pub const SOLVE_SCHEMA_VERSION: u16 = 104;

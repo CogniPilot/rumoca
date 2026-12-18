@@ -1651,6 +1651,14 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 SolveTensorViewAxis::Span { origin, .. } => {
                     Ok(ResolvedTensorViewAxis::Span { origin })
                 }
+                // Each retained element is then checked against its axis.
+                SolveTensorViewAxis::Window { start, .. } => {
+                    scalar_integer(self.read(start, provenance)?, provenance)?
+                        .checked_sub(1)
+                        .and_then(|origin| u32::try_from(origin).ok())
+                        .map(|origin| ResolvedTensorViewAxis::Span { origin })
+                        .ok_or(invalid_error("resolve aggregate view window", provenance))
+                }
             })
             .collect()
     }

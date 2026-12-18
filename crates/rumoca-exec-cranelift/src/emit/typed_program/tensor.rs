@@ -259,6 +259,32 @@ impl ProgramLowerer<'_, '_> {
                     retained_axis += 1;
                     self.builder.ins().iadd_imm(coordinate, i64::from(*origin))
                 }
+                solve::SolveTensorViewAxis::Window { start, extent } => {
+                    let starts = window_starts(aggregate_extent, *extent)?;
+                    let location = self.register(*start)?.clone();
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let one_based = self.load_scalar(&location, zero)?;
+                    let base = self.builder.ins().iadd_imm(one_based, -1);
+                    let nonnegative =
+                        self.builder
+                            .ins()
+                            .icmp_imm(IntCC::SignedGreaterThanOrEqual, base, 0);
+                    let below =
+                        self.builder
+                            .ins()
+                            .icmp_imm(IntCC::SignedLessThan, base, i64::from(starts));
+                    let axis_valid = self.builder.ins().band(nonnegative, below);
+                    valid = self.builder.ins().band(valid, axis_valid);
+                    super::super::native_fault::checked_index(
+                        self.module,
+                        self.builder,
+                        (axis_valid, one_based, starts),
+                        self.operation,
+                    )?;
+                    let coordinate = coordinate_at(self, output, output_dimensions, retained_axis)?;
+                    retained_axis += 1;
+                    self.builder.ins().iadd(base, coordinate)
+                }
             };
             source = self
                 .builder
@@ -763,4 +789,13 @@ fn coordinate_at(
             .ins()
             .urem_imm(coordinate, i64::from(extent))
     })
+}
+
+/// How many starts a window of `extent` has on an axis of `aggregate_extent`:
+/// valid one-based starts are 1 ..= aggregate_extent - extent + 1.
+fn window_starts(aggregate_extent: u32, extent: u32) -> Result<u32, CompileError> {
+    aggregate_extent
+        .checked_sub(extent)
+        .and_then(|room| room.checked_add(1))
+        .ok_or_else(|| CompileError::Backend("tensor view window exceeds its axis".into()))
 }

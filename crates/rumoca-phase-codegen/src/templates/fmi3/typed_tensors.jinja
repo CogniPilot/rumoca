@@ -214,7 +214,7 @@ offset+=({{ op.origin[i] }}+rest%{{ slice.dimensions[i] }})*{{ stride }}; rest/=
 {% for item in row_steps if item.step.kind == "store" and not item.edit and not item.consumed %}{{ copy("r" ~ item.step.destination, "r" ~ item.step.aggregate) }}{% endfor -%}
 {% if op.operation == "update_view" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
 {% if row_update %}{% for check in row_update.checks %}{{ bounds(check.index, check.extent) }}{% endfor %}{% endif -%}
-{% for axis in op.axes %}{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}{% endif %}{% endfor -%}
+{% for axis in op.axes %}{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}{% elif axis.window is defined %}{{ bounds(axis.window.start, shape[loop.index0] - axis.window.extent + 1) }}{% endif %}{% endfor -%}
 {% set fused = row_expression(row_update.value, ty) if row_update else none -%}
 for (size_t k=0; k<{{ count }}; ++k) { size_t rest=k; size_t offset=0; (void)rest;
 {% for i in range(op.axes|length)|reverse -%}
@@ -222,6 +222,8 @@ for (size_t k=0; k<{{ count }}; ++k) { size_t rest=k; size_t offset=0; (void)res
 {% set stride = shape[i+1:]|product -%}
 {% if axis.index is defined -%}
 offset+=(size_t)(r{{ axis.index }}[0]-1)*{{ stride }};
+{% elif axis.window is defined -%}
+offset+=((size_t)(r{{ axis.window.start }}[0]-1)+rest%{{ axis.window.extent }})*{{ stride }}; rest/={{ axis.window.extent }};
 {% else -%}
 offset+=({{ axis.span.origin }}+rest%{{ axis.span.extent }})*{{ stride }}; rest/={{ axis.span.extent }};
 {% endif -%}
