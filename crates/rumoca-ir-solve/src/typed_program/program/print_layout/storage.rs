@@ -11,10 +11,12 @@
 //! only through its operation's captures.
 
 use serde::Serialize;
-use serde_json::Value;
 
 use super::super::register_uses::RegisterUses;
-use super::super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
+use super::super::{
+    SolveOperation, SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation,
+    SolveValueType,
+};
 
 /// Whether the C reads a register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,8 +169,7 @@ impl StorageLayout {
     }
 }
 
-/// The program as its printer reads it: serialized operations, register types
-/// and slot types, plus the decisions already issued for it.
+/// The checked operations and placement facts of one program.
 pub(in crate::typed_program::program) struct StorageInputs<'a> {
     pub slots: &'a [SolveSlot],
     pub register_types: &'a [SolveValueType],
@@ -181,56 +182,26 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
 }
 
 impl StorageLayout {
-    pub(in crate::typed_program::program) fn of(
-        inputs: &StorageInputs<'_>,
-    ) -> Result<Self, serde_json::Error> {
-        let register_types: Vec<Value> = inputs
-            .register_types
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<_, _>>()?;
-        let slot_types: Vec<Value> = inputs
-            .slots
-            .iter()
-            .map(|slot| serde_json::to_value(slot.value_type()))
-            .collect::<Result<_, _>>()?;
-        let issued: Vec<Value> = inputs
-            .operations
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<_, _>>()?;
-        // The forms after constant-index accesses carry their direct offset.
-        let placed: Vec<Value> = issued
-            .iter()
-            .zip(inputs.static_offsets)
-            .map(|(issued, offset)| {
-                let mut issued = issued.clone();
-                if let (Some(offset), Some(operation)) =
-                    (offset, issued["operation"].as_object_mut())
-                {
-                    operation.insert("static_offset".to_owned(), Value::from(*offset));
-                }
-                issued
-            })
-            .collect();
+    pub(in crate::typed_program::program) fn of(inputs: &StorageInputs<'_>) -> Self {
+        let register_types = inputs.register_types;
         let printed = RegisterUses::printed(
             register_types.len(),
             inputs.operations,
             inputs.static_offsets,
         );
         let reads = Reads::of(&printed, inputs.operations.len());
-        let forward_to = forwards(&issued, &register_types, &slot_types, &reads.count);
+        let forward_to = forwards(inputs, &reads.count);
         let same_as = in_place(
-            &issued,
-            &register_types,
+            inputs.operations,
+            register_types,
             inputs.alias_of,
             &forward_to,
             &reads.count,
         );
-        let (unread, loaded_slots) = unread(&placed, &reads.count);
+        let (unread, loaded_slots) = unread(inputs.operations, &reads.count);
         let inline_of = inlines(&Inlining {
-            issued: &placed,
-            register_types: &register_types,
+            issued: inputs.operations,
+            register_types,
             reads: &reads,
             served: &|register: usize| {
                 inputs.alias_of.get(register).is_some_and(Option::is_some)
@@ -256,7 +227,7 @@ impl StorageLayout {
             })
             .collect();
         let fold_binder_local = fold_binder_local(inputs.operations);
-        Ok(Self {
+        Self {
             forward_to,
             same_as,
             unread,
@@ -268,34 +239,38 @@ impl StorageLayout {
             fold_transition_same_as,
             fold_transition_seeded,
             fold_binder_local,
-        })
+        }
     }
-}
-
-fn index(value: &Value) -> Option<usize> {
-    value.as_u64().and_then(|id| usize::try_from(id).ok())
 }
 
 /// Operations that compute element-wise into their destination and never
 /// fault (Integer results excepted, whose domain check can).
-const POINTWISE: [&str; 7] = [
-    "constant", "unary", "binary", "compare", "convert", "select", "fill",
-];
+fn pointwise_destination(operation: &SolveOperation) -> Option<SolveRegisterId> {
+    use SolveOperation as O;
+    match operation {
+        O::Constant { destination, .. }
+        | O::Unary { destination, .. }
+        | O::Binary { destination, .. }
+        | O::Compare { destination, .. }
+        | O::Convert { destination, .. }
+        | O::Select { destination, .. }
+        | O::Fill { destination, .. } => Some(*destination),
+        _ => None,
+    }
+}
 
-fn is_integer(value_type: &Value) -> bool {
-    value_type["scalar"]["kind"] == "integer"
+fn is_integer(value_type: &SolveValueType) -> bool {
+    matches!(value_type.element_type(), SolveScalarType::Integer(_))
 }
 
 /// A load, a store, or a pointwise operation with a non-Integer result.
-fn cannot_fault(operation: &Value, register_types: &[Value]) -> bool {
-    let kind = &operation["operation"];
-    if kind == "load" || kind == "store" {
-        return true;
-    }
-    let integer_result = index(&operation["destination"])
-        .and_then(|id| register_types.get(id))
-        .is_none_or(is_integer);
-    POINTWISE.iter().any(|pointwise| kind == *pointwise) && !integer_result
+fn cannot_fault(operation: &SolveOperation, register_types: &[SolveValueType]) -> bool {
+    matches!(
+        operation,
+        SolveOperation::Load { .. } | SolveOperation::Store { .. }
+    ) || pointwise_destination(operation)
+        .and_then(|id| register_types.get(id.index()))
+        .is_some_and(|ty| !is_integer(ty))
 }
 
 /// The registers the C reads, from the typed operations.
@@ -333,48 +308,41 @@ impl Reads {
 /// type; that slot is not loaded before the store, and nothing between the
 /// definition and the store stores it or may fault, so writing it early is
 /// unobservable (a non-Startup fault keeps earlier stores).
-fn forwards(
-    issued: &[Value],
-    register_types: &[Value],
-    slot_types: &[Value],
-    uses: &[usize],
-) -> Box<[Option<usize>]> {
+fn forwards(inputs: &StorageInputs<'_>, uses: &[usize]) -> Box<[Option<usize>]> {
+    let register_types = inputs.register_types;
+    let issued = inputs.operations;
     let mut forwards = vec![None; register_types.len()];
     for (store_index, store) in issued.iter().enumerate() {
-        let store = &store["operation"];
-        if store["operation"] != "store" {
+        let SolveOperation::Store { slot, source } = *store.operation() else {
+            continue;
+        };
+        let register = source.index();
+        let Some(value_type) = register_types.get(register) else {
+            continue;
+        };
+        let Some(target) = inputs.slots.get(slot.index()) else {
+            continue;
+        };
+        if uses[register] != 1 || target.value_type() != value_type || is_integer(value_type) {
             continue;
         }
-        let Some(register) = index(&store["source"]) else {
+        let earlier = &issued[..store_index];
+        let Some(definition) = earlier
+            .iter()
+            .position(|earlier| pointwise_destination(earlier.operation()) == Some(source))
+        else {
             continue;
         };
-        let slot = &store["slot"];
-        let (Some(slot_id), Some(value_type)) = (index(slot), register_types.get(register)) else {
-            continue;
-        };
-        let Some(slot_type) = slot_types.get(slot_id) else {
-            continue;
-        };
-        if uses[register] != 1 || slot_type != value_type || is_integer(value_type) {
-            continue;
-        }
-        let Some(definition) = issued[..store_index].iter().position(|earlier| {
-            earlier["operation"]["destination"].as_u64() == Some(register as u64)
-        }) else {
-            continue;
-        };
-        let defining = &issued[definition]["operation"];
-        let pointwise = POINTWISE.iter().any(|kind| defining["operation"] == *kind);
-        let loaded_before = issued[..store_index].iter().any(|earlier| {
-            earlier["operation"]["operation"] == "load" && earlier["operation"]["slot"] == *slot
+        let loaded_before = earlier.iter().any(|earlier| {
+            matches!(earlier.operation(), SolveOperation::Load { slot: read, .. } if *read == slot)
         });
-        let quiet_between = issued[definition + 1..store_index].iter().all(|later| {
-            let operation = &later["operation"];
-            let stores_slot = operation["operation"] == "store" && operation["slot"] == *slot;
-            !stores_slot && cannot_fault(operation, register_types)
+        let quiet_between = earlier[definition + 1..].iter().all(|later| {
+            let op = later.operation();
+            !matches!(op, SolveOperation::Store { slot: written, .. } if *written == slot)
+                && cannot_fault(op, register_types)
         });
-        if pointwise && !loaded_before && quiet_between && cannot_fault(defining, register_types) {
-            forwards[register] = Some(slot_id);
+        if !loaded_before && quiet_between {
+            forwards[register] = Some(slot.index());
         }
     }
     forwards.into_boxed_slice()
@@ -386,8 +354,8 @@ fn forwards(
 /// a chain of such updates. Registers are defined before use, so a chain
 /// cannot cycle.
 fn in_place(
-    issued: &[Value],
-    register_types: &[Value],
+    issued: &[SolveSpannedOperation],
+    register_types: &[SolveValueType],
     alias_of: &[Option<usize>],
     forward_to: &[Option<usize>],
     uses: &[usize],
@@ -396,16 +364,15 @@ fn in_place(
         |table: &[Option<usize>], register: usize| table.get(register).is_none_or(Option::is_none);
     let mut shared = vec![None; register_types.len()];
     for issued in issued {
-        let operation = &issued["operation"];
-        if operation["operation"] != "update_element" {
-            continue;
-        }
-        let (Some(destination), Some(aggregate)) = (
-            index(&operation["destination"]),
-            index(&operation["aggregate"]),
-        ) else {
+        let SolveOperation::UpdateElement {
+            destination,
+            aggregate,
+            ..
+        } = *issued.operation()
+        else {
             continue;
         };
+        let (destination, aggregate) = (destination.index(), aggregate.index());
         if uses.get(aggregate) == Some(&1)
             && unbound(alias_of, aggregate)
             && unbound(forward_to, aggregate)
@@ -427,12 +394,8 @@ fn in_place(
 }
 
 /// Which registers the C never reads, and which slots some load reads.
-fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) {
-    let loaded = placed
-        .iter()
-        .filter(|issued| issued["operation"]["operation"] == "load")
-        .filter_map(|issued| index(&issued["operation"]["slot"]))
-        .collect();
+fn unread(issued: &[SolveSpannedOperation], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) {
+    let mut loaded = Vec::new();
     let mut unread: Vec<ReadState> = uses
         .iter()
         .map(|count| {
@@ -443,16 +406,18 @@ fn unread(placed: &[Value], uses: &[usize]) -> (Box<[ReadState]>, Box<[usize]>) 
             }
         })
         .collect();
-    for issued in placed {
-        let operation = &issued["operation"];
-        if operation["operation"] == "constant"
-            && let Some(register) = index(&operation["destination"])
-            && uses.get(register) == Some(&0)
-        {
-            unread[register] = ReadState::Dead;
+    for issued in issued {
+        match *issued.operation() {
+            SolveOperation::Load { slot, .. } => loaded.push(slot.index()),
+            SolveOperation::Constant { destination, .. }
+                if uses.get(destination.index()) == Some(&0) =>
+            {
+                unread[destination.index()] = ReadState::Dead;
+            }
+            _ => {}
         }
     }
-    (unread.into_boxed_slice(), loaded)
+    (unread.into_boxed_slice(), loaded.into_boxed_slice())
 }
 
 /// Per operation: for a fold, whether each carried output is written in

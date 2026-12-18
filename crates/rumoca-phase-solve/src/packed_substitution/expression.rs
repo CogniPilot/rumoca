@@ -1,11 +1,10 @@
 //! Exact scalar terms used only while checking the packed schedule.
 
-use std::collections::HashMap;
-
 use rumoca_ir_solve::{
     SolveBinaryOperator as Binary, SolveCompareOperator as Compare, SolveScalarType,
     fold_integer_compare, fold_scalar_binary, fold_scalar_unary,
 };
+use rustc_hash::FxHashMap;
 
 mod host_arithmetic;
 pub(super) use host_arithmetic::HostArithmetic;
@@ -32,20 +31,22 @@ enum Term {
 
 pub(super) struct Expressions {
     terms: Vec<Term>,
-    indices: HashMap<Term, Cell>,
+    indices: FxHashMap<Term, Cell>,
+    select_integer_bounds: FxHashMap<Cell, (i64, i64)>,
     remaining: usize,
     arithmetic_guards: bool,
-    resolved: HashMap<(Cell, Cell, bool), Cell>,
+    resolved: FxHashMap<(Cell, Cell, bool), Cell>,
 }
 
 impl Expressions {
     pub(super) fn new(work: usize) -> Self {
         Self {
             terms: Vec::new(),
-            indices: HashMap::new(),
+            indices: FxHashMap::default(),
+            select_integer_bounds: FxHashMap::default(),
             remaining: work,
             arithmetic_guards: false,
-            resolved: HashMap::new(),
+            resolved: FxHashMap::default(),
         }
     }
 
@@ -61,10 +62,21 @@ impl Expressions {
     }
 
     fn intern(&mut self, term: Term) -> Cell {
-        *self.indices.entry(term).or_insert_with(|| {
+        let next = self.terms.len();
+        let cell = *self.indices.entry(term).or_insert(next);
+        if cell == next {
+            // A select's immutable arms are already issued. Record the range
+            // here so later subtractions do not walk the same shared history.
+            if let Term::Select(_, yes, no) = term
+                && let Some((yes_min, yes_max)) = self.integer_bounds(yes)
+                && let Some((no_min, no_max)) = self.integer_bounds(no)
+            {
+                self.select_integer_bounds
+                    .insert(cell, (yes_min.min(no_min), yes_max.max(no_max)));
+            }
             self.terms.push(term);
-            self.terms.len() - 1
-        })
+        }
+        cell
     }
 
     pub(super) fn real(&mut self, bits: u64) -> Cell {
@@ -233,11 +245,7 @@ impl Expressions {
         match self.terms[value] {
             Term::Integer(value) => Some((value, value)),
             Term::IntegerSubtract(_, _, minimum, maximum) => Some((minimum, maximum)),
-            Term::Select(_, yes, no) => {
-                let (a, b) = self.integer_bounds(yes)?;
-                let (c, d) = self.integer_bounds(no)?;
-                Some((a.min(c), b.max(d)))
-            }
+            Term::Select(..) => self.select_integer_bounds.get(&value).copied(),
             _ => None,
         }
     }
@@ -311,6 +319,13 @@ impl Expressions {
         taken: bool,
         depth: usize,
     ) -> Option<Cell> {
+        // Interning assigns each term an index after all its operands. An
+        // older term cannot contain this condition, and its unchanged
+        // operands already have their canonical form. Compound guard
+        // implications still run separately in `assume`.
+        if value < condition {
+            return Some(value);
+        }
         if self.arithmetic_guards {
             if let Some(&result) = self.resolved.get(&(value, condition, taken)) {
                 return Some(result);

@@ -12,7 +12,6 @@ pub use call_paths::{
     prepare_device_packed_gathers, prepare_packed_call_paths,
 };
 mod cholesky;
-pub use cholesky::BlockedCholeskySolve;
 mod expression;
 mod loop_program;
 pub use loop_program::LoopProgram;

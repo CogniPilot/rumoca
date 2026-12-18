@@ -155,6 +155,10 @@ impl Expansion<'_> {
                 Box::new(self.predicate(left, indices)?),
                 Box::new(self.predicate(right, indices)?),
             )),
+            Predicate::Or(left, right) => Some(Predicate::Or(
+                Box::new(self.predicate(left, indices)?),
+                Box::new(self.predicate(right, indices)?),
+            )),
         }
     }
 }

@@ -270,7 +270,7 @@ pub(super) fn construct_group(
             identity: member.identity,
             inputs: pending.inputs,
             outputs: pending.outputs,
-            body,
+            body: Arc::new(body),
             directional: None,
             provenance: member.provenance,
         });
@@ -446,16 +446,19 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
 pub struct SpecializedFrames<'a> {
     table: &'a crate::SolvePureCallTable,
     frames: Box<[u64]>,
+    forms: crate::SolvePureCallForms,
 }
 
 impl<'a> SpecializedFrames<'a> {
     pub fn from_linked_owners(
         table: &'a crate::SolvePureCallTable,
         frames: Vec<u64>,
+        forms: crate::SolvePureCallForms,
     ) -> Option<Self> {
         (frames.len() == table.owners().len()).then_some(Self {
             table,
             frames: frames.into_boxed_slice(),
+            forms,
         })
     }
 }
@@ -463,7 +466,10 @@ impl<'a> SpecializedFrames<'a> {
 #[derive(Clone, Copy)]
 enum FrameUnits<'a> {
     Cells,
-    HostBytes(&'a [u64]),
+    HostBytes {
+        specialized: &'a [u64],
+        forms: crate::SolvePureCallForms,
+    },
 }
 
 impl TypedProgram {
@@ -518,7 +524,7 @@ impl crate::SolvePureCallTable {
             .unwrap_or(0)
     }
 
-    /// Maximum typed host workspace for either primal or directional calls.
+    /// Maximum typed host workspace for the linked call forms.
     /// On failure the returned span names the owner whose workspace could
     /// not be bounded.
     pub fn host_workspace_bytes(
@@ -534,7 +540,10 @@ impl crate::SolvePureCallTable {
             let bytes = self
                 .reservation(
                     owner.id(),
-                    FrameUnits::HostBytes(&specialized.frames),
+                    FrameUnits::HostBytes {
+                        specialized: &specialized.frames,
+                        forms: specialized.forms,
+                    },
                     &mut memo,
                 )
                 .and_then(|length| usize::try_from(length).ok())
@@ -559,7 +568,7 @@ impl crate::SolvePureCallTable {
             Some(group) => {
                 let frame = match units {
                     FrameUnits::Cells => group.frame_cells(),
-                    FrameUnits::HostBytes(_) => self.max_host_member_frame(&group, units)?,
+                    FrameUnits::HostBytes { .. } => self.max_host_member_frame(&group, units)?,
                 };
                 let outside = self.outside_reservation(&group, units, memo)?;
                 u64::from(group.depth_limit())
@@ -593,12 +602,16 @@ impl crate::SolvePureCallTable {
         let owner = self.owner(id)?;
         match units {
             FrameUnits::Cells => Some(program_cells(owner.body())),
-            FrameUnits::HostBytes(specialized_frames) => {
+            FrameUnits::HostBytes { specialized, forms } => {
                 let primal = owner.body().host_workspace_bytes()?;
-                let directional = owner
-                    .directional()
-                    .map_or(Some(0), |owner| owner.body().host_workspace_bytes())?;
-                let specialized = *specialized_frames.get(id.index() as usize)?;
+                let directional = if forms == crate::SolvePureCallForms::PrimalAndDirectional {
+                    owner
+                        .directional()
+                        .map_or(Some(0), |owner| owner.body().host_workspace_bytes())?
+                } else {
+                    0
+                };
+                let specialized = *specialized.get(id.index() as usize)?;
                 Some(primal.max(directional).max(specialized))
             }
         }
@@ -631,8 +644,13 @@ impl crate::SolvePureCallTable {
         units: FrameUnits<'_>,
     ) -> Option<Vec<SolvePureCallOwnerId>> {
         let mut callees = self.callees(id)?;
-        if matches!(units, FrameUnits::HostBytes(_))
-            && let Some(owner) = self.owner(id)?.directional()
+        if matches!(
+            units,
+            FrameUnits::HostBytes {
+                forms: crate::SolvePureCallForms::PrimalAndDirectional,
+                ..
+            }
+        ) && let Some(owner) = self.owner(id)?.directional()
         {
             visit_calls(owner.body(), &mut |callee| callees.push(callee));
         }

@@ -64,6 +64,18 @@ pub struct LoweredSolvePackage {
     pub warnings: Vec<SolveLoweringWarning>,
 }
 
+impl LoweredSolvePackage {
+    /// Prepare the executable artifacts of this exact problem and its call table.
+    pub fn executable_artifacts(&self) -> Result<solve::SolveArtifacts, LowerError> {
+        rumoca_eval_solve::artifacts::lower_solve_artifacts_with_calls(
+            &self.problem,
+            &self.pure_calls,
+            solve::MassMatrix::Identity,
+        )
+        .map_err(LowerError::from)
+    }
+}
+
 /// A construction Solve lowering accepts with a known deviation from the
 /// specification, located at its source.
 #[derive(Clone, Debug, PartialEq, Eq)]

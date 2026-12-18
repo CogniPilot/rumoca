@@ -27,12 +27,14 @@ pub(super) fn register_native_call<'dae>(
         .into_iter()
         .map(solve::SolvePureCallOutput::result)
         .collect();
+    let declaration = function.declaration().span();
     let owner = table.add_owner(
         identity,
         inputs,
         outputs,
-        provenance,
+        solve::SolvePureCallProvenance::declared(provenance, declaration),
         |builder, inputs, outputs| {
+            let provenance = declaration;
             let mut parameters = HashMap::new();
             for ((parameter, value_type), range) in function
                 .parameters()

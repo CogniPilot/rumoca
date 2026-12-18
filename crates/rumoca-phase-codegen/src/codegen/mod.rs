@@ -60,6 +60,7 @@ mod native_range_render_tests;
 mod native_scalar_laziness_tests;
 #[cfg(test)]
 mod native_start_render_tests;
+mod ordered_render;
 mod pure_call_families;
 mod real_extremum;
 mod render_expr;
@@ -948,6 +949,10 @@ fn configure_environment(env: &mut Environment<'static>) {
 /// Filters, and the helpers for target-local emitted symbols.
 fn register_filters_and_symbols(env: &mut Environment<'static>) {
     register_template_filters(env);
+    env.add_function(
+        "render_items_in_order",
+        ordered_render::render_items_in_order,
+    );
     env.add_function(
         "inline_conditional_layout",
         event_conditional_regions::inline_conditional_layout,

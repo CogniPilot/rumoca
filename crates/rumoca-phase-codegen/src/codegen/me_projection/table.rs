@@ -31,6 +31,10 @@ pub(super) struct FunctionFamily<K> {
 }
 
 impl<K: Ord> FunctionFamily<K> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.programs.is_empty()
+    }
+
     /// The function index of `key`, emitting `build`'s program on first use.
     pub(super) fn intern(
         &mut self,

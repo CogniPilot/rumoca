@@ -16,11 +16,29 @@ pub(super) struct ConstantTables {
 
 impl ConstantTables {
     pub(super) fn of(program: &TypedProgram) -> Self {
+        const MIN_TABLE_CELLS: usize = 16;
+        if program
+            .register_types()
+            .iter()
+            .all(|value_type| value_type.scalar_count() < MIN_TABLE_CELLS as u32)
+        {
+            return Self::default();
+        }
         let operations = program.operations();
         let count = program.register_types().len();
+        let literals = program.literals_before(operations.len());
+        let candidates = literals.iter().enumerate().filter_map(|(id, literal)| {
+            let Some(Literal::Table(values)) = literal else {
+                return None;
+            };
+            (values.len() >= MIN_TABLE_CELLS).then_some((id, values))
+        });
+        let mut candidates = candidates.peekable();
+        if candidates.peek().is_none() {
+            return Self::default();
+        }
         let mut readers = vec![0; count];
         let mut immutable = vec![true; count];
-        let literals = program.literals_before(operations.len());
         for issued in operations {
             let op = issued.operation();
             op.visit_input_registers(|register| {
@@ -32,12 +50,8 @@ impl ConstantTables {
         let mut plan = Self::default();
         // Larger packed arrays with readers that only borrow them need no
         // live frame cells. Keep immutable data private to the declaring body.
-        for (id, literal) in literals.iter().enumerate() {
-            if immutable[id]
-                && readers[id] > 0
-                && let Some(Literal::Table(values)) = literal
-                && values.len() >= 16
-            {
+        for (id, values) in candidates {
+            if immutable[id] && readers[id] > 0 {
                 plan.values.insert(id, values.as_ref().into());
             }
         }

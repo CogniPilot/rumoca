@@ -20,7 +20,7 @@ use rumoca_ir_solve::{
 };
 use serde::Serialize;
 
-use super::{StagedCallOutput, final_output, last_producer, sole_store_reader};
+use super::{StagedCallOutput, final_output, last_producer};
 
 /// A temporary update chain whose last element update can use the same
 /// buffer as its earlier updates when the output is a bound private array.
@@ -360,7 +360,7 @@ fn private_transition(parent: &TypedProgram, ordinal: usize) -> Option<(usize, u
             continue;
         };
         if store <= operation
-            || !sole_store_reader(body, source)
+            || body.register_sole_read(source) != Some(store)
             || !private_tail(body, operation, source)
         {
             continue;

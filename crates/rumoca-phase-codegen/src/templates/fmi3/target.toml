@@ -128,16 +128,16 @@ template = "typed_functions.jinja"
 name = "fmi-typed-functions.jinja"
 
 [[partials]]
+template = "owner_definition.c.jinja"
+name = "fmi-owner-definition.c.jinja"
+
+[[partials]]
 template = "loop_program.c.jinja"
 name = "fmi-loop-program.c.jinja"
 
 [[partials]]
 template = "packed_symmetric_product.c.jinja"
 name = "fmi-packed-symmetric-product.c.jinja"
-
-[[partials]]
-template = "blocked_cholesky.c.jinja"
-name = "fmi-blocked-cholesky.c.jinja"
 
 [[partials]]
 template = "panel_cholesky.c.jinja"

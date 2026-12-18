@@ -77,8 +77,7 @@ pub fn finish_fmi_component(
     let inputs = lowered
         .prepared_dae()
         .inspect(|view| lower_variables(view, &lowered.input_initializations))?;
-    let solve = lowered.into_model();
-    FmiComponent::construct(solve, inputs).map_err(Into::into)
+    FmiComponent::construct_validated(lowered.into_validated_model(), inputs).map_err(Into::into)
 }
 
 /// As [`finish_fmi_component`], with the DAE mode of fmi-ls-dae: lowered

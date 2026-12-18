@@ -105,7 +105,7 @@ pub(super) fn load_source_roots_into_session(
             .with_context(|| format!("Load source root: {}", source_root.display()))?;
         let source_root_path = source_root.to_string_lossy();
         let source_root_key = source_root_source_set_key(source_root_path.as_ref());
-        session.replace_parsed_source_set(
+        session.replace_in_memory_source_set(
             &source_root_key,
             SourceRootKind::External,
             parsed.documents,

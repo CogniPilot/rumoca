@@ -110,7 +110,7 @@ fn live_workspace_source_root_edits_mark_and_clear_session_owned_refresh_state()
         let parsed = parse_source_root_with_cache(&workspace_root).expect("parse workspace root");
         let service = new_test_service();
         let server = service.inner();
-        server.session.write().await.replace_parsed_source_set(
+        server.session.write().await.replace_in_memory_source_set(
             &source_set_id,
             SourceRootKind::Workspace,
             parsed.documents,
@@ -216,7 +216,7 @@ fn subtree_workspace_refresh_before_compile_does_not_reparse_missing_root() {
         let parsed = parse_source_root_with_cache(&workspace_root).expect("parse workspace root");
         let service = new_test_service();
         let server = service.inner();
-        server.session.write().await.replace_parsed_source_set(
+        server.session.write().await.replace_in_memory_source_set(
             &source_set_id,
             SourceRootKind::Workspace,
             parsed.documents,

@@ -1,32 +1,47 @@
-//! Moved with the pass from the C printer, whose JSON programs they build.
-
-use serde_json::{Value, json};
+use rumoca_core::{BytePos, SourceId, Span};
 
 use super::{Inlining, ReadState, Reads, inlines_counted};
+use crate::typed_program::program::{
+    SolveBinaryOperator, SolveCompareOperator, SolveConversionOperator, SolveOperation,
+    SolveProgramRegion, SolveRegisterId, SolveSlotId, SolveSpannedOperation, TypedProgram,
+};
+use crate::{
+    SolveArithmeticProfile, SolvePureCallOwnerId, SolveScalarType, SolveSlotAccess,
+    SolveStorageClass, SolveValue, SolveValueType,
+};
 
-fn span(start: u64) -> Value {
-    json!({ "source": "1", "start": start, "end": start + 1 })
+fn span(start: usize) -> Span {
+    Span::new(SourceId(1), BytePos(start), BytePos(start + 1))
 }
 
-fn real() -> Value {
-    json!({ "scalar": { "kind": "real" }, "dimensions": [] })
+fn real() -> SolveValueType {
+    SolveValueType::scalar(SolveScalarType::real(SolveArithmeticProfile::BINARY64))
 }
 
-/// A serialized program over `types.len()` registers, every register read.
+fn integer() -> SolveValueType {
+    SolveValueType::scalar(SolveScalarType::integer(SolveArithmeticProfile::BINARY64))
+}
+
+/// The local inputs of inlining, before any register is marked unread.
 struct Program {
-    issued: Vec<Value>,
-    types: Vec<Value>,
+    issued: Vec<SolveSpannedOperation>,
+    types: Vec<SolveValueType>,
     /// Registers already computed straight into a slot.
     forward_to: Vec<Option<usize>>,
 }
 
 /// A program whose operations carry the provenance `span(start)`.
-fn program(types: Vec<Value>, operations: Vec<(Value, u64)>) -> Program {
+fn program(types: Vec<SolveValueType>, operations: Vec<(SolveOperation, usize)>) -> Program {
     let count = types.len();
     Program {
         issued: operations
             .into_iter()
-            .map(|(operation, start)| json!({ "operation": operation, "provenance": span(start) }))
+            .map(|(operation, start)| SolveSpannedOperation {
+                operation,
+                provenance: span(start),
+                fold_homes: None,
+                row_contraction: None,
+            })
             .collect(),
         types,
         forward_to: vec![None; count],
@@ -41,20 +56,11 @@ fn reads(p: &Program) -> Reads {
         .issued
         .iter()
         .map(|issued| {
-            let operation = &issued["operation"];
-            let mut operands: Vec<usize> = ["operand", "lhs", "rhs", "source"]
-                .iter()
-                .filter_map(|field| operation[*field].as_u64())
-                .chain(
-                    operation["captures"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_u64),
-                )
-                .map(|register| usize::try_from(register).unwrap())
-                .collect();
-            operands.iter().for_each(|register| count[*register] += 1);
+            let mut operands = Vec::new();
+            issued.operation().visit_input_registers(|register| {
+                count[register.index()] += 1;
+                operands.push(register.index());
+            });
             operands.sort_unstable();
             operands.dedup();
             operands
@@ -86,16 +92,27 @@ fn inlined(p: &Program) -> Vec<bool> {
     inlined_counted(p, &mut 0)
 }
 
-fn load(destination: u64, slot: u64) -> Value {
-    json!({ "operation": "load", "destination": destination, "slot": slot })
+fn load(destination: u32, slot: u32) -> SolveOperation {
+    SolveOperation::Load {
+        destination: SolveRegisterId(destination),
+        slot: SolveSlotId(slot),
+    }
 }
 
-fn add(destination: u64, lhs: u64, rhs: u64) -> Value {
-    json!({ "operation": "binary", "operator": "add", "destination": destination, "lhs": lhs, "rhs": rhs })
+fn add(destination: u32, lhs: u32, rhs: u32) -> SolveOperation {
+    SolveOperation::Binary {
+        destination: SolveRegisterId(destination),
+        operator: SolveBinaryOperator::Add,
+        lhs: SolveRegisterId(lhs),
+        rhs: SolveRegisterId(rhs),
+    }
 }
 
-fn store(slot: u64, source: u64) -> Value {
-    json!({ "operation": "store", "slot": slot, "source": source })
+fn store(slot: u32, source: u32) -> SolveOperation {
+    SolveOperation::Store {
+        slot: SolveSlotId(slot),
+        source: SolveRegisterId(source),
+    }
 }
 
 #[test]
@@ -139,12 +156,25 @@ fn a_store_between_definition_and_use_is_a_barrier() {
 #[test]
 fn a_call_compare_or_integer_operation_between_is_a_barrier() {
     for between in [
-        json!({ "operation": "call", "owner": 0, "arguments": [], "destinations": [] }),
-        json!({ "operation": "compare", "operator": "less", "destination": 3, "lhs": 3, "rhs": 3 }),
-        json!({ "operation": "binary", "operator": "add", "destination": 3, "lhs": 3, "rhs": 3 }),
+        SolveOperation::Call {
+            assertion_forwarding: Box::new([]),
+            owner: SolvePureCallOwnerId::from_index(0),
+            arguments: Box::new([]),
+            destinations: Box::new([]),
+            state_arguments: Box::new([]),
+            state_destinations: Box::new([]),
+            runtime_arguments: Box::new([]),
+            runtime_destinations: Box::new([]),
+        },
+        SolveOperation::Compare {
+            operator: SolveCompareOperator::Less,
+            destination: SolveRegisterId(3),
+            lhs: SolveRegisterId(3),
+            rhs: SolveRegisterId(3),
+        },
+        add(3, 3, 3),
     ] {
-        let mut types = vec![real(), real(), real()];
-        types.push(json!({ "scalar": { "kind": "integer" }, "dimensions": [] }));
+        let types = vec![real(), real(), real(), integer()];
         let p = program(
             types,
             vec![
@@ -160,12 +190,54 @@ fn a_call_compare_or_integer_operation_between_is_a_barrier() {
 
 #[test]
 fn a_use_inside_a_region_keeps_the_value_materialized() {
+    let body = TypedProgram::construct(SolveArithmeticProfile::BINARY64, |builder| {
+        let input = builder.declare_slot(
+            real(),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let output = builder.declare_slot(
+            real(),
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            span(1),
+        )?;
+        let read = builder.load(input, span(1))?;
+        builder.store(output, read, span(1))
+    })
+    .unwrap();
+    let region = SolveProgramRegion {
+        inputs: Box::new([real()]),
+        outputs: Box::new([real()]),
+        body,
+        provenance: span(1),
+        broadcast_input: Some(0),
+    };
     let p = program(
-        vec![real(), real()],
+        vec![
+            real(),
+            real(),
+            SolveValueType::scalar(SolveScalarType::Boolean),
+        ],
         vec![
             (load(0, 0), 1),
             (
-                json!({ "operation": "conditional", "captures": [0], "destinations": [1] }),
+                SolveOperation::Constant {
+                    destination: SolveRegisterId(2),
+                    value: SolveValue::boolean(true),
+                },
+                1,
+            ),
+            (
+                SolveOperation::Conditional {
+                    condition: SolveRegisterId(2),
+                    captures: Box::new([SolveRegisterId(0)]),
+                    destinations: Box::new([SolveRegisterId(1)]),
+                    if_true: Box::new(region.clone()),
+                    else_ifs: Box::new([]),
+                    otherwise: Box::new(region),
+                },
                 1,
             ),
         ],
@@ -209,7 +281,7 @@ fn expansion_stops_at_the_depth_bound() {
 
 /// Regression for the analysis cost: two shared leaves, then `n`
 /// independent Real adds each read once by its own store.
-fn independent_adds(n: u64) -> (Program, usize) {
+fn independent_adds(n: u32) -> (Program, usize) {
     let mut operations = vec![(load(0, 0), 1), (load(1, 1), 1)];
     operations.extend((0..n).map(|i| (add(2 + i, 0, 1), 1)));
     operations.extend((0..n).map(|i| (store(10 + i, 2 + i), 1)));
@@ -276,14 +348,15 @@ fn served_or_integer_registers_are_never_inlined() {
         "a forwarded register is computed into its slot"
     );
     let p = program(
-        vec![
-            json!({ "scalar": { "kind": "integer" }, "dimensions": [] }),
-            real(),
-        ],
+        vec![integer(), real()],
         vec![
             (load(0, 0), 1),
             (
-                json!({ "operation": "convert", "operator": "integer_to_real", "destination": 1, "operand": 0 }),
+                SolveOperation::Convert {
+                    operator: SolveConversionOperator::IntegerToReal,
+                    destination: SolveRegisterId(1),
+                    operand: SolveRegisterId(0),
+                },
                 1,
             ),
             (store(2, 1), 1),

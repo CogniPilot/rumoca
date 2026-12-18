@@ -31,7 +31,7 @@ use super::{
 /// roots the chain, and the chain's update results, first to last. Each
 /// link updates one element of the previous one, and the output's one
 /// store writes the last.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SolveFoldHome {
     root: SolveRegisterId,
     registers: Box<[SolveRegisterId]>,

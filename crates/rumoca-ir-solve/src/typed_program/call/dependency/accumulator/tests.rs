@@ -11,7 +11,10 @@ fn point(input: usize, coordinate: i64) -> SolveCallDependency {
 
 /// Ordered distinct relations the sequence places on one leaf; empty when a
 /// whole-input cover dominates it.
-fn leaf_relations(sequence: &[SolveCallDependency], leaf: usize) -> Option<Vec<Coordinates>> {
+fn leaf_relations(
+    sequence: &[SolveCallDependency],
+    leaf: usize,
+) -> Option<Vec<CoordinateRelation>> {
     let covering = || {
         sequence
             .iter()
@@ -20,7 +23,7 @@ fn leaf_relations(sequence: &[SolveCallDependency], leaf: usize) -> Option<Vec<C
     if covering().any(SolveCallDependency::is_whole_input) {
         return None;
     }
-    let mut relations: Vec<Coordinates> = Vec::new();
+    let mut relations = Vec::new();
     for coordinates in covering().filter_map(|value| value.coordinates.clone()) {
         if !relations.contains(&coordinates) {
             relations.push(coordinates);
@@ -37,9 +40,9 @@ fn expected(sequence: &[SolveCallDependency]) -> Vec<SolveCallDependency> {
     let leaves: BTreeSet<_> = sequence.iter().flat_map(|value| value.inputs()).collect();
     let mut output: Vec<SolveCallDependency> = Vec::new();
     // (first leaf, leaf count, relations) of the open exact group.
-    let mut group: Option<(usize, usize, Vec<Coordinates>)> = None;
+    let mut group: Option<(usize, usize, Vec<CoordinateRelation>)> = None;
     let flush =
-        |group: &mut Option<(usize, usize, Vec<Coordinates>)>,
+        |group: &mut Option<(usize, usize, Vec<CoordinateRelation>)>,
          output: &mut Vec<SolveCallDependency>| {
             if let Some((start, count, relations)) = group.take() {
                 output.extend(relations.into_iter().map(|relation| {
@@ -131,7 +134,7 @@ fn coordinate_identity_includes_rank_free_dimensions_and_affine_coefficients() {
         dependencies
             .finish()
             .into_iter()
-            .map(|value| value.coordinates.unwrap())
+            .map(|value| (*value.coordinates.unwrap()).clone())
             .collect::<Vec<_>>(),
         variants,
     );
@@ -144,6 +147,10 @@ fn adjacent_and_overlapping_whole_inputs_merge_into_maximal_runs() {
         dependencies.insert(SolveCallDependency::whole(input));
     }
     dependencies.insert(SolveCallDependency::whole_run(9, 13));
+    assert!(dependencies.covers(4..6));
+    assert!(dependencies.covers(9..13));
+    assert!(!dependencies.covers(4..10));
+    assert!(dependencies.covers(7..7));
     assert_eq!(
         dependencies.finish(),
         vec![
@@ -215,23 +222,26 @@ fn a_leaf_saturates_past_its_term_mass_without_charging_duplicates_or_its_neighb
         dependencies.insert(heavy(1, 2, seed));
     }
     assert!(dependencies.whole.is_empty());
-    assert_eq!(dependencies.terms[&1], 2048);
-    assert_eq!(dependencies.exact[&1].len(), 64);
+    assert_eq!(dependencies.exact[&1].terms, 2048);
+    assert_eq!(dependencies.exact[&1].coordinates.iter().count(), 64);
     // One more relation over 0..3 saturates leaf 1 only: it becomes a whole
     // run that absorbs its relations, and leaves 0 and 2 keep the relation
     // exactly.
     dependencies.insert(heavy(0, 3, 64));
     assert_eq!(dependencies.whole, BTreeMap::from([(1, 2)]));
     assert!(!dependencies.exact.contains_key(&1));
-    assert!(!dependencies.terms.contains_key(&1));
     let relation = Coordinates::with_terms(64, 1, 1, 0, 32);
     for leaf in [0, 2] {
         assert_eq!(
-            dependencies.exact[&leaf].iter().collect::<Vec<_>>(),
+            dependencies.exact[&leaf]
+                .coordinates
+                .iter()
+                .map(|relation| &**relation)
+                .collect::<Vec<_>>(),
             vec![&relation],
             "leaf {leaf}"
         );
-        assert_eq!(dependencies.terms[&leaf], 32);
+        assert_eq!(dependencies.exact[&leaf].terms, 32);
     }
     let summary = dependencies.finish();
     assert!(
@@ -256,6 +266,6 @@ fn zero_term_points_never_charge_the_leaf_budget() {
         dependencies.insert(point(0, coordinate));
     }
     assert!(dependencies.whole.is_empty());
-    assert_eq!(dependencies.exact[&0].len(), 5000);
-    assert_eq!(dependencies.terms[&0], 0);
+    assert_eq!(dependencies.exact[&0].coordinates.iter().count(), 5000);
+    assert_eq!(dependencies.exact[&0].terms, 0);
 }

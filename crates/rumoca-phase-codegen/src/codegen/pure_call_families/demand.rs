@@ -1,5 +1,5 @@
 //! Link the FMI typed entries for the output sets read by scalar and typed callers.
-use super::{CodegenError, Json, PureCallFamilies, owner_json, route_calls};
+use super::{CodegenError, Json, PureCallFamilies, owner_entry_json, route_calls};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
@@ -101,6 +101,7 @@ struct ScalarDemands<'a> {
     symbols: &'a [u32],
     fixed: &'a BTreeMap<usize, bool>,
     packed: &'a PackedCallPaths,
+    emit_directional: bool,
 }
 
 impl SolveVisitor for ScalarDemands<'_> {
@@ -113,7 +114,10 @@ impl SolveVisitor for ScalarDemands<'_> {
     ) -> Result<(), Infallible> {
         let demands = status_call_demands::scalar_demands(ops);
         let booleans = solve::ScalarBooleanCall::with_demands(ops, &demands);
-        self.values.extend(demands.values().map(|call| {
+        let admitted = demands
+            .values()
+            .filter(|call| self.emit_directional || !call.directional);
+        self.values.extend(admitted.map(|call| {
             (
                 call.owner.index() as usize,
                 call.directional,
@@ -122,6 +126,9 @@ impl SolveVisitor for ScalarDemands<'_> {
             )
         }));
         for call in booleans.values() {
+            if call.directional() && !self.emit_directional {
+                continue;
+            }
             let Some(&family) = self.symbols.get(call.owner().index() as usize) else {
                 continue;
             };
@@ -177,32 +184,51 @@ impl PureCallFamilies {
         table: &solve::SolvePureCallTable,
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
+        emit_directional: bool,
     ) -> Result<Self, CodegenError> {
-        Self::for_model_with_booleans(
-            table,
-            problem,
-            artifacts,
-            &BTreeMap::new(),
-            Default::default(),
-            PreparedCalls::default(),
-        )
-        .map(|(families, _)| families)
+        Self::new_for_forms(table, emit_directional)?
+            .link_model_calls(
+                table,
+                problem,
+                artifacts,
+                &BTreeMap::new(),
+                Default::default(),
+                PreparedCalls::default(),
+            )
+            .map(|(families, _)| families)
     }
 
     pub(in crate::codegen) fn for_fmi_model<'table>(
         component: &'table solve::fmi::FmiCCodegenView,
         fixed: &BTreeMap<usize, bool>,
+        emit_directional: bool,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
         let table = component.pure_calls();
         let portable = component.device_arithmetic() == solve::SolveDeviceArithmetic::Portable;
-        let grouped_prefix = portable
-            .then(|| rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table));
-        let packed = component.target_profile().map(|target| {
-            prepare_packed_call_paths(table, component.problem(), component.artifacts(), target)
-        });
-        let deferred =
-            rumoca_phase_solve::deferred_carries::prepare_deferred_carries(table, packed.as_ref());
-        Self::for_model_with_booleans(
+        // The family views and target proofs read the same immutable owner
+        // table. Link their results only after both are prepared.
+        let (families, (grouped_prefix, packed, deferred)) = rayon::join(
+            || Self::new_for_forms(table, emit_directional),
+            || {
+                let grouped_prefix = portable.then(|| {
+                    rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table)
+                });
+                let packed = component.target_profile().map(|target| {
+                    prepare_packed_call_paths(
+                        table,
+                        component.problem(),
+                        component.artifacts(),
+                        target,
+                    )
+                });
+                let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(
+                    table,
+                    packed.as_ref(),
+                );
+                (grouped_prefix, packed, deferred)
+            },
+        );
+        families?.link_model_calls(
             table,
             component.problem(),
             component.artifacts(),
@@ -217,7 +243,8 @@ impl PureCallFamilies {
         )
     }
 
-    fn for_model_with_booleans<'table>(
+    fn link_model_calls<'table>(
+        mut self,
         table: &'table solve::SolvePureCallTable,
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
@@ -225,21 +252,21 @@ impl PureCallFamilies {
         integer_deployment: solve::SolveIntegerDeployment,
         prepared: PreparedCalls<'_, 'table>,
     ) -> Result<(Self, solve::SpecializedFrames<'table>), CodegenError> {
-        let mut families = Self::new(table)?;
-        families.integer_deployment = integer_deployment;
-        families.packed = Arc::clone(&prepared.packed);
+        self.integer_deployment = integer_deployment;
+        self.packed = Arc::clone(&prepared.packed);
         let mut demands = ScalarDemands {
             values: BTreeSet::new(),
             bound: BTreeSet::new(),
-            symbols: &families.symbols,
+            symbols: &self.symbols,
             fixed,
-            packed: &families.packed,
+            packed: &self.packed,
+            emit_directional: self.emit_directional,
         };
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
         let ScalarDemands { values, bound, .. } = demands;
-        let specialized = families.link_prepared_demands(table, values, bound, &prepared)?;
-        Ok((families, specialized))
+        let specialized = self.link_prepared_demands(table, values, bound, &prepared)?;
+        Ok((self, specialized))
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -357,7 +384,12 @@ impl PureCallFamilies {
             .iter()
             .map(|&family| family_frames[family as usize])
             .collect();
-        solve::SpecializedFrames::from_linked_owners(table, owner_frames).ok_or_else(|| {
+        let forms = if self.directional.is_empty() {
+            solve::SolvePureCallForms::Primal
+        } else {
+            solve::SolvePureCallForms::PrimalAndDirectional
+        };
+        solve::SpecializedFrames::from_linked_owners(table, owner_frames, forms).ok_or_else(|| {
             CodegenError::template("specialized frames do not cover the pure-call table")
         })
     }

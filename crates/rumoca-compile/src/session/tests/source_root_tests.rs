@@ -314,7 +314,8 @@ fn source_root_indexing_coordinator_tracks_reservations_loaded_paths_and_epoch()
     let path_key = "external::modelica";
     let source_root_path = Path::new("/tmp/Modelica");
     let uri = "external/Lib.mo";
-    let parsed = parse_definition("package Lib\n  model A\n  end A;\nend Lib;\n", uri);
+    let parsed = ParsedSourceDocument::parse(uri, "package Lib\n  model A\n  end A;\nend Lib;\n")
+        .expect("parse library");
 
     assert_eq!(session.source_root_state_epoch(), 0);
     assert!(session.reserve_source_root_load(path_key, 0));
@@ -342,7 +343,7 @@ fn source_root_indexing_coordinator_tracks_reservations_loaded_paths_and_epoch()
             cache_status: SourceRootCacheStatus::Disabled,
             path_key,
             current_document_path: None,
-            documents: vec![(uri.to_string(), parsed)],
+            documents: vec![parsed],
             expected_epoch: 0,
         },
     );

@@ -21,6 +21,7 @@ rumoca-phase-structural = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-eval-galec = { workspace = true }
 indexmap = { workspace = true }
+rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

@@ -22,10 +22,10 @@ pub(crate) enum CachedCompileResult {
 }
 
 impl CachedCompileResult {
-    pub(crate) fn from_phase_result(result: PhaseResult) -> Self {
+    pub(crate) fn from_phase_result(result: &PhaseResult) -> Self {
         match result {
             PhaseResult::Success(_) => Self::Success,
-            result => Self::Full(result),
+            result => Self::Full(result.clone()),
         }
     }
 }
@@ -144,79 +144,111 @@ fn extend_overconstrained_equality_dependency(
     extend_class_dependencies(dependencies, class_index, equality_constraint.def_id);
 }
 
+/// Exact dependency edges of one lookup tree. A strict target asks only for
+/// the classes it reaches. A persisted fingerprint inventory asks for all of
+/// them, using the same class and lexical-ancestry edges.
+pub(super) struct ClassDependencyEdges<'tree> {
+    tree: &'tree ast::ClassTree,
+    index: ast::ClassDefIndex<'tree>,
+    substitutions: RedeclareSubstitutions,
+    names: HashMap<DefId, &'tree str>,
+    direct: HashMap<DefId, IndexSet<String>>,
+}
+
+impl<'tree> ClassDependencyEdges<'tree> {
+    pub(super) fn new(tree: &'tree ast::ClassTree) -> Self {
+        let index = ast::ClassDefIndex::from_tree(tree);
+        let substitutions = RedeclareSubstitutions::from_index(&index);
+        let mut names = HashMap::new();
+        for (name, &id) in &tree.name_map {
+            names.entry(id).or_insert(name.as_str());
+        }
+        Self {
+            tree,
+            index,
+            substitutions,
+            names,
+            direct: HashMap::new(),
+        }
+    }
+
+    pub(super) fn dependencies(&mut self, name: &str, id: DefId) -> IndexSet<String> {
+        // A class depends on the edges of its lexical ancestors (MLS §5.3).
+        // Memoize the direct edges using the exact declaration identity.
+        let mut effective = IndexSet::new();
+        for ancestor in self.index.def_ancestry(id) {
+            let direct = self.direct.entry(ancestor).or_insert_with(|| {
+                direct_class_dependencies(
+                    self.tree,
+                    &self.index,
+                    &self.substitutions,
+                    &self.names,
+                    ancestor,
+                )
+            });
+            effective.extend(direct.iter().cloned());
+        }
+        effective.shift_remove(name);
+        effective
+    }
+}
+
+fn direct_class_dependencies(
+    tree: &ast::ClassTree,
+    index: &ast::ClassDefIndex<'_>,
+    substitutions: &RedeclareSubstitutions,
+    names: &HashMap<DefId, &str>,
+    id: DefId,
+) -> IndexSet<String> {
+    let (Some(name), Some(class)) = (names.get(&id), tree.get_class_by_def_id(id)) else {
+        return IndexSet::new();
+    };
+    let mut dependencies = collect_class_dependencies(tree, index, substitutions, class, name);
+    match lifecycle_dependency(index, id, class) {
+        LifecycleDependency::Complete {
+            constructor_def_id,
+            destructor_def_id,
+        } => {
+            // MLS §12.9.7 gives the class both lifecycle functions.
+            extend_class_dependencies(
+                &mut dependencies,
+                index,
+                [constructor_def_id, destructor_def_id],
+            );
+        }
+        LifecycleDependency::Ordinary => {}
+        LifecycleDependency::Malformed { owner } => {
+            // Keep the declarations strict resolution needs to diagnose the
+            // actual malformed lifecycle.
+            extend_class_dependencies(
+                &mut dependencies,
+                index,
+                owner.classes.values().filter_map(|child| child.def_id),
+            );
+        }
+    }
+    extend_operator_member_dependencies(&mut dependencies, index, class);
+    extend_overconstrained_equality_dependency(&mut dependencies, index, class);
+    dependencies
+}
+
 impl DependencyFingerprintCache {
     pub(crate) fn from_tree(tree: &ast::ClassTree) -> Self {
         let mut cache = Self::default();
         let mut file_bytes_cache: HashMap<String, Option<Vec<u8>>> = HashMap::new();
-        let class_index = ast::ClassDefIndex::from_tree(tree);
-        let substitutions = RedeclareSubstitutions::from_index(&class_index);
-        let mut direct_dependencies = HashMap::new();
+        let mut edges = ClassDependencyEdges::new(tree);
 
         for (qualified_name, &def_id) in &tree.name_map {
-            let Some(class) = tree.get_class_by_def_id(def_id) else {
-                continue;
-            };
-
-            cache.class_hashes.insert(
-                qualified_name.clone(),
-                class_source_fingerprint(tree, class, qualified_name, &mut file_bytes_cache),
-            );
-            let dependencies = direct_dependencies.entry(def_id).or_insert_with(|| {
-                collect_class_dependencies(
-                    tree,
-                    &class_index,
-                    &substitutions,
-                    class,
-                    qualified_name,
-                )
-            });
-            match lifecycle_dependency(&class_index, def_id, class) {
-                LifecycleDependency::Complete {
-                    constructor_def_id,
-                    destructor_def_id,
-                } => {
-                    // MLS §12.9.7: constructor and destructor are one
-                    // lifecycle owned by the ExternalObject class. Add both
-                    // exact child identities atomically.
-                    extend_class_dependencies(
-                        dependencies,
-                        &class_index,
-                        [constructor_def_id, destructor_def_id],
-                    );
-                }
-                LifecycleDependency::Ordinary => {}
-                LifecycleDependency::Malformed { owner } => {
-                    // Planning trees may be incomplete. Conservatively retain
-                    // every exact direct-owned child so strict re-resolution
-                    // diagnoses the original malformed declaration span. This
-                    // is not a lifecycle proof and cannot mint a ResolvedTree.
-                    extend_class_dependencies(
-                        dependencies,
-                        &class_index,
-                        owner.classes.values().filter_map(|child| child.def_id),
-                    );
-                }
+            if let Some(class) = tree.get_class_by_def_id(def_id) {
+                cache.class_hashes.insert(
+                    qualified_name.clone(),
+                    class_source_fingerprint(tree, class, qualified_name, &mut file_bytes_cache),
+                );
             }
-            extend_operator_member_dependencies(dependencies, &class_index, class);
-            extend_overconstrained_equality_dependency(dependencies, &class_index, class);
-        }
-
-        for (qualified_name, &def_id) in &tree.name_map {
-            // A nested class's completed Resolve proof and fingerprint depend
-            // on every dependency declared by its lexical ancestors (MLS
-            // §5.3). Exact DefId ancestry gives both reachability and cache
-            // invalidation one effective-dependency definition without
-            // treating unrelated sibling bodies as dependencies.
-            let mut dependencies = class_index
-                .def_ancestry(def_id)
-                .into_iter()
-                .filter_map(|ancestor| direct_dependencies.get(&ancestor))
-                .flat_map(|ancestor_dependencies| ancestor_dependencies.iter().cloned())
-                .collect::<IndexSet<_>>();
-            dependencies.shift_remove(qualified_name);
-            cache
-                .class_deps
-                .insert(qualified_name.clone(), dependencies);
+            cache.class_deps.insert(
+                qualified_name.clone(),
+                edges.dependencies(qualified_name, def_id),
+            );
         }
 
         cache
@@ -533,6 +565,27 @@ mod tests {
             ])),
             "an overdetermined record implicitly owns its exact equalityConstraint dependency"
         );
+    }
+
+    #[test]
+    fn direct_selection_matches_the_inventory_edges_without_reading_sibling_bodies() {
+        let tree = resolved_tree_for(
+            "select_dependencies.mo",
+            "package P
+               import S = Q.Source;
+               model Root S s; end Root;
+               model Unrelated Real x; end Unrelated;
+             end P;
+             package Q
+               model Source Real x; end Source;
+             end Q;",
+        );
+        let mut selected = ClassDependencyEdges::new(&tree);
+        let actual = selected.dependencies("P.Root", tree.name_map["P.Root"]);
+        let inventory = DependencyFingerprintCache::from_tree(&tree);
+        assert_eq!(Some(&actual), inventory.class_dependencies().get("P.Root"));
+        assert!(actual.contains("Q.Source"));
+        assert!(!selected.direct.contains_key(&tree.name_map["P.Unrelated"]));
     }
 
     #[test]

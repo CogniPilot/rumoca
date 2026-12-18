@@ -3,6 +3,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CallBodyKey<'dae> {
+    function: dae::FunctionId<'dae>,
+    arithmetic: solve::SolveArithmeticProfile,
+}
+
 pub(super) fn register_call<'dae>(
     table: &mut solve::SolvePureCallTableBuilder,
     view: dae::DaeView<'dae>,
@@ -44,11 +50,49 @@ pub(super) fn register_call<'dae>(
         Some(identity) => identity,
         None => identities.issue(node.provenance().span())?,
     };
+    let owner_node = view
+        .expression(owner)
+        .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+    let dae::ExpressionOperation::Call { function, .. } = owner_node.operation() else {
+        return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+            provenance: owner_node.provenance().span(),
+        }
+        .into());
+    };
+    let key = CallBodyKey {
+        function,
+        arithmetic,
+    };
+    let provenance = owner_node.provenance().span();
+    let registered =
+        register_checked_body(table, view, key, identity, provenance, identities, active)?;
+    identities.calls.insert(owner, registered.clone());
+    Ok(registered)
+}
+
+fn register_checked_body<'dae>(
+    table: &mut solve::SolvePureCallTableBuilder,
+    view: dae::DaeView<'dae>,
+    key: CallBodyKey<'dae>,
+    identity: solve::SolvePureCallIdentity,
+    provenance: rumoca_core::Span,
+    identities: &mut CallRegistration<'dae>,
+    active: &mut Vec<dae::FunctionId<'dae>>,
+) -> Result<RegisteredCall<'dae>, CallLoweringError> {
+    // One checked DAE specialization determines the interface, nested calls
+    // and typed body in this arithmetic profile.
+    if let Some(first) = identities.checked_bodies.get(&key) {
+        let site = table.add_invocation_of(&first.site, identity, provenance)?;
+        let mut callee = first.callee.clone();
+        callee.owner = site.owner();
+        return Ok(RegisteredCall { callee, site });
+    }
+    let function = key.function;
     active.push(function);
-    let result = register_call_body(table, view, owner, identity, arithmetic, identities, active);
+    let result = register_call_body(table, view, key, identity, provenance, identities, active);
     active.pop();
     if let Ok(registered) = &result {
-        identities.calls.insert(owner, registered.clone());
+        identities.checked_bodies.insert(key, registered.clone());
     }
     result
 }
@@ -56,26 +100,19 @@ pub(super) fn register_call<'dae>(
 fn register_call_body<'dae>(
     table: &mut solve::SolvePureCallTableBuilder,
     view: dae::DaeView<'dae>,
-    call: dae::ExprId<'dae>,
+    key: CallBodyKey<'dae>,
     identity: solve::SolvePureCallIdentity,
-    arithmetic: solve::SolveArithmeticProfile,
+    provenance: rumoca_core::Span,
     identities: &mut CallRegistration<'dae>,
     active: &mut Vec<dae::FunctionId<'dae>>,
 ) -> Result<RegisteredCall<'dae>, CallLoweringError> {
-    let call_node = view
-        .expression(call)
-        .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-    let dae::ExpressionOperation::Call { function, .. } = call_node.operation() else {
-        return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-            provenance: call_node.provenance().span(),
-        }
-        .into());
-    };
-    let function_id = function;
+    let CallBodyKey {
+        function: function_id,
+        arithmetic,
+    } = key;
     let function = view
-        .function(function)
+        .function(function_id)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-    let provenance = call_node.provenance().span();
     if let Some(external) = function.external() {
         // SPEC_0040 DAE-C30: only a proven native body gives a foreign body
         // an executable meaning; every other external interface is refused.
@@ -186,8 +223,8 @@ impl<'dae> FunctionFacts<'dae> {
             .map(|&call| super::recursive_groups::callee(view, call))
             .collect::<Result<std::rc::Rc<[_]>, _>>()?;
         let interface = FunctionInterface::lower(view, function, arithmetic)?;
-        let body_scalar_storable = interface.runtime_inputs.is_empty()
-            && scalar_expansion::body_is_scalar_storable(view, function);
+        let body_scalar_storable =
+            interface.runtime_inputs.is_empty() && assertions.scalar_storable;
         let facts = std::rc::Rc::new(Self {
             assertions,
             nested_calls,
@@ -457,6 +494,8 @@ impl<'dae> OwnerBody<'_, 'dae> {
         identity: solve::SolvePureCallIdentity,
         provenance: rumoca_core::Span,
     ) -> Result<solve::SolvePureCallOwnerId, solve::SolveProgramConstructionError> {
+        let declaration = self.function.declaration().span();
+        let source = solve::SolvePureCallProvenance::declared(provenance, declaration);
         let inputs = self.carried.value_inputs.clone();
         let outputs = self.outputs();
         let runtime_inputs = &self.interface.runtime_inputs;
@@ -467,9 +506,9 @@ impl<'dae> OwnerBody<'_, 'dae> {
                 inputs,
                 outputs,
                 (self.carried.inputs.clone(), self.carried.outputs.clone()),
-                provenance,
+                source,
                 |builder, inputs, outputs, states| {
-                    self.lower(view, builder, (inputs, states), outputs, provenance)
+                    self.lower(view, builder, (inputs, states), outputs, declaration)
                 },
             );
         }
@@ -481,9 +520,9 @@ impl<'dae> OwnerBody<'_, 'dae> {
             inputs,
             outputs,
             (runtime_inputs, runtime_results),
-            provenance,
+            source,
             |builder, inputs, outputs| {
-                self.lower(view, builder, (inputs, &[]), outputs, provenance)
+                self.lower(view, builder, (inputs, &[]), outputs, declaration)
             },
         )
     }

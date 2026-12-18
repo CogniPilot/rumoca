@@ -58,8 +58,8 @@ impl StagedCallOutput {
         let (store, source) = final_output(body, 0)?;
         let (operation, destinations) = last_producer(body)?;
         if store <= operation
+            || body.register_sole_read(source) != Some(store)
             || !tail_uses_completed_values(body, operation, destinations)
-            || !sole_store_reader(body, source)
         {
             return None;
         }
@@ -104,20 +104,6 @@ fn last_producer(body: &TypedProgram) -> Option<(usize, &[SolveRegisterId])> {
         Conditional { destinations, .. } => Some((operation, destinations)),
         _ => None,
     }
-}
-
-fn sole_store_reader(body: &TypedProgram, source: SolveRegisterId) -> bool {
-    let mut definitions = 0;
-    let mut reads = 0;
-    for issued in body.operations() {
-        issued.operation().visit_output_registers(|result| {
-            definitions += usize::from(result == source);
-        });
-        issued.operation().visit_input_registers(|argument| {
-            reads += usize::from(argument == source);
-        });
-    }
-    definitions == 1 && reads == 1
 }
 
 /// After forwarding, the caller may stage results and literals. Loading an

@@ -11,12 +11,14 @@
 //! composing and inserting every pair in turn would give.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 
-use indexmap::IndexSet;
+use indexmap::{Equivalent, IndexMap, IndexSet};
+use rumoca_core::Span;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
-use super::{Coordinates, Dependencies, SolveCallDependency};
+use super::{CoordinateRelation, Dependencies, SolveCallDependency, SolveProgramConstructionError};
 use crate::SolveValueType;
 
 /// A relation by index: input run start, run length and interned coordinates
@@ -25,18 +27,16 @@ type Relation = (usize, NonZeroUsize, Option<u32>);
 
 #[derive(Default)]
 pub(super) struct Interned {
-    ids: HashMap<Coordinates, u32>,
-    coordinates: Vec<Coordinates>,
+    coordinates: IndexSet<CoordinateRelation, FxBuildHasher>,
 }
 
 impl Interned {
-    fn id(&mut self, coordinates: &Coordinates) -> Option<u32> {
-        if let Some(&id) = self.ids.get(coordinates) {
-            return Some(id);
+    fn id(&mut self, coordinates: &CoordinateRelation) -> Option<u32> {
+        if let Some(id) = self.coordinates.get_index_of(coordinates) {
+            return u32::try_from(id).ok();
         }
         let id = u32::try_from(self.coordinates.len()).ok()?;
-        self.ids.insert(coordinates.clone(), id);
-        self.coordinates.push(coordinates.clone());
+        self.coordinates.insert(coordinates.clone());
         Some(id)
     }
 
@@ -57,6 +57,26 @@ impl Interned {
     }
 }
 
+type OutputKey = (Vec<SolveCallDependency>, SolveValueType);
+type Relations = IndexSet<Relation, FxBuildHasher>;
+
+struct OutputRead<'a> {
+    summary: &'a [SolveCallDependency],
+    output: &'a SolveValueType,
+}
+
+impl Hash for OutputRead<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.summary, self.output).hash(state);
+    }
+}
+
+impl Equivalent<OutputKey> for OutputRead<'_> {
+    fn equivalent(&self, (summary, output): &OutputKey) -> bool {
+        self.summary == summary.as_slice() && self.output == output
+    }
+}
+
 /// One call's substitution state. Entries keyed by a register are dropped
 /// when the call assigns that register.
 ///
@@ -71,14 +91,15 @@ pub(super) struct Substitution<'m> {
     meter: Option<&'m Cell<usize>>,
     interned: Interned,
     /// Each argument register's relations.
-    arguments: HashMap<usize, Vec<Relation>>,
+    arguments: FxHashMap<usize, Vec<Relation>>,
     /// Each (access, source) composition built so far.
-    composed: HashMap<(u32, u32), Composition>,
+    composed: FxHashMap<(u32, u32), ComposedRelation>,
+    pass: usize,
     /// Composed relations per (argument register, access).
-    reads: HashMap<(usize, Option<u32>), ReadRelations>,
+    reads: FxHashMap<(usize, Option<u32>), ReadRelations>,
     /// Finished outputs per (summary, output type), while no argument has
     /// been reassigned.
-    finished: HashMap<(Vec<SolveCallDependency>, SolveValueType), Vec<SolveCallDependency>>,
+    finished: IndexMap<OutputKey, Vec<SolveCallDependency>, FxBuildHasher>,
 }
 
 /// What composing an access with a source relation gave.
@@ -94,6 +115,11 @@ enum Composition {
     Empty,
 }
 
+struct ComposedRelation {
+    result: Composition,
+    last_pass: usize,
+}
+
 /// One read's composed relations: its whole-input runs merged, and its
 /// distinct exact relations in order.
 struct ReadRelations {
@@ -102,7 +128,7 @@ struct ReadRelations {
 }
 
 impl ReadRelations {
-    fn new(relations: IndexSet<Relation>) -> Self {
+    fn new(relations: Relations) -> Self {
         let mut whole: Vec<(usize, usize)> = Vec::new();
         let mut exact = Vec::new();
         for relation in relations {
@@ -132,7 +158,7 @@ impl ReadRelations {
 /// it, `None` when the callee reads the whole input.
 pub(super) struct Read<'a> {
     pub register: usize,
-    pub access: Option<&'a Coordinates>,
+    pub access: Option<&'a CoordinateRelation>,
 }
 
 impl<'m> Substitution<'m> {
@@ -151,10 +177,11 @@ impl<'m> Substitution<'m> {
         Self {
             meter,
             interned: Interned::default(),
-            arguments: HashMap::new(),
-            composed: HashMap::new(),
-            reads: HashMap::new(),
-            finished: HashMap::new(),
+            arguments: FxHashMap::default(),
+            composed: FxHashMap::default(),
+            pass: 0,
+            reads: FxHashMap::default(),
+            finished: IndexMap::default(),
         }
     }
 
@@ -170,7 +197,7 @@ impl<'m> Substitution<'m> {
         summary: &[SolveCallDependency],
         output: &SolveValueType,
     ) -> Option<&Vec<SolveCallDependency>> {
-        self.finished.get(&(summary.to_vec(), output.clone()))
+        self.finished.get(&OutputRead { summary, output })
     }
 
     pub(super) fn finish(
@@ -191,18 +218,25 @@ impl<'m> Substitution<'m> {
         }
     }
 
+    /// A followed pass can have different argument values and output summaries.
+    /// Coordinate composition depends only on its two interned relations.
+    pub(super) fn advance_pass(&mut self) {
+        self.pass += 1;
+        self.arguments.clear();
+        self.reads.clear();
+        self.finished.clear();
+    }
+
     /// The union of `reads`, each composed with the argument relations, in
     /// read order, as inserting every composed relation in turn would give.
-    /// `compose` builds one composition of a source with an access, `None`
-    /// for a whole-input dependency.
-    pub(super) fn output<'a, E>(
+    pub(super) fn output<'a>(
         &mut self,
         reads: impl IntoIterator<Item = Read<'a>>,
         registers: &[Vec<SolveCallDependency>],
-        mut compose: impl FnMut(&Coordinates, &Coordinates) -> Result<Option<Coordinates>, E>,
-        overflow: impl Fn() -> E,
-    ) -> Result<Vec<SolveCallDependency>, E> {
-        let mut seen = HashSet::new();
+        provenance: Span,
+    ) -> Result<Vec<SolveCallDependency>, SolveProgramConstructionError> {
+        let overflow = || SolveProgramConstructionError::InvalidCallInterface { provenance };
+        let mut seen = FxHashSet::default();
         let mut keys = Vec::new();
         for read in reads {
             let access = match read.access {
@@ -214,8 +248,7 @@ impl<'m> Substitution<'m> {
                 continue;
             }
             if !self.reads.contains_key(&key) {
-                let composed =
-                    self.compose_read(read.register, access, registers, &mut compose, &overflow)?;
+                let composed = self.compose_read(read.register, access, registers, provenance)?;
                 self.reads.insert(key, ReadRelations::new(composed));
             }
             keys.push(key);
@@ -229,7 +262,7 @@ impl<'m> Substitution<'m> {
                 dependencies.insert(SolveCallDependency::whole_run(start, end));
             }
         }
-        let mut exact = HashSet::new();
+        let mut exact = FxHashSet::default();
         let relations = keys
             .iter()
             .flat_map(|key| self.reads[key].exact.iter().copied())
@@ -244,35 +277,69 @@ impl<'m> Substitution<'m> {
     }
 
     /// Build, intern and keep one composition not built before.
-    fn compose_new<E>(
+    fn compose_new(
         &mut self,
         access: u32,
         source: u32,
-        compose: &mut impl FnMut(&Coordinates, &Coordinates) -> Result<Option<Coordinates>, E>,
-        overflow: &impl Fn() -> E,
-    ) -> Result<Composition, E> {
+        provenance: Span,
+    ) -> Result<Composition, SolveProgramConstructionError> {
         self.charge(1);
-        let relation = compose(
-            &self.interned.coordinates[source as usize],
-            &self.interned.coordinates[access as usize],
-        )?;
-        let composition = match relation {
-            None => Composition::Whole,
-            Some(relation) if relation.is_empty() => Composition::Empty,
-            Some(relation) => Composition::Exact(self.interned.id(&relation).ok_or_else(overflow)?),
+        let source_coordinates = &self.interned.coordinates[source as usize];
+        let access_coordinates = &self.interned.coordinates[access as usize];
+        let overflow = || SolveProgramConstructionError::InvalidCallInterface { provenance };
+        let composition = if source_coordinates.composition_exceeds_budget(access_coordinates) {
+            Composition::Whole
+        } else if source_coordinates.retained_by_identity_access(access_coordinates) {
+            Composition::Exact(source)
+        } else if source_coordinates.retains_access_as_identity(access_coordinates) {
+            Composition::Exact(access)
+        } else {
+            let relation = source_coordinates
+                .compose(access_coordinates)
+                .ok_or_else(overflow)?;
+            if relation.is_empty() {
+                Composition::Empty
+            } else {
+                Composition::Exact(self.interned.id(&relation.into()).ok_or_else(overflow)?)
+            }
         };
-        self.composed.insert((access, source), composition);
+        self.composed.insert(
+            (access, source),
+            ComposedRelation {
+                result: composition,
+                last_pass: self.pass,
+            },
+        );
         Ok(composition)
     }
 
-    fn compose_read<E>(
+    fn composition(
+        &mut self,
+        access: u32,
+        source: u32,
+        provenance: Span,
+    ) -> Result<Composition, SolveProgramConstructionError> {
+        let Some(cached) = self.composed.get_mut(&(access, source)) else {
+            return self.compose_new(access, source, provenance);
+        };
+        let result = cached.result;
+        if cached.last_pass != self.pass {
+            // Each pass still pays for the first use of a composition. Reusing
+            // the geometry must not extend the original proof's work budget.
+            cached.last_pass = self.pass;
+            self.charge(1);
+        }
+        Ok(result)
+    }
+
+    fn compose_read(
         &mut self,
         register: usize,
         access: Option<u32>,
         registers: &[Vec<SolveCallDependency>],
-        compose: &mut impl FnMut(&Coordinates, &Coordinates) -> Result<Option<Coordinates>, E>,
-        overflow: &impl Fn() -> E,
-    ) -> Result<IndexSet<Relation>, E> {
+        provenance: Span,
+    ) -> Result<Relations, SolveProgramConstructionError> {
+        let overflow = || SolveProgramConstructionError::InvalidCallInterface { provenance };
         if !self.arguments.contains_key(&register) {
             let relations = registers[register]
                 .iter()
@@ -282,17 +349,14 @@ impl<'m> Substitution<'m> {
             self.arguments.insert(register, relations);
         }
         self.charge(self.arguments[&register].len());
-        let mut composed = IndexSet::new();
+        let mut composed = Relations::default();
         for index in 0..self.arguments[&register].len() {
             let (input, count, source) = self.arguments[&register][index];
             let composition = match (access, source) {
                 // The callee reads the whole input, or the argument already
                 // depends on all of it.
                 (None, _) | (_, None) => Composition::Whole,
-                (Some(access), Some(source)) => match self.composed.get(&(access, source)) {
-                    Some(&composition) => composition,
-                    None => self.compose_new(access, source, compose, overflow)?,
-                },
+                (Some(access), Some(source)) => self.composition(access, source, provenance)?,
             };
             match composition {
                 Composition::Whole => {

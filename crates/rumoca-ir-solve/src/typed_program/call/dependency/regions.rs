@@ -144,11 +144,16 @@ fn capture_dependencies(
                 continue;
             };
             let access = match (&dependency.coordinates, consume) {
-                (Some(access), Some(consume)) => access.compose(consume).ok_or_else(error)?,
-                (Some(access), None) => access.clone(),
-                (None, _) => operations::whole_access(
-                    rank,
-                    context.body.register_types()[capture.index()].dimensions(),
+                (Some(access), Some(consume)) => {
+                    Cow::Owned(access.compose(consume).ok_or_else(error)?.into())
+                }
+                (Some(access), None) => Cow::Borrowed(access),
+                (None, _) => Cow::Owned(
+                    operations::whole_access(
+                        rank,
+                        context.body.register_types()[capture.index()].dimensions(),
+                    )
+                    .into(),
                 ),
             };
             captured.push((capture.index(), access));
@@ -157,11 +162,10 @@ fn capture_dependencies(
     reads.substitution.output(
         captured.iter().map(|(register, access)| Read {
             register: *register,
-            access: Some(access),
+            access: Some(access.as_ref()),
         }),
         reads.registers,
-        |source, access| may_depend_coordinates(source, access, context.provenance),
-        error,
+        context.provenance,
     )
 }
 

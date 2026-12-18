@@ -44,6 +44,9 @@ fn last_reads_follow_operation_order() {
     assert!(program.register_moves_at(second, 4));
     assert!(!program.register_moves_at(second, 3));
     assert!(program.register_moves_at(updated, 5));
+    assert_eq!(program.register_sole_read(second), Some(4));
+    assert_eq!(program.register_sole_read(updated), Some(5));
+    assert_eq!(program.register_sole_read(first), None);
     assert!(!program.register_moves_at(first, 0));
     assert!((0..6).all(|operation| !program.register_moves_at(first, operation)));
 }
@@ -70,4 +73,5 @@ fn a_register_listed_twice_by_its_last_reader_is_not_movable() {
     .unwrap();
     let doubled = doubled.unwrap();
     assert!((0..4).all(|operation| !program.register_moves_at(doubled, operation)));
+    assert_eq!(program.register_sole_read(doubled), None);
 }

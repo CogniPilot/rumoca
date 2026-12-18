@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
-use rumoca_ir_ast::StoredDefinition;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -11,8 +10,9 @@ use crate::package_layout::{
     collect_source_root_source_files, validate_source_root_package_layout,
 };
 use crate::parsed_artifact_cache::{
-    parse_file_with_precomputed_hash_status, resolve_parsed_artifact_cache_dir_from_root,
+    parse_file_from_hashed_source, resolve_parsed_artifact_cache_dir_from_root,
 };
+use crate::session::ParsedSourceDocument;
 
 const SOURCE_ROOT_CACHE_SCHEMA_VERSION: u32 = 1;
 
@@ -25,7 +25,7 @@ pub enum SourceRootCacheStatus {
 
 #[derive(Debug, Clone)]
 pub struct ParsedSourceRoot {
-    pub documents: Vec<(String, StoredDefinition)>,
+    pub documents: Vec<ParsedSourceDocument>,
     pub file_count: usize,
     pub cache_status: SourceRootCacheStatus,
     pub cache_key: String,
@@ -50,15 +50,51 @@ pub struct SourceRootCacheTiming {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct HashedSourceRootFile {
-    pub(crate) path: PathBuf,
-    pub(crate) source_hash: String,
+pub(crate) struct HashedSourceRootFile<Contents = ()> {
+    path: PathBuf,
+    source_hash: String,
+    contents: Contents,
+}
+
+impl<Contents> HashedSourceRootFile<Contents> {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn source_hash(&self) -> &str {
+        &self.source_hash
+    }
+}
+
+impl HashedSourceRootFile {
+    /// Restore the bytes only while they still match this file inventory.
+    pub(crate) fn read_verified(&self) -> Result<HashedSourceRootFile<Vec<u8>>> {
+        let contents = fs::read(&self.path)
+            .with_context(|| format!("Failed to read file: {}", self.path.display()))?;
+        anyhow::ensure!(
+            blake3::hash(&contents).to_hex().as_str() == self.source_hash,
+            "selected source changed after fingerprinting: {}",
+            self.path.display(),
+        );
+        Ok(HashedSourceRootFile {
+            path: self.path.clone(),
+            source_hash: self.source_hash.clone(),
+            contents,
+        })
+    }
+}
+
+impl HashedSourceRootFile<Vec<u8>> {
+    pub(crate) fn into_source(self) -> Result<String> {
+        String::from_utf8(self.contents)
+            .with_context(|| format!("Failed to read file: {}", self.path.display()))
+    }
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SourceRootInputHash {
+pub(crate) struct SourceRootInputHash<Contents = ()> {
     pub(crate) cache_key: String,
-    pub(crate) files: Vec<HashedSourceRootFile>,
+    pub(crate) files: Vec<HashedSourceRootFile<Contents>>,
 }
 
 fn cache_exe_fingerprint() -> Result<String> {
@@ -158,32 +194,34 @@ fn source_root_relative(path: &Path, canonical_root: &Path, entry: &Path) -> Str
         .to_string()
 }
 
-fn hash_source_root_inputs(path: &Path, files: &[PathBuf]) -> Result<SourceRootInputHash> {
+fn hash_source_root_inputs<Contents: Send>(
+    path: &Path,
+    files: &[PathBuf],
+    capture: impl Fn(Vec<u8>) -> Contents + Sync,
+) -> Result<SourceRootInputHash<Contents>> {
     let canonical_root = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut dirs = Vec::new();
     if path.is_dir() {
         recursive_collect_dirs(path, &mut dirs)?;
         dirs.sort();
     }
-    let mut entries: Vec<(PathBuf, String, u64, [u8; 32])> = files
+    let entries = files
         .par_iter()
-        .map(
-            |file| -> std::io::Result<(PathBuf, String, u64, [u8; 32])> {
-                let rel = source_root_relative(path, &canonical_root, file);
-                let bytes = fs::read(file)?;
-                let digest = *blake3::hash(&bytes).as_bytes();
-                Ok((file.clone(), rel, bytes.len() as u64, digest))
-            },
-        )
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let hashed_files = entries
-        .iter()
-        .map(|(path, _, _, digest)| HashedSourceRootFile {
-            path: path.clone(),
-            source_hash: blake3::Hash::from(*digest).to_hex().to_string(),
+        .map(|file| {
+            let rel = source_root_relative(path, &canonical_root, file);
+            let bytes = fs::read(file)?;
+            let digest = blake3::hash(&bytes);
+            let size = bytes.len() as u64;
+            let input = HashedSourceRootFile {
+                path: file.clone(),
+                source_hash: digest.to_hex().to_string(),
+                contents: capture(bytes),
+            };
+            Ok((input, rel, size, digest))
         })
-        .collect();
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut sorted = entries.iter().collect::<Vec<_>>();
+    sorted.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut hasher = blake3::Hasher::new();
     hasher.update(format!("schema={}\n", SOURCE_ROOT_CACHE_SCHEMA_VERSION).as_bytes());
@@ -196,16 +234,16 @@ fn hash_source_root_inputs(path: &Path, files: &[PathBuf]) -> Result<SourceRootI
         hasher.update(rel.as_bytes());
         hasher.update(b"\n");
     }
-    for (_, rel, size, digest) in entries {
+    for (_, rel, size, digest) in sorted {
         hasher.update(rel.as_bytes());
         hasher.update(b"\n");
         hasher.update(&size.to_le_bytes());
-        hasher.update(&digest);
+        hasher.update(digest.as_bytes());
     }
 
     Ok(SourceRootInputHash {
         cache_key: hasher.finalize().to_hex().to_string(),
-        files: hashed_files,
+        files: entries.into_iter().map(|(file, ..)| file).collect(),
     })
 }
 
@@ -213,7 +251,8 @@ fn hash_source_root_inputs(path: &Path, files: &[PathBuf]) -> Result<SourceRootI
 pub(crate) fn fingerprint_source_root(path: &Path) -> Result<SourceRootInputHash> {
     let files = collect_modelica_files(path)
         .with_context(|| format!("collect .mo files under {}", path.display()))?;
-    hash_source_root_inputs(path, &files).with_context(|| format!("fingerprint {}", path.display()))
+    hash_source_root_inputs(path, &files, drop)
+        .with_context(|| format!("fingerprint {}", path.display()))
 }
 
 fn absolutize_cache_path(path: PathBuf) -> PathBuf {
@@ -343,22 +382,18 @@ fn usable_cache_dir(cache_dir: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 fn load_source_root_documents_from_artifact_cache(
-    files: &[HashedSourceRootFile],
+    files: Vec<HashedSourceRootFile<Vec<u8>>>,
     cache_dir: Option<&Path>,
-) -> Result<(Vec<(String, StoredDefinition)>, bool)> {
+) -> Result<(Vec<ParsedSourceDocument>, bool)> {
     let docs = files
-        .par_iter()
-        .map(|file| {
-            parse_file_with_precomputed_hash_status(&file.path, &file.source_hash, cache_dir)
-        })
+        .into_par_iter()
+        .map(|file| parse_file_from_hashed_source(file, cache_dir))
         .collect::<Result<Vec<_>>>()?;
-    let all_hits = docs.iter().all(|(_, _, status)| {
-        *status == crate::parsed_artifact_cache::ParsedArtifactCacheStatus::Hit
-    });
+    let all_hits = docs
+        .iter()
+        .all(|(_, status)| *status == crate::parsed_artifact_cache::ParsedArtifactCacheStatus::Hit);
     Ok((
-        docs.into_iter()
-            .map(|(uri, definition, _)| (uri, definition))
-            .collect(),
+        docs.into_iter().map(|(document, _)| document).collect(),
         all_hits,
     ))
 }
@@ -376,14 +411,14 @@ pub fn parse_source_root_with_cache_in(
     timing.collect_files_ms = elapsed_ms(collect_started);
 
     let hash_started = Instant::now();
-    let input_hash = hash_source_root_inputs(path, &files)
+    let input_hash = hash_source_root_inputs(path, &files, std::convert::identity)
         .with_context(|| format!("fingerprint {}", path.display()))?;
     timing.hash_inputs_ms = elapsed_ms(hash_started);
     let parsed_artifact_cache_dir =
         usable_cache_dir(resolve_parsed_artifact_cache_dir_from_root(cache_dir));
     let load_started = Instant::now();
     let (docs, all_hits) = load_source_root_documents_from_artifact_cache(
-        &input_hash.files,
+        input_hash.files,
         parsed_artifact_cache_dir.as_deref(),
     )
     .with_context(|| format!("parse source-root files under {}", path.display()))?;
@@ -460,18 +495,17 @@ pub fn parse_source_root_with_string_escape_policy(
     timing.collect_files_ms = elapsed_ms(collect_started);
 
     let hash_started = Instant::now();
-    let input_hash = hash_source_root_inputs(path, &files)
+    let input_hash = hash_source_root_inputs(path, &files, std::convert::identity)
         .with_context(|| format!("fingerprint {}", path.display()))?;
     timing.hash_inputs_ms = elapsed_ms(hash_started);
 
     let parse_started = Instant::now();
     let parsed = input_hash
         .files
-        .par_iter()
+        .into_par_iter()
         .map(|file| {
-            let source = fs::read_to_string(&file.path)
-                .with_context(|| format!("read source-root file {}", file.path.display()))?;
             let file_name = file.path.to_string_lossy().to_string();
+            let source = file.into_source()?;
             let (definition, warnings) =
                 rumoca_phase_parse::parse_to_ast_with_string_escape_policy(
                     &source, &file_name, policy,
@@ -482,8 +516,11 @@ pub fn parse_source_root_with_string_escape_policy(
                         rumoca_phase_parse::format_parse_errors(&errors, &file_name, &source)
                     )
                 })
-                .with_context(|| format!("Failed to parse file: {}", file.path.display()))?;
-            Ok(((file_name, definition), warnings))
+                .with_context(|| format!("Failed to parse file: {file_name}"))?;
+            Ok((
+                ParsedSourceDocument::from_parsed(file_name, source.into(), definition),
+                warnings,
+            ))
         })
         .collect::<Result<Vec<_>>>()
         .with_context(|| format!("parse source-root files under {}", path.display()))?;
@@ -521,6 +558,39 @@ fn cache_prune_root_for_source_root_cache(cache_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_root_snapshot_parses_the_bytes_it_fingerprinted() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Probe.mo");
+        fs::write(&path, "model Probe Real before; end Probe;").unwrap();
+        let inventory = fingerprint_source_root(&path).unwrap();
+        let snapshot =
+            hash_source_root_inputs(&path, std::slice::from_ref(&path), std::convert::identity)
+                .unwrap();
+        assert_eq!(inventory.cache_key, snapshot.cache_key);
+
+        fs::write(&path, "model Probe Real after; end Probe;").unwrap();
+        assert!(inventory.files[0].read_verified().is_err());
+        let (parsed, _) =
+            load_source_root_documents_from_artifact_cache(snapshot.files, None).unwrap();
+        assert_eq!(parsed[0].source(), "model Probe Real before; end Probe;");
+        let class = &parsed[0].definition().classes["Probe"];
+        assert!(class.components.contains_key("before"));
+        assert!(!class.components.contains_key("after"));
+
+        let mut session = crate::session::Session::default();
+        session.replace_in_memory_source_set(
+            "probe",
+            crate::session::SourceRootKind::External,
+            parsed,
+            None,
+        );
+        let source = session
+            .document_source_text(&path.to_string_lossy())
+            .unwrap();
+        assert_eq!(source.as_ref(), "model Probe Real before; end Probe;");
+    }
     use crate::parse::parse_files_parallel_with_cache_statuses;
     use crate::source_roots::PackageLayoutError;
 
@@ -615,7 +685,12 @@ mod tests {
         assert_eq!(compatible.documents.len(), 1);
         assert_eq!(compatible.cache_status, SourceRootCacheStatus::Disabled);
         assert_eq!(std::fs::read_to_string(&package_path).unwrap(), source);
-        assert!(compatible.documents[0].1.classes.contains_key("Lib"));
+        assert!(
+            compatible.documents[0]
+                .definition()
+                .classes
+                .contains_key("Lib")
+        );
         let escape_start = source.find("\\q").expect("unknown escape");
         assert_eq!(compatible.string_escape_warnings.len(), 1);
         let warning = &compatible.string_escape_warnings[0];
@@ -641,8 +716,8 @@ mod tests {
         assert_eq!(explicit.file_count, existing.file_count);
         assert_eq!(explicit.documents.len(), existing.documents.len());
         assert_eq!(
-            format!("{:?}", explicit.documents[0].1),
-            format!("{:?}", existing.documents[0].1)
+            explicit.documents[0].definition(),
+            existing.documents[0].definition()
         );
     }
 
@@ -761,7 +836,7 @@ mod tests {
             parsed
                 .documents
                 .iter()
-                .all(|(uri, _)| !uri.contains("Resources/Images/Docs/Demo.mo")),
+                .all(|document| !document.uri().contains("Resources/Images/Docs/Demo.mo")),
             "resource .mo outside package tree must not be parsed as a source-root entity"
         );
     }
@@ -791,7 +866,7 @@ mod tests {
             parsed
                 .documents
                 .iter()
-                .any(|(uri, _)| uri.ends_with("Complex.mo")),
+                .any(|document| document.uri().ends_with("Complex.mo")),
             "top-level wrapper-root .mo files must be kept"
         );
     }

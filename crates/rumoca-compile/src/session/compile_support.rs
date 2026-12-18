@@ -1,3 +1,4 @@
+use super::reachability::select_model_closure;
 use super::*;
 
 pub(super) fn missing_inner_label(idx: usize, span: Span) -> Label {
@@ -152,7 +153,7 @@ fn dae_model_outcome_and_warnings_with_options(
     let (flat_outcome, connector_quantity) = flatten_phase(
         tree,
         model_name,
-        || reachable_closure_for_tree(tree, model_name),
+        || select_model_closure(tree, model_name),
         typed_outcome,
         policies.connector_quantity,
         instruments,
@@ -224,7 +225,24 @@ fn compile_model_internal_with_options_and_policies(
     dae_options: rumoca_phase_dae::ToDaeOptions,
     policies: CompilePolicies,
 ) -> (PhaseResult, PolicyWarnings) {
-    let (dae_outcome, _, policy_warnings) = dae_model_outcome_and_warnings_with_options(
+    let (result, _, warnings) = compile_model_internal_with_warnings(
+        tree,
+        model_name,
+        instantiation_options,
+        dae_options,
+        policies,
+    );
+    (result, warnings)
+}
+
+pub(super) fn compile_model_internal_with_warnings(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    instantiation_options: InstantiateOptions,
+    dae_options: rumoca_phase_dae::ToDaeOptions,
+    policies: CompilePolicies,
+) -> (PhaseResult, Option<StrictCompileWarnings>, PolicyWarnings) {
+    let (dae_outcome, warnings, policy_warnings) = dae_model_outcome_and_warnings_with_options(
         tree,
         model_name,
         instantiation_options,
@@ -233,6 +251,7 @@ fn compile_model_internal_with_options_and_policies(
     );
     (
         compile_phase_result_from_dae(tree, model_name, dae_outcome),
+        warnings,
         policy_warnings,
     )
 }
@@ -326,7 +345,7 @@ pub(super) fn flatten_phase(
         let (flat, built, warnings) = flat_model_outcome_from_typed(
             tree,
             model_name,
-            &closure,
+            closure,
             typed,
             connector_quantity_policy,
         );
@@ -344,7 +363,7 @@ pub(super) fn todae_phase(
     instruments: PhaseInstruments,
 ) -> DaeModelOutcome {
     run_model_phase(FailedPhase::ToDae, model_name, instruments, || {
-        dae_model_outcome_from_flat(tree, model_name, flat, dae_options)
+        dae_model_outcome_from_flat(tree, flat, dae_options)
     })
     .0
 }
@@ -411,7 +430,7 @@ fn typed_model_outcome_from_instantiated(
 fn flat_model_outcome_from_typed(
     tree: &ast::ClassTree,
     model_name: &str,
-    closure: &ReachableModelClosure,
+    closure: ReachableModelClosure,
     typed_outcome: TypedModelOutcome,
     connector_quantity_policy: ConnectorQuantityPolicy,
 ) -> (FlatModelOutcome, bool, Vec<CommonDiagnostic>) {
@@ -455,7 +474,11 @@ fn flat_model_outcome_from_typed(
         .collect();
     match flatten_result {
         Ok(flat) => (
-            FlatModelOutcome::Success(Box::new(FlatModelArtifactData { flat, synthesized })),
+            FlatModelOutcome::Success(Box::new(FlatModelArtifactData {
+                flat,
+                synthesized,
+                reachable_classes: closure.reachable_classes.into(),
+            })),
             true,
             connector_quantity_warnings,
         ),
@@ -494,7 +517,6 @@ pub(super) fn flat_artifact_or_failure(
 
 fn dae_model_outcome_from_flat(
     tree: &ast::ClassTree,
-    model_name: &str,
     flat_outcome: FlatModelOutcome,
     dae_options: rumoca_phase_dae::ToDaeOptions,
 ) -> (DaeModelOutcome, bool) {
@@ -512,7 +534,7 @@ fn dae_model_outcome_from_flat(
     // against this map, so a span outside it is refused.
     let model_files = super::strict_compile_diagnostics::collect_target_source_files(
         tree,
-        &reachable_closure_for_tree(tree, model_name).reachable_classes,
+        &artifact.reachable_classes,
     );
     let model_sources = tree.source_map.retaining(|name| {
         model_files.contains(name)
@@ -913,14 +935,4 @@ fn finalize_strict_compile_report_from_uncached_targets_impl(
             .join()
             .expect("strict compile result consumer panicked")
     })
-}
-
-/// Reachability closure of `model_name` computed from `tree` alone, for
-/// compiles that run without a session query cache.
-pub(super) fn reachable_closure_for_tree(
-    tree: &ast::ClassTree,
-    model_name: &str,
-) -> ReachableModelClosure {
-    let dependencies = DependencyFingerprintCache::from_tree(tree);
-    ReachabilityPlanner::new(dependencies.class_dependencies()).model_closure(tree, model_name)
 }

@@ -522,7 +522,8 @@ fn render_solve_target_files(
         manifest,
         capabilities,
     )?;
-    let artifacts = rumoca_sim::lower_solve_artifacts(&package.problem)
+    let artifacts = package
+        .executable_artifacts()
         .context("Lower checked Solve artifacts")?;
     let renderer = SolveTemplateRenderer::new_owned_with_dae_and_calls(
         package.problem,

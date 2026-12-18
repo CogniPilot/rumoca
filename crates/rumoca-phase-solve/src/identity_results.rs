@@ -12,6 +12,8 @@ use rumoca_ir_solve::{
 };
 
 type CallKey = (usize, Vec<Option<bool>>);
+type BoundKey = (usize, Vec<SolveBooleanInput>);
+type BoundProof = (Arc<TypedProgram>, Arc<IdentityResults>);
 
 /// The exact table used to prove nested calls. Each Boolean context shares
 /// its completed summary across consumers of the same original owner.
@@ -22,6 +24,7 @@ impl<'a> PreparedIdentityResults<'a> {
         Self(RefCell::new(Analyzer {
             table,
             completed: BTreeMap::new(),
+            bound: BTreeMap::new(),
             active: BTreeSet::new(),
         }))
     }
@@ -38,12 +41,18 @@ impl<'a> PreparedIdentityResults<'a> {
         &self,
         owner: usize,
         booleans: &[SolveBooleanInput],
-    ) -> Option<(TypedProgram, Arc<IdentityResults>)> {
+    ) -> Option<(Arc<TypedProgram>, Arc<IdentityResults>)> {
         let mut analyzer = self.0.borrow_mut();
+        let key = (owner, booleans.to_vec());
+        if let Some(prepared) = analyzer.bound.get(&key) {
+            return Some(prepared.clone());
+        }
         let original = analyzer.table.owners().get(owner)?.body();
-        let body = original.bind_boolean_inputs(booleans)?;
+        let body = Arc::new(original.bind_boolean_inputs(booleans)?);
         let identities = Arc::new(analyzer.body(&body, &[], 0));
-        Some((body, identities))
+        let prepared = (body, identities);
+        analyzer.bound.insert(key, prepared.clone());
+        Some(prepared)
     }
 }
 
@@ -102,6 +111,7 @@ pub struct IdentityResult {
 struct Analyzer<'a> {
     table: &'a SolvePureCallTable,
     completed: BTreeMap<CallKey, Arc<IdentityResults>>,
+    bound: BTreeMap<BoundKey, BoundProof>,
     active: BTreeSet<usize>,
 }
 

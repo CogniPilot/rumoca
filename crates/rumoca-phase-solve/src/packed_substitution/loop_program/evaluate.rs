@@ -270,6 +270,12 @@ impl Evaluation<'_> {
                 self.arena
                     .binary(SolveScalarType::Boolean, SolveBinaryOperator::And, lhs, rhs)
             }
+            Predicate::Or(lhs, rhs) => {
+                let lhs = self.predicate(frame, lhs)?;
+                let rhs = self.predicate(frame, rhs)?;
+                let yes = self.arena.boolean(true);
+                self.arena.select(lhs, yes, rhs)
+            }
         }
     }
 }

@@ -594,6 +594,7 @@ fn chart_records(
 pub(super) struct MeRefreshView {
     pub(super) value: Value,
     pub(super) assignment_registers: usize,
+    pub(super) emits_directional: bool,
     /// The typed facts of the same view.
     pub(super) admission: RefreshAdmission,
 }
@@ -666,6 +667,7 @@ pub(super) fn me_refresh_view(
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
     let kernel = !records.is_empty() || init_doubles > 0;
+    let emits_directional = !records.is_empty() || !table.jvp.is_empty();
     let lane_seed = table.lane_seed_storage(seed_len, lane_max)?;
     let (table, table_single_lane) = table.into_value(&implicits)?;
     let iso_doubles = table.get_attr("iso_max_outputs")?.as_usize().unwrap_or(1);
@@ -711,6 +713,7 @@ pub(super) fn me_refresh_view(
         value,
         admission,
         assignment_registers,
+        emits_directional,
     })
 }
 

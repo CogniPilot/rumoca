@@ -7,7 +7,7 @@
 {%- elif expr.kind in ["add", "subtract"] -%}
 ({{ index(value[0]) }} {{ "+" if expr.kind == "add" else "-" }} {{ index(value[1]) }})
 {%- else -%}
-({{ index(value[0]) }} % {{ value[1] }})
+({{ index(value[0]) }} {{ "*" if expr.kind == "multiply" else "%" }} {{ value[1] }})
 {%- endif -%}
 {%- endmacro -%}
 
@@ -27,7 +27,7 @@
 {% if expr.kind == "compare" -%}
 ({{ real(value[1]) }} {{ {"greater": ">", "less": "<", "not_equal": "!="}[value[0]] }} {{ real(value[2]) }})
 {%- else -%}
-({{ predicate(value[0]) }} && {{ predicate(value[1]) }})
+({{ predicate(value[0]) }} {{ "||" if expr.kind == "or" else "&&" }} {{ predicate(value[1]) }})
 {%- endif -%}
 {%- endmacro -%}
 
@@ -93,7 +93,9 @@ static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out
     static const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
     {% endfor -%}
     {% for buffer in plan.buffers -%}
-    {% if buffer.output is none -%}
+    {% if buffer.output is none and buffer.input is none -%}
+    double {{ buffer.name }}[{{ buffer.length }}] = {0.0};
+    {% elif buffer.output is none -%}
     const double* {{ buffer.name }} = in[{{ buffer.input }}];
     {% elif buffer.output == 0 and buffer.input is not none -%}
     double {{ buffer.name }}_local[{{ buffer.length }}];

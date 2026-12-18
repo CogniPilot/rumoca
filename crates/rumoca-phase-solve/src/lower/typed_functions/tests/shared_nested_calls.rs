@@ -43,6 +43,9 @@ fn compose_calls<'dae>(
     scale: bool,
 ) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
     let name = VarName::new(format!("parent_{}", child.index()));
+    let first_at = dae::DaeProvenance::source(Span::from_offsets(at.span().source, 9, 13)).unwrap();
+    let second_at =
+        dae::DaeProvenance::source(Span::from_offsets(at.span().source, 16, 20)).unwrap();
     model
         .function(
             dae::FunctionSignature::new(name, [real], [real], at),
@@ -62,8 +65,8 @@ fn compose_calls<'dae>(
                         dae::BinaryOperator::Add
                     };
                     let other = e.at(at).binary(operator, input, constant)?;
-                    let first = e.at(at).call(child, 0, [input])?;
-                    let second = e.at(at).call(child, 0, [other])?;
+                    let first = e.at(first_at).call(child, 0, [input])?;
+                    let second = e.at(second_at).call(child, 0, [other])?;
                     e.at(at).binary(dae::BinaryOperator::Add, first, second)
                 })?;
                 let mut body = model.functions(|f| f.begin(reservation, at))?;
@@ -100,6 +103,15 @@ fn exact_nested_call_owners_grow_with_source_dag_not_invocation_tree() {
     for depth in [1, 2, 4] {
         let table = lower_root_call(&call_dag(depth));
         assert_eq!(table.owners().len(), 1 + 2 * depth, "depth {depth}");
+        let first = &table.owners()[0];
+        let second = &table.owners()[1];
+        assert_ne!(first.identity(), second.identity());
+        assert_ne!(first.provenance(), second.provenance());
+        assert!(std::ptr::eq(first.body(), second.body()));
+        assert_eq!(
+            first.body().slots()[0].provenance(),
+            Span::from_offsets(first.provenance().source, 0, 8)
+        );
         let root = table.owners().last().unwrap();
         assert_eq!(
             root.outputs().len(),
@@ -126,10 +138,14 @@ fn shared_nested_calls_preserve_distinct_arguments_and_first_assertion_stop() {
             let failure =
                 rumoca_eval_solve::eval_pure_call_checked(&table, root.id(), &[real_value(x)])
                     .unwrap_err();
-            assert!(matches!(
-                failure,
-                rumoca_eval_solve::TypedProgramEvalError::AssertionFailed { .. }
-            ));
+            let rumoca_eval_solve::TypedProgramEvalError::AssertionFailed { failure } = failure
+            else {
+                panic!("expected the source assertion to fail: {failure}");
+            };
+            assert_eq!(
+                failure.source_span(),
+                Span::from_offsets(root.provenance().source, 0, 8)
+            );
             continue;
         }
         let values =

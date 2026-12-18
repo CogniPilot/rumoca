@@ -173,10 +173,6 @@ bool fold_continue[1]; int status={{ region_name }}_continue({{ fold_inputs(op) 
 {%- macro fold_target(output, position, deferred) -%}
 {{ "carry" if position in deferred else "r" }}{{ output }}
 {%- endmacro %}
-{%- macro register_root(homes, register) -%}
-{% set candidate = homes[register]|default(none) -%}
-{{ candidate.register if candidate and candidate.home == "register" and homes[candidate.register].home == "own" else register }}
-{%- endmacro %}
 {%- macro counted_fold(binder, limit, destinations) -%}
 {% set bound = limit.bound.operand -%}
 int64_t fold_bound = {% if bound.kind == "capture" %}r{{ bound.value }}[0]{% else %}{{ integer(bound.value) }}{% endif %};
@@ -249,7 +245,7 @@ const {{ scalar }} (*view{{ result.source }})[{{ result.extent }}] =
 #define r{{ result.source }} (*view{{ result.source }})
 {% endfor -%}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, roots=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -366,7 +362,7 @@ const RmcAssertionObserver* observer=&forwarded;
 {% if loop.index0 in deferred -%}
 {% if dst|string not in consumed_deferred %}r{{ dst }}=r{{ src }};
 {% endif -%}
-{% elif dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
+{% elif dst not in direct_registers and roots[dst]|default(dst) != roots[src]|default(src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
 {% if op.packed_accumulation is defined -%}
 {% set packed = op.packed_accumulation -%}
@@ -476,7 +472,7 @@ size_t map_point=0;
 }
 {% else -%}
 {% if op.destination is undefined %}{{ fail("unsupported-feature:fmi.c.pure-call: " ~ op.operation) }}{% endif -%}
-{% set consumed = bound_update or op.destination in direct_registers or (op.aggregate is defined and register_root(homes, op.destination) == register_root(homes, op.aggregate)) -%}
+{% set consumed = bound_update or op.destination in direct_registers or (op.aggregate is defined and roots[op.destination]|default(op.destination) == roots[op.aggregate]|default(op.aggregate)) -%}
 {{ tensor(op, program, edit, consumed, checked_span) -}}
 {% endif -%}
 {% endmacro %}
@@ -553,7 +549,7 @@ size_t map_point=0;
 {% set row_operations = products.omitted_operations|default([]) -%}
 {% set row_kernels = products.kernels|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
-{% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
+{% set roots = [] if carries else program.storage.register_roots|default([]) -%}
 {% set frame = program.storage.host_workspace if workspace else none -%}
 {% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
 {% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
@@ -618,14 +614,13 @@ retained[{{ loop.index0 }}] = {% if source.kind == "same" %}true{% else %}in[{{ 
 {% endif -%}
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
-{% set stored = namespace(value=false) -%}
-{% for issued in program.operations %}{% if issued.operation.operation == "store" and issued.operation.slot == slot.id %}{% set stored.value = true %}{% endif %}{% endfor -%}
+{% set stored = program.storage.stored_slots[slot.id] -%}
 {% if slot.id in edited_slots %}{# The caller owns this fold carry. #}
 {% elif slot.omitted|default(false) %}
 {% elif slot.unused_input|default(false) %}
-{% if stored.value %}{{ frame_declaration("s" ~ slot.id, slot.value_type, frame.slots[slot.id] if frame else none) }}{% endif %}
+{% if stored %}{{ frame_declaration("s" ~ slot.id, slot.value_type, frame.slots[slot.id] if frame else none) }}{% endif %}
 {% set input.index = input.index + 1 -%}
-{% elif slot.storage == "input" and not stored.value and slot.value_type.scalar_count > 0 -%}
+{% elif slot.storage == "input" and not stored and slot.value_type.scalar_count > 0 -%}
 {#- An input slot the body never writes reads the caller's array. -#}
 const {{ ctype(slot.value_type) }}* s{{ slot.id }} = {% if device %}(const {{ ctype(slot.value_type) }}*){% endif %}in[{{ input.index }}]; (void)s{{ slot.id }};
 {% set input.index = input.index + 1 -%}
@@ -638,17 +633,10 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{#- A register only a load of such an input slot defines reads the slot's
-    array as well (every other operation issues fresh registers). -#}
-{% set written = namespace(ids=[]) -%}
-{% for issued in program.operations -%}
-{% if issued.operation.destination is defined %}{% set written.ids = written.ids + [issued.operation.destination] %}{% endif -%}
-{% if issued.operation.destinations is defined %}{% set written.ids = written.ids + issued.operation.destinations|list %}{% endif -%}
-{% endfor -%}
+{#- Use the issued input views whose slots this entry actually borrows. -#}
 {% set alias = namespace(ids=[]) -%}
-{% for issued in program.operations -%}
-{% set op = issued.operation -%}
-{% if op.operation == "load" and op.slot in input.pointers and written.ids|select("equalto", op.destination)|list|length == 1 %}{% set alias.ids = alias.ids + [op.destination] %}{% endif -%}
+{% for register in program.storage.registers -%}
+{% if register.placement == "view" and register.slot in input.pointers %}{% set alias.ids = alias.ids + [loop.index0] %}{% endif -%}
 {% endfor -%}
 {% for ty in program.assigned_states.types|default([]) -%}
 bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
@@ -657,7 +645,7 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% endfor -%}
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
-{% set root = register_root(homes, id) -%}
+{% set root = roots[id]|default(id) -%}
 {% set width = (program.integer_frame|default({}))[id|string]|default("i64") -%}
 {% if id|string in static_tables -%}
 {{ constant_table(id, ty, static_tables[id|string], width) -}}
@@ -684,7 +672,7 @@ static const {{ ctype(ty) }} r{{ id }}[{{ ty.scalar_count }}]={0}; (void)r{{ id 
 {% for carry in direct_carries if id in carry.change.registers -%}
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
-{% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
+{% elif root != id %}{{ "\n" }}#define r{{ id }} r{{ root }}
 {% elif id in carry_views -%}
 {% if id|string in consumed_deferred -%}
 {{ ctype(ty, width) }}* const carry{{ id }}=out[{{ consumed_deferred[id|string] }}]; (void)carry{{ id }};
@@ -734,7 +722,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, homes, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or ordinal in carry_updates or (bound_updates and ordinal in bound_updates.consumed), abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none)) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or ordinal in carry_updates or (bound_updates and ordinal in bound_updates.consumed), abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none)) -}}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}
@@ -798,7 +786,7 @@ return 0;
 {% for result in retention.results %}#undef r{{ result.source }}
 {% endfor -%}
 {% endif -%}
-{% for home in homes %}{% if register_root(homes, loop.index0) != loop.index0|string %}#undef r{{ loop.index0 }}
+{% for root in roots %}{% if root != loop.index0 %}#undef r{{ loop.index0 }}
 {% endif %}{% endfor -%}
 }
 {% endmacro %}
@@ -1005,8 +993,9 @@ __attribute__((unused))
 {% endif -%}
 {% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
 {% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}
-{% for owner in table.owners %}{{ owner_definition(owner, "", device, workspace) -}}{% endfor %}
-{% for owner in directional %}{{ owner_definition(owner, "directional_", device, workspace) -}}{% endfor %}
+{% set local_tensor_bytes = fmi.local_tensor_bytes|default(0) if fmi is defined else 0 -%}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
 #undef RMC_TYPED_OUTPUT
 {% if not device and table.owners|length > 0 -%}
 #undef RMC_GROUPED_PREFIX_AVX

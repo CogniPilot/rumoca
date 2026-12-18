@@ -405,7 +405,7 @@ impl Session {
         }
 
         self.begin_source_root_load(source_root_key, source_root_path, cache_status);
-        let inserted = self.replace_parsed_source_set(
+        let inserted = self.replace_in_memory_source_set(
             source_root_key,
             source_root_kind,
             documents,

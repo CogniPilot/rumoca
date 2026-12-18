@@ -44,6 +44,7 @@ use rumoca_core::{
 };
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
+use std::sync::Arc;
 
 type ClassTree = ast::ClassTree;
 type Location = rumoca_core::Location;
@@ -87,11 +88,11 @@ const CONNECTION_GRAPH_OPERATORS: &[&str] =
 /// }
 /// ```
 #[derive(Debug, Clone)]
-pub struct ResolvedTree(ClassTree);
+pub struct ResolvedTree(Arc<ClassTree>);
 
 impl ResolvedTree {
     fn new(tree: ClassTree) -> Self {
-        Self(tree)
+        Self(Arc::new(tree))
     }
 
     pub fn inner(&self) -> &ClassTree {
@@ -99,7 +100,7 @@ impl ResolvedTree {
     }
 
     pub fn into_inner(self) -> ClassTree {
-        self.0
+        Arc::unwrap_or_clone(self.0)
     }
 }
 
@@ -263,8 +264,6 @@ pub struct Resolver {
     pub(crate) class_types: IndexMap<DefId, rumoca_core::ClassType>,
     /// Collected diagnostics.
     pub(crate) diagnostics: Diagnostics,
-    /// Set of class DefIds currently being resolved for extends (for direct cycle detection).
-    pub(crate) resolving_extends: std::collections::HashSet<DefId>,
     /// Inheritance edges collected during resolution: (class_def_id, base_def_id, location).
     /// Used for detecting indirect cycles in Phase 3.
     pub(crate) inheritance_edges: Vec<(DefId, DefId, Location)>,
@@ -395,7 +394,6 @@ impl Resolver {
             name_to_def: IndexMap::default(),
             class_types: IndexMap::default(),
             diagnostics: Diagnostics::new(),
-            resolving_extends: std::collections::HashSet::new(),
             inheritance_edges: Vec::new(),
             class_to_bases: IndexMap::default(),
             contents_owner: None,
@@ -581,14 +579,14 @@ impl Resolver {
         loop {
             self.resolve_imports_all(&tree.definitions, false);
             let edge_count = self.inheritance_edges.len();
-            self.resolve_extends_all(&mut tree.definitions, "", false);
+            self.resolve_extends_all(&mut tree.definitions, false);
             self.populate_inherited_scope_members(&tree.definitions);
             if self.inheritance_edges.len() == edge_count {
                 break;
             }
         }
         self.resolve_imports_all(&tree.definitions, true);
-        self.resolve_extends_all(&mut tree.definitions, "", true);
+        self.resolve_extends_all(&mut tree.definitions, true);
         let extends_ms = maybe_elapsed_ms(extends_start);
 
         let cycle_check_start = maybe_start_timer();
@@ -602,9 +600,9 @@ impl Resolver {
         // Resolve every component's declared type before any expression. Full
         // component-reference resolution is consequently independent of class
         // declaration order.
-        self.resolve_component_types_all(&mut tree.definitions, "");
+        self.resolve_component_types_all(&mut tree.definitions);
         // Phase 2c: Resolve equations, statements, expressions.
-        self.resolve_contents_all(&mut tree.definitions, global_scope, "");
+        self.resolve_contents_all(&mut tree.definitions, global_scope);
         let contents_ms = maybe_elapsed_ms(contents_start);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -622,13 +620,10 @@ impl Resolver {
             self.last_core_timing = ResolveCoreTiming;
         }
 
-        // Transfer the built scope tree to the ClassTree
+        // Publish the exact name and scope tables built during resolution.
         tree.scope_tree = std::mem::take(&mut self.scope_tree);
-        // Copy the lookup maps to the ClassTree for O(1) class lookup.
-        // Keep resolver copies so post-resolution diagnostics can still use
-        // inherited lookup helpers before returning.
-        tree.def_map = self.def_names.clone();
-        tree.name_map = self.name_to_def.clone();
+        tree.def_map = std::mem::take(&mut self.def_names);
+        tree.name_map = std::mem::take(&mut self.name_to_def);
         tree.scope_to_class = self
             .scope_to_class_def
             .iter()
@@ -724,76 +719,99 @@ impl ResolveFailure {
 ///
 /// Any error returns a planning-only artifact rather than a [`ResolvedTree`].
 pub fn resolve_with_diagnostics(parsed: ParsedTree) -> Result<ResolveSuccess, ResolveFailure> {
-    complete_resolution(resolve_attempt(parsed))
+    resolve_lookup(parsed).complete()
 }
 
-struct ResolutionAttempt {
+/// Resolved declaration identities and lookup edges for source selection.
+/// Completing this artifact runs the semantic checks required by later phases.
+#[derive(Debug, Clone)]
+pub struct ResolutionLookup {
     tree: ClassTree,
     diagnostics: Diagnostics,
+    #[cfg(not(target_arch = "wasm32"))]
+    timing: ResolveCoreTiming,
+    #[cfg(not(target_arch = "wasm32"))]
+    core_ms: u128,
 }
 
-fn resolve_attempt(parsed: ParsedTree) -> ResolutionAttempt {
-    let total_start = maybe_start_timer();
+/// Establish the lookup edges before admitting a complete Resolve artifact.
+pub fn resolve_lookup(parsed: ParsedTree) -> ResolutionLookup {
+    #[cfg(not(target_arch = "wasm32"))]
+    let core_start = maybe_start_timer();
     let mut tree = parsed.into_inner();
     let mut resolver = Resolver::new();
     resolver.resolve(&mut tree);
-
-    let semantic_checks_start = maybe_start_timer();
-    for diag in semantic_checks::check_all_semantics(&tree.definitions, &tree.source_map) {
-        resolver.diagnostics.emit(diag);
-    }
-    for diag in semantic_checks::check_resolved_semantics(&tree) {
-        resolver.diagnostics.emit(diag);
-    }
-    let semantic_checks_ms = maybe_elapsed_ms(semantic_checks_start);
-
-    // Validate unresolved symbols gathered by post-resolution visitor (MLS §5.3)
-    let validation_start = maybe_start_timer();
-    let validation = validation::validate_resolution(&tree);
-    let validation_ms = maybe_elapsed_ms(validation_start);
-    let unresolved_emit_start = maybe_start_timer();
-    emit_unresolved_symbol_diagnostics(&mut resolver, &tree, &validation);
-    let unresolved_emit_ms = maybe_elapsed_ms(unresolved_emit_start);
-
-    #[cfg(target_arch = "wasm32")]
-    let _ = (
-        total_start,
-        semantic_checks_ms,
-        validation_ms,
-        unresolved_emit_ms,
-    );
-
-    #[cfg(not(target_arch = "wasm32"))]
-    write_resolve_timing_summary(&ResolveTimingSummary {
-        registration_ms: resolver.last_core_timing.registration_ms,
-        extends_ms: resolver.last_core_timing.extends_ms,
-        contents_ms: resolver.last_core_timing.contents_ms,
-        cycle_check_ms: resolver.last_core_timing.cycle_check_ms,
-        semantic_checks_ms,
-        validation_ms,
-        unresolved_emit_ms,
-        total_ms: maybe_elapsed_ms(total_start),
-        def_count: tree.name_map.len(),
-        class_count: count_declared_classes(&tree.definitions),
-    });
-
-    ResolutionAttempt {
+    ResolutionLookup {
         tree,
+        #[cfg(not(target_arch = "wasm32"))]
+        timing: resolver.last_core_timing,
+        #[cfg(not(target_arch = "wasm32"))]
+        core_ms: maybe_elapsed_ms(core_start),
         diagnostics: resolver.take_diagnostics(),
     }
 }
 
-fn complete_resolution(attempt: ResolutionAttempt) -> Result<ResolveSuccess, ResolveFailure> {
-    if attempt.diagnostics.has_errors() {
-        Err(ResolveFailure {
-            tree: Box::new(attempt.tree),
-            diagnostics: Box::new(attempt.diagnostics),
-        })
-    } else {
-        Ok(ResolveSuccess {
-            tree: ResolvedTree::new(attempt.tree),
-            diagnostics: attempt.diagnostics,
-        })
+impl ResolutionLookup {
+    /// The lookup tree used to choose declarations for an independent resolve.
+    pub fn tree(&self) -> &ClassTree {
+        &self.tree
+    }
+
+    /// Check this exact tree and preserve the resolver's ordered diagnostics.
+    pub fn complete(self) -> Result<ResolveSuccess, ResolveFailure> {
+        let Self {
+            tree,
+            mut diagnostics,
+            #[cfg(not(target_arch = "wasm32"))]
+            timing,
+            #[cfg(not(target_arch = "wasm32"))]
+            core_ms,
+        } = self;
+        let semantic_checks_start = maybe_start_timer();
+        for diag in semantic_checks::check_all_semantics(&tree.definitions, &tree.source_map) {
+            diagnostics.emit(diag);
+        }
+        for diag in semantic_checks::check_resolved_semantics(&tree) {
+            diagnostics.emit(diag);
+        }
+        let semantic_checks_ms = maybe_elapsed_ms(semantic_checks_start);
+
+        // Validate unresolved symbols gathered by the post-resolution visitor (MLS §5.3).
+        let validation_start = maybe_start_timer();
+        let validation = validation::validate_resolution(&tree);
+        let validation_ms = maybe_elapsed_ms(validation_start);
+        let unresolved_emit_start = maybe_start_timer();
+        emit_unresolved_symbol_diagnostics(&mut diagnostics, &tree, &validation);
+        let unresolved_emit_ms = maybe_elapsed_ms(unresolved_emit_start);
+
+        #[cfg(target_arch = "wasm32")]
+        let _ = (semantic_checks_ms, validation_ms, unresolved_emit_ms);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        write_resolve_timing_summary(&ResolveTimingSummary {
+            registration_ms: timing.registration_ms,
+            extends_ms: timing.extends_ms,
+            contents_ms: timing.contents_ms,
+            cycle_check_ms: timing.cycle_check_ms,
+            semantic_checks_ms,
+            validation_ms,
+            unresolved_emit_ms,
+            total_ms: core_ms + semantic_checks_ms + validation_ms + unresolved_emit_ms,
+            def_count: tree.name_map.len(),
+            class_count: count_declared_classes(&tree.definitions),
+        });
+
+        if diagnostics.has_errors() {
+            Err(ResolveFailure {
+                tree: Box::new(tree),
+                diagnostics: Box::new(diagnostics),
+            })
+        } else {
+            Ok(ResolveSuccess {
+                tree: ResolvedTree::new(tree),
+                diagnostics,
+            })
+        }
     }
 }
 
@@ -811,7 +829,7 @@ pub fn resolve_parsed(def: StoredDefinition) -> Result<ResolvedTree, Diagnostics
 ///
 /// MLS §5.3 name lookup failures are reported as resolve-phase diagnostics.
 fn emit_unresolved_symbol_diagnostics(
-    resolver: &mut Resolver,
+    diagnostics: &mut Diagnostics,
     tree: &ClassTree,
     validation: &ValidationResult,
 ) {
@@ -837,9 +855,9 @@ fn emit_unresolved_symbol_diagnostics(
         };
 
         let Some(span) = location_span_or_emit(
-            &mut resolver.diagnostics,
+            diagnostics,
             &unresolved.source_location,
-            &resolver.source_map,
+            &tree.source_map,
             kind,
         ) else {
             continue;
@@ -851,9 +869,7 @@ fn emit_unresolved_symbol_diagnostics(
             Some(note) => format!("unresolved {kind}: '{}'. {note}", unresolved.name),
             None => format!("unresolved {kind}: '{}'", unresolved.name),
         };
-        resolver
-            .diagnostics
-            .emit(rumoca_core::Diagnostic::error(code, message, primary_label));
+        diagnostics.emit(rumoca_core::Diagnostic::error(code, message, primary_label));
     }
 }
 

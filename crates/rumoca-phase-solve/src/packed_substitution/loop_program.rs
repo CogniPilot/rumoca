@@ -7,6 +7,8 @@ use serde::Serialize;
 
 mod ancestry;
 pub(super) use ancestry::{factor, substitute};
+mod blocked;
+pub(super) use blocked::solve_blocked;
 mod diagonal_last;
 pub(super) use diagonal_last::substitute_diagonal_last;
 mod evaluate;
@@ -46,6 +48,7 @@ pub(super) enum Index {
     Lookup(&'static str, Box<Index>),
     Add(Box<Index>, Box<Index>),
     Subtract(Box<Index>, Box<Index>),
+    Multiply(Box<Index>, usize),
     Remainder(Box<Index>, usize),
 }
 
@@ -63,6 +66,7 @@ impl Index {
             }
             Self::Add(a, b) => resolve(a)?.checked_add(resolve(b)?)?,
             Self::Subtract(a, b) => resolve(a)?.checked_sub(resolve(b)?)?,
+            Self::Multiply(a, b) => resolve(a)?.checked_mul(*b)?,
             Self::Remainder(a, b) => resolve(a)?.checked_rem(*b)?,
         })
     }
@@ -124,6 +128,7 @@ impl Real {
 pub(super) enum Predicate {
     Compare(SolveCompareOperator, Real, Real),
     And(Box<Predicate>, Box<Predicate>),
+    Or(Box<Predicate>, Box<Predicate>),
 }
 
 #[derive(Debug, Serialize)]

@@ -1,3 +1,4 @@
+use super::session_impl::{resolve_source_definition_closure, retained_source_closure};
 use super::*;
 use crate::session::compile_support::{
     CompilePolicies, finalize_strict_compile_report_from_uncached_targets,
@@ -174,7 +175,7 @@ impl CompiledSourceRoot {
     ) -> std::result::Result<Arc<ResolvedTree>, StrictTargetResolutionFailure> {
         match &self.resolution {
             SourceRootResolution::Complete(resolved) => Ok(resolved.clone()),
-            SourceRootResolution::Incomplete { documents, .. } => {
+            SourceRootResolution::Incomplete { tree, documents } => {
                 let cached = self
                     .resolved_targets
                     .lock()
@@ -184,11 +185,21 @@ impl CompiledSourceRoot {
                 if let Some(resolved) = cached {
                     return Ok(resolved);
                 }
-                let mut session = Session::default();
-                session.add_in_memory_parsed_batch(documents.clone());
-                let resolved = session
-                    .resolve_strict_target(model_name)
-                    .map(|target| target.resolved)?;
+                let selection =
+                    retained_source_closure(tree, &self.reachable_model_closure(model_name));
+                let inputs = documents
+                    .iter()
+                    .filter(|document| selection.files.contains(document.uri()))
+                    .map(|document| (document.uri(), document.definition()));
+                let (resolved, _) = resolve_source_definition_closure(
+                    inputs,
+                    &selection.definitions,
+                    tree.source_map.clone(),
+                )
+                .map_err(|diagnostics| {
+                    Session::default()
+                        .strict_resolution_failure(&diagnostics, tree.source_map.clone())
+                })?;
                 self.resolved_targets
                     .lock()
                     .map_err(|_| self.target_resolution_cache_failure(model_name))?

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use rumoca_ir_solve::{
@@ -14,11 +15,12 @@ use crate::literal_call_inputs::{
     IntegerVector, LiteralCallInputs, LiteralInputRegion, ScalarLiteralInputs,
 };
 
+use super::cholesky::prove_blocked_solve;
 use super::loop_program::LoopProgram;
 use super::{
-    BlockedCholeskySolve, GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve,
-    PackedFmaGather, PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan,
-    PackedSymmetricProduct, PanelCholeskyFactor, RankOneUpdate,
+    GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve, PackedFmaGather,
+    PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan, PackedSymmetricProduct,
+    PanelCholeskyFactor, RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
@@ -26,7 +28,6 @@ use super::{
 pub enum PackedHostLeaf {
     LoopProgram(LoopProgram),
     SymmetricProduct(PackedSymmetricHostPlan),
-    BlockedCholesky(BlockedCholeskySolve),
     PanelCholesky(PanelCholeskyFactor),
     RankOneUpdate(RankOneUpdate),
 }
@@ -36,7 +37,7 @@ impl PackedHostLeaf {
         match self {
             Self::LoopProgram(_) => &[],
             Self::SymmetricProduct(_) => &[0, 3],
-            Self::BlockedCholesky(_) | Self::PanelCholesky(_) => &[0, 1],
+            Self::PanelCholesky(_) => &[0, 1],
             Self::RankOneUpdate(_) => &[0, 1, 2],
         }
     }
@@ -82,6 +83,7 @@ impl PackedCallContext {
 pub struct PackedCallPaths {
     roots: BTreeMap<ScalarLiteralInputs, usize>,
     contexts: Vec<PackedCallContext>,
+    body_sources: BTreeMap<u32, u32>,
     owner_leaves: BTreeMap<u32, PackedHostLeaf>,
     unilateral_prefixes: BTreeMap<u32, GuardedUnilateralPrefix>,
 }
@@ -97,11 +99,16 @@ impl PackedCallPaths {
 
     /// The checked arithmetic for the exact owner and any of its host demands.
     pub fn owner_leaf(&self, owner: usize) -> Option<&PackedHostLeaf> {
-        self.owner_leaves.get(&u32::try_from(owner).ok()?)
+        self.owner_leaves.get(&self.body_source(owner)?)
     }
 
     pub fn unilateral_prefix(&self, owner: usize) -> Option<&GuardedUnilateralPrefix> {
-        self.unilateral_prefixes.get(&u32::try_from(owner).ok()?)
+        self.unilateral_prefixes.get(&self.body_source(owner)?)
+    }
+
+    fn body_source(&self, owner: usize) -> Option<u32> {
+        let owner = u32::try_from(owner).ok()?;
+        Some(self.body_sources.get(&owner).copied().unwrap_or(owner))
     }
 }
 
@@ -119,14 +126,36 @@ pub fn prepare_packed_call_paths(
     let mut collector = Collector {
         table,
         target,
-        paths: PackedCallPaths {
-            owner_leaves: table
-                .owners()
-                .iter()
-                .filter_map(|owner| {
-                    let id = owner.id();
-                    let leaf = BlockedCholeskySolve::prove(table, id)
-                        .map(PackedHostLeaf::BlockedCholesky)
+        paths: prepare_packed_body_proofs(table),
+        contexts: BTreeMap::new(),
+        attempted: BTreeSet::new(),
+        active: BTreeSet::new(),
+    };
+    let Ok(()) = collector.visit_solve_problem(problem);
+    let Ok(()) = collector.visit_solve_artifacts(artifacts);
+    collector.paths
+}
+
+fn prepare_packed_body_proofs(table: &SolvePureCallTable) -> PackedCallPaths {
+    let mut body_sources = BTreeMap::new();
+    let mut bodies = Vec::new();
+    for owner in table.owners() {
+        let id = owner.id();
+        if let Some(source) = table.shared_body_source(id) {
+            body_sources.insert(id.index(), source.index());
+        } else {
+            bodies.push(id);
+        }
+    }
+    // These proofs depend on the checked body and interface. Per-invocation
+    // literal inputs and call routing still belong to Collector's contexts.
+    let (owner_leaves, unilateral_prefixes) = rayon::join(
+        || {
+            bodies
+                .par_iter()
+                .filter_map(|&id| {
+                    let leaf = prove_blocked_solve(table, id)
+                        .map(PackedHostLeaf::LoopProgram)
                         .or_else(|_| {
                             PanelCholeskyFactor::prove(table, id).map(PackedHostLeaf::PanelCholesky)
                         })
@@ -136,25 +165,24 @@ pub fn prepare_packed_call_paths(
                         .ok()?;
                     Some((id.index(), leaf))
                 })
-                .collect(),
-            unilateral_prefixes: table
-                .owners()
-                .iter()
-                .filter_map(|owner| {
-                    let id = owner.id();
+                .collect()
+        },
+        || {
+            bodies
+                .par_iter()
+                .filter_map(|&id| {
                     let proof = GuardedUnilateralPrefix::prove(table, id).ok()?;
                     Some((id.index(), proof))
                 })
-                .collect(),
-            ..PackedCallPaths::default()
+                .collect()
         },
-        contexts: BTreeMap::new(),
-        attempted: BTreeSet::new(),
-        active: BTreeSet::new(),
-    };
-    let Ok(()) = collector.visit_solve_problem(problem);
-    let Ok(()) = collector.visit_solve_artifacts(artifacts);
-    collector.paths
+    );
+    PackedCallPaths {
+        body_sources,
+        owner_leaves,
+        unilateral_prefixes,
+        ..PackedCallPaths::default()
+    }
 }
 
 /// A callable packed gather for one issued literal-call context.

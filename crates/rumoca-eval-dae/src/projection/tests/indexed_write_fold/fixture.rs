@@ -14,6 +14,7 @@ pub(super) enum Update {
     NonLiteral,
     DirectNonLiteral,
     DirectConditional,
+    DynamicSelfRead,
     DirectAliasIndex,
     DirectOtherCarry,
     OtherCarry,
@@ -130,6 +131,18 @@ fn body<'dae>(
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let condition = guard(model, inputs, case)?;
     model.expressions(|e| {
+        if matches!(case.update, Update::DynamicSelfRead) {
+            let first = e.at(inputs.at).literal(dae::DaeLiteral::Integer(1))?;
+            let index = e
+                .at(inputs.at)
+                .conditional([(condition, inputs.index)], first)?;
+            let address = dae::Subscript::Index {
+                expression: index,
+                provenance: inputs.at,
+            };
+            let value = e.at(inputs.at).index(inputs.old, [address.clone()])?;
+            return e.at(inputs.at).array_update(inputs.old, value, [address]);
+        }
         let value = match case.update {
             Update::NonLiteral | Update::DirectNonLiteral => condition,
             Update::DirectConditional => {

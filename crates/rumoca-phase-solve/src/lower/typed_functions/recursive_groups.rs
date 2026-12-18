@@ -176,7 +176,7 @@ impl<'dae> GroupPlan<'dae> {
                 .function(member)
                 .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
             let inventory = assertions::FunctionAssertionInventory::discover(view, function)?;
-            plan.scalar_storable &= scalar_expansion::body_is_scalar_storable(view, function);
+            plan.scalar_storable &= inventory.scalar_storable;
             if let Some(assertion) = inventory.assertions.first() {
                 return Err(solve::SolveProgramConstructionError::RecursiveAssertion {
                     provenance: assertion.provenance.span(),

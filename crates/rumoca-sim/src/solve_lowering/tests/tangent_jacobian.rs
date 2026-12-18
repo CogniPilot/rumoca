@@ -79,7 +79,12 @@ pub(super) fn compile_with_roots(
         let key = rumoca_compile::source_roots::source_root_source_set_key(
             root.to_string_lossy().as_ref(),
         );
-        session.replace_parsed_source_set(&key, SourceRootKind::External, parsed.documents, None);
+        session.replace_in_memory_source_set(
+            &key,
+            SourceRootKind::External,
+            parsed.documents,
+            None,
+        );
     }
     session
         .add_document(&format!("{model}.mo"), source)

@@ -1,35 +1,32 @@
-//! Cached node bodies reenter the original queue; closures are never inlined.
-use super::{Projection, ProjectionError, fold_nodes};
+//! Reenter checked fold edges in their original queue order.
+
+use super::{Projection, dae, fold_nodes};
 
 impl<'dae> Projection<'_, 'dae> {
-    pub(super) fn project_or_replay_fold_node(
+    pub(super) fn replay_fold_node(
         &mut self,
+        function: dae::FunctionId<'dae>,
         node: &fold_nodes::Node<'dae>,
-    ) -> Result<(), ProjectionError> {
+    ) -> bool {
         let Some(recipe) = self.cache.fold_recipes.get(node).cloned() else {
             #[cfg(test)]
             {
                 self.cache.fold_walks += 1;
             }
-            return self.project_fold_node(node);
+            return false;
         };
         #[cfg(test)]
         {
             self.cache.fold_reuses += 1;
         }
-        let span = self
-            .view
-            .function_fold(node.fold)
-            .expect("checked fold resolves")
-            .provenance()
-            .span();
-        for dependency in recipe.direct().iter().cloned() {
-            self.capture_function_parameter(node.fold.function(), dependency, span)?;
-        }
         let capture = self
-            .fold_summary_capture(node.fold.function())
-            .expect("the same summary owns the recipe");
+            .fold_summary_capture(function)
+            .expect("the active summary owns this fold");
+        for dependency in recipe.direct() {
+            capture.dependencies.insert(dependency);
+        }
         capture.folds.replay_edges(&recipe);
-        Ok(())
+        capture.folds.finish_node();
+        true
     }
 }

@@ -15,32 +15,69 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use minijinja::Value;
+use rayon::prelude::*;
 use rumoca_ir_solve as solve;
 use rumoca_phase_solve::packed_substitution::PackedCallPaths;
 use serde_json::Value as Json;
 
 use crate::errors::CodegenError;
 
+mod canonical;
 mod demand;
 mod json_view;
 mod ordered_lanes;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
 
+/// Project the issued register aliases into the numeric names printed by C.
+fn register_alias_roots(homes: &[Json]) -> Json {
+    Json::Array(
+        homes
+            .iter()
+            .enumerate()
+            .map(|(id, home)| {
+                if home["home"].as_str() == Some("register")
+                    && let Some(root) = home["register"]
+                        .as_u64()
+                        .and_then(|root| usize::try_from(root).ok())
+                    && homes
+                        .get(root)
+                        .is_some_and(|home| home["home"].as_str() == Some("own"))
+                {
+                    return Json::from(root);
+                }
+                Json::from(id)
+            })
+            .collect(),
+    )
+}
+
+fn project_register_roots(storage: &mut Json) {
+    let Some(storage) = storage.as_object_mut() else {
+        return;
+    };
+    if !storage.contains_key("register_roots")
+        && let Some(homes) = storage
+            .get("aliases")
+            .and_then(|aliases| aliases["homes"].as_array())
+    {
+        storage.insert("register_roots".into(), register_alias_roots(homes));
+    }
+}
+
 /// Target-neutral view of a checked typed function owner (primal or
 /// directional), exactly the fields the typed-function templates read.
 #[derive(serde::Serialize)]
-struct OwnerView<'a> {
+struct OwnerView<'a, Body> {
     id: solve::SolvePureCallOwnerId,
     inputs: &'a [solve::SolveValueType],
     outputs: &'a [solve::SolvePureCallOutput],
-    body: &'a solve::TypedProgram,
+    body: Body,
     source_predicate_outputs: BTreeMap<usize, usize>,
 }
 
-/// Serialized primal and directional views of one owner.
-struct OwnerJson {
-    primal: Json,
-    directional: Option<Json>,
+enum PreparedOwner {
+    Shared(solve::SolvePureCallOwnerId),
+    Body(u32, Json, Option<Json>),
 }
 
 /// The owners one C component emits and the symbol every call site uses.
@@ -55,6 +92,7 @@ pub(super) struct PureCallFamilies {
     owners: Arc<Vec<Json>>,
     /// Representative directional owners, in owner order.
     directional: Arc<Vec<Json>>,
+    emit_directional: bool,
     /// Whether any emitted body hands a callee's assertions to its own
     /// observer, the only user of `rmc_forward_assertion`.
     forwards_assertions: bool,
@@ -65,22 +103,48 @@ pub(super) struct PureCallFamilies {
 
 impl PureCallFamilies {
     pub(super) fn new(table: &solve::SolvePureCallTable) -> Result<Self, CodegenError> {
-        let views = table
-            .owners()
-            .iter()
-            .enumerate()
-            .map(|(position, owner)| owner_json(position, owner))
-            .collect::<Result<Vec<_>, _>>()?;
-        let symbols = representatives(&views)?;
+        Self::new_for_forms(table, true)
+    }
+
+    fn new_for_forms(
+        table: &solve::SolvePureCallTable,
+        emit_directional: bool,
+    ) -> Result<Self, CodegenError> {
+        let mut families = BTreeMap::new();
+        let mut symbols = Vec::with_capacity(table.owners().len());
         let mut owners = Vec::new();
         let mut directional = Vec::new();
-        for (id, view) in views.into_iter().enumerate() {
-            if symbols[id] as usize != id {
-                continue;
-            }
-            owners.push(route_calls(view.primal, &symbols)?);
-            if let Some(view) = view.directional {
-                directional.push(route_calls(view, &symbols)?);
+        let batch_size = rayon::current_num_threads().saturating_mul(2);
+        for batch in table.owners().chunks(batch_size) {
+            // The views are independent. Commit each one in issue order so
+            // every routed call already has its canonical callee.
+            let views = batch
+                .par_iter()
+                .map(|owner| match table.shared_body_source(owner.id()) {
+                    Some(source) => Ok(PreparedOwner::Shared(source)),
+                    None => prepare_owner_views(owner, emit_directional),
+                })
+                .collect::<Vec<_>>();
+            for view in views {
+                let (id, mut primal, mut direction) = match view? {
+                    PreparedOwner::Shared(source) => {
+                        symbols.push(symbols[source.index() as usize]);
+                        continue;
+                    }
+                    PreparedOwner::Body(id, primal, direction) => (id, primal, direction),
+                };
+                route_family(&mut primal, id, &symbols)?;
+                if let Some(direction) = &mut direction {
+                    route_family(direction, id, &symbols)?;
+                }
+                let key = canonical::key(&primal, direction.as_ref())
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
+                let representative = *families.entry(key).or_insert(id);
+                symbols.push(representative);
+                if representative == id {
+                    owners.push(primal);
+                    directional.extend(direction);
+                }
             }
         }
         let forwards_assertions = owners.iter().chain(&directional).any(forwards_assertion);
@@ -94,6 +158,7 @@ impl PureCallFamilies {
             observes_assertions,
             owners: owners.into(),
             directional: directional.into(),
+            emit_directional,
         })
     }
 
@@ -186,7 +251,7 @@ pub(super) fn directional_owners_value(
 
 fn directional_owner_view(
     owner: &solve::SolvePureCallOwner,
-) -> Result<Option<OwnerView<'_>>, CodegenError> {
+) -> Result<Option<OwnerView<'_, &solve::TypedProgram>>, CodegenError> {
     owner
         .directional()
         .map(|directional| {
@@ -205,29 +270,45 @@ fn directional_owner_view(
         .transpose()
 }
 
-fn owner_json(
-    position: usize,
+fn owner_entry_json(
     owner: &solve::SolvePureCallOwner,
-) -> Result<OwnerJson, CodegenError> {
-    if owner.id().index() as usize != position {
-        return Err(CodegenError::template(
-            "pure-call owner ids are not dense in table order",
-        ));
-    }
-    let primal = to_json(&OwnerView {
+    directional: bool,
+    body: &solve::TypedProgram,
+) -> Result<Json, CodegenError> {
+    let (inputs, outputs) = if directional {
+        let direction = owner
+            .directional()
+            .ok_or_else(|| CodegenError::template("missing directional C view"))?;
+        (direction.inputs(), direction.outputs())
+    } else {
+        (owner.inputs(), owner.outputs())
+    };
+    let view = OwnerView {
         id: owner.id(),
-        inputs: owner.inputs(),
-        outputs: owner.outputs(),
-        body: owner.body(),
-        source_predicate_outputs: source_predicate_outputs(owner, owner.outputs(), false)?,
-    })?;
-    let directional = directional_owner_view(owner)?
-        .map(|view| to_json(&view))
+        inputs,
+        outputs,
+        body: body.host_print_view(),
+        source_predicate_outputs: source_predicate_outputs(owner, outputs, directional)?,
+    };
+    serde_json::to_value(view).map_err(|error| CodegenError::template(error.to_string()))
+}
+
+fn prepare_owner_views(
+    owner: &solve::SolvePureCallOwner,
+    emit_directional: bool,
+) -> Result<PreparedOwner, CodegenError> {
+    prepare_typed_body(owner.body())?;
+    let direction = owner.directional();
+    if emit_directional && let Some(direction) = direction {
+        prepare_typed_body(direction.body())?;
+    }
+    let primal = owner_entry_json(owner, false, owner.body())?;
+    let directional = emit_directional
+        .then_some(direction)
+        .flatten()
+        .map(|direction| owner_entry_json(owner, true, direction.body()))
         .transpose()?;
-    Ok(OwnerJson {
-        primal,
-        directional,
-    })
+    Ok(PreparedOwner::Body(owner.id().index(), primal, directional))
 }
 
 fn source_predicate_outputs(
@@ -254,11 +335,6 @@ fn source_predicate_outputs(
         .collect()
 }
 
-fn to_json(view: &OwnerView<'_>) -> Result<Json, CodegenError> {
-    prepare_typed_body(view.body)?;
-    serde_json::to_value(view).map_err(|error| CodegenError::template(error.to_string()))
-}
-
 fn prepare_typed_body(body: &solve::TypedProgram) -> Result<(), CodegenError> {
     rumoca_pass_workspace::prepare_host_program(body).ok_or_else(|| {
         CodegenError::UnboundedFmiWorkspace {
@@ -278,42 +354,15 @@ pub(super) fn inactive_assertion_message(scalar: Value) -> Result<Value, minijin
     ))
 }
 
-/// Family representative of every owner. An owner calls only owners issued
-/// before it, so one pass in owner order sees every callee's family first.
-fn representatives(views: &[OwnerJson]) -> Result<Vec<u32>, CodegenError> {
-    let mut families: BTreeMap<String, u32> = BTreeMap::new();
-    let mut symbols = Vec::with_capacity(views.len());
-    for (id, view) in views.iter().enumerate() {
-        let key = family_key(id, view, &symbols)?;
-        let id = u32::try_from(id)
-            .map_err(|_| CodegenError::template("pure-call owner id exceeds u32"))?;
-        symbols.push(*families.entry(key).or_insert(id));
-    }
-    Ok(symbols)
-}
-
-/// The owner's content with provenance and its own id dropped and every
-/// nested callee named by its (already known) family representative.
-fn family_key(id: usize, view: &OwnerJson, known: &[u32]) -> Result<String, CodegenError> {
-    let key_of = |json: &Json| -> Result<Json, CodegenError> {
-        let mut json = json.clone();
-        if let Json::Object(fields) = &mut json {
-            fields.remove("id");
-        }
-        strip_provenance(&mut json);
-        rename_calls(&mut json, &mut |callee| {
-            known.get(callee).copied().ok_or_else(|| {
-                CodegenError::template(format!(
-                    "pure-call owner {id} calls owner {callee}, which is not issued before it"
-                ))
-            })
-        })?;
-        Ok(json)
-    };
-    let primal = key_of(&view.primal)?;
-    let directional = view.directional.as_ref().map(key_of).transpose()?;
-    serde_json::to_string(&(primal, directional))
-        .map_err(|error| CodegenError::template(error.to_string()))
+/// Each callee already has a representative when its caller is issued.
+fn route_family(json: &mut Json, id: u32, symbols: &[u32]) -> Result<(), CodegenError> {
+    rename_calls(json, &mut |callee| {
+        symbols.get(callee).copied().ok_or_else(|| {
+            CodegenError::template(format!(
+                "pure-call owner {id} calls owner {callee}, which is not issued before it"
+            ))
+        })
+    })
 }
 
 fn route_calls(mut json: Json, symbols: &[u32]) -> Result<Json, CodegenError> {
@@ -326,17 +375,6 @@ fn route_calls(mut json: Json, symbols: &[u32]) -> Result<Json, CodegenError> {
     Ok(json)
 }
 
-fn strip_provenance(json: &mut Json) {
-    match json {
-        Json::Object(fields) => {
-            fields.remove("provenance");
-            fields.values_mut().for_each(strip_provenance);
-        }
-        Json::Array(items) => items.iter_mut().for_each(strip_provenance),
-        _ => {}
-    }
-}
-
 /// Rewrite the callee of every nested `call` operation.
 fn rename_calls(
     json: &mut Json,
@@ -344,17 +382,27 @@ fn rename_calls(
 ) -> Result<(), CodegenError> {
     match json {
         Json::Object(fields) => {
-            if fields.get("operation").and_then(Json::as_str) == Some("call") {
-                let callee = fields
-                    .get("owner")
-                    .and_then(Json::as_u64)
+            let mut call = false;
+            for (key, value) in fields.iter_mut() {
+                call |= key == "operation" && value.as_str() == Some("call");
+                if value.is_object() || value.is_array() {
+                    rename_calls(value, rename)?;
+                }
+                if key == "storage" {
+                    project_register_roots(value);
+                }
+            }
+            if call {
+                let owner = fields
+                    .get_mut("owner")
+                    .ok_or_else(|| CodegenError::template("pure call names no owner"))?;
+                let callee = owner
+                    .as_u64()
                     .and_then(|owner| usize::try_from(owner).ok())
                     .ok_or_else(|| CodegenError::template("pure call names no owner"))?;
-                fields.insert("owner".to_string(), Json::from(rename(callee)?));
+                *owner = Json::from(rename(callee)?);
             }
-            fields
-                .values_mut()
-                .try_for_each(|value| rename_calls(value, rename))
+            Ok(())
         }
         Json::Array(items) => items
             .iter_mut()

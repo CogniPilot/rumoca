@@ -2137,7 +2137,7 @@ pub struct PrimaryGlobalFunctionCall {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PrimaryComponentPrimary {
-    pub component_primary: Box<ComponentPrimary>,
+    pub component_primary: crate::PrecedenceExpression,
 }
 
 ///
@@ -2453,7 +2453,7 @@ pub struct AlgorithmSection {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct AlgorithmSectionList {
-    pub statement: rumoca_ir_ast::Statement,
+    pub statement: crate::ParsedStatement,
 }
 
 ///
@@ -2571,7 +2571,7 @@ pub enum ArgumentOrInheritanceModificationListListGroup {
 #[derive(Debug, Clone)]
 pub struct ArithmeticExpression {
     pub arithmetic_expression_opt: Option<ArithmeticExpressionOpt>,
-    pub term: crate::BoxedExpression,
+    pub term: crate::PrecedenceExpression,
     pub arithmetic_expression_list: Vec<ArithmeticExpressionList>,
 }
 
@@ -2582,7 +2582,7 @@ pub struct ArithmeticExpression {
 #[derive(Debug, Clone)]
 pub struct ArithmeticExpressionList {
     pub add_operator: Box<AddOperator>,
-    pub term: crate::BoxedExpression,
+    pub term: crate::PrecedenceExpression,
 }
 
 ///
@@ -2679,7 +2679,7 @@ pub struct ArrayPrimaryOpt {
 #[derive(Debug, Clone)]
 pub struct ArraySubscripts {
     pub l_bracket: crate::ParserToken, /* [ */
-    pub subscript: rumoca_ir_ast::Subscript,
+    pub subscript: crate::BoxedSubscript,
     pub array_subscripts_list: Vec<ArraySubscriptsList>,
     pub r_bracket: crate::ParserToken, /* ] */
 }
@@ -2690,7 +2690,7 @@ pub struct ArraySubscripts {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ArraySubscriptsList {
-    pub subscript: rumoca_ir_ast::Subscript,
+    pub subscript: crate::BoxedSubscript,
 }
 
 ///
@@ -3748,7 +3748,7 @@ pub struct EquationBlock {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct EquationBlockList {
-    pub some_equation: rumoca_ir_ast::Equation,
+    pub some_equation: crate::ParsedEquation,
 }
 
 ///
@@ -3768,7 +3768,7 @@ pub struct EquationSection {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct EquationSectionList {
-    pub some_equation: rumoca_ir_ast::Equation,
+    pub some_equation: crate::ParsedEquation,
 }
 
 ///
@@ -3923,7 +3923,7 @@ pub struct ExternalFunctionCallOpt0 {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Factor {
-    pub primary: crate::BoxedExpression,
+    pub primary: crate::PrecedenceExpression,
     pub factor_list: Vec<FactorList>,
 }
 
@@ -3934,7 +3934,7 @@ pub struct Factor {
 #[derive(Debug, Clone)]
 pub struct FactorList {
     pub factor_list_group: Box<FactorListGroup>,
-    pub primary: crate::BoxedExpression,
+    pub primary: crate::PrecedenceExpression,
 }
 
 ///
@@ -3999,7 +3999,7 @@ pub struct ForEquation {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ForEquationList {
-    pub some_equation: rumoca_ir_ast::Equation,
+    pub some_equation: crate::ParsedEquation,
 }
 
 ///
@@ -4056,7 +4056,7 @@ pub struct ForStatement {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ForStatementList {
-    pub statement: rumoca_ir_ast::Statement,
+    pub statement: crate::ParsedStatement,
 }
 
 ///
@@ -4166,7 +4166,7 @@ pub struct FunctionCallArgsOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FunctionCallOutputStatement {
-    pub output_expression_list: crate::ExpressionList,
+    pub output_expression_list: crate::OutputExpressions,
     pub component_reference: rumoca_ir_ast::ComponentReference,
     pub function_call_args: crate::FunctionCallArguments,
 }
@@ -4258,7 +4258,7 @@ pub struct If {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfEquation {
-    pub r#if0: rumoca_ir_ast::EquationBlock,
+    pub r#if0: crate::ParsedEquationBlock,
     pub if_equation_list: Vec<IfEquationList>,
     pub if_equation_opt: Option<IfEquationOpt>,
 }
@@ -4269,7 +4269,7 @@ pub struct IfEquation {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfEquationList {
-    pub elseif0: rumoca_ir_ast::EquationBlock,
+    pub elseif0: crate::ParsedEquationBlock,
 }
 
 ///
@@ -4287,7 +4287,7 @@ pub struct IfEquationOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfEquationOptList {
-    pub some_equation: rumoca_ir_ast::Equation,
+    pub some_equation: crate::ParsedEquation,
 }
 
 ///
@@ -4319,7 +4319,7 @@ pub struct IfExpressionList {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfStatement {
-    pub r#if0: rumoca_ir_ast::StatementBlock,
+    pub r#if0: crate::ParsedStatementBlock,
     pub if_statement_list: Vec<IfStatementList>,
     pub if_statement_opt: Option<IfStatementOpt>,
 }
@@ -4330,7 +4330,7 @@ pub struct IfStatement {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfStatementList {
-    pub elseif0: rumoca_ir_ast::StatementBlock,
+    pub elseif0: crate::ParsedStatementBlock,
 }
 
 ///
@@ -4348,7 +4348,7 @@ pub struct IfStatementOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct IfStatementOptList {
-    pub r#else: rumoca_ir_ast::Statement,
+    pub r#else: crate::ParsedStatement,
 }
 
 ///
@@ -4522,7 +4522,7 @@ pub struct LanguageSpecification {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct LogicalExpression {
-    pub logical_term: crate::BoxedExpression,
+    pub logical_term: crate::PrecedenceExpression,
     pub logical_expression_list: Vec<LogicalExpressionList>,
 }
 
@@ -4532,7 +4532,7 @@ pub struct LogicalExpression {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct LogicalExpressionList {
-    pub logical_term: crate::BoxedExpression,
+    pub logical_term: crate::PrecedenceExpression,
 }
 
 ///
@@ -4542,7 +4542,7 @@ pub struct LogicalExpressionList {
 #[derive(Debug, Clone)]
 pub struct LogicalFactor {
     pub logical_factor_opt: Option<LogicalFactorOpt>,
-    pub relation: crate::BoxedExpression,
+    pub relation: crate::PrecedenceExpression,
 }
 
 ///
@@ -4560,7 +4560,7 @@ pub struct LogicalFactorOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct LogicalTerm {
-    pub logical_factor: crate::BoxedExpression,
+    pub logical_factor: crate::PrecedenceExpression,
     pub logical_term_list: Vec<LogicalTermList>,
 }
 
@@ -4570,7 +4570,7 @@ pub struct LogicalTerm {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct LogicalTermList {
-    pub logical_factor: crate::BoxedExpression,
+    pub logical_factor: crate::PrecedenceExpression,
 }
 
 ///
@@ -4780,7 +4780,7 @@ pub struct OutputExpressionListOpt0 {
 #[derive(Debug, Clone)]
 pub struct OutputPrimary {
     pub l_paren: crate::ParserToken, /* ( */
-    pub output_expression_list: crate::ExpressionList,
+    pub output_expression_list: crate::OutputExpressions,
     pub r_paren: crate::ParserToken, /* ) */
     pub output_primary_opt: Option<OutputPrimaryOpt>,
 }
@@ -4921,7 +4921,7 @@ pub struct Redeclare {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Relation {
-    pub arithmetic_expression: crate::BoxedExpression,
+    pub arithmetic_expression: crate::PrecedenceExpression,
     pub relation_opt: Option<RelationOpt>,
 }
 
@@ -4932,7 +4932,7 @@ pub struct Relation {
 #[derive(Debug, Clone)]
 pub struct RelationOpt {
     pub relational_operator: Box<RelationalOperator>,
-    pub arithmetic_expression: crate::BoxedExpression,
+    pub arithmetic_expression: crate::PrecedenceExpression,
 }
 
 ///
@@ -5013,7 +5013,7 @@ pub struct SimpleEquationOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SimpleExpression {
-    pub logical_expression: crate::BoxedExpression,
+    pub logical_expression: crate::PrecedenceExpression,
     pub simple_expression_opt: Option<SimpleExpressionOpt>,
 }
 
@@ -5023,7 +5023,7 @@ pub struct SimpleExpression {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SimpleExpressionOpt {
-    pub logical_expression: crate::BoxedExpression,
+    pub logical_expression: crate::PrecedenceExpression,
     pub simple_expression_opt0: Option<SimpleExpressionOpt0>,
 }
 
@@ -5033,7 +5033,7 @@ pub struct SimpleExpressionOpt {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SimpleExpressionOpt0 {
-    pub logical_expression: crate::BoxedExpression,
+    pub logical_expression: crate::PrecedenceExpression,
 }
 
 ///
@@ -5097,7 +5097,7 @@ pub struct StatementBlock {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct StatementBlockList {
-    pub statement: rumoca_ir_ast::Statement,
+    pub statement: crate::ParsedStatement,
 }
 
 ///
@@ -5199,7 +5199,7 @@ pub enum Subscript {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Term {
-    pub factor: crate::BoxedExpression,
+    pub factor: crate::PrecedenceExpression,
     pub term_list: Vec<TermList>,
 }
 
@@ -5210,7 +5210,7 @@ pub struct Term {
 #[derive(Debug, Clone)]
 pub struct TermList {
     pub mul_operator: Box<MulOperator>,
-    pub factor: crate::BoxedExpression,
+    pub factor: crate::PrecedenceExpression,
 }
 
 ///
@@ -5404,7 +5404,7 @@ pub struct When {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WhenEquation {
-    pub when0: rumoca_ir_ast::EquationBlock,
+    pub when0: crate::ParsedEquationBlock,
     pub when_equation_list: Vec<WhenEquationList>,
 }
 
@@ -5414,7 +5414,7 @@ pub struct WhenEquation {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WhenEquationList {
-    pub elsewhen0: rumoca_ir_ast::EquationBlock,
+    pub elsewhen0: crate::ParsedEquationBlock,
 }
 
 ///
@@ -5423,7 +5423,7 @@ pub struct WhenEquationList {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WhenStatement {
-    pub when0: rumoca_ir_ast::StatementBlock,
+    pub when0: crate::ParsedStatementBlock,
     pub when_statement_list: Vec<WhenStatementList>,
 }
 
@@ -5433,7 +5433,7 @@ pub struct WhenStatement {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WhenStatementList {
-    pub elsewhen0: rumoca_ir_ast::StatementBlock,
+    pub elsewhen0: crate::ParsedStatementBlock,
 }
 
 ///
@@ -5461,7 +5461,7 @@ pub struct WhileStatement {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct WhileStatementList {
-    pub statement: rumoca_ir_ast::Statement,
+    pub statement: crate::ParsedStatement,
 }
 
 ///
@@ -15099,7 +15099,9 @@ impl<'t, 'u> ModelicaGrammarAuto<'t, 'u> {
         trace!("{}", self.trace_item_stack(context));
         let component_primary = pop_item!(self, component_primary, ComponentPrimary, context);
         let primary_5_built = PrimaryComponentPrimary {
-            component_primary: Box::new(component_primary),
+            component_primary: (&component_primary)
+                .try_into()
+                .map_err(parol_runtime::ParolError::UserError)?,
         };
         let primary_5_built = Primary::ComponentPrimary(primary_5_built);
         // Calling user action here

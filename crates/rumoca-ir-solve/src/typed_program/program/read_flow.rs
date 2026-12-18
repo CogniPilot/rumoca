@@ -15,32 +15,33 @@ use super::{SolveOperation, SolveSlot, SolveSlotAccess, SolveSpannedOperation};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct ReadFlow {
     register_last_read: Box<[Option<usize>]>,
-    /// Whether the last reader lists the register more than once.
-    register_listed_twice: Box<[bool]>,
+    register_reads: Box<[RegisterReadFlags]>,
     slot_last_load: Box<[Option<usize>]>,
 }
 
-/// The last operation to read each register and how many times it lists the
-/// register.
+/// The occurrence facts of a register in this program's direct operations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RegisterReadFlags {
+    repeated: bool,
+    repeated_in_last: bool,
+}
+
 struct RegisterReads {
     last_read: Vec<Option<usize>>,
-    occurrences: Vec<usize>,
+    flags: Vec<RegisterReadFlags>,
 }
 
 impl RegisterReads {
     fn record(&mut self, register: usize, operation: usize) {
-        let (Some(last), Some(count)) = (
+        let (Some(last), Some(flags)) = (
             self.last_read.get_mut(register),
-            self.occurrences.get_mut(register),
+            self.flags.get_mut(register),
         ) else {
             return;
         };
-        if *last == Some(operation) {
-            *count += 1;
-        } else {
-            *last = Some(operation);
-            *count = 1;
-        }
+        flags.repeated |= last.is_some();
+        flags.repeated_in_last = *last == Some(operation);
+        *last = Some(operation);
     }
 }
 
@@ -52,7 +53,7 @@ impl ReadFlow {
     ) -> Self {
         let mut reads = RegisterReads {
             last_read: vec![None; register_count],
-            occurrences: vec![0; register_count],
+            flags: vec![RegisterReadFlags::default(); register_count],
         };
         let mut slot_last_load = vec![None; slots.len()];
         for (index, operation) in operations.iter().enumerate() {
@@ -74,11 +75,7 @@ impl ReadFlow {
         }
         Self {
             register_last_read: reads.last_read.into_boxed_slice(),
-            register_listed_twice: reads
-                .occurrences
-                .into_iter()
-                .map(|count| count > 1)
-                .collect(),
+            register_reads: reads.flags.into_boxed_slice(),
             slot_last_load: slot_last_load.into_boxed_slice(),
         }
     }
@@ -91,11 +88,17 @@ impl ReadFlow {
     /// can move the value out: a second listing would find it gone.
     pub(super) fn register_moves_at(&self, register: usize, operation: usize) -> bool {
         self.register_last_read.get(register).copied().flatten() == Some(operation)
-            && !self
-                .register_listed_twice
+            && self
+                .register_reads
                 .get(register)
-                .copied()
-                .unwrap_or(true)
+                .is_some_and(|flags| !flags.repeated_in_last)
+    }
+
+    pub(super) fn register_sole_read(&self, register: usize) -> Option<usize> {
+        if self.register_reads.get(register)?.repeated {
+            return None;
+        }
+        self.register_last_read[register]
     }
 
     pub(super) fn slot_last_load_at(&self, slot: usize, operation: usize) -> bool {

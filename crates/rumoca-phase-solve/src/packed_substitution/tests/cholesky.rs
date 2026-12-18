@@ -25,24 +25,43 @@ fn diagonal_body<'p>(
 
 #[test]
 fn blocked_cholesky_requires_reciprocal_multiplication_in_both_sweeps() {
+    use rumoca_ir_solve::{SolvePureCallProvenance, SolveTargetProfile};
+
     let at = Span::from_offsets(SourceId::from_source_name("diagonalCholesky"), 1, 10);
+    let invocation = Span::from_offsets(at.source, 11, 20);
     let real = SolveScalarType::real(PROFILE);
     let matrix = SolveValueType::tensor(real, vec![1, 1]).unwrap();
     let vector = SolveValueType::tensor(real, vec![1]).unwrap();
     for quotient in [false, true] {
         let table = SolvePureCallTable::construct(PROFILE, |table| {
-            table.add_owner(
+            let owner = table.add_owner(
                 SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
                 vec![matrix.clone(), vector.clone()],
                 vec![SolvePureCallOutput::result(vector.clone())],
-                at,
+                SolvePureCallProvenance::declared(at, at),
                 |b, inputs, outputs| diagonal_body(b, inputs, outputs, quotient, at),
+            )?;
+            table.add_invocation_of(
+                &table.call_site(owner).unwrap(),
+                SolvePureCallIdentity::issued(NonZeroU64::new(2).unwrap()),
+                invocation,
             )?;
             Ok(())
         })
         .unwrap();
-        let proof = BlockedCholeskySolve::prove(&table, table.owners()[0].id());
-        assert_eq!(proof.is_ok(), !quotient);
+        let paths = prepare_packed_call_paths(
+            &table,
+            &Default::default(),
+            &Default::default(),
+            &SolveTargetProfile::current_dense_host(),
+        );
+        match (paths.owner_leaf(0), paths.owner_leaf(1)) {
+            (Some(original), Some(invocation)) if !quotient => {
+                assert!(std::ptr::eq(original, invocation));
+            }
+            (None, None) if quotient => {}
+            _ => panic!("both invocations must share the ordered-body proof result"),
+        }
     }
 }
 
@@ -55,20 +74,40 @@ fn an_accepted_panel_resolves_both_pivot_guards_inside_ordered_terms() {
     let op = Compare::GreaterEqual;
     let first_ok = arena.compare(ty, op, first, floor).unwrap();
     let second_ok = arena.compare(ty, op, second, floor).unwrap();
+    let zero = arena.real(0);
+    let guarded_first = arena.select(first_ok, first, zero).unwrap();
+    let guarded_second = arena.select(second_ok, second, zero).unwrap();
+    let guarded_first = arena.sqrt(guarded_first);
+    let guarded_second = arena.sqrt(guarded_second);
+    let both = arena
+        .real_binary(Binary::Subtract, guarded_first, guarded_second)
+        .unwrap();
     let pivot = arena.select(first_ok, second, first).unwrap();
     let panel_ok = arena.compare(ty, op, pivot, floor).unwrap();
-    let zero = arena.real(0);
-    let first = arena.select(first_ok, first, zero).unwrap();
-    let second = arena.select(second_ok, second, zero).unwrap();
+
     let first = arena.sqrt(first);
     let second = arena.sqrt(second);
-    let both = arena.real_binary(Binary::Subtract, first, second).unwrap();
-
-    let first = arena.assume(first, first_ok, true).unwrap();
-    let second = arena.assume(second, second_ok, true).unwrap();
     let expected = arena.real_binary(Binary::Subtract, first, second).unwrap();
     assert_eq!(arena.assume(both, panel_ok, true), Some(expected));
     assert_ne!(arena.assume(both, panel_ok, false), Some(expected));
+}
+
+#[test]
+fn an_older_term_needs_no_work_to_exclude_a_new_guard() {
+    let arena = &mut Expressions::new(0);
+    arena.keep_arithmetic_guards();
+    let [pivot, floor]: [Cell; 2] = arena.real_inputs(0, 2).try_into().unwrap();
+    let value = arena.sqrt(pivot);
+    let guard = arena
+        .compare(
+            SolveScalarType::real(PROFILE),
+            Compare::GreaterEqual,
+            pivot,
+            floor,
+        )
+        .unwrap();
+    assert_eq!(arena.assume(value, guard, true), Some(value));
+    assert_eq!(arena.assume(value, guard, false), Some(value));
 }
 
 #[test]

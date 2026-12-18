@@ -12,7 +12,7 @@ use indexmap::IndexSet;
 
 use crate::cache::{maybe_prune_cache_after_write, record_cache_file_access};
 use crate::parsed_artifact_cache::{
-    parse_file_with_preloaded_source_status, resolve_parsed_artifact_cache_dir_from_root,
+    parse_file_from_hashed_source, resolve_parsed_artifact_cache_dir_from_root,
 };
 use crate::session::{Session, SourceRootKind};
 use crate::source_root_cache::{
@@ -60,7 +60,7 @@ impl StrictSourceCache {
             let input = fingerprint_source_root(Path::new(path))?;
             libraries.push((path, input.cache_key));
             for file in input.files {
-                library_files.insert(file.path.to_string_lossy().into_owned(), file);
+                library_files.insert(file.path().to_string_lossy().into_owned(), file);
             }
         }
         let local_keys: Vec<_> = local
@@ -121,16 +121,11 @@ impl StrictSourceCache {
                 .library_files
                 .get(uri)
                 .with_context(|| format!("missing selected file {uri}"))?;
-            let text = fs::read_to_string(&file.path)?;
-            ensure!(
-                blake3::hash(text.as_bytes()).to_hex().as_str() == file.source_hash,
-                "selected source changed after fingerprinting: {uri}"
-            );
-            let (name, definition, _) =
-                parse_file_with_preloaded_source_status(&file.path, text, artifacts.as_deref())?;
-            definitions.push((name, definition));
+            let (document, _) =
+                parse_file_from_hashed_source(file.read_verified()?, artifacts.as_deref())?;
+            definitions.push(document);
         }
-        session.replace_parsed_source_set(
+        session.replace_in_memory_source_set(
             "strict-source-closure",
             SourceRootKind::External,
             definitions,

@@ -39,6 +39,7 @@ impl<'dae> Projection<'_, 'dae> {
         let reusable = reuse::Key {
             activation: self.activation,
             function,
+            integer_profile: Arc::clone(&capture.integer_profile),
             expression: expression.index(),
             field,
             scalar,

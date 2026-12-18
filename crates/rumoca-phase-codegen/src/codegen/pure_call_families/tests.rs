@@ -21,7 +21,22 @@ use rumoca_core::{SourceId, Span};
 use rumoca_ir_solve as solve;
 use serde_json::Value as Json;
 
-use super::PureCallFamilies;
+use super::{PureCallFamilies, register_alias_roots};
+
+#[test]
+fn alias_projection_uses_only_direct_owned_storage() {
+    let homes = serde_json::json!([
+        {"home": "own"},
+        {"home": "register", "register": 0},
+        {"home": "register", "register": 1},
+        {"home": "input_slot", "slot": 0},
+        {"home": "register", "register": 3}
+    ]);
+    assert_eq!(
+        register_alias_roots(homes.as_array().unwrap()),
+        serde_json::json!([0, 0, 2, 3, 4])
+    );
+}
 
 #[test]
 fn ordered_assertion_checks_keep_the_stop_before_output_publication() {
@@ -193,6 +208,37 @@ fn structurally_identical_owners_share_one_emitted_family() {
         [0, 4],
         "nested calls name their family representative"
     );
+}
+
+#[test]
+fn shared_body_uses_the_source_owners_emitted_symbol() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        passthrough(table, 1, 0)?;
+        let declaration = span(10);
+        let original = table.add_owner(
+            identity(2),
+            vec![vector()],
+            vec![solve::SolvePureCallOutput::result(vector())],
+            solve::SolvePureCallProvenance::declared(span(11), declaration),
+            |builder, inputs, outputs| {
+                let value = builder.load(inputs[0], declaration)?;
+                builder.store(outputs[0], value, declaration)
+            },
+        )?;
+        let original = table.call_site(original).unwrap();
+        let shared = table.add_invocation_of(&original, identity(3), span(12))?;
+        forwarding(table, 4, shared.owner(), 20)?;
+        Ok(())
+    })
+    .unwrap();
+    let live = PureCallFamilies::new(&table).unwrap();
+    let replayed: solve::SolvePureCallTable =
+        serde_json::from_value(serde_json::to_value(&table).unwrap()).unwrap();
+    let replay = PureCallFamilies::new(&replayed).unwrap();
+    assert_eq!(live.symbols(), &[0, 0, 0, 3]);
+    assert_eq!(live.symbols(), replay.symbols());
+    assert_eq!(live.owners(), replay.owners());
+    assert_eq!(live.directional, replay.directional);
 }
 
 #[test]

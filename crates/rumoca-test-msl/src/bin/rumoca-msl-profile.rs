@@ -175,7 +175,7 @@ fn load_profiled_model(
     })?;
 
     let mut session = Session::new(SessionConfig::default());
-    let inserted = session.replace_parsed_source_set(
+    let inserted = session.replace_in_memory_source_set(
         "profile-msl",
         SourceRootKind::DurableExternal,
         parsed.documents,

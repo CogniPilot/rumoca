@@ -1,9 +1,12 @@
 //! Expression folding (#483 size pass): a register the C prints at its one
 //! use instead of declaring and assigning a temporary.
 
-use serde_json::Value;
+use super::super::super::{
+    SolveBinaryOperator, SolveConversionOperator, SolveOperation, SolveScalarType,
+    SolveSpannedOperation, SolveUnaryOperator, SolveValueType,
+};
 
-use super::{ReadState, Reads, index};
+use super::{ReadState, Reads, pointwise_destination};
 
 /// The deepest expression an inlined register may expand to: deeper
 /// definitions keep their temporary.
@@ -14,12 +17,10 @@ const INLINE_DEPTH: usize = 3;
 /// stays short enough to review; loads, constants and stores count nothing.
 const INLINE_OPERATORS: usize = 4;
 
-/// What inlining reads: the program's serialized operations (constant-index
-/// accesses carrying their direct offset), register types and reads, and the
-/// decisions issued before it.
+/// The typed operations and the register-use and placement facts they read.
 pub(super) struct Inlining<'a> {
-    pub issued: &'a [Value],
-    pub register_types: &'a [Value],
+    pub issued: &'a [SolveSpannedOperation],
+    pub register_types: &'a [SolveValueType],
     pub reads: &'a Reads,
     /// Whether a register is already served without a temporary (`alias_of`,
     /// `forward_to` or `same_as`).
@@ -28,50 +29,59 @@ pub(super) struct Inlining<'a> {
 }
 
 /// The operators `operation` itself prints: none for a constant, load or store.
-fn arithmetic(operation: &Value) -> usize {
+fn arithmetic(operation: &SolveOperation) -> usize {
     usize::from(!matches!(
-        operation["operation"].as_str(),
-        Some("constant" | "load" | "store")
+        operation,
+        SolveOperation::Constant { .. }
+            | SolveOperation::Load { .. }
+            | SolveOperation::Store { .. }
     ))
 }
 
-fn is_real_scalar(register_types: &[Value], register: usize) -> bool {
+fn is_real_scalar(register_types: &[SolveValueType], register: usize) -> bool {
     register_types.get(register).is_some_and(|ty| {
-        ty["scalar"]["kind"] == "real" && ty["dimensions"].as_array().is_none_or(Vec::is_empty)
+        matches!(ty.element_type(), SolveScalarType::Real { .. }) && ty.dimensions().is_empty()
     })
 }
 
 /// A Real `+`, `-`, `*` or negation, a constant, a load or an Integer-to-Real
 /// conversion: the operations an inlined register may be defined by, and the
 /// only ones allowed between a definition and its use.
-fn inline_pure(operation: &Value, register_types: &[Value]) -> bool {
-    let real = || {
-        index(&operation["destination"])
-            .is_some_and(|register| is_real_scalar(register_types, register))
-    };
-    match operation["operation"].as_str() {
-        Some("constant" | "load") => true,
-        Some("binary") => {
-            real()
-                && matches!(
-                    operation["operator"].as_str(),
-                    Some("add" | "subtract" | "multiply")
-                )
+fn inline_pure(operation: &SolveOperation, register_types: &[SolveValueType]) -> bool {
+    use SolveBinaryOperator as Binary;
+    use SolveOperation as O;
+    match operation {
+        O::Constant { .. } | O::Load { .. } => true,
+        O::Binary {
+            destination,
+            operator: Binary::Add | Binary::Subtract | Binary::Multiply,
+            ..
         }
-        Some("unary") => real() && operation["operator"] == "negate",
-        Some("convert") => operation["operator"] == "integer_to_real",
+        | O::Unary {
+            destination,
+            operator: SolveUnaryOperator::Negate,
+            ..
+        } => is_real_scalar(register_types, destination.index()),
+        O::Convert {
+            operator: SolveConversionOperator::IntegerToReal,
+            ..
+        } => true,
         _ => false,
     }
 }
 
 /// An operation that may print an inlined operand: a Real binary, any unary,
 /// a scalar store, or an Integer-to-Real conversion.
-fn inline_consumer(operation: &Value, register_types: &[Value]) -> bool {
-    match operation["operation"].as_str() {
-        Some("binary") => index(&operation["destination"])
-            .is_some_and(|register| is_real_scalar(register_types, register)),
-        Some("unary" | "store") => true,
-        Some("convert") => operation["operator"] == "integer_to_real",
+fn inline_consumer(operation: &SolveOperation, register_types: &[SolveValueType]) -> bool {
+    use SolveOperation as O;
+    match operation {
+        O::Binary { destination, .. } => is_real_scalar(register_types, destination.index()),
+        O::Unary { .. }
+        | O::Store { .. }
+        | O::Convert {
+            operator: SolveConversionOperator::IntegerToReal,
+            ..
+        } => true,
         _ => false,
     }
 }
@@ -119,24 +129,28 @@ fn inlines_counted(program: &Inlining<'_>, work: &mut usize) -> Box<[Option<usiz
             consumer_of[*operand] = Some(index);
         }
     }
-    let pure = |operation: &Value| inline_pure(operation, register_types);
+    let pure = |operation: &SolveOperation| inline_pure(operation, register_types);
     // barriers[i]: operations before index i that are not pure.
     let mut barriers = Vec::with_capacity(issued.len() + 1);
     barriers.push(0usize);
     for issued in *issued {
         let last = barriers[barriers.len() - 1];
-        barriers.push(last + usize::from(!pure(&issued["operation"])));
+        barriers.push(last + usize::from(!pure(issued.operation())));
     }
     let mut inline_of = vec![None; count];
     let mut depth = vec![0usize; count];
     // Per operation: its own operator plus those of the operands inlined into it.
     let mut operators: Vec<usize> = issued
         .iter()
-        .map(|issued| arithmetic(&issued["operation"]))
+        .map(|issued| arithmetic(issued.operation()))
         .collect();
     for (index, defining) in issued.iter().enumerate() {
-        let operation = &defining["operation"];
-        let Some(defined) = super::index(&operation["destination"]) else {
+        let operation = defining.operation();
+        let defined = match operation {
+            SolveOperation::Load { destination, .. } => Some(*destination),
+            _ => pointwise_destination(operation),
+        };
+        let Some(defined) = defined.map(|register| register.index()) else {
             continue;
         };
         if !is_real_scalar(register_types, defined)
@@ -159,9 +173,9 @@ fn inlines_counted(program: &Inlining<'_>, work: &mut usize) -> Box<[Option<usiz
             .map(|register| depth[*register])
             .max()
             .unwrap_or(0);
-        if inline_consumer(&used["operation"], register_types)
+        if inline_consumer(used.operation(), register_types)
             && barrier_free
-            && defining["provenance"] == used["provenance"]
+            && defining.provenance() == used.provenance()
             && operands_depth < INLINE_DEPTH
             && operators[use_index] + operators[index] <= INLINE_OPERATORS
         {

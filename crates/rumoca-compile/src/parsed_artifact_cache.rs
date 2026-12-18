@@ -5,13 +5,16 @@ use std::fs;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::instrumentation::{
     record_parsed_file_artifact_cache_hit, record_parsed_file_artifact_cache_miss,
     record_parsed_file_parse, record_parsed_file_parse_duration,
 };
-use crate::source_root_cache::{resolve_source_root_cache_dir, source_root_cache_compiler_version};
+use crate::session::ParsedSourceDocument;
+use crate::source_root_cache::{
+    HashedSourceRootFile, resolve_source_root_cache_dir, source_root_cache_compiler_version,
+};
 
 const PARSED_ARTIFACT_CACHE_SCHEMA_VERSION: u32 = 9;
 const PARSED_ARTIFACT_CACHE_DIR: &str = "parsed-files";
@@ -23,10 +26,12 @@ pub(crate) enum ParsedArtifactCacheStatus {
     Miss,
 }
 
-static IN_MEMORY_PARSED_ARTIFACTS: OnceLock<Mutex<IndexMap<String, StoredDefinition>>> =
-    OnceLock::new();
+type ParsedArtifact = Arc<StoredDefinition>;
+type ParsedArtifacts = IndexMap<String, ParsedArtifact>;
 
-fn in_memory_parsed_artifacts() -> &'static Mutex<IndexMap<String, StoredDefinition>> {
+static IN_MEMORY_PARSED_ARTIFACTS: OnceLock<Mutex<ParsedArtifacts>> = OnceLock::new();
+
+fn in_memory_parsed_artifacts() -> &'static Mutex<ParsedArtifacts> {
     IN_MEMORY_PARSED_ARTIFACTS.get_or_init(|| Mutex::new(IndexMap::new()))
 }
 
@@ -73,18 +78,18 @@ fn write_cache(path: &Path, definition: &StoredDefinition) -> Result<()> {
     Ok(())
 }
 
-fn get_in_memory(cache_key: &str) -> Result<Option<StoredDefinition>> {
+fn get_in_memory(cache_key: &str) -> Result<Option<ParsedArtifact>> {
     let mut cache = in_memory_parsed_artifacts()
         .lock()
         .map_err(|_| anyhow::anyhow!("parsed artifact cache poisoned"))?;
-    let Some(definition) = cache.shift_remove(cache_key) else {
+    let Some((key, definition)) = cache.shift_remove_entry(cache_key) else {
         return Ok(None);
     };
-    cache.insert(cache_key.to_string(), definition.clone());
+    cache.insert(key, Arc::clone(&definition));
     Ok(Some(definition))
 }
 
-fn insert_in_memory(cache_key: String, definition: StoredDefinition) -> Result<()> {
+fn insert_in_memory(cache_key: String, definition: ParsedArtifact) -> Result<()> {
     let mut cache = in_memory_parsed_artifacts()
         .lock()
         .map_err(|_| anyhow::anyhow!("parsed artifact cache poisoned"))?;
@@ -127,66 +132,64 @@ pub(crate) fn parse_file_with_artifact_cache_status(
     parse_file_with_preloaded_source_status(path, source, cache_dir)
 }
 
-pub(crate) fn parse_file_with_precomputed_hash_status(
-    path: &Path,
-    source_hash: &str,
+pub(crate) fn parse_file_from_hashed_source(
+    file: HashedSourceRootFile<Vec<u8>>,
     cache_dir: Option<&Path>,
-) -> Result<(String, StoredDefinition, ParsedArtifactCacheStatus)> {
-    let file_name = path.to_string_lossy().to_string();
-    let cache_key = artifact_cache_key(&file_name, source_hash)?;
-
-    if let Some(definition) = get_in_memory(&cache_key)? {
-        record_parsed_file_artifact_cache_hit();
-        return Ok((file_name, definition, ParsedArtifactCacheStatus::Hit));
-    }
-
-    if let Some(cache_dir) = cache_dir {
-        let cache_file = cache_file_path(cache_dir, &cache_key);
-        if let Some(definition) = try_read_cache(&cache_file) {
-            crate::cache::record_cache_file_access(&cache_file);
-            insert_in_memory(cache_key, definition.clone())?;
-            record_parsed_file_artifact_cache_hit();
-            return Ok((file_name, definition, ParsedArtifactCacheStatus::Hit));
-        }
-    }
-
-    let source = std::fs::read_to_string(path)
-        .with_context(|| format!("Failed to read file: {}", path.display()))?;
-    parse_file_with_preloaded_source_status(path, source, cache_dir)
+) -> Result<(ParsedSourceDocument, ParsedArtifactCacheStatus)> {
+    let file_name = file.path().to_string_lossy().to_string();
+    let cache_key = artifact_cache_key(&file_name, file.source_hash())?;
+    let source = file.into_source()?;
+    let (definition, status) = parse_with_cache_key(&file_name, cache_key, cache_dir, &source)?;
+    Ok((
+        ParsedSourceDocument::from_parsed(file_name, source.into(), definition),
+        status,
+    ))
 }
 
-pub(crate) fn parse_file_with_preloaded_source_status(
+fn parse_file_with_preloaded_source_status(
     path: &Path,
     source: String,
     cache_dir: Option<&Path>,
 ) -> Result<(String, StoredDefinition, ParsedArtifactCacheStatus)> {
     let file_name = path.to_string_lossy().to_string();
     let cache_key = artifact_cache_key(&file_name, &content_hash(&source))?;
+    let (definition, status) = parse_with_cache_key(&file_name, cache_key, cache_dir, &source)?;
+    Ok((file_name, Arc::unwrap_or_clone(definition), status))
+}
 
+fn parse_with_cache_key(
+    file_name: &str,
+    cache_key: String,
+    cache_dir: Option<&Path>,
+    source: &str,
+) -> Result<(ParsedArtifact, ParsedArtifactCacheStatus)> {
     if let Some(definition) = get_in_memory(&cache_key)? {
         record_parsed_file_artifact_cache_hit();
-        return Ok((file_name, definition, ParsedArtifactCacheStatus::Hit));
+        return Ok((definition, ParsedArtifactCacheStatus::Hit));
     }
 
     if let Some(cache_dir) = cache_dir {
         let cache_file = cache_file_path(cache_dir, &cache_key);
         if let Some(definition) = try_read_cache(&cache_file) {
             crate::cache::record_cache_file_access(&cache_file);
-            insert_in_memory(cache_key, definition.clone())?;
+            let definition = Arc::new(definition);
+            insert_in_memory(cache_key, Arc::clone(&definition))?;
             record_parsed_file_artifact_cache_hit();
-            return Ok((file_name, definition, ParsedArtifactCacheStatus::Hit));
+            return Ok((definition, ParsedArtifactCacheStatus::Hit));
         }
     }
 
     let parse_started = rumoca_core::maybe_start_timer();
-    let definition = rumoca_phase_parse::parse_to_ast(&source, &file_name)
-        .with_context(|| format!("Failed to parse file: {}", path.display()))?;
+    let definition = Arc::new(
+        rumoca_phase_parse::parse_to_ast(source, file_name)
+            .with_context(|| format!("Failed to parse file: {file_name}"))?,
+    );
     record_parsed_file_artifact_cache_miss();
     record_parsed_file_parse();
     if let Some(elapsed) = rumoca_core::maybe_elapsed_duration(parse_started) {
         record_parsed_file_parse_duration(elapsed);
     }
-    insert_in_memory(cache_key.clone(), definition.clone())?;
+    insert_in_memory(cache_key.clone(), Arc::clone(&definition))?;
 
     if let Some(cache_dir) = cache_dir
         && fs::create_dir_all(cache_dir).is_ok()
@@ -197,7 +200,7 @@ pub(crate) fn parse_file_with_preloaded_source_status(
         }
     }
 
-    Ok((file_name, definition, ParsedArtifactCacheStatus::Miss))
+    Ok((definition, ParsedArtifactCacheStatus::Miss))
 }
 
 #[cfg(test)]

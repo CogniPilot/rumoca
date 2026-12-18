@@ -49,6 +49,8 @@ pub(super) struct FunctionAssertionInventory<'dae> {
     /// arrive absent (#686). These follow every statement assertion, so the
     /// statement intervals and cursor are unchanged.
     pub(super) checked_reads: Arc<HashMap<dae::ExprId<'dae>, usize>>,
+    /// Whether the function's own operations can use scalar row storage.
+    pub(super) scalar_storable: bool,
 }
 
 impl<'dae> FunctionAssertionInventory<'dae> {
@@ -71,46 +73,49 @@ impl<'dae> FunctionAssertionInventory<'dae> {
             function.statements(),
             &mut conditionals,
         )?;
-        let checked_reads = append_checked_parameter_reads(view, function, &mut assertions);
+        let (checked_reads, scalar_storable) =
+            inspect_body_expressions(view, function, &mut assertions);
         Ok(Self {
             assertions,
             loops: Arc::new(loops),
             conditionals: Arc::new(conditionals),
             checked_reads: Arc::new(checked_reads),
+            scalar_storable,
         })
     }
 }
 
-/// One error-level assertion per checked read of a parameter that may arrive
-/// absent, appended after the statement assertions: the read fails on the
-/// executed path, at that read, through the assertion machinery (#686).
-fn append_checked_parameter_reads<'dae>(
+/// Read the body DAG once for both the checked reads and the Integer ABI.
+/// Each parameter read that may arrive absent gets an Error predicate after
+/// the statement assertions and fails at the read on the executed path.
+fn inspect_body_expressions<'dae>(
     view: dae::DaeView<'dae>,
     function: dae::FunctionView<'dae>,
     assertions: &mut Vec<FunctionAssertion<'dae>>,
-) -> HashMap<dae::ExprId<'dae>, usize> {
+) -> (HashMap<dae::ExprId<'dae>, usize>, bool) {
     let mut roots = function.result_values().rhs_iter().collect::<Vec<_>>();
     collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
     let mut checked_reads = HashMap::new();
-    for root in roots {
-        dae::for_each_expression(view, root, |id, node| {
-            if let dae::ExpressionOperation::AssignedParameter {
-                parameter,
-                checked: true,
-            } = node.operation()
-                && !checked_reads.contains_key(&id)
-            {
-                checked_reads.insert(id, assertions.len());
-                assertions.push(FunctionAssertion {
-                    condition: FunctionAssertionCondition::AssignedParameter,
-                    message: FunctionAssertionMessage::UnassignedParameter(parameter),
-                    level: dae::AssertionLevel::Error,
-                    provenance: node.provenance(),
-                });
-            }
-        });
-    }
-    checked_reads
+    let mut scalar_storable = true;
+    dae::ExpressionTraversal::new().visit_pruned(view, roots, |id, node| {
+        let operation = node.operation();
+        scalar_storable &= super::scalar_expansion::operation_is_scalar_storable(operation);
+        if let dae::ExpressionOperation::AssignedParameter {
+            parameter,
+            checked: true,
+        } = operation
+        {
+            checked_reads.insert(id, assertions.len());
+            assertions.push(FunctionAssertion {
+                condition: FunctionAssertionCondition::AssignedParameter,
+                message: FunctionAssertionMessage::UnassignedParameter(parameter),
+                level: dae::AssertionLevel::Error,
+                provenance: node.provenance(),
+            });
+        }
+        true
+    });
+    (checked_reads, scalar_storable || function.is_external())
 }
 
 pub(super) fn assertion_conditions<'dae>(
@@ -325,15 +330,14 @@ pub(super) fn nested_calls_outside<'dae>(
     collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
     let mut calls = Vec::new();
     let mut seen = HashSet::new();
-    for root in roots {
-        dae::for_each_expression(view, root, |_, node| {
-            if let dae::ExpressionOperation::Call { owner, .. } = node.operation()
-                && seen.insert(owner)
-            {
-                calls.push(owner);
-            }
-        });
-    }
+    dae::ExpressionTraversal::new().visit_pruned(view, roots, |_, node| {
+        if let dae::ExpressionOperation::Call { owner, .. } = node.operation()
+            && seen.insert(owner)
+        {
+            calls.push(owner);
+        }
+        true
+    });
     calls
 }
 

@@ -44,9 +44,10 @@ pub(in crate::typed_program::call) mod followed_work {
 use super::{SolveOperation, SolveProgramConstructionError, SolvePureCallTableView, TypedProgram};
 use crate::{SolvePureCallOwnerId, SolveRegisterId, SolveValueKind, SolveValueType};
 use accumulator::Dependencies;
-use coordinates::Coordinates;
+use coordinates::{CoordinateRelation, Coordinates};
 use rumoca_core::Span;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -62,14 +63,15 @@ use std::ops::Range;
 pub struct SolveCallDependency {
     input: usize,
     count: NonZeroUsize,
-    /// None explicitly denotes dependence on the whole input leaf.
-    coordinates: Option<Coordinates>,
+    /// Exact runs share immutable relations across summaries. None covers
+    /// the whole input leaf.
+    coordinates: Option<CoordinateRelation>,
 }
 
 /// Issued by the existing coordinate owner; never accepted from wire data.
 #[derive(Clone)]
 pub(crate) struct CheckedCallDependencyProjection {
-    coordinates: Coordinates,
+    coordinates: CoordinateRelation,
     output: SolveValueType,
     input: SolveValueType,
 }
@@ -145,14 +147,14 @@ impl SolveCallDependency {
 
     /// One coordinate relation on exactly one leaf.
     fn exact(input: usize, coordinates: Coordinates) -> Self {
-        Self::exact_inputs(input, NonZeroUsize::MIN, Some(coordinates))
+        Self::exact_inputs(input, NonZeroUsize::MIN, Some(coordinates.into()))
     }
 
     /// One coordinate relation applied to each leaf of the non-empty range
     /// `start..end`.
-    fn exact_run(start: usize, end: usize, coordinates: Coordinates) -> Self {
+    fn exact_run(start: usize, end: usize, coordinates: impl Into<CoordinateRelation>) -> Self {
         let count = NonZeroUsize::MIN.saturating_add(end.saturating_sub(start).saturating_sub(1));
-        Self::exact_inputs(start, count, Some(coordinates))
+        Self::exact_inputs(start, count, Some(coordinates.into()))
     }
 
     /// The whole-input run over the non-empty range `start..end`.
@@ -161,7 +163,11 @@ impl SolveCallDependency {
         Self::exact_inputs(start, count, None)
     }
 
-    fn exact_inputs(input: usize, count: NonZeroUsize, coordinates: Option<Coordinates>) -> Self {
+    fn exact_inputs(
+        input: usize,
+        count: NonZeroUsize,
+        coordinates: Option<CoordinateRelation>,
+    ) -> Self {
         Self {
             input,
             count,
@@ -190,7 +196,7 @@ impl SolveCallDependency {
         Ok(Self {
             input: self.input,
             count: self.count,
-            coordinates,
+            coordinates: coordinates.map(CoordinateRelation::from),
         })
     }
 
@@ -219,7 +225,7 @@ impl SolveCallDependency {
         Ok(Self {
             input: self.input,
             count: self.count,
-            coordinates,
+            coordinates: coordinates.map(CoordinateRelation::from),
         })
     }
 }
@@ -472,12 +478,14 @@ fn canonical_summary(
     let rank = body.slots()[output].value_type().dimensions().len();
     let mut canonical = Dependencies::default();
     for dependency in dependencies {
-        let complete = dependency.coordinates.as_ref().is_some_and(|coordinates| {
-            dependency.inputs().all(|leaf| {
-                *coordinates
-                    == operations::whole_access(rank, body.slots()[leaf].value_type().dimensions())
-            })
-        });
+        let complete = dependency
+            .coordinates
+            .as_deref()
+            .is_some_and(|coordinates| {
+                dependency.inputs().all(|leaf| {
+                    coordinates.is_whole_access(rank, body.slots()[leaf].value_type().dimensions())
+                })
+            });
         canonical.insert(if complete {
             dependency.widened()
         } else {
@@ -591,29 +599,27 @@ fn substitute_output(
             .iter()
             .map(|(register, projected)| substitution::Read {
                 register: *register,
-                access: projected.coordinates.as_ref(),
+                access: Some(projected.as_ref()),
             }),
         registers,
-        |source, access| may_depend_coordinates(source, access, provenance),
-        error,
+        provenance,
     )?;
     substitution.finish(summary, output, &result);
     Ok(result)
 }
 
-fn projected_argument(
-    input: &SolveCallDependency,
+fn projected_argument<'a>(
+    input: &'a SolveCallDependency,
     output_type: &SolveValueType,
     input_type: &SolveValueType,
-) -> SolveCallDependency {
-    let mut projected = input.clone();
-    if projected.coordinates.is_none() {
-        projected.coordinates = Some(operations::whole_access(
-            output_type.dimensions().len(),
-            input_type.dimensions(),
-        ));
+) -> Cow<'a, CoordinateRelation> {
+    match &input.coordinates {
+        Some(coordinates) => Cow::Borrowed(coordinates),
+        None => Cow::Owned(
+            operations::whole_access(output_type.dimensions().len(), input_type.dimensions())
+                .into(),
+        ),
     }
-    projected
 }
 
 fn finite_constant(value: SolveValueKind) -> bool {

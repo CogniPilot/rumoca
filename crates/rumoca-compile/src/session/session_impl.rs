@@ -1,5 +1,7 @@
+use super::reachability::select_model_closure;
 use super::session_impl_diagnostics::resolve_diagnostic_in_target_files;
 use super::session_impl_symbols::*;
+use super::strict_compile_diagnostics::collect_target_class_sources;
 mod navigation;
 pub(crate) use navigation::*;
 
@@ -47,25 +49,6 @@ fn resolve_error_failures(diagnostics: &CommonDiagnostics) -> Vec<ModelFailureDi
         .collect()
 }
 
-fn reachable_definition_names(
-    tree: &ast::ClassTree,
-    reachable_classes: &[String],
-) -> IndexSet<String> {
-    let index = ast::ClassDefIndex::from_tree(tree);
-    let mut names = IndexSet::new();
-    for qualified_name in reachable_classes {
-        let Some(def_id) = index.def_id_by_qualified_name(qualified_name) else {
-            continue;
-        };
-        for ancestor in index.def_ancestry(def_id) {
-            if let Some(name) = index.qualified_name(ancestor) {
-                names.insert(name.to_string());
-            }
-        }
-    }
-    names
-}
-
 fn retain_definition_closure(
     definition: &mut ast::StoredDefinition,
     retained_names: &IndexSet<String>,
@@ -76,6 +59,47 @@ fn retain_definition_closure(
         .map(ToString::to_string)
         .unwrap_or_default();
     retain_nested_definition_closure(&mut definition.classes, &parent, retained_names);
+}
+
+pub(super) fn retained_source_closure(
+    tree: &ast::ClassTree,
+    closure: &ReachableModelClosure,
+) -> StrictSourceSelection {
+    let mut definitions = IndexSet::new();
+    let files = collect_target_class_sources(tree, &closure.reachable_classes, |name| {
+        definitions.insert(name.to_string());
+    });
+    StrictSourceSelection { files, definitions }
+}
+
+pub(super) fn resolve_source_definition_closure<'source>(
+    sources: impl Iterator<Item = (&'source str, &'source ast::StoredDefinition)>,
+    retained_names: &IndexSet<String>,
+    source_map: SourceMap,
+) -> Result<(Arc<ResolvedTree>, CommonDiagnostics), CommonDiagnostics> {
+    let sources: Vec<_> = sources.collect();
+    let definitions = sources
+        .into_par_iter()
+        .map(|(uri, parsed)| {
+            let mut parsed = parsed.clone();
+            retain_definition_closure(&mut parsed, retained_names);
+            (uri.to_owned(), parsed)
+        })
+        .collect();
+    let merged = merge_stored_definitions(definitions).map_err(|error| {
+        let mut diagnostics = CommonDiagnostics::new();
+        diagnostics.emit(merge_error_to_common(&error, &source_map));
+        diagnostics
+    })?;
+    let mut tree = ast::ClassTree::from_parsed(merged);
+    tree.source_map = source_map;
+    match resolve_with_diagnostics(ast::ParsedTree::new(tree)) {
+        Ok(success) => {
+            let (resolved, diagnostics) = success.into_parts();
+            Ok((Arc::new(resolved), diagnostics))
+        }
+        Err(failure) => Err(failure.into_diagnostics()),
+    }
 }
 
 fn retain_nested_definition_closure(
@@ -415,8 +439,13 @@ impl Session {
             || RecomputeUnit::Program,
             PhaseInstruments::SESSION_INPUT,
             || {
-                let built =
-                    self.resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery);
+                let mode = ResolveBuildMode::StrictCompileRecovery;
+                let built = match self.query_state.resolved.builds.strict_lookup.take() {
+                    Some(lookup) => {
+                        Self::complete_document_lookup(Arc::unwrap_or_clone(lookup), mode)
+                    }
+                    None => self.resolve_documents_for_mode(mode),
+                };
                 let ran = built.is_ok();
                 (built, ran)
             },
@@ -449,6 +478,14 @@ impl Session {
         &self,
         mode: ResolveBuildMode,
     ) -> Result<(ResolutionPlanningTree, CommonDiagnostics, Vec<String>), CommonDiagnostics> {
+        let lookup = self.lookup_documents_for_mode(mode)?;
+        Self::complete_document_lookup(lookup, mode)
+    }
+
+    fn lookup_documents_for_mode(
+        &self,
+        mode: ResolveBuildMode,
+    ) -> Result<ResolutionLookup, CommonDiagnostics> {
         self.ensure_parse_state_for_mode(mode)?;
 
         let session_source_map = self.session_source_map();
@@ -459,13 +496,17 @@ impl Session {
             .filter_map(|doc| {
                 let parsed = if mode == ResolveBuildMode::StrictCompileRecovery {
                     doc.parse_error()
-                        .and(doc.recovered().cloned())
-                        .or_else(|| doc.parsed().cloned())
+                        .and(doc.recovered())
+                        .or_else(|| doc.parsed())
                 } else {
-                    doc.parsed().cloned()
+                    doc.parsed()
                 }?;
-                Some((doc.uri.clone(), parsed))
+                Some((doc.uri.as_str(), parsed))
             })
+            .collect();
+        let definitions = definitions
+            .into_par_iter()
+            .map(|(uri, parsed)| (uri.to_owned(), parsed.clone()))
             .collect();
         let merged = merge_stored_definitions(definitions).map_err(|e| {
             let mut diags = CommonDiagnostics::new();
@@ -475,8 +516,14 @@ impl Session {
         let mut tree = ast::ClassTree::from_parsed(merged);
         tree.source_map = session_source_map;
 
-        let parsed = ast::ParsedTree::new(tree);
-        let (tree, diagnostics) = match resolve_with_diagnostics(parsed) {
+        Ok(resolve_lookup(ast::ParsedTree::new(tree)))
+    }
+
+    fn complete_document_lookup(
+        lookup: ResolutionLookup,
+        mode: ResolveBuildMode,
+    ) -> Result<(ResolutionPlanningTree, CommonDiagnostics, Vec<String>), CommonDiagnostics> {
+        let (tree, diagnostics) = match lookup.complete() {
             Ok(success) => {
                 let (resolved, diagnostics) = success.into_parts();
                 (
@@ -505,29 +552,11 @@ impl Session {
         retained_names: &IndexSet<String>,
         source_map: SourceMap,
     ) -> Result<(Arc<ResolvedTree>, CommonDiagnostics), CommonDiagnostics> {
-        let definitions = source_files
+        let sources = source_files
             .iter()
             .filter_map(|uri| self.documents.get(uri))
-            .filter_map(|document| {
-                let mut parsed = document.parsed()?.clone();
-                retain_definition_closure(&mut parsed, retained_names);
-                Some((document.uri.clone(), parsed))
-            })
-            .collect::<Vec<_>>();
-        let merged = merge_stored_definitions(definitions).map_err(|error| {
-            let mut diagnostics = CommonDiagnostics::new();
-            diagnostics.emit(merge_error_to_common(&error, &source_map));
-            diagnostics
-        })?;
-        let mut tree = ast::ClassTree::from_parsed(merged);
-        tree.source_map = source_map;
-        match resolve_with_diagnostics(ast::ParsedTree::new(tree)) {
-            Ok(success) => {
-                let (resolved, diagnostics) = success.into_parts();
-                Ok((Arc::new(resolved), diagnostics))
-            }
-            Err(failure) => Err(failure.into_diagnostics()),
-        }
+            .filter_map(|document| Some((document.uri.as_str(), document.parsed()?)));
+        resolve_source_definition_closure(sources, retained_names, source_map)
     }
 
     /// Resolve one strict target. An already-built session-wide standard
@@ -580,7 +609,7 @@ impl Session {
     /// The strict failure for resolve `diagnostics`. An unresolved reference
     /// (ER002) to an embedded numerics package withheld from the user's path
     /// carries a note saying how to add it.
-    fn strict_resolution_failure(
+    pub(super) fn strict_resolution_failure(
         &self,
         diagnostics: &CommonDiagnostics,
         source_map: SourceMap,
@@ -609,12 +638,35 @@ impl Session {
         if let Some(proof) = self.cached_save_resolution_proof(model_name) {
             return Ok(proof);
         }
-        let (plan, _) = self
-            .build_resolution_plan_for_strict_compile()
-            .map_err(|diagnostics| {
-                self.strict_resolution_failure(&diagnostics, self.session_source_map())
-            })?;
-        self.resolve_strict_target_from_plan(model_name, plan)
+        if let Some(plan) = &self.query_state.resolved.builds.strict_compile_recovery {
+            let plan = plan.tree.clone();
+            return self.resolve_strict_target_from_tree(model_name, plan.tree());
+        }
+        let lookup = self.strict_lookup()?;
+        self.resolve_strict_target_from_tree(model_name, lookup.tree())
+    }
+
+    fn strict_lookup(&mut self) -> Result<Arc<ResolutionLookup>, StrictTargetResolutionFailure> {
+        if let Some(lookup) = &self.query_state.resolved.builds.strict_lookup {
+            return Ok(Arc::clone(lookup));
+        }
+        let (lookup, _) = run_phase(
+            RecomputePhase::ResolveStrict,
+            || RecomputeUnit::Program,
+            PhaseInstruments::SESSION_INPUT,
+            || {
+                let lookup =
+                    self.lookup_documents_for_mode(ResolveBuildMode::StrictCompileRecovery);
+                let ran = lookup.is_ok();
+                (lookup, ran)
+            },
+        );
+        let lookup = Arc::new(lookup.map_err(|diagnostics| {
+            self.strict_resolution_failure(&diagnostics, self.session_source_map())
+        })?);
+        self.query_state.resolved.model_names = collect_model_names(&lookup.tree().definitions);
+        self.query_state.resolved.builds.strict_lookup = Some(Arc::clone(&lookup));
+        Ok(lookup)
     }
 
     /// Resolve one strict target without installing its planning tree in the
@@ -623,33 +675,29 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
-        let (plan, _, _) = self
-            .resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
+        let lookup = self
+            .lookup_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
             .map_err(|diagnostics| {
                 self.strict_resolution_failure(&diagnostics, self.session_source_map())
             })?;
-        self.resolve_strict_target_from_plan(model_name, plan)
+        self.resolve_strict_target_from_tree(model_name, lookup.tree())
     }
 
     /// The source files a strict compile of `model_name` reads: the files of
     /// every class it reaches, and of their enclosing packages. It is the set
-    /// `resolve_strict_target_from_plan` resolves, so a session holding only
+    /// `resolve_strict_target_from_tree` resolves, so a session holding only
     /// these documents compiles the model as one holding them all.
     pub fn strict_target_source_files(&mut self, model_name: &str) -> Result<Vec<String>> {
-        let (plan, _, _) = self
-            .resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
+        let lookup = self
+            .lookup_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
             .map_err(|diagnostics| {
                 anyhow::anyhow!(
                     "the source roots don't resolve ({} diagnostics), so {model_name}'s files are unknown",
                     diagnostics.iter().count()
                 )
             })?;
-        let planning_tree = plan.tree();
-        let closure = self.reachable_model_closure_query(
-            planning_tree,
-            ResolveBuildMode::StrictCompileRecovery,
-            model_name,
-        );
+        let planning_tree = lookup.tree();
+        let closure = self.select_strict_model_closure(planning_tree, model_name);
         Ok(
             collect_target_source_files(planning_tree, &closure.reachable_classes)
                 .into_iter()
@@ -657,20 +705,41 @@ impl Session {
         )
     }
 
-    fn resolve_strict_target_from_plan(
+    fn select_strict_model_closure(
+        &mut self,
+        tree: &ast::ClassTree,
+        model_name: &str,
+    ) -> ReachableModelClosure {
+        if self
+            .query_state
+            .resolved
+            .dependency_fingerprints
+            .strict_compile_recovery
+            .is_some()
+        {
+            return self.reachable_model_closure_query(
+                tree,
+                ResolveBuildMode::StrictCompileRecovery,
+                model_name,
+            );
+        }
+        let qualified_name = (!rumoca_core::has_top_level_dot(model_name))
+            .then(|| self.model_key_query(model_name))
+            .flatten()
+            .map(|key| key.qualified_name());
+        select_model_closure(tree, qualified_name.as_deref().unwrap_or(model_name))
+    }
+
+    fn resolve_strict_target_from_tree(
         &mut self,
         model_name: &str,
-        plan: ResolutionPlanningTree,
+        planning_tree: &ast::ClassTree,
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
-        let planning_tree = plan.tree();
-        let closure = self.reachable_model_closure_query(
-            planning_tree,
-            ResolveBuildMode::StrictCompileRecovery,
-            model_name,
-        );
-        let target_source_files =
-            collect_target_source_files(planning_tree, &closure.reachable_classes);
-        let retained_names = reachable_definition_names(planning_tree, &closure.reachable_classes);
+        let closure = self.select_strict_model_closure(planning_tree, model_name);
+        let StrictSourceSelection {
+            files: target_source_files,
+            definitions: retained_names,
+        } = retained_source_closure(planning_tree, &closure);
         // The planning tree is reused across override changes. Its map lacks an
         // override set later and keeps the text of one whose value changed, so
         // the session's current sources are mapped again.
@@ -705,9 +774,8 @@ impl Session {
             .filter(|uri| target_source_files.contains(*uri))
             .cloned()
             .collect();
-        let closure_source_map = source_map.clone();
         let (resolved, closure_diagnostics) = self
-            .resolve_source_definition_closure(&selected_files, &retained_names, closure_source_map)
+            .resolve_source_definition_closure(&selected_files, &retained_names, source_map.clone())
             .map_err(|diagnostics| self.strict_resolution_failure(&diagnostics, source_map))?;
         Ok(StrictTargetResolution {
             resolved,
@@ -1065,19 +1133,19 @@ impl Session {
     /// The plan is session state invalidated by any source change, so it is
     /// shared exactly by the compiles that see the same sources.
     pub fn prepare_strict_compile_plan(&mut self) -> Result<()> {
-        self.build_resolution_plan_for_strict_compile()
+        if self.strict_compile_plan_ready() {
+            return Ok(());
+        }
+        self.strict_lookup()
             .map(drop)
-            .map_err(|diags| diagnostics_to_anyhow(&diags))
+            .map_err(|failure| diagnostics_to_anyhow(&diagnostics_from_vec(failure.diagnostics)))
     }
 
     /// Whether the strict-compile resolution plan for the current sources is
     /// already constructed.
     pub fn strict_compile_plan_ready(&self) -> bool {
-        self.query_state
-            .resolved
-            .builds
-            .strict_compile_recovery
-            .is_some()
+        let builds = &self.query_state.resolved.builds;
+        builds.strict_lookup.is_some() || builds.strict_compile_recovery.is_some()
     }
 
     /// Get a strict-recovery planning tree for an active editor target.
@@ -1193,7 +1261,7 @@ impl Session {
             ResolveBuildMode::Standard,
             model_name,
         );
-        self.insert_compile_result(model_name.to_string(), fingerprint, result.clone());
+        self.insert_compile_result(model_name.to_string(), fingerprint, &result);
         Ok(result)
     }
 
@@ -1238,6 +1306,16 @@ impl Session {
     ) -> std::result::Result<StrictCompilation, Box<StrictCompileReport>> {
         let (report, resolved) = self.compile_model_strict_reachable_attempt(model_name, true)?;
         report.into_compilation(resolved)
+    }
+
+    /// Compile a single target without building incremental phase caches.
+    /// Keep the accepted source proof and warnings for later diagnostics.
+    pub fn compile_model_strict_once(
+        &mut self,
+        model_name: &str,
+    ) -> std::result::Result<StrictCompilation, Box<StrictCompileReport>> {
+        let target = self.strict_target_with_report(model_name)?;
+        self.compile_strict_target_once(model_name, target)
     }
 
     /// Check strict-recovery compilation for the requested model and return coarse timing
@@ -1364,6 +1442,26 @@ impl Session {
         model_name: &str,
         selection: StrictSourceSelection,
     ) -> Option<Box<DaeCompilationResult>> {
+        let target = self.admit_source_selection(model_name, selection)?;
+        self.compile_strict_target_dae(model_name, target).ok()
+    }
+
+    /// Compile a restored source selection while retaining the admitted
+    /// Resolve and Flat artifacts required by export consumers.
+    pub fn compile_from_source_selection(
+        &mut self,
+        model_name: &str,
+        selection: StrictSourceSelection,
+    ) -> Option<StrictCompilation> {
+        let target = self.admit_source_selection(model_name, selection)?;
+        self.compile_strict_target_once(model_name, target).ok()
+    }
+
+    fn admit_source_selection(
+        &mut self,
+        model_name: &str,
+        selection: StrictSourceSelection,
+    ) -> Option<StrictTargetResolution> {
         if !selection.definitions.contains(model_name)
             || !selection
                 .files
@@ -1380,25 +1478,20 @@ impl Session {
                 self.session_source_map(),
             )
             .ok()?;
-        let closure = self.reachable_model_closure_query(
-            resolved.inner(),
-            ResolveBuildMode::StrictCompileRecovery,
-            model_name,
-        );
+        let closure = self.select_strict_model_closure(resolved.inner(), model_name);
         admit_root(
             &closure.compile_target,
             model_name,
             &resolved.inner().source_map,
         )
         .ok()?;
-        let target = StrictTargetResolution {
+        Some(StrictTargetResolution {
             resolved,
             closure,
             diagnostics: diagnostics.iter().cloned().collect(),
             query_mode: ResolveBuildMode::StrictCompileRecovery,
             source_selection: Some(selection),
-        };
-        self.compile_strict_target_dae(model_name, target).ok()
+        })
     }
 
     fn compile_strict_target_dae(
@@ -1457,20 +1550,62 @@ impl Session {
         model_name: &str,
         use_compile_cache: bool,
     ) -> std::result::Result<(StrictCompileReport, ResolvedTree), Box<StrictCompileReport>> {
+        let target = self.strict_target_with_report(model_name)?;
+        Ok(self.compile_admitted_strict_target(model_name, target, use_compile_cache))
+    }
+
+    fn strict_target_with_report(
+        &mut self,
+        model_name: &str,
+    ) -> std::result::Result<StrictTargetResolution, Box<StrictCompileReport>> {
         self.clear_policy_warnings(model_name);
-        let target = match self.resolve_strict_compilation_target(model_name) {
-            Ok(target) => target,
-            Err(failure) => {
-                return Err(Box::new(StrictCompileReport {
+        self.resolve_strict_compilation_target(model_name)
+            .map_err(|failure| {
+                Box::new(StrictCompileReport {
                     requested_model: model_name.to_string(),
                     requested_result: None,
                     summary: CompilationSummary::default(),
                     failures: failure.failures,
                     source_map: Some(*failure.source_map),
-                }));
-            }
-        };
+                })
+            })
+    }
 
+    fn compile_strict_target_once(
+        &mut self,
+        model_name: &str,
+        target: StrictTargetResolution,
+    ) -> std::result::Result<StrictCompilation, Box<StrictCompileReport>> {
+        use super::compile_support::compile_model_internal_with_warnings;
+
+        self.retain_strict_target_proof(model_name, &target);
+        let tree = target.resolved.inner();
+        let (result, warnings, policy_warnings) = compile_model_internal_with_warnings(
+            tree,
+            model_name,
+            self.instantiation_options.clone(),
+            self.dae_options,
+            self.compile_policies,
+        );
+        self.record_policy_warnings(model_name, policy_warnings);
+        if let Some(warnings) = warnings {
+            self.retain_strict_compile_warnings(model_name, &target, warnings);
+        }
+        finalize_strict_compile_report(
+            tree,
+            model_name,
+            Vec::new(),
+            vec![(model_name.to_owned(), result)],
+        )
+        .into_compilation(target.resolved.as_ref().clone())
+    }
+
+    fn compile_admitted_strict_target(
+        &mut self,
+        model_name: &str,
+        target: StrictTargetResolution,
+        use_compile_cache: bool,
+    ) -> (StrictCompileReport, ResolvedTree) {
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
         let failures = Vec::new();
@@ -1496,7 +1631,7 @@ impl Session {
             }
             report
         };
-        Ok((report, target.resolved.as_ref().clone()))
+        (report, target.resolved.as_ref().clone())
     }
 
     /// Compile a model with an explicit compilation mode.
@@ -1552,7 +1687,7 @@ impl Session {
             }
 
             let result = self.compile_phase_result_query(tree, mode, &name);
-            self.insert_compile_result(name.clone(), fingerprint, result.clone());
+            self.insert_compile_result(name.clone(), fingerprint, &result);
             return vec![(name, result)];
         }
 
@@ -1610,7 +1745,7 @@ impl Session {
             // artifacts that restore them on later cache hits.
             for (name, fingerprint) in misses {
                 let result = self.compile_phase_result_query(tree, mode, &name);
-                self.insert_compile_result(name, fingerprint, result);
+                self.insert_compile_result(name, fingerprint, &result);
             }
         }
 
@@ -1624,7 +1759,7 @@ impl Session {
 
             // Defensive fallback: compile directly if cache entry is absent.
             let result = self.compile_phase_result_query(tree, mode, &name);
-            self.insert_compile_result(name.clone(), fingerprint, result.clone());
+            self.insert_compile_result(name.clone(), fingerprint, &result);
             results.push((name, result));
         }
         results

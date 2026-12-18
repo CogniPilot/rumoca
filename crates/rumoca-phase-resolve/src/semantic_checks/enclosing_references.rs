@@ -2,8 +2,8 @@
 
 use super::*;
 use rumoca_core::ScopeId;
-use rumoca_ir_ast::{walk_class_def_default, walk_component_reference_default};
-use std::collections::HashSet;
+use rumoca_ir_ast::{InheritedMember, walk_class_def_default, walk_component_reference_default};
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 const ER130_NON_CONSTANT_ENCLOSING_REFERENCE: &str = "ER130";
@@ -15,6 +15,7 @@ pub(super) fn run_enclosing_reference_checks(tree: &ast::ClassTree) -> Vec<Diagn
     let mut visitor = EnclosingReferenceVisitor {
         tree,
         non_constant_components,
+        enclosing_members: HashMap::new(),
         current_scope: None,
         current_class_is_short: false,
         diagnostics: Vec::new(),
@@ -51,25 +52,50 @@ fn collect_class_non_constant_components(
 struct EnclosingReferenceVisitor<'a> {
     tree: &'a ast::ClassTree,
     non_constant_components: HashSet<DefId>,
+    enclosing_members: HashMap<ScopeId, HashSet<DefId>>,
     current_scope: Option<ScopeId>,
     current_class_is_short: bool,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl EnclosingReferenceVisitor<'_> {
-    fn is_declared_in_enclosing_class(&self, current_scope: ScopeId, target: DefId) -> bool {
+    fn is_declared_in_enclosing_class(&mut self, current_scope: ScopeId, target: DefId) -> bool {
         let mut enclosing = self.tree.scope_tree.parent(current_scope);
         while let Some(scope) = enclosing {
-            let is_class_scope = self.tree.scope_to_class.contains_key(&scope);
-            let declares_target = self.tree.scope_tree.declares(scope, target)
-                || self.tree.scope_tree.inherits_unique(scope, target);
-            if is_class_scope && declares_target {
+            let members = self
+                .enclosing_members
+                .entry(scope)
+                .or_insert_with(|| index_class_members(self.tree, scope));
+            if members.contains(&target) {
                 return true;
             }
             enclosing = self.tree.scope_tree.parent(scope);
         }
         false
     }
+}
+
+fn index_class_members(tree: &ast::ClassTree, scope: ScopeId) -> HashSet<DefId> {
+    if !tree.scope_to_class.contains_key(&scope) {
+        return HashSet::new();
+    }
+    let Some(scope) = tree.scope_tree.get(scope) else {
+        return HashSet::new();
+    };
+    scope
+        .members
+        .values()
+        .copied()
+        .chain(
+            scope
+                .inherited_members
+                .values()
+                .filter_map(|member| match member {
+                    InheritedMember::Unique(def_id) => Some(*def_id),
+                    InheritedMember::Ambiguous => None,
+                }),
+        )
+        .collect()
 }
 
 impl Visitor for EnclosingReferenceVisitor<'_> {

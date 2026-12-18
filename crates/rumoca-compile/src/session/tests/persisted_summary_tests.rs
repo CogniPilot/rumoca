@@ -410,13 +410,30 @@ fn warm_source_root_restore_preserves_effective_ancestor_dependencies() {
                 failure.failures
             )
         });
+    assert!(
+        second
+            .query_state
+            .resolved
+            .dependency_fingerprints
+            .strict_compile_recovery
+            .is_none(),
+        "selecting one target does not build the complete fingerprint inventory"
+    );
+    let (plan, _) = second
+        .build_resolution_plan_for_strict_compile()
+        .expect("strict resolution plan");
+    second.model_dependency_fingerprint(
+        plan.tree(),
+        ResolveBuildMode::StrictCompileRecovery,
+        "Lib.Targets.Sub.M",
+    );
     let strict_cache = second
         .query_state
         .resolved
         .dependency_fingerprints
         .strict_compile_recovery
         .as_ref()
-        .expect("strict target query should build dependency fingerprints");
+        .expect("fingerprint query should build the strict dependency inventory");
     let dependencies = strict_cache.class_dependencies();
     for class in ["Lib.Targets", "Lib.Targets.Sub", "Lib.Targets.Sub.M"] {
         assert!(

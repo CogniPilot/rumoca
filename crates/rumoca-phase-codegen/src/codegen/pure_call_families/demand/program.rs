@@ -1,5 +1,5 @@
 //! Attach the Solve liveness facts to the C view without changing a typed body.
-use super::{CodegenError, Demand, Json, owner_json, route_calls};
+use super::{CodegenError, Demand, Json, owner_entry_json, route_calls};
 use crate::codegen::packed_substitution;
 use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
@@ -96,7 +96,6 @@ impl<'table> Linker<'_, 'table> {
     ) -> Result<(Json, u64), CodegenError> {
         let source_owner = demand.source_owner();
         let owner = &self.table.owners()[source_owner];
-        let view = owner_json(source_owner, owner)?;
         let bound;
         let bound_deferred;
         let bound_outputs;
@@ -118,12 +117,6 @@ impl<'table> Linker<'_, 'table> {
             ));
         }
         let reads = demand.reads.clone();
-        let mut view = if demand.directional {
-            view.directional
-                .ok_or_else(|| CodegenError::template("missing directional C view"))?
-        } else {
-            view.primal
-        };
         let (body, specialized_bytes, identities) = if demand.constant_booleans.is_empty() {
             let identities = self
                 .primal_identities(demand)
@@ -134,7 +127,17 @@ impl<'table> Linker<'_, 'table> {
             (bound, identities) = self
                 .bind_inputs(demand, body)
                 .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
-            super::super::prepare_typed_body(&bound)?;
+            let bytes = match bound.host_workspace_bytes() {
+                Some(bytes) => bytes,
+                None => {
+                    super::super::prepare_typed_body(&bound)?;
+                    bound
+                        .host_workspace_bytes()
+                        .ok_or(CodegenError::UnboundedFmiWorkspace {
+                            span: Some(owner.provenance()),
+                        })?
+                }
+            };
             if self.deferred.is_some() {
                 bound_deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_body(
                     &bound,
@@ -146,16 +149,9 @@ impl<'table> Linker<'_, 'table> {
                 bound_outputs = PrivateStagedOutputs::for_body(&bound);
                 entry.private_outputs = Some(&bound_outputs);
             }
-            let bytes =
-                bound
-                    .host_workspace_bytes()
-                    .ok_or(CodegenError::UnboundedFmiWorkspace {
-                        span: Some(owner.provenance()),
-                    })?;
-            view["body"] = serde_json::to_value(&bound)
-                .map_err(|error| CodegenError::template(error.to_string()))?;
-            (&bound, bytes, identities)
+            (bound.as_ref(), bytes, identities)
         };
+        let view = owner_entry_json(owner, demand.directional, body)?;
         let mut view = route_calls(view, self.symbols)?;
         attach_entry_demand(&mut view, demand, scalar_entry, observation)?;
         if !demand.directional
@@ -206,13 +202,13 @@ impl<'table> Linker<'_, 'table> {
         &self,
         demand: &Demand,
         body: &solve::TypedProgram,
-    ) -> Option<(solve::TypedProgram, Option<Arc<IdentityResults>>)> {
+    ) -> Option<(Arc<solve::TypedProgram>, Option<Arc<IdentityResults>>)> {
         let inputs = &demand.constant_booleans;
         if let Some(plans) = self.primal_identities(demand) {
             let (bound, plan) = plans.bind_owner(demand.source_owner(), inputs)?;
             Some((bound, Some(plan)))
         } else {
-            Some((body.bind_boolean_inputs(inputs)?, None))
+            Some((Arc::new(body.bind_boolean_inputs(inputs)?), None))
         }
     }
 

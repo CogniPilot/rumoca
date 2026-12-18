@@ -88,6 +88,8 @@ pub enum SolveRegisterPlacement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveStoragePlan {
     slots: Box<[SolveSlotPlacement]>,
+    /// Whether the body contains a store to each typed slot.
+    stored_slots: Box<[bool]>,
     registers: Box<[SolveRegisterPlacement]>,
     element_offsets: Box<[Option<u32>]>,
     fusion: SolveFusionPlan,
@@ -168,6 +170,7 @@ impl SolveStoragePlan {
         Self {
             assigned_payloads,
             slots: slot_placements,
+            stored_slots: stored.into_boxed_slice(),
             registers,
             element_offsets: element_offsets(register_types, operations),
             fusion,

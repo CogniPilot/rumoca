@@ -63,8 +63,8 @@ pub use directional::{
     SolveUnaryDirectionalSource,
 };
 pub use print_layout::{
-    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
-    SolvePrintFacts, SolveRegionField, SolveRegionStep,
+    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolveHostPrintView,
+    SolvePooledProgram, SolvePrintFacts, SolveRegionField, SolveRegionStep,
 };
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
@@ -180,6 +180,7 @@ pub struct SolveSlot {
     value_type: SolveValueType,
     storage: SolveStorageClass,
     access: SolveSlotAccess,
+    #[serde(skip_serializing_if = "print_layout::omit_host_provenance")]
     provenance: Span,
 }
 
@@ -610,6 +611,7 @@ pub struct SolveProgramRegion {
     inputs: Box<[SolveValueType]>,
     outputs: Box<[SolveValueType]>,
     body: TypedProgram,
+    #[serde(skip_serializing_if = "print_layout::omit_host_provenance")]
     provenance: Span,
     /// The input slot the body stores unchanged as its one output, issued
     /// at construction (see [`Self::broadcast_input`]).
@@ -648,16 +650,40 @@ impl SolveProgramRegion {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolveSpannedOperation {
     operation: SolveOperation,
     provenance: Span,
     /// For a fold: per carried output, the update chain Solve lowering
     /// issued to keep that carry in its own storage ([`SolveFoldHome`]).
-    #[serde(skip)]
     fold_homes: Option<Box<[Option<SolveFoldHome>]>>,
-    #[serde(skip)]
     row_contraction: Option<Box<SolveRowContraction>>,
+}
+
+impl Serialize for SolveSpannedOperation {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let host_view = print_layout::in_host_view();
+        let count = if host_view {
+            1 + usize::from(self.fold_homes.is_some()) + usize::from(self.row_contraction.is_some())
+        } else {
+            2
+        };
+        let mut fields = serializer.serialize_struct("SolveSpannedOperation", count)?;
+        fields.serialize_field("operation", &self.operation)?;
+        if host_view {
+            if let Some(homes) = &self.fold_homes {
+                fields.serialize_field("fold_homes", homes)?;
+            }
+            if let Some(contraction) = &self.row_contraction {
+                fields.serialize_field("row_contraction", contraction)?;
+            }
+        } else {
+            fields.serialize_field("provenance", &self.provenance)?;
+        }
+        fields.end()
+    }
 }
 
 impl SolveSpannedOperation {
@@ -858,6 +884,13 @@ impl TypedProgram {
     pub fn register_moves_at(&self, register: SolveRegisterId, operation: usize) -> bool {
         self.read_flow
             .register_moves_at(register.index(), operation)
+    }
+
+    /// The operation that lists this register exactly once, when no other
+    /// operation in this program reads it. Region captures are reads.
+    #[must_use]
+    pub fn register_sole_read(&self, register: SolveRegisterId) -> Option<usize> {
+        self.read_flow.register_sole_read(register.index())
     }
 
     /// Whether `operation` is the last load of the read-only `slot`, whose

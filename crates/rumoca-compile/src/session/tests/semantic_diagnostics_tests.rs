@@ -494,6 +494,30 @@ fn save_diagnostics_after_a_strict_compile_build_neither_body_nor_model_stage() 
 }
 
 #[test]
+fn one_shot_export_keeps_the_checked_input_and_reports_warnings_without_phase_caches() {
+    let mut session = compiled_warnings_session();
+    let compiled = session
+        .compile_model_strict_once("P.M")
+        .expect("P.M compiles");
+    let proof = session.cached_save_resolution_proof("P.M").unwrap();
+    assert!(std::ptr::eq(
+        proof.resolved.inner(),
+        compiled.resolved().inner()
+    ));
+    let after_compile = session.semantic_diagnostics_query("P.M", SemanticDiagnosticsMode::Save);
+    let direct = compiled_warnings_session()
+        .semantic_diagnostics_query("P.M", SemanticDiagnosticsMode::Save);
+    assert_eq!(
+        serde_json::to_value(&after_compile).unwrap(),
+        serde_json::to_value(&direct).unwrap(),
+    );
+    assert!(session.query_state.flat.flat_models.artifacts.is_empty());
+    assert!(session.query_state.dae.dae_models.is_empty());
+    let diagnostics = &session.query_state.flat.semantic_diagnostics;
+    assert!(diagnostics.body_artifacts.is_empty() && diagnostics.model_stage_artifacts.is_empty());
+}
+
+#[test]
 fn a_document_edit_drops_the_strict_compile_warnings() {
     let mut session = compiled_warnings_session();
     session

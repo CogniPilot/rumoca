@@ -5,7 +5,7 @@ use crate::SolveValueKind;
 
 /// The bounded computation `out[j] = fold(+0, A[i,k] * B[k,j])`, with
 /// ascending `k`. The owning folds retain the exact checks and publication.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SolveRowContraction {
     target: SolveRegisterId,
     left: SolveRegisterId,

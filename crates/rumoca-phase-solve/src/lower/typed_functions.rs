@@ -316,6 +316,7 @@ struct CallRegistration<'dae> {
     reserved: Option<solve::SolvePureCallIdentity>,
     next: u64,
     calls: HashMap<dae::ExprId<'dae>, RegisteredCall<'dae>>,
+    checked_bodies: HashMap<registration::CallBodyKey<'dae>, RegisteredCall<'dae>>,
     /// SOLVE-C70 owners, keyed by the DAE family they lower.
     families: HashMap<dae::ContinuousFamilyId<'dae>, solve::SolvePureCallSite>,
     expressions: HashMap<dae::ExprId<'dae>, expression_owner::RegisteredExactExpression<'dae>>,
@@ -332,6 +333,7 @@ impl CallRegistration<'_> {
             reserved,
             next: 1,
             calls: HashMap::new(),
+            checked_bodies: HashMap::new(),
             families: HashMap::new(),
             expressions: HashMap::new(),
             selected_calls: HashMap::new(),

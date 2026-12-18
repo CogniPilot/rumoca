@@ -1,4 +1,5 @@
 //! Certify host calls that consume only complete groups of four products.
+use rayon::prelude::*;
 use rumoca_eval_solve::{StraightLineRealResult, project_straight_line_real_result};
 use rumoca_ir_solve::{
     BinaryOp, LinearOp, Reg, SolveIntegerIntervals, SolveOperation, SolvePureCallOwner,
@@ -105,7 +106,7 @@ pub fn prepare_grouped_prefix_calls(table: &SolvePureCallTable) -> GroupedPrefix
     }
     let limits: BTreeMap<_, _> = table
         .owners()
-        .iter()
+        .par_iter()
         .filter_map(|owner| validate_owner(table, owner).map(|limit| (owner.id().index(), limit)))
         .collect();
     if limits.is_empty() {

@@ -223,7 +223,7 @@ impl ModelicaLanguageServer {
         }
         let (inserted_count, status) = {
             let mut session = self.session.write().await;
-            let inserted_count = session.replace_parsed_source_set(
+            let inserted_count = session.replace_in_memory_source_set(
                 source_set_key,
                 source_root_kind,
                 parsed.documents,
