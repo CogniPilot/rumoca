@@ -198,10 +198,68 @@ mod tests {
     use super::*;
     use rumoca_core::{SourceId, Span};
     use rumoca_ir_solve::{
-        SolveArithmeticProfile, SolvePureCallIdentity, SolvePureCallOutput, SolveValue,
-        SolveValueType,
+        ProgramSlot, SolveArithmeticProfile, SolveProgramConstructionError, SolvePureCallIdentity,
+        SolvePureCallOutput, SolvePureCallOwnerId, SolveValue, SolveValueType, TypedProgramBuilder,
     };
     use std::num::NonZeroU64;
+
+    type Built = Result<(), SolveProgramConstructionError>;
+
+    /// Store the first element of the tensor input.
+    fn read_first<'p>(
+        b: &mut TypedProgramBuilder<'p>,
+        inputs: &[ProgramSlot<'p>],
+        outputs: &[ProgramSlot<'p>],
+        at: Span,
+    ) -> Built {
+        let values = b.load(inputs[0], at)?;
+        let value = b.project_element(values, vec![0], at)?;
+        b.store(outputs[0], value, at)
+    }
+
+    /// Pass a 16-element zero fill to `reader`, optionally widened from
+    /// Integer or edited before the result is read back.
+    fn read_zero_fill<'p>(
+        b: &mut TypedProgramBuilder<'p>,
+        output: ProgramSlot<'p>,
+        reader: SolvePureCallOwnerId,
+        (value, update, widen): (f64, bool, bool),
+        (profile, at): (SolveArithmeticProfile, Span),
+    ) -> Built {
+        let fill = if widen {
+            let zero = SolveValue::integer(profile, 0).unwrap();
+            let zero = b.constant(zero, at)?;
+            let integers = b.fill(zero, vec![16], at)?;
+            b.convert(SolveConversionOperator::IntegerToReal, integers, at)?
+        } else {
+            let value = b.constant(SolveValue::real(profile, value), at)?;
+            b.fill(value, vec![16], at)?
+        };
+        let result = b.call(reader, &[fill], at)?[0];
+        let result = if update {
+            let one = SolveValue::integer(profile, 1).unwrap();
+            let index = b.constant(one, at)?;
+            let edited = b.update_element(fill, result, &[index], at)?;
+            b.project_element(edited, vec![0], at)?
+        } else {
+            result
+        };
+        b.store(output, result, at)
+    }
+
+    /// Pass an `extent`-element fill of -7 to `reader`.
+    fn read_integer_fill<'p>(
+        b: &mut TypedProgramBuilder<'p>,
+        output: ProgramSlot<'p>,
+        reader: SolvePureCallOwnerId,
+        (profile, extent, at): (SolveArithmeticProfile, u32, Span),
+    ) -> Built {
+        let value = SolveValue::integer(profile, -7).unwrap();
+        let value = b.constant(value, at)?;
+        let fill = b.fill(value, vec![extent], at)?;
+        let result = b.call(reader, &[fill], at)?[0];
+        b.store(output, result, at)
+    }
 
     #[test]
     fn a_borrowed_positive_zero_fill_can_share_storage() {
@@ -217,13 +275,9 @@ mod tests {
                 vec![tensor.clone()],
                 vec![SolvePureCallOutput::result(scalar.clone())],
                 at,
-                |b, inputs, outputs| {
-                    let values = b.load(inputs[0], at)?;
-                    let value = b.project_element(values, vec![0], at)?;
-                    b.store(outputs[0], value, at)
-                },
+                |b, inputs, outputs| read_first(b, inputs, outputs, at),
             )?;
-            for (i, (value, update, widen)) in [
+            for (i, case) in [
                 (0.0, false, false),
                 (-0.0, false, false),
                 (0.0, true, false),
@@ -237,27 +291,7 @@ mod tests {
                     vec![],
                     vec![SolvePureCallOutput::result(scalar.clone())],
                     at,
-                    |b, _, outputs| {
-                        let fill = if widen {
-                            let zero = SolveValue::integer(profile, 0).unwrap();
-                            let zero = b.constant(zero, at)?;
-                            let integers = b.fill(zero, vec![16], at)?;
-                            b.convert(SolveConversionOperator::IntegerToReal, integers, at)?
-                        } else {
-                            let value = b.constant(SolveValue::real(profile, value), at)?;
-                            b.fill(value, vec![16], at)?
-                        };
-                        let result = b.call(reader, &[fill], at)?[0];
-                        let result = if update {
-                            let one = SolveValue::integer(profile, 1).unwrap();
-                            let index = b.constant(one, at)?;
-                            let edited = b.update_element(fill, result, &[index], at)?;
-                            b.project_element(edited, vec![0], at)?
-                        } else {
-                            result
-                        };
-                        b.store(outputs[0], result, at)
-                    },
+                    |b, _, outputs| read_zero_fill(b, outputs[0], reader, case, (profile, at)),
                 )?;
             }
             Ok(())
@@ -287,24 +321,14 @@ mod tests {
                     vec![tensor],
                     vec![SolvePureCallOutput::result(scalar.clone())],
                     at,
-                    |b, inputs, outputs| {
-                        let values = b.load(inputs[0], at)?;
-                        let value = b.project_element(values, vec![0], at)?;
-                        b.store(outputs[0], value, at)
-                    },
+                    |b, inputs, outputs| read_first(b, inputs, outputs, at),
                 )?;
                 table.add_owner(
                     identity(i + 2),
                     vec![],
                     vec![SolvePureCallOutput::result(scalar.clone())],
                     at,
-                    |b, _, outputs| {
-                        let value = SolveValue::integer(profile, -7).unwrap();
-                        let value = b.constant(value, at)?;
-                        let fill = b.fill(value, vec![extent], at)?;
-                        let result = b.call(reader, &[fill], at)?[0];
-                        b.store(outputs[0], result, at)
-                    },
+                    |b, _, outputs| read_integer_fill(b, outputs[0], reader, (profile, extent, at)),
                 )?;
             }
             Ok(())

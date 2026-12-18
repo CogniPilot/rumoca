@@ -1,4 +1,5 @@
-{%- from "fmi-typed-functions.jinja" import device_arithmetic_guard, functions %}
+{%- from "fmi-typed-arithmetic.jinja" import device_arithmetic_guard %}
+{%- from "fmi-typed-functions.jinja" import functions %}
 #include "model.h"
 {{ device_arithmetic_guard(fmi_device_arithmetic_ptx) -}}
 /* Pure functions and their directional derivatives. */
