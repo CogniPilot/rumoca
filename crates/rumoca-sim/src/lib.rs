@@ -111,7 +111,8 @@ use wasm_execution as native_execution;
     any(feature = "solver-rk45", feature = "solver-diffsol")
 ))]
 pub use native_execution::{
-    NativeComputeInventory, native_compute_inventory, native_initialization_inventory,
+    NativeComputeInventory, native_compute_inventory, native_execution_backend,
+    native_initialization_inventory,
 };
 /// Host-owned, in-process reuse of Cranelift compilation during fresh session construction.
 #[cfg(not(target_arch = "wasm32"))]

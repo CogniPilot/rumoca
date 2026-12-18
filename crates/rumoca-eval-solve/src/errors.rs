@@ -359,3 +359,16 @@ fn fmt_external_table(
         ),
     }
 }
+
+pub(super) fn eval_solve_f64_values(
+    len: usize,
+    value: f64,
+    context: &'static str,
+) -> Result<Vec<f64>, EvalSolveError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(len)
+        .map_err(|_| crate::invalid_row(format!("{context} exceeds host memory limits")))?;
+    values.resize(len, value);
+    Ok(values)
+}

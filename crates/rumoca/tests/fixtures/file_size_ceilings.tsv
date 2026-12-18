@@ -5,17 +5,17 @@
 # listed, or over its ceiling, fails span_debt and code_size_budget.
 # Generated sources (under a generated/ folder) are not counted.
 # lines	path
-4261	crates/rumoca-eval-solve/src/lib.rs
+4244	crates/rumoca-eval-solve/src/lib.rs
 2126	crates/rumoca-eval-solve/src/prepared.rs
 2330	crates/rumoca-eval-solve/src/tests.rs
-9494	crates/rumoca-exec-cranelift/src/emit.rs
-3243	crates/rumoca-ir-solve/src/lib.rs
+9352	crates/rumoca-exec-cranelift/src/emit.rs
+3229	crates/rumoca-ir-solve/src/lib.rs
 3321	crates/rumoca-ir-solve/src/linear_op.rs
 4398	crates/rumoca-ir-solve/src/structural_pattern.rs
 2810	crates/rumoca-ir-solve/src/tests.rs
 2286	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
 2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
-2417	crates/rumoca-phase-galec/src/lower/user_functions.rs
-2720	crates/rumoca-phase-solve/src/lower.rs
+2372	crates/rumoca-phase-galec/src/lower/user_functions.rs
+2641	crates/rumoca-phase-solve/src/lower.rs
 4718	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
-4694	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs
+4598	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs

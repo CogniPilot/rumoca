@@ -162,6 +162,7 @@ mod session_impl_source_roots;
 mod session_impl_symbols;
 mod session_impl_workspace_symbol_queries;
 mod session_snapshot;
+pub use session_snapshot::WorkspaceSymbolSnapshotTiming;
 
 const MAX_SESSION_COMPILE_CACHE_ENTRIES: usize = 256;
 const MAX_SESSION_SEMANTIC_NAVIGATION_CACHE_ENTRIES: usize = 64;
@@ -1548,37 +1549,6 @@ fn fresh_session_snapshot_caches() -> (
         fresh_session_snapshot_cache(),
         fresh_session_snapshot_cache(),
     )
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct WorkspaceSymbolSnapshotTiming {
-    cache_hit: bool,
-    used_source_set_rebuild_snapshot: bool,
-    source_set_validation_ms: u64,
-    source_set_documents_ms: u64,
-    detached_documents_ms: u64,
-    detached_file_ids_ms: u64,
-    source_set_signatures_ms: u64,
-    ast_state_ms: u64,
-    session_assemble_ms: u64,
-}
-
-impl std::fmt::Display for WorkspaceSymbolSnapshotTiming {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "hit={} rebuild={} validate={}ms srcdocs={}ms docs={}ms ids={}ms sigs={}ms ast={}ms assemble={}ms",
-            self.cache_hit as u8,
-            self.used_source_set_rebuild_snapshot as u8,
-            self.source_set_validation_ms,
-            self.source_set_documents_ms,
-            self.detached_documents_ms,
-            self.detached_file_ids_ms,
-            self.source_set_signatures_ms,
-            self.ast_state_ms,
-            self.session_assemble_ms,
-        )
-    }
 }
 
 /// A document in the session.

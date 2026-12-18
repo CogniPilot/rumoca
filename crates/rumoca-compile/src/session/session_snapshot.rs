@@ -1,6 +1,37 @@
 use super::*;
 use std::time::Instant;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkspaceSymbolSnapshotTiming {
+    cache_hit: bool,
+    used_source_set_rebuild_snapshot: bool,
+    source_set_validation_ms: u64,
+    source_set_documents_ms: u64,
+    detached_documents_ms: u64,
+    detached_file_ids_ms: u64,
+    source_set_signatures_ms: u64,
+    ast_state_ms: u64,
+    session_assemble_ms: u64,
+}
+
+impl std::fmt::Display for WorkspaceSymbolSnapshotTiming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "hit={} rebuild={} validate={}ms srcdocs={}ms docs={}ms ids={}ms sigs={}ms ast={}ms assemble={}ms",
+            self.cache_hit as u8,
+            self.used_source_set_rebuild_snapshot as u8,
+            self.source_set_validation_ms,
+            self.source_set_documents_ms,
+            self.detached_documents_ms,
+            self.detached_file_ids_ms,
+            self.source_set_signatures_ms,
+            self.ast_state_ms,
+            self.session_assemble_ms,
+        )
+    }
+}
+
 struct IsolatedLocalSourceRootCloneState {
     kept_source_root_keys: IndexSet<String>,
     kept_source_set_ids: IndexSet<SourceSetId>,

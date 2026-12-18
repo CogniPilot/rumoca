@@ -53,7 +53,7 @@ fn blocked_cholesky_requires_reciprocal_multiplication_in_both_sweeps() {
             &table,
             &Default::default(),
             &Default::default(),
-            &SolveTargetProfile::current_dense_host(),
+            Some(&SolveTargetProfile::current_dense_host()),
         );
         match (paths.owner_leaf(0), paths.owner_leaf(1)) {
             (Some(original), Some(invocation)) if !quotient => {

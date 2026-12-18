@@ -403,17 +403,20 @@ end Probe;
     for (value, expected) in [(0.0, 0.0), (1.0, 2.0), (3.0, 144.0), (4.0, 520.0)] {
         assert_eq!(native_rhs(source, value).unwrap(), expected);
     }
-    let compiled = Compiler::new()
-        .model("Probe")
-        .compile_str(source, "Probe.mo")
-        .expect("the mapped call owns a checked loop");
-    let files = rumoca::render_target_files(&compiled, "Probe", "fmi3", None)
-        .expect("FMI emits the compact mapped call");
-    let functions = files
-        .iter()
-        .find(|file| file.path.ends_with("/rmc_functions.c"))
-        .expect("FMI emits the typed functions");
-    assert!(functions.content.contains("size_t map_point"));
+    #[cfg(feature = "fmi")]
+    {
+        let compiled = Compiler::new()
+            .model("Probe")
+            .compile_str(source, "Probe.mo")
+            .expect("the mapped call owns a checked loop");
+        let files = rumoca::render_target_files(&compiled, "Probe", "fmi3", None)
+            .expect("FMI emits the compact mapped call");
+        let functions = files
+            .iter()
+            .find(|file| file.path.ends_with("/rmc_functions.c"))
+            .expect("FMI emits the typed functions");
+        assert!(functions.content.contains("size_t map_point"));
+    }
 }
 
 /// cuda-ode keeps the checked body as a typed device function: the failing

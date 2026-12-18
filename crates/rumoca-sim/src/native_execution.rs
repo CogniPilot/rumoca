@@ -529,14 +529,10 @@ impl rumoca_solver::SolveExecutionBackend for CraneliftExecutionBackend {
         &self,
         rows: &rumoca_ir_solve::IssuedAssignmentRows,
     ) -> Result<Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>, String> {
-        // A seeded schedule (a torn tangent) keeps this backend's committing
-        // JVP sweep; the native assignment schedule reads no seed.
-        if rows.seed().is_some() {
-            return Err("seeded assignment rows are not compiled by this backend".into());
-        }
         let compiled = rumoca_exec_cranelift::compile_assignment_schedule_with_pure_calls(
             rows.rows().programs(),
             rows.targets(),
+            rows.seed().map(|seed| seed.start),
             &self.pure_calls,
         );
         compiled
@@ -603,6 +599,14 @@ pub(crate) fn admitted_native_execution_backend(
     Ok(Some(rumoca_solver::fmi_me::MeExecutionBackend::new(
         prepared,
     )))
+}
+
+/// The native execution backend for a host that constructs its own
+/// `SolveRuntime` over a model prepared by `lower_dae_for_native_preparation`.
+pub fn native_execution_backend(
+    model: &rumoca_ir_solve::SolveModel,
+) -> Result<Rc<dyn rumoca_solver::SolveExecutionBackend>, String> {
+    backend(&model.pure_calls)
 }
 
 pub(crate) fn backend(

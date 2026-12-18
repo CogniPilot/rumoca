@@ -116,8 +116,11 @@ pub fn prepare_packed_call_paths(
     table: &SolvePureCallTable,
     problem: &SolveProblem,
     artifacts: &SolveArtifacts,
-    target: &SolveTargetProfile,
+    target: Option<&SolveTargetProfile>,
 ) -> PackedCallPaths {
+    let Some(target) = target else {
+        return PackedCallPaths::default();
+    };
     if target.device_arithmetic() != SolveDeviceArithmetic::Portable
         || table.arithmetic().real_format() != SolveRealFormat::Binary64
     {
@@ -199,8 +202,11 @@ pub fn prepare_device_packed_gathers(
     table: &SolvePureCallTable,
     problem: &SolveProblem,
     artifacts: &SolveArtifacts,
-    target: &SolveTargetProfile,
+    target: Option<&SolveTargetProfile>,
 ) -> Vec<PackedGatherStage> {
+    let Some(target) = target else {
+        return Vec::new();
+    };
     if target.device_arithmetic() != SolveDeviceArithmetic::NvptxF32
         || table.arithmetic().real_format() != SolveRealFormat::Binary32
     {

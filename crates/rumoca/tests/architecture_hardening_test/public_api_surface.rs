@@ -163,6 +163,11 @@ const REMOVED_DECLARATION_ONLY_SURFACES: &[(&str, &str)] = &[
 /// name the item: the exemption dies with the row that grants it.
 const DOCUMENTED_CONTRACT_SURFACES: &[(&str, &str, &str)] = &[
     (
+        "crates/rumoca-exec-mlir/src/cuda_driver/packed_gather.rs",
+        "bind_packed_gather",
+        "spec/SPEC_0041_CRATE_OWNERSHIP_CATALOG.md",
+    ),
+    (
         "crates/rumoca-phase-structural/src/dae_transform/observation.rs",
         "manifold_expression_ordinals",
         "docs/dev-guide/src/tooling/multibody-coverage.md",

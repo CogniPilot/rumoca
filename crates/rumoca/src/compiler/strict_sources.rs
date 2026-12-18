@@ -4,9 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rumoca_compile::compile::Session;
+use rumoca_compile::parsing::collect_compile_unit_source_files;
 use rumoca_compile::source_roots::{StrictSourceCache, StrictSourceSelection};
 
-use super::{Compiler, local_compile_unit_siblings, report_compile_warnings};
+use crate::error::CompilerError;
+
+use super::{Compiler, report_compile_warnings};
 
 pub(super) struct StrictSourceInputs {
     pub(super) cache: StrictSourceCache,
@@ -92,4 +95,18 @@ impl Compiler {
 fn file_belongs_to_root(file: &Path, roots: &[PathBuf]) -> bool {
     file.canonicalize()
         .map_or(true, |file| roots.iter().any(|root| file.starts_with(root)))
+}
+
+pub(super) fn local_compile_unit_siblings(path: &Path) -> Result<Vec<PathBuf>, CompilerError> {
+    let files = collect_compile_unit_source_files(path)
+        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
+    // Directory walks can spell the requested file differently (`./Solo.mo`
+    // versus `Solo.mo`). The requested file registers exactly once.
+    let canonical = path.canonicalize().ok();
+    Ok(files
+        .into_iter()
+        .filter(|sibling| {
+            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
+        })
+        .collect())
 }

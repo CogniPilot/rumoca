@@ -48,7 +48,7 @@ use rumoca_compile::compile::{
     SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, StrictCompilation,
     StrictCompileFailure, VariableRole,
 };
-use rumoca_compile::parsing::{StoredDefinition, collect_compile_unit_source_files};
+use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::source_roots::{
     PackageLayoutError, canonical_path_key, parse_source_root_with_cache,
     render_source_root_status_message, resolve_source_root_cache_dir, source_root_source_set_key,
@@ -63,6 +63,7 @@ mod libraries;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
 mod strict_sources;
+use strict_sources::local_compile_unit_siblings;
 
 #[cfg(test)]
 mod tuple_calls_tests;
@@ -780,20 +781,6 @@ impl Compiler {
             eprintln!("[rumoca]   Balance: {}", result.balance_detail.balance());
         }
     }
-}
-
-fn local_compile_unit_siblings(path: &Path) -> Result<Vec<std::path::PathBuf>, CompilerError> {
-    let files = collect_compile_unit_source_files(path)
-        .map_err(|error| CompilerError::ParseError(error.to_string()))?;
-    // Directory walks can spell the requested file differently (`./Solo.mo`
-    // versus `Solo.mo`). The requested file registers exactly once.
-    let canonical = path.canonicalize().ok();
-    Ok(files
-        .into_iter()
-        .filter(|sibling| {
-            sibling != path && (canonical.is_none() || sibling.canonicalize().ok() != canonical)
-        })
-        .collect())
 }
 
 /// Return the URI of the loaded source-root document that serves `path`, when

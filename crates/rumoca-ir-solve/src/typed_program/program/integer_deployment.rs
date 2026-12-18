@@ -45,13 +45,6 @@ impl SolveIntegerWidth {
 #[serde(transparent)]
 pub struct SolveIntegerFrame(std::collections::BTreeMap<usize, SolveIntegerWidth>);
 
-impl SolveIntegerFrame {
-    #[must_use]
-    pub fn tensor_width(&self, register: SolveRegisterId) -> Option<SolveIntegerWidth> {
-        self.0.get(&register.index()).copied()
-    }
-}
-
 impl SolveIntegerIntervals<'_> {
     /// Issued width of an Integer binary kernel whose original overflow and
     /// division checks are all discharged. A missing width retains checked

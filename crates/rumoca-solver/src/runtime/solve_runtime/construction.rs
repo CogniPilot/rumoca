@@ -460,9 +460,7 @@ impl SolveRuntime {
         let compiled_torn_tangents = compiled_torn_tangents(
             &torn_tangents,
             &implicit_projection_scalar_jacobian,
-            execution_backend
-                .as_ref()
-                .filter(|_| !implicit_projection_scalar_jacobian_v.has_direct_committing_sweep()),
+            execution_backend.as_ref(),
             model.problem.layout.y_scalars(),
         );
         let expressions = match &execution_backend {

@@ -605,14 +605,19 @@ pub fn compile_assignment_schedule(
         .map(|jit| CompiledAssignmentSchedule { jit })
 }
 
+/// Compile ordered assignment rows over one slot vector; with `seed`, the rows
+/// are forward-mode programs reading their AD seed from the slots starting
+/// there, in place.
 pub fn compile_assignment_schedule_with_pure_calls(
     rows: &[Vec<LinearOp>],
     target_y_indices: &[usize],
+    seed: Option<usize>,
     pure_calls: &CompiledPureCallTable,
 ) -> Result<CompiledAssignmentSchedule, CompileError> {
     emit::compile_assignment_schedule_with_pure_calls(
         rows,
         target_y_indices,
+        seed,
         pure_calls.jit.clone(),
     )
     .map(|jit| CompiledAssignmentSchedule { jit })
@@ -654,6 +659,7 @@ mod tests {
     mod selected_jvp;
     mod selected_residual;
     mod tensor_cross_order;
+    mod torn_tangent_schedule;
 
     use super::*;
     use rumoca_ir_solve::{LinearOp, ScalarProgramBlock};
@@ -1150,6 +1156,7 @@ mod tests {
         let compiled = compile_assignment_schedule(&rows, &[1, 0]).expect("compile schedule");
         let mut y = [0.0, 0.0];
 
+        assert_eq!(compiled.rows(), 2);
         compiled.call(&mut y, &[3.0], 0.0).expect("run schedule");
 
         assert_eq!(y, [6.0, 3.0]);

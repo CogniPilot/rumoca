@@ -40,6 +40,10 @@ impl CudaDriver {
     /// with one byte per world for the skip mask. The output must be disjoint
     /// from the inputs. Keep the module and allocations alive until all
     /// enqueued work has completed.
+    ///
+    /// Coverage exemption: the resident MicroDuck CUDA replay binds this
+    /// entry on a GPU host with the CUDA driver and the compiled module.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub unsafe fn bind_packed_gather(
         &self,
         module: CUmodule,
@@ -70,6 +74,10 @@ impl CudaPackedGather<'_> {
     /// The stream must belong to the bound context (or be the default stream).
     /// The allocations must satisfy the binding contract and be synchronized
     /// with any conflicting accesses.
+    ///
+    /// Coverage exemption: the resident MicroDuck CUDA replay enqueues this
+    /// entry on a GPU host and verifies the output after synchronization.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub unsafe fn enqueue(&self, stream: CUstream) -> Result<(), MlirError> {
         if self.grid == 0 {
             return Ok(());

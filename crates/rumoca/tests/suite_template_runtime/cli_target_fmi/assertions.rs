@@ -785,42 +785,46 @@ end RefreshAssertion;
         if case == "covered" || case == "nested" {
             assert_value_only_entry(&fmu.root, case == "nested");
         }
-        let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
-        let reference = |name| {
-            let variable = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;
-            lifecycle::attribute(variable, "valueReference")
-        };
-        let driver = case_root.join("driver.c");
-        fs::write(
-            &driver,
-            REFRESH_ASSERTION_DRIVER
-                .replace(
-                    "@IDENTIFIER@",
-                    lifecycle::attribute(&xml, "modelIdentifier"),
-                )
-                .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
-                .replace("@X@", reference("x"))
-                .replace("@Y@", reference("y"))
-                .replace("@Z@", reference("z"))
-                .replace("@CASE@", case),
-        )
-        .unwrap();
-        let headers = workspace_root()
-            .join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
-        let binary = case_root.join("assertion-refresh");
-        checked_output(
-            Command::new("cc")
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-                .arg("-I")
-                .arg(headers)
-                .args(lifecycle::source_units(&fmu.root))
-                .arg(driver)
-                .args(["-lm", "-o"])
-                .arg(&binary),
-            "compile FMI public read with a retained assertion",
-        );
-        checked_output(&mut Command::new(binary), case);
+        run_refresh_assertion_driver(&fmu.root, &case_root, case);
     }
+}
+
+fn run_refresh_assertion_driver(root: &Path, case_root: &Path, case: &str) {
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let reference = |name| {
+        let variable = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;
+        lifecycle::attribute(variable, "valueReference")
+    };
+    let driver = case_root.join("driver.c");
+    fs::write(
+        &driver,
+        REFRESH_ASSERTION_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@X@", reference("x"))
+            .replace("@Y@", reference("y"))
+            .replace("@Z@", reference("z"))
+            .replace("@CASE@", case),
+    )
+    .unwrap();
+    let headers =
+        workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
+    let binary = case_root.join("assertion-refresh");
+    checked_output(
+        Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg("-I")
+            .arg(headers)
+            .args(lifecycle::source_units(root))
+            .arg(driver)
+            .args(["-lm", "-o"])
+            .arg(&binary),
+        "compile FMI public read with a retained assertion",
+    );
+    checked_output(&mut Command::new(binary), case);
 }
 
 fn assert_value_only_entry(root: &Path, nested: bool) {

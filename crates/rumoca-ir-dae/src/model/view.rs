@@ -1993,17 +1993,3 @@ fn positive_parameter_view(entry: &PositiveParameterEntry) -> PositiveParameterV
         provenance: entry.provenance,
     }
 }
-
-/// Spread one evaluated value over `scalar_count` scalars.
-///
-/// A scalar attribute of a type applies to every element of an array of that
-/// type (MLS §4.9, §10.1), so one value covers the whole array, including the
-/// empty element set of a zero-size array (MLS §10.3.1). Any other length is
-/// left for the caller's shape check.
-pub fn broadcast_scalar_values<T: Clone>(values: &mut Vec<T>, scalar_count: usize) {
-    if values.len() == 1 && scalar_count != 1 {
-        let value = values[0].clone();
-        values.clear();
-        values.resize(scalar_count, value);
-    }
-}

@@ -897,3 +897,9 @@ end NativeMessageFault;
     }
     assert!(checked > 0);
 }
+
+#[test]
+fn a_host_built_runtime_gets_the_native_backend_for_its_model() {
+    let model = solve::SolveModel::default();
+    assert!(super::native_execution_backend(&model).is_ok());
+}

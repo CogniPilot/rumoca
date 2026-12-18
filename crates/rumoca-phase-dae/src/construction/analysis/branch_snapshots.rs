@@ -149,7 +149,7 @@ impl Snapshots<'_> {
                     span: *span,
                 };
                 normalized.push(match active {
-                    Some(active) => guarded_statement(&looped, active.clone()),
+                    Some(active) => guarded_statement(&looped, active.clone())?,
                     None => looped,
                 });
             }
@@ -177,7 +177,7 @@ impl Snapshots<'_> {
                 .all(|block| block.stmts.is_empty() && self.is_immutable(&block.cond))
                 && else_block.as_deref().is_none_or(<[_]>::is_empty) => {}
             statement => normalized.push(match active {
-                Some(active) => guarded_statement(statement, active.clone()),
+                Some(active) => guarded_statement(statement, active.clone())?,
                 None => statement.clone(),
             }),
         }
@@ -255,7 +255,7 @@ impl Snapshots<'_> {
                 span,
             };
             normalized.push(match active {
-                Some(active) if guarded_else => guarded_statement(&remainder, active.clone()),
+                Some(active) if guarded_else => guarded_statement(&remainder, active.clone())?,
                 _ => remainder,
             });
         }

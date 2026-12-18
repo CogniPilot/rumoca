@@ -260,13 +260,13 @@ impl LoopExits {
                 normalized.push(guarded_sequence(
                     std::mem::take(&mut suffix),
                     condition.clone(),
-                ));
+                )?);
             }
         }
         if let Some(condition) = selection
             && !suffix.is_empty()
         {
-            normalized.push(guarded_sequence(suffix, condition));
+            normalized.push(guarded_sequence(suffix, condition)?);
         }
         Ok(normalized)
     }
@@ -392,7 +392,7 @@ impl LoopExits {
         let mut body = Vec::new();
         let statements = self.sequence(equations, &active, &mut body)?;
         if let Some(condition) = active.selection() {
-            body.push(guarded_sequence(statements, condition));
+            body.push(guarded_sequence(statements, condition)?);
         } else {
             body.extend(statements);
         }

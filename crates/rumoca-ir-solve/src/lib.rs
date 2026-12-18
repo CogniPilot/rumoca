@@ -1163,33 +1163,6 @@ impl SolveProblem {
     }
 }
 
-/// An owned model that has passed the complete Solve contract.
-pub struct ValidatedSolveModel(SolveModel);
-
-impl ValidatedSolveModel {
-    pub fn new(model: SolveModel) -> Result<Self, SolveProblemShapeContractError> {
-        model.validate()?;
-        Ok(Self(model))
-    }
-
-    pub fn model(&self) -> &SolveModel {
-        &self.0
-    }
-
-    /// Replace one initial value without changing storage shape or program references.
-    pub fn set_initial_value(
-        &mut self,
-        index: usize,
-        value: f64,
-    ) -> Result<(), SolveInitialValuesError> {
-        self.0.initial_y.set(index, value)
-    }
-
-    pub fn into_model(self) -> SolveModel {
-        self.0
-    }
-}
-
 impl SolveModel {
     /// Validate the finalized model, including every issued pure-call
     /// reference against this model's sole checked owner table.

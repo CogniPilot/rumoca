@@ -26,16 +26,11 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
 pub(super) fn device_gather_stages(
     component: &rumoca_ir_solve::fmi::FmiCCodegenView,
 ) -> minijinja::Value {
-    let stages = component
-        .target_profile()
-        .map(|target| {
-            rumoca_phase_solve::packed_substitution::prepare_device_packed_gathers(
-                component.pure_calls(),
-                component.problem(),
-                component.artifacts(),
-                target,
-            )
-        })
-        .unwrap_or_default();
+    let stages = rumoca_phase_solve::packed_substitution::prepare_device_packed_gathers(
+        component.pure_calls(),
+        component.problem(),
+        component.artifacts(),
+        component.target_profile(),
+    );
     minijinja::Value::from_serialize(stages)
 }

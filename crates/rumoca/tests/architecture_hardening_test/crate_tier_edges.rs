@@ -260,6 +260,11 @@ const ALLOWED_PHASE_TO_PHASE_DEPENDENCIES: &[(&str, &str, &str)] = &[
         "structural analysis is a shared prerequisite consumed by both lowering targets",
     ),
     (
+        "rumoca-phase-codegen",
+        "rumoca-phase-solve",
+        "rendering consumes shared Solve prerequisite analyses over checked programs",
+    ),
+    (
         "rumoca-phase-autodiff",
         "rumoca-phase-parse",
         "Jacobian synthesis emits Modelica text and reads it back through the one parser, so \

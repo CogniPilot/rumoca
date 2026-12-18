@@ -251,9 +251,12 @@ typedef struct { unsigned fault; size_t fault_site; size_t faults;{% if me.block
 #endif
 {%- endif %}
 {%- endmacro %}
-{#- A reset unbinds every retained factor: a block whose key flag is clear
-    binds its key and forms its factors again (`rmc_keep_bind`), so only
-    that flag is cleared. -#}
+{#- An unbound key prevents linearization reuse. A fresh bind clears factor
+    readiness before either the dense or elimination path can reuse it. -#}
+{%- macro invalidate_retained_factors(me, device=false) -%}
+{%- if me.keep.doubles > 0 %}{% if not device %} if (RMC_KEEP_AVAILABLE(m)){% endif %} { {%- for at in me.keep.flags %} m->rmc_keep_s[{{ at }}] = 0;{% endfor %} }{% endif -%}
+{%- endmacro %}
+
 {%- macro workspace_reset(me, device=false) -%}
 {%- if me.kernel %} m->rmc_dtop = 0; m->rmc_stop = 0; m->rmc_tol = {{ me.policy.tolerance }}; m->rmc_certify = true;{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %} m->rmc_fatal = false;{% endif -%}
@@ -264,7 +267,7 @@ typedef struct { unsigned fault; size_t fault_site; size_t faults;{% if me.block
 #endif
 {% endif -%}
 {%- if me.lane_max > 0 %} memset(m->rmc_lane_seed, 0, sizeof(m->rmc_lane_seed));{% endif -%}
-{%- if me.keep.doubles > 0 %}{% if not device %} if (RMC_KEEP_AVAILABLE(m)){% endif %} { {%- for at in me.keep.flags %} m->rmc_keep_s[{{ at }}] = 0;{% endfor %} }{% endif -%}
+{{- invalidate_retained_factors(me, device=device) -}}
 {%- if me.switching %} m->rmc_chart = 0; m->rmc_chart_target = 0; m->rmc_chart_pending = false; m->rmc_chart_reference = {{ me.switching[0].trial_rcond }}; m->rmc_chart_target_reference = 0.0;{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %}
 #if defined(RMC_LANE_STATUS)

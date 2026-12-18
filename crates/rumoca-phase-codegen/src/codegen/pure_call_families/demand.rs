@@ -213,17 +213,16 @@ impl PureCallFamilies {
                 let grouped_prefix = portable.then(|| {
                     rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table)
                 });
-                let packed = component.target_profile().map(|target| {
-                    prepare_packed_call_paths(
-                        table,
-                        component.problem(),
-                        component.artifacts(),
-                        target,
-                    )
-                });
+                let target = component.target_profile();
+                let packed = prepare_packed_call_paths(
+                    table,
+                    component.problem(),
+                    component.artifacts(),
+                    target,
+                );
                 let deferred = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(
                     table,
-                    packed.as_ref(),
+                    target.map(|_| &packed),
                 );
                 (grouped_prefix, packed, deferred)
             },
@@ -238,7 +237,7 @@ impl PureCallFamilies {
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
                 portable,
-                packed: Arc::new(packed.unwrap_or_default()),
+                packed: Arc::new(packed),
             },
         )
     }
