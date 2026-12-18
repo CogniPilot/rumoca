@@ -668,18 +668,11 @@ fn initialization_value(
             "the initialization retains residual blocks, which only the shared projection kernel (`me_refresh`) solves",
         ));
     }
-    // Consecutive bindings of one column form one block, written straight
-    // into that column.
-    let mut runs: Vec<(&'static str, Vec<Binding>)> = Vec::new();
-    for binding in ordered_bindings(init, FEATURE)? {
-        match runs.last_mut() {
-            Some((column, run)) if *column == binding.column => run.push(binding),
-            _ => runs.push((binding.column, vec![binding])),
-        }
-    }
-    let runs = runs
+    let runs = device_binding_runs(ordered_bindings(init, FEATURE)?)
         .into_iter()
-        .map(|(column, run)| {
+        .map(|run| {
+            let column = run.column;
+            let run = run.bindings;
             let mut programs = Vec::with_capacity(run.len());
             let mut spans = Vec::with_capacity(run.len());
             let mut outputs = Vec::new();
@@ -693,6 +686,40 @@ fn initialization_value(
         })
         .collect::<Result<Vec<_>, CodegenError>>()?;
     Ok(minijinja::context! { bindings => runs })
+}
+
+struct DeviceBindingRun {
+    column: &'static str,
+    scalar_operations: usize,
+    bindings: Vec<Binding>,
+}
+
+fn device_binding_runs(bindings: Vec<Binding>) -> Vec<DeviceBindingRun> {
+    let mut runs: Vec<DeviceBindingRun> = Vec::new();
+    for binding in bindings {
+        // CUDA prints a scalar declaration per destination cell in a
+        // linear tensor operation. Count the extent before enumerating it.
+        let cost = binding
+            .program
+            .iter()
+            .map(|op| op.dst_register_count().max(1))
+            .fold(0usize, usize::saturating_add);
+        if let Some(run) = runs.last_mut()
+            && run.column == binding.column
+            && run.scalar_operations.saturating_add(cost)
+                <= super::me_projection::DEVICE_CHUNK_MAX_OPS
+        {
+            run.scalar_operations += cost;
+            run.bindings.push(binding);
+        } else {
+            runs.push(DeviceBindingRun {
+                column: binding.column,
+                scalar_operations: cost,
+                bindings: vec![binding],
+            });
+        }
+    }
+    runs
 }
 
 fn float_literal(value: f64) -> String {

@@ -57,9 +57,11 @@
 {%- if op.lanes != 1 or op.seed_start is defined %}
 {{ fail("unsupported-feature:scalar.op.TensorLoad.directional") }}
 {%- endif %}
+{%- if not op.borrowed_tensor_load|default(false) %}
 {%- for offset in range(op.count) %}
     const double __r{{ op.dst + offset }} = {% if op.input == "Y" %}{{ y }}{% elif op.input == "P" %}batch_p{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %}[{{ op.input_start + offset }}]; (void)__r{{ op.dst + offset }};
 {%- endfor %}
+{%- endif %}
 {%- elif op.kind == "MatrixMultiply" %}
 {%- if op.lanes != 1 %}
 {{ fail("unsupported-feature:scalar.op.MatrixMultiply.directional") }}
@@ -134,7 +136,7 @@
                 double *__out = __condition;
 {%- for child in arm.condition.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -144,7 +146,7 @@
                 __taken = 1;
 {%- for child in arm.result.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
                 (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -155,7 +157,7 @@
             double *__out = __result;
 {%- for child in op.fallback.ops %}
 {{ scalar_op(child, y=y, out="__out") }}
-{%- if child.dst is defined and child.dst is not none %}
+{%- if child.dst is defined and child.dst is not none and not child.borrowed_tensor_load|default(false) %}
             (void)__r{{ child.dst }};
 {%- endif %}
 {%- endfor %}
@@ -176,7 +178,12 @@
     {
 {%- for width in shape.inputs %}
 {%- set start = op.input_starts[loop.index0] %}
+{%- set borrowed = (op.borrowed_call_inputs|default([]))[loop.index0]|default(none) %}
+{%- if borrowed %}
+        const double *__in{{ loop.index0 }} = {% if borrowed.source == "P" %}batch_p{% elif borrowed.source == "Y" %}{{ y }}{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %} + {{ borrowed.start }};
+{%- else %}
         const double __in{{ loop.index0 }}[{{ width if width > 0 else 1 }}] = { {% for offset in range(width) %}__r{{ start + offset }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+{%- endif %}
 {%- endfor %}
         const double *__inputs[{{ shape.inputs | length if shape.inputs | length > 0 else 1 }}] = { {% for width in shape.inputs %}__in{{ loop.index0 }}{{ ", " if not loop.last else "" }}{% else %}NULL{% endfor %} };
         double __result[{{ result_count if result_count > 0 else 1 }}];
@@ -209,7 +216,7 @@
 {%- for op in program.ops %}
 {{ scalar_op(op, y=y, out=out) }}
 {%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
+{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none and not op.borrowed_tensor_load|default(false) %}
         (void)__r{{ op.dst }};
 {%- endif %}{% endfor %}
     }
@@ -1048,13 +1055,29 @@ __device__ __noinline__ int {{ name }}_initial_projection(double time, double *b
 // event. `status` (may be null) receives 0, or 1 when the initial event did
 // not settle or a refresh failed.
 
+{%- if init.bindings | length > 1 %}
+{%- for run in init.bindings %}
+static __device__ __noinline__ void {{ name }}_binding_run{{ loop.index0 }}(double time, double *batch_y, double *batch_p)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{{ programs(run.rows, out="batch_" ~ run.column) }}
+}
+{%- endfor %}
+{%- endif %}
+
 __device__ __noinline__ void {{ name }}_bindings(double time, double *batch_y, double *batch_p)
 {
     (void)time;
     (void)batch_y;
     (void)batch_p;
 {%- for run in init.bindings %}
+{%- if init.bindings | length > 1 %}
+    {{ name }}_binding_run{{ loop.index0 }}(time, batch_y, batch_p);
+{%- else %}
 {{ programs(run.rows, out="batch_" ~ run.column) }}
+{%- endif %}
 {%- endfor %}
 }
 {%- endif %}

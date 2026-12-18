@@ -132,8 +132,9 @@ impl<'dae> InitializationParameterOwnership<'dae> {
     }
 }
 
-/// Keep a complete array-valued call in one binding owner when every
-/// coordinate belongs to it. Scalar overrides keep their individual owners.
+/// Keep a complete array-valued call result, including a projection of a
+/// record-valued call, in one binding owner when it owns the entire range.
+/// Scalar overrides keep their individual owners.
 fn push_dependent_binding_rows<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
@@ -166,9 +167,7 @@ fn push_dependent_binding_rows<'dae>(
             .range((index, 0)..=(index, usize::MAX))
             .next()
             .is_none()
-        && view
-            .expression(parameter.binding)
-            .is_some_and(|node| matches!(node.operation(), dae::ExpressionOperation::Call { .. }))
+        && is_call_result(view, parameter.binding)
         && let Ok(program) = compiler().aggregate_program([parameter.binding])
         && solve::ScalarProgramBlock::checked_program_output_count(&program) == Some(count)
     {
@@ -192,6 +191,18 @@ fn push_dependent_binding_rows<'dae>(
         updates.targets.push(target(scalar)?);
     }
     Ok(())
+}
+
+fn is_call_result<'dae>(view: dae::DaeView<'dae>, mut value: dae::ExprId<'dae>) -> bool {
+    while let Some(node) = view.expression(value) {
+        match node.operation() {
+            dae::ExpressionOperation::Call { .. } => return true,
+            dae::ExpressionOperation::Field { base, .. }
+            | dae::ExpressionOperation::Index { base, .. } => value = base,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Partition the parameters the MLS §8.6 initialization system determines.
