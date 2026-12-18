@@ -9,9 +9,13 @@
 //! pass overwrites at an index that is a function of the pass's own binders
 //! (the index tuple determines the binder tuple, so no two passes write the
 //! same element), and every potentially overlapping access belongs to the same
-//! pass. The analysis walks the transition once, tracking for each register
-//! whether it is a carried value, a carried array with the pass's element
-//! written, an Integer whose form over the binders is known, or anything else.
+//! pass, or provably never meets it: in the taken arm of a strict comparison
+//! of a binder form with an Integer capture, every value of that form differs
+//! from the capture, so `if i > k then y[i, :] := ...` never writes the row
+//! `y[k, :]` every pass reads. The analysis walks the transition once,
+//! tracking for each register whether it is a carried value, a carried array
+//! with the pass's element written, an Integer whose form over the binders is
+//! known (and which capture it equals or differs from), or anything else.
 //! A read or write it cannot place disqualifies the loop; nothing is assumed.
 //!
 //! The exactness of the operations of one pass comes from the fault flow, which
@@ -19,9 +23,9 @@
 
 use super::fault_flow::FaultFlow;
 use super::{
-    IndependentPasses, SolveConditionalArm, SolveIndexForm, SolveOperation, SolveProgramRegion,
-    SolveRegisterId, SolveScalarType, SolveSlotId, SolveSpannedOperation, SolveStorageClass,
-    SolveTensorViewAxis, SolveValueType, TypedProgram, invariant_guard,
+    IndependentPasses, SolveCompareOperator, SolveConditionalArm, SolveIndexForm, SolveOperation,
+    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlotId, SolveSpannedOperation,
+    SolveStorageClass, SolveTensorViewAxis, SolveValueType, TypedProgram, invariant_guard,
 };
 use crate::SolveValueKind;
 use rumoca_core::StructuredIndexDomain;
@@ -87,19 +91,52 @@ enum Value {
     Written(usize),
     /// Any value that is not a carried array or an Integer form.
     Plain,
+    /// The Integer scalar capture of the given ordinal: the same unknown
+    /// value on every pass.
+    Capture(usize),
+    /// An Integer of the given binder form that differs, on every pass that
+    /// reaches it, from capture `from`: it is reached only through the true
+    /// arm of a [`Value::Guard`] on that form and capture.
+    Apart { form: SolveIndexForm, from: usize },
+    /// A Boolean that holds only when a value of binder form `form` differs
+    /// from capture `from` (`form > from`, `form < from` or `form <> from`).
+    Guard { form: SolveIndexForm, from: usize },
 }
 
 #[derive(Clone, Copy)]
 struct Coordinate {
     form: SolveIndexForm,
     bounds: Option<(i64, i64)>,
+    /// The capture this coordinate equals, or the capture it differs from.
+    capture: Option<usize>,
+    apart_from: Option<usize>,
 }
 
 impl Coordinate {
     fn literal(index: i64) -> Self {
+        Self::of(SolveIndexForm::Invariant(Some(index)), Some((index, index)))
+    }
+
+    const fn of(form: SolveIndexForm, bounds: Option<(i64, i64)>) -> Self {
         Self {
-            form: SolveIndexForm::Invariant(Some(index)),
-            bounds: Some((index, index)),
+            form,
+            bounds,
+            capture: None,
+            apart_from: None,
+        }
+    }
+
+    fn at(value: Value, bounds: Option<(i64, i64)>) -> Self {
+        let (capture, apart_from) = match value {
+            Value::Capture(capture) => (Some(capture), None),
+            Value::Apart { from, .. } => (None, Some(from)),
+            _ => (None, None),
+        };
+        Self {
+            form: form_of(value),
+            bounds,
+            capture,
+            apart_from,
         }
     }
 }
@@ -134,9 +171,10 @@ fn fold_is_independent(
     inputs.extend(
         transition.inputs()[carried..carried + captures]
             .iter()
-            .map(|value_type| {
+            .enumerate()
+            .map(|(ordinal, value_type)| {
                 if is_integer_scalar(value_type) {
-                    Value::Index(SolveIndexForm::Invariant(None))
+                    Value::Capture(ordinal)
                 } else {
                     Value::Plain
                 }
@@ -254,6 +292,7 @@ impl Accesses {
                     .map(|capture| values[capture.index()])
                     .collect();
                 let merged = self.conditional(
+                    values[condition.index()],
                     entered,
                     if_true,
                     else_ifs,
@@ -299,14 +338,27 @@ impl Accesses {
                 });
                 values[destination.index()] = plain_result(frame.program, *destination, false);
             }
+            O::Compare {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } => match guard(*operator, values[lhs.index()], values[rhs.index()]) {
+                Some(guard) => values[destination.index()] = guard,
+                None => self.generic(frame.program, operation, values)?,
+            },
             O::AssignedConditional { .. } | O::AssignedState { .. } => return None,
             _ => self.generic(frame.program, operation, values)?,
         }
         Some(())
     }
 
+    /// The values a conditional on `condition` binds. Under a
+    /// [`Value::Guard`], every captured value of the guarded binder form
+    /// enters the true arm apart from the guard's capture.
     fn conditional(
         &mut self,
+        condition: Value,
         mut entered: Vec<Value>,
         if_true: &SolveProgramRegion,
         else_ifs: &[SolveConditionalArm],
@@ -321,7 +373,20 @@ impl Accesses {
                 faults: faults.next()?,
             })
         };
-        let mut merged = arm(self, if_true, &entered)?;
+        let guarded: Vec<Value> = match condition {
+            Value::Guard { form, from } => entered
+                .iter()
+                .map(|&value| {
+                    if binder_form(value) == Some(form) {
+                        Value::Apart { form, from }
+                    } else {
+                        value
+                    }
+                })
+                .collect(),
+            _ => entered.clone(),
+        };
+        let mut merged = arm(self, if_true, &guarded)?;
         let join = |merged: &mut Vec<Value>, results: Vec<Value>| {
             for (value, result) in merged.iter_mut().zip(results) {
                 *value = merge(*value, result)?;
@@ -365,8 +430,8 @@ impl Accesses {
         }
         let invariant = operands.iter().all(|register| {
             matches!(
-                values[register.index()],
-                Value::Index(SolveIndexForm::Invariant(_))
+                form_of(values[register.index()]),
+                SolveIndexForm::Invariant(_)
             )
         });
         operation.visit_output_registers(|register| {
@@ -388,7 +453,11 @@ impl Accesses {
         match value {
             Value::Carried(ordinal) => self.whole_reads.push(ordinal),
             Value::Written(_) => return None,
-            Value::Index(_) | Value::Plain => {}
+            Value::Index(_)
+            | Value::Plain
+            | Value::Capture(_)
+            | Value::Apart { .. }
+            | Value::Guard { .. } => {}
         }
         Some(())
     }
@@ -478,7 +547,8 @@ fn plain_result(program: &TypedProgram, register: SolveRegisterId, invariant: bo
 
 fn form_of(value: Value) -> SolveIndexForm {
     match value {
-        Value::Index(form) => form,
+        Value::Index(form) | Value::Apart { form, .. } => form,
+        Value::Capture(_) => SolveIndexForm::Invariant(None),
         _ => SolveIndexForm::Varying,
     }
 }
@@ -486,13 +556,14 @@ fn form_of(value: Value) -> SolveIndexForm {
 fn key_of(indices: &[SolveRegisterId], values: &[Value], faults: &FaultFlow) -> Key {
     indices
         .iter()
-        .map(|index| Coordinate {
-            form: form_of(values[index.index()]),
-            bounds: faults
-                .interval(*index)
-                .map(|bound| (bound.low(), bound.high())),
-        })
+        .map(|index| Coordinate::at(values[index.index()], bounds(faults, *index)))
         .collect()
+}
+
+fn bounds(faults: &FaultFlow, register: SolveRegisterId) -> Option<(i64, i64)> {
+    faults
+        .interval(register)
+        .map(|bound| (bound.low(), bound.high()))
 }
 
 /// The elements a tensor view covers, one coordinate per axis of the
@@ -503,19 +574,16 @@ fn key_of(indices: &[SolveRegisterId], values: &[Value], faults: &FaultFlow) -> 
 fn view_key(axes: &[SolveTensorViewAxis], values: &[Value], faults: &FaultFlow) -> Key {
     axes.iter()
         .map(|axis| match *axis {
-            SolveTensorViewAxis::Index(index) => Coordinate {
-                form: form_of(values[index.index()]),
-                bounds: faults
-                    .interval(index)
-                    .map(|bound| (bound.low(), bound.high())),
-            },
-            SolveTensorViewAxis::Span { origin, extent } => Coordinate {
-                form: SolveIndexForm::Invariant(None),
-                bounds: Some((i64::from(origin) + 1, i64::from(origin) + i64::from(extent))),
-            },
-            SolveTensorViewAxis::Window { start, extent } => Coordinate {
-                form: SolveIndexForm::Varying,
-                bounds: faults.interval(start).and_then(|bound| {
+            SolveTensorViewAxis::Index(index) => {
+                Coordinate::at(values[index.index()], bounds(faults, index))
+            }
+            SolveTensorViewAxis::Span { origin, extent } => Coordinate::of(
+                SolveIndexForm::Invariant(None),
+                Some((i64::from(origin) + 1, i64::from(origin) + i64::from(extent))),
+            ),
+            SolveTensorViewAxis::Window { start, extent } => Coordinate::of(
+                SolveIndexForm::Varying,
+                faults.interval(start).and_then(|bound| {
                     Some((
                         bound.low(),
                         bound
@@ -524,22 +592,29 @@ fn view_key(axes: &[SolveTensorViewAxis], values: &[Value], faults: &FaultFlow) 
                             .checked_sub(1)?,
                     ))
                 }),
-            },
+            ),
         })
         .collect()
 }
 
-/// Two accesses are independent across passes if one axis separates their
-/// intervals. Otherwise their addresses can be equal only in the same pass
-/// when, for every binder, some axis holds that binder in the same affine
-/// form in both: a nonzero scale makes equal coordinates there equal binders.
+/// Two accesses are independent across passes if one axis separates them:
+/// their intervals are disjoint, or one coordinate is a capture the other is
+/// apart from (it differs from that capture on every pass that reaches it).
+/// Otherwise their addresses can be equal only in the same pass when, for
+/// every binder, some axis holds that binder in the same affine form in both:
+/// a nonzero scale makes equal coordinates there equal binders.
 fn pass_local(write: &[Coordinate], other: &[Coordinate]) -> bool {
+    let apart = |one: &Coordinate, two: &Coordinate| {
+        one.apart_from.is_some() && one.apart_from == two.capture
+    };
     write.len() == other.len()
         && (write.iter().zip(other).any(|(write, other)| {
             write
                 .bounds
                 .zip(other.bounds)
                 .is_some_and(|((a, b), (c, d))| b < c || d < a)
+                || apart(write, other)
+                || apart(other, write)
         }) || write.iter().all(|coordinate| {
             let SolveIndexForm::Binder { ordinal, .. } = coordinate.form else {
                 return true;
@@ -551,22 +626,65 @@ fn pass_local(write: &[Coordinate], other: &[Coordinate]) -> bool {
         }))
 }
 
-/// The value that is `first` on some paths and `second` on the others.
+/// The value that is `first` on some paths and `second` on the others. An
+/// Integer keeps a capture's identity or a guard's separation only when both
+/// paths have it; a guard merged with another Boolean is plain.
 fn merge(first: Value, second: Value) -> Option<Value> {
+    if first == second {
+        return Some(first);
+    }
+    let integer = |value| {
+        matches!(
+            value,
+            Value::Index(_) | Value::Capture(_) | Value::Apart { .. }
+        )
+    };
+    let plain = |value| matches!(value, Value::Plain | Value::Guard { .. });
     Some(match (first, second) {
-        (Value::Index(a), Value::Index(b)) => Value::Index(SolveIndexForm::merge(a, b)),
-        (Value::Plain, Value::Plain) => Value::Plain,
+        _ if integer(first) && integer(second) => {
+            Value::Index(SolveIndexForm::merge(form_of(first), form_of(second)))
+        }
+        _ if plain(first) && plain(second) => Value::Plain,
         (Value::Carried(a) | Value::Written(a), Value::Carried(b) | Value::Written(b))
             if a == b =>
         {
-            if first == second {
-                first
-            } else {
-                Value::Written(a)
-            }
+            Value::Written(a)
         }
         _ => return None,
     })
+}
+
+/// The guard a comparison of `lhs` with `rhs` by `operator` is: a strict
+/// comparison of a binder form with an Integer capture, in either order.
+fn guard(operator: SolveCompareOperator, lhs: Value, rhs: Value) -> Option<Value> {
+    if !separating(operator) {
+        return None;
+    }
+    match (lhs, rhs) {
+        (value, Value::Capture(from)) | (Value::Capture(from), value) => {
+            binder_form(value).map(|form| Value::Guard { form, from })
+        }
+        _ => None,
+    }
+}
+
+/// Comparisons that hold only when their operands differ.
+const fn separating(operator: SolveCompareOperator) -> bool {
+    matches!(
+        operator,
+        SolveCompareOperator::NotEqual | SolveCompareOperator::Less | SolveCompareOperator::Greater
+    )
+}
+
+/// The binder form of an Integer value, when it has one. Two values of the
+/// same binder form are equal on every pass.
+fn binder_form(value: Value) -> Option<SolveIndexForm> {
+    match value {
+        Value::Index(form) | Value::Apart { form, .. } => {
+            matches!(form, SolveIndexForm::Binder { .. }).then_some(form)
+        }
+        _ => None,
+    }
 }
 
 /// Whether an index tuple of forms determines the binder tuple: every binder

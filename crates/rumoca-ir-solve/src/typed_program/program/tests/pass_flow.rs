@@ -546,3 +546,139 @@ fn a_window_moving_with_the_binder_stays_ordered() {
     });
     assert_eq!(passes_of_fold(&program), None);
 }
+
+/// Where the elimination step `y[i, :] := y[i, :] - y[p, :]` sits relative
+/// to its guard `i <op> q`, for Integer captures `p` (the row read) and `q`
+/// (the row the guard compares with).
+#[derive(Clone, Copy)]
+enum Step {
+    /// In the arm the guard takes.
+    Taken,
+    /// In the arm the guard declines.
+    Declined,
+}
+
+/// The elimination step of the arm whose inputs are `[y, pivot row, i]`.
+fn eliminate<'r>(
+    branch: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let y = branch.load(inputs[0], span(13))?;
+    let pivot = branch.load(inputs[1], span(14))?;
+    let i = branch.load(inputs[2], span(15))?;
+    let own = branch.project_view(y, &row_view(i, 4), span(16))?;
+    let next = branch.binary(SolveBinaryOperator::Subtract, own, pivot, span(17))?;
+    let next = branch.update_view(y, next, &row_view(i, 4), span(18))?;
+    branch.store(outputs[0], next, span(19))
+}
+
+/// The arm that keeps `y`.
+fn keep<'r>(
+    branch: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let y = branch.load(inputs[0], span(20))?;
+    branch.store(outputs[0], y, span(21))
+}
+
+/// A fold over `i` in 1..4 carrying `y` (4 x 4), capturing Integers `p` and
+/// `q`, whose pass reads row `p` of `y` unconditionally and runs the
+/// elimination step in one arm of `i <op> q`, or of `i <op> p` when `same`
+/// (`q_first` puts the compared capture on the left).
+fn elimination(
+    operator: SolveCompareOperator,
+    q_first: bool,
+    step: Step,
+    same: bool,
+) -> TypedProgram {
+    let arithmetic = profile();
+    let integer = SolveValueType::scalar(SolveScalarType::integer(arithmetic));
+    let matrix = SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![4, 4]).unwrap();
+    TypedProgram::construct(arithmetic, |builder| {
+        let input = SolveStorageClass::Input;
+        let read_only = SolveSlotAccess::ReadOnly;
+        let source = builder.declare_slot(matrix.clone(), input, read_only, span(0))?;
+        let p_slot = builder.declare_slot(integer.clone(), input, read_only, span(1))?;
+        let q_slot = builder.declare_slot(integer.clone(), input, read_only, span(2))?;
+        let source = builder.load(source, span(3))?;
+        let p = builder.load(p_slot, span(4))?;
+        let q = builder.load(q_slot, span(5))?;
+        builder.fold(
+            domain(&[("i", 1, 4)]),
+            &[source],
+            &[p, q],
+            span(6),
+            |region, carried, captures, binders, outputs| {
+                let y = region.load(carried[0], span(7))?;
+                let p = region.load(captures[0], span(8))?;
+                let q = if same {
+                    p
+                } else {
+                    region.load(captures[1], span(9))?
+                };
+                let i = region.load(binders[0], span(10))?;
+                let pivot = region.project_view(y, &row_view(p, 4), span(11))?;
+                let (lhs, rhs) = if q_first { (q, i) } else { (i, q) };
+                let guard = region.compare(operator, lhs, rhs, span(12))?;
+                let types = vec![matrix.clone()];
+                let next = match step {
+                    Step::Taken => region.conditional(
+                        guard,
+                        &[y, pivot, i],
+                        types,
+                        span(22),
+                        eliminate,
+                        keep,
+                    )?,
+                    Step::Declined => region.conditional(
+                        guard,
+                        &[y, pivot, i],
+                        types,
+                        span(22),
+                        keep,
+                        eliminate,
+                    )?,
+                };
+                region.store(outputs[0], next[0], span(23))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_write_guarded_apart_from_the_row_every_pass_reads_is_independent() {
+    use SolveCompareOperator as C;
+    // if i > p then y[i, :] := y[i, :] - y[p, :]: no pass writes row p.
+    for (operator, q_first) in [
+        (C::Greater, false),
+        (C::Less, true),
+        (C::Less, false),
+        (C::NotEqual, false),
+        (C::NotEqual, true),
+    ] {
+        assert!(
+            passes_of_fold(&elimination(operator, q_first, Step::Taken, true)).is_some(),
+            "{operator:?}, capture first {q_first}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_that_admits_the_read_row_or_another_capture_keeps_pass_order() {
+    use SolveCompareOperator as C;
+    // if i >= p: pass p writes row p, which every pass reads.
+    for operator in [C::GreaterEqual, C::LessEqual, C::Equal] {
+        let program = elimination(operator, false, Step::Taken, true);
+        assert_eq!(passes_of_fold(&program), None, "{operator:?}");
+    }
+    // The step in the declined arm of i > p runs on pass p.
+    let declined = elimination(C::Greater, false, Step::Declined, true);
+    assert_eq!(passes_of_fold(&declined), None);
+    // if i > q says nothing about row p.
+    let other = elimination(C::Greater, false, Step::Taken, false);
+    assert_eq!(passes_of_fold(&other), None);
+}

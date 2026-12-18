@@ -358,3 +358,67 @@ fn a_failing_forked_pass_fails_the_call_as_the_sequential_loop_does() {
     // fmi3Error (3) for the two overrunning calls, at every thread count.
     forks_with_the_same_bits(FAULTING, "FaultingRows", 1, [0, 3, 3]);
 }
+
+/// Gaussian elimination with partial pivoting. Every pass of the `lower` loop
+/// reads the pivot row, and only a pass below it (`lower > column`) writes its
+/// own row, so the passes are independent.
+const ELIMINATION: &str = r#"
+model PivotedElimination
+  function eliminate
+    input Real a[128, 128];
+    output Real s[128, 128];
+  protected
+    Real swapRow[128];
+    Real scale;
+    Integer pivot;
+  algorithm
+    s := a;
+    for column in 1:128 loop
+      pivot := column;
+      for candidate in 1:128 loop
+        if candidate > column and abs(s[candidate, column]) > abs(s[pivot, column]) then
+          pivot := candidate;
+        end if;
+      end for;
+      if pivot <> column then
+        swapRow := s[column, :];
+        s[column, :] := s[pivot, :];
+        s[pivot, :] := swapRow;
+      end if;
+      for lower in 1:128 loop
+        if lower > column then
+          scale := s[lower, column] / s[column, column];
+          s[lower, :] := s[lower, :] - scale * s[column, :];
+        end if;
+      end for;
+    end for;
+  end eliminate;
+
+  function summary
+    input Real u;
+    output Real total;
+    output Real first;
+    output Real last;
+  protected
+    Real s[128, 128];
+  algorithm
+    s := eliminate({{sin(u * i + j) + (if i == j then 2 else 0) for j in 1:128} for i in 1:128});
+    total := sum(s);
+    first := s[1, 2];
+    last := s[128, 128];
+  end summary;
+
+  input Real u = 1;
+  Real total;
+  Real first;
+  Real last;
+equation
+  (total, first, last) = summary(u);
+end PivotedElimination;
+"#;
+
+#[test]
+fn elimination_below_the_pivot_row_forks_and_returns_the_same_bits() {
+    let functions = forks_with_the_same_bits(ELIMINATION, "PivotedElimination", 1, [0; 3]);
+    assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
+}
