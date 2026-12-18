@@ -893,6 +893,18 @@ pub fn explicit_initialization_renderable_with_calls(
         && explicit_initialization_updates(problem, pure_calls).is_some()
 }
 
+/// Whether the single periodic GPU profile can publish the checked P ranges.
+#[must_use]
+pub fn periodic_parameter_clock_admissible(problem: &solve::SolveProblem) -> bool {
+    use rumoca_phase_solve::periodic_updates::{parameter_update_body, prepare_parameter_clock};
+    prepare_parameter_clock(problem, false).is_ok_and(|clock| {
+        clock
+            .assignments
+            .iter()
+            .all(|update| parameter_update_body(update.program).is_some())
+    })
+}
+
 /// Which storage one explicit initialization update assigns.
 enum InitializationColumn {
     Parameters,
@@ -1583,7 +1595,7 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
     ))
 }
 
-fn clock_render_schedule(schedule: &solve::PeriodicEventSchedule) -> Value {
+pub(super) fn clock_render_schedule(schedule: &solve::PeriodicEventSchedule) -> Value {
     minijinja::context! {
         period_num => schedule.lattice().period().numerator().to_string(),
         period_den => schedule.lattice().period().denominator().to_string(),

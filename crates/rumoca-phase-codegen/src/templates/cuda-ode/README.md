@@ -50,6 +50,12 @@ and integration (including event location and stopping at time events).
   It re-encodes each relation from the sign of its root alone, so the host
   launches it where a located crossing has changed the root's sign. Static
   time events are listed in the host array `<model>_time_events`.
+- A checked single periodic parameter partition exports
+  `<model>_clock_schedule` and `<model>_clock_tick_batch`. The host dispatches
+  that entry once per occurrence of the rational schedule, after initialization.
+  The kernel publishes complete result ranges in clock order and commits
+  ordinary `pre` bindings after the tick settles. A failed tick reports `-1`
+  and restores the parameter ranges written by the clock.
 - Delays: per-lane history ring buffers (`<model>_DELAY_HISTORY_STRIDE`
   doubles per lane, capacity `<model>_DELAY_CAPACITY`), with
   `<model>_delay_init_batch`, `<model>_delay_apply_batch` (before each RHS)
@@ -96,7 +102,8 @@ This is not an NVRTC executor, an FMU, or a full simulator: there is no
 integrator. Initial equations outside the C initialization profile (a row
 reading an algebraic without a settled row role, homotopy), a reduced chart
 set with alternate charts, error-level model assertions, linear-solve tensor
-ops, clocks, external functions, callbacks, and unsupported operations fail
+ops, clocks outside the single-pass parameter profile, external functions,
+callbacks, and unsupported operations fail
 before source is written. No GPU availability is inferred from successful
 source generation.
 

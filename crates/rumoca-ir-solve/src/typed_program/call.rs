@@ -6,7 +6,6 @@ mod boolean_link;
 mod bound_body;
 pub(super) mod dependency;
 pub(in crate::typed_program) mod execution_reads;
-mod lane_printable;
 mod quaternion;
 mod recursion;
 pub use quaternion::BodyQuaternionKinematics;

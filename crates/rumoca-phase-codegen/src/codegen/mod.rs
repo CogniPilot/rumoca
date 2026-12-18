@@ -18,6 +18,8 @@ mod checked_dae_tests;
 mod checked_function_region_tests;
 #[cfg(test)]
 mod codegen_test_support;
+mod cuda_operations;
+pub use cuda_operations::first_unprintable_cuda_operation;
 mod dae_backend;
 mod dae_diagnostics;
 #[cfg(test)]
@@ -109,7 +111,7 @@ pub use me_projection::{
 };
 pub use solve_lazy::{
     explicit_algebraic_assignment_complete, explicit_algebraic_assignment_complete_with_calls,
-    explicit_initialization_renderable_with_calls,
+    explicit_initialization_renderable_with_calls, periodic_parameter_clock_admissible,
 };
 
 /// Result type for internal render functions.

@@ -79,9 +79,14 @@ templates/
 | `galec`, `galec-production`, `embedded-c-galec` | Keep distinct deliverables under the same eFMI and embedded family. Derive Production Code and standalone C from the same checked Solve algorithm block. |
 
 `-ode` describes an ODE evaluator product, typically a right-hand-side
-function for an integrator. Keep established identifiers during the
-implementation refactor. Revisit naming when a target delivers a broader
-product with its own checked lifecycle and entry points.
+function for an integrator. The sampled MicroDuck plant owns its contact solve
+and state advance, so its host needs a scheduled step entry point. Keep one
+target per device backend with the entry points its checked program supports.
+`rhs` and `step` describe those entry points. FMI Model Exchange and
+Co-Simulation name standard interfaces. A future device target name such as
+`cuda` can cover continuous and clocked models as well as spatial workloads
+such as CFD. Keep the established identifiers while qualifying the shared
+execution path.
 
 ## Migration and evidence
 

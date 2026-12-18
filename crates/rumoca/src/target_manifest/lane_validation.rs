@@ -30,7 +30,9 @@ pub(super) fn validate(
     // A lane kernel prints each function body itself, so a function holding
     // an operation its printer has no form for is refused at its own source
     // before anything is printed.
-    if let Some((name, span)) = model.pure_calls.first_operation_no_lane_prints() {
+    if let Some((name, span)) =
+        rumoca_phase_codegen::first_unprintable_cuda_operation(&model.pure_calls)
+    {
         let message = format!(
             "unsupported-feature:lane.op.{name}: Target 'cuda-ode' cannot execute this call: the function's \
              body holds a {name} operation, which only the typed evaluator carries out"

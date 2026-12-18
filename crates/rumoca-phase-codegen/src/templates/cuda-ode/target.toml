@@ -29,7 +29,8 @@ initialization = true
 events = true
 # `delay()` through per-lane history ring buffers.
 runtime_events = true
-clocks = false
+# A single checked periodic parameter partition has a dedicated batch kernel.
+clocks = true
 dynamic_ranges = false
 dynamic_derivative_subscripts = false
 forward_ad = false

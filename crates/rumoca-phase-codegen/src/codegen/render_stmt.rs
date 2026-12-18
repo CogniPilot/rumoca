@@ -7,7 +7,7 @@
 
 use super::render_expr::{
     get_binop_string, get_field, get_unop_string, is_exp_op, is_mul_elem_op, is_variant,
-    render_args, render_expression, subscript_index_value,
+    render_args, render_expression, render_subscript, subscript_index_value,
 };
 use super::{ExprConfig, IfStyle, RenderResult, render_vec_with_capacity};
 use crate::errors::render_err;
@@ -460,11 +460,12 @@ fn extract_for_range_from_ast_range(
 fn render_while_statement(while_stmt: &Value, cfg: &ExprConfig, indent: &str) -> RenderResult {
     let mut result = String::new();
 
-    let cond = while_stmt
+    let block = required_attr(while_stmt, "block", "while statement")?;
+    let cond = block
         .get_attr("cond")
         .and_then(|c| render_ast_expression(&c, cfg))
         .map_err(|err| render_err(format!("while condition failed to render: {err}")))?;
-    let stmts = statement_block_statements(while_stmt);
+    let stmts = statement_block_statements(&block);
 
     match cfg.if_style {
         IfStyle::Ternary => {
@@ -864,8 +865,8 @@ fn render_ast_subscript(sub: &Value, cfg: &ExprConfig) -> RenderResult {
     if let Ok(index) = get_field(sub, "Index") {
         return Ok(subscript_index_value(&index)?.to_string());
     }
-    if let Ok(expr) = get_field(sub, "Expr") {
-        return render_expression(&expr, cfg);
+    if get_field(sub, "Expr").is_ok() {
+        return render_subscript(sub, cfg);
     }
     // Subscripts can be Expression, Range, or Empty (colon)
     if let Ok(expr) = get_field(sub, "Expression") {
