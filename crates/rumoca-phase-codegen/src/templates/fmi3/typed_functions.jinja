@@ -748,7 +748,7 @@ if (!out) return 1;
 {% for output in owner.outputs -%}
 {% if output.omitted|default(false) -%}
 {% if loop.index0 < owner.scalar_output_pointer_count|default(owner.outputs|length) %}{% set offset.args = offset.args ~ "NULL," %}{% endif -%}
-{% elif direct(output.value_type) %}{% set offset.args = offset.args ~ "out+" ~ offset.value ~ "," -%}
+{% elif direct(output.value_type) %}{% set offset.args = offset.args ~ "RMC_PRESENT_OUTPUT(out+" ~ offset.value ~ ")," -%}
 {% else -%}
 {% set buffer = "b" ~ loop.index0 -%}
 {{ declaration(buffer, output.value_type) }}
@@ -800,6 +800,14 @@ if (!out) return 1;
 #define RMC_TYPED_OUTPUT(pointer, type) __builtin_assume_aligned((pointer), _Alignof(type))
 #else
 #define RMC_TYPED_OUTPUT(pointer, type) (pointer)
+#endif
+/* A scalar wrapper's output is an offset into the caller's range, which it
+   has checked is not null, so the output is present. An optimizer that lets
+   pointer arithmetic wrap cannot derive that from the range pointer. */
+#if defined(__GNUC__) || defined(__clang__)
+#define RMC_PRESENT_OUTPUT(pointer) ((pointer) ? (pointer) : (__builtin_unreachable(), (pointer)))
+#else
+#define RMC_PRESENT_OUTPUT(pointer) (pointer)
 #endif
 {% endmacro %}
 
@@ -944,6 +952,7 @@ __attribute__((unused))
 {{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
 {{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
 #undef RMC_TYPED_OUTPUT
+#undef RMC_PRESENT_OUTPUT
 {% if not device and table.owners|length > 0 -%}
 #undef RMC_GROUPED_PREFIX_AVX
 {% endif -%}
