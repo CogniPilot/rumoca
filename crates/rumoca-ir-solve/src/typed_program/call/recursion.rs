@@ -271,6 +271,7 @@ pub(super) fn construct_group(
             inputs: pending.inputs,
             outputs: pending.outputs,
             body: Arc::new(body),
+            body_source: None,
             directional: None,
             provenance: member.provenance,
         });

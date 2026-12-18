@@ -34,8 +34,11 @@
 {%- endif -%}
 {%- if param.default is not none %} = {{ render_expr(param.default, function_cfg) }}{% endif -%}
 {%- endmacro -%}
-{#- Every function of `flat`, each as a complete Modelica function class -#}
-{%- macro functions(flat) -%}
+{#- Every function of `flat`, each as a complete Modelica function class.
+    Modelica declares a function's other components under `protected`
+    (MLS §12.2); Base Modelica has no such section and declares them like the
+    rest (MCP-0031 grammar, B22), so the writing target says which it is. -#}
+{%- macro functions(flat, protected_section=false) -%}
 {%- for fname, func in flat.functions | items %}
 function {{ qname(fname) }}
 {%- for param in func.inputs %}
@@ -44,12 +47,12 @@ function {{ qname(fname) }}
 {%- for param in func.outputs %}
   output {{ function_param(param) }};
 {%- endfor %}
-{%- if func.locals %}
+{%- if func.locals and protected_section %}
 protected
+{%- endif %}
 {%- for param in func.locals %}
   {{ function_param(param) }};
 {%- endfor %}
-{%- endif %}
 algorithm
 {{ render_statements(func.body, function_cfg, "  ") }}
 end {{ qname(fname) }};

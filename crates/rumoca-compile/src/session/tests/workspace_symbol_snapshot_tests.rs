@@ -187,11 +187,11 @@ fn session_workspace_symbols_keep_durable_external_roots_warm_across_local_summa
 
     let (second_snapshot, second_timing) = session.workspace_symbol_snapshot_with_timing();
     assert!(
-        !second_timing.cache_hit,
+        !second_timing.cache_hit(),
         "post-edit workspace symbol snapshots should rebuild for the new revision"
     );
     assert!(
-        !second_timing.used_source_set_rebuild_snapshot,
+        !second_timing.used_source_set_rebuild_snapshot(),
         "warm workspace symbol snapshots should stay on the narrow source-set cache path"
     );
     assert_workspace_symbol_snapshot_is_narrow(&second_snapshot);
@@ -242,7 +242,7 @@ fn workspace_symbol_snapshot_rebuilds_source_set_slices_without_full_snapshot() 
     session.query_state.ast.workspace_symbol_query_cache = None;
     let (snapshot, timing) = session.workspace_symbol_snapshot_with_timing();
     assert!(
-        timing.used_source_set_rebuild_snapshot,
+        timing.used_source_set_rebuild_snapshot(),
         "missing source-set caches should use the trimmed source-set rebuild snapshot"
     );
     assert_workspace_symbol_rebuild_snapshot_is_trimmed(&snapshot);
@@ -323,7 +323,7 @@ fn workspace_symbol_snapshot_prewarm_survives_detached_document_revisions() {
 
     let (snapshot, timing) = session.workspace_symbol_snapshot_with_timing();
     assert!(
-        !timing.used_source_set_rebuild_snapshot,
+        !timing.used_source_set_rebuild_snapshot(),
         "promoted source-set caches should avoid the source-set rebuild snapshot after detached edits"
     );
 
@@ -385,7 +385,7 @@ fn warm_source_root_restore_keeps_workspace_symbol_slices_on_restored_aggregate_
     let restored_cache_after_query = source_set_workspace_symbol_cache(&snapshot, source_set_id);
 
     assert!(
-        !timing.used_source_set_rebuild_snapshot,
+        !timing.used_source_set_rebuild_snapshot(),
         "warm workspace-symbol snapshots should stay on the restored aggregate path after reopen"
     );
     assert_workspace_symbol_snapshot_is_narrow(&snapshot);

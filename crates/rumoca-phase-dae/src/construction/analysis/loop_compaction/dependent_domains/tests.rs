@@ -44,6 +44,44 @@ fn bounds_a_moving_window_without_changing_selected_points_or_order() {
     assert_moving_window(-1, 784);
 }
 
+/// A binder that selects the element a body writes keeps its own range and
+/// membership guard, which the definedness proof covers the output from.
+#[test]
+fn a_binder_that_selects_a_written_element_keeps_its_range() {
+    let issued = rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(84));
+    let clipped = Expression::BuiltinCall {
+        function: BuiltinFunction::Min,
+        args: vec![binary(OpBinary::Add, var("i"), integer(3)), integer(19)],
+        span: span(),
+    };
+    let mut inner = dynamic_loop(
+        var("i"),
+        None,
+        clipped,
+        vec![assign_element("z", var("j"), real(1.0))],
+    );
+    let rumoca_core::Statement::For { indices, .. } = &mut inner else {
+        unreachable!()
+    };
+    indices[0].binder = issued;
+    let source = vec![for_loop("i", 16, vec![inner])];
+    let compacted = rectangularize_dependent_loops(
+        &source,
+        &HashMap::new(),
+        &ShapeEnvironment::default(),
+        &ValueKinds::default(),
+    )
+    .unwrap();
+    let rumoca_core::Statement::For { equations, .. } = &compacted[0] else {
+        panic!("outer domain")
+    };
+    let rumoca_core::Statement::For { indices, .. } = &equations[0] else {
+        panic!("inner domain")
+    };
+    assert_eq!(indices[0].ident, "j");
+    assert_eq!(indices[0].binder, issued);
+}
+
 fn assert_moving_window(step: i64, expected: i64) {
     let issued = rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(84));
     let coordinate = Expression::VarRef {

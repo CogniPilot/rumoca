@@ -999,3 +999,23 @@ fn base_modelica_declares_the_functions_the_model_calls() {
         "base-modelica must declare the functions before the model:\n{text}"
     );
 }
+
+/// Flat Modelica is Modelica: a function component that is neither input nor
+/// output is declared under `protected` (MLS §12.2). The two Modelica-source
+/// targets share the function template and differ only in that section.
+#[test]
+fn flat_modelica_declares_a_function_local_under_protected() {
+    let fixture = compile_fixture(FUNCTIONS_MODEL, FUNCTIONS_SOURCE);
+    let files = render_target_files(&fixture.compiled, fixture.model_name, "flat-modelica", None)
+        .unwrap_or_else(|error| panic!("flat-modelica must render: {error:#}"));
+    let text = &files[0].content;
+    let local = text.find("Real k = 2;").expect("the local of Lib.scale");
+    let section = text[..local]
+        .rfind("protected")
+        .expect("a protected section");
+    let output = text[..local].rfind("output Real y;").expect("the output");
+    assert!(
+        output < section && text[section..local].trim() == "protected",
+        "flat-modelica must declare the local directly under `protected`:\n{text}"
+    );
+}

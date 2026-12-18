@@ -298,34 +298,8 @@ products, not canonical root fields.
 Sparsity follows [SPEC_0039](SPEC_0039_PROOF_CARRYING_SPARSITY.md); compact
 affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 
-Typed programs preserve their Integer domains through specialization. Solve
-selects physical Integer widths from construction-issued intervals under the
-target policy in [SPEC_0040 SOLVE-C118](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#numeric-call-input-storage-and-specialization).
-The Solve phase checks ordered scalar arithmetic and call-site bounds for
-[grouped prefix products](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#grouped-prefix-products).
-It proves exact Integer input vectors and ordered Binary64 arithmetic for
-[packed substitution](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-substitution).
-The same call facts bind [packed symmetric products](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-symmetric-products)
-to checked lower-triangle layouts and exact accumulation order. The phase
-also certifies direct writes into their fresh private call results. It checks
-[packed lower-triangle accumulation](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#packed-lower-triangle-accumulation)
-for an exact fold with symbolic Real cells and a literal Integer layout. It also
-prepares [Integer fill widening after output demand](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#demand-projected-integer-fill-widening). It validates
-[blocked dense Cholesky substitution](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#blocked-dense-cholesky-substitution)
-and [panel Cholesky factorization](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#panel-cholesky-factorization)
-for fixed-size portable Binary64 owners. It verifies
-[guarded unilateral line prefixes](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#guarded-unilateral-line-prefixes)
-on a finite range of entered Integer arguments. It checks storage and result routing for
-[retained fold carries](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#retained-fold-carries).
-The Solve phase binds forwarding of a call result to the exact caller and
-staged host call interface under
-[staged call result publication](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#staged-call-result-publication).
-It certifies the caller's complete existing value for
-[identity results](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#identity-results).
-It certifies reusing a [private tensor output](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#private-tensor-outputs)
-through its consumed element updates and final fold publication, including
-guarded reuse of the existing carry's storage and direct edits through a
-proved conditional update.
+The Solve phase's typed-call certificates are catalogued in
+[SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
 

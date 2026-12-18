@@ -30,4 +30,7 @@
 /// 102 carries the forms a pure-call table derives its owners in; a primal
 /// table derives no directional owners, and replay derives the forms it
 /// records.
-pub const SOLVE_SCHEMA_VERSION: u16 = 102;
+/// 103 carries, on each pure-call owner, the declared owner whose body it
+/// is (`body_source`), so a replayed table shares an invocation's body as
+/// its construction did; replay checks the source is earlier and identical.
+pub const SOLVE_SCHEMA_VERSION: u16 = 103;

@@ -224,7 +224,10 @@ fn quadrotor_se23_scalar_program_does_not_explode() -> Result<(), Box<dyn std::e
         .filter(|op| matches!(op, rumoca_ir_solve::LinearOp::Select { .. }))
         .count();
     // Count each distinct owner body once: an identical body issued twice is
-    // duplicated work, not more preserved subscripts.
+    // duplicated work, not more preserved subscripts. An independent
+    // invocation of a declared owner is the one exception: it shares that
+    // owner's body by construction (`shared_body_source`), so it adds an
+    // owner without adding a body.
     let owners = package.pure_calls.owners();
     let mut bodies: Vec<&rumoca_ir_solve::TypedProgram> = Vec::with_capacity(owners.len());
     for owner in owners {
@@ -232,12 +235,16 @@ fn quadrotor_se23_scalar_program_does_not_explode() -> Result<(), Box<dyn std::e
             bodies.push(owner.body());
         }
     }
+    let own_bodies = owners
+        .iter()
+        .filter(|owner| package.pure_calls.shared_body_source(owner.id()).is_none())
+        .count();
     assert_eq!(
         bodies.len(),
-        owners.len(),
-        "{} of {} typed call owners repeat an identical body — call-owner duplication regression?",
-        owners.len() - bodies.len(),
-        owners.len()
+        own_bodies,
+        "{} of {own_bodies} typed call owners that own their body repeat an identical one — \
+         call-owner duplication regression?",
+        own_bodies - bodies.len()
     );
     let (typed_selects, dynamic_projections) = bodies
         .iter()

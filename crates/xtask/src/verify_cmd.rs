@@ -934,6 +934,9 @@ const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
             "fmi_ls_dae_contract::",
             "fmi_ls_dae_execution::",
             "me_projection_device_initialization::",
+            "packed_substitution::",
+            "rank_update::",
+            "unilateral_prefix::",
         ],
     },
     TemplateRuntimeTestGroup {

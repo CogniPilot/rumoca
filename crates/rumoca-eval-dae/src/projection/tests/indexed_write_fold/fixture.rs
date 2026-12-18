@@ -140,7 +140,7 @@ fn body<'dae>(
                 expression: index,
                 provenance: inputs.at,
             };
-            let value = e.at(inputs.at).index(inputs.old, [address.clone()])?;
+            let value = e.at(inputs.at).index(inputs.old, [address])?;
             return e.at(inputs.at).array_update(inputs.old, value, [address]);
         }
         let value = match case.update {

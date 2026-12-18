@@ -1677,7 +1677,18 @@ impl FunctionDefinitions {
         if self.track_undefined_paths(paths, target, path_partial, span) {
             return Ok(true);
         }
+        // A conditional nested in a branch that already defines the value on
+        // only some of its paths is the one a reader is told about; this
+        // conditional merely encloses it.
+        let entered = self.branch_only.get(target).map(|outer| outer.span);
+        let origin = paths.0.iter().find_map(|branch| {
+            let nested = branch.branch_only.get(target)?.span;
+            (Some(nested) != entered).then_some(nested)
+        });
         self.leave_branch_only(target, path_partial, context, span)?;
+        if let (Some(origin), Some(left)) = (origin, self.branch_only.get_mut(target)) {
+            left.span = origin;
+        }
         Ok(path_partial)
     }
 

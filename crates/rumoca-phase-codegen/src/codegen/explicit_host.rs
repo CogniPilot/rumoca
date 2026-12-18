@@ -57,6 +57,30 @@ fn exact_assignments(model: &solve::SolveModel) -> Result<Option<usize>, Codegen
         .transpose()
 }
 
+/// The C ODE target prints a refresh either as scalar exact assignments or as
+/// the shared refresh kernel's blocks. With neither, a model that has
+/// algebraic or output slots would leave them unset, so it is refused: at the
+/// assignment whose scalar lowering was refused when there is one.
+fn unprinted_refresh(model: &solve::SolveModel) -> Result<(), CodegenError> {
+    if super::solve_lazy::non_state_scalar_count(&model.problem) == 0 {
+        return Ok(());
+    }
+    Err(
+        match super::solve_lazy::unlowered_algebraic_assignment(
+            &model.problem,
+            Some(&model.pure_calls),
+        ) {
+            Some(row) => row.error("exact_algebraic_assignments"),
+            None => refuse(
+                "unsupported-feature:exact_algebraic_assignments: the C ODE refresh has neither \
+                 scalar exact assignments nor a shared refresh block for its algebraic and output \
+                 slots",
+                None,
+            ),
+        },
+    )
+}
+
 /// Every tensor load of `block`'s scalar programs reads a single lane.
 fn block_loads_single_lane(block: &solve::ComputeBlock) -> Result<bool, CodegenError> {
     let scalar = rumoca_eval_solve::to_scalar_program_block(block)?;
@@ -90,7 +114,11 @@ pub(super) fn c_ode(host: Option<&HostSources>) -> Result<(), CodegenError> {
         ));
     };
     let projection = refresh.init.as_ref();
-    let shared_refresh = !refresh.blocks.is_empty() && exact_assignments(&host.model)?.is_none();
+    let exact = exact_assignments(&host.model)?;
+    if exact.is_none() && refresh.blocks.is_empty() {
+        unprinted_refresh(&host.model)?;
+    }
+    let shared_refresh = !refresh.blocks.is_empty() && exact.is_none();
     if (projection.is_some() || shared_refresh) && (refresh.state_manifold || refresh.switching) {
         return Err(refuse(
             "unsupported-feature:initialization: C ODE projection requires a single chart without a \

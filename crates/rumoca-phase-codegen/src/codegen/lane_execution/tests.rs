@@ -4,7 +4,25 @@ use std::collections::BTreeSet;
 
 #[test]
 fn lane_events_admit_a_model_without_events() {
-    assert!(require_lane_events(&solve::SolveProblem::default()).is_ok());
+    assert!(require_lane_events(&solve::SolveProblem::default(), false).is_ok());
+}
+
+#[test]
+fn only_a_periodic_plan_admits_event_partition_runs() {
+    // A periodic parameter-clock plan executes the partition runs itself;
+    // without one a lane has no executor for them.
+    let mut problem = solve::SolveProblem::default();
+    problem.discrete.event_iteration_plan.runs = vec![solve::EventIterationRun {
+        variable: 0,
+        pre_binding_start: 0,
+        owner: solve::EventIterationOwner::Hold,
+    }];
+    let error = require_lane_events(&problem, false).expect_err("runs need a periodic plan");
+    assert!(
+        error.to_string().contains("partition runs"),
+        "unexpected refusal: {error}"
+    );
+    assert!(require_lane_events(&problem, true).is_ok());
 }
 
 #[test]
@@ -13,7 +31,7 @@ fn lane_events_refuse_misaligned_discrete_row_modes() {
     // view refuses rather than reading the shorter one.
     let mut problem = solve::SolveProblem::default();
     problem.discrete.row_roles = vec![solve::DiscreteRowRole::Equation];
-    let error = require_lane_events(&problem).expect_err("misaligned rows are refused");
+    let error = require_lane_events(&problem, false).expect_err("misaligned rows are refused");
     assert!(
         error.to_string().contains("not aligned"),
         "unexpected refusal: {error}"
@@ -31,7 +49,7 @@ fn lane_events_refuse_an_error_level_assertion() {
         clock_owner: None,
         assertion_projection: None,
     }];
-    let error = require_lane_events(&problem).expect_err("a lane does not check assertions");
+    let error = require_lane_events(&problem, false).expect_err("a lane does not check assertions");
     assert!(
         error.to_string().contains("assert()"),
         "unexpected refusal: {error}"

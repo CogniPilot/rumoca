@@ -9,6 +9,7 @@ struct OwnerWire {
     inputs: Box<[SolveValueType]>,
     outputs: Box<[SolvePureCallOutput]>,
     body: TypedProgramWire,
+    body_source: Option<SolvePureCallOwnerId>,
     provenance: Span,
 }
 
@@ -23,10 +24,9 @@ fn replay_group(
 ) -> Result<(), SolveProgramConstructionError> {
     let first = owners.len();
     if members.len() != (serialized.end() - serialized.start()) as usize
-        || members
-            .iter()
-            .enumerate()
-            .any(|(ordinal, member)| member.id.index() as usize != first + ordinal)
+        || members.iter().enumerate().any(|(ordinal, member)| {
+            member.id.index() as usize != first + ordinal || member.body_source.is_some()
+        })
     {
         return Err(SolveProgramConstructionError::WireMismatch);
     }
@@ -63,6 +63,31 @@ fn replay_group(
     })
 }
 
+/// An owner claims a declared body only as its own declaration or as an
+/// invocation of an earlier declared owner whose interface and body it repeats.
+fn require_body_source(
+    owner: &OwnerWire,
+    body: &TypedProgram,
+    prior: &[SolvePureCallOwner],
+) -> Result<(), SolveProgramConstructionError> {
+    let Some(source) = owner.body_source else {
+        return Ok(());
+    };
+    if source == owner.id {
+        return Ok(());
+    }
+    let declared = prior.get(source.index() as usize).filter(|declared| {
+        declared.id == source
+            && declared.body_source == Some(source)
+            && *declared.inputs == *owner.inputs
+            && *declared.outputs == *owner.outputs
+            && *declared.body == *body
+    });
+    declared
+        .map(|_| ())
+        .ok_or(SolveProgramConstructionError::WireMismatch)
+}
+
 /// Rebuild one nonrecursive owner and re-derive its facts against prior owners.
 fn replay_single_owner(
     (arithmetic, forms): (SolveArithmeticProfile, SolvePureCallForms),
@@ -79,6 +104,7 @@ fn replay_single_owner(
     )?;
     let input_coordinate =
         validate_owner_body(&body, &owner.inputs, &owner.outputs, owner.provenance)?;
+    require_body_source(&owner, &body, prior)?;
     let directional = derive_directional_form(
         forms,
         &body,
@@ -111,6 +137,7 @@ fn replay_single_owner(
         inputs: owner.inputs.into(),
         outputs: owner.outputs.into(),
         body: Arc::new(body),
+        body_source: owner.body_source,
         directional,
         provenance: owner.provenance,
     })
@@ -176,7 +203,6 @@ impl<'de> Deserialize<'de> for SolvePureCallTable {
             forms: wire.forms,
             groups: groups.into(),
             owners: owners.into(),
-            declared_bodies: Arc::default(),
             immutable_lineage: Arc::new(()),
         })
     }

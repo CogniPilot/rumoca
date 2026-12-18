@@ -123,7 +123,7 @@ fn validate_requirements(
                         .then(|| lowered.prepared_dae()),
                 )?;
                 if casadi && capabilities.scalar_fallback == Some(true) {
-                    renderer.require_scalar_derivative_programs()?;
+                    require_scalar_derivatives(&renderer)?;
                 }
                 if casadi {
                     renderer.admit_casadi_host(affine)?;
@@ -149,6 +149,16 @@ fn validate_requirements(
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
+}
+
+/// A row with no scalar derivative program is refused as the template error
+/// it is, so the refusal keeps its source span.
+fn require_scalar_derivatives(
+    renderer: &rumoca_phase_codegen::SolveTemplateRenderer,
+) -> Result<(), crate::CompilerError> {
+    renderer
+        .require_scalar_derivative_programs()
+        .map_err(crate::CompilerError::TemplateError)
 }
 
 fn validate_standard_solve_export(
@@ -187,7 +197,7 @@ fn validate_standard_solve_export(
             .then_some(result.dae.as_ref()),
     )?;
     if capabilities.scalar_fallback == Some(true) {
-        renderer.require_scalar_derivative_programs()?;
+        require_scalar_derivatives(&renderer)?;
     }
     Ok(Some(renderer))
 }
@@ -293,7 +303,7 @@ fn validate_host_c_projection(
             .reads(TargetStage::Dae)
             .then(|| lowered.prepared_dae()),
     )?;
-    renderer.require_scalar_derivative_programs()?;
+    require_scalar_derivatives(&renderer)?;
     renderer.admit_c_ode_host()?;
     Ok(renderer)
 }

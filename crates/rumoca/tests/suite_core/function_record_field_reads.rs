@@ -553,33 +553,37 @@ fn the_c_fmi_targets_refuse_a_call_that_carries_field_states() {
     }
 }
 
-/// So is `cuda-ode`, which prints typed functions from its own template: its
-/// gate refuses the function that keeps the carried states, at the call,
-/// before the entry all Solve text renderers share would refuse the table.
+/// So is `cuda-ode`. Its printer has a form for each assigned-state operation,
+/// so the refusal is the entry all Solve text renderers share, located at the
+/// call that carries the field states across.
 #[test]
 fn cuda_ode_refuses_a_call_that_carries_field_states_at_the_call() {
+    let source = PASSED_ON.replace("READER", "pick");
     let compiled = Compiler::new()
         .model("PassedOn")
-        .compile_str(&PASSED_ON.replace("READER", "pick"), "PassedOn.mo")
+        .compile_str(&source, "PassedOn.mo")
         .unwrap_or_else(|error| panic!("PassedOn compiles: {error:?}"));
     let error = rumoca::render_target_files(&compiled, "PassedOn", "cuda-ode", None)
         .expect_err("cuda-ode: a carried field state has no generated form");
-    let Some(rumoca::CompilerError::SourceDiagnosticsError { diagnostics, .. }) =
-        error.downcast_ref::<rumoca::CompilerError>()
-    else {
-        panic!("the refusal lost its source diagnostic: {error:#}");
-    };
-    let [diagnostic] = diagnostics.as_slice() else {
-        panic!("one refusal, got {}", diagnostics.len());
+    let located =
+        error.chain().find_map(
+            |cause| match cause.downcast_ref::<rumoca::CompilerError>() {
+                Some(rumoca::CompilerError::TemplateError(
+                    rumoca_phase_codegen::CodegenError::DaePreparationFailed { message, span },
+                )) => Some((message.clone(), *span)),
+                _ => None,
+            },
+        );
+    let Some((message, Some(span))) = located else {
+        panic!("the refusal lost its source location: {error:#}");
     };
     assert!(
-        diagnostic
-            .message
-            .starts_with("unsupported-feature:lane.op.AssignedState:"),
-        "{}",
-        diagnostic.message
+        message.starts_with("unsupported-feature:call_assigned_states:")
+            && message.contains("(#686)"),
+        "{message}"
     );
-    assert_eq!(diagnostic.labels.len(), 1);
+    let call = &source[span.start.0..span.end.0];
+    assert!(call.contains("pick("), "the refusal points at {call:?}");
 }
 
 /// Two coupled algebraic rows, each reading a carried field through its own
