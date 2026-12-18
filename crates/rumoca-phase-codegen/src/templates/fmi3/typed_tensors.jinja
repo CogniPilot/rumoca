@@ -145,10 +145,9 @@ for (size_t i=0; i<{{ rows }}; ++i) for (size_t j=0; j<{{ columns }}; ++j) for (
 {% elif columns == 1 -%}
 for (size_t i=0; i<{{ rows }}; ++i) { {{ ctype(ty) }} sum={{ zero }}; for (size_t k=0; k<{{ inner }}; ++k) sum+=r{{ op.lhs }}[i*{{ inner }}+k]*r{{ op.rhs }}[k]; {{ dst }}[i]=sum; }
 {% else -%}
-{#- Row accumulation: each element still sums its products in k order from
-    zero, as a dot product would, but the j loop carries independent sums in
-    a local row the compiler knows no operand aliases. -#}
-for (size_t i=0; i<{{ rows }}; ++i) { {{ ctype(ty) }} row[{{ columns }}]; for (size_t j=0; j<{{ columns }}; ++j) row[j]={{ zero }}; for (size_t k=0; k<{{ inner }}; ++k) { const {{ ctype(ty) }} a=r{{ op.lhs }}[i*{{ inner }}+k]; for (size_t j=0; j<{{ columns }}; ++j) row[j]+=a*r{{ op.rhs }}[k*{{ columns }}+j]; } for (size_t j=0; j<{{ columns }}; ++j) {{ dst }}[i*{{ columns }}+j]=row[j]; }
+{#- The shared kernel sums each element in k order from zero, as the dot
+    product above does. The result never shares cells with an operand. -#}
+rmc_matmul_{{ "f32" if binary32(ty) else "f64" }}({{ dst }}, r{{ op.lhs }}, r{{ op.rhs }}, {{ rows }}, {{ inner }}, {{ columns }});
 {% endif -%}
 {% elif op.operation == "cross" -%}
 {% for i in range(3) %}{{ dst }}[{{ i }}]=r{{ op.lhs }}[{{ (i+1)%3 }}]*r{{ op.rhs }}[{{ (i+2)%3 }}]-r{{ op.lhs }}[{{ (i+2)%3 }}]*r{{ op.rhs }}[{{ (i+1)%3 }}];{% endfor %}

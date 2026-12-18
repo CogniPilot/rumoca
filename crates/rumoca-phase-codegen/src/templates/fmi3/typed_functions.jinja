@@ -2,6 +2,7 @@
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
 {%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count, region_pointers, output_count, assigned_operation, retained_views %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
+{%- from "fmi-matrix-product.jinja" import matrix_product %}
 
 {%- macro static_axis(binder, axis, end, guard="", initialized=false) -%}
 {% if not initialized -%}
@@ -960,6 +961,7 @@ __attribute__((unused))
 #endif
 {{ device_qualifier(device) }} inline float rumoca_real32(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
 #endif
+{{ matrix_product(device) }}
 {% endif -%}
 {% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
 {% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}

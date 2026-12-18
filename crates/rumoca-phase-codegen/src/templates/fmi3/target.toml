@@ -172,6 +172,10 @@ template = "typed_tensors.jinja"
 name = "fmi-typed-tensors.jinja"
 
 [[partials]]
+template = "matrix_product.jinja"
+name = "fmi-matrix-product.jinja"
+
+[[partials]]
 template = "scalar_events.jinja"
 name = "fmi-scalar-events.jinja"
 
