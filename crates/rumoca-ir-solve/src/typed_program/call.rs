@@ -31,7 +31,6 @@ pub use wire_scope::{ScopedSolvePureCallTable, SolvePureCallWireError, SolvePure
 
 use rumoca_core::Span;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -331,6 +330,10 @@ pub struct SolvePureCallOwner {
     inputs: Arc<[SolveValueType]>,
     outputs: Arc<[SolvePureCallOutput]>,
     body: Arc<TypedProgram>,
+    /// The declaration-owned owner whose body this one is: itself for a
+    /// body checked from its declaration, the earlier declared owner for an
+    /// independent invocation of it, and none for a body owned by its call.
+    body_source: Option<SolvePureCallOwnerId>,
     #[serde(skip)]
     directional: Option<SolvePureCallDirectionalOwner>,
     provenance: Span,
@@ -840,8 +843,6 @@ pub struct SolvePureCallTable {
     forms: SolvePureCallForms,
     groups: Arc<[SolveRecursiveGroup]>,
     owners: Arc<[SolvePureCallOwner]>,
-    #[serde(skip)]
-    declared_bodies: Arc<HashMap<SolvePureCallOwnerId, SolvePureCallOwnerId>>,
     // Only Clone shares this witness. Every checked construction and wire replay
     // starts a fresh lineage; the complete table has no mutation API.
     #[serde(skip)]
@@ -906,7 +907,6 @@ impl Default for SolvePureCallTable {
             forms: SolvePureCallForms::default(),
             groups: Arc::from([]),
             owners: Arc::from([]),
-            declared_bodies: Arc::default(),
             immutable_lineage: Arc::new(()),
         }
     }
@@ -949,7 +949,6 @@ impl SolvePureCallTable {
             forms,
             groups: Vec::new(),
             owners: Vec::new(),
-            declared_bodies: HashMap::new(),
         }
     }
 
@@ -993,9 +992,8 @@ impl SolvePureCallTable {
     /// invocation shares by construction.
     #[must_use]
     pub fn shared_body_source(&self, id: SolvePureCallOwnerId) -> Option<SolvePureCallOwnerId> {
-        self.declared_bodies
-            .get(&id)
-            .copied()
+        self.owner(id)
+            .and_then(|owner| owner.body_source)
             .filter(|&source| source != id)
     }
 
@@ -1040,7 +1038,6 @@ pub struct SolvePureCallTableBuilder {
     forms: SolvePureCallForms,
     groups: Vec<SolveRecursiveGroup>,
     owners: Vec<SolvePureCallOwner>,
-    declared_bodies: HashMap<SolvePureCallOwnerId, SolvePureCallOwnerId>,
 }
 
 /// The source occurrence of a call and, when available, the declaration
@@ -1098,7 +1095,6 @@ impl SolvePureCallTableBuilder {
             forms: self.forms,
             groups: self.groups.into(),
             owners: self.owners.into(),
-            declared_bodies: self.declared_bodies.into(),
             immutable_lineage: Arc::new(()),
         }
     }
@@ -1314,12 +1310,10 @@ impl SolvePureCallTableBuilder {
             inputs: inputs.into(),
             outputs: outputs.into(),
             body: Arc::new(body),
+            body_source: source.declaration.is_some().then_some(id),
             directional,
             provenance,
         });
-        if source.declaration.is_some() {
-            self.declared_bodies.insert(id, id);
-        }
         Ok(id)
     }
 
@@ -1350,9 +1344,9 @@ impl SolvePureCallTableBuilder {
         else {
             return Err(SolveProgramConstructionError::UnknownCallOwner { provenance });
         };
-        let Some(&source) = self.declared_bodies.get(&owner.id) else {
+        if owner.body_source.is_none() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
-        };
+        }
         if self.owners.iter().any(|owner| owner.identity == identity) {
             return Err(SolveProgramConstructionError::DuplicateCallIdentity { provenance });
         }
@@ -1362,7 +1356,6 @@ impl SolvePureCallTableBuilder {
         occurrence.provenance = provenance;
         occurrence.proof_issuer = Arc::new(());
         let site = occurrence.call_site();
-        self.declared_bodies.insert(occurrence.id, source);
         self.owners.push(occurrence);
         Ok(site)
     }

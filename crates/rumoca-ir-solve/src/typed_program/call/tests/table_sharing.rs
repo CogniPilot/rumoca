@@ -154,7 +154,18 @@ fn a_shared_body_keeps_separate_invocation_proofs() {
         first.directional().unwrap().body(),
         second.directional().unwrap().body()
     ));
-    let replay: SolvePureCallTable =
-        serde_json::from_value(serde_json::to_value(&table).unwrap()).unwrap();
+    let wire = serde_json::to_value(&table).unwrap();
+    let replay: SolvePureCallTable = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(replay, table);
+    assert_eq!(replay.shared_body_source(second.id()), Some(first.id()));
+    assert_eq!(format!("{replay:?}"), format!("{table:?}"));
+    // A replayed owner shares only an earlier declared body it repeats.
+    for (owner, source) in [(2, 0), (1, 2), (2, 3)] {
+        let mut forged = wire.clone();
+        forged["owners"][owner]["body_source"] = serde_json::json!(source);
+        assert!(
+            serde_json::from_value::<SolvePureCallTable>(forged).is_err(),
+            "owner {owner} cannot share the body of {source}"
+        );
+    }
 }
