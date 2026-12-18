@@ -69,8 +69,10 @@ int main(void) {
   const fmi3ValueReference input = INPUT, outputs[3] = { TOTAL, FIRST, LAST };
   for (int call = 0; call < 3; ++call) {
     double u = 1.25 + 0.5 * call, y[3];
-    if (fmi3SetFloat64(m, &input, 1, &u, 1) > fmi3Warning
-        || fmi3GetFloat64(m, outputs, 3, y, 3) > fmi3Warning) return 3;
+    fmi3Status status = fmi3SetFloat64(m, &input, 1, &u, 1);
+    if (status <= fmi3Warning) status = fmi3GetFloat64(m, outputs, 3, y, 3);
+    printf("status %d\n", (int)status);
+    if (status > fmi3Warning) continue;
     for (int k = 0; k < 3; ++k) { uint64_t bits; memcpy(&bits, &y[k], 8); printf("%016llx\n", (unsigned long long)bits); }
   }
   fmi3FreeInstance(m);
@@ -164,9 +166,10 @@ fn run(binary: &Path, threads: Option<usize>) -> String {
 }
 
 /// Render `model` of `source` to FMI 3, check the folds that fork, and check
-/// that the unit returns the same bits serial and at one, two and four OpenMP
-/// threads. Returns the rendered pure functions.
-fn forks_with_the_same_bits(source: &str, model: &str, forks: usize) -> String {
+/// that the unit returns the same statuses and bits serial and at one, two and
+/// four OpenMP threads. `statuses` are the three calls' FMI statuses. Returns
+/// the rendered pure functions.
+fn forks_with_the_same_bits(source: &str, model: &str, forks: usize, statuses: [i32; 3]) -> String {
     let compiled = rumoca::Compiler::new()
         .model(model)
         .compile_str(source, &format!("{model}.mo"))
@@ -196,7 +199,15 @@ fn forks_with_the_same_bits(source: &str, model: &str, forks: usize) -> String {
         .expect("the model description is rendered");
     let serial = run(&build(work.path(), &description, false), None);
     let openmp = build(work.path(), &description, true);
-    assert_eq!(serial.lines().count(), 9);
+    let reported: Vec<&str> = serial
+        .lines()
+        .filter(|line| line.starts_with("status "))
+        .collect();
+    assert_eq!(
+        reported,
+        statuses.map(|status| format!("status {status}")),
+        "{model} serial"
+    );
     for threads in [1, 2, 4] {
         assert_eq!(
             run(&openmp, Some(threads)),
@@ -210,7 +221,7 @@ fn forks_with_the_same_bits(source: &str, model: &str, forks: usize) -> String {
 #[test]
 fn independent_row_passes_fork_and_return_the_same_bits() {
     // The row fold forks; the column fold within each row pass does not.
-    let functions = forks_with_the_same_bits(SOURCE, "ParallelRows", 1);
+    let functions = forks_with_the_same_bits(SOURCE, "ParallelRows", 1, [0; 3]);
     assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
 }
 
@@ -274,7 +285,7 @@ end GuardedRows;
 
 #[test]
 fn a_row_fold_under_an_invariant_guard_tests_it_once_and_forks() {
-    let functions = forks_with_the_same_bits(GUARDED, "GuardedRows", 1);
+    let functions = forks_with_the_same_bits(GUARDED, "GuardedRows", 1, [0; 3]);
     // The guard is tested once, before the forked passes.
     let fork = functions
         .find("RMC_PARALLEL_FOR(pass_fork)")
@@ -286,4 +297,64 @@ fn a_row_fold_under_an_invariant_guard_tests_it_once_and_forks() {
         !functions[guard..fork].contains("for ("),
         "no loop between the guard and the fork"
     );
+}
+
+/// Each row pass reads `x` at an index its own input sets. The three driver
+/// calls give 1.25, 1.75 and 2.25: the first reads in range, the second
+/// overruns from row 53 and the third from row 41, so at four threads the
+/// failing passes fall on two of them.
+const FAULTING: &str = r#"
+model FaultingRows
+  function weight
+    input Real a;
+    input Real b;
+    output Real w;
+  algorithm
+    w := sqrt(a * a + b * b + 1);
+  end weight;
+
+  function rows "A pass whose read overruns `x` fails; the others are independent"
+    input Real x[64];
+    output Real A[64, 64];
+  protected
+    Real row[64];
+    Real scratch[1024] "Large enough to live in the instance workspace";
+  algorithm
+    for i in 1:64 loop
+      row := zeros(64);
+      scratch := fill(x[integer(0.7 * x[i]) + 1], 1024);
+      for j in 1:64 loop
+        row[j] := weight(scratch[i + j], x[j]) / (i + j);
+      end for;
+      A[i, :] := row;
+    end for;
+  end rows;
+
+  function summary
+    input Real x[64];
+    output Real total;
+    output Real first;
+    output Real last;
+  protected
+    Real A[64, 64];
+  algorithm
+    A := rows(x);
+    total := sum(A);
+    first := A[1, 2];
+    last := A[64, 63];
+  end summary;
+
+  input Real u = 1;
+  Real total;
+  Real first;
+  Real last;
+equation
+  (total, first, last) = summary({u * k for k in 1:64});
+end FaultingRows;
+"#;
+
+#[test]
+fn a_failing_forked_pass_fails_the_call_as_the_sequential_loop_does() {
+    // fmi3Error (3) for the two overrunning calls, at every thread count.
+    forks_with_the_same_bits(FAULTING, "FaultingRows", 1, [0, 3, 3]);
 }
