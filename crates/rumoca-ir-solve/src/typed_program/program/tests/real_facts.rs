@@ -167,7 +167,7 @@ fn assembled_blocks_keep_their_literal_zeros() {
         output(builder, block, tensor(vec![3, 6]))
     })
     .unwrap();
-    let flow = program.real_facts(&[]);
+    let flow = program.real_facts(&[], &[]);
     let [Some(block)] = flow.outputs() else {
         panic!("one known output")
     };
@@ -245,7 +245,7 @@ fn a_folded_product_with_a_zero_row_is_exactly_zero_only_for_a_finite_partner() 
         }
     }));
     let finite = facts((0..6).map(|_| SolveRealFact::between(-1.0, 1.0)));
-    let flow = program.real_facts(&[left.clone(), finite]);
+    let flow = program.real_facts(&[left.clone(), finite], &[]);
     let [Some(product)] = flow.outputs() else {
         panic!("the folded product is known")
     };
@@ -257,7 +257,7 @@ fn a_folded_product_with_a_zero_row_is_exactly_zero_only_for_a_finite_partner() 
         );
     }
     // An unknown partner can be infinite, and `0 * inf` is NaN.
-    let flow = program.real_facts(&[left, None]);
+    let flow = program.real_facts(&[left, None], &[]);
     let [Some(product)] = flow.outputs() else {
         panic!("the folded product is known")
     };
@@ -278,7 +278,7 @@ fn a_finite_check_proves_its_operand_finite_after_it() {
         output(builder, scaled, tensor(vec![2]))
     })
     .unwrap();
-    let flow = program.real_facts(&[None]);
+    let flow = program.real_facts(&[None], &[]);
     let [Some(scaled)] = flow.outputs() else {
         panic!("known output")
     };
@@ -321,7 +321,7 @@ fn a_selected_block_keeps_its_zeros_when_the_binder_decides_it() {
         output(builder, block[0], tensor(vec![2, 2]))
     })
     .unwrap();
-    let flow = program.real_facts(&[None]);
+    let flow = program.real_facts(&[None], &[]);
     let [Some(block)] = flow.outputs() else {
         panic!("known output")
     };
@@ -354,7 +354,7 @@ fn reshaping_rules_move_each_element_fact_with_its_value() {
     .unwrap();
     let x = facts([1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(SolveRealFact::exact));
     let v = facts([-1.0, 0.0, 2.0].map(SolveRealFact::exact));
-    let flow = program.real_facts(&[x, v]);
+    let flow = program.real_facts(&[x, v], &[]);
     let [transposed, diagonal, row, pair, product, crossed] = ids[..] else {
         panic!("six registers")
     };
@@ -479,7 +479,7 @@ fn undecided_arms_join_and_a_map_walks_each_element() {
     })
     .unwrap();
     let v = facts([1.0, 2.0, 3.0].map(SolveRealFact::exact));
-    let flow = program.real_facts(&[None, None, v]);
+    let flow = program.real_facts(&[None, None, v], &[]);
     let [Some(y), Some(z)] = flow.outputs() else {
         panic!("both outputs known")
     };
@@ -493,4 +493,308 @@ fn undecided_arms_join_and_a_map_walks_each_element() {
             "{fact:?}"
         );
     }
+}
+/// Owner 0 returns `x * x` for a vector `x` of two; owner 1 calls it on its
+/// input and on a zero vector, and returns both results.
+fn squaring_table() -> crate::SolvePureCallTable {
+    let identity =
+        |id| crate::SolvePureCallIdentity::issued(std::num::NonZeroU64::new(id).unwrap());
+    let pair = tensor(vec![2]);
+    let result = || crate::SolvePureCallOutput::result(tensor(vec![2]));
+    crate::SolvePureCallTable::construct(profile(), |table| {
+        let square = table.add_owner(
+            identity(901),
+            vec![pair.clone()],
+            vec![result()],
+            span(1),
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span(2))?;
+                let product = b.binary(SolveBinaryOperator::Multiply, x, x, span(3))?;
+                b.store(outputs[0], product, span(4))
+            },
+        )?;
+        table.add_owner(
+            identity(902),
+            vec![pair.clone()],
+            vec![result(), result()],
+            span(5),
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span(6))?;
+                let zero = b.constant(SolveValue::real(profile(), 0.0), span(7))?;
+                let zeros = b.fill(zero, vec![2], span(8))?;
+                let squared = b.call(square, &[x], span(9))?;
+                let squared_zeros = b.call(square, &[zeros], span(10))?;
+                b.store(outputs[0], squared[0], span(11))?;
+                b.store(outputs[1], squared_zeros[0], span(12))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_call_carries_its_argument_facts_through_its_owner() {
+    let table = squaring_table();
+    let caller = table.owners()[1].body();
+    let argument = facts([
+        SolveRealFact::between(1.0, 2.0),
+        SolveRealFact::between(-3.0, 0.5),
+    ]);
+    let flow = caller.real_facts(&[argument], table.owners());
+    let [Some(squared), Some(zeros)] = flow.outputs() else {
+        panic!("both results known")
+    };
+    assert!(squared[0].low() <= 1.0 && squared[0].high() >= 4.0 && squared[0].is_finite());
+    assert!(squared[1].low() <= -1.5 && squared[1].high() >= 9.0 && squared[1].is_finite());
+    assert!(zeros.iter().all(|fact| fact.is_zero()));
+    // Without the owners the calls are not walked, and nothing is known.
+    let blind = caller.real_facts(&[None], &[]);
+    assert!(blind.outputs().iter().all(Option::is_none));
+}
+
+/// `f(n) = if n > 0 then g(n - 1) + 1 else 0` and `g` likewise calling `f`,
+/// then an owner that returns `f(2)`.
+fn counting_table() -> crate::SolvePureCallTable {
+    let identity =
+        |id| crate::SolvePureCallIdentity::issued(std::num::NonZeroU64::new(id).unwrap());
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
+    let scalar = SolveValueType::scalar(real());
+    let member = |id, inputs| {
+        crate::SolveRecursiveMember::new(
+            identity(id),
+            inputs,
+            vec![crate::SolvePureCallOutput::result(SolveValueType::scalar(
+                real(),
+            ))],
+            span(id as usize),
+        )
+    };
+    crate::SolvePureCallTable::construct(profile(), |table| {
+        let group = table.add_recursive_group(
+            vec![
+                member(911, vec![integer.clone()]),
+                member(912, vec![integer.clone()]),
+            ],
+            |ordinal, ids, b, inputs, outputs| {
+                let next = ids[1 - ordinal];
+                let n = b.load(inputs[0], span(20))?;
+                let zero = b.constant(SolveValue::integer(profile(), 0).unwrap(), span(21))?;
+                let positive = b.compare(SolveCompareOperator::Greater, n, zero, span(22))?;
+                let result = b.conditional(
+                    positive,
+                    &[n],
+                    vec![SolveValueType::scalar(real())],
+                    span(23),
+                    |region, inputs, outputs| {
+                        let n = region.load(inputs[0], span(24))?;
+                        let one = region
+                            .constant(SolveValue::integer(profile(), 1).unwrap(), span(25))?;
+                        let previous =
+                            region.binary(SolveBinaryOperator::Subtract, n, one, span(26))?;
+                        let rest = region.call(next, &[previous], span(27))?;
+                        let step = region.constant(SolveValue::real(profile(), 1.0), span(28))?;
+                        let value =
+                            region.binary(SolveBinaryOperator::Add, rest[0], step, span(29))?;
+                        region.store(outputs[0], value, span(30))
+                    },
+                    |region, _, outputs| {
+                        let zero = region.constant(SolveValue::real(profile(), 0.0), span(31))?;
+                        region.store(outputs[0], zero, span(32))
+                    },
+                )?;
+                b.store(outputs[0], result[0], span(33))
+            },
+        )?;
+        table.add_owner(
+            identity(913),
+            vec![scalar.clone()],
+            vec![crate::SolvePureCallOutput::result(scalar.clone())],
+            span(40),
+            |b, _, outputs| {
+                let two = b.constant(SolveValue::integer(profile(), 2).unwrap(), span(41))?;
+                let counted = b.call(group[0], &[two], span(42))?;
+                b.store(outputs[0], counted[0], span(43))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// A recursive call is walked while its argument facts change, so a known
+/// count resolves; with an unknown count the recursion stops, unknown.
+#[test]
+fn a_recursive_call_resolves_a_known_count_and_stops_on_an_unknown_one() {
+    let table = counting_table();
+    let flow = table.owners()[2].body().real_facts(&[None], table.owners());
+    let [Some(counted)] = flow.outputs() else {
+        panic!("f(2) is known")
+    };
+    assert!(counted[0].low() <= 2.0 && counted[0].high() >= 2.0 && counted[0].is_finite());
+    assert!(counted[0].high() - counted[0].low() < 1e-3);
+    let open = table.owners()[0].body().real_facts(&[None], table.owners());
+    let unknown = open.outputs()[0]
+        .as_deref()
+        .is_none_or(|facts| facts.iter().all(|fact| *fact == SolveRealFact::ANY));
+    assert!(unknown);
+}
+
+fn scalar_real() -> SolveValueType {
+    SolveValueType::scalar(real())
+}
+
+/// The guard of an `elseif`: whether the Integer capture at position 1
+/// equals `value`.
+fn equals_guard(
+    value: i64,
+) -> impl for<'r> FnOnce(
+    &mut TypedProgramBuilder<'r>,
+    &[ProgramSlot<'r>],
+    &mut crate::SolveGuardOutputs<'r>,
+) -> Result<(), SolveProgramConstructionError> {
+    move |region, inputs, outputs| {
+        let row = region.load(inputs[1], span(40))?;
+        let value = region.constant(SolveValue::integer(profile(), value).unwrap(), span(41))?;
+        let taken = region.compare(SolveCompareOperator::Equal, row, value, span(42))?;
+        outputs.decide(region, taken, span(43))
+    }
+}
+
+/// `y[i] = if i == 1 then 0 elseif i == 2 then x[i] else 5` over a fold: each
+/// pass decides the chain, so only the taken arm's facts reach its element.
+#[test]
+fn an_elseif_chain_decided_by_the_binder_takes_one_arm_per_pass() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let x = input(builder, tensor(vec![3]))?;
+        let start = builder.constant(SolveValue::real(arithmetic, 7.0), span(2))?;
+        let initial = builder.fill(start, vec![3], span(3))?;
+        let chain = builder.fold(
+            domain("i", 3),
+            &[initial],
+            &[x],
+            span(4),
+            |region, carried, captures, binders, outputs| {
+                let current = region.load(carried[0], span(5))?;
+                let x = region.load(captures[0], span(6))?;
+                let row = region.load(binders[0], span(7))?;
+                let one = region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(8))?;
+                let first = region.compare(SolveCompareOperator::Equal, row, one, span(9))?;
+                let middle = region.conditional_arm(
+                    &[x, row],
+                    &[],
+                    vec![scalar_real()],
+                    span(15),
+                    equals_guard(2),
+                    |arm, inputs, outputs| {
+                        let x = arm.load(inputs[0], span(11))?;
+                        let row = arm.load(inputs[1], span(12))?;
+                        let element = arm.project_element_dynamic(x, &[row], span(13))?;
+                        arm.store(outputs[0], element, span(14))
+                    },
+                )?;
+                let value = region.conditional_chain(
+                    first,
+                    &[x, row],
+                    (vec![middle], vec![scalar_real()]),
+                    span(15),
+                    |arm, _, outputs| {
+                        let zero = arm.constant(SolveValue::real(arithmetic, 0.0), span(16))?;
+                        arm.store(outputs[0], zero, span(17))
+                    },
+                    |arm, _, outputs| {
+                        let five = arm.constant(SolveValue::real(arithmetic, 5.0), span(18))?;
+                        arm.store(outputs[0], five, span(19))
+                    },
+                )?;
+                let updated = region.update_element(current, value[0], &[row], span(20))?;
+                region.store(outputs[0], updated, span(21))
+            },
+        )?;
+        output(builder, chain[0], tensor(vec![3]))
+    })
+    .unwrap();
+    let flow = program.real_facts(&[None], &[]);
+    let [Some(y)] = flow.outputs() else {
+        panic!("known output")
+    };
+    assert!(y[0].is_zero());
+    assert_eq!(y[1], SolveRealFact::ANY);
+    assert_eq!(
+        (y[2].low(), y[2].high(), y[2].may_be_nan()),
+        (5.0, 5.0, false)
+    );
+}
+
+/// `y = {if i <= 1 then 0 else x[i] for i in 1:3}`: a map is walked per
+/// element with its binder exact.
+#[test]
+fn a_map_walks_each_element_with_its_binder_exact() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let x = input(builder, tensor(vec![3]))?;
+        let mapped = builder.map(
+            domain("i", 3),
+            &[x],
+            scalar_real(),
+            span(2),
+            |region, captures, binders, output| {
+                let x = region.load(captures[0], span(3))?;
+                let row = region.load(binders[0], span(4))?;
+                let one = region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(5))?;
+                let first = region.compare(SolveCompareOperator::LessEqual, row, one, span(6))?;
+                let element = region.project_element_dynamic(x, &[row], span(7))?;
+                let zero = region.constant(SolveValue::real(arithmetic, 0.0), span(8))?;
+                let value = region.select(first, zero, element, span(9))?;
+                region.store(output, value, span(10))
+            },
+        )?;
+        output(builder, mapped, tensor(vec![3]))
+    })
+    .unwrap();
+    let flow = program.real_facts(&[None], &[]);
+    let [Some(y)] = flow.outputs() else {
+        panic!("known output")
+    };
+    assert!(y[0].is_zero());
+    assert!(!y[1].is_zero() && !y[2].is_zero());
+}
+
+/// `s = 0; for i in 1:n loop s := s + 0; end for`: exactly zero when the
+/// walk fits the budget, unknown when its passes would not.
+#[test]
+fn a_fold_past_the_work_budget_leaves_its_result_unknown() {
+    let arithmetic = profile();
+    let sum = |passes: i64| {
+        TypedProgram::construct(arithmetic, |builder| {
+            let zero = builder.constant(SolveValue::real(arithmetic, 0.0), span(2))?;
+            let total = builder.fold(
+                domain("i", passes),
+                &[zero],
+                &[],
+                span(3),
+                |region, carried, _, _, outputs| {
+                    let current = region.load(carried[0], span(4))?;
+                    let zero = region.constant(SolveValue::real(arithmetic, 0.0), span(5))?;
+                    let next = region.binary(SolveBinaryOperator::Add, current, zero, span(6))?;
+                    region.store(outputs[0], next, span(7))
+                },
+            )?;
+            output(builder, total[0], scalar_real())
+        })
+        .unwrap()
+    };
+    let small = sum(10).real_facts(&[], &[]);
+    assert!(
+        small.outputs()[0]
+            .as_deref()
+            .is_some_and(|facts| facts[0].is_zero())
+    );
+    let large = sum(10_000_000).real_facts(&[], &[]);
+    assert!(
+        large.outputs()[0]
+            .as_deref()
+            .is_none_or(|facts| !facts[0].is_zero())
+    );
 }

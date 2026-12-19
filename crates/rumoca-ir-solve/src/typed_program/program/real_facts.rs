@@ -9,14 +9,18 @@
 //!
 //! Folds and maps over a constant domain are walked pass by pass, so their
 //! binders are exact and an element update lands on one element. A select or
-//! conditional whose decision those binders fix takes one arm. A walk that
-//! would exceed [`WORK_BUDGET`] element steps, and every operation not modelled
-//! here (calls, native bodies), leaves its results unknown, which is always
-//! sound.
+//! conditional whose decision those binders fix takes one arm. A pure call is
+//! walked into its owner's body with the facts of its arguments, once per
+//! owner and argument facts; a recursive call is not. A walk that would exceed
+//! [`WORK_BUDGET`] element steps (callee walks included), and every operation
+//! not modelled here (native bodies, calls carrying state or runtime tensors),
+//! leaves its results unknown, which is always sound.
 
+mod calls;
 mod fact;
 mod shape;
 
+use calls::Calls;
 pub use fact::SolveRealFact;
 use shape::{Source, row_major_offset};
 
@@ -27,6 +31,7 @@ use super::{
     SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveStorageClass,
     SolveUnaryOperator, SolveValueType, TypedProgram,
 };
+use crate::typed_program::SolvePureCallOwner;
 use crate::typed_program::integer_interval::{
     SolveIntegerInterval, scalar_integer_domain, transfer_integer_intervals,
 };
@@ -78,10 +83,19 @@ impl SolveRealFlow {
 
 impl TypedProgram {
     /// The Real facts of this body when its `n`-th Input slot holds a value
-    /// with facts `inputs[n]` (unknown when absent).
+    /// with facts `inputs[n]` (unknown when absent). Its calls are walked into
+    /// `owners`, the owners of the table it was built against; a call to an
+    /// owner not among them leaves its results unknown.
     #[must_use]
-    pub fn real_facts(&self, inputs: &[SolveValueFacts]) -> SolveRealFlow {
-        let mut work = Work { spent: 0 };
+    pub fn real_facts(
+        &self,
+        inputs: &[SolveValueFacts],
+        owners: &[SolvePureCallOwner],
+    ) -> SolveRealFlow {
+        let mut work = Work {
+            spent: 0,
+            calls: Calls::new(owners),
+        };
         let seeds = inputs.iter().cloned().map(Seed::real).collect::<Vec<_>>();
         let walk = Walk::run(self, &seeds, &mut work);
         SolveRealFlow {
@@ -151,11 +165,12 @@ type Arms<'a> = (
     &'a SolveProgramRegion,
 );
 
-struct Work {
+struct Work<'t> {
     spent: u64,
+    calls: Calls<'t>,
 }
 
-impl Work {
+impl Work<'_> {
     /// Spend `steps`; false once the budget is gone.
     fn spend(&mut self, steps: u64) -> bool {
         self.spent = self.spent.saturating_add(steps);
@@ -176,7 +191,7 @@ struct Walk<'p> {
 
 impl<'p> Walk<'p> {
     /// Walk `body` with `seeds` in its Input slots, in slot order.
-    fn run(body: &'p TypedProgram, seeds: &[Seed], work: &mut Work) -> Self {
+    fn run(body: &'p TypedProgram, seeds: &[Seed], work: &mut Work<'_>) -> Self {
         let slots = body.slots();
         let (slot_facts, slot_integers, slot_booleans) = seed_slots(slots, seeds);
         let mut walk = Self {
@@ -263,7 +278,7 @@ impl<'p> Walk<'p> {
     fn set(
         &mut self,
         destination: SolveRegisterId,
-        work: &mut Work,
+        work: &mut Work<'_>,
         element: impl Fn(&Self, usize) -> SolveRealFact,
     ) {
         let count = self.count(destination);
@@ -290,7 +305,7 @@ impl<'p> Walk<'p> {
         });
     }
 
-    fn transfer(&mut self, operation: &SolveOperation, work: &mut Work) {
+    fn transfer(&mut self, operation: &SolveOperation, work: &mut Work<'_>) {
         use SolveOperation as O;
         match operation {
             O::Constant { destination, value } => self.constant(*destination, value.kind(), work),
@@ -313,6 +328,7 @@ impl<'p> Walk<'p> {
                 let arms = (if_true.as_ref(), &else_ifs[..], otherwise.as_ref());
                 self.conditional(*condition, captures, destinations, arms, work);
             }
+            O::Call { .. } => self.call(operation, work),
             O::Unary {
                 destination,
                 operator,
@@ -511,13 +527,18 @@ impl<'p> Walk<'p> {
         }
     }
 
-    fn copy(&mut self, destination: SolveRegisterId, sources: &[Source], work: &mut Work) {
+    fn copy(&mut self, destination: SolveRegisterId, sources: &[Source], work: &mut Work<'_>) {
         self.set(destination, work, |walk, index| {
             walk.source(sources.get(index))
         });
     }
 
-    fn constant(&mut self, destination: SolveRegisterId, value: SolveValueKind, work: &mut Work) {
+    fn constant(
+        &mut self,
+        destination: SolveRegisterId,
+        value: SolveValueKind,
+        work: &mut Work<'_>,
+    ) {
         let fact = match value {
             SolveValueKind::Real32(bits) => SolveRealFact::exact(f64::from(f32::from_bits(bits))),
             SolveValueKind::Real64(bits) => SolveRealFact::exact(f64::from_bits(bits)),
@@ -536,7 +557,7 @@ impl<'p> Walk<'p> {
         aggregate: SolveRegisterId,
         value: SolveRegisterId,
         indices: &[SolveRegisterId],
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let offset = self.modelica_offset(aggregate, indices);
         let fact = self.element(value, 0);
@@ -552,7 +573,7 @@ impl<'p> Walk<'p> {
         destination: SolveRegisterId,
         condition: SolveRegisterId,
         (if_true, if_false): (SolveRegisterId, SolveRegisterId),
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let chosen = self.boolean(condition);
         self.booleans[destination.index()] = match chosen {
@@ -610,7 +631,7 @@ impl<'p> Walk<'p> {
         captures: &[SolveRegisterId],
         destinations: &[SolveRegisterId],
         (if_true, else_ifs, otherwise): Arms<'_>,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let mut tuple = captures
             .iter()
@@ -648,6 +669,39 @@ impl<'p> Walk<'p> {
         let outputs = taken
             .filter(|_| finished && work.spent <= WORK_BUDGET)
             .unwrap_or_default();
+        self.assign(destinations, &outputs);
+    }
+
+    /// A call's results: its owner's outputs walked with its arguments' facts.
+    /// A call that carries assigned states or runtime tensors is not walked.
+    fn call(&mut self, operation: &SolveOperation, work: &mut Work<'_>) {
+        let SolveOperation::Call {
+            owner,
+            arguments,
+            destinations,
+            state_arguments,
+            state_destinations,
+            runtime_arguments,
+            runtime_destinations,
+            ..
+        } = operation
+        else {
+            return;
+        };
+        let plain = state_arguments.is_empty()
+            && state_destinations.is_empty()
+            && runtime_arguments.is_empty()
+            && runtime_destinations.is_empty();
+        let arguments = arguments
+            .iter()
+            .map(|&argument| self.seed(argument))
+            .collect::<Vec<_>>();
+        let outputs = plain.then(|| work.call(*owner, &arguments)).flatten();
+        self.assign(destinations, outputs.as_deref().unwrap_or_default());
+    }
+
+    /// Give `destinations` the facts of `outputs`, in order; unknown past them.
+    fn assign(&mut self, destinations: &[SolveRegisterId], outputs: &[Seed]) {
         for (index, &destination) in destinations.iter().enumerate() {
             let seed = outputs.get(index).cloned().unwrap_or_default();
             self.registers[destination.index()] = seed.real;
@@ -656,7 +710,7 @@ impl<'p> Walk<'p> {
         }
     }
 
-    fn check_finite(&mut self, operand: SolveRegisterId, work: &mut Work) {
+    fn check_finite(&mut self, operand: SolveRegisterId, work: &mut Work<'_>) {
         if let Some(format) = self.format(operand) {
             self.set(operand, work, |walk, index| {
                 walk.element(operand, index).checked_finite(format)
@@ -669,7 +723,7 @@ impl<'p> Walk<'p> {
         destination: SolveRegisterId,
         operator: SolveBinaryOperator,
         (lhs, rhs): (SolveRegisterId, SolveRegisterId),
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let lhs_scalar = self.count(lhs) == 1;
         let rhs_scalar = self.count(rhs) == 1;
@@ -686,7 +740,7 @@ impl<'p> Walk<'p> {
         operator: SolveBinaryOperator,
         (aggregate, scalar): (SolveRegisterId, SolveRegisterId),
         scalar_on_lhs: bool,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         self.binary(destination, operator, work, |walk, index| {
             let (element, scalar) = (walk.element(aggregate, index), walk.element(scalar, 0));
@@ -703,7 +757,7 @@ impl<'p> Walk<'p> {
         destination: SolveRegisterId,
         operator: SolveUnaryOperator,
         operand: SolveRegisterId,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let Some(format) = self.format(destination) else {
             return self.clear(destination);
@@ -724,7 +778,7 @@ impl<'p> Walk<'p> {
         &mut self,
         destination: SolveRegisterId,
         operator: SolveBinaryOperator,
-        work: &mut Work,
+        work: &mut Work<'_>,
         operands: impl Fn(&Self, usize) -> (SolveRealFact, SolveRealFact),
     ) {
         let Some(format) = self.format(destination) else {
@@ -742,12 +796,17 @@ impl<'p> Walk<'p> {
         });
     }
 
+    /// Each element adds its terms first to last, the order the scalar
+    /// printers issue. Finiteness depends on that order (`1e308 - 1e308 +
+    /// 1e308` is finite, `(1e308 + 1e308) - 1e308` is not), so a target that
+    /// prints the product natively, in an order of its own, must not rely on
+    /// these facts for it. An exactly-zero element does not depend on order.
     fn matrix_multiply(
         &mut self,
         destination: SolveRegisterId,
         lhs: SolveRegisterId,
         rhs: SolveRegisterId,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let (a, b) = (self.dimensions(lhs), self.dimensions(rhs));
         let rows = if a.len() == 1 {
@@ -801,7 +860,7 @@ impl<'p> Walk<'p> {
         captures: &[SolveRegisterId],
         destination: SolveRegisterId,
         body: &SolveProgramRegion,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let captured = captures
             .iter()
@@ -833,7 +892,7 @@ impl<'p> Walk<'p> {
         (initial, captures): (&[SolveRegisterId], &[SolveRegisterId]),
         destinations: &[SolveRegisterId],
         transition: &SolveProgramRegion,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) {
         let captured = captures
             .iter()
@@ -887,14 +946,17 @@ fn with_points(seeds: &[Seed], tuple: Vec<i64>) -> Vec<Seed> {
 fn passes(
     domain: &StructuredIndexDomain,
     region: &SolveProgramRegion,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Option<Vec<Vec<i64>>> {
     if region.broadcast_input().is_some() {
         return None;
     }
-    let tuples = domain.index_tuples().ok()?;
-    let steps = (tuples.len() as u64).saturating_mul(region.body().operations().len() as u64);
-    work.spend(steps).then_some(tuples)
+    // Count before listing: a domain past the budget is never enumerated.
+    let count = domain.scalar_count().ok()? as u64;
+    let steps = count.saturating_mul(region.body().operations().len() as u64);
+    work.spend(steps)
+        .then(|| domain.index_tuples().ok())
+        .flatten()
 }
 
 /// Real facts, Integer intervals and Boolean values of each slot on entry:
