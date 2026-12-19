@@ -73,6 +73,18 @@ pub fn instantiate_model_with_outcome_options(
     model_name: &str,
     options: InstantiateOptions,
 ) -> InstantiationOutcome {
+    crate::inheritance::with_eval_components(tree, || {
+        instantiate_model_in_tree(tree, model_name, options)
+    })
+}
+
+/// Instantiate `model_name` of `tree`; the caller keeps the effective
+/// components evaluation resolves along the way.
+fn instantiate_model_in_tree(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    options: InstantiateOptions,
+) -> InstantiationOutcome {
     // `options` is still needed below for the missing-inner retry, so clone it
     // into the context (the inner Vec is empty on the common path).
     let mut ctx = InstantiateContext::with_options(options.clone());
