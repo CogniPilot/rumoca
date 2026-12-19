@@ -284,7 +284,6 @@ typedef unsigned long long uint64_t;
 {%- set alg_plan = alg.scalar_plan if alg else none %}
 {%- set exact_refresh = alg_plan and alg_plan.output_count > 0 %}
 {%- set lanes = solve_blocks.lanes %}
-{%- set staged = (not exact_refresh) and solve.solve_layout.algebraic_scalar_count > 0 %}
 {#- A refresh that retains projection stages runs the shared ME projection
     kernel, one instance per lane (SPEC_0044 ME-PROJ-001). -#}
 {%- set shared = me_refresh is defined and me_refresh.blocks | length > 0 %}
@@ -297,7 +296,10 @@ typedef unsigned long long uint64_t;
     accepted step (`rmc_project_state_manifold`). -#}
 {%- set manifold = solve_blocks.state_manifold if kernel_unit and solve_blocks.state_manifold.blocks | length > 0 else none %}
 {%- set kernel = kernel_unit %}
-{%- set refresh = lanes.refresh if staged and not shared else none %}
+{#- Without scalar exact assignments or the shared kernel, the lane runs the
+    staged refresh, which holds a step for every algebraic and output slot
+    (`lane_execution::refresh_value`). -#}
+{%- set refresh = lanes.refresh if not exact_refresh and not shared else none %}
 {%- set ev = lanes.events %}
 {%- set delays = lanes.delays %}
 {%- set init = none if shared_init else lanes.initialization %}

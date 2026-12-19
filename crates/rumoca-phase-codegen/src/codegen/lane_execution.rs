@@ -185,13 +185,17 @@ fn assignment_step(
 }
 
 /// The ordered algebraic refresh of every continuous evaluation: its exact
-/// assignment schedules. A projection stage is refused.
+/// assignment schedules, which assign every algebraic and output slot. A
+/// model with neither has no refresh (none); a projection stage is refused.
 fn refresh_value(
     problem: &solve::SolveProblem,
     artifacts: &solve::SolveArtifacts,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> Result<Value, CodegenError> {
     const FEATURE: &str = "algebraic_projection";
+    if super::solve_lazy::non_state_scalar_count(problem) == 0 {
+        return Ok(Value::from(()));
+    }
     let owners = &problem.continuous.refresh_owners;
     let plan = owners.algebraic();
     let schedule = plan.stage_schedule(&artifacts.continuous.structural);
