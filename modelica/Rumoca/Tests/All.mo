@@ -12,6 +12,7 @@ model All "Complete Modelica assertion suite"
   Tests.MathUtilitiesTests mathUtilities;
   Tests.DifferentialEquationTests differentialEquations;
   Tests.PackedLinearAlgebraTests packedLinearAlgebra;
+  Tests.SparseLinearAlgebraTests sparseLinearAlgebra;
   Tests.CovarianceRootTests covarianceRoot;
   Tests.LieGroupsTests lieGroupsSmoke;
   Tests.LieGroupTests.Suite lieGroups;

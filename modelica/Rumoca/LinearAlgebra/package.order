@@ -15,3 +15,4 @@ solveLower
 solveCovarianceRoot
 SPD6Solve
 solveBandedSPD
+Sparse
