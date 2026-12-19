@@ -40,7 +40,8 @@ fn constructor_integer_field(
     {
         return None;
     }
-    let mut fields = (env.resolve_class_components)(env.tree, record);
+    // The call binds its arguments into the fields, so it needs its own copy.
+    let mut fields = (*(env.resolve_class_components)(env.tree, record)).clone();
     let target = fields
         .values()
         .find(|component| component.def_id == field.def_id)?;
