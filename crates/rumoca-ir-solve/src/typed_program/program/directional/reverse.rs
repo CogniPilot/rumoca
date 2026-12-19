@@ -74,6 +74,7 @@ use std::sync::Arc;
 
 mod branched;
 mod folded;
+mod forwarded;
 mod inlined;
 mod linear;
 mod tensor;
@@ -314,6 +315,9 @@ struct ReverseBuilder<'primal, 'program> {
     /// refuses (`Scope::refusal`).
     unavailable: Vec<bool>,
     slot_unavailable: Vec<bool>,
+    /// This sweep's own writes into aggregates it has no value for, which
+    /// a projection of the written place reads back (`forwarded`).
+    writes: forwarded::Writes,
     /// Registers that depend on a slot. The others are constants, whose
     /// adjoints nothing reads, so no pullback computes one.
     active: Vec<bool>,
@@ -436,6 +440,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             active: active_registers(primal),
             unavailable: vec![false; registers],
             slot_unavailable: vec![false; slot_count],
+            writes: forwarded::Writes::default(),
             frames: HashMap::new(),
             builder,
             slots,
@@ -628,6 +633,10 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         operation: &SolveOperation,
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
+        self.observe_writes(operation);
+        if self.forwards(operation) {
+            return Ok(());
+        }
         if self.skips(operation) {
             return Ok(());
         }

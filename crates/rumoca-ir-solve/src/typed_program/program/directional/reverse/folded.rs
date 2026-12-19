@@ -16,6 +16,8 @@
 //! matrix and running sums. A pullback that does need a carried value (a
 //! product of two carried values, a branch on one) refuses, and the owner
 //! keeps the directional column sweep.
+//! A projection of the place the pass itself last wrote is the written value,
+//! carry or not (`forwarded`), so a pass may read back what it wrote.
 //!
 //! An early exit runs only the passes before the predicate first fails. A
 //! fold over the same domain with the same predicate counts them; the

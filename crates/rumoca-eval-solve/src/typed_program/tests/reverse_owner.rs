@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::reverse::eval_pure_call_reverse;
-use rumoca_ir_solve::SolveOperation;
+use rumoca_ir_solve::{SolveOperation, SolveSlotAccess, SolveStorageClass};
 
 const A: [f64; 9] = [4.0, 1.0, 0.5, 1.0, 5.0, 2.0, 0.3, 2.0, 6.0];
 const B: [f64; 3] = [1.0, 2.0, 3.0];
@@ -1496,4 +1496,135 @@ fn a_dead_carry_scaled_by_an_infinite_partial_passes_back_zero_not_nan() {
     )
     .unwrap();
     assert_eq!(elements(&reverse[1]), elements(&directional[1]));
+}
+
+/// Where a pass reads back the row it just wrote into its carried matrix.
+#[derive(Clone, Copy)]
+enum ReadBack {
+    /// At the binder, loaded again.
+    Written,
+    /// At the binder, after the matrix passes through a local.
+    ThroughLocal,
+    /// At row 1, which pass 1 alone wrote.
+    FirstRow,
+}
+
+/// The matrix a pass reads back from, and the row it reads, as `read`
+/// places them.
+fn read_back<'region>(
+    builder: &mut TypedProgramBuilder<'region>,
+    read: ReadBack,
+    written: ProgramRegister<'region>,
+    binder: ProgramSlot<'region>,
+) -> Result<(ProgramRegister<'region>, ProgramRegister<'region>), SolveProgramConstructionError> {
+    Ok(match read {
+        ReadBack::Written => (written, builder.load(binder, span(1474))?),
+        ReadBack::ThroughLocal => {
+            let local = builder.declare_slot(
+                real_type(&[3, 2]),
+                SolveStorageClass::MethodLocal,
+                SolveSlotAccess::ReadWrite,
+                span(1475),
+            )?;
+            builder.store(local, written, span(1476))?;
+            let reloaded = builder.load(local, span(1477))?;
+            (reloaded, builder.load(binder, span(1478))?)
+        }
+        ReadBack::FirstRow => (written, integer(builder, 1, 1479)),
+    })
+}
+
+/// `M[i, :] = (s·cᵢ, cᵢ)`, then `M[i, :] = M[j, :] ⊙ M[j, :]` with `j` as
+/// `read` places it, over `i ∈ 1..3` and a carried `M`.
+fn rewritten_rows_table(read: ReadBack) -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1460),
+            vec![real_type(&[3]), real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[3, 2]))],
+            span(1460),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1461))?;
+                let s = builder.load(inputs[1], span(1462))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1463),
+                )?;
+                let rows = builder.fill(zero, vec![3, 2], span(1464))?;
+                let filled = builder.fold(
+                    ordinal(3),
+                    &[rows],
+                    &[c, s],
+                    span(1465),
+                    |builder, carried, captures, binders, outputs| {
+                        let rows = builder.load(carried[0], span(1466))?;
+                        let c = builder.load(captures[0], span(1467))?;
+                        let s = builder.load(captures[1], span(1468))?;
+                        let i = builder.load(binders[0], span(1469))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1470))?;
+                        let first =
+                            builder.binary(SolveBinaryOperator::Multiply, s, ci, span(1471))?;
+                        let row = builder.construct_aggregate(&[first, ci], vec![2], span(1472))?;
+                        let full = ProgramTensorViewAxis::Span {
+                            origin: 0,
+                            extent: 2,
+                        };
+                        let written = builder.update_view(
+                            rows,
+                            row,
+                            &[ProgramTensorViewAxis::Index(i), full],
+                            span(1473),
+                        )?;
+                        let (source, j) = read_back(builder, read, written, binders[0])?;
+                        let back = builder.project_view(
+                            source,
+                            &[ProgramTensorViewAxis::Index(j), full],
+                            span(1480),
+                        )?;
+                        let square = builder.binary(
+                            SolveBinaryOperator::Multiply,
+                            back,
+                            back,
+                            span(1481),
+                        )?;
+                        let rewritten = builder.update_view(
+                            source,
+                            square,
+                            &[ProgramTensorViewAxis::Index(i), full],
+                            span(1482),
+                        )?;
+                        builder.store(outputs[0], rewritten, span(1483))
+                    },
+                )?;
+                builder.store(outputs[0], filled[0], span(1484))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_pass_reads_back_the_row_it_wrote_into_its_carry() {
+    for read in [ReadBack::Written, ReadBack::ThroughLocal] {
+        assert_dot_product_identity(
+            &rewritten_rows_table(read),
+            &[
+                (&[3], &[0.3, -0.8, 1.1], &[0.2, -0.5, 0.35]),
+                (&[], &[1.7], &[-0.6]),
+            ],
+            &[(&[3, 2], &[0.5, -1.1, 0.25, 0.7, -0.3, 0.4])],
+        );
+    }
+}
+
+#[test]
+fn a_pass_reading_a_row_it_did_not_write_has_no_reverse_form() {
+    let table = rewritten_rows_table(ReadBack::FirstRow);
+    let owner = &table.owners()[0];
+    assert!(owner.directional().is_some());
+    assert!(
+        owner.reverse().is_none(),
+        "row 1 holds the carry at every pass after the first"
+    );
 }
