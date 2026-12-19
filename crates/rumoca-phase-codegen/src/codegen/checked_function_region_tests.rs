@@ -167,25 +167,39 @@ fn dae_template_scoped_predecessors_follow_lexical_incoming_state() {
 }
 
 #[test]
-fn dae_modelica_refuses_ordered_conditional_at_its_exact_source_span() {
-    let (model, source) = scoped_model();
+fn dae_modelica_prints_ordered_conditionals_in_source_order() {
+    let (model, _) = scoped_model();
     let template =
         crate::templates::builtin_template_source("dae-modelica", "dae_modelica.mo.jinja").unwrap();
-    let error = render_template_with_name(&model, template, "M").unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("unsupported-feature:dae-modelica-function-ordered-conditional"),
-        "expected the ordered-conditional capability refusal, got {error:?}"
+    let rendered = render_template_with_name(&model, template, "M").unwrap();
+    let lines: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "algorithm")
+        .skip(1)
+        .take_while(|line| !line.starts_with("end guarded"))
+        .filter(|line| !line.is_empty())
+        .collect();
+    // The read of `spare`, which only the outer branch assigns, keeps its
+    // check implicit: compiling the printed source issues it again.
+    assert_eq!(
+        lines,
+        [
+            "y := 0;",
+            "if flag then",
+            "y := 1;",
+            "spare := 1;",
+            "assert(flag, \"selected\");",
+            "if flag then",
+            "y := 2;",
+            "else",
+            "y := 3;",
+            "end if;",
+            "else",
+            "y := 4;",
+            "end if;",
+            "y := spare;",
+        ],
+        "{rendered}"
     );
-    match error {
-        CodegenError::TemplateRenderError { src, span, .. } => {
-            assert_eq!(src.name(), "guarded.mo");
-            assert_eq!(src.inner(), SOURCE);
-            let expected = source.at("if flag then", 0).span();
-            assert_eq!(span.offset(), expected.start.0);
-            assert_eq!(span.len(), expected.end.0 - expected.start.0);
-        }
-        other => panic!("expected source-bound refusal, got {other:?}"),
-    }
 }

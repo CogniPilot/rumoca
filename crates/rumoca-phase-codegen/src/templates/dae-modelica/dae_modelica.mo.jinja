@@ -155,6 +155,9 @@
 {%- endif -%}
 {%- elif op.kind == "array_update" -%}
 {{ fail_at("unsupported-feature:dae-modelica-expression:array_update", e.provenance) }}
+{#- MLS 10.4.2: `[a; b]` and `[a, b]` are the rank-two promoted concatenations. -#}
+{%- elif op.kind == "builtin" and op.builtin in ["promoted_cat1", "promoted_cat2"] -%}
+[{% for argument in op.arguments %}{{ expr(argument) }}{% if not loop.last %}{{ "; " if op.builtin == "promoted_cat1" else ", " }}{% endif %}{% endfor %}]
 {%- elif op.kind == "builtin" -%}
   {%- if op.builtin == "no_event" -%}noEvent
   {%- elif op.builtin == "outer_product" -%}outerProduct
@@ -167,7 +170,7 @@
   {%- if op.output != 0 -%}{{ fail_at("unsupported-feature:dae-modelica-call-output:" ~ op.output, e.provenance) }}
   {%- else -%}{{ dae.functions[op.function].name }}({{ expression_list(op.arguments) }})
   {%- endif -%}
-{%- elif op.kind == "function_value" -%}{{ dae.functions[op.function].values[op.value].name }}
+{%- elif op.kind in ["function_value", "function_conditional_output"] -%}{{ dae.functions[op.function].values[op.value].name }}
 {%- elif op.kind in ["function_fold_parameter", "function_fold_output"] -%}
 {{ dae.functions[op.function].values[dae.functions[op.function].folds[op.fold].targets[op.carried]].name }}
 {%- else -%}
@@ -177,6 +180,41 @@
 
 {% macro binder_clause(binder) -%}
 {{ binder.display_name }} in {{ binder.lower }}:{% if binder.step != 1 %}{{ binder.step }}:{% endif %}{{ binder.upper }}
+{%- endmacro %}
+
+{#- A group whose every right-hand side is an output of one call: the same
+    function over the same argument expressions, which the constructor
+    lowers once for the whole source tuple (MLS 11.2.1.1). -#}
+{% macro tuple_call(function, statement) -%}
+{%- set first = dae.expressions[function.definitions[statement.statements[0].definition].rhs].operation -%}
+{%- set ns = namespace(same=first.kind == "call" and statement.statements | length > 1, outputs=[]) -%}
+{%- for nested in statement.statements -%}
+{%- set op = dae.expressions[function.definitions[nested.definition].rhs].operation -%}
+{%- if nested.kind != "assignment" or op.kind != "call" or op.function != first.function or op.arguments != first.arguments or op.output in ns.outputs -%}
+{%- set ns.same = false -%}
+{%- else -%}
+{%- set ns.outputs = ns.outputs + [op.output] -%}
+{%- endif -%}
+{%- endfor -%}
+{{ "1" if ns.same else "" }}
+{%- endmacro %}
+
+{% macro tuple_call_assignment(function, statement, depth) -%}
+{%- set first = dae.expressions[function.definitions[statement.statements[0].definition].rhs].operation -%}
+{%- set ns = namespace(last=0) -%}
+{%- for nested in statement.statements -%}
+{%- set op = dae.expressions[function.definitions[nested.definition].rhs].operation -%}
+{%- if op.output > ns.last %}{% set ns.last = op.output %}{% endif -%}
+{%- endfor -%}
+{{ "  " * depth }}(
+{%- for output in range(0, ns.last + 1) -%}
+{%- for nested in statement.statements -%}
+{%- set definition = function.definitions[nested.definition] -%}
+{%- if dae.expressions[definition.rhs].operation.output == output %}{{ function.values[definition.target].name }}{% endif -%}
+{%- endfor -%}
+{%- if not loop.last %}, {% endif -%}
+{%- endfor -%}
+) := {{ dae.functions[first.function].name }}({{ expression_list(first.arguments) }});
 {%- endmacro %}
 
 {% macro function_statement(function, statement, depth) -%}
@@ -192,14 +230,33 @@
   {%- endif -%}
   {%- else %} := {{ expr(definition.rhs) }};
   {%- endif -%}
+  {%- elif statement.kind == "assignment_group" and tuple_call(function, statement) -%}
+{{ tuple_call_assignment(function, statement, depth) }}
   {%- elif statement.kind == "assignment_group" -%}
   {%- for nested in statement.statements %}
 {{ function_statement(function, nested, depth) }}
   {%- endfor %}
   {%- elif statement.kind == "conditional" -%}
-{{ fail_at("unsupported-feature:dae-modelica-function-ordered-conditional", statement.provenance) }}
-  {%- elif statement.kind == "require_assigned" -%}
-{{ fail_at("unsupported-feature:dae-modelica-function-assigned-state", statement.provenance) }}
+  {%- for branch in statement.branches %}
+{{ "  " * depth }}{{ "if" if loop.first else "elseif" }} {{ expr(branch.condition) }} then
+    {%- for nested in branch.statements %}
+{{ function_statement(function, nested, depth + 1) }}
+    {%- endfor %}
+  {%- endfor %}
+  {%- if statement.fallback | length > 0 %}
+{{ "  " * depth }}else
+    {%- for nested in statement.fallback %}
+{{ function_statement(function, nested, depth + 1) }}
+    {%- endfor %}
+  {%- endif %}
+{{ "  " * depth }}end if;
+  {%- elif statement.kind in ["require_assigned", "carry_assigned"] -%}
+  {#- The compiler issues this check for a read of a value that only some
+      branches assign; the printed read carries the same check when the
+      source is compiled again (MLS 12.4.4), so it has no statement. -#}
+  {%- elif statement.kind == "assertion" -%}
+{{ "  " * depth }}assert({{ expr(statement.condition) }}, {{ expr(statement.message) }}
+  {%- if statement.level == "warning" %}, AssertionLevel.warning{% endif %});
   {%- elif statement.kind == "for" -%}
   {%- set fold = function.folds[statement.fold] -%}
 {{ "  " * depth }}for {% for binder in dae.domains[fold.domain].domain.binders %}{{ binder_clause(binder) }}{% if not loop.last %}, {% endif %}{% endfor %} loop

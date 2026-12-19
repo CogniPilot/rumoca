@@ -444,16 +444,9 @@ fn validate_clocks(clock: &AdmittedClock, view: dae::DaeView<'_>) -> Result<(), 
                 span,
             });
         }
-        if schedule.phase_seconds() != 0.0 {
-            return Err(unsupported(
-                "clock-phase",
-                format!(
-                    "clock phase offset {} s cannot be represented by the eFMI Beta-1 Clock",
-                    schedule.phase_seconds()
-                ),
-                span,
-            ));
-        }
+        // A phase is admitted only as a whole number of base periods
+        // (`AdmittedClockDomain::delay`), which the block counts itself:
+        // the Beta-1 `<Clock>` carries a period alone.
     }
     Ok(())
 }

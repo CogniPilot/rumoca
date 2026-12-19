@@ -69,6 +69,7 @@ mod render_expr;
 mod render_solve;
 mod render_solve_ops;
 mod render_stmt;
+mod render_when;
 #[cfg(test)]
 mod root_refinement_render_tests;
 #[cfg(test)]
@@ -1044,6 +1045,7 @@ fn register_render_functions(env: &mut Environment<'static>) {
 
     // Custom function for flat equation rendering (Model residual equations)
     env.add_function("render_flat_equation", render_flat_equation_function);
+    env.add_function("render_when_chain", render_when_chain_function);
 
     // Custom function for detecting self-referential (builtin alias) functions
     env.add_function("is_self_call", is_self_call_function);
@@ -1571,6 +1573,17 @@ fn render_equation_function(eq: Value, config: Value) -> RenderResult {
 fn render_flat_equation_function(eq: Value, config: Value) -> RenderResult {
     let cfg = ExprConfig::from_value(&config);
     render_flat_equation(&eq, &cfg)
+}
+
+/// Render one flat `when` chain (MLS §8.3.5).
+///
+/// Usage in templates:
+/// ```jinja
+/// {{ render_when_chain(chain, config, "  ") }}
+/// ```
+fn render_when_chain_function(chain: Value, config: Value, indent: Value) -> RenderResult {
+    let cfg = ExprConfig::from_value(&config);
+    render_when::render_when_chain(&chain, &cfg, indent.as_str().unwrap_or("  "))
 }
 
 /// Render a single statement (MLS §12: function body statements).

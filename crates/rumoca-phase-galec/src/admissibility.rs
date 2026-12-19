@@ -6,10 +6,15 @@ use crate::diagnostic::GalecTargetError;
 use crate::input::GalecInput;
 
 /// One source clock scheduled on the projected block's fixed base period.
+///
+/// The block's `DoStep` call `k` (from 0) is the base tick at `k` base
+/// periods. The domain ticks on calls `delay + j * divisor`, `j >= 0`: its
+/// absolute phase is exactly `delay` base periods (MLS §16.5.1 `sample`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdmittedClockDomain {
     pub clock_index: u32,
     pub divisor: u32,
+    pub delay: u32,
 }
 
 /// The fixed base period and exactly commensurate source-clock schedule.
@@ -107,47 +112,78 @@ fn admit_clock_lattice(
     };
     let domains = periodic
         .iter()
-        .map(|(clock_index, schedule)| {
-            let ratio = schedule
-                .period()
-                .checked_div(base.1.period())
-                .map_err(|error| GalecTargetError::UnsupportedFeature {
-                    feature: "clock-lattice".to_owned(),
-                    detail: error.to_string(),
-                    span: view
-                        .clock(
-                            view.clock_id(*clock_index as usize)
-                                .expect("clock index resolves"),
-                        )
-                        .map(|clock| clock.provenance().span()),
-                })?;
-            let divisor = u32::try_from(ratio.numerator())
-                .ok()
-                .filter(|_| ratio.denominator() == 1)
-                .ok_or_else(|| GalecTargetError::UnsupportedFeature {
-                    feature: "incommensurate-clock".to_owned(),
-                    detail: format!(
-                        "period {} s is not an integer multiple of base period {} s",
-                        schedule.period_seconds(),
-                        base.1.period_seconds()
-                    ),
-                    span: view
-                        .clock(
-                            view.clock_id(*clock_index as usize)
-                                .expect("clock index resolves"),
-                        )
-                        .map(|clock| clock.provenance().span()),
-                })?;
-            Ok(AdmittedClockDomain {
-                clock_index: *clock_index,
-                divisor,
-            })
-        })
+        .map(|(clock_index, schedule)| admit_domain(view, *clock_index, schedule, base.1))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(AdmittedClock {
         period_seconds: base.1.period_seconds(),
         phase_seconds: base.1.phase_seconds(),
         domains,
+    })
+}
+
+/// Place one source clock on the base lattice: its period an exact integer
+/// multiple of the base period, its absolute phase an exact non-negative
+/// integer number of base periods. The domain's counter then counts at most
+/// `delay + divisor - 1`, which the Integer domain must hold (GAL-028).
+fn admit_domain(
+    view: dae::DaeView<'_>,
+    clock_index: u32,
+    schedule: &rumoca_core::PeriodicClockSchedule,
+    base: &rumoca_core::PeriodicClockSchedule,
+) -> Result<AdmittedClockDomain, GalecTargetError> {
+    let span = view
+        .clock(
+            view.clock_id(clock_index as usize)
+                .expect("clock index resolves"),
+        )
+        .map(|clock| clock.provenance().span());
+    let refused = |feature: &str, detail: String| GalecTargetError::UnsupportedFeature {
+        feature: feature.to_owned(),
+        detail,
+        span,
+    };
+    let ratio = schedule
+        .period()
+        .checked_div(base.period())
+        .map_err(|error| refused("clock-lattice", error.to_string()))?;
+    let divisor = u32::try_from(ratio.numerator())
+        .ok()
+        .filter(|_| ratio.denominator() == 1)
+        .ok_or_else(|| {
+            refused(
+                "incommensurate-clock",
+                format!(
+                    "period {} s is not an integer multiple of base period {} s",
+                    schedule.period_seconds(),
+                    base.period_seconds()
+                ),
+            )
+        })?;
+    let offset = schedule
+        .phase()
+        .checked_div(base.period())
+        .map_err(|error| refused("clock-lattice", error.to_string()))?;
+    let delay = u32::try_from(offset.numerator())
+        .ok()
+        .filter(|delay| {
+            offset.denominator() == 1
+                && i32::try_from(u64::from(*delay) + u64::from(divisor) - 1).is_ok()
+        })
+        .ok_or_else(|| {
+            refused(
+                "clock-phase",
+                format!(
+                    "clock phase offset {} s is not a whole number of base periods of {} s \
+                     that a bounded start counter can hold",
+                    schedule.phase_seconds(),
+                    base.period_seconds()
+                ),
+            )
+        })?;
+    Ok(AdmittedClockDomain {
+        clock_index,
+        divisor,
+        delay,
     })
 }
 

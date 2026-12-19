@@ -16,10 +16,34 @@ pub(super) struct ScheduledClockAssignments {
 struct ClockDomain<'dae> {
     clock: dae::ClockId<'dae>,
     divisor: u32,
+    delay: u32,
     span: Span,
     counter: Option<gast::Name>,
     has_assignments: bool,
     assignments: ClockedAssignments,
+}
+
+/// When a counted domain ticks: on `DoStep` calls `delay + j * divisor`.
+#[derive(Clone, Copy)]
+struct CounterSchedule {
+    divisor: u32,
+    delay: u32,
+}
+
+impl CounterSchedule {
+    /// The last counter value: it climbs from 0 and wraps back to `delay`.
+    fn last(self) -> u32 {
+        self.delay + self.divisor - 1
+    }
+}
+
+impl ClockDomain<'_> {
+    fn schedule(&self) -> CounterSchedule {
+        CounterSchedule {
+            divisor: self.divisor,
+            delay: self.delay,
+        }
+    }
 }
 
 struct ScheduledAssignment<'dae> {
@@ -59,10 +83,10 @@ pub(super) fn lower_clock_schedule<'dae>(
         called_user_functions.extend(std::mem::take(
             &mut domain.assignments.called_user_functions,
         ));
-        if domain.divisor > 1 && domain.has_assignments {
+        if (domain.divisor > 1 || domain.delay > 0) && domain.has_assignments {
             domain.counter = Some(append_divider_state(
                 domain.clock,
-                domain.divisor,
+                domain.schedule(),
                 domain.span,
                 classified,
                 pre_names,
@@ -77,14 +101,15 @@ pub(super) fn lower_clock_schedule<'dae>(
             domain
                 .counter
                 .clone()
-                .map(|counter| (domain.clock.index(), counter))
+                .map(|counter| (domain.clock.index(), (counter, domain.schedule())))
         })
         .collect::<HashMap<_, _>>();
     let mut statements = Vec::new();
     for scheduled in ordered {
         match counters.get(&scheduled.clock.index()) {
-            Some(counter) => statements.push(guarded_domain(
+            Some((counter, schedule)) => statements.push(guarded_domain(
                 counter.clone(),
+                *schedule,
                 scheduled.assignment.statements,
                 scheduled.assignment.span,
             )),
@@ -92,9 +117,10 @@ pub(super) fn lower_clock_schedule<'dae>(
         }
     }
     statements.extend(domains.into_iter().filter_map(|domain| {
+        let schedule = domain.schedule();
         domain
             .counter
-            .map(|counter| advance_counter(counter, domain.divisor, domain.span))
+            .map(|counter| advance_counter(counter, schedule, domain.span))
     }));
     Ok(ScheduledClockAssignments {
         statements,
@@ -109,13 +135,15 @@ fn lower_clock_domains<'dae>(
     allow_scheduled_shared_calls: bool,
 ) -> Result<Vec<ClockDomain<'dae>>, GalecTargetError> {
     let view = lowering.view;
+    // Work outside every `when` runs on each `DoStep`, so it belongs to a
+    // base-period domain that ticks from call 0 when there is one.
     let unclocked_owner = schedule
         .domains
         .iter()
         .filter(|domain| domain.divisor == 1)
-        .map(|domain| domain.clock_index)
-        .min()
+        .min_by_key(|domain| (domain.delay, domain.clock_index))
         .expect("an admitted schedule has a base-period clock");
+    let unclocked_owner = (unclocked_owner.clock_index, unclocked_owner.delay);
     schedule
         .domains
         .iter()
@@ -124,15 +152,25 @@ fn lower_clock_domains<'dae>(
                 .clock_id(usize::try_from(domain.clock_index).expect("clock index fits usize"))
                 .expect("admissibility retained a checked clock index");
             let clock_view = view.clock(clock).expect("admitted clock resolves");
+            let owns_unclocked = domain.clock_index == unclocked_owner.0;
             let assignments = lower_clocked_assignments_for_domain(
                 lowering,
                 clock,
-                domain.clock_index == unclocked_owner,
+                owns_unclocked,
                 allow_scheduled_shared_calls,
             )?;
+            if owns_unclocked && unclocked_owner.1 > 0 {
+                require_no_unclocked_work(
+                    lowering,
+                    clock,
+                    &assignments,
+                    allow_scheduled_shared_calls,
+                )?;
+            }
             Ok(ClockDomain {
                 clock,
                 divisor: domain.divisor,
+                delay: domain.delay,
                 span: clock_view.provenance().span(),
                 counter: None,
                 has_assignments: !assignments.assignments.is_empty(),
@@ -289,7 +327,7 @@ fn clock_domain_cycle<'dae>(
 
 fn append_divider_state<'dae>(
     clock: dae::ClockId<'dae>,
-    divisor: u32,
+    schedule: CounterSchedule,
     span: Span,
     classified: &[ClassifiedVariable<'dae>],
     pre_names: &HashMap<u32, gast::Name>,
@@ -319,7 +357,7 @@ fn append_divider_state<'dae>(
         dimensions: Vec::new(),
         range: gast::RangeAttributes {
             min: Some(gast::Expression::Integer(0)),
-            max: Some(gast::Expression::Integer(i64::from(divisor - 1))),
+            max: Some(gast::Expression::Integer(i64::from(schedule.last()))),
         },
         span,
     };
@@ -341,13 +379,14 @@ fn append_divider_state<'dae>(
 
 fn guarded_domain(
     counter: gast::Name,
+    schedule: CounterSchedule,
     body: Vec<gast::Spanned<gast::Statement>>,
     span: Span,
 ) -> gast::Spanned<gast::Statement> {
     let condition = gast::Expression::binary(
         gast::BinaryOp::Eq,
         gast::Expression::Ref(state_reference(counter, span)),
-        gast::Expression::Integer(0),
+        gast::Expression::Integer(i64::from(schedule.delay)),
     );
     gast::Spanned::new(
         gast::Statement::If(gast::IfStatement::new(
@@ -362,16 +401,18 @@ fn guarded_domain(
     )
 }
 
+/// Climb from 0 to `last`, then wrap to `delay`: the first `delay` calls
+/// never tick and every `divisor`-th call after them does.
 fn advance_counter(
     counter: gast::Name,
-    divisor: u32,
+    schedule: CounterSchedule,
     span: Span,
 ) -> gast::Spanned<gast::Statement> {
     let reference = || gast::Expression::Ref(state_reference(counter.clone(), span));
     let condition = gast::Expression::binary(
         gast::BinaryOp::Eq,
         reference(),
-        gast::Expression::Integer(i64::from(divisor - 1)),
+        gast::Expression::Integer(i64::from(schedule.last())),
     );
     let increment = gast::Expression::binary(
         gast::BinaryOp::Add,
@@ -379,7 +420,10 @@ fn advance_counter(
         gast::Expression::Integer(1),
     );
     let value = gast::Expression::If(gast::IfExpression::new(
-        vec![(condition, gast::Expression::Integer(0))],
+        vec![(
+            condition,
+            gast::Expression::Integer(i64::from(schedule.delay)),
+        )],
         increment,
     ));
     gast::Spanned::new(
@@ -389,4 +433,33 @@ fn advance_counter(
         },
         span,
     )
+}
+
+/// Work outside every `when` runs on each `DoStep`, including the calls a
+/// start delay holds back, so a delayed domain may own it only when there
+/// is none: lowering the domain without it must give the same assignments.
+fn require_no_unclocked_work<'dae>(
+    lowering: BlockLowering<'_, 'dae>,
+    clock: dae::ClockId<'dae>,
+    owned: &ClockedAssignments,
+    allow_scheduled_shared_calls: bool,
+) -> Result<(), GalecTargetError> {
+    let clocked =
+        lower_clocked_assignments_for_domain(lowering, clock, false, allow_scheduled_shared_calls)?;
+    if clocked.assignments.len() == owned.assignments.len() {
+        return Ok(());
+    }
+    let span = lowering
+        .view
+        .clock(clock)
+        .expect("admitted clock resolves")
+        .provenance()
+        .span();
+    Err(unsupported(
+        "clock-phase",
+        "every base-period clock starts after the first DoStep, and the model has work \
+         outside any when that must run on every DoStep"
+            .to_owned(),
+        span,
+    ))
 }
