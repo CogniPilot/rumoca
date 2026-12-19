@@ -18,6 +18,7 @@ mod scalar;
 mod span;
 mod tensor;
 mod tensor_publication;
+pub(super) mod window_products;
 
 use std::collections::BTreeMap;
 
@@ -266,6 +267,8 @@ pub struct SolvePrintPlan {
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "row_updates::RowUpdates::is_empty")]
     row_updates: row_updates::RowUpdates,
+    #[serde(skip_serializing_if = "window_products::WindowProducts::is_empty")]
+    window_products: window_products::WindowProducts,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
     /// How each structured operation's nested regions are reached.
@@ -315,6 +318,15 @@ impl SolvePrintPlan {
     #[must_use]
     pub fn has_fold_limit(&self, operation: usize) -> bool {
         self.fold_limits.contains_key(&operation)
+    }
+
+    /// Whether the counted limit of the fold at `operation` counts a cursor
+    /// its transition advances (a span), rather than its binder.
+    #[must_use]
+    pub fn has_cursor_limit(&self, operation: usize) -> bool {
+        self.fold_limits
+            .get(&operation)
+            .is_some_and(fold_limit::FoldLimit::counts_cursor)
     }
 
     /// For the fold at `operation`, each whole-carry output this plan edits
@@ -400,6 +412,7 @@ impl SolvePrintPlan {
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
             row_updates: storage.fusion().row_updates().clone(),
+            window_products: storage.fusion().window_products().clone(),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
             region_links: operations
                 .iter()

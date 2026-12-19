@@ -165,6 +165,17 @@ impl<'a> SolveIntegerIntervals<'a> {
         })
     }
 
+    /// Whether the passes of loop `operation` are independent (SOLVE-C104)
+    /// under the captures and binders on entry. A loop nested in another's
+    /// body is decided with the intervals its enclosing loops prove, which
+    /// the program's own [`super::TypedProgram::independent_passes`] does
+    /// not know; at the top of a program the two agree.
+    #[must_use]
+    pub fn independent_passes(self, operation: usize) -> Option<super::IndependentPasses> {
+        let op = self.body.operations().get(operation)?.operation();
+        super::pass_flow::passes(op, self.flow, operation)
+    }
+
     /// The interval of `register`, when one is proven.
     #[must_use]
     pub fn register(self, register: SolveRegisterId) -> Option<SolveIntegerInterval> {

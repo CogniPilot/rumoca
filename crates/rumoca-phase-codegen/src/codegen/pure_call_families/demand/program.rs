@@ -26,6 +26,10 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
     pub(super) read_only_fills: PreparedReadOnlyFills<'table>,
+    /// The work estimate of every outermost fold whose passes may run on
+    /// independent workers (`prove_fold_workers`) and whose work pays for a
+    /// fork, by enclosing program address and operation index.
+    pub(super) parallel_folds: std::collections::BTreeMap<(usize, usize), u64>,
 }
 
 impl<'table> Linker<'_, 'table> {
@@ -560,6 +564,52 @@ impl<'table> Entry<'_, 'table> {
         true
     }
 
+    /// Issue fold `index` of `body` as a parallel loop when it admits one. Its
+    /// guard, if any, is invariant (`invariant_guard`), so it is tested once.
+    fn attach_parallel_fold(
+        &self,
+        body: &solve::TypedProgram,
+        index: usize,
+        op: &Op,
+        view: &mut Json,
+    ) {
+        let Some(work) = self.parallel_fold(body, index, op) else {
+            return;
+        };
+        view["parallel"] = serde_json::json!({ "work": work });
+        if matches!(
+            op,
+            Op::Fold {
+                continuation: Some(_),
+                ..
+            }
+        ) {
+            view["invariant_continuation"] = Json::Bool(true);
+        }
+    }
+
+    /// The work estimate of fold `index` of `body` when Solve forks it for this
+    /// target (`host_forks`) and this unit prints it with nothing kept between
+    /// passes: a primal form, and no deferred or retained carry. `None` prints
+    /// the sequential loop.
+    fn parallel_fold(&self, body: &solve::TypedProgram, index: usize, op: &Op) -> Option<u64> {
+        if !matches!(op, Op::Fold { .. }) || self.directional {
+            return None;
+        }
+        let work = *self
+            .linker
+            .parallel_folds
+            .get(&(std::ptr::from_ref(body).addr(), index))?;
+        let carries = self
+            .deferred
+            .and_then(|plan| plan.private_staged_host(body));
+        carries
+            .is_none_or(|plan| {
+                !plan.folds().contains_key(&index) && !plan.retained().contains_key(&index)
+            })
+            .then_some(work)
+    }
+
     fn entered_prefix_context(
         &self,
         body: &solve::TypedProgram,
@@ -655,6 +705,7 @@ impl<'table> Entry<'_, 'table> {
                 {
                     view["invariant_continuation"] = Json::Bool(true);
                 }
+                self.attach_parallel_fold(intervals.program(), index, op, view);
                 if let Some(predicate) = continuation {
                     self.entered_body(
                         predicate.body(),

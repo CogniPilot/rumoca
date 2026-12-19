@@ -18,6 +18,7 @@
 use serde::Serialize;
 
 use super::super::print_plan::row_updates::RowUpdates;
+use super::super::print_plan::window_products::WindowProducts;
 use super::super::{
     SolveBinaryOperator, SolveConversionOperator, SolveOperation, SolveProgramRegion,
     SolveRegisterId, SolveSpannedOperation, SolveUnaryOperator, SolveValueType,
@@ -47,6 +48,9 @@ pub struct SolveFusionPlan {
     /// Row updates the print plan issues as one per-element expression.
     #[serde(skip)]
     row_updates: RowUpdates,
+    /// Window product updates the print plan issues as one kernel.
+    #[serde(skip)]
+    window_products: WindowProducts,
 }
 
 impl SolveFusionPlan {
@@ -109,10 +113,18 @@ impl SolveFusionPlan {
                 *last = Some(last.map_or(update, |last| last.max(update)));
             }
         }
+        // A window product update reads its operands in place at the update.
+        let window_products = WindowProducts::of(register_types, operations);
+        for (register, update) in window_products.reads() {
+            if let Some(last) = last_reads.get_mut(register.index()) {
+                *last = Some(last.map_or(update, |last| last.max(update)));
+            }
+        }
         Self {
             fused: fused.into_boxed_slice(),
             last_reads: last_reads.into_boxed_slice(),
             row_updates,
+            window_products,
         }
     }
 
@@ -131,6 +143,10 @@ impl SolveFusionPlan {
 
     pub(in crate::typed_program::program) fn row_updates(&self) -> &RowUpdates {
         &self.row_updates
+    }
+
+    pub(in crate::typed_program::program) fn window_products(&self) -> &WindowProducts {
+        &self.window_products
     }
 }
 

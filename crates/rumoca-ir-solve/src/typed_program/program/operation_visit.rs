@@ -205,8 +205,8 @@ fn visit_view_axis_registers(
 ) {
     operands.iter().copied().for_each(&mut *visit);
     for axis in axes {
-        if let SolveTensorViewAxis::Index(register) = axis {
-            visit(*register);
+        if let Some(register) = axis.register() {
+            visit(register);
         }
     }
 }

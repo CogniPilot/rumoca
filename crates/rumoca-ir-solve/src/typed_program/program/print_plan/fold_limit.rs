@@ -41,6 +41,12 @@ enum Operand {
 }
 
 impl FoldLimit {
+    /// Whether the limit counts a cursor the transition advances, rather
+    /// than the binder.
+    pub(super) const fn counts_cursor(&self) -> bool {
+        self.span.is_some()
+    }
+
     pub(super) fn of(operation: &Op) -> Option<Self> {
         let Op::Fold {
             domain,

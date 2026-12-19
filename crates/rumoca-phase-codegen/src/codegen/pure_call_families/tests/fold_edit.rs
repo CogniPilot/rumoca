@@ -18,6 +18,7 @@ mod projection;
 mod retained;
 mod row_updates;
 mod tensor_publication;
+mod windows;
 mod zero_storage;
 
 /// The array the fold body edits: the read-only capture, or the carried one.

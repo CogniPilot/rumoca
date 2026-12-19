@@ -158,7 +158,9 @@ impl RuntimeTensorValue {
                 {
                     Ok(ResolvedTensorViewAxis::Span { origin })
                 }
-                SolveTensorViewAxis::Span { .. } => Err(invalid()),
+                SolveTensorViewAxis::Span { .. } | SolveTensorViewAxis::Window { .. } => {
+                    Err(invalid())
+                }
             })
             .collect::<Result<Vec<_>, _>>()?;
         if coordinates.next().is_some() || retained.next().is_some() {

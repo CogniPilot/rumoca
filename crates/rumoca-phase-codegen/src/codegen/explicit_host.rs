@@ -101,6 +101,24 @@ fn single_lane_loads(single_lane: bool, span: Option<Span>) -> Result<(), Codege
     ))
 }
 
+/// Whether the shared refresh settles the algebraics of an explicit-RHS
+/// host: the model has no exact scalar assignment block, and its refresh
+/// view has work, either blocks or plan steps that assign through calls the
+/// scalar block cannot print. The templates print this fact; they do not
+/// derive it.
+pub(super) fn shared_refresh(host: &HostSources) -> Result<bool, CodegenError> {
+    let Some(refresh) = host.refresh.as_deref() else {
+        return Ok(false);
+    };
+    Ok(refresh_has_work(refresh) && exact_assignments(&host.model)?.is_none())
+}
+
+/// Whether `refresh` gives the shared refresh work: blocks, or plan steps
+/// that assign through calls the scalar block cannot print.
+fn refresh_has_work(refresh: &RefreshAdmission) -> bool {
+    !refresh.blocks.is_empty() || !refresh.plans[1].steps.is_empty()
+}
+
 /// The built-in C ODE target: one chart without a state manifold, refresh
 /// blocks it settles explicitly, and an initialization that publishes no
 /// projected parameter.
@@ -115,10 +133,11 @@ pub(super) fn c_ode(host: Option<&HostSources>) -> Result<(), CodegenError> {
     };
     let projection = refresh.init.as_ref();
     let exact = exact_assignments(&host.model)?;
-    if exact.is_none() && refresh.blocks.is_empty() {
+    let has_work = refresh_has_work(refresh);
+    if exact.is_none() && !has_work {
         unprinted_refresh(&host.model)?;
     }
-    let shared_refresh = !refresh.blocks.is_empty() && exact.is_none();
+    let shared_refresh = has_work && exact.is_none();
     if (projection.is_some() || shared_refresh) && (refresh.state_manifold || refresh.switching) {
         return Err(refuse(
             "unsupported-feature:initialization: C ODE projection requires a single chart without a \
@@ -302,7 +321,7 @@ mod tests {
     use super::super::me_projection::{
         BlockAdmission, CompleteEntry, PlanAdmission, RefreshAdmission, StepAdmission,
     };
-    use super::{HostSources, c_ode, casadi, shape};
+    use super::{HostSources, c_ode, casadi, shape, shared_refresh};
     use crate::errors::CodegenError;
 
     /// A renderer without a complete model issues no facts, and an absent
@@ -468,6 +487,29 @@ mod tests {
         let error = c_ode(Some(&host(view(vec![affine_block(0), implicit])))).unwrap_err();
         assert!(error.to_string().contains("residual_equations"), "{error}");
         assert_eq!(refusal_span(error), Some(block_span(1)));
+    }
+
+    /// A refresh view without blocks still settles the algebraics through the
+    /// shared refresh when its plan assigns (calls the scalar block cannot
+    /// print); a view without blocks or steps has nothing to refresh.
+    #[test]
+    fn a_blockless_plan_that_assigns_selects_the_shared_refresh() {
+        let assigning = RefreshAdmission {
+            plans: [
+                PlanAdmission::default(),
+                PlanAdmission {
+                    complete: None,
+                    steps: vec![StepAdmission::Assignments],
+                },
+            ],
+            ..view(Vec::new())
+        };
+        assert!(shared_refresh(&host(assigning)).expect("the view is admitted"));
+        let idle = RefreshAdmission {
+            plans: [PlanAdmission::default(), PlanAdmission::default()],
+            ..view(Vec::new())
+        };
+        assert!(!shared_refresh(&host(idle)).expect("the view is admitted"));
     }
 
     /// A shape contract error from an issued block becomes a template error

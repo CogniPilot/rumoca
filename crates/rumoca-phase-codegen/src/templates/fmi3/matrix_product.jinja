@@ -1,0 +1,86 @@
+{#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
+{#- The dense matrix product every typed tensor `matrix_multiply` calls.
+
+    Each element sums its products in inner order from zero, exactly as a
+    dot product would, on every path: the vector tile keeps one lane per
+    element, and the edge rows and columns accumulate the same way. Only the
+    loop order differs, so every build and every backend agrees bit for bit
+    when contraction is off, which the pragmas below hold for this kernel as
+    for the other generated kernels. -#}
+{%- macro matrix_product(device) -%}
+{% from "fmi-c-kernel.jinja" import device_qualifier -%}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("fp-contract=off")
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDA_ARCH__) \
+    && (defined(__AVX__) || defined(__SSE2__) || defined(__ARM_NEON))
+#if defined(__AVX__)
+#define RMC_PRODUCT_LANES 4
+#else
+#define RMC_PRODUCT_LANES 2
+#endif
+typedef double RmcProductVector __attribute__((vector_size(8 * RMC_PRODUCT_LANES)));
+#define RMC_PRODUCT_TILE
+#endif
+#ifndef RMC_RESTRICT
+#if defined(__cplusplus)
+#define RMC_RESTRICT __restrict__
+#else
+#define RMC_RESTRICT restrict
+#endif
+#endif
+#define RMC_PRODUCT_EDGE(T, row, first) \
+    for (size_t j=(first); j<columns; ++j) c[(row)*columns+j]=0; \
+    for (size_t k=0; k<inner; ++k) { \
+        const T scale=a[(row)*inner+k]; \
+        for (size_t j=(first); j<columns; ++j) c[(row)*columns+j]+=scale*b[k*columns+j]; \
+    }
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} inline void rmc_matmul_f64(double* RMC_RESTRICT c, const double* RMC_RESTRICT a, const double* RMC_RESTRICT b, size_t rows, size_t inner, size_t columns) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    size_t i=0;
+#if defined(RMC_PRODUCT_TILE)
+    const size_t width=2*RMC_PRODUCT_LANES;
+    const size_t tiled=columns-columns%width;
+    for (; i+4<=rows; i+=4) {
+        for (size_t j0=0; j0<tiled; j0+=width) {
+            RmcProductVector c00={0}, c01={0}, c10={0}, c11={0}, c20={0}, c21={0}, c30={0}, c31={0};
+            for (size_t k=0; k<inner; ++k) {
+                RmcProductVector b0, b1;
+                memcpy(&b0, &b[k*columns+j0], sizeof b0);
+                memcpy(&b1, &b[k*columns+j0+RMC_PRODUCT_LANES], sizeof b1);
+                const double a0=a[i*inner+k], a1=a[(i+1)*inner+k], a2=a[(i+2)*inner+k], a3=a[(i+3)*inner+k];
+                c00+=a0*b0; c01+=a0*b1;
+                c10+=a1*b0; c11+=a1*b1;
+                c20+=a2*b0; c21+=a2*b1;
+                c30+=a3*b0; c31+=a3*b1;
+            }
+            memcpy(&c[i*columns+j0], &c00, sizeof c00); memcpy(&c[i*columns+j0+RMC_PRODUCT_LANES], &c01, sizeof c01);
+            memcpy(&c[(i+1)*columns+j0], &c10, sizeof c10); memcpy(&c[(i+1)*columns+j0+RMC_PRODUCT_LANES], &c11, sizeof c11);
+            memcpy(&c[(i+2)*columns+j0], &c20, sizeof c20); memcpy(&c[(i+2)*columns+j0+RMC_PRODUCT_LANES], &c21, sizeof c21);
+            memcpy(&c[(i+3)*columns+j0], &c30, sizeof c30); memcpy(&c[(i+3)*columns+j0+RMC_PRODUCT_LANES], &c31, sizeof c31);
+        }
+        for (size_t r=i; r<i+4; ++r) { RMC_PRODUCT_EDGE(double, r, tiled) }
+    }
+#endif
+    for (; i<rows; ++i) { RMC_PRODUCT_EDGE(double, i, 0) }
+}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} inline void rmc_matmul_f32(float* RMC_RESTRICT c, const float* RMC_RESTRICT a, const float* RMC_RESTRICT b, size_t rows, size_t inner, size_t columns) {
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+    for (size_t i=0; i<rows; ++i) { RMC_PRODUCT_EDGE(float, i, 0) }
+}
+#undef RMC_PRODUCT_EDGE
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
+{%- endmacro %}

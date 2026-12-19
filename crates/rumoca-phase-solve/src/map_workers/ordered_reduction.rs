@@ -83,6 +83,7 @@ pub fn prove_ordered_lane_stages(
         return Vec::new();
     }
     prove_workers_for_arithmetic(table, arithmetic)
+        .maps
         .into_iter()
         .filter_map(|map| {
             let (owner, body, ordinal) = map.site();

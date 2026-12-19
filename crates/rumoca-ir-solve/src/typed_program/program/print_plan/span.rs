@@ -73,6 +73,20 @@ impl Span {
                     offset = offset.checked_add(origin.checked_mul(stride)?)?;
                     covered = covered.checked_mul(extent)?;
                 }
+                // A window is a runtime offset whose largest valid start is
+                // `extent - window + 1`, over `window` retained elements.
+                SolveTensorViewAxis::Window {
+                    start,
+                    extent: window,
+                } => {
+                    indices.push(DynamicIndex {
+                        register: start.index(),
+                        extent: extent.checked_sub(window)?.checked_add(1)?,
+                        stride,
+                    });
+                    step = span_step(window, covered, stride, step)?;
+                    covered = covered.checked_mul(window)?;
+                }
             }
             stride = stride.checked_mul(extent)?;
         }
