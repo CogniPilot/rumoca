@@ -53,7 +53,7 @@ mod status;
 mod tensor_kernel;
 pub(crate) mod typed_program;
 
-use assignment_schedule::schedule_row_kind;
+use assignment_schedule::*;
 pub(crate) use assignment_schedule::{
     CompiledAssignmentSchedule, compile_assignment_schedule,
     compile_assignment_schedule_with_pure_calls, compile_exact_assignment_schedule,
@@ -854,30 +854,6 @@ const fn frame_form(kind: RowKind) -> rumoca_ir_solve::SolveFrameForm {
         RowKind::JacobianV => rumoca_ir_solve::SolveFrameForm::Tangent,
         _ => rumoca_ir_solve::SolveFrameForm::Value,
     }
-}
-
-/// Operations one native assignment function holds before the next segment
-/// starts a new one. Segments are independent programs that commit their
-/// targets in order, so a schedule cut between them computes the same values.
-/// One function for a whole schedule compiles on one core, and the register
-/// allocator's cost grows faster than the function: bounded slices compile
-/// together on every core.
-const ASSIGNMENT_SLICE_OPERATIONS: usize = 4096;
-
-/// How many leading segments of `rows` one native assignment function runs:
-/// at least one, at most `segment_limit`, and no segment past the one that
-/// reaches [`ASSIGNMENT_SLICE_OPERATIONS`].
-fn assignment_slice_segments<R: AsRef<[LinearOp]>>(rows: &[R], segment_limit: usize) -> usize {
-    let mut operations = 0usize;
-    let mut segments = 0usize;
-    for row in rows.iter().take(segment_limit) {
-        segments += 1;
-        operations = operations.saturating_add(row.as_ref().len());
-        if operations >= ASSIGNMENT_SLICE_OPERATIONS {
-            break;
-        }
-    }
-    segments.max(1).min(rows.len())
 }
 
 /// The first frame-stack chunk of an entry whose one native function runs
@@ -2153,15 +2129,7 @@ impl CraneliftEmitter {
     ) -> Result<Vec<FuncId>, CompileError> {
         let kind = schedule_row_kind(seed);
         let expanded = self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)?;
-        // Expanded schedules keep each issued segment's commit boundary, and
-        // their source operation counts omit the native work of an expanded
-        // conditional, so few of their segments share one native call.
-        const EXPANDED_SEGMENTS_PER_SLICE: usize = 4;
-        let segment_limit = if expanded {
-            EXPANDED_SEGMENTS_PER_SLICE
-        } else {
-            usize::MAX
-        };
+        let segment_limit = assignment_slice_segment_limit(expanded);
         let mut remaining_rows = rows;
         let mut remaining_targets = target_y_indices;
         let mut slices = Vec::new();
