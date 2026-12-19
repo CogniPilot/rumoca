@@ -628,6 +628,19 @@ function validatedKernelSchedule(block, options) {
 // layout. Native kernels write through generated WGSL output maps, so the host
 // only dispatches them; it still validates the maps before building pipelines
 // because the RK4 path assumes a dense derivative vector matching state order.
+// The typed-function workspace the refresh entry reads at `binding`: one
+// 32-bit word per issued cell. Null when the shader declares none.
+export function gpuTypedWorkspace(layout) {
+    const workspace = layout?.typed_workspace;
+    if (workspace == null) return null;
+    const binding = safePositiveInteger(workspace.binding, 'GPU typed workspace binding');
+    const words = safePositiveInteger(workspace.cells_per_lane, 'GPU typed workspace cells');
+    if (!layout.algebraic_refresh) {
+        throw new Error('GPU typed workspace declared without an algebraic refresh entry.');
+    }
+    return {binding, words};
+}
+
 export function derivativeKernelSchedule(layout) {
     return validatedKernelSchedule(layout, {
         layoutLabel: 'GPU layout',
@@ -833,12 +846,19 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
         ],
     }));
     // Each stage refreshes its own trial state at its own stage time.
+    // The refresh dispatches run in queue order, so they share one workspace.
+    const typedWorkspace = gpuTypedWorkspace(layout);
+    const workspaceEntries = typedWorkspace ? [{
+        binding: typedWorkspace.binding,
+        resource: {buffer: storage(typedWorkspace.words, 'typed workspace')},
+    }] : [];
     const refreshBind = (state, time) => refreshPipeline && device.createBindGroup({
         layout: refreshPipeline.getBindGroupLayout(0),
         entries: [
             {binding: 1, resource: {buffer: pBuf}},
             {binding: 3, resource: {buffer: time}},
             {binding: 5, resource: {buffer: state}},
+            ...workspaceEntries,
         ],
     });
     const refreshBinds = [yBuf, yStage, yStage, yStage].map(
