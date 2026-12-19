@@ -256,6 +256,45 @@ fn promotions_are_rederived_on_every_factorization() {
     assert_eq!(again.1, Some(2));
 }
 
+/// A matrix of the kept-elimination sequence, as the diagonal entries it
+/// replaces, with the reduced size its factorization has (`None` when the
+/// matrix is refused).
+type KeptStep<'a> = (&'a [(usize, f64)], Option<usize>);
+
+/// One cache factored for matrix after matrix gives at each the bits and
+/// the reduced size a fresh cache gives: an elimination that promotes the
+/// steps of the one before keeps its supports, and one that promotes other
+/// steps, or meets a non-finite row, forms them again.
+#[test]
+fn a_kept_elimination_matches_a_fresh_cache() {
+    let (model, _) = cycle_with_diagonal(&[]);
+    let steps: [KeptStep<'_>; 9] = [
+        (&[], Some(1)),
+        (&[(4, 3.5), (16, 1e-3)], Some(1)),
+        (&[(7, 0.0)], Some(2)),
+        (&[(7, 0.0), (4, 3.5)], Some(2)),
+        (&[(7, 1e-12), (9, -0.75)], Some(2)),
+        (&[(7, 0.0), (12, 0.0)], Some(3)),
+        (&[(12, 0.0)], Some(2)),
+        (&[(3, f64::NAN)], None),
+        (&[(9, -0.75)], Some(1)),
+    ];
+    let bits = |delta: &Option<DVector<f64>>| {
+        delta
+            .as_ref()
+            .map(|delta| delta.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+    };
+    for (step, (pivots, size)) in steps.iter().enumerate() {
+        let (fresh_model, matrix) = cycle_with_diagonal(pivots);
+        let kept = torn_delta(&model, &matrix);
+        let fresh = torn_delta(&fresh_model, &matrix);
+        assert_eq!(bits(&kept.0), bits(&fresh.0), "step {step}");
+        assert_eq!(kept.1, fresh.1, "step {step}");
+        assert_eq!(kept.1, *size, "step {step}");
+        assert_eq!(kept.0.is_some(), size.is_some(), "step {step}");
+    }
+}
+
 /// FNV-1a over the bit patterns of a delta.
 fn fingerprint(delta: &DVector<f64>) -> u64 {
     delta.iter().fold(0xcbf2_9ce4_8422_2325, |hash, value| {
