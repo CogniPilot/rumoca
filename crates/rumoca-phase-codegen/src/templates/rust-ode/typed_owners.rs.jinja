@@ -111,6 +111,9 @@
 {#- Integers are printed as i64 with overflow checks; a narrower domain would
     need the C target's domain checks, which this printer does not print. -#}
 {% for t in program.register_types if t.scalar.kind == "integer" and (t.scalar.profile.minimum != -9223372036854775808 or t.scalar.profile.maximum != 9223372036854775807) %}{{ fail("unsupported-feature:rust-ode.typed.narrow_integer_domain") }}{% endfor -%}
+{#- Reals are printed as f64; a binary32 profile would need f32 arithmetic and
+    the f math functions, as the C target prints them. -#}
+{% for t in program.register_types if t.scalar.kind == "real" and t.scalar.profile.format != "binary64" %}{{ fail("unsupported-feature:rust-ode.typed.real_format") }}{% endfor -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "input" and alias is not none and alias[ns.input] is not none -%}
 {% set ns.names = ns.names + [ns.names[alias[ns.input]]] -%}
@@ -239,7 +242,7 @@ let {{ pn }}r{{ op.destination }} = { let mut acc = {{ pn }}r{{ op.operand }}[0]
 {% set shape = types[op.aggregate].dimensions -%}
 {% set flat = namespace(i=0) -%}
 {% for i in op.indices %}{% set flat.i = flat.i * shape[loop.index0] + i %}{% endfor -%}
-let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ flat.i }}]{% if op.aggregate in p.cells %}.get(){% endif %};
+let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ flat.i }}];
 {% elif kind in ["project_element_dynamic", "update_element"] -%}
 {% set at_ty = types[op.aggregate] -%}
 {% set shape = at_ty.dimensions -%}

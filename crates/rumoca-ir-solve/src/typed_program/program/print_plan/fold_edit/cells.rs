@@ -184,8 +184,8 @@ impl SolvePassCells {
     /// each cell it reads is a distinct initial carry that its transition
     /// edits in place along that carry's own checked trace and returns, and
     /// the carry's destination lies on the enclosing trace; its early exit
-    /// only reads them. So the pass's
-    /// cells pass through the nested passes in their order, as a value would.
+    /// only reads them. So the pass's cells pass through the nested passes
+    /// in their order, as a value would.
     fn fold(
         &mut self,
         program: &TypedProgram,
