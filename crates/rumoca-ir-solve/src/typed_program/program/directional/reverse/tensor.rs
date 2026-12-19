@@ -425,13 +425,16 @@ fn guard_scalar<'program>(
 }
 
 /// Whether a `Select` can leave an untaken zero in an adjoint of `program`.
-pub(super) fn contains_select(program: &TypedProgram) -> bool {
+pub(super) fn contains_select(program: &TypedProgram, callees: &[SolvePureCallOwner]) -> bool {
     program
         .operations()
         .iter()
         .any(|operation| match operation.operation() {
             SolveOperation::Select { .. } => true,
-            SolveOperation::Map { body, .. } => contains_select(body.body()),
+            SolveOperation::Map { body, .. } => contains_select(body.body(), callees),
+            SolveOperation::Call { owner, .. } => callees
+                .get(owner.index() as usize)
+                .is_some_and(|callee| contains_select(callee.body(), callees)),
             _ => false,
         })
 }

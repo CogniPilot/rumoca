@@ -54,10 +54,15 @@
 use super::mapped::{iteration_axes, ordinal_domain, source_binders};
 use super::pointwise::{tangent_of_binary_source, tangent_of_unary_source};
 use super::*;
+use crate::typed_program::SolvePureCallOwner;
 use rumoca_core::StructuredIndexBinder;
+use std::collections::HashMap;
 use std::sync::Arc;
 
+mod inlined;
 mod tensor;
+
+use inlined::{CallFrame, MAX_INLINED_CALL_DEPTH};
 
 /// One owner's checked reverse form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +94,11 @@ impl TypedProgram {
         inputs: &[SolveValueType],
         outputs: &[SolvePureCallOutput],
         available: SolvePureCallTableView<'_>,
+        callees: &[SolvePureCallOwner],
         provenance: Span,
     ) -> Result<Option<SolvePureCallReverseOwner>, SolveProgramConstructionError> {
-        if !reverse_admitted(self, outputs) || !program_supports_directional(self, available, true)
+        if !reverse_admitted(self, outputs, callees)
+            || !program_supports_directional(self, available, true)
         {
             return Ok(None);
         }
@@ -122,7 +129,7 @@ impl TypedProgram {
             Vec::new(),
             Vec::new(),
             None,
-            |builder| derive_owner_body(self, builder, inputs.len(), outputs, provenance),
+            |builder| derive_owner_body(self, builder, callees, inputs.len(), outputs, provenance),
         )?;
         if body.slots().len() < reverse_inputs.len() + reverse_outputs.len() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
@@ -137,16 +144,20 @@ impl TypedProgram {
 
 /// Whether every operation of `program` has a reverse rule here, and its
 /// interface is plain values.
-fn reverse_admitted(program: &TypedProgram, outputs: &[SolvePureCallOutput]) -> bool {
+fn reverse_admitted(
+    program: &TypedProgram,
+    outputs: &[SolvePureCallOutput],
+    callees: &[SolvePureCallOwner],
+) -> bool {
     outputs
         .iter()
         .all(|output| output.assertion_level().is_none())
-        && body_admitted(program)
+        && body_admitted(program, callees, 0)
 }
 
 /// Whether `program` reads and writes plain values only, and every operation
 /// has a reverse rule here (a map's body recursively).
-fn body_admitted(program: &TypedProgram) -> bool {
+fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: usize) -> bool {
     let types = program.register_types();
     let real = |register: &SolveRegisterId| types.get(register.index()).is_some_and(is_real);
     program.assigned_state_inputs().is_empty()
@@ -180,7 +191,34 @@ fn body_admitted(program: &TypedProgram) -> bool {
                 SolveOperation::Map { body, .. } => {
                     body.outputs().len() == 1
                         && body.body().slots().len() > body.inputs().len()
-                        && body_admitted(body.body())
+                        && body_admitted(body.body(), callees, depth)
+                }
+                SolveOperation::Call {
+                    assertion_forwarding,
+                    owner,
+                    destinations,
+                    state_arguments,
+                    state_destinations,
+                    runtime_arguments,
+                    runtime_destinations,
+                    ..
+                } => {
+                    depth < MAX_INLINED_CALL_DEPTH
+                        && assertion_forwarding.is_empty()
+                        && state_arguments.is_empty()
+                        && state_destinations.is_empty()
+                        && runtime_arguments.is_empty()
+                        && runtime_destinations.is_empty()
+                        && !destinations.is_empty()
+                        && callees.get(owner.index() as usize).is_some_and(|callee| {
+                            callee.id() == *owner
+                                && callee.outputs().len() == destinations.len()
+                                && callee
+                                    .outputs()
+                                    .iter()
+                                    .all(|output| output.assertion_level().is_none())
+                                && body_admitted(callee.body(), callees, depth + 1)
+                        })
                 }
                 SolveOperation::Reduce {
                     operator, operand, ..
@@ -196,6 +234,11 @@ fn body_admitted(program: &TypedProgram) -> bool {
 
 struct ReverseBuilder<'primal, 'program> {
     primal: &'primal TypedProgram,
+    /// The owners a call may name, whose bodies are inlined.
+    callees: &'primal [SolvePureCallOwner],
+    /// Each inlined call's sweep state between the forward and backward
+    /// sweeps, by its first destination.
+    frames: HashMap<usize, CallFrame<'program>>,
     builder: &'primal mut TypedProgramBuilder<'program>,
     /// Each primal slot's slot in the reverse body.
     slots: Vec<ProgramSlot<'program>>,
@@ -219,6 +262,7 @@ struct ReverseBuilder<'primal, 'program> {
 fn derive_owner_body<'program>(
     primal: &TypedProgram,
     builder: &mut TypedProgramBuilder<'program>,
+    callees: &[SolvePureCallOwner],
     input_count: usize,
     outputs: &[SolvePureCallOutput],
     provenance: Span,
@@ -278,7 +322,7 @@ fn derive_owner_body<'program>(
     for index in input_count + output_count..primal_slots.len() {
         slots.push(declare(builder, index)?);
     }
-    let mut sweep = ReverseBuilder::new(primal, builder, slots);
+    let mut sweep = ReverseBuilder::new(primal, builder, slots, callees);
     sweep.forward()?;
     for (output, cotangent) in output_cotangents.into_iter().enumerate() {
         if let Some(cotangent) = cotangent {
@@ -309,11 +353,14 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         primal: &'primal TypedProgram,
         builder: &'primal mut TypedProgramBuilder<'program>,
         slots: Vec<ProgramSlot<'program>>,
+        callees: &'primal [SolvePureCallOwner],
     ) -> Self {
         let registers = primal.register_types().len();
         let slot_count = slots.len();
         Self {
             primal,
+            callees,
+            frames: HashMap::new(),
             builder,
             slots,
             values: vec![None; registers],
@@ -425,6 +472,12 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
     ) -> Result<(), SolveProgramConstructionError> {
         let b = &mut *self.builder;
         let (destination, value) = match operation {
+            SolveOperation::Call {
+                owner,
+                arguments,
+                destinations,
+                ..
+            } => return self.replay_call(*owner, arguments, destinations, provenance),
             SolveOperation::Constant { destination, value } => {
                 (*destination, b.constant(value.clone(), provenance)?)
             }
@@ -573,6 +626,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 body,
             } => {
                 let captures = self.values_of(captures, provenance)?;
+                let callees = self.callees;
                 let value = self.builder.map(
                     domain.clone(),
                     &captures,
@@ -582,7 +636,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                         let mut inputs = captures.to_vec();
                         inputs.extend_from_slice(binders);
                         let slots = region_slots(builder, body, &inputs, output)?;
-                        ReverseBuilder::new(body.body(), builder, slots).forward()
+                        ReverseBuilder::new(body.body(), builder, slots, callees).forward()
                     },
                 )?;
                 (*destination, value)
@@ -652,6 +706,15 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         operation: &SolveOperation,
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
+        if let SolveOperation::Call {
+            owner,
+            arguments,
+            destinations,
+            ..
+        } = operation
+        {
+            return self.pull_back_call(*owner, arguments, destinations, provenance);
+        }
         if let SolveOperation::Store { slot, source } = operation {
             self.current_guard = self.slot_guarded[slot.index()];
             if let Some(adjoint) = self.slot_adjoints[slot.index()].take() {
@@ -858,6 +921,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         let capture_count = captures.len();
         let body_type = &body.outputs()[0];
         let real_captures = &real;
+        let callees = self.callees;
         let guard = self.current_guard;
         let totals = self.builder.fold(
             ordinal_domain(domain, provenance)?,
@@ -874,7 +938,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     provenance,
                 )?;
                 let slots = region_slots(builder, body, &inputs, result)?;
-                let mut sweep = ReverseBuilder::new(body.body(), builder, slots);
+                let mut sweep = ReverseBuilder::new(body.body(), builder, slots, callees);
                 sweep.forward()?;
                 let coordinates = binders
                     .iter()
@@ -907,7 +971,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             },
         )?;
         // A select in the body can leave an untaken zero in a capture's adjoint.
-        self.current_guard |= tensor::contains_select(body.body());
+        self.current_guard |= tensor::contains_select(body.body(), self.callees);
         for (&index, total) in real.iter().zip(totals) {
             self.accumulate(captures[index], total, provenance)?;
         }

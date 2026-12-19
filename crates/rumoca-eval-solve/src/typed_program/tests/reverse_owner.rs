@@ -194,14 +194,14 @@ fn ordinal(upper: i64) -> StructuredIndexDomain {
     }
 }
 
-/// `λᵀ(J v) = (Jᵀλ)ᵀ v` for the table's only owner, whose inputs and outputs
+/// `λᵀ(J v) = (Jᵀλ)ᵀ v` for the table's last owner, whose inputs and outputs
 /// are all Real.
 fn assert_dot_product_identity(
     table: &SolvePureCallTable,
     inputs: &[(&[u32], &[f64], &[f64])],
     outputs: &[(&[u32], &[f64])],
 ) {
-    let owner = &table.owners()[0];
+    let owner = table.owners().last().expect("an owner");
     assert!(
         owner.reverse().is_some(),
         "every operation has a reverse rule"
@@ -593,5 +593,115 @@ fn an_untaken_select_operand_passes_back_zero_not_nan() {
         &table,
         &[(&[], &[0.5], &[0.3]), (&[3], &a, &[-0.4, 0.2, 0.9])],
         &[(&[], &[1.0]), (&[3], &lambda)],
+    );
+}
+
+/// `leaf(x) = x² + sin x`; `child(x, v) = (exp(x)·v, leaf(x) + v₁v₂)`; and
+/// `parent(c, v) = (child(c₁, v)₀, [child(cᵢ, v)₁ for i in 1..4])`: a call
+/// that calls, and calls inside a map.
+fn calling_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        let leaf = table.add_owner(
+            identity(1080),
+            vec![real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
+            span(1080),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1081))?;
+                let square = builder.binary(SolveBinaryOperator::Multiply, x, x, span(1082))?;
+                let sine = builder.unary(SolveUnaryOperator::Sin, x, span(1083))?;
+                let value = builder.binary(SolveBinaryOperator::Add, square, sine, span(1084))?;
+                builder.store(outputs[0], value, span(1085))
+            },
+        )?;
+        let child = table.add_owner(
+            identity(1086),
+            vec![real_type(&[]), real_type(&[3])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[3])),
+                SolvePureCallOutput::result(real_type(&[])),
+            ],
+            span(1086),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1087))?;
+                let v = builder.load(inputs[1], span(1088))?;
+                let grown = builder.unary(SolveUnaryOperator::Exp, x, span(1089))?;
+                let scaled = builder.broadcast_binary(
+                    SolveBinaryOperator::Multiply,
+                    v,
+                    grown,
+                    false,
+                    span(1090),
+                )?;
+                builder.store(outputs[0], scaled, span(1091))?;
+                let leafed = builder.call(leaf, &[x], span(1092))?;
+                let first = builder.project_element(v, vec![0], span(1093))?;
+                let second = builder.project_element(v, vec![1], span(1094))?;
+                let product =
+                    builder.binary(SolveBinaryOperator::Multiply, first, second, span(1095))?;
+                let value =
+                    builder.binary(SolveBinaryOperator::Add, leafed[0], product, span(1096))?;
+                builder.store(outputs[1], value, span(1097))
+            },
+        )?;
+        table.add_owner(
+            identity(1098),
+            vec![real_type(&[4]), real_type(&[3])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[3])),
+                SolvePureCallOutput::result(real_type(&[4])),
+            ],
+            span(1098),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1099))?;
+                let v = builder.load(inputs[1], span(1100))?;
+                let c1 = builder.project_element(c, vec![0], span(1101))?;
+                let direct = builder.call(child, &[c1, v], span(1102))?;
+                builder.store(outputs[0], direct[0], span(1103))?;
+                let m = builder.map(
+                    ordinal(4),
+                    &[c, v],
+                    real_type(&[]),
+                    span(1104),
+                    |builder, captures, binders, output| {
+                        let c = builder.load(captures[0], span(1105))?;
+                        let v = builder.load(captures[1], span(1106))?;
+                        let i = builder.load(binders[0], span(1107))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1108))?;
+                        let values = builder.call(child, &[ci, v], span(1109))?;
+                        builder.store(output, values[1], span(1110))
+                    },
+                )?;
+                builder.store(outputs[1], m, span(1111))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn reverse_owner_inlines_calls_and_calls_in_a_map() {
+    let table = calling_table();
+    assert!(
+        table.owners().iter().all(|owner| owner.reverse().is_some()),
+        "every owner has a reverse form"
+    );
+    let reverse = table.owners()[2].reverse().unwrap();
+    assert!(
+        !reverse
+            .body()
+            .operations()
+            .iter()
+            .any(|operation| matches!(operation.operation(), SolveOperation::Call { .. })),
+        "the callees are inlined"
+    );
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[4], &[0.3, -0.8, 1.1, 0.45], &[0.2, -0.5, 0.35, 0.9]),
+            (&[3], &[1.2, -0.4, 0.7], &[-0.6, 0.15, 0.4]),
+        ],
+        &[(&[3], &[0.5, -1.1, 0.25]), (&[4], &[0.8, -0.3, 0.6, -0.45])],
     );
 }

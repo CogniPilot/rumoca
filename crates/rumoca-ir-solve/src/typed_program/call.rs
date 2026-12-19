@@ -1585,6 +1585,7 @@ fn derive_reverse_form(
             inputs,
             outputs,
             SolvePureCallTableView::directional(prior),
+            prior,
             provenance,
         ),
     }
