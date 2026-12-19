@@ -137,6 +137,51 @@ fn prepared_projection_matches_selected_jvp_at_fresh_points_and_keeps_code_alive
     assert_eq!(out, [0.5, 2.0, 3.0]);
 }
 
+/// An application reserves frame cells for the rows it runs, once per color
+/// that issues them. The shared source block holds every program of the
+/// compiled Jacobian, and bounding all of them for each application is
+/// quadratic in the block.
+#[test]
+fn prepared_projection_reserves_frame_cells_only_for_the_rows_it_runs() {
+    let source = source();
+    let application = application(&source, vec![3, 7]);
+    let issued: Vec<usize> = application
+        .colors()
+        .iter()
+        .flat_map(|color| color.outputs().programs())
+        .map(|program| program.program())
+        .collect();
+    assert!(
+        !issued.is_empty() && issued.iter().all(|&program| program == 0),
+        "the application runs only the first program: {issued:?}"
+    );
+    let bound = |program: usize| {
+        rumoca_ir_solve::frame_cells_bound(
+            &source.programs()[program],
+            rumoca_ir_solve::SolveFrameForm::Tangent,
+        )
+    };
+    assert!(bound(1) > 0, "the program it never runs has a frame bound");
+    let expected: u64 = issued.iter().map(|&program| bound(program)).sum();
+    let compiled = compile_jacobian_scalar_program_block(&source).unwrap();
+    let prepared = compiled.prepare_projection(&application).unwrap();
+    assert_eq!(
+        u64::try_from(prepared.first_chunk_cells()).unwrap(),
+        expected
+    );
+    let before = crate::emit::grown_chunks_on_this_thread();
+    let mut out = [99.0; 3];
+    prepared
+        .call(&[3.0, 4.0], &[2.0], 0.5, &[], &mut out)
+        .unwrap();
+    assert_eq!(out, [0.5, 2.0, 3.0]);
+    assert_eq!(
+        crate::emit::grown_chunks_on_this_thread() - before,
+        0,
+        "the call's frames fit the chunk the bound reserves"
+    );
+}
+
 #[test]
 fn prepared_projection_rejects_distinct_owners_of_identical_programs() {
     let source = source();
