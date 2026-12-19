@@ -2,6 +2,12 @@
 within Rumoca.LinearAlgebra.Sparse;
 package UsersGuide "User's Guide"
   annotation(Documentation(info = "<html>
+<h4>Who calls this package</h4>
+<p>Rumoca is designed to stay tensor-native until it renders code for a
+target: the compiler will find the zero pattern of each operation and
+choose, per region and per target, whether to compute it densely or on that
+pattern, lowering the sparse choices to this package (planned; SPEC_0055).
+Until then, call this package directly when you know the pattern.</p>
 <h4>Storage</h4>
 <p>A matrix with <code>nRows</code> rows and <code>nCols</code> columns
 holding <code>nnz</code> stored entries is three arrays, all one-based:</p>
