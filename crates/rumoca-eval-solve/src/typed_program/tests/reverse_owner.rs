@@ -3,7 +3,7 @@
 //! outputs, its kink rules, and its admission.
 
 use super::*;
-use crate::eval_pure_call_reverse;
+use crate::reverse::eval_pure_call_reverse;
 
 const A: [f64; 9] = [4.0, 1.0, 0.5, 1.0, 5.0, 2.0, 0.3, 2.0, 6.0];
 const B: [f64; 3] = [1.0, 2.0, 3.0];

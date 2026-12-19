@@ -131,8 +131,7 @@ pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,
     TypedProgramEvalError, TypedValue, TypedValueConstructionError, eval_algorithm_method,
     eval_assertion_invocation, eval_pure_call, eval_pure_call_checked, eval_pure_call_directional,
-    eval_pure_call_directional_checked, eval_pure_call_reverse, eval_shared_entry_checked,
-    render_retained_message,
+    eval_pure_call_directional_checked, eval_shared_entry_checked, render_retained_message,
 };
 pub use update_rows::{
     UpdateRowApplication, apply_scalar_slot_value, apply_scalar_slot_value_exact,
@@ -3835,76 +3834,6 @@ fn eval_pure_call_directional_payload(
         &mut read,
         true,
     )
-}
-
-/// The input cotangents of one call from its construction-issued reverse
-/// owner, in one evaluation where the directional sweep takes one per input
-/// scalar. `cotangents` holds each output's cotangent (none for an output
-/// that carries no tangent). The result is each Real input's cotangent,
-/// flattened in input order, or none when the owner has no reverse form.
-fn eval_pure_call_reverse_payload(
-    context: RowEvalContext<'_>,
-    site: &SolvePureCallSite,
-    input_starts: &[Reg],
-    mut read: impl FnMut(Reg) -> Result<f64, EvalSolveError>,
-    cotangents: &[Option<Vec<f64>>],
-) -> Result<Option<Vec<f64>>, EvalSolveError> {
-    let Some(table) = context.pure_calls else {
-        return Ok(None);
-    };
-    if !table.matches_site(site)
-        || input_starts.len() != site.inputs().len()
-        || cotangents.len() != site.outputs().len()
-    {
-        return Err(invalid_row("pure-call site does not match its model owner"));
-    }
-    let Some(owner) = table
-        .owner(site.owner())
-        .filter(|owner| owner.reverse().is_some())
-    else {
-        return Ok(None);
-    };
-    let provenance = Some(owner.provenance());
-    let typed = |start: Reg,
-                 value_type: &SolveValueType,
-                 read: &mut dyn FnMut(Reg) -> Result<f64, EvalSolveError>|
-     -> Result<TypedValue, EvalSolveError> {
-        let elements = (0..value_type.scalar_count() as usize)
-            .map(|offset| {
-                pure_call_execution::read_input_element(start, offset, value_type, &mut &mut *read)
-                    .map_err(|error| error.with_source_span(provenance))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        TypedValue::construct(value_type.clone(), elements)
-            .map_err(|error| invalid_row(error.to_string()))
-    };
-    let mut arguments = Vec::with_capacity(input_starts.len() + cotangents.len());
-    for (&start, value_type) in input_starts.iter().zip(site.inputs()) {
-        arguments.push(typed(start, value_type, &mut read)?);
-    }
-    for (output, cotangent) in site.outputs().iter().zip(cotangents) {
-        if !output.carries_tangent() {
-            continue;
-        }
-        let values = cotangent
-            .as_deref()
-            .ok_or_else(|| invalid_row("reverse call is missing an output cotangent"))?;
-        arguments.push(typed(0, output.value_type(), &mut |r| {
-            Ok(values[r as usize])
-        })?);
-    }
-    let results = typed_program::eval_pure_call_reverse(table, owner.id(), &arguments)
-        .map_err(EvalSolveError::from)?;
-    let mut flattened = Vec::new();
-    for value in results.iter().skip(site.outputs().len()) {
-        for &element in value.elements() {
-            flattened.push(
-                checked_scalar_payload_value(element)
-                    .map_err(|error| error.with_source_span(provenance))?,
-            );
-        }
-    }
-    Ok(Some(flattened))
 }
 
 /// The typed signature of one pure-call site.

@@ -334,8 +334,8 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
     }
 
     /// The forward sweep: issue the primal operation again.
-    // SPEC_0021: Exception - exhaustive replay over the admitted operations;
-    // one arm per operation keeps the admitted vocabulary auditable in one place.
+    // One arm per operation keeps the admitted vocabulary auditable in one place.
+    // SPEC_0021: Exception - exhaustive replay over the admitted operations.
     #[allow(clippy::too_many_lines)]
     fn replay(
         &mut self,
@@ -518,8 +518,8 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
     }
 
     /// The backward sweep for one operation.
-    // SPEC_0021: Exception - exhaustive pullback over the admitted operations;
-    // each arm states one adjoint rule beside the others.
+    // Each arm states one adjoint rule beside the others.
+    // SPEC_0021: Exception - exhaustive pullback over the admitted operations.
     #[allow(clippy::too_many_lines)]
     fn pull_back(
         &mut self,
