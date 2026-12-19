@@ -36,6 +36,7 @@ mod initial_relation_refresh_owner;
 mod initial_start_priority;
 mod initialization_array_parameter_call;
 mod initialization_parameter_conditionals;
+mod library_assertion_models;
 mod model_jacobian_product;
 mod multi_clock_when;
 mod multi_output_truncated_receivers;

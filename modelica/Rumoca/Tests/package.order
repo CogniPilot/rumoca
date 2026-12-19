@@ -6,6 +6,7 @@ LinearAlgebraTests
 MathUtilitiesTests
 DifferentialEquationTests
 PackedLinearAlgebraTests
+SparseLinearAlgebraTests
 LieGroupsTests
 LieGroupTests
 JacobianRuleTests

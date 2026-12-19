@@ -1,0 +1,14 @@
+UsersGuide
+isValid
+entryColumns
+toDense
+fromDense
+mulVec
+mulTransposeVec
+symmetricMulVec
+mulDense
+transpose
+assemblyMap
+assemble
+Cholesky
+Examples

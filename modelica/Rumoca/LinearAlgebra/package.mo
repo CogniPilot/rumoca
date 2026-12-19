@@ -12,6 +12,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <tr><td>Covariance correction</td><td><a href=\"modelica://Rumoca.LinearAlgebra.josephUpdate\">josephUpdate</a></td></tr>
 <tr><td>Covariance coordinate change</td><td><a href=\"modelica://Rumoca.LinearAlgebra.transformCovariance\">transformCovariance</a></td></tr>
 <tr><td>Factor from noise-factor columns</td><td><a href=\"modelica://Rumoca.LinearAlgebra.covarianceRoot\">covarianceRoot</a></td></tr>
+<tr><td>Sparse matrix on a fixed pattern</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Sparse\">Sparse</a></td></tr>
 </table>
 <h4>Example</h4>
 <p>With <code>Real solution[2,1]</code> and <code>Boolean accepted</code>, this
