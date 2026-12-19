@@ -3,9 +3,9 @@
 use super::*;
 
 pub(super) fn has_shared_conditional_owner(rows: &[Vec<LinearOp>]) -> bool {
-    rows.iter().flatten().any(|operation| {
-        matches!(operation, LinearOp::FunctionConditional { program, .. } if program.owner.is_some())
-    })
+    rows.iter()
+        .flatten()
+        .any(LinearOp::shares_conditional_owner)
 }
 
 impl CompiledResidualRows {

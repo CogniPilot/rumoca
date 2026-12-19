@@ -79,7 +79,7 @@ use rumoca_ir_solve::{
 };
 pub(crate) use support::non_causal_linear_op;
 use support::*;
-pub use target_value_plan::PreparedTargetValuePlan;
+pub use target_value_plan::{PreparedTargetValuePlan, SharedTargetValueBlock};
 pub use torn_sweep::{PreparedTornSweep, TornSweepComposite, TornSweepStatus};
 
 /// Reusable evaluator for one Solve-IR row block.
