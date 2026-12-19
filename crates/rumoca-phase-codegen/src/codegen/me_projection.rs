@@ -19,6 +19,7 @@ mod initial;
 mod lane_render_tests;
 mod manifold;
 mod source;
+mod stored;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -660,7 +661,7 @@ pub(super) fn me_refresh_view(
         mut records,
     } = tables;
     let blocks = records.iter().map(BlockRecord::admission).collect();
-    let keep = place_retained(&mut records);
+    let keep = place_retained(&mut records, &table);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
     let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
     let (init, init_doubles, init_admission) =
@@ -704,6 +705,7 @@ pub(super) fn me_refresh_view(
         keep => minijinja::context! { doubles => keep.0.0, sizes => keep.0.1, flags => keep.1 },
         seed_len => seed_len,
         lane_max => lane_max,
+        stored => records.iter().any(BlockRecord::stored),
         lane_seed => lane_seed,
         variable_scales => variable_scales,
         policy => policy_value(),
@@ -795,14 +797,39 @@ fn arena_doubles(
 /// (`block::grant_retention`): the total (doubles, size indices), zero when
 /// no block keeps one, and the cache key offset of each retaining block.
 /// Only blocks with the Solve degree proof can supply retained storage.
-fn place_retained(records: &mut [BlockRecord]) -> (block::Retained, Vec<usize>) {
-    let storage: Vec<_> = records.iter().map(BlockRecord::retained).collect();
+///
+/// A block of the same factor class as an earlier one
+/// (`BlockRecord::factor_class`) keeps that block's storage instead of its
+/// own: blocks such as the right-hand-side columns of `A * X = B`, solved one
+/// after another, then factor once while the key bits agree.
+fn place_retained(
+    records: &mut [BlockRecord],
+    table: &ProgramTable,
+) -> (block::Retained, Vec<usize>) {
+    let mut leaders: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    let shares: Vec<Option<usize>> = records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let class = record.factor_class(table)?;
+            let leader = *leaders.entry(class).or_insert(index);
+            (leader != index).then_some(leader)
+        })
+        .collect();
+    let storage: Vec<_> = records
+        .iter()
+        .zip(&shares)
+        .map(|(record, share)| share.is_none().then(|| record.retained()).flatten())
+        .collect();
     let (offsets, total) = block::grant_retention(&storage);
     let mut flags = Vec::new();
-    for (record, offset) in records.iter_mut().zip(offsets) {
-        if let Some(offset) = offset {
+    for (index, record) in records.iter_mut().enumerate() {
+        let own = offsets[index];
+        if let Some(offset) = shares[index].map_or(own, |leader| offsets[leader]) {
             record.keep_at(offset);
-            flags.push(offset.1);
+            if own.is_some() {
+                flags.push(offset.1);
+            }
         }
     }
     (total, flags)
