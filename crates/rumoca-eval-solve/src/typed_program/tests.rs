@@ -28,6 +28,7 @@ mod mapped_finite_folds;
 mod number_results;
 mod recursion;
 mod reduction_extrema;
+mod reverse_owner;
 mod runtime_tensors;
 mod scalar_projection;
 mod shared_columns;

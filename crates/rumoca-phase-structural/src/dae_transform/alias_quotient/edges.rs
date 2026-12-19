@@ -97,7 +97,7 @@ fn alias_edge<'dae>(
 const MAX_TERM_DEPTH: usize = 8;
 
 /// Flatten unary signs and additive operators into signed terms, dropping
-/// literal zeros. Returns `false` once more than two terms or a deep tree make
+/// zeros of any shape. Returns `false` once more than two terms or a deep tree make
 /// the residual something other than an alias.
 fn additive_terms<'dae>(
     view: dae::DaeView<'dae>,
@@ -137,8 +137,9 @@ fn additive_terms<'dae>(
             additive_terms(view, lhs, negated, depth + 1, terms)
                 && additive_terms(view, rhs, !negated, depth + 1, terms)
         }
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Real(value)) if *value == 0.0 => true,
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(0)) => true,
+        // A zero of any shape adds nothing: `zeros(3) = a + b` states the
+        // same negation as `0 = a + b` does for scalars.
+        _ if super::is_zero_seed(view, expression) => true,
         _ => {
             terms.push((expression, negated));
             terms.len() <= 2

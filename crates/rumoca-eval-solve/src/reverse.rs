@@ -75,6 +75,9 @@
 //! `derivative_kinks` harness of `suite_template_runtime` pins the generated C
 //! kernel's block Jacobians at the same kinks.
 
+/// A typed pure call's input cotangents from its reverse owner, in one
+/// evaluation.
+pub use crate::typed_program::eval_pure_call_reverse;
 use rumoca_ir_solve::{BinaryOp, LinearOp, Reg, ScalarProgramBlock, UnaryOp};
 
 #[macro_use]

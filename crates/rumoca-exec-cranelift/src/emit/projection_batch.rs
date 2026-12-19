@@ -192,6 +192,12 @@ impl ProjectionBatch {
         }
     }
 
+    /// The issued size of this application's first frame-stack chunk.
+    #[cfg(test)]
+    pub(super) fn first_chunk_cells(&self) -> usize {
+        self.scratch.first_chunk_cells()
+    }
+
     pub(super) fn call(
         &self,
         y: &[f64],
@@ -437,15 +443,20 @@ pub(super) fn compact_placements(
         .collect()
 }
 
-/// The issued frame bound of one projection application: its source rows in
-/// tangent form, which its one native function runs together.
+/// The issued frame bound of one projection application: the rows its one
+/// native function runs, in tangent form, once for each color that issues
+/// them. The shared source block holds every program of the compiled
+/// Jacobian, so bounding all of them per application is quadratic in the
+/// block and reserves cells the function never enters.
 fn application_frame_cells(application: &ProjectionJacobianApplication) -> u64 {
+    let rows = application.source().programs();
     application
-        .source()
-        .programs()
+        .colors()
         .iter()
-        .map(|program| {
-            rumoca_ir_solve::frame_cells_bound(program, rumoca_ir_solve::SolveFrameForm::Tangent)
+        .flat_map(|color| color.outputs().programs())
+        .filter_map(|program| rows.get(program.program()))
+        .map(|row| {
+            rumoca_ir_solve::frame_cells_bound(row, rumoca_ir_solve::SolveFrameForm::Tangent)
         })
         .fold(0, u64::saturating_add)
 }

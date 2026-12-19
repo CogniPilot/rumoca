@@ -13,8 +13,8 @@ use rumoca_ir_ast::AstIndexMap as IndexMap;
 fn no_op_resolve_class_components(
     _tree: &ast::ClassTree,
     class: &ast::ClassDef,
-) -> ast::AstIndexMap<String, ast::Component> {
-    class.components.clone()
+) -> crate::eval_instantiate::ClassComponents {
+    crate::eval_instantiate::ClassComponents::new(class.components.clone())
 }
 
 #[test]

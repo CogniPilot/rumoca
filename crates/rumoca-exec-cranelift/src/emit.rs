@@ -53,7 +53,7 @@ mod status;
 mod tensor_kernel;
 pub(crate) mod typed_program;
 
-use assignment_schedule::schedule_row_kind;
+use assignment_schedule::*;
 pub(crate) use assignment_schedule::{
     CompiledAssignmentSchedule, compile_assignment_schedule,
     compile_assignment_schedule_with_pure_calls, compile_exact_assignment_schedule,
@@ -2128,24 +2128,22 @@ impl CraneliftEmitter {
         seed: Option<usize>,
     ) -> Result<Vec<FuncId>, CompileError> {
         let kind = schedule_row_kind(seed);
-        if !self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)? {
-            return self
-                .compile_assignment_slice(rows, target_y_indices, seed)
-                .map(|function| vec![function]);
-        }
-        // Expanded schedules keep each issued segment's commit boundary.
-        // A small slice keeps several segments in one native call.
-        const SEGMENTS_PER_SLICE: usize = 4;
+        let expanded = self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)?;
+        let segment_limit = assignment_slice_segment_limit(expanded);
+        let mut remaining_rows = rows;
         let mut remaining_targets = target_y_indices;
-        let mut slices = Vec::with_capacity(rows.len().div_ceil(SEGMENTS_PER_SLICE));
-        for rows in rows.chunks(SEGMENTS_PER_SLICE) {
+        let mut slices = Vec::new();
+        while !remaining_rows.is_empty() {
+            let segments = assignment_slice_segments(remaining_rows, segment_limit);
+            let (rows, rest) = remaining_rows.split_at(segments);
             let count = rows
                 .iter()
                 .map(|row| ScalarProgramBlock::program_output_count(row.as_ref()))
                 .sum();
-            let (targets, remaining) = remaining_targets.split_at(count);
+            let (targets, rest_targets) = remaining_targets.split_at(count);
             slices.push(self.compile_assignment_slice(rows, targets, seed)?);
-            remaining_targets = remaining;
+            remaining_rows = rest;
+            remaining_targets = rest_targets;
         }
         Ok(slices)
     }

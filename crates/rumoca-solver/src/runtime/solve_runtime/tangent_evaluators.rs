@@ -64,6 +64,9 @@ pub(super) struct CompiledTornTangent {
     issued: solve::TornTangentSchedule,
     schedule: Rc<dyn CompiledSolveAssignmentSchedule>,
     slots: RefCell<Vec<f64>>,
+    /// The last call ran every row of a schedule that resets its own seeds,
+    /// so the seed slots are zero and the next call need not clear them.
+    seeds_clear: std::cell::Cell<bool>,
 }
 
 /// Each torn block's compiled tangent schedule, aligned with `evaluators`:
@@ -92,6 +95,7 @@ pub(super) fn compiled_torn_tangents(
                 issued,
                 schedule,
                 slots: RefCell::new(Vec::new()),
+                seeds_clear: std::cell::Cell::new(false),
             }))
         })
         .collect()
@@ -113,9 +117,27 @@ impl CompiledTornTangent {
         }
         let mut slots = self.slots.borrow_mut();
         resize_runtime_values(&mut slots, layout.total, 0.0, "torn tangent slots")?;
-        slots[..layout.y].copy_from_slice(y);
-        slots[layout.y..].fill(0.0);
+        match self.issued.point_reads() {
+            Some(reads) => {
+                for read in reads {
+                    slots[read.clone()].copy_from_slice(&y[read.clone()]);
+                }
+            }
+            None => slots[..layout.y].copy_from_slice(y),
+        }
+        // The rows store every coefficient, recovered and reduced slot before
+        // the host reads it, so only the seeds and `progress` must start at
+        // zero, and a complete call left the seeds there.
+        if self.seeds_clear.replace(false) {
+            slots[layout.progress] = 0.0;
+        } else {
+            slots[layout.y..].fill(0.0);
+        }
         let called = self.schedule.call(&mut slots, p, t, tables);
-        rumoca_eval_solve::torn_tangent_schedule_outcome(&self.issued, &slots, called)
+        let outcome =
+            rumoca_eval_solve::torn_tangent_schedule_outcome(&self.issued, &slots, called);
+        self.seeds_clear
+            .set(self.issued.resets_seeds() && matches!(outcome, Ok(Some(_))));
+        outcome
     }
 }

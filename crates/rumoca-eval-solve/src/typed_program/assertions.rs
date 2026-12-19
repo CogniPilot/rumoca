@@ -246,6 +246,12 @@ impl<'model> EvalFrame<'model, '_> {
                     ))?;
                 (directional.outputs(), source)
             }
+            Direction::Reverse => {
+                return Err(invalid_error(
+                    "a reverse owner observes no assertion",
+                    provenance,
+                ));
+            }
         };
         // Construction binds every region result to this exact output index.
         let captures = message_outputs
@@ -256,6 +262,7 @@ impl<'model> EvalFrame<'model, '_> {
                 let source = match self.mode.direction {
                     Direction::Primal => Some(output),
                     Direction::Directional => owner.directional_primal_output_index(output),
+                    Direction::Reverse => None,
                 };
                 source.map(|source| (source, values[offset].clone()))
             })

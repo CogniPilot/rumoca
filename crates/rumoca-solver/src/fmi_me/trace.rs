@@ -141,6 +141,12 @@ pub(super) struct MeTraceRecorder {
     times: Vec<f64>,
     roles: Vec<TraceObservationRole>,
     columns: Vec<Vec<f64>>,
+    /// The newest rows, row by row, not yet copied into `columns`. One row
+    /// touches every column; copying a block of rows touches each column once.
+    staged: Vec<f64>,
+    staged_rows: usize,
+    /// The rows the open block may hold: every column has room for them.
+    staged_room: usize,
     state_count: usize,
     selection: Option<Vec<usize>>,
     source_width: usize,
@@ -170,6 +176,12 @@ impl MeTraceRecorder {
             try_reserve(&mut column, capacity, "trace column samples")?;
             columns.push(column);
         }
+        let mut staged = Vec::new();
+        try_reserve(
+            &mut staged,
+            STAGED_ROWS.saturating_mul(names.len()),
+            "staged trace rows",
+        )?;
         let mut times = Vec::new();
         try_reserve(&mut times, capacity, "trace times")?;
         let mut roles = Vec::new();
@@ -180,6 +192,9 @@ impl MeTraceRecorder {
             times,
             roles,
             columns,
+            staged,
+            staged_rows: 0,
+            staged_room: 0,
             state_count,
             selection,
             source_width,
@@ -202,6 +217,8 @@ impl MeTraceRecorder {
         for column in &mut self.columns {
             column.clear();
         }
+        self.staged.clear();
+        self.staged_rows = 0;
     }
 
     /// Conclude what a row at `(role, time)` would do, *before* the component
@@ -358,15 +375,39 @@ impl MeTraceRecorder {
         let next = self.times.len() + 1;
         reserve_one(&mut self.times, next, "trace times")?;
         reserve_one(&mut self.roles, next, "trace roles")?;
-        for column in &mut self.columns {
-            reserve_one(column, next, "trace column samples")?;
+        if self.staged_rows == 0 {
+            self.open_block(next)?;
         }
         self.times.push(time);
         self.roles.push(role);
-        for (column, value) in self.columns.iter_mut().zip(values) {
-            column.push(*value);
+        self.staged.extend_from_slice(values);
+        self.staged_rows += 1;
+        if self.staged_rows == self.staged_room {
+            self.flush();
         }
         Ok(())
+    }
+
+    /// Make room in every column for the rows of a new block, at least one,
+    /// so that copying the block out cannot fail.
+    fn open_block(&mut self, next: usize) -> Result<(), MeTraceViolation> {
+        let mut room = STAGED_ROWS;
+        for column in &mut self.columns {
+            reserve_one(column, next, "trace column samples")?;
+            room = room.min(column.capacity() - column.len());
+        }
+        self.staged_room = room;
+        Ok(())
+    }
+
+    /// Copy the staged rows into the columns, column by column.
+    fn flush(&mut self) {
+        let width = self.columns.len();
+        for (index, column) in self.columns.iter_mut().enumerate() {
+            column.extend(self.staged.iter().skip(index).step_by(width).copied());
+        }
+        self.staged.clear();
+        self.staged_rows = 0;
     }
 
     fn replace_last(&mut self, role: TraceObservationRole, time: f64, values: &[f64]) {
@@ -375,6 +416,11 @@ impl MeTraceRecorder {
         }
         if let Some(slot) = self.roles.last_mut() {
             *slot = role;
+        }
+        if self.staged_rows > 0 {
+            let last = self.staged.len() - values.len();
+            self.staged[last..].copy_from_slice(values);
+            return;
         }
         for (column, value) in self.columns.iter_mut().zip(values) {
             if let Some(slot) = column.last_mut() {
@@ -387,10 +433,11 @@ impl MeTraceRecorder {
     /// consistently grown recorder can reach this point.
     #[must_use]
     pub(super) fn finish(
-        self,
+        mut self,
         termination: Option<SimTermination>,
         diagnostics: Vec<crate::SimDiagnostic>,
     ) -> SimResult {
+        self.flush();
         SimResult {
             times: self.times,
             names: self.names,
@@ -404,6 +451,9 @@ impl MeTraceRecorder {
         }
     }
 }
+
+/// The rows staged before they are copied into the columns.
+const STAGED_ROWS: usize = 32;
 
 fn try_reserve<T>(
     values: &mut Vec<T>,
@@ -449,6 +499,12 @@ mod tests {
         .expect("fixture channels are unique")
     }
 
+    /// The columns with every retained row copied in.
+    fn columns(trace: &mut MeTraceRecorder) -> &[Vec<f64>] {
+        trace.flush();
+        &trace.columns
+    }
+
     fn record(
         trace: &mut MeTraceRecorder,
         role: TraceObservationRole,
@@ -486,7 +542,7 @@ mod tests {
             );
         }
         assert_eq!(trace.times.len(), estimate + 1);
-        for column in &trace.columns {
+        for column in columns(&mut trace) {
             assert_eq!(column.len(), estimate + 1);
             assert!(
                 column.capacity() <= estimate + 1 + estimate / 8,
@@ -495,6 +551,38 @@ mod tests {
                 column.len()
             );
         }
+    }
+
+    /// Rows reach the published columns in order whether a block fills, is
+    /// cut short by the reserved estimate, or has its last row replaced.
+    #[test]
+    fn staged_rows_are_published_in_order_across_blocks() {
+        let rows = 2 * STAGED_ROWS + 5;
+        let mut trace = MeTraceRecorder::new(
+            vec!["a".to_string(), "b".to_string()],
+            Vec::new(),
+            0,
+            STAGED_ROWS + 3,
+            None,
+            2,
+        )
+        .expect("fixture channels are unique");
+        let mut expected = [Vec::new(), Vec::new()];
+        for step in 0..rows {
+            let time = f64::from(u32::try_from(step).unwrap());
+            // An event-left row at each block's edge, then its settled row.
+            if step % STAGED_ROWS < 2 {
+                let left = TraceObservationRole::EventLeft;
+                assert!(record(&mut trace, left, time, [-1.0, -1.0]).unwrap());
+            }
+            let settled = TraceObservationRole::Settled;
+            assert!(record(&mut trace, settled, time, [time, 2.0 * time]).unwrap());
+            expected[0].push(time);
+            expected[1].push(2.0 * time);
+        }
+        let result = trace.finish(None, Vec::new());
+        assert_eq!(result.times, expected[0]);
+        assert_eq!(result.data, expected);
     }
 
     #[test]
@@ -548,7 +636,7 @@ mod tests {
         assert!(record(&mut trace, TraceObservationRole::Nominal, 0.5, [1.0, 1.0]).unwrap());
         assert!(record(&mut trace, TraceObservationRole::Settled, 0.5, [2.0, 2.0]).unwrap());
         assert_eq!(trace.times, vec![0.5]);
-        assert_eq!(trace.columns, vec![vec![2.0], vec![2.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![2.0], vec![2.0]]);
         assert_eq!(trace.roles, vec![TraceObservationRole::Settled]);
     }
 
@@ -557,7 +645,7 @@ mod tests {
         let mut trace = recorder();
         record(&mut trace, TraceObservationRole::Settled, 0.5, [2.0, 2.0]).unwrap();
         assert!(!record(&mut trace, TraceObservationRole::EventLeft, 0.5, [1.0, 1.0]).unwrap());
-        assert_eq!(trace.columns, vec![vec![2.0], vec![2.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![2.0], vec![2.0]]);
     }
 
     #[test]
@@ -609,7 +697,7 @@ mod tests {
             "SPEC_0050 requires suppression without reevaluation"
         );
         assert_eq!(trace.times.len(), 1);
-        assert_eq!(trace.columns, vec![vec![1.0], vec![1.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![1.0], vec![1.0]]);
     }
 
     #[test]
@@ -617,7 +705,7 @@ mod tests {
         let mut trace = recorder();
         record(&mut trace, TraceObservationRole::Nominal, 0.5, [1.0, 1.0]).unwrap();
         assert!(!record(&mut trace, TraceObservationRole::Nominal, 0.5, [1.5, 1.5]).unwrap());
-        assert_eq!(trace.columns, vec![vec![1.0], vec![1.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![1.0], vec![1.0]]);
     }
 
     #[test]
@@ -634,7 +722,7 @@ mod tests {
             .expect("a proven same-instant regression is suppressed")
         );
         assert_eq!(trace.times, vec![0.5]);
-        assert_eq!(trace.columns, vec![vec![2.0], vec![2.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![2.0], vec![2.0]]);
     }
 
     #[test]
@@ -683,7 +771,7 @@ mod tests {
         .unwrap();
         assert!(trace.times.windows(2).all(|pair| pair[0] <= pair[1]));
         assert_eq!(trace.times, vec![left, event]);
-        assert_eq!(trace.columns[0], vec![0.0, 24.0]);
+        assert_eq!(columns(&mut trace)[0], vec![0.0, 24.0]);
     }
 
     /// Exactly the three SPEC_0050 cases, and nothing else.
@@ -734,8 +822,8 @@ mod tests {
         .unwrap();
         trace.clear();
         assert!(trace.times.is_empty());
-        assert_eq!(trace.columns.len(), 2);
-        assert!(trace.columns.iter().all(Vec::is_empty));
+        assert_eq!(columns(&mut trace).len(), 2);
+        assert!(columns(&mut trace).iter().all(Vec::is_empty));
         assert_eq!(trace.last_time(), None);
         record(
             &mut trace,
@@ -745,7 +833,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(trace.times, vec![5.0]);
-        assert_eq!(trace.columns, vec![vec![3.0], vec![4.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![3.0], vec![4.0]]);
     }
 
     #[test]
@@ -761,7 +849,7 @@ mod tests {
         // And the settled replacement still recognises it as one coordinate.
         assert!(record(&mut trace, TraceObservationRole::Settled, -0.0, [7.0, 7.0]).unwrap());
         assert_eq!(trace.times, vec![0.0]);
-        assert_eq!(trace.columns, vec![vec![7.0], vec![7.0]]);
+        assert_eq!(columns(&mut trace), vec![vec![7.0], vec![7.0]]);
     }
 
     #[test]
