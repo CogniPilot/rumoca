@@ -10,13 +10,13 @@
 //! place, forwarded, updated in place, unread constants) get no storage, and
 //! scalars are C locals.
 //!
-//! References are counted conservatively, as the storage decisions beside
-//! this module count them: every number in an operation's serialized form,
-//! outside its slot, owner and nested programs, counts as a reference to the
-//! register with that index. Over-reporting only lengthens intervals.
+//! An operation references exactly the registers its closed visitors name,
+//! read or written ([`SolveOperation::visit_input_registers`],
+//! [`SolveOperation::visit_output_registers`]); a nested program numbers its
+//! own registers.
 
-use serde_json::Value;
-
+use super::super::super::{SolveOperation, TypedProgram, conditional_regions};
+use super::super::storage::ReadState;
 use super::{SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep};
 
 /// The pools of an owner, and the pool of each register of each of its
@@ -26,8 +26,9 @@ pub(super) struct Allocation {
     pub programs: Box<[SolvePooledProgram]>,
 }
 
-/// Assign the array registers of the serialized owner `owner` to pools.
-pub(super) fn allocate(owner: &Value) -> Result<Allocation, String> {
+/// Assign the array registers of `owner` and of every program nested in it
+/// to pools.
+pub(super) fn allocate(owner: &TypedProgram) -> Result<Allocation, String> {
     let mut walk = Walk::default();
     walk.collect(owner, Vec::new(), &[])?;
     let Walk {
@@ -36,7 +37,7 @@ pub(super) fn allocate(owner: &Value) -> Result<Allocation, String> {
         ..
     } = walk;
     demands.sort_by_key(|demand| (demand.first, demand.last));
-    let mut pools: Vec<(PoolKey, usize)> = Vec::new();
+    let mut pools: Vec<(SolveFramePool, usize)> = Vec::new();
     for demand in demands {
         let pool = pools
             .iter()
@@ -53,49 +54,22 @@ pub(super) fn allocate(owner: &Value) -> Result<Allocation, String> {
             *entry = Some(pool);
         }
     }
-    let pools = pools
-        .into_iter()
-        .map(|(key, _)| key.pool())
-        .collect::<Result<_, _>>()?;
     Ok(Allocation {
-        pools,
+        pools: pools.into_iter().map(|(pool, _)| pool).collect(),
         programs: programs.into_boxed_slice(),
     })
 }
 
-/// What two registers must agree in to share a pool: the serialized scalar
-/// type and element count.
-#[derive(Clone, PartialEq)]
-struct PoolKey {
-    scalar: Value,
-    scalar_count: Value,
-}
-
-impl PoolKey {
-    fn pool(self) -> Result<SolveFramePool, String> {
-        let scalar =
-            serde_json::from_value(self.scalar).map_err(|error| format!("frame pools: {error}"))?;
-        let scalar_count = self
-            .scalar_count
-            .as_u64()
-            .and_then(|count| u32::try_from(count).ok())
-            .ok_or("frame pools: a pooled register has no element count")?;
-        Ok(SolveFramePool {
-            scalar,
-            scalar_count,
-        })
-    }
-}
-
 /// One array register's storage demand within an owner: its program (an
 /// index into the walk's programs), its id, its live interval in the owner's
-/// depth-first operation order, and its storage key.
+/// depth-first operation order, and the pool it needs: two registers share
+/// only when their scalar type and element count agree.
 struct Demand {
     program: usize,
     register: usize,
     first: usize,
     last: usize,
-    key: PoolKey,
+    key: SolveFramePool,
 }
 
 #[derive(Default)]
@@ -112,39 +86,39 @@ impl Walk {
     /// storage (the fold's issued `fold_homes`) and need none of their own.
     fn collect(
         &mut self,
-        program: &Value,
+        program: &TypedProgram,
         path: Vec<SolveRegionStep>,
         homed: &[usize],
     ) -> Result<(), String> {
-        let Some(register_types) = program.get("register_types").and_then(Value::as_array) else {
-            return Ok(());
-        };
-        let mut pooled = pooled_registers(program, register_types);
+        let layout = program.print_layout()?;
+        let storage = &layout.storage_layout;
+        let register_types = program.register_types();
+        let mut pooled = pooled_registers(program, &layout.alias_of, storage);
         for &register in homed {
             if let Some(entry) = pooled.get_mut(register) {
                 *entry = false;
             }
         }
-        let root = storage_roots(program, register_types.len());
+        let root = storage_roots(storage.same_as(), register_types.len());
         let mut interval: Vec<Option<(usize, usize)>> = vec![None; register_types.len()];
-        let operations = program.get("operations").and_then(Value::as_array);
-        for (index, issued) in operations.into_iter().flatten().enumerate() {
+        for (index, issued) in program.operations().iter().enumerate() {
             let start = self.clock;
             self.clock += 1;
-            let operation = &issued["operation"];
-            let mut nested = Vec::new();
-            nested_programs(operation, &mut Vec::new(), &mut nested);
-            let homes = fold_homes(program, index);
-            for (place, child) in nested {
+            let operation = issued.operation();
+            let homes = storage.fold_home_registers(index);
+            for (region, child) in nested_programs(operation)? {
+                let homed = transition_homes(region, &homes);
                 let mut path = path.clone();
-                let step = region_step(index, &place)?;
-                let homed = transition_homes(&step, &homes);
-                path.push(step);
+                path.push(SolveRegionStep {
+                    operation: index,
+                    region,
+                });
                 self.collect(child, path, homed)?;
             }
             let end = self.clock.max(start + 1) - 1;
             let mut referenced = Vec::new();
-            operation_registers(operation, &mut referenced);
+            operation.visit_input_registers(|register| referenced.push(register.index()));
+            operation.visit_output_registers(|register| referenced.push(register.index()));
             for register in referenced.into_iter().filter(|id| *id < root.len()) {
                 let slot = &mut interval[resolve(&root, register)];
                 *slot = Some(match *slot {
@@ -160,14 +134,15 @@ impl Walk {
         });
         for (register, span) in interval.iter().enumerate() {
             if let (true, Some((first, last))) = (pooled[register], span) {
+                let value_type = &register_types[register];
                 self.demands.push(Demand {
                     program: program_index,
                     register,
                     first: *first,
                     last: *last,
-                    key: PoolKey {
-                        scalar: register_types[register]["scalar"].clone(),
-                        scalar_count: register_types[register]["scalar_count"].clone(),
+                    key: SolveFramePool {
+                        scalar: value_type.element_type(),
+                        scalar_count: value_type.scalar_count(),
                     },
                 });
             }
@@ -179,65 +154,45 @@ impl Walk {
 /// Per register of `program`: whether it needs frame storage of its own. An
 /// array does, unless it is served elsewhere (read in place, forwarded,
 /// updated in place) or is a constant nothing reads.
-fn pooled_registers(program: &Value, register_types: &[Value]) -> Vec<bool> {
-    let layout = &program["storage_layout"];
-    let served = |table: &Value, register: usize| {
-        table
-            .get(register)
-            .is_some_and(|entry| !entry.is_null() && *entry != false)
-    };
-    register_types
+fn pooled_registers(
+    program: &TypedProgram,
+    alias_of: &[Option<usize>],
+    storage: &super::super::storage::StorageLayout,
+) -> Vec<bool> {
+    let served =
+        |table: &[Option<usize>], register: usize| table.get(register).is_some_and(Option::is_some);
+    program
+        .register_types()
         .iter()
         .enumerate()
         .map(|(register, value_type)| {
-            value_type["scalar_count"].as_u64().unwrap_or(0) > 1
-                && ![
-                    &program["alias_of"],
-                    &layout["forward_to"],
-                    &layout["same_as"],
-                ]
-                .iter()
-                .any(|table| served(table, register))
-                && layout["unread"].get(register) != Some(&Value::from("dead"))
+            value_type.scalar_count() > 1
+                && ![alias_of, storage.forward_to(), storage.same_as()]
+                    .iter()
+                    .any(|table| served(table, register))
+                && storage.unread().get(register) != Some(&ReadState::Dead)
         })
         .collect()
 }
 
-/// The homed registers a nested program at `step` receives: only a fold's
+/// The homed registers a nested program in `region` receives: only a fold's
 /// own transition keeps its carries' homes.
-fn transition_homes<'h>(step: &SolveRegionStep, homes: &'h [usize]) -> &'h [usize] {
-    if step.region == SolveRegionField::Transition {
+fn transition_homes(region: SolveRegionField, homes: &[usize]) -> &[usize] {
+    if region == SolveRegionField::Transition {
         homes
     } else {
         &[]
     }
 }
 
-/// The transition registers the fold at `operation` of `program` keeps in
-/// its carries' own storage (its issued `fold_homes`).
-fn fold_homes(program: &Value, operation: usize) -> Vec<usize> {
-    program["storage_layout"]["fold_homes"]
-        .get(operation)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|home| home.get("registers").and_then(Value::as_array))
-        .flatten()
-        .filter_map(|register| register.as_u64().and_then(|id| usize::try_from(id).ok()))
-        .collect()
-}
-
-/// Per register of `program`: the register whose storage it names. An
+/// Per register of a program: the register whose storage it names. An
 /// in-place update's destination names its aggregate's; every other register
 /// names its own.
-fn storage_roots(program: &Value, registers: usize) -> Vec<usize> {
+fn storage_roots(same_as: &[Option<usize>], registers: usize) -> Vec<usize> {
     let mut root: Vec<usize> = (0..registers).collect();
-    let shared = program["storage_layout"]
-        .get("same_as")
-        .and_then(Value::as_array);
-    for (register, aggregate) in shared.into_iter().flatten().enumerate() {
-        if let Some(aggregate) = aggregate.as_u64().and_then(|id| usize::try_from(id).ok()) {
-            root[register] = aggregate;
+    for (register, aggregate) in same_as.iter().enumerate() {
+        if let (Some(aggregate), Some(entry)) = (aggregate, root.get_mut(register)) {
+            *entry = *aggregate;
         }
     }
     root
@@ -251,67 +206,47 @@ fn resolve(root: &[usize], mut register: usize) -> usize {
     register
 }
 
-/// The step to a program found at `place` below operation `operation`: the
-/// body of one of the regions an operation holds.
-fn region_step(operation: usize, place: &[String]) -> Result<SolveRegionStep, String> {
-    let region = match place {
-        [fields @ .., body] if body == "body" => SolveRegionField::at(fields),
-        _ => None,
-    };
-    region
-        .map(|region| SolveRegionStep { operation, region })
-        .ok_or_else(|| format!("frame pools: a nested program at an unknown place {place:?}"))
-}
-
-/// The programs nested in an operation, each with the fields that lead to it.
-fn nested_programs<'v>(
-    value: &'v Value,
-    place: &mut Vec<String>,
-    found: &mut Vec<(Vec<String>, &'v Value)>,
-) {
-    if value.get("operations").is_some() {
-        found.push((place.clone(), value));
-        return;
-    }
-    match value {
-        Value::Object(fields) => {
-            for (key, field) in fields {
-                place.push(key.clone());
-                nested_programs(field, place, found);
-                place.pop();
-            }
+/// The programs nested in `operation`, each with its region, in the order the
+/// operation lists them. An operation whose regions a frame cannot name
+/// (an assigned conditional) is refused.
+fn nested_programs(
+    operation: &SolveOperation,
+) -> Result<Vec<(SolveRegionField, &TypedProgram)>, String> {
+    Ok(match operation {
+        SolveOperation::Conditional {
+            if_true,
+            else_ifs,
+            otherwise,
+            ..
+        } => {
+            let fields = std::iter::once(SolveRegionField::IfTrue)
+                .chain((0u32..).zip(else_ifs.iter()).flat_map(|(arm, _)| {
+                    [
+                        SolveRegionField::ElseIfGuard(arm),
+                        SolveRegionField::ElseIfBody(arm),
+                    ]
+                }))
+                .chain(std::iter::once(SolveRegionField::Otherwise));
+            fields
+                .zip(conditional_regions(if_true, else_ifs, otherwise))
+                .map(|(field, region)| (field, region.body()))
+                .collect()
         }
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                place.push(index.to_string());
-                nested_programs(item, place, found);
-                place.pop();
-            }
+        SolveOperation::Map { body, .. } => vec![(SolveRegionField::Body, body.body())],
+        SolveOperation::Fold {
+            transition,
+            continuation,
+            ..
+        } => std::iter::once((SolveRegionField::Transition, transition.body()))
+            .chain(
+                continuation
+                    .iter()
+                    .map(|region| (SolveRegionField::Continuation, region.body())),
+            )
+            .collect(),
+        SolveOperation::AssignedConditional { .. } => {
+            return Err("frame pools: an assigned conditional's regions have no frame".to_owned());
         }
-        _ => {}
-    }
-}
-
-/// Every number an operation names outside its slot and owner, nested
-/// programs excluded: its registers, read or written.
-fn operation_registers(value: &Value, registers: &mut Vec<usize>) {
-    match value {
-        Value::Number(number) => {
-            registers.extend(number.as_u64().and_then(|id| usize::try_from(id).ok()));
-        }
-        Value::Array(items) => items
-            .iter()
-            .for_each(|item| operation_registers(item, registers)),
-        Value::Object(fields) => {
-            if fields.contains_key("operations") {
-                return;
-            }
-            for (key, field) in fields {
-                if !matches!(key.as_str(), "slot" | "owner") {
-                    operation_registers(field, registers);
-                }
-            }
-        }
-        _ => {}
-    }
+        _ => Vec::new(),
+    })
 }
