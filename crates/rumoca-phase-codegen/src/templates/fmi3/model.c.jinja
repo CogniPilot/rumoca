@@ -9,15 +9,6 @@
 {%- from "fmi-state-serialization.jinja" import codec as state_codec %}
 {%- set portable_state = fmi_portable_state | default(false) %}
 #include "model.h"
-{% if fmi_constant_parameters|default([])|length > 0 -%}
-#ifdef RMC_CUDA_NUMERIC_LANE
-/* The original FMI storage remains addressable. Numerical kernels may read
-   Modelica constants directly from this single copy for the entire ensemble. */
-const double rmc_constant_parameters[{{ fmi_constant_parameters|length }}] = {
-{% for value in fmi_constant_parameters %}{{ "    " if loop.index0 % 8 == 0 else " " }}{{ value }},{{ "\n" if loop.index0 % 8 == 7 or loop.last else "" }}{% endfor -%}
-};
-#endif
-{% endif -%}
 /* FMI 3 has no allocator callbacks; the same request/text owner uses libc. */
 static inline void* rmc_instance_allocate(const ModelInstance* m, size_t count, size_t size) {
     (void)m;
@@ -45,12 +36,7 @@ static void initialize_values(ModelInstance* m) {
     m->time = 0.0;{% if dae %}
     m->rmc_dae_mode = false; m->rmc_dae_switch = 0.0;{% endif %}
 }
-#ifdef RMC_CUDA_NUMERIC_LANE
-/* cuda_step rejects host callbacks before entering the numeric component. */
-#define RMC_EMIT_LOG(m, status, category, message) ((void)sizeof(m), (void)sizeof(message))
-#else
 #define RMC_EMIT_LOG(m, status, category, message) do { if ((m)->logger) (m)->logger((m)->environment, (status), (category), (message)); } while (0)
-#endif
 {% if fmi.assertions and (solve.events.actions | rejectattr("kind", "equalto", "Warning") | list | length > 0) %}
 static void log_assertion(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m, fmi3Error, "assertion", message); }
 {% endif %}

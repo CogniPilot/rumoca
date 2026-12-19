@@ -218,7 +218,9 @@ impl SolveTemplateRenderer {
         let component = component
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        let device_arithmetic = component
+        // An FMU's C sources carry no device instruction sequence: a table
+        // that holds one is refused here (SPEC_0057).
+        component
             .admit_device_arithmetic()
             .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
@@ -237,8 +239,6 @@ impl SolveTemplateRenderer {
         let me_refresh = refresh.value;
         let fmi_tangents = tangents.value;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
-        let ordered_lane_stages = pure_calls
-            .ordered_lane_stages_value(component.pure_calls(), component.device_arithmetic())?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -255,8 +255,6 @@ impl SolveTemplateRenderer {
             solve::SolveRealFormat::Binary32 => 32,
             solve::SolveRealFormat::Binary64 => 64,
         };
-        let (constant_parameters, constant_parameter_index) =
-            super::fmi_constant_parameters::view(&component);
         let workspace = component
             .workspace(
                 refresh.assignment_registers,
@@ -268,14 +266,10 @@ impl SolveTemplateRenderer {
         let fmi_workspace = Value::from_serialize(&workspace);
         let assignment_registers_local =
             component.keeps_scalar_registers_local(refresh.assignment_registers);
-        let lane_frame_bytes = pure_calls
-            .lane_frame_bytes(component.pure_calls(), &specialized_frames)
-            .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
         let (event_regions, event_workspace) =
             super::event_conditional_regions::event_values(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
         let typed_literal_owners = pure_calls.typed_literal_owners_value();
-        let packed_gather_stages = super::packed_substitution::device_gather_stages(&component);
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
@@ -286,12 +280,7 @@ impl SolveTemplateRenderer {
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
-            fmi_device_arithmetic_ptx => device_arithmetic == solve::SolveDeviceArithmetic::NvptxF32,
-            fmi_constant_parameters => constant_parameters,
-            fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
-            typed_ordered_lane_stages => ordered_lane_stages,
-            typed_packed_gather_stages => packed_gather_stages,
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),
@@ -299,7 +288,6 @@ impl SolveTemplateRenderer {
             typed_literal_owners => typed_literal_owners,
             fmi_workspace => fmi_workspace,
             fmi_assignment_registers_local => assignment_registers_local,
-            typed_lane_frame_bytes => lane_frame_bytes,
             fmi_event_regions => event_regions,
             fmi_event_workspace => event_workspace,
             fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(fixed_booleans.clone()),

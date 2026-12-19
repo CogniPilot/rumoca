@@ -1416,17 +1416,15 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
 }
 
 /// Native bodies whose external declarations the target prints itself: the
-/// FMI C projection admits both catalogs (its typed admission then checks the
-/// selected device arithmetic); another target admits them only with the
-/// NVIDIA device arithmetic, whose printer has a form for each.
+/// FMI C projection prints fused multiply-add; a device target with the
+/// NVIDIA device arithmetic prints both catalogs (SPEC_0057).
 fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
     let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
     });
-    let fmi = manifest.ir == TargetTemplateIr::Fmi;
     AdmittedNativeBodies {
-        fused_multiply_add: fmi || nvptx,
-        ptx: fmi || nvptx,
+        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx,
+        ptx: nvptx,
     }
 }
 
@@ -1458,9 +1456,14 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     }
     if manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
-    }) && !matches!(manifest.call_precision, Some(CallPrecision::F32))
+    }) && (manifest.ir != TargetTemplateIr::Solve
+        || !matches!(manifest.call_precision, Some(CallPrecision::F32)))
     {
-        bail!("device_arithmetic = \"nvptx-f32\" requires call_precision = \"f32\"");
+        // An FMU's C sources are compiled by its importer's C compiler, which
+        // has no device instruction sequence (SPEC_0057).
+        bail!(
+            "device_arithmetic = \"nvptx-f32\" requires ir = \"solve\" and call_precision = \"f32\""
+        );
     }
     Ok(())
 }
