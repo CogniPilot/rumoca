@@ -30,6 +30,7 @@ pub(super) fn validate_structured_families(
     model_values: &ShapeEnvironment,
 ) -> Result<HashSet<usize>, ToDaeError> {
     let mut covered = HashSet::new();
+    let mut scopes = BinderScopes::over(model_values);
     let equation_count = partition.equations.len();
     for (index, family) in partition.families.iter().enumerate() {
         if partition.excluded.contains(&index) {
@@ -96,7 +97,7 @@ pub(super) fn validate_structured_families(
                 expression_roles,
                 states,
                 record_array_fields,
-                model_values,
+                &mut scopes,
             )?,
             None => family
                 .materialized_rows()
@@ -239,7 +240,7 @@ fn represented_template_rows(
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
     record_array_fields: &RecordArrayFieldPlans,
-    model_values: &ShapeEnvironment,
+    scopes: &mut BinderScopes,
 ) -> Result<usize, ToDaeError> {
     if template.body.len() != family.equations_per_point {
         return Err(ToDaeError::unsupported_flat(
@@ -254,8 +255,9 @@ fn represented_template_rows(
         .iter()
         .map(|binder| VarName::new(&binder.display_name))
         .collect::<HashSet<_>>();
-    let scoped_values =
-        super::super::affine_slices::scoped_shapes(model_values, &family.domain, family.span)?;
+    let mut scope = scopes.scope();
+    super::super::affine_slices::bind_domain(&mut scope, &family.domain, family.span)?;
+    let scoped_values = scope.shapes();
     for body in &template.body {
         validate_expression_scoped_with_record_array_fields(
             body,
@@ -263,9 +265,10 @@ fn represented_template_rows(
             states,
             &binders,
             record_array_fields,
-            &scoped_values,
+            scoped_values,
         )?;
     }
+    drop(scope);
     match template.scalar_view {
         rumoca_core::ComprehensionScalarView::BinderSubstitution => {
             checked_materialized_rows(family, domain_count)

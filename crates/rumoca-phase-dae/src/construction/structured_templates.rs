@@ -111,6 +111,7 @@ fn select(
     shapes: &FunctionShapeAnalysis,
 ) -> Vec<bool> {
     let mut effects = CallEffects::default();
+    let mut scopes = BinderScopes::over(shapes.model_values());
     families
         .iter()
         .map(|family| {
@@ -120,14 +121,14 @@ fn select(
             let Some(template) = &family.template else {
                 return false;
             };
-            let Ok(scoped) =
-                affine_slices::scoped_shapes(shapes.model_values(), &family.domain, family.span)
-            else {
+            let mut scope = scopes.scope();
+            if affine_slices::bind_domain(&mut scope, &family.domain, family.span).is_err() {
                 return false;
-            };
+            }
+            let scoped = scope.shapes();
             template.body.iter().all(|body| {
-                checked_calls(body, flat, shapes, &scoped, &mut effects)
-                    && (!contains_call(body) || checked_residual_shapes(body, shapes, &scoped))
+                checked_calls(body, flat, shapes, scoped, &mut effects)
+                    && (!contains_call(body) || checked_residual_shapes(body, shapes, scoped))
             })
         })
         .collect()
