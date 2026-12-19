@@ -120,7 +120,7 @@
 {% if slot.storage == "input" %}{% if owned[ns.input] %}{% set ns.owned = ns.owned + [slot.id] %}{% endif %}{% set ns.input = ns.input + 1 %}{% endif -%}
 {% endfor -%}
 {% set sp = namespace(at=[]) %}{% for edit in spans or [] %}{% set sp.at = sp.at + [edit.change.writes[0].producer] %}{% endfor -%}
-{% set p = {"name": p, "last_reads": last_reads, "names": ns.names, "consumed": consumed, "cells": cells.registers if cells else [], "cell_slots": cells.slots if cells else [], "arms": cells.arms if cells else {}, "spans": spans or [], "span_at": sp.at} -%}
+{% set p = {"name": p, "last_reads": last_reads, "names": ns.names, "consumed": consumed, "cells": cells.registers if cells else [], "cell_slots": cells.slots if cells else [], "arms": cells.arms if cells else {}, "folds": cells.folds if cells else {}, "spans": spans or [], "span_at": sp.at} -%}
 {% set ns.input = 0 -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "input" -%}
@@ -133,8 +133,17 @@ let mut {{ p.names[slot.id] }}: &[PassCell<f64>] = &[];
 let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
 {% endif -%}
 {% endfor -%}
+{#- A window product kernel (`print.window_products`) evaluates the views,
+    product and difference it omits at its update; each omitted view keeps
+    its coordinate checks at its own position. -#}
+{% set wp = program.print.window_products|default({}) -%}
+{% set wp_away = wp.omitted_operations|default([]) -%}
 {% for entry in program.operations -%}
-{% if not entry.omitted|default(false) -%}
+{% if entry.omitted|default(false) -%}
+{% elif loop.index0 in wp_away -%}
+{% for check in (wp.checks|default({}))[loop.index0|string]|default([]) %}{{ index(p.name ~ "r" ~ check.index, check.extent) }};
+{% endfor -%}
+{% else -%}
 {{ operation(entry.operation, loop.index0, program, p, ns, ns.owned) }}
 {% endif -%}
 {% endfor -%}
@@ -177,7 +186,7 @@ let {{ pn }}r{{ op.destination }}: {{ scal(ty) }} = {% if op.value.kind.kind == 
 {% if kind == "unary" -%}{% set e = unary(op.operator, el(pn ~ "r" ~ op.operand, types[op.operand]), ty) -%}
 {% elif kind == "binary" -%}{% set e = binary(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs]), ty) -%}
 {% elif kind == "compare" -%}{% set e = compare(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs])) -%}
-{% elif kind == "convert" -%}{% if op.operator == "integer_to_real" %}{% set e = "(" ~ el(pn ~ "r" ~ op.operand, types[op.operand]) ~ " as f64)" %}{% else %}{{ fail("unsupported-feature:rust-ode.typed.convert." ~ op.operator) }}{% endif -%}
+{% elif kind == "convert" -%}{% set x = el(pn ~ "r" ~ op.operand, types[op.operand]) -%}{% if op.operator == "integer_to_real" %}{% set e = "(" ~ x ~ " as f64)" %}{% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] %}{% set e = "{ let v = (" ~ x ~ ")." ~ ("trunc" if op.operator == "real_to_integer_toward_zero" else "floor") ~ "(); if !v.is_finite() || v < -9223372036854775808.0 || v >= 9223372036854775808.0 { return Err(" ~ fault() ~ "); } v as i64 }" %}{% else %}{{ fail("unsupported-feature:rust-ode.typed.convert." ~ op.operator) }}{% endif -%}
 {% elif kind == "scale" -%}{% set e = "(" ~ pn ~ "r" ~ op.aggregate ~ "[k] * " ~ el(pn ~ "r" ~ op.scalar, types[op.scalar], "0") ~ ")" -%}
 {% else -%}{% set a = pn ~ "r" ~ op.aggregate ~ "[k]" %}{% set s = el(pn ~ "r" ~ op.scalar, types[op.scalar], "0") %}{% set e = binary(op.operator, s if op.scalar_on_lhs else a, a if op.scalar_on_lhs else s, ty) -%}
 {% endif -%}
@@ -225,6 +234,12 @@ let {{ pn }}r{{ op.destination }} = [{{ l }}[1] * {{ r }}[2] - {{ l }}[2] * {{ r
 {% set o = {"sum": "add", "product": "multiply", "minimum": "min", "maximum": "max", "all": "and"}[op.operator]|default(none) -%}
 {% if o is none or ot.scalar_count == 0 %}{{ fail("unsupported-feature:rust-ode.typed.reduce." ~ op.operator) }}{% endif -%}
 let {{ pn }}r{{ op.destination }} = { let mut acc = {{ pn }}r{{ op.operand }}[0]; for k in 1..{{ ot.scalar_count }} { let x = {{ pn }}r{{ op.operand }}[k]; acc = {{ binary(o, "acc", "x", ty) }}; } acc };
+{% elif kind == "project_element" -%}
+{#- Solve checked the coordinates; they are zero-based. -#}
+{% set shape = types[op.aggregate].dimensions -%}
+{% set flat = namespace(i=0) -%}
+{% for i in op.indices %}{% set flat.i = flat.i * shape[loop.index0] + i %}{% endfor -%}
+let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ flat.i }}]{% if op.aggregate in p.cells %}.get(){% endif %};
 {% elif kind in ["project_element_dynamic", "update_element"] -%}
 {% set at_ty = types[op.aggregate] -%}
 {% set shape = at_ty.dimensions -%}
@@ -233,6 +248,8 @@ let {{ pn }}i{{ at }} = { let mut idx = 0usize; {% for r in op.indices %}idx = i
 {% elif op.aggregate in p.cells %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}; {{ pn }}r{{ op.destination }}[{{ pn }}i{{ at }}].set({{ el(pn ~ "r" ~ op.value, types[op.value], "0") }});
 {% else %}let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, at_ty, at, ns) }}; {{ pn }}r{{ op.destination }}[{{ pn }}i{{ at }}] = {{ el(pn ~ "r" ~ op.value, types[op.value], "0") }};
 {% endif -%}
+{% elif kind == "update_view" and ((program.print.window_products|default({})).kernels|default({}))[at|string] is defined -%}
+{{ window_product(op, at, program, p, ns, program.print.window_products.kernels[at|string]) }}
 {% elif kind in ["project_view", "update_view"] -%}
 {{ view(op, at, program, p, ns) }}
 {% elif kind == "conditional" -%}
@@ -266,6 +283,31 @@ let ({% for d in op.destinations %}{% if op.unread_outputs|default(none) and op.
 {% else -%}
 {{ fail("unsupported-feature:rust-ode.typed." ~ kind) }}
 {% endif -%}
+{%- endmacro %}
+
+{#- Element offset of cell (0, 0) of a window read in place
+    (`print.window_products`); its coordinate registers are one-based. -#}
+{%- macro window_offset(w, pn) -%}({{ w.origin }}usize{% for s in w.base %} + ({{ pn }}r{{ s.register }} - 1) as usize * {{ s.stride }}{% endfor %}){%- endmacro %}
+
+{#- `M[w] := M[w] ∓ A * B` as one kernel at the update
+    (`print.window_products`): the whole product from the operand windows in
+    place into one temporary, then each destination cell read and written
+    once. Every operand read precedes every write, so an operand window that
+    overlaps the destination cannot change a bit. In a forked pass the
+    destination may be the carry's cells. -#}
+{%- macro window_product(op, at, program, p, ns, k) -%}
+{% set pn = p.name -%}
+{% set real = {"scalar": {"kind": "real"}, "dimensions": []} -%}
+{% set cell = op.aggregate in p.cells -%}
+let mut {{ pn }}w{{ at }} = vec![0.0f64; {{ k.rows * k.columns }}];
+rumoca_typed_window_matmul(&{{ pn }}r{{ k.lhs.aggregate }}[..], [{{ window_offset(k.lhs, pn) }}, {{ k.lhs.row_stride }}, {{ k.lhs.column_stride }}], &{{ pn }}r{{ k.rhs.aggregate }}[..], [{{ window_offset(k.rhs, pn) }}, {{ k.rhs.row_stride }}, {{ k.rhs.column_stride }}], &mut {{ pn }}w{{ at }}[..], {{ k.rows }}, {{ k.inner }}, {{ k.columns }});
+{% if cell %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }};
+{% else %}let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, program.register_types[op.aggregate], at, ns) }};
+{% endif -%}
+{ let o = {{ window_offset(k.target, pn) }}; for i in 0..{{ k.rows }}usize { for j in 0..{{ k.columns }}usize { let c = o + i * {{ k.target.row_stride }} + j * {{ k.target.column_stride }}; let pr = {{ pn }}w{{ at }}[i * {{ k.columns }} + j];
+{% set t = pn ~ "r" ~ op.destination ~ "[c]" ~ (".get()" if cell else "") -%}
+{% set v = binary(k.operator, "pr", t, real) if k.product_on_lhs else binary(k.operator, t, "pr", real) -%}
+{% if cell %}{{ pn }}r{{ op.destination }}[c].set({{ v }});{% else %}{{ pn }}r{{ op.destination }}[c] = {{ v }};{% endif %} } } }
 {%- endmacro %}
 
 {#- project_view / update_view: one nested loop per retained axis, the last
@@ -330,7 +372,7 @@ let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggrega
 {% set pn = p.name -%}
 {% set f = pn ~ "f" ~ at -%}
 {% for init in op.initial -%}
-let mut {{ f }}c{{ loop.index0 }} = {% if init in op.initial[loop.index:] or init in op.captures %}{{ pn }}r{{ init }}{% if types[init].dimensions|length > 0 %}{% if init in ns.borrowed %}.to_vec(){% else %}.clone(){% endif %}{% endif %}{% else %}{{ own(p, init, types[init], at, ns) }}{% endif %};
+let mut {{ f }}c{{ loop.index0 }} = {% if init in p.cells %}{{ pn }}r{{ init }}{% elif init in op.initial[loop.index:] or init in op.captures %}{{ pn }}r{{ init }}{% if types[init].dimensions|length > 0 %}{% if init in ns.borrowed %}.to_vec(){% else %}.clone(){% endif %}{% endif %}{% else %}{{ own(p, init, types[init], at, ns) }}{% endif %};
 {% endfor -%}
 {%- endmacro %}
 
@@ -427,6 +469,9 @@ let {{ pn }}d{{ edit.output }}: (usize, [{{ scal(vty) }}; {{ vty.scalar_count }}
 {%- macro fold(op, at, program, p, ns) -%}
 {% set types = program.register_types -%}
 {% set pn = p.name -%}
+{#- In a forked pass a carry may be the pass's cells: Solve's
+    `SolvePassCells` folds give the cells of the transition and early exit. -#}
+{% set fc = p.folds[at|string]|default([none, none]) -%}
 {% set f = pn ~ "f" ~ at -%}
 {% if op.state_captures|default([])|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.fold_state_captures") }}{% endif -%}
 {{ fold_carries(op, at, program, p, ns) -}}
@@ -438,7 +483,7 @@ let {{ pn }}d{{ edit.output }}: (usize, [{{ scal(vty) }}; {{ vty.scalar_count }}
 {% set carry_in = namespace(exprs=[], refs=[], owned=[], refowned=[]) -%}
 {% for init in op.initial -%}
 {% set carry_in.exprs = carry_in.exprs + [f ~ "c" ~ loop.index0] -%}
-{% set carry_in.owned = carry_in.owned + [true] -%}
+{% set carry_in.owned = carry_in.owned + [init not in p.cells] -%}
 {% if types[init].dimensions|length > 0 %}{% set carry_in.refs = carry_in.refs + ["&" ~ f ~ "c" ~ loop.index0 ~ "[..]"] %}{% set carry_in.refowned = carry_in.refowned + [false] %}{% else %}{% set carry_in.refs = carry_in.refs + [f ~ "c" ~ loop.index0] %}{% set carry_in.refowned = carry_in.refowned + [true] %}{% endif -%}
 {% endfor -%}
 {% set bexprs = namespace(list=[], owned=[]) %}{% for b in binders %}{% set bexprs.list = bexprs.list + [f ~ "b" ~ loop.index0] %}{% set bexprs.owned = bexprs.owned + [true] %}{% endfor -%}
@@ -446,17 +491,17 @@ let {{ pn }}d{{ edit.output }}: (usize, [{{ scal(vty) }}; {{ vty.scalar_count }}
 {% endfor -%}
 {% if op.continuation|default(none) -%}
 let ({{ f }}go,) = {
-{{ body(op.continuation.body, f ~ "k", carry_in.refs + caps.exprs + bexprs.list, carry_in.refowned + caps.owned + bexprs.owned) }}
+{{ body(op.continuation.body, f ~ "k", carry_in.refs + caps.exprs + bexprs.list, carry_in.refowned + caps.owned + bexprs.owned, none, fc[1]) }}
 };
 if !{{ f }}go { break '{{ f }}; }
 {% endif -%}
 let ({% for init in op.initial %}{{ f }}n{{ loop.index0 }}, {% endfor %}) = {
-{{ body(op.transition.body, f ~ "t", carry_in.exprs + caps.exprs + bexprs.list, carry_in.owned + caps.owned + bexprs.owned) }}
+{{ body(op.transition.body, f ~ "t", carry_in.exprs + caps.exprs + bexprs.list, carry_in.owned + caps.owned + bexprs.owned, none, fc[0]) }}
 };
 {% for init in op.initial %}{{ f }}c{{ loop.index0 }} = {{ f }}n{{ loop.index0 }};
 {% endfor -%}
 {% for b in binders %}}{% endfor %}
-{% for d in op.destinations %}let {% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }} = {{ f }}c{{ loop.index0 }};
+{% for d in op.destinations %}let {% if types[d].dimensions|length > 0 and d not in p.cells %}mut {% endif %}{{ pn }}r{{ d }} = {{ f }}c{{ loop.index0 }};
 {% endfor -%}
 {%- endmacro %}
 
@@ -503,17 +548,135 @@ Ok(out)
     element seeded with +0.0 and accumulated in `k` order, the order the C
     target's typed functions use, so the bits agree. -#}
 {%- macro owners(table) -%}
+/// `d := l * r` for row-major `l` (rows x inner) and `r` (inner x cols).
 #[allow(dead_code)]
+#[inline]
 fn rumoca_typed_matmul(l: &[f64], r: &[f64], d: &mut [f64], rows: usize, inner: usize, cols: usize) {
-    for i in 0..rows {
-        for j in 0..cols {
-            let mut s = 0.0f64;
+    rumoca_typed_matmul_kernel(l, inner, r, cols, d, rows, inner, cols)
+}
+
+/// The product kernel, with row `i` of `l` at `l[i * ls..][..inner]` and row
+/// `k` of `r` at `r[k * rs..][..cols]`. Every element is seeded with +0.0 and
+/// adds its products in `k` order, as the C target does, so the bits agree;
+/// a 4 x 8 block of those sums stays in registers.
+#[allow(dead_code, clippy::too_many_arguments)]
+#[inline(always)]
+fn rumoca_typed_matmul_tiles(l: &[f64], ls: usize, r: &[f64], rs: usize, d: &mut [f64], rows: usize, inner: usize, cols: usize) {
+    let lrow = |i: usize| &l[i * ls..i * ls + inner];
+    let rrow = |k: usize| &r[k * rs..k * rs + cols];
+    let d = &mut d[..rows * cols];
+    let rb = rows / 4 * 4;
+    let cb = cols / 8 * 8;
+    for i0 in (0..rb).step_by(4) {
+        let ls4 = [lrow(i0), lrow(i0 + 1), lrow(i0 + 2), lrow(i0 + 3)];
+        for j0 in (0..cb).step_by(8) {
+            let mut acc = [[0.0f64; 8]; 4];
             for k in 0..inner {
-                s += l[i * inner + k] * r[k * cols + j];
+                let rr: &[f64; 8] = rrow(k)[j0..j0 + 8].try_into().unwrap();
+                for ii in 0..4 {
+                    let a = ls4[ii][k];
+                    for jj in 0..8 {
+                        acc[ii][jj] += a * rr[jj];
+                    }
+                }
             }
-            d[i * cols + j] = s;
+            for ii in 0..4 {
+                d[(i0 + ii) * cols + j0..(i0 + ii) * cols + j0 + 8].copy_from_slice(&acc[ii]);
+            }
+        }
+        for i in i0..i0 + 4 {
+            for j in cb..cols {
+                let mut s = 0.0f64;
+                for k in 0..inner {
+                    s += lrow(i)[k] * rrow(k)[j];
+                }
+                d[i * cols + j] = s;
+            }
         }
     }
+    for i in rb..rows {
+        let row = &mut d[i * cols..(i + 1) * cols];
+        row.fill(0.0);
+        for k in 0..inner {
+            let a = lrow(i)[k];
+            let rr = rrow(k);
+            for j in 0..cols {
+                row[j] += a * rr[j];
+            }
+        }
+    }
+}
+
+/// The same loops compiled for AVX2. Rust never fuses a multiply and an add,
+/// so every vector width gives the same bits.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(dead_code, clippy::too_many_arguments)]
+unsafe fn rumoca_typed_matmul_avx2(l: &[f64], ls: usize, r: &[f64], rs: usize, d: &mut [f64], rows: usize, inner: usize, cols: usize) {
+    rumoca_typed_matmul_tiles(l, ls, r, rs, d, rows, inner, cols)
+}
+
+/// The product on the widest vectors this CPU has.
+#[allow(dead_code, clippy::too_many_arguments)]
+#[inline]
+fn rumoca_typed_matmul_kernel(l: &[f64], ls: usize, r: &[f64], rs: usize, d: &mut [f64], rows: usize, inner: usize, cols: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if rows * inner * cols >= 4096 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2, the only feature the function enables.
+        return unsafe { rumoca_typed_matmul_avx2(l, ls, r, rs, d, rows, inner, cols) };
+    }
+    rumoca_typed_matmul_tiles(l, ls, r, rs, d, rows, inner, cols)
+}
+
+/// The cells of a matrix operand read in place: a plain slice, or a forked
+/// pass's view of a carry.
+#[allow(dead_code)]
+trait RumocaRows {
+    fn plain(&self) -> Option<&[f64]>;
+    fn cell(&self, at: usize) -> f64;
+}
+impl RumocaRows for [f64] {
+    fn plain(&self) -> Option<&[f64]> { Some(self) }
+    fn cell(&self, at: usize) -> f64 { self[at] }
+}
+impl RumocaRows for [PassCell<f64>] {
+    fn plain(&self) -> Option<&[f64]> { None }
+    fn cell(&self, at: usize) -> f64 { self[at].get() }
+}
+
+thread_local! {
+    /// Each thread's buffers for packing window operands, reused across calls.
+    static RUMOCA_TYPED_PACK: std::cell::RefCell<(Vec<f64>, Vec<f64>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// `rows` x `width` cells of `m` from `at = [offset, row stride, column
+/// stride]`, packed into adjacent rows of `buf`. Packing only copies values.
+#[allow(dead_code)]
+fn rumoca_typed_pack<M: RumocaRows + ?Sized>(m: &M, at: [usize; 3], rows: usize, width: usize, buf: &mut Vec<f64>) {
+    buf.clear();
+    for i in 0..rows {
+        buf.extend((0..width).map(|j| m.cell(at[0] + i * at[1] + j * at[2])));
+    }
+}
+
+/// `d := l * r` for two windows read in place (`print.window_products`):
+/// each operand is `[offset, row stride, column stride]` into its aggregate.
+/// Windows of adjacent cells in a plain slice feed the kernel directly; any
+/// other is packed first, so the kernel does not walk rows a large
+/// power-of-two stride apart. Either way the bits are the kernel's.
+#[allow(dead_code, clippy::too_many_arguments)]
+fn rumoca_typed_window_matmul<L: RumocaRows + ?Sized, R: RumocaRows + ?Sized>(l: &L, la: [usize; 3], r: &R, ra: [usize; 3], d: &mut [f64], rows: usize, inner: usize, cols: usize) {
+    let adjacent = la[2] == 1 && ra[2] == 1 && (la[1] == inner && ra[1] == cols || rows * inner * cols < 4096);
+    if let (Some(lp), Some(rp), true) = (l.plain(), r.plain(), adjacent) {
+        return rumoca_typed_matmul_kernel(&lp[la[0]..], la[1], &rp[ra[0]..], ra[1], d, rows, inner, cols);
+    }
+    RUMOCA_TYPED_PACK.with(|buffers| {
+        let mut buffers = buffers.borrow_mut();
+        let (pl, pr) = &mut *buffers;
+        rumoca_typed_pack(l, la, rows, inner, pl);
+        rumoca_typed_pack(r, ra, inner, cols, pr);
+        rumoca_typed_matmul_kernel(pl, inner, pr, cols, d, rows, inner, cols)
+    })
 }
 
 /// A carry cell that the passes of one forked fold share.

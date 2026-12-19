@@ -377,45 +377,21 @@ int main(void) {
 }
 "#;
 
-/// rust-ode forks the folds Solve proves independent on Rayon when the host
-/// enables `rayon`, and runs them in order without it. Each fork shape, at
-/// 1, 8 and 15 threads and in order, gives c-ode's bits; the fold with no
-/// shape runs in order, with Solve's reason printed beside it.
-#[test]
-fn rust_ode_forks_proven_folds_on_rayon_bit_identical_to_c_ode() {
-    let source = FORK_SOURCE.replace('N', &FORK_N.to_string());
-    let model = "ForkShapes.Shapes";
+/// Render `model` of `source` to c-ode and rust-ode and refresh it with the
+/// state at 1: rust-ode, run in order and on Rayon at 1, 8 and 15 threads,
+/// gives c-ode's bits for every entry of `y`. Returns the rust-ode module.
+fn rust_ode_gives_c_ode_bits(source: &str, file: &str, model: &str) -> String {
     let work = tempfile::tempdir().expect("work directory");
     let c = work.path().join("c");
     let host = work.path().join("host");
-    let c_files = render_source(&source, "ForkShapes.mo", "c-ode", model).expect("c-ode prints it");
-    let rust_files =
-        render_source(&source, "ForkShapes.mo", "rust-ode", model).expect("rust-ode prints it");
-    let module = &rust_files
+    let c_files = render_source(source, file, "c-ode", model).expect("c-ode prints it");
+    let rust_files = render_source(source, file, "rust-ode", model).expect("rust-ode prints it");
+    let module = rust_files
         .iter()
         .find(|file| file.path.ends_with(".rs"))
         .expect("a rust-ode module")
-        .content;
-    let forks = module
-        .lines()
-        .filter(|line| line.contains("passes as one fork"))
-        .count();
-    let serial: Vec<_> = module
-        .lines()
-        .filter(|line| line.contains("Solve forks this fold"))
-        .collect();
-    assert_eq!(
-        forks, 2,
-        "the elimination and the row writes fork:\n{module}"
-    );
-    assert!(
-        module.contains("pass_cells(") && module.contains("copy_from_slice(&"),
-        "one fork shares carry cells and one writes spans:\n{module}"
-    );
-    assert!(
-        serial.len() == 1 && serial[0].contains("runs in order here: carry 0"),
-        "the Integer flag writes run in order, with their reason: {serial:?}"
-    );
+        .content
+        .clone();
     write(&c_files, &c);
     let header = c_files
         .iter()
@@ -456,9 +432,11 @@ fn rust_ode_forks_proven_folds_on_rayon_bit_identical_to_c_ode() {
     for file in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
         std::fs::copy(fixture.join(file), host.join(file)).unwrap();
     }
-    std::fs::write(host.join("src/generated.rs"), module).unwrap();
+    std::fs::write(host.join("src/generated.rs"), &module).unwrap();
+    // One target directory per model: tests run at once, and each host
+    // builds the same binary from its own module.
     let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(|root| Path::new(&root).join("rumoca-rust-ode-rayon-host"))
+        .map(|root| Path::new(&root).join(format!("rumoca-rust-ode-rayon-host-{model}")))
         .unwrap_or_else(|| work.path().join("host-target"));
     let host_run = |features: &[&str], threads: &str| {
         run(
@@ -473,12 +451,94 @@ fn rust_ode_forks_proven_folds_on_rayon_bit_identical_to_c_ode() {
             "run the rust-ode host",
         )
     };
-    assert_eq!(host_run(&[], "1"), c_bits, "the passes in order");
+    assert_eq!(host_run(&[], "1"), c_bits, "{model}: the passes in order");
     for threads in ["1", "8", "15"] {
         assert_eq!(
             host_run(&["--features", "rayon"], threads),
             c_bits,
-            "the passes on {threads} Rayon threads"
+            "{model}: the passes on {threads} Rayon threads"
         );
     }
+    module
+}
+
+/// rust-ode forks the folds Solve proves independent on Rayon when the host
+/// enables `rayon`, and runs them in order without it. Each fork shape, at
+/// 1, 8 and 15 threads and in order, gives c-ode's bits; the fold with no
+/// shape runs in order, with Solve's reason printed beside it.
+#[test]
+fn rust_ode_forks_proven_folds_on_rayon_bit_identical_to_c_ode() {
+    let source = FORK_SOURCE.replace('N', &FORK_N.to_string());
+    let module = rust_ode_gives_c_ode_bits(&source, "ForkShapes.mo", "ForkShapes.Shapes");
+    let forks = module
+        .lines()
+        .filter(|line| line.contains("passes as one fork"))
+        .count();
+    let serial: Vec<_> = module
+        .lines()
+        .filter(|line| line.contains("Solve forks this fold"))
+        .collect();
+    assert_eq!(
+        forks, 2,
+        "the elimination and the row writes fork:\n{module}"
+    );
+    assert!(
+        module.contains("pass_cells(") && module.contains("copy_from_slice(&"),
+        "one fork shares carry cells and one writes spans:\n{module}"
+    );
+    assert!(
+        serial.len() == 1 && serial[0].contains("runs in order here: carry 0"),
+        "the Integer flag writes run in order, with their reason: {serial:?}"
+    );
+}
+
+/// Matrix products whose sums are as large as what they update, so the
+/// order of each sum shows in the bits. A window update `M[w] := M[w] ∓ A * B`
+/// is one kernel reading its operand windows in place (`print.window_products`):
+/// one large enough for the vector path, with 4 x 8 blocks, an edge column
+/// and remainder rows, its operands packed from rows 48 apart, and one small
+/// enough to read them in place. A plain product goes through the same kernel.
+/// Every element adds its products in `k` order from +0.0, as c-ode does. The
+/// loop's run-time trip count keeps the call a typed owner.
+const PRODUCTS_SOURCE: &str = r#"
+package Products
+  function products
+    input Real x;
+    input Integer n;
+    output Real r[6];
+  protected
+    Real M[48, 48];
+    Real A[13, 7];
+    Real B[7, 11];
+    Real C[13, 11];
+  algorithm
+    M := {{x * sin(i * j) + cos(i + 2 * j) for j in 1:48} for i in 1:48};
+    for t in 0:min(n, 1) loop
+      M[1 + t:21 + t, 30:48] := M[1 + t:21 + t, 30:48] - M[1 + t:21 + t, 1:13] * M[22 + t:34 + t, 30:48];
+      M[40 + t:42 + t, 2:4] := M[1 + t:3 + t, 5:6] * M[7 + t:8 + t, 9:11] + M[40 + t:42 + t, 2:4];
+    end for;
+    A := {{x * cos(i * j) for j in 1:7} for i in 1:13};
+    B := {{sin(i - x * j) for j in 1:11} for i in 1:7};
+    C := A * B;
+    r := {sum(M), M[1, 30], M[21, 48], M[41, 3], sum(C), C[13, 11]};
+  end products;
+  model Model
+    parameter Real gain = 1e-9;
+    parameter Integer n = 1;
+    Real x(start = 1, fixed = true);
+    Real r[6] = products(x, n);
+  equation
+    der(x) = -x + gain * r[1];
+  end Model;
+end Products;
+"#;
+
+#[test]
+fn rust_ode_matrix_products_are_bit_identical_to_c_ode() {
+    let module = rust_ode_gives_c_ode_bits(PRODUCTS_SOURCE, "Products.mo", "Products.Model");
+    assert_eq!(
+        module.matches("rumoca_typed_window_matmul(&").count(),
+        2,
+        "both window updates are kernels:\n{module}"
+    );
 }

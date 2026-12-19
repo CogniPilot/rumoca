@@ -144,6 +144,18 @@
 {%- endfor %}
 {%- elif op.kind == "PureCall" %}
 {{ pure_call(op) }}
+{%- elif op.kind == "TensorConcatenate" and op.lanes == 1 %}
+{#- Each source's row-major block lands at its offset along the axis. #}
+{%- set inner = op.dimensions[op.axis + 1:] | product %}
+{%- set result_axis = op.dimensions[op.axis] %}
+{%- set concat = namespace(offset=0) %}
+{%- for source in op.sources %}
+{%- set block = source.dimensions[op.axis] * inner %}
+{%- for e in range(source.dimensions | product) %}
+    let __r{{ op.dst + (e // block) * result_axis * inner + concat.offset * inner + e % block }}: f64 = __r{{ source.start + e }};
+{%- endfor %}
+{%- set concat.offset = concat.offset + source.dimensions[op.axis] %}
+{%- endfor %}
 {%- elif op.kind == "StoreOutput" %}
     {{ out }}[{{ op.output_index }}] = __r{{ op.src }};
 {%- elif op.kind == "StoreOutputRange" %}
@@ -294,6 +306,18 @@ pub const DEFAULT_P: [f64; P_LEN] = [
     {{ value if value is not none else "f64::NAN" }}{{ "," if not loop.last else "" }}
 {%- endfor %}
 ];
+{% for role in ["Y", "P"] %}
+/// Base slot of the named {{ "variable in `y`" if role == "Y" else "parameter or input in `p`" }}. An array
+/// variable occupies consecutive row-major slots from its base.
+pub fn {{ role | lower }}_slot(name: &str) -> Option<usize> {
+    match name {
+{%- for name, slot in solve.layout.bindings | dictsort %}{% if slot[role] is defined %}
+        {{ name | tojson }} => Some({{ slot[role].index }}),
+{%- endif %}{% endfor %}
+        _ => None,
+    }
+}
+{% endfor %}
 
 /// Compute the parameters defined by other parameters (e.g. a weight matrix
 /// built from scalar parameters) in place, from the base parameters already in

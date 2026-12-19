@@ -20,6 +20,9 @@ pub struct SolvePassCells {
     /// For each two-way conditional a cell passes into, the cells of its
     /// `[if_true, otherwise]` arms, keyed by operation.
     arms: BTreeMap<usize, [SolvePassCells; 2]>,
+    /// For each nested fold a cell passes into as a carry, the cells of its
+    /// `[transition, early exit]` (none without an exit), keyed by operation.
+    folds: BTreeMap<usize, [SolvePassCells; 2]>,
 }
 
 type ArmEdits<'edit> = BTreeMap<usize, [Vec<&'edit FoldEdit>; 2]>;
@@ -172,8 +175,86 @@ impl SolvePassCells {
                 self.arms.insert(at, arms);
                 Ok(())
             }
+            SolveOperation::Fold { .. } => self.fold(program, at, op, traced, reads),
             _ => Err(at),
         }
+    }
+
+    /// Account for the nested fold `op` at `at`, which reads `reads` cells:
+    /// each cell it reads is a distinct initial carry that its transition
+    /// edits in place along that carry's own checked trace and returns, and
+    /// the carry's destination lies on the enclosing trace; its early exit
+    /// only reads them. So the pass's
+    /// cells pass through the nested passes in their order, as a value would.
+    fn fold(
+        &mut self,
+        program: &TypedProgram,
+        at: usize,
+        op: &SolveOperation,
+        traced: &BTreeSet<usize>,
+        reads: usize,
+    ) -> Result<(), usize> {
+        let SolveOperation::Fold {
+            initial,
+            captures,
+            state_captures,
+            destinations,
+            transition,
+            continuation,
+            ..
+        } = op
+        else {
+            return Err(at);
+        };
+        let cell = |register: &SolveRegisterId| self.registers.contains(&register.index());
+        let carries: BTreeSet<usize> = (0..initial.len())
+            .filter(|&carry| cell(&initial[carry]))
+            .collect();
+        let distinct: BTreeSet<_> = carries
+            .iter()
+            .map(|&carry| initial[carry].index())
+            .collect();
+        if !state_captures.is_empty()
+            || captures.iter().any(cell)
+            || distinct.len() != carries.len()
+            || reads != carries.len()
+            || carries
+                .iter()
+                .any(|&carry| !traced.contains(&destinations[carry].index()))
+        {
+            return Err(at);
+        }
+        let edits = program.print_plan().fold_edits.get(&at);
+        let edits = carries
+            .iter()
+            .map(|&carry| edits?.iter().find(|edit| edit.output() == carry))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(at)?;
+        let body = Self::of(transition.body(), &carries, &edits).map_err(|_| at)?;
+        // The transition returns cells exactly for the cell carries, so a
+        // destination is cells after any number of passes.
+        let returns_cells: Vec<_> = outputs(transition.body())
+            .map(|slot| body.slots.contains(&slot))
+            .collect();
+        let cell_carries: Vec<_> = (0..initial.len())
+            .map(|carry| carries.contains(&carry))
+            .collect();
+        if returns_cells != cell_carries {
+            return Err(at);
+        }
+        self.registers
+            .extend(carries.iter().map(|&carry| destinations[carry].index()));
+        // An early exit reads the carries before a pass and returns only its
+        // decision: it reads cells and neither edits nor returns them.
+        let exit = match continuation {
+            Some(continuation) => Self::of(continuation.body(), &carries, &[]).map_err(|_| at)?,
+            None => Self::default(),
+        };
+        if !exit.slots.is_empty() {
+            return Err(at);
+        }
+        self.folds.insert(at, [body, exit]);
+        Ok(())
     }
 
     /// How many of the registers `op` reads hold cells, once per read.

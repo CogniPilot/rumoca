@@ -279,8 +279,14 @@ fn a_host_fork_threshold_is_positive_and_alone() {
 
 /// Where the passes of each fold Solve forks leave their carries, by model.
 fn fork_shapes(model: &str) -> Vec<Result<SolveForkCarries, SolveSerialFold>> {
-    let compiled = compiled(model);
-    let lowered = lowered(&compiled);
+    fork_shapes_of(&compiled(model))
+}
+
+/// Where the passes of each fold Solve forks leave their carries.
+fn fork_shapes_of(
+    compiled: &rumoca::CompilationResult,
+) -> Vec<Result<SolveForkCarries, SolveSerialFold>> {
+    let lowered = lowered(compiled);
     host_forks(&lowered.model().pure_calls, &host(1))
         .iter()
         .map(|fork| {
@@ -313,7 +319,7 @@ fn a_forked_fold_states_where_its_passes_leave_their_carries() {
         shape_views("FoldWorkers.Gather"),
         [serde_json::json!({
             "kind": "in_place_traces",
-            "cells": { "registers": [2, 10], "slots": [4], "arms": {} },
+            "cells": { "registers": [2, 10], "slots": [4], "arms": {}, "folds": {} },
         })]
     );
     // The carry's load (1) and the conditional's result (4) hold its cells;
@@ -327,9 +333,10 @@ fn a_forked_fold_states_where_its_passes_leave_their_carries() {
                 "registers": [1, 4],
                 "slots": [3],
                 "arms": { "4": [
-                    { "registers": [1, 10], "slots": [3], "arms": {} },
-                    { "registers": [1], "slots": [3], "arms": {} },
+                    { "registers": [1, 10], "slots": [3], "arms": {}, "folds": {} },
+                    { "registers": [1], "slots": [3], "arms": {}, "folds": {} },
                 ] },
+                "folds": {},
             },
         })]
     );
@@ -347,5 +354,82 @@ fn a_forked_fold_without_a_shape_states_why() {
         shapes[0].as_ref().unwrap_err().to_string(),
         "carry 0 is neither one contiguous span write nor a binary64 array edited in place \
          along a checked trace"
+    );
+}
+
+/// `Rumoca.LinearAlgebra.solve` on four tiles of 32: blocked LU whose
+/// trailing update runs, in each pass of its row-of-tiles fold, a fold over
+/// the row's tiles that updates each tile by one window product.
+const TILED: &str = r#"
+model Tiled
+  function solveColumn
+    input Real u;
+    output Real x[128];
+  protected
+    Real s[128, 1];
+    Boolean accepted;
+  algorithm
+    (s, accepted) := Rumoca.LinearAlgebra.solve(
+      {{u * sin(i * j) + (if i == j then 128 else 0) for j in 1:128} for i in 1:128},
+      {{1.0} for i in 1:128});
+    x := s[:, 1];
+  end solveColumn;
+  input Real u = 1;
+  Real x[128] = solveColumn(u);
+end Tiled;
+"#;
+
+/// A pass of the trailing update runs a fold over its row of tiles that
+/// carries the matrix, so the pass's cells pass into that fold: its
+/// destination (13) keeps them, its transition updates each tile in place
+/// behind the guard that skips the pivot tile, and its early exit only reads
+/// them. The panel's row elimination shares its cells as `Eliminate` does.
+#[test]
+fn a_pass_shares_its_cells_with_a_fold_it_runs() {
+    let compiled = Compiler::new()
+        .model("Tiled")
+        .numerics(true)
+        .compile_str(TILED, "Tiled.mo")
+        .unwrap_or_else(|error| panic!("Tiled compiles: {error:?}"));
+    let shapes: Vec<_> = fork_shapes_of(&compiled)
+        .into_iter()
+        .map(|shape| serde_json::to_value(shape.expect("a fork shape")).expect("JSON"))
+        .collect();
+    let guarded_update = |load: usize, update: usize, slot: usize| {
+        [
+            serde_json::json!({ "registers": [load, update], "slots": [slot], "arms": {}, "folds": {} }),
+            serde_json::json!({ "registers": [load], "slots": [slot], "arms": {}, "folds": {} }),
+        ]
+    };
+    assert_eq!(
+        shapes,
+        [
+            serde_json::json!({
+                "kind": "in_place_traces",
+                "cells": {
+                    "registers": [5, 13],
+                    "slots": [7],
+                    "arms": { "13": guarded_update(2, 14, 5) },
+                    "folds": {},
+                },
+            }),
+            serde_json::json!({
+                "kind": "in_place_traces",
+                "cells": {
+                    "registers": [4, 13],
+                    "slots": [6],
+                    "arms": {},
+                    "folds": { "13": [
+                        {
+                            "registers": [5, 13],
+                            "slots": [7],
+                            "arms": { "13": guarded_update(1, 20, 5) },
+                            "folds": {},
+                        },
+                        { "registers": [5], "slots": [], "arms": {}, "folds": {} },
+                    ] },
+                },
+            }),
+        ]
     );
 }

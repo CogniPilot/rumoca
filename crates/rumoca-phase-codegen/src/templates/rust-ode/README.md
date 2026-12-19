@@ -27,9 +27,24 @@ kernel.
   assignment steps only. It refuses an algebraic block or a projection step
   (`residual_equations`), an initialization projection, a second chart or a
   state manifold, and a runtime parameter binding update.
+- Forks: a fold Solve forks for this target (`[host_forks] min_work` in
+  `target.toml`, SPEC_0040 SOLVE-C104) runs its passes on Rayon when the host
+  crate enables a `rayon` feature, and in order without it. Its carries take
+  the shape Solve's `fork_carries` gives: each pass returns its contiguous
+  spans, or the passes share the carries' cells along their checked traces,
+  through conditionals and through the folds a pass runs. A proven fold with no
+  shape runs in order, with Solve's reason printed beside it. The bits do not
+  depend on the thread count.
+- Matrix products: a window update `M[w] := M[w] ∓ A * B`
+  (`print.window_products`) is one kernel reading its operand windows in
+  place. Every product goes through one kernel (4 x 8 register blocks, AVX2
+  when the CPU has it) that sums each element in `k` order from +0.0, as
+  c-ode does, so the bits agree.
 - `refresh_algebraics(time, y, p)` assigns every algebraic slot of `y` in
   place, as `derivative_rhs` does before its rows; on an error `y` is
   unchanged.
+- `y_slot(name)` and `p_slot(name)` give the base slot of a variable in `y`
+  or of a parameter or input in `p`, as c-ode's do.
 - Output: one standalone Rust source module using slice-based state, parameter,
   and output storage.
 - Scalar fallback is a generated view of compact tensor nodes, not a second IR.
@@ -57,7 +72,14 @@ at render time.
   results over six cases, three of which fail in both targets (an index
   fault, a non-finite refresh and a non-integral Integer input). The
   function also uses Integer `div`, `mod` and `rem`. It also checks that a
-  refresh block is refused.
+  refresh block is refused. Its fork and product tests build a host crate
+  (`tests/fixtures/rust-ode-rayon-host`) in order and on Rayon at 1, 8 and 15
+  threads, and compare every slot with c-ode's bits.
+- `fmi_parallel_fold` (the Rust row) calls each model's rust-ode module as
+  its FMI driver calls the unit, in order and on Rayon, and gets the unit's
+  statuses and bits, including a fault in a forked pass and a blocked LU
+  whose passes share their cells with a fold each runs.
+- `function_fold_workers` states each fork shape Solve issues.
 - `explicit_host::tests::rust_ode_admits_assignment_steps_and_refuses_each_other_fact`
   covers the gate.
 
