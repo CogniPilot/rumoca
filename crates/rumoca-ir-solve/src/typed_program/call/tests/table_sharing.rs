@@ -138,7 +138,7 @@ fn a_shared_body_keeps_separate_invocation_proofs() {
         let second = table.add_invocation_of(&first, identity(3), span(2))?;
         assert_ne!(first.owner(), second.owner());
         assert!(!Arc::ptr_eq(&first.proof_issuer, &second.proof_issuer));
-        assert!(Arc::ptr_eq(&first.dependencies, &second.dependencies));
+        assert!(Arc::ptr_eq(&first.facts, &second.facts));
         Ok(())
     })
     .unwrap();
