@@ -27,9 +27,9 @@ use shape::{Source, row_major_offset};
 use std::rc::Rc;
 
 use super::{
-    SolveBinaryOperator, SolveCompareOperator, SolveConditionalArm, SolveOperation,
-    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveStorageClass,
-    SolveUnaryOperator, SolveValueType, TypedProgram,
+    SolveBinaryOperator, SolveCompareOperator, SolveConditionalArm, SolveConversionOperator,
+    SolveOperation, SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot,
+    SolveStorageClass, SolveUnaryOperator, SolveValueType, TypedProgram,
 };
 use crate::typed_program::SolvePureCallOwner;
 use crate::typed_program::integer_interval::{
@@ -320,6 +320,11 @@ impl<'p> Walk<'p> {
         use SolveOperation as O;
         match operation {
             O::Constant { destination, value } => self.constant(*destination, value.kind(), work),
+            O::Convert {
+                destination,
+                operator: SolveConversionOperator::IntegerToReal,
+                operand,
+            } => self.integer_to_real(*destination, *operand, work),
             O::Load { destination, slot } => self.load(*destination, slot.index()),
             O::Store { slot, source } => self.store(slot.index(), *source),
             O::Compare {
@@ -399,17 +404,8 @@ impl<'p> Walk<'p> {
                 destination,
                 body,
             } => self.map(domain, captures, *destination, body, work),
-            O::Fold {
-                domain,
-                initial,
-                captures,
-                state_captures,
-                destinations,
-                transition,
-                continuation,
-                ..
-            } if continuation.is_none() && state_captures.is_empty() => {
-                self.fold(domain, (initial, captures), destinations, transition, work);
+            O::Fold { state_captures, .. } if state_captures.is_empty() => {
+                self.fold(operation, work);
             }
             _ => match self.sources(operation) {
                 Some((destination, sources)) => self.copy(destination, &sources, work),
@@ -560,6 +556,32 @@ impl<'p> Walk<'p> {
             SolveValueKind::Integer(_) => return self.clear(destination),
         };
         self.set(destination, work, |_, _| fact);
+    }
+
+    /// An Integer converted to Real: its interval, when every Integer in it
+    /// converts exactly (at most 2^24 in magnitude, exact in binary32 and
+    /// binary64), so a converted `0` is an exact zero.
+    fn integer_to_real(
+        &mut self,
+        destination: SolveRegisterId,
+        operand: SolveRegisterId,
+        work: &mut Work<'_>,
+    ) {
+        const EXACT: i64 = 1 << 24;
+        let interval = self
+            .integers
+            .get(operand.index())
+            .copied()
+            .flatten()
+            .filter(|interval| interval.low() >= -EXACT && interval.high() <= EXACT);
+        match interval {
+            Some(interval) => {
+                #[allow(clippy::cast_precision_loss)] // exact: at most 2^24 in magnitude
+                let fact = SolveRealFact::between(interval.low() as f64, interval.high() as f64);
+                self.set(destination, work, |_, _| fact);
+            }
+            None => self.clear(destination),
+        }
     }
 
     fn update_element(
@@ -917,7 +939,7 @@ impl<'p> Walk<'p> {
             .iter()
             .map(|&capture| self.seed(capture))
             .collect::<Vec<_>>();
-        let Some(tuples) = passes(domain, body, work) else {
+        let Some(tuples) = passes(domain, body, None, work) else {
             return self.clear(destination);
         };
         let count = body
@@ -937,14 +959,24 @@ impl<'p> Walk<'p> {
         });
     }
 
-    fn fold(
-        &mut self,
-        domain: &StructuredIndexDomain,
-        (initial, captures): (&[SolveRegisterId], &[SolveRegisterId]),
-        destinations: &[SolveRegisterId],
-        transition: &SolveProgramRegion,
-        work: &mut Work<'_>,
-    ) {
+    /// A fold's results. With a continuation, the walk evaluates the
+    /// predicate before each pass: a known true runs the pass, a known false
+    /// ends the loop, and an unknown value makes the current tuple a possible
+    /// result, so the results are the hull of every possible exit.
+    fn fold(&mut self, operation: &SolveOperation, work: &mut Work<'_>) {
+        let SolveOperation::Fold {
+            domain,
+            initial,
+            captures,
+            destinations,
+            transition,
+            continuation,
+            ..
+        } = operation
+        else {
+            return;
+        };
+        let continuation = continuation.as_deref();
         let captured = captures
             .iter()
             .map(|&capture| self.seed(capture))
@@ -953,15 +985,27 @@ impl<'p> Walk<'p> {
             .iter()
             .map(|&value| self.seed(value))
             .collect::<Vec<_>>();
-        let tuples = passes(domain, transition, work);
+        let tuples = passes(domain, transition, continuation, work);
         let mut finished = tuples.is_some();
+        let mut exits: Option<Vec<Seed>> = None;
         for tuple in tuples.into_iter().flatten() {
             let mut seeds = carried.clone();
             seeds.extend(captured.iter().cloned());
-            let walk = Walk::run(transition.body(), &with_points(&seeds, tuple), work);
+            let seeds = with_points(&seeds, tuple);
+            let proceeds = continuation.map(|predicate| {
+                let walk = Walk::run(predicate.body(), &seeds, work);
+                walk.outputs.first().and_then(|output| output.boolean)
+            });
+            match proceeds {
+                Some(Some(false)) => break,
+                Some(None) => exits = Some(hull_tuples(exits.as_deref(), &carried)),
+                None | Some(Some(true)) => {}
+            }
+            let walk = Walk::run(transition.body(), &seeds, work);
             finished &= walk.outputs.len() == carried.len();
             carried = walk.outputs;
         }
+        let carried = hull_tuples(exits.as_deref(), &carried);
         for (index, &destination) in destinations.iter().enumerate() {
             let seed = carried.get(index).filter(|_| finished);
             if let Some(slot) = self.registers.get_mut(destination.index()) {
@@ -970,7 +1014,22 @@ impl<'p> Walk<'p> {
             if let Some(slot) = self.integers.get_mut(destination.index()) {
                 *slot = seed.and_then(|seed| seed.integer);
             }
+            if let Some(slot) = self.booleans.get_mut(destination.index()) {
+                *slot = seed.and_then(|seed| seed.boolean);
+            }
         }
+    }
+}
+
+/// The hull of two tuples of seeds, element by element; `tuple` alone when
+/// there is no `other`.
+fn hull_tuples(other: Option<&[Seed]>, tuple: &[Seed]) -> Vec<Seed> {
+    match other {
+        Some(other) if other.len() == tuple.len() => {
+            other.iter().zip(tuple).map(|(l, r)| l.hull(r)).collect()
+        }
+        Some(_) => Vec::new(),
+        None => tuple.to_vec(),
     }
 }
 
@@ -1010,6 +1069,7 @@ fn with_points(seeds: &[Seed], tuple: Vec<i64>) -> Vec<Seed> {
 fn passes(
     domain: &StructuredIndexDomain,
     region: &SolveProgramRegion,
+    continuation: Option<&SolveProgramRegion>,
     work: &mut Work<'_>,
 ) -> Option<Vec<Vec<i64>>> {
     if region.broadcast_input().is_some() {
@@ -1017,7 +1077,9 @@ fn passes(
     }
     // Count before listing: a domain past the budget is never enumerated.
     let count = domain.scalar_count().ok()? as u64;
-    let steps = count.saturating_mul(region.body().operations().len() as u64);
+    let per_pass = region.body().operations().len()
+        + continuation.map_or(0, |predicate| predicate.body().operations().len());
+    let steps = count.saturating_mul(per_pass as u64);
     work.spend(steps)
         .then(|| domain.index_tuples().ok())
         .flatten()

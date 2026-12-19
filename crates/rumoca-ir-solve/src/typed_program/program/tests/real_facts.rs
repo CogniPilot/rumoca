@@ -1030,3 +1030,82 @@ fn holds_value(fact: SolveRealFact, value: f32) -> bool {
         fact.low() <= f64::from(value) && f64::from(value) <= fact.high()
     }
 }
+
+/// `Real(0)`, the spelling of an Integer literal in a Real context, is an
+/// exact zero; an Integer of unknown value converts to an unknown Real.
+#[test]
+fn a_converted_integer_literal_keeps_its_value() {
+    let arithmetic = profile();
+    let integer = SolveValueType::scalar(SolveScalarType::integer(arithmetic));
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let unknown = input(builder, integer.clone())?;
+        let zero = builder.constant(SolveValue::integer(arithmetic, 0).unwrap(), span(2))?;
+        let converted = builder.convert(SolveConversionOperator::IntegerToReal, zero, span(3))?;
+        output(builder, converted, scalar_real())?;
+        let other = builder.convert(SolveConversionOperator::IntegerToReal, unknown, span(4))?;
+        output(builder, other, scalar_real())
+    })
+    .unwrap();
+    let flow = program.real_facts(&[None], &[]);
+    let [Some(zero), other] = flow.outputs() else {
+        panic!("two outputs, the first known")
+    };
+    assert!(zero[0].is_zero());
+    assert!(other.as_ref().is_none_or(|other| !other[0].is_zero()));
+}
+
+/// A fold whose continuation `i <= limit` the binder decides runs exactly
+/// the passes it allows; one whose continuation is unknown may stop before
+/// any pass, so its result is the hull of every possible exit.
+fn writes_one_while(decided: bool) -> TypedProgram {
+    let arithmetic = profile();
+    TypedProgram::construct(arithmetic, |builder| {
+        let flag = input(builder, SolveValueType::scalar(SolveScalarType::Boolean))?;
+        let zero = builder.constant(SolveValue::real(arithmetic, 0.0), span(2))?;
+        let initial = builder.fill(zero, vec![3], span(3))?;
+        let ones = builder.fold_while(
+            domain("i", 3),
+            &[initial],
+            &[flag],
+            span(4),
+            |region, _carried, captures, binders, outputs| {
+                let go = if decided {
+                    let row = region.load(binders[0], span(5))?;
+                    let two =
+                        region.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(6))?;
+                    region.compare(SolveCompareOperator::LessEqual, row, two, span(7))?
+                } else {
+                    region.load(captures[0], span(8))?
+                };
+                region.store(outputs[0], go, span(9))
+            },
+            |region, carried, _captures, binders, outputs| {
+                let current = region.load(carried[0], span(10))?;
+                let row = region.load(binders[0], span(11))?;
+                let one = region.constant(SolveValue::real(arithmetic, 1.0), span(12))?;
+                let updated = region.update_element(current, one, &[row], span(13))?;
+                region.store(outputs[0], updated, span(14))
+            },
+        )?;
+        output(builder, ones[0], tensor(vec![3]))
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_continuation_ends_the_walk_where_it_ends_the_loop() {
+    let decided = writes_one_while(true).real_facts(&[None], &[]);
+    let [Some(cells)] = decided.outputs() else {
+        panic!("known output")
+    };
+    assert_eq!(cells[0], SolveRealFact::exact(1.0));
+    assert_eq!(cells[1], SolveRealFact::exact(1.0));
+    assert!(cells[2].is_zero());
+    let undecided = writes_one_while(false).real_facts(&[None], &[]);
+    let [Some(cells)] = undecided.outputs() else {
+        panic!("known output")
+    };
+    for cell in cells.iter() {
+        assert_eq!(*cell, SolveRealFact::between(0.0, 1.0));
+    }
+}
