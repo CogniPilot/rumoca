@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::reverse::eval_pure_call_reverse;
+use rumoca_ir_solve::SolveOperation;
 
 const A: [f64; 9] = [4.0, 1.0, 0.5, 1.0, 5.0, 2.0, 0.3, 2.0, 6.0];
 const B: [f64; 3] = [1.0, 2.0, 3.0];
@@ -90,60 +91,26 @@ fn dot(lhs: &[f64], rhs: &[f64]) -> f64 {
 
 #[test]
 fn reverse_owner_satisfies_the_dot_product_identity_against_the_directional_owner() {
-    let table = straight_line_table();
-    let owner = &table.owners()[0];
-    assert!(
-        owner.directional().is_some(),
-        "the program has a directional owner"
-    );
-    assert!(
-        owner.reverse().is_some(),
-        "every operation has a reverse rule"
-    );
-    let tangents: [&[f64]; 3] = [
-        &[0.3, -0.2, 0.1, 0.05, 0.4, -0.1, 0.2, 0.0, -0.3],
-        &[0.7, -0.4, 0.25],
-        &[-0.6],
-    ];
-    let cotangents: [&[f64]; 3] = [
-        &[0.9, -1.1, 0.35],
-        &[1.3],
-        &[0.2, -0.5, 0.1, 0.0, 0.6, -0.3, 0.45, 0.15, -0.25],
-    ];
-    let shapes: [&[u32]; 3] = [&[3, 3], &[3], &[]];
-    let output_shapes: [&[u32]; 3] = [&[3], &[], &[3, 3]];
-    let primals: [&[f64]; 3] = [&A, &B, &[S]];
-
-    let mut directional_arguments = Vec::new();
-    for input in 0..3 {
-        directional_arguments.push(real_value(shapes[input], primals[input]));
-        directional_arguments.push(real_value(shapes[input], tangents[input]));
-    }
-    let directional =
-        eval_pure_call_directional(&table, owner.id(), &directional_arguments).unwrap();
-    let forward: f64 = (0..3)
-        .map(|output| dot(cotangents[output], &elements(&directional[2 * output + 1])))
-        .sum();
-
-    let mut reverse_arguments: Vec<_> = (0..3)
-        .map(|input| real_value(shapes[input], primals[input]))
-        .collect();
-    reverse_arguments
-        .extend((0..3).map(|output| real_value(output_shapes[output], cotangents[output])));
-    let reverse = eval_pure_call_reverse(&table, owner.id(), &reverse_arguments).unwrap();
-    assert_eq!(
-        reverse.len(),
-        6,
-        "three primal outputs, then three input cotangents"
-    );
-    let backward: f64 = (0..3)
-        .map(|input| dot(tangents[input], &elements(&reverse[3 + input])))
-        .sum();
-
-    let scale = forward.abs().max(backward.abs()).max(1.0);
-    assert!(
-        (forward - backward).abs() <= 1e-13 * scale,
-        "λᵀ(J v) = {forward:e} but (Jᵀλ)ᵀ v = {backward:e}"
+    assert!(straight_line_table().owners()[0].directional().is_some());
+    assert_dot_product_identity(
+        &straight_line_table(),
+        &[
+            (
+                &[3, 3],
+                &A,
+                &[0.3, -0.2, 0.1, 0.05, 0.4, -0.1, 0.2, 0.0, -0.3],
+            ),
+            (&[3], &B, &[0.7, -0.4, 0.25]),
+            (&[], &[S], &[-0.6]),
+        ],
+        &[
+            (&[3], &[0.9, -1.1, 0.35]),
+            (&[], &[1.3]),
+            (
+                &[3, 3],
+                &[0.2, -0.5, 0.1, 0.0, 0.6, -0.3, 0.45, 0.15, -0.25],
+            ),
+        ],
     );
 }
 
@@ -214,39 +181,237 @@ fn reverse_owner_takes_the_directional_kink_rule() {
     }
 }
 
-#[test]
-fn a_mapped_program_has_no_reverse_owner_yet() {
-    let arithmetic = profile(SolveRealFormat::Binary64);
-    let table = SolvePureCallTable::construct(arithmetic, |table| {
+fn ordinal(upper: i64) -> StructuredIndexDomain {
+    StructuredIndexDomain {
+        binders: vec![StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper,
+            step: 1,
+        }],
+    }
+}
+
+/// `λᵀ(J v) = (Jᵀλ)ᵀ v` for the table's only owner, whose inputs and outputs
+/// are all Real.
+fn assert_dot_product_identity(
+    table: &SolvePureCallTable,
+    inputs: &[(&[u32], &[f64], &[f64])],
+    outputs: &[(&[u32], &[f64])],
+) {
+    let owner = &table.owners()[0];
+    assert!(
+        owner.reverse().is_some(),
+        "every operation has a reverse rule"
+    );
+    let mut directional_arguments = Vec::new();
+    for (shape, primal, tangent) in inputs {
+        directional_arguments.push(real_value(shape, primal));
+        directional_arguments.push(real_value(shape, tangent));
+    }
+    let directional =
+        eval_pure_call_directional(table, owner.id(), &directional_arguments).unwrap();
+    let forward: f64 = outputs
+        .iter()
+        .enumerate()
+        .map(|(output, (_, cotangent))| dot(cotangent, &elements(&directional[2 * output + 1])))
+        .sum();
+    let mut reverse_arguments: Vec<_> = inputs
+        .iter()
+        .map(|(shape, primal, _)| real_value(shape, primal))
+        .collect();
+    reverse_arguments.extend(
+        outputs
+            .iter()
+            .map(|(shape, cotangent)| real_value(shape, cotangent)),
+    );
+    let reverse = eval_pure_call_reverse(table, owner.id(), &reverse_arguments).unwrap();
+    assert_eq!(reverse.len(), outputs.len() + inputs.len());
+    for (output, value) in reverse.iter().take(outputs.len()).enumerate() {
+        assert_eq!(
+            elements(value),
+            elements(&directional[2 * output]),
+            "primal output {output}"
+        );
+    }
+    let backward: f64 = inputs
+        .iter()
+        .enumerate()
+        .map(|(input, (_, _, tangent))| dot(tangent, &elements(&reverse[outputs.len() + input])))
+        .sum();
+    let scale = forward.abs().max(backward.abs()).max(1.0);
+    assert!(
+        (forward - backward).abs() <= 1e-13 * scale,
+        "λᵀ(J v) = {forward:e} but (Jᵀλ)ᵀ v = {backward:e}"
+    );
+}
+
+/// `m[i] = s·sin(c[i]) + c[i]²` over `i ∈ 1..4`, and `Σ m⊙c`: the map gathers
+/// one element of `c` per iteration, and `c` is also read after the map.
+fn gathering_map_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
         table.add_owner(
-            identity(952),
+            identity(1000),
+            vec![real_type(&[4]), real_type(&[])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[4])),
+                SolvePureCallOutput::result(real_type(&[])),
+            ],
+            span(1000),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1001))?;
+                let s = builder.load(inputs[1], span(1002))?;
+                let m = builder.map(
+                    ordinal(4),
+                    &[c, s],
+                    real_type(&[]),
+                    span(1003),
+                    |builder, captures, binders, output| {
+                        let c = builder.load(captures[0], span(1004))?;
+                        let s = builder.load(captures[1], span(1005))?;
+                        let i = builder.load(binders[0], span(1006))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1007))?;
+                        let sine = builder.unary(SolveUnaryOperator::Sin, ci, span(1008))?;
+                        let scaled =
+                            builder.binary(SolveBinaryOperator::Multiply, s, sine, span(1009))?;
+                        let square =
+                            builder.binary(SolveBinaryOperator::Multiply, ci, ci, span(1010))?;
+                        let value =
+                            builder.binary(SolveBinaryOperator::Add, scaled, square, span(1011))?;
+                        builder.store(output, value, span(1012))
+                    },
+                )?;
+                builder.store(outputs[0], m, span(1013))?;
+                let product = builder.binary(SolveBinaryOperator::Multiply, m, c, span(1014))?;
+                let total = builder.reduce(SolveReductionOperator::Sum, product, span(1015))?;
+                builder.store(outputs[1], total, span(1016))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn reverse_owner_pulls_back_a_gathering_map() {
+    let table = gathering_map_table();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[4], &[0.3, -1.2, 2.0, 0.7], &[0.5, 0.1, -0.4, 0.9]),
+            (&[], &[1.7], &[-0.8]),
+        ],
+        &[(&[4], &[1.1, -0.3, 0.6, 0.25]), (&[], &[0.75])],
+    );
+}
+
+/// The gathering map's pullback costs O(1) per pass in the adjoint of `c`:
+/// its fold transition updates the carried adjoint element in place, with no
+/// zero aggregate (`Fill`) and no aggregate sum.
+#[test]
+fn a_gathering_map_pulls_back_in_place() {
+    let table = gathering_map_table();
+    let reverse = table.owners()[0].reverse().expect("a reverse form");
+    let transitions: Vec<_> = reverse
+        .body()
+        .operations()
+        .iter()
+        .filter_map(|operation| match operation.operation() {
+            SolveOperation::Fold { transition, .. } => Some(transition),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(transitions.len(), 1, "one fold pulls the map back");
+    let body = transitions[0].body();
+    for operation in body.operations() {
+        match operation.operation() {
+            SolveOperation::Fill { .. } => panic!("a pass builds a zero aggregate"),
+            SolveOperation::Binary { destination, .. } => assert!(
+                body.register_types()[destination.index()]
+                    .dimensions()
+                    .is_empty(),
+                "a pass adds whole aggregates"
+            ),
+            _ => {}
+        }
+    }
+    assert!(
+        body.operations()
+            .iter()
+            .any(|operation| matches!(operation.operation(), SolveOperation::UpdateElement { .. })),
+        "the carried adjoint is updated element by element"
+    );
+}
+
+/// `y[i, :] = c[i]·x` over `i ∈ 1..2`: an aggregate-bodied map, whose
+/// iteration's cotangent is one row of `λ`.
+#[test]
+fn reverse_owner_pulls_back_a_map_with_an_aggregate_body() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1020),
+            vec![real_type(&[2]), real_type(&[3])],
+            vec![SolvePureCallOutput::result(real_type(&[2, 3]))],
+            span(1020),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1021))?;
+                let x = builder.load(inputs[1], span(1022))?;
+                let y = builder.map(
+                    ordinal(2),
+                    &[c, x],
+                    real_type(&[3]),
+                    span(1023),
+                    |builder, captures, binders, output| {
+                        let c = builder.load(captures[0], span(1024))?;
+                        let x = builder.load(captures[1], span(1025))?;
+                        let i = builder.load(binders[0], span(1026))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1027))?;
+                        let row = builder.scale(x, ci, span(1028))?;
+                        builder.store(output, row, span(1029))
+                    },
+                )?;
+                builder.store(outputs[0], y, span(1030))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[2], &[0.4, -1.5], &[0.2, 0.7]),
+            (&[3], &[1.0, 2.5, -0.5], &[-0.3, 0.6, 0.15]),
+        ],
+        &[(&[2, 3], &[0.9, -0.2, 0.4, 1.3, 0.05, -0.7])],
+    );
+}
+
+#[test]
+fn a_folded_program_has_no_reverse_owner_yet() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(990),
             vec![real_type(&[])],
-            vec![SolvePureCallOutput::result(real_type(&[2]))],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
             span(990),
             |builder, inputs, outputs| {
                 let x = builder.load(inputs[0], span(991))?;
-                let mapped = builder.map(
-                    StructuredIndexDomain {
-                        binders: vec![StructuredIndexBinder {
-                            provenance: rumoca_core::IndexBinderProvenance::Generated,
-                            id: 0,
-                            display_name: "i".into(),
-                            lower: 1,
-                            upper: 2,
-                            step: 1,
-                        }],
-                    },
+                let total = builder.fold(
+                    ordinal(3),
                     &[x],
-                    real_type(&[]),
+                    &[x],
                     span(992),
-                    |builder, captures, _binders, output| {
-                        let x = builder.load(captures[0], span(993))?;
-                        let square =
-                            builder.binary(SolveBinaryOperator::Multiply, x, x, span(994))?;
-                        builder.store(output, square, span(995))
+                    |builder, carried, captures, _binders, outputs| {
+                        let acc = builder.load(carried[0], span(993))?;
+                        let x = builder.load(captures[0], span(994))?;
+                        let product =
+                            builder.binary(SolveBinaryOperator::Multiply, acc, x, span(995))?;
+                        builder.store(outputs[0], product, span(996))
                     },
                 )?;
-                builder.store(outputs[0], mapped, span(996))
+                builder.store(outputs[0], total[0], span(997))
             },
         )?;
         Ok(())
@@ -256,6 +421,6 @@ fn a_mapped_program_has_no_reverse_owner_yet() {
     assert!(owner.directional().is_some());
     assert!(
         owner.reverse().is_none(),
-        "regions have no reverse rule in this stage, so the owner has no reverse form"
+        "folds have no reverse rule in this stage, so the owner has no reverse form"
     );
 }

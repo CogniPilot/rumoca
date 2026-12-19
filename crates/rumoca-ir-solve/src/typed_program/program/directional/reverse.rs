@@ -1,4 +1,4 @@
-//! Checked reverse (adjoint) transformation for straight-line typed programs.
+//! Checked reverse (adjoint) transformation for typed programs.
 //!
 //! The reverse owner of a pure call computes the primal outputs and, for
 //! output cotangents `λ`, the input cotangents `Jᵀλ` in one evaluation:
@@ -35,11 +35,23 @@
 //!   `Reduce(Sum)`, static `ProjectElement`) uses its linear adjoint.
 //! - **`LinearSolve`** (`x = A⁻¹b`): `μ = A⁻ᵀλ`, then `λ_b += μ` and
 //!   `λ_A −= μ xᵀ`.
+//! - **`ProjectElementDynamic`** adds `λ` to one element of the aggregate's
+//!   adjoint, at the same run-time coordinates.
+//! - **`Map`**: the iterations are independent, so nothing is taped. One fold
+//!   over the map's domain recomputes each iteration from the captures,
+//!   seeds its result with that iteration's `λ`, and pulls its body back,
+//!   carrying the captures' adjoints (`pull_back_map`).
 //!
-//! Anything else — regions, calls, assertions, assigned states, run-time
-//! tensors, the non-sum reductions — is not admitted, and the owner has no
-//! reverse form. Its callers keep the directional column sweep.
+//! A seeded slot that the body never stores is handed to the register its
+//! first load defines, so element contributions update the seed in place: a
+//! map that gathers one element of a capture per iteration costs O(1) per
+//! iteration in that capture's adjoint.
+//!
+//! Anything else — folds, conditionals, calls, assertions, assigned states,
+//! run-time tensors, the non-sum reductions — is not admitted, and the owner
+//! has no reverse form. Its callers keep the directional column sweep.
 
+use super::mapped::{iteration_axes, ordinal_domain, source_binders};
 use super::pointwise::{tangent_of_binary_source, tangent_of_unary_source};
 use super::*;
 use rumoca_core::StructuredIndexBinder;
@@ -108,10 +120,7 @@ impl TypedProgram {
             Vec::new(),
             Vec::new(),
             None,
-            |builder| {
-                ReverseBuilder::declare(self, builder, inputs.len(), outputs, provenance)?
-                    .derive_all()
-            },
+            |builder| derive_owner_body(self, builder, inputs.len(), outputs, provenance),
         )?;
         if body.slots().len() < reverse_inputs.len() + reverse_outputs.len() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
@@ -127,15 +136,21 @@ impl TypedProgram {
 /// Whether every operation of `program` has a reverse rule here, and its
 /// interface is plain values.
 fn reverse_admitted(program: &TypedProgram, outputs: &[SolvePureCallOutput]) -> bool {
+    outputs
+        .iter()
+        .all(|output| output.assertion_level().is_none())
+        && body_admitted(program)
+}
+
+/// Whether `program` reads and writes plain values only, and every operation
+/// has a reverse rule here (a map's body recursively).
+fn body_admitted(program: &TypedProgram) -> bool {
     let types = program.register_types();
     let real = |register: &SolveRegisterId| types.get(register.index()).is_some_and(is_real);
     program.assigned_state_inputs().is_empty()
         && program.assigned_state_outputs().is_empty()
         && program.runtime_tensor_inputs().is_empty()
         && program.runtime_tensor_results().is_empty()
-        && outputs
-            .iter()
-            .all(|output| output.assertion_level().is_none())
         && program
             .operations()
             .iter()
@@ -150,7 +165,13 @@ fn reverse_admitted(program: &TypedProgram, outputs: &[SolvePureCallOutput]) -> 
                 | SolveOperation::Transpose { .. }
                 | SolveOperation::MatrixMultiply { .. }
                 | SolveOperation::Fill { .. }
+                | SolveOperation::ProjectElementDynamic { .. }
                 | SolveOperation::LinearSolve { .. } => true,
+                SolveOperation::Map { body, .. } => {
+                    body.outputs().len() == 1
+                        && body.body().slots().len() > body.inputs().len()
+                        && body_admitted(body.body())
+                }
                 SolveOperation::Reduce {
                     operator, operand, ..
                 } => *operator == SolveReductionOperator::Sum || !real(operand),
@@ -169,12 +190,6 @@ struct ReverseBuilder<'primal, 'program> {
     builder: &'primal mut TypedProgramBuilder<'program>,
     /// Each primal slot's slot in the reverse body.
     slots: Vec<ProgramSlot<'program>>,
-    /// Each output's cotangent input slot, for the outputs that carry one.
-    output_cotangents: Vec<Option<ProgramSlot<'program>>>,
-    /// Each input's cotangent output slot, for the Real inputs.
-    input_cotangents: Vec<Option<ProgramSlot<'program>>>,
-    input_count: usize,
-    output_count: usize,
     /// Each primal register's replayed value.
     values: Vec<Option<ProgramRegister<'program>>>,
     /// Each primal register's accumulated adjoint; none is zero.
@@ -183,113 +198,148 @@ struct ReverseBuilder<'primal, 'program> {
     slot_adjoints: Vec<Option<ProgramRegister<'program>>>,
 }
 
+/// The owner's reverse body. Slots: primal inputs, output cotangents, primal
+/// outputs, input cotangents, then the primal's other slots.
+fn derive_owner_body<'program>(
+    primal: &TypedProgram,
+    builder: &mut TypedProgramBuilder<'program>,
+    input_count: usize,
+    outputs: &[SolvePureCallOutput],
+    provenance: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    let output_count = outputs.len();
+    let primal_slots = primal.slots();
+    if primal_slots.len() < input_count + output_count {
+        return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
+    }
+    let declare = |builder: &mut TypedProgramBuilder<'program>, index: usize| {
+        let slot = &primal_slots[index];
+        builder.declare_slot(
+            slot.value_type().clone(),
+            slot.storage(),
+            slot.access(),
+            slot.provenance(),
+        )
+    };
+    let mut slots = Vec::with_capacity(primal_slots.len());
+    for index in 0..input_count {
+        slots.push(declare(builder, index)?);
+    }
+    let mut output_cotangents = Vec::with_capacity(output_count);
+    for (index, output) in outputs.iter().enumerate() {
+        output_cotangents.push(
+            output
+                .carries_tangent()
+                .then(|| {
+                    builder.declare_slot(
+                        output.value_type().clone(),
+                        SolveStorageClass::Input,
+                        SolveSlotAccess::ReadOnly,
+                        primal_slots[input_count + index].provenance(),
+                    )
+                })
+                .transpose()?,
+        );
+    }
+    for index in input_count..input_count + output_count {
+        slots.push(declare(builder, index)?);
+    }
+    let mut input_cotangents = Vec::with_capacity(input_count);
+    for slot in &primal_slots[..input_count] {
+        input_cotangents.push(
+            is_real(slot.value_type())
+                .then(|| {
+                    builder.declare_slot(
+                        slot.value_type().clone(),
+                        SolveStorageClass::Output,
+                        SolveSlotAccess::ReadWrite,
+                        slot.provenance(),
+                    )
+                })
+                .transpose()?,
+        );
+    }
+    for index in input_count + output_count..primal_slots.len() {
+        slots.push(declare(builder, index)?);
+    }
+    let mut sweep = ReverseBuilder::new(primal, builder, slots);
+    sweep.forward()?;
+    for (output, cotangent) in output_cotangents.into_iter().enumerate() {
+        if let Some(cotangent) = cotangent {
+            let at = primal_slots[input_count + output].provenance();
+            let seed = sweep.builder.load(cotangent, at)?;
+            sweep.slot_adjoints[input_count + output] = Some(seed);
+        }
+    }
+    sweep.backward()?;
+    for (input, cotangent) in input_cotangents.into_iter().enumerate() {
+        let Some(cotangent) = cotangent else {
+            continue;
+        };
+        let slot = &primal_slots[input];
+        let (value_type, at) = (slot.value_type().clone(), slot.provenance());
+        let adjoint = match sweep.slot_adjoints[input] {
+            Some(adjoint) => adjoint,
+            None => sweep.zero(&value_type, at)?,
+        };
+        sweep.builder.store(cotangent, adjoint, at)?;
+    }
+    Ok(())
+}
+
 impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
-    /// Declare the reverse body's slots: primal inputs, output cotangents,
-    /// primal outputs, input cotangents, then the primal's other slots.
-    fn declare(
+    /// A sweep over `primal`, whose slot `i` is `slots[i]` in the builder.
+    fn new(
         primal: &'primal TypedProgram,
         builder: &'primal mut TypedProgramBuilder<'program>,
-        input_count: usize,
-        outputs: &[SolvePureCallOutput],
-        provenance: Span,
-    ) -> Result<Self, SolveProgramConstructionError> {
-        let output_count = outputs.len();
-        let primal_slots = primal.slots();
-        if primal_slots.len() < input_count + output_count {
-            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
-        }
-        let declare = |builder: &mut TypedProgramBuilder<'program>, index: usize| {
-            let slot = &primal_slots[index];
-            builder.declare_slot(
-                slot.value_type().clone(),
-                slot.storage(),
-                slot.access(),
-                slot.provenance(),
-            )
-        };
-        let mut slots = Vec::with_capacity(primal_slots.len());
-        for index in 0..input_count {
-            slots.push(declare(builder, index)?);
-        }
-        let mut output_cotangents = Vec::with_capacity(output_count);
-        for (index, output) in outputs.iter().enumerate() {
-            output_cotangents.push(
-                output
-                    .carries_tangent()
-                    .then(|| {
-                        builder.declare_slot(
-                            output.value_type().clone(),
-                            SolveStorageClass::Input,
-                            SolveSlotAccess::ReadOnly,
-                            primal_slots[input_count + index].provenance(),
-                        )
-                    })
-                    .transpose()?,
-            );
-        }
-        for index in input_count..input_count + output_count {
-            slots.push(declare(builder, index)?);
-        }
-        let mut input_cotangents = Vec::with_capacity(input_count);
-        for slot in &primal_slots[..input_count] {
-            input_cotangents.push(
-                is_real(slot.value_type())
-                    .then(|| {
-                        builder.declare_slot(
-                            slot.value_type().clone(),
-                            SolveStorageClass::Output,
-                            SolveSlotAccess::ReadWrite,
-                            slot.provenance(),
-                        )
-                    })
-                    .transpose()?,
-            );
-        }
-        for index in input_count + output_count..primal_slots.len() {
-            slots.push(declare(builder, index)?);
-        }
+        slots: Vec<ProgramSlot<'program>>,
+    ) -> Self {
         let registers = primal.register_types().len();
-        Ok(Self {
+        let slot_count = slots.len();
+        Self {
             primal,
             builder,
             slots,
-            output_cotangents,
-            input_cotangents,
-            input_count,
-            output_count,
             values: vec![None; registers],
             adjoints: vec![None; registers],
-            slot_adjoints: vec![None; primal_slots.len()],
-        })
+            slot_adjoints: vec![None; slot_count],
+        }
     }
 
-    fn derive_all(mut self) -> Result<(), SolveProgramConstructionError> {
+    /// The forward sweep: replay every primal operation.
+    fn forward(&mut self) -> Result<(), SolveProgramConstructionError> {
         for operation in self.primal.operations() {
             self.replay(operation.operation(), operation.provenance())?;
         }
-        for (output, cotangent) in self.output_cotangents.clone().into_iter().enumerate() {
-            if let Some(cotangent) = cotangent {
-                let at = self.primal.slots()[self.input_count + output].provenance();
-                let seed = self.builder.load(cotangent, at)?;
-                self.slot_adjoints[self.input_count + output] = Some(seed);
+        Ok(())
+    }
+
+    /// The backward sweep, from the slot adjoints seeded so far.
+    ///
+    /// A seeded slot that no operation stores holds its adjoint for the whole
+    /// sweep, so the seed is handed to the register its first load defines:
+    /// contributions to that register then update the seed itself (an element
+    /// update in place), not a fresh aggregate added to it at the end.
+    fn backward(&mut self) -> Result<(), SolveProgramConstructionError> {
+        let stored = |slot: SolveSlotId| {
+            self.primal.operations().iter().any(|operation| {
+                matches!(operation.operation(), SolveOperation::Store { slot: target, .. } if *target == slot)
+            })
+        };
+        let mut handed = Vec::new();
+        for operation in self.primal.operations() {
+            if let SolveOperation::Load { destination, slot } = operation.operation()
+                && self.slot_adjoints[slot.index()].is_some()
+                && !handed.contains(&slot.index())
+                && !stored(*slot)
+            {
+                handed.push(slot.index());
+                self.adjoints[destination.index()] = self.slot_adjoints[slot.index()].take();
             }
         }
         for operation in self.primal.operations().iter().rev() {
             self.pull_back(operation.operation(), operation.provenance())?;
         }
-        for (input, cotangent) in self.input_cotangents.clone().into_iter().enumerate() {
-            let Some(cotangent) = cotangent else {
-                continue;
-            };
-            let slot = &self.primal.slots()[input];
-            let (value_type, at) = (slot.value_type().clone(), slot.provenance());
-            let adjoint = match self.slot_adjoints[input] {
-                Some(adjoint) => adjoint,
-                None => self.zero(&value_type, at)?,
-            };
-            self.builder.store(cotangent, adjoint, at)?;
-        }
-        debug_assert_eq!(self.output_count, self.output_cotangents.len());
         Ok(())
     }
 
@@ -303,6 +353,17 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             .copied()
             .flatten()
             .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })
+    }
+
+    fn values_of(
+        &self,
+        registers: &[SolveRegisterId],
+        provenance: Span,
+    ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
+        registers
+            .iter()
+            .map(|register| self.value(*register, provenance))
+            .collect()
     }
 
     fn type_of(&self, register: SolveRegisterId) -> SolveValueType {
@@ -462,6 +523,40 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     self.builder
                         .project_element(aggregate, indices.to_vec(), provenance)?,
                 )
+            }
+            SolveOperation::ProjectElementDynamic {
+                destination,
+                aggregate,
+                indices,
+            } => {
+                let aggregate = self.value(*aggregate, provenance)?;
+                let indices = self.values_of(indices, provenance)?;
+                (
+                    *destination,
+                    self.builder
+                        .project_element_dynamic(aggregate, &indices, provenance)?,
+                )
+            }
+            SolveOperation::Map {
+                domain,
+                captures,
+                destination,
+                body,
+            } => {
+                let captures = self.values_of(captures, provenance)?;
+                let value = self.builder.map(
+                    domain.clone(),
+                    &captures,
+                    body.outputs()[0].clone(),
+                    provenance,
+                    |builder, captures, binders, output| {
+                        let mut inputs = captures.to_vec();
+                        inputs.extend_from_slice(binders);
+                        let slots = region_slots(builder, body, &inputs, output)?;
+                        ReverseBuilder::new(body.body(), builder, slots).forward()
+                    },
+                )?;
+                (*destination, value)
             }
             SolveOperation::LinearSolve {
                 destination,
@@ -632,6 +727,36 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 self.adjoints[aggregate.index()] = Some(updated);
                 Ok(())
             }
+            SolveOperation::ProjectElementDynamic {
+                aggregate, indices, ..
+            } => {
+                let aggregate_type = self.type_of(*aggregate);
+                let current = match self.adjoints[aggregate.index()] {
+                    Some(adjoint) => adjoint,
+                    None => self.zero(&aggregate_type, provenance)?,
+                };
+                let indices = self.values_of(indices, provenance)?;
+                let element = self
+                    .builder
+                    .project_element_dynamic(current, &indices, provenance)?;
+                let sum = self.builder.binary(
+                    SolveBinaryOperator::Add,
+                    element,
+                    cotangent,
+                    provenance,
+                )?;
+                let updated = self
+                    .builder
+                    .update_element(current, sum, &indices, provenance)?;
+                self.adjoints[aggregate.index()] = Some(updated);
+                Ok(())
+            }
+            SolveOperation::Map {
+                domain,
+                captures,
+                body,
+                ..
+            } => self.pull_back_map(domain, captures, body, cotangent, provenance),
             SolveOperation::LinearSolve { matrix, rhs, .. } => {
                 // μ = A⁻ᵀλ; λ_b += μ; λ_A −= μ xᵀ (Griewank and Walther §3.4).
                 let matrix_value = self.value(*matrix, provenance)?;
@@ -649,6 +774,95 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             }
             _ => Ok(()),
         }
+    }
+
+    /// `y[i] = body(captures, i)`: each capture's adjoint is the sum over the
+    /// iterations of the body's pullback of `λ[i]`.
+    ///
+    /// The iterations are independent, so none is taped: one fold over the
+    /// map's ordinal domain recomputes iteration `i` from the captures, seeds
+    /// its result with `λ[i]`, and pulls it back. The fold carries the Real
+    /// captures' adjoints, starting from what they had accumulated. Each pass
+    /// seeds a capture's slot with its carried adjoint, so a body that reads
+    /// one element of a capture updates that element of the carry in place.
+    fn pull_back_map(
+        &mut self,
+        domain: &StructuredIndexDomain,
+        captures: &[SolveRegisterId],
+        body: &SolveProgramRegion,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let real: Vec<usize> = (0..captures.len())
+            .filter(|&index| is_real(&self.type_of(captures[index])))
+            .collect();
+        if real.is_empty() {
+            return Ok(());
+        }
+        let mut initial = Vec::with_capacity(real.len());
+        for &index in &real {
+            let register = captures[index];
+            let start = match self.adjoints[register.index()].take() {
+                Some(adjoint) => adjoint,
+                None => self.zero(&self.type_of(register), provenance)?,
+            };
+            initial.push(start);
+        }
+        let mut fold_captures = self.values_of(captures, provenance)?;
+        fold_captures.push(cotangent);
+        let capture_count = captures.len();
+        let body_type = &body.outputs()[0];
+        let real_captures = &real;
+        let totals = self.builder.fold(
+            ordinal_domain(domain, provenance)?,
+            &initial,
+            &fold_captures,
+            provenance,
+            |builder, carried, captured, binders, outputs| {
+                let mut inputs = captured[..capture_count].to_vec();
+                inputs.extend(source_binders(builder, domain, binders, provenance)?);
+                let result = builder.declare_slot(
+                    body_type.clone(),
+                    SolveStorageClass::MethodLocal,
+                    SolveSlotAccess::ReadWrite,
+                    provenance,
+                )?;
+                let slots = region_slots(builder, body, &inputs, result)?;
+                let mut sweep = ReverseBuilder::new(body.body(), builder, slots);
+                sweep.forward()?;
+                let coordinates = binders
+                    .iter()
+                    .map(|binder| sweep.builder.load(*binder, provenance))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mapped = sweep.builder.load(captured[capture_count], provenance)?;
+                let seed = if body_type.dimensions().is_empty() {
+                    sweep
+                        .builder
+                        .project_element_dynamic(mapped, &coordinates, provenance)?
+                } else {
+                    let axes = iteration_axes(&coordinates, body_type);
+                    sweep.builder.project_view(mapped, &axes, provenance)?
+                };
+                sweep.slot_adjoints[body.inputs().len()] = Some(seed);
+                for (carry, &index) in real_captures.iter().enumerate() {
+                    let running = sweep.builder.load(carried[carry], provenance)?;
+                    sweep.slot_adjoints[index] = Some(running);
+                }
+                sweep.backward()?;
+                for (carry, &index) in real_captures.iter().enumerate() {
+                    let total = match sweep.slot_adjoints[index] {
+                        Some(total) => total,
+                        None => sweep.builder.load(carried[carry], provenance)?,
+                    };
+                    sweep.builder.store(outputs[carry], total, provenance)?;
+                }
+                Ok(())
+            },
+        )?;
+        for (&index, total) in real.iter().zip(totals) {
+            self.accumulate(captures[index], total, provenance)?;
+        }
+        Ok(())
     }
 
     fn pull_back_binary(
@@ -788,7 +1002,36 @@ fn operation_destination(operation: &SolveOperation) -> Option<SolveRegisterId> 
         | SolveOperation::Reduce { destination, .. }
         | SolveOperation::Fill { destination, .. }
         | SolveOperation::ProjectElement { destination, .. }
+        | SolveOperation::ProjectElementDynamic { destination, .. }
+        | SolveOperation::Map { destination, .. }
         | SolveOperation::LinearSolve { destination, .. } => Some(*destination),
         _ => None,
     }
+}
+
+/// A region body's slots in the builder: `inputs` (the captures, then the
+/// binders), `result` for its output, then a fresh local for each other slot.
+fn region_slots<'region>(
+    builder: &mut TypedProgramBuilder<'region>,
+    region: &SolveProgramRegion,
+    inputs: &[ProgramSlot<'region>],
+    result: ProgramSlot<'region>,
+) -> Result<Vec<ProgramSlot<'region>>, SolveProgramConstructionError> {
+    let provenance = region.provenance();
+    let input_count = region.inputs().len();
+    let slots = region.body().slots();
+    if inputs.len() != input_count || slots.len() <= input_count {
+        return Err(SolveProgramConstructionError::InvalidMap { provenance });
+    }
+    let mut mapped = inputs.to_vec();
+    mapped.push(result);
+    for slot in &slots[input_count + 1..] {
+        mapped.push(builder.declare_slot(
+            slot.value_type().clone(),
+            SolveStorageClass::MethodLocal,
+            slot.access(),
+            slot.provenance(),
+        )?);
+    }
+    Ok(mapped)
 }
