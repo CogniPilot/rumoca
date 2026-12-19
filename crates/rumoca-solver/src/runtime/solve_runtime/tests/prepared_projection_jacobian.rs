@@ -127,7 +127,6 @@ fn prepare(runtime: &mut SolveRuntime, native: Rc<PreparedNative>) {
         let view = runtime.scalar_execution().unwrap();
         refresh_projection::prepare_projection_jacobians(
             &view.scalar.continuous_structural,
-            view.scalar.implicit_scalar_rhs.source(),
             &prepare_mock_jacobian(
                 projection_fixture_source(runtime),
                 Rc::new(Compiler(native)),
@@ -179,7 +178,7 @@ fn complete_projection_failure_propagates_without_committing_y() {
 }
 
 #[test]
-fn complete_projection_declines_mixed_reverse_rows_and_full_parameter_seed_space() {
+fn complete_projection_declines_the_full_parameter_seed_space() {
     use crate::runtime::projection::ImplicitProjectionModel;
     let mut runtime = SolveRuntime::new_fixture(&grouped_projection_jvp::coupled_model()).unwrap();
     let native = Rc::new(PreparedNative::default());
@@ -207,54 +206,6 @@ fn complete_projection_declines_mixed_reverse_rows_and_full_parameter_seed_space
     );
     assert_eq!(out, [99.0; 4]);
     assert_eq!(native.calls.get(), 0);
-
-    let mut programs = to_scalar_program_block(&runtime.model.problem.continuous.implicit_rhs)
-        .unwrap()
-        .programs()
-        .to_vec();
-    programs.push(vec![
-        solve::LinearOp::LoadY { dst: 0, index: 0 },
-        solve::LinearOp::StoreOutput { src: 0 },
-    ]);
-    let mixed = PrimalProgram::prepare(
-        "mixed reference",
-        solve::ScalarProgramBlock::with_output_indices(
-            programs,
-            vec![test_span("mixed_projection.mo"); 2],
-            vec![0, 2, 1],
-        )
-        .unwrap(),
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(!mixed.source().reverse_row_y_gradient_supported(0));
-    assert!(mixed.source().reverse_row_y_gradient_supported(1));
-    let prepared = refresh_projection::prepare_projection_jacobians(
-        &runtime
-            .scalar_execution()
-            .unwrap()
-            .scalar
-            .continuous_structural,
-        mixed.source(),
-        &prepare_mock_jacobian(
-            projection_fixture_source(&runtime),
-            Rc::new(Compiler(native.clone())),
-        ),
-        &refresh_projection::projection_jacobian_demand(
-            &runtime.model,
-            runtime
-                .scalar_execution()
-                .unwrap()
-                .scalar
-                .settled_read_cones
-                .as_deref(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(prepared.iter().all(Option::is_none));
-    assert_eq!(native.prepares.get(), 1);
 }
 
 #[test]
@@ -274,12 +225,6 @@ fn complete_projection_declines_a_separately_materialized_source_view() {
             .unwrap()
             .scalar
             .continuous_structural,
-        runtime
-            .scalar_execution()
-            .unwrap()
-            .scalar
-            .implicit_scalar_rhs
-            .source(),
         &prepare_mock_jacobian(materialized.clone(), Rc::new(Compiler(native.clone()))),
         &refresh_projection::projection_jacobian_demand(
             &runtime.model,

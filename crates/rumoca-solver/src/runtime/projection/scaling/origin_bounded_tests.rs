@@ -6,8 +6,8 @@ use rumoca_ir_solve as solve;
 
 use super::super::{BlockJacobian, ImplicitProjectionModel, RuntimeSolveError};
 use super::{
-    CertificateScales, OriginRowScales, algebraic_block_scales, fallback_targets,
-    jacobian_row_derived, jacobian_row_magnitudes, model_variable_scale,
+    BlockMeasures, CertificateScales, OriginRowScales, algebraic_block_measures,
+    algebraic_block_scales, fallback_targets, model_variable_scale,
     origin_bounded_residual_converged, scaled_residual_converged,
 };
 
@@ -122,10 +122,12 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
             origin_y[index] = 0.0;
             y[index] = (random.unit() - 0.5) * [1.0, 1e3, 1e10][random.choose(3)];
         }
-        let (origin_scales, origin_variable_scales) =
-            algebraic_block_scales(&model, &origin_y, (&block, None), &jacobian, None);
-        let magnitudes = jacobian_row_magnitudes(&jacobian, None);
-        let derived = jacobian_row_derived(&jacobian, &origin_variable_scales, None);
+        let BlockMeasures {
+            row_scales: origin_scales,
+            variable_scales: origin_variable_scales,
+            row_magnitudes: magnitudes,
+            row_derived: derived,
+        } = origin_measures(&model, &origin_y, &block, &jacobian);
         let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
         let tol = 1e-8;
         let residual = scales
@@ -182,15 +184,17 @@ fn an_underflowed_origin_contribution_does_not_bound_the_row_scale() {
     let jacobian = DMatrix::from_element(1, 1, 5e-324);
     let jacobian = BlockJacobian::dense(jacobian);
     let (origin_y, y) = (vec![0.0, 0.0], vec![100.0, 0.0]);
-    let (origin_scales, origin_variable_scales) =
-        algebraic_block_scales(&model, &origin_y, (&block, None), &jacobian, None);
+    let BlockMeasures {
+        row_scales: origin_scales,
+        variable_scales: origin_variable_scales,
+        row_magnitudes: magnitudes,
+        row_derived: derived,
+    } = origin_measures(&model, &origin_y, &block, &jacobian);
     assert_eq!(
         5e-324 * 0.5,
         0.0,
         "the origin contribution underflows to zero"
     );
-    let magnitudes = jacobian_row_magnitudes(&jacobian, None);
-    let derived = jacobian_row_derived(&jacobian, &origin_variable_scales, None);
     assert_eq!(derived, [false]);
     let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
     let (residual, tol) = ([1e-12], 1e-8);
@@ -242,6 +246,56 @@ fn certificate_scales(
 /// The fixture is a projection model whose residual and directional
 /// derivative the certificate never evaluates: both leave their outputs
 /// untouched, and its plan is the one it was given.
+/// One pass over each row gives its scale, its magnitude and whether the
+/// scale is derived: a non-finite entry counts toward neither maximum, and a
+/// row without a positive contribution takes its target's scale, or the scale
+/// of the unknown at its own offset.
+#[test]
+fn block_measures_give_each_row_its_scale_magnitude_and_derived_flag() {
+    let block = solve::AlgebraicProjectionBlock {
+        rows: (0..4).collect(),
+        y_indices: (0..4).collect(),
+        tearing: None,
+        alternate_charts: Vec::new(),
+    };
+    let model = ScaledBlock {
+        plan: solve::AlgebraicProjectionPlan {
+            blocks: (vec![block.clone()]).into(),
+        },
+        targets: vec![Some(0), None, Some(2), Some(4)],
+        nominals: vec![1.0, 0.5, 1e3, 2.0, 7.0],
+    };
+    #[rustfmt::skip]
+    let jacobian = BlockJacobian::dense(DMatrix::from_row_slice(4, 4, &[
+        2.0, -3.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        f64::INFINITY, 1e-3, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+    ]));
+    let y = [0.0; 5];
+    let measures = origin_measures(&model, &y, &block, &jacobian);
+    assert_eq!(measures.variable_scales, [1.0, 0.5, 1e3, 2.0]);
+    assert_eq!(measures.row_scales, [2.0, 0.5, 5e-4, 7.0]);
+    assert_eq!(measures.row_magnitudes, [3.0, 0.0, 1e-3, 0.0]);
+    assert_eq!(measures.row_derived, [true, false, true, false]);
+    let (row_scales, variable_scales) =
+        algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+    assert_eq!(row_scales, measures.row_scales);
+    assert_eq!(variable_scales, measures.variable_scales);
+}
+
+/// The measures of `block` at its origin `origin_y`, with the fallback
+/// targets the model names for it alone.
+fn origin_measures(
+    model: &ScaledBlock,
+    origin_y: &[f64],
+    block: &solve::AlgebraicProjectionBlock,
+    jacobian: &BlockJacobian,
+) -> BlockMeasures {
+    let targets = fallback_targets(model, None, block);
+    algebraic_block_measures(model, origin_y, (block, &targets), jacobian, None)
+}
+
 #[test]
 fn the_scaled_block_fixture_is_an_inert_projection_model() {
     let block = solve::AlgebraicProjectionBlock {

@@ -263,6 +263,60 @@ fn an_indexed_negation_family_quotients_through_its_binders() {
     }
 }
 
+const BALANCE: &str = "
+model AliasBalance
+  Real x(start = 1, fixed = true);
+  Real f[3];
+  Real g[3];
+  Real s;
+equation
+  der(x) = -x;
+  f = {x, 2*x, 3*x};
+  zeros(3) = f + g;
+  s = g[2] + x;
+end AliasBalance;";
+
+/// A force balance over two connectors is written `zeros(3) = f + g`: the
+/// zero is built, not a literal, and the equation is still the negation
+/// `g = -f`, so `s` reads `f` after the quotient.
+#[test]
+fn a_balance_against_a_built_zero_is_a_negation() {
+    let source = compile(BALANCE, "AliasBalance");
+    let Some(quotient) = quotient_aliases(&source).unwrap() else {
+        panic!("the balance is eligible");
+    };
+    let reads = owner_reads(&quotient);
+    assert!(
+        reads.iter().any(|owner| owner == &["f", "s", "x"])
+            && reads.iter().any(|owner| owner == &["f", "g"]),
+        "`s` reads the representative and `g` keeps its definition: {reads:?}"
+    );
+    let result = simulate_dae_with_diagnostics(
+        &source,
+        &SimOptions {
+            solver_mode: SimSolverMode::Bdf,
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let column = |name: &str| {
+        let index = result.names.iter().position(|n| n == name).unwrap();
+        &result.data[index]
+    };
+    for (row, &time) in result.times.iter().enumerate() {
+        let x = (-time).exp();
+        for (name, expected) in [("g[2]", -2.0 * x), ("g[3]", -3.0 * x), ("s", -x)] {
+            let actual = column(name)[row];
+            assert!(
+                (actual - expected).abs() < 1e-4,
+                "{name} at {time}: {actual} != {expected}"
+            );
+        }
+    }
+}
+
 /// `RateCancellation` executes a reduced state selection. Its source relation
 /// `der(q) = rate` prolongs to `$formal_derivative.1.q = rate`, a copy edge with
 /// a formal-derivative endpoint, so the second quotient application reads the

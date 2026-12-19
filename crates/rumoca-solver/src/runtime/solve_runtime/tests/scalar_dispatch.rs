@@ -223,7 +223,7 @@ fn recorded_visible_samples_append_one_value_per_column() {
     );
 }
 
-fn warning_model() -> solve::SolveModel {
+pub(in crate::runtime::solve_runtime) fn warning_model() -> solve::SolveModel {
     solve::SolveModel {
         problem: solve::SolveProblem {
             events: solve::SolveEventPartition {

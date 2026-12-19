@@ -158,6 +158,12 @@ struct TornSystem {
     next_guarded: Box<[bool]>,
     /// Causal positions skipped by elimination because they are tears.
     promoted: Box<[bool]>,
+    /// Whether `support`, `promoted`, `residual_rows` and `tear_columns` are
+    /// those of a complete elimination, under the guards `eliminated_guards`.
+    /// They depend only on which positions are promoted, so an elimination
+    /// that promotes the same positions keeps them.
+    eliminated: bool,
+    eliminated_guards: Box<[bool]>,
     /// Residual rows of the reduced system: issued, then promoted in order.
     residual_rows: Vec<usize>,
     /// Tear coordinates in reduced-column order, matching `residual_rows`.
@@ -247,6 +253,8 @@ impl TornSystem {
             guarded: vec![false; steps].into_boxed_slice(),
             next_guarded: vec![false; steps].into_boxed_slice(),
             promoted: vec![false; steps].into_boxed_slice(),
+            eliminated: false,
+            eliminated_guards: vec![false; steps].into_boxed_slice(),
             residual_rows: Vec::with_capacity(capacity),
             tear_columns: Vec::with_capacity(capacity),
             factor: Factor::Unfactored,
@@ -413,23 +421,13 @@ impl TornSystem {
     }
 
     fn refactor(&mut self) -> Option<ReducedFactor> {
-        self.initialize_tears()?;
-        let stride = self.capacity;
-        for position in 0..self.layout.causal().len() {
-            if self.promoted[position] {
-                continue;
-            }
-            let (row, target) = self.layout.causal()[position];
-            let pivot = match self.pivot(row, target) {
-                Pivot::Usable(pivot) => pivot,
-                Pivot::Weak => {
-                    self.promote(position)?;
-                    continue;
-                }
-                Pivot::NonFinite => return None,
-            };
-            self.recover((row, target), pivot);
+        if !self.repeat_elimination() {
+            self.eliminated = false;
+            self.eliminate()?;
+            self.eliminated = true;
+            self.eliminated_guards.copy_from_slice(&self.guarded);
         }
+        let stride = self.capacity;
         let k = self.tear_columns.len();
         let mut reduced = DMatrix::from_element(k, k, -0.0);
         for (row, &source) in self.residual_rows.iter().enumerate() {
@@ -460,6 +458,59 @@ impl TornSystem {
         ReducedFactor::of(reduced)
     }
 
+    /// The elimination from the issued tears: promote the guarded steps and
+    /// every step whose pivot is weak, and recover the others in causal
+    /// order. `None` on a non-finite row or past the promotion capacity.
+    fn eliminate(&mut self) -> Option<()> {
+        self.initialize_tears()?;
+        for position in 0..self.layout.causal().len() {
+            if self.promoted[position] {
+                continue;
+            }
+            let (row, target) = self.layout.causal()[position];
+            let pivot = match self.pivot(row, target) {
+                Pivot::Usable(pivot) => pivot,
+                Pivot::Weak => {
+                    self.promote(position)?;
+                    continue;
+                }
+                Pivot::NonFinite => return None,
+            };
+            self.recover((row, target), pivot);
+        }
+        Some(())
+    }
+
+    /// [`Self::eliminate`] over the supports the last complete elimination
+    /// left, when it promotes the same positions: the same guards, a weak
+    /// pivot at every other promoted step and a usable one at every step
+    /// recovered. `false` at the first step that decides otherwise; the
+    /// recovery rows written until then are formed again from scratch.
+    fn repeat_elimination(&mut self) -> bool {
+        self.eliminated
+            && self.guarded == self.eliminated_guards
+            && (0..self.layout.causal().len()).all(|position| self.repeat_step(position))
+    }
+
+    /// Step `position` of [`Self::repeat_elimination`]: whether its pivot
+    /// decides as the kept elimination did, with its recovery row written
+    /// when it is recovered.
+    fn repeat_step(&mut self, position: usize) -> bool {
+        let (row, target) = self.layout.causal()[position];
+        let pivot = self.pivot(row, target);
+        if self.promoted[position] {
+            return self.guarded[position] || matches!(pivot, Pivot::Weak);
+        }
+        let Pivot::Usable(pivot) = pivot else {
+            return false;
+        };
+        for &column in &self.support[target] {
+            self.accumulator[column] = 0.0;
+        }
+        self.accumulate((row, target), pivot);
+        true
+    }
+
     /// The recovery row of causal target `target` from its row `row`: for
     /// every column its dependencies can hold, minus the row's other entries
     /// against their recovery rows, over the pivot. Each column accumulates
@@ -467,7 +518,6 @@ impl TornSystem {
     /// exact zero there, whose product leaves the (never negative-zero) sum
     /// unchanged, so skipping it is exact.
     fn recover(&mut self, (row, target): (usize, usize), pivot: f64) {
-        let stride = self.capacity;
         self.unions += 1;
         let mark = self.unions;
         let mut union = std::mem::take(&mut self.support[target]);
@@ -479,6 +529,14 @@ impl TornSystem {
             }
         }
         union.sort_unstable();
+        self.support[target] = union;
+        self.accumulate((row, target), pivot);
+    }
+
+    /// Write `target`'s recovery row over its support, whose accumulators
+    /// hold zero.
+    fn accumulate(&mut self, (row, target): (usize, usize), pivot: f64) {
+        let stride = self.capacity;
         let entries = self.offsets[row]..self.offsets[row + 1];
         for (&dependency, &value) in self
             .layout
@@ -493,10 +551,9 @@ impl TornSystem {
                 self.accumulator[column] -= value * self.recovery[dependency * stride + column];
             }
         }
-        for &column in &union {
+        for &column in &self.support[target] {
             self.recovery[target * stride + column] = self.accumulator[column] / pivot;
         }
-        self.support[target] = union;
     }
 
     /// Add `dependency`'s recovery columns not yet in the union marked `mark`,
