@@ -9,6 +9,11 @@
     for the other generated kernels. -#}
 {%- macro matrix_product(device) -%}
 {% from "fmi-c-kernel.jinja" import device_qualifier -%}
+{#- A CUDA device unit (`device` other than the c-ode host unit) prints
+    neither the GCC pragma nor the vector tile: NVCC refuses both, and its
+    build turns contraction off with `--fmad=false`. -#}
+{% set host = not device or device == "host_unit" -%}
+{% if host -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize ("fp-contract=off")
@@ -23,6 +28,7 @@
 typedef double RmcProductVector __attribute__((vector_size(8 * RMC_PRODUCT_LANES)));
 #define RMC_PRODUCT_TILE
 #endif
+{% endif -%}
 #ifndef RMC_RESTRICT
 #if defined(__cplusplus)
 #define RMC_RESTRICT __restrict__
@@ -80,7 +86,9 @@ __attribute__((unused))
     for (size_t i=0; i<rows; ++i) { RMC_PRODUCT_EDGE(float, i, 0) }
 }
 #undef RMC_PRODUCT_EDGE
+{% if host -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif
+{% endif -%}
 {%- endmacro %}

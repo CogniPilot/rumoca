@@ -45,3 +45,31 @@ fn cuda_ode_shared_projection_kernel_compiles_with_required_nvcc() {
         }
     }
 }
+
+/// What NVCC refuses in a device unit is printed only into host units: the
+/// GCC optimize pragma and the host vector tile of the matrix product. This
+/// holds where NVCC is absent too.
+#[test]
+fn a_device_unit_prints_no_host_only_kernel_code() {
+    let mut products = 0;
+    for (compiled, model) in models() {
+        let units = [
+            ("fmi", device_unit(&compiled)),
+            ("solve", solve_device_unit(&compiled)),
+        ];
+        for (lowering, unit) in units {
+            products += usize::from(unit.contains("rmc_matmul_f64"));
+            for host_only in [
+                "#pragma GCC push_options",
+                "#pragma GCC optimize",
+                "vector_size",
+            ] {
+                assert!(
+                    !unit.contains(host_only),
+                    "{model} ({lowering}) prints `{host_only}` into its device unit"
+                );
+            }
+        }
+    }
+    assert!(products > 0, "a device unit prints the matrix product");
+}
