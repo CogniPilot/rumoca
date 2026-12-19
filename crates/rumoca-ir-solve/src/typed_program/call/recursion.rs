@@ -273,6 +273,7 @@ pub(super) fn construct_group(
             body: Arc::new(body),
             body_source: None,
             directional: None,
+            reverse: None,
             provenance: member.provenance,
         });
     }

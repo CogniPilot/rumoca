@@ -2,8 +2,11 @@
 //! A single basis seed at a time keeps the local Jacobian implicit. The outer
 //! program still visits each call site once on the reverse sweep.
 use super::{EvalSolveError, Reg, add_adj, unsupported};
-use crate::{RowEvalContext, eval_pure_call_directional_payload, eval_pure_call_payload};
-use rumoca_ir_solve::{SolvePureCallSite, SolveScalarType};
+use crate::{
+    RowEvalContext, TypedValue, checked_scalar_payload_value, eval_pure_call_directional_payload,
+    eval_pure_call_payload, invalid_row, pure_call_execution, typed_program,
+};
+use rumoca_ir_solve::{SolvePureCallSite, SolveScalarType, SolveValueType};
 
 pub(super) fn admitted(dst: Reg, starts: &[Reg], site: &SolvePureCallSite) -> bool {
     let Some(count) = site.output_scalar_count() else {
@@ -90,23 +93,52 @@ pub(super) fn reverse(
         .directional()
         .ok_or_else(|| unsupported("missing directional call owner"))?;
     let mut weights = Vec::new();
+    let mut cotangents = Vec::with_capacity(site.outputs().len());
     let mut primal = dst as usize;
     let mut dual = 0;
     let mut unselected = false;
     for out in site.outputs() {
         let width = out.value_type().scalar_count() as usize;
         dual += width;
+        let mut cotangent = Vec::with_capacity(width);
         for i in 0..width {
             let weight = std::mem::take(&mut adj[primal + i]);
             unselected |= std::mem::take(&mut untaken[primal + i]);
+            cotangent.push(weight);
             if out.carries_tangent() && weight != 0.0 {
                 weights.push((dual + i, weight));
             }
         }
+        cotangents.push(out.carries_tangent().then_some(cotangent));
         primal += width;
         if out.carries_tangent() {
             dual += width;
         }
+    }
+    // One reverse evaluation, where the callee has a reverse form. An output
+    // marked untaken must pass nothing back, while the reverse form would
+    // pull its zero cotangent back as 0 times its partial (NaN where the
+    // partial overflows), so such a call keeps the column sweep, which skips
+    // zero weights. An output that is merely unused still pulls back 0 times
+    // its partial, as the inline scalar sweep does.
+    if !weights.is_empty()
+        && !unselected
+        && let Some(gradient) =
+            reverse_payload(context, site, starts, |r| Ok(regs[r as usize]), &cotangents)?
+    {
+        let mut values = gradient.into_iter();
+        for (&start, ty) in starts.iter().zip(site.inputs()) {
+            if !matches!(ty.element_type(), SolveScalarType::Real { .. }) {
+                continue;
+            }
+            for i in 0..ty.scalar_count() {
+                let value = values
+                    .next()
+                    .ok_or_else(|| unsupported("reverse call returned too few cotangents"))?;
+                add_adj(adj, start + i as Reg, value);
+            }
+        }
+        return Ok(());
     }
     let mut args = Arguments::pack(site, starts, regs)?;
     for (slot, r) in args.seeds {
@@ -126,4 +158,74 @@ pub(super) fn reverse(
         add_adj(adj, r, contribution);
     }
     Ok(())
+}
+
+/// The input cotangents of one call from its construction-issued reverse
+/// owner, in one evaluation where the directional sweep takes one per input
+/// scalar. `cotangents` holds each output's cotangent (none for an output
+/// that carries no tangent). The result is each Real input's cotangent,
+/// flattened in input order, or none when the owner has no reverse form.
+fn reverse_payload(
+    context: RowEvalContext<'_>,
+    site: &SolvePureCallSite,
+    input_starts: &[Reg],
+    mut read: impl FnMut(Reg) -> Result<f64, EvalSolveError>,
+    cotangents: &[Option<Vec<f64>>],
+) -> Result<Option<Vec<f64>>, EvalSolveError> {
+    let Some(table) = context.pure_calls else {
+        return Ok(None);
+    };
+    if !table.matches_site(site)
+        || input_starts.len() != site.inputs().len()
+        || cotangents.len() != site.outputs().len()
+    {
+        return Err(invalid_row("pure-call site does not match its model owner"));
+    }
+    let Some(owner) = table
+        .owner(site.owner())
+        .filter(|owner| owner.reverse().is_some())
+    else {
+        return Ok(None);
+    };
+    let provenance = Some(owner.provenance());
+    let typed = |start: Reg,
+                 value_type: &SolveValueType,
+                 read: &mut dyn FnMut(Reg) -> Result<f64, EvalSolveError>|
+     -> Result<TypedValue, EvalSolveError> {
+        let elements = (0..value_type.scalar_count() as usize)
+            .map(|offset| {
+                pure_call_execution::read_input_element(start, offset, value_type, &mut &mut *read)
+                    .map_err(|error| error.with_source_span(provenance))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        TypedValue::construct(value_type.clone(), elements)
+            .map_err(|error| invalid_row(error.to_string()))
+    };
+    let mut arguments = Vec::with_capacity(input_starts.len() + cotangents.len());
+    for (&start, value_type) in input_starts.iter().zip(site.inputs()) {
+        arguments.push(typed(start, value_type, &mut read)?);
+    }
+    for (output, cotangent) in site.outputs().iter().zip(cotangents) {
+        if !output.carries_tangent() {
+            continue;
+        }
+        let values = cotangent
+            .as_deref()
+            .ok_or_else(|| invalid_row("reverse call is missing an output cotangent"))?;
+        arguments.push(typed(0, output.value_type(), &mut |r| {
+            Ok(values[r as usize])
+        })?);
+    }
+    let results = typed_program::eval_pure_call_reverse(table, owner.id(), &arguments)
+        .map_err(EvalSolveError::from)?;
+    let mut flattened = Vec::new();
+    for value in results.iter().skip(site.outputs().len()) {
+        for &element in value.elements() {
+            flattened.push(
+                checked_scalar_payload_value(element)
+                    .map_err(|error| error.with_source_span(provenance))?,
+            );
+        }
+    }
+    Ok(Some(flattened))
 }

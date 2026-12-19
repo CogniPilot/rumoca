@@ -17,11 +17,13 @@ mod mapped;
 mod pointwise;
 mod reduction;
 mod relation;
+mod reverse;
 pub use relation::{
     SolveAggregateBinaryDirectionalSource, SolveAggregateDirectionalColumns,
     SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource,
     SolveUnaryDirectionalSource,
 };
+pub use reverse::SolvePureCallReverseOwner;
 
 use arithmetic::DirectionalArithmetic;
 use pointwise::{
