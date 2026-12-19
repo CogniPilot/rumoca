@@ -878,3 +878,155 @@ fn a_branching_recursion_stops_at_the_work_budget() {
             .is_none_or(|facts| facts[0] == SolveRealFact::ANY)
     );
 }
+
+/// GALEC's saturation of a `min = -2, max = 3` variable, `x` unknown:
+/// `y = if x < -2 then -2 else x; z = if y > 3 then 3 else y`, optionally
+/// with the bound on the left (`-2 > x`), then optionally a finite check.
+fn saturated(mirrored: bool, checked: bool) -> TypedProgram {
+    let arithmetic = profile();
+    TypedProgram::construct(arithmetic, |builder| {
+        let x = input(builder, scalar_real())?;
+        let low = builder.constant(SolveValue::real(arithmetic, -2.0), span(2))?;
+        let high = builder.constant(SolveValue::real(arithmetic, 3.0), span(3))?;
+        let below = if mirrored {
+            builder.compare(SolveCompareOperator::Greater, low, x, span(4))?
+        } else {
+            builder.compare(SolveCompareOperator::Less, x, low, span(4))?
+        };
+        let y = builder.select(below, low, x, span(5))?;
+        let above = builder.compare(SolveCompareOperator::Greater, y, high, span(6))?;
+        let z = builder.select(above, high, y, span(7))?;
+        if checked {
+            builder.check_finite(z, crate::SolveFiniteCheck::Input { coordinate: 0 }, span(8))?;
+        }
+        output(builder, z, scalar_real())
+    })
+    .unwrap()
+}
+
+/// Saturation bounds the value but lets NaN through (every ordering with NaN
+/// is false); a finite check after it leaves exactly the declared range.
+#[test]
+fn saturation_bounds_a_value_and_a_finite_check_removes_nan() {
+    for mirrored in [false, true] {
+        let flow = saturated(mirrored, false).real_facts(&[None], &[]);
+        let fact = flow.outputs()[0].as_deref().unwrap()[0];
+        assert_eq!(
+            (fact.low(), fact.high(), fact.may_be_nan()),
+            (-2.0, 3.0, true)
+        );
+        let flow = saturated(mirrored, true).real_facts(&[None], &[]);
+        let fact = flow.outputs()[0].as_deref().unwrap()[0];
+        assert_eq!(
+            (fact.low(), fact.high(), fact.may_be_nan()),
+            (-2.0, 3.0, false)
+        );
+    }
+}
+
+/// `if x < b then b else x` does not bound `x` by `b` when `b` may be NaN:
+/// then the comparison is false for every `x`. The taken `b` is not NaN
+/// (a true ordering rules NaN out) and lies above `x`.
+#[test]
+fn a_comparison_with_a_possible_nan_bounds_nothing_when_false() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let x = input(builder, scalar_real())?;
+        let b = input(builder, scalar_real())?;
+        let below = builder.compare(SolveCompareOperator::Less, x, b, span(4))?;
+        let y = builder.select(below, b, x, span(5))?;
+        output(builder, y, scalar_real())
+    })
+    .unwrap();
+    let x = facts([SolveRealFact::between(-10.0, 10.0)]);
+    let maybe_nan = facts([SolveRealFact::ANY]);
+    let flow = program.real_facts(&[x.clone(), maybe_nan], &[]);
+    let fact = flow.outputs()[0].as_deref().unwrap()[0];
+    assert_eq!(
+        (fact.low(), fact.high(), fact.may_be_nan()),
+        (-10.0, f64::INFINITY, false)
+    );
+    let flow = program.real_facts(&[x, facts([SolveRealFact::between(0.0, 1.0)])], &[]);
+    let fact = flow.outputs()[0].as_deref().unwrap()[0];
+    assert_eq!(
+        (fact.low(), fact.high(), fact.may_be_nan()),
+        (0.0, 10.0, false)
+    );
+}
+
+/// Every refinement holds on random binary32 values: where `x op b` is
+/// `holds`, `x` lies inside its refined fact.
+#[test]
+fn every_refinement_holds_on_the_values_that_take_its_branch() {
+    let operators = [
+        SolveCompareOperator::Less,
+        SolveCompareOperator::LessEqual,
+        SolveCompareOperator::Greater,
+        SolveCompareOperator::GreaterEqual,
+        SolveCompareOperator::Equal,
+        SolveCompareOperator::NotEqual,
+    ];
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let specials = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::MAX,
+    ];
+    let draw = |next: &mut dyn FnMut() -> u64| {
+        let bits = next();
+        if bits.is_multiple_of(4) {
+            specials[(bits >> 8) as usize % specials.len()]
+        } else {
+            ((bits >> 16) as i32 as f32) / 65536.0
+        }
+    };
+    for _ in 0..200_000 {
+        let (x, b) = (draw(&mut next), draw(&mut next));
+        let mut fact = |v: f32| {
+            let other = draw(&mut next);
+            if v.is_nan() {
+                SolveRealFact::ANY
+            } else {
+                SolveRealFact::between(
+                    f64::from(v.min(other).min(v)),
+                    f64::from(v.max(other).max(v)),
+                )
+            }
+        };
+        let (fx, fb) = (fact(x), fact(b));
+        for operator in operators {
+            let holds = match operator {
+                SolveCompareOperator::Less => x < b,
+                SolveCompareOperator::LessEqual => x <= b,
+                SolveCompareOperator::Greater => x > b,
+                SolveCompareOperator::GreaterEqual => x >= b,
+                SolveCompareOperator::Equal => x == b,
+                SolveCompareOperator::NotEqual => x != b,
+            };
+            let refined = fx.refined(operator, fb, holds);
+            assert!(
+                holds_value(refined, x),
+                "{x} {operator:?} {b} = {holds}: {refined:?} from {fx:?}, {fb:?}"
+            );
+        }
+    }
+}
+
+fn holds_value(fact: SolveRealFact, value: f32) -> bool {
+    if value.is_nan() {
+        fact.may_be_nan()
+    } else {
+        fact.low() <= f64::from(value) && f64::from(value) <= fact.high()
+    }
+}

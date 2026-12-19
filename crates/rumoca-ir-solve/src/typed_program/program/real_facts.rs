@@ -186,7 +186,17 @@ struct Walk<'p> {
     slot_integers: Vec<Option<SolveIntegerInterval>>,
     booleans: Vec<Option<bool>>,
     slot_booleans: Vec<Option<bool>>,
+    /// The scalar Real comparison each Boolean register holds, if any.
+    comparisons: Vec<Option<Comparison>>,
     outputs: Vec<Seed>,
+}
+
+/// `lhs operator rhs` over scalar Reals.
+#[derive(Clone, Copy)]
+struct Comparison {
+    operator: SolveCompareOperator,
+    lhs: SolveRegisterId,
+    rhs: SolveRegisterId,
 }
 
 impl<'p> Walk<'p> {
@@ -202,6 +212,7 @@ impl<'p> Walk<'p> {
             slot_integers,
             booleans: vec![None; body.register_types().len()],
             slot_booleans,
+            comparisons: vec![None; body.register_types().len()],
             outputs: Vec::new(),
         };
         for issued in body.operations() {
@@ -316,7 +327,7 @@ impl<'p> Walk<'p> {
                 operator,
                 lhs,
                 rhs,
-            } => self.booleans[destination.index()] = self.compare(*operator, *lhs, *rhs),
+            } => self.comparison(*destination, *operator, *lhs, *rhs),
             O::Conditional {
                 condition,
                 captures,
@@ -583,13 +594,53 @@ impl<'p> Walk<'p> {
                 .boolean(if_true)
                 .filter(|v| self.boolean(if_false) == Some(*v)),
         };
-        self.set(destination, work, |walk, index| match chosen {
-            Some(true) => walk.element(if_true, index),
-            Some(false) => walk.element(if_false, index),
-            None => walk
-                .element(if_true, index)
-                .hull(walk.element(if_false, index)),
+        let comparison = self.comparisons.get(condition.index()).copied().flatten();
+        self.set(destination, work, |walk, index| {
+            let taken = walk.where_compared(comparison, if_true, index, true);
+            let other = walk.where_compared(comparison, if_false, index, false);
+            match chosen {
+                Some(true) => taken,
+                Some(false) => other,
+                None => taken.hull(other),
+            }
         });
+    }
+
+    /// Element `index` of `register` where `comparison` evaluated to
+    /// `holds`: refined when the register is one of its operands.
+    fn where_compared(
+        &self,
+        comparison: Option<Comparison>,
+        register: SolveRegisterId,
+        index: usize,
+        holds: bool,
+    ) -> SolveRealFact {
+        let fact = self.element(register, index);
+        let Some(Comparison { operator, lhs, rhs }) = comparison else {
+            return fact;
+        };
+        if register == lhs {
+            fact.refined(operator, self.element(rhs, 0), holds)
+        } else if register == rhs {
+            fact.refined(mirrored(operator), self.element(lhs, 0), holds)
+        } else {
+            fact
+        }
+    }
+
+    /// A comparison's Boolean value when its Integer intervals decide it,
+    /// and, between scalar Reals, the comparison a select may refine by.
+    fn comparison(
+        &mut self,
+        destination: SolveRegisterId,
+        operator: SolveCompareOperator,
+        lhs: SolveRegisterId,
+        rhs: SolveRegisterId,
+    ) {
+        self.booleans[destination.index()] = self.compare(operator, lhs, rhs);
+        let real = |register| self.format(register).is_some() && self.count(register) == 1;
+        self.comparisons[destination.index()] =
+            (real(lhs) && real(rhs)).then_some(Comparison { operator, lhs, rhs });
     }
 
     /// The Boolean value of an Integer comparison its intervals decide.
@@ -920,6 +971,19 @@ impl<'p> Walk<'p> {
                 *slot = seed.and_then(|seed| seed.integer);
             }
         }
+    }
+}
+
+/// The operator with its operands swapped: `a < b` is `b > a`.
+const fn mirrored(operator: SolveCompareOperator) -> SolveCompareOperator {
+    use SolveCompareOperator as C;
+    match operator {
+        C::Less => C::Greater,
+        C::LessEqual => C::GreaterEqual,
+        C::Greater => C::Less,
+        C::GreaterEqual => C::LessEqual,
+        C::Equal => C::Equal,
+        C::NotEqual => C::NotEqual,
     }
 }
 
