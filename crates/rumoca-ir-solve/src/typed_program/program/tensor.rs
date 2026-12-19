@@ -6,6 +6,17 @@ impl SolveTensorViewAxis {
     pub const fn index_register(self) -> Option<SolveRegisterId> {
         match self {
             Self::Index(register) => Some(register),
+            Self::Span { .. } | Self::Window { .. } => None,
+        }
+    }
+
+    /// The runtime register this axis reads: an index, or a window's start.
+    pub const fn register(self) -> Option<SolveRegisterId> {
+        match self {
+            Self::Index(register)
+            | Self::Window {
+                start: register, ..
+            } => Some(register),
             Self::Span { .. } => None,
         }
     }
@@ -127,7 +138,13 @@ impl<'program> TypedProgramBuilder<'program> {
                 {
                     dimensions.push(extent);
                 }
-                ProgramTensorViewAxis::Span { .. } => {
+                ProgramTensorViewAxis::Window { start, extent }
+                    if extent > 0 && extent <= *base_extent =>
+                {
+                    self.require_scalar_view_index(start, provenance)?;
+                    dimensions.push(extent);
+                }
+                ProgramTensorViewAxis::Span { .. } | ProgramTensorViewAxis::Window { .. } => {
                     return Err(SolveProgramConstructionError::InvalidProjection { provenance });
                 }
             }
@@ -422,6 +439,10 @@ pub(super) fn encode_view_axes(axes: &[ProgramTensorViewAxis<'_>]) -> Box<[Solve
             ProgramTensorViewAxis::Span { origin, extent } => {
                 SolveTensorViewAxis::Span { origin, extent }
             }
+            ProgramTensorViewAxis::Window { start, extent } => SolveTensorViewAxis::Window {
+                start: start.id,
+                extent,
+            },
         })
         .collect::<Vec<_>>()
         .into_boxed_slice()

@@ -360,3 +360,96 @@ int main(void) {
         super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
     }
 }
+
+/// A fold whose pass writes `B[i, :] := A[i, :] * A[i, c]`: the carry `B`
+/// leaves the pass as one row, and the row's value is a fused row update.
+fn scaled_rows(table: &mut Builder, key: u64) -> Owner {
+    let math = table.arithmetic();
+    let real = solve::SolveScalarType::real(math);
+    let matrix = solve::SolveValueType::tensor(real, vec![4, 4]).unwrap();
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(math));
+    let input = vec![matrix.clone(), matrix.clone(), integer];
+    let result = vec![solve::SolvePureCallOutput::result(matrix)];
+    let at = span(1730);
+    table.add_owner(identity(key), input, result, at, |b, inputs, outputs| {
+        let initial = [b.load(inputs[1], at)?];
+        let captures = [b.load(inputs[0], at)?, b.load(inputs[2], at)?];
+        let results = b.fold(
+            super::direct::domain(1, 4),
+            &initial,
+            &captures,
+            at,
+            |b, carried, captures, binders, out| {
+                let rows = b.load(carried[0], at)?;
+                let source = b.load(captures[0], at)?;
+                let column = b.load(captures[1], at)?;
+                let updated = b.load(binders[0], at)?;
+                let row = [
+                    ProgramTensorViewAxis::Index(updated),
+                    ProgramTensorViewAxis::Span {
+                        origin: 0,
+                        extent: 4,
+                    },
+                ];
+                let scale = b.project_element_dynamic(source, &[updated, column], at)?;
+                let source_row = b.project_view(source, &row, at)?;
+                let value = b.scale(source_row, scale, at)?;
+                let next = b.update_view(rows, value, &row, at)?;
+                b.store(out[0], next, at)
+            },
+        )?;
+        b.store(outputs[0], results[0], at)
+    })
+}
+
+#[test]
+fn a_fused_row_a_fold_returns_as_its_edit_is_written_into_it() {
+    let arithmetic = solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary64,
+        solve::SolveIntegerDomain::FULL,
+    );
+    let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+        scaled_rows(table, 1730)?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("row_update", EMIT).unwrap();
+    let mut source = env
+        .get_template("row_update")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    // The row stays fused, and its edit takes the loop's element, not a
+    // span copied from the value register the loop never stores.
+    assert!(!source.contains("RmcFoldSpan* delta"), "{source}");
+    assert_eq!(
+        source.matches("const double element=").count(),
+        1,
+        "{source}"
+    );
+    source.push_str(
+        r#"
+int main(void) {
+    for (double column=1.0; column<=4.0; column+=1.0) {
+        double a[]={0.1,0.2,0.3,0.4, 1e16,-3.0,5.5,7.25, -0.0,1.0,2.0,3.0, 0.5,-0.25,1e-3,9.0};
+        double b[16];
+        for (int k=0; k<16; ++k) b[k]=-1.0-k;
+        const double* args[]={a,b,&column};
+        double result[16], expected[16];
+        assert(rumoca_scalar_pure_0(args,result,NULL)==0);
+        for (int i=0; i<4; ++i) for (int k=0; k<4; ++k)
+            expected[i*4+k]=a[i*4+k]*a[i*4+(int)column-1];
+        assert(memcmp(result,expected,16*sizeof(double))==0);
+    }
+    return 0;
+}
+"#,
+    );
+    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
+        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
+        flags.extend(lane);
+        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
+    }
+}

@@ -11,6 +11,7 @@ mod linear_solve;
 mod loop_flow;
 mod native;
 mod pass_flow;
+mod pass_tiles;
 mod print_plan;
 mod read_flow;
 mod real_facts;
@@ -23,6 +24,7 @@ mod storage_plan_cells;
 mod storage_plan_fusion;
 mod storage_plan_scalar;
 mod value_numbering;
+mod window_products;
 mod zero_result_conditional;
 
 use super::*;

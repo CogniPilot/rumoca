@@ -556,6 +556,16 @@ impl<'source> Trace<'source> {
                     offset_axes.push((axis, origin));
                     origin
                 }
+                SolveTensorViewAxis::Window {
+                    start,
+                    extent: count,
+                } => {
+                    let start = self.expressions.known_integer(frame.cell(start)?)?;
+                    let origin = u32::try_from(start.checked_sub(1)?).ok()?;
+                    (origin.checked_add(count)? <= extent).then_some(())?;
+                    offset_axes.push((axis, origin));
+                    origin
+                }
             };
             coordinates.push(origin);
         }

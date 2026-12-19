@@ -44,12 +44,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 provenance: at,
             });
         }
-        if subscripts.iter().all(|subscript| {
-            matches!(
-                subscript,
-                dae::SubscriptView::Whole { .. } | dae::SubscriptView::Slice { .. }
-            )
-        }) {
+        if self.static_slices(subscripts) {
             let outer_origin = self.contiguous_slice_origin(subscripts, at)?;
             let leaves = base
                 .leaves
@@ -217,29 +212,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .map(|subscript| match subscript {
                 dae::SubscriptView::Whole { .. } => Ok(0),
                 dae::SubscriptView::Slice { expression, .. } => {
-                    let range = self
-                        .view
-                        .expression(expression)
-                        .and_then(|node| match node.operation() {
-                            dae::ExpressionOperation::Range(range) => Some(range),
-                            _ => None,
-                        })
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
+                    match self.slice_subscript(expression) {
+                        slice_windows::SliceSubscript::Span { start } => {
+                            slice_windows::span_origin(start, at)
+                        }
+                        _ => Err(solve::SolveProgramConstructionError::InvalidProjection {
                             provenance: at,
-                        })?;
-                    let interval = range
-                        .unit_interval()
-                        .filter(|interval| !interval.reversed)
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
-                            provenance: at,
-                        })?;
-                    interval
-                        .start()
-                        .checked_sub(1)
-                        .and_then(|index| u32::try_from(index).ok())
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
-                            provenance: at,
-                        })
+                        }),
+                    }
                 }
                 dae::SubscriptView::Index { .. } => {
                     Err(solve::SolveProgramConstructionError::InvalidProjection { provenance: at })
@@ -270,33 +250,25 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         provenance: at,
                     }),
                 dae::SubscriptView::Slice { expression, .. } => {
-                    let range = self
-                        .view
-                        .expression(expression)
-                        .and_then(|node| match node.operation() {
-                            dae::ExpressionOperation::Range(range) => Some(range),
-                            _ => None,
-                        })
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
-                            provenance: at,
-                        })?;
-                    let interval = range
-                        .unit_interval()
-                        .filter(|interval| !interval.reversed)
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
-                            provenance: at,
-                        })?;
-                    let origin = interval
-                        .start()
-                        .checked_sub(1)
-                        .and_then(|index| u32::try_from(index).ok())
-                        .ok_or(solve::SolveProgramConstructionError::InvalidProjection {
-                            provenance: at,
-                        })?;
                     let extent = retained.next().ok_or(
                         solve::SolveProgramConstructionError::InvalidProjection { provenance: at },
                     )?;
-                    Ok(solve::ProgramTensorViewAxis::Span { origin, extent })
+                    match self.slice_subscript(expression) {
+                        slice_windows::SliceSubscript::Span { start } => {
+                            let origin = slice_windows::span_origin(start, at)?;
+                            Ok(solve::ProgramTensorViewAxis::Span { origin, extent })
+                        }
+                        slice_windows::SliceSubscript::Window {
+                            start,
+                            extent: window,
+                        } if window == extent => {
+                            let start = self.expression(start)?.only_register(at)?;
+                            Ok(solve::ProgramTensorViewAxis::Window { start, extent })
+                        }
+                        _ => Err(solve::SolveProgramConstructionError::InvalidProjection {
+                            provenance: at,
+                        }),
+                    }
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;

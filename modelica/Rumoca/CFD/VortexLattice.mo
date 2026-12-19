@@ -40,6 +40,28 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     velocity:=trailingVelocity(p,b,downstream,core)-trailingVelocity(p,a,downstream,core);
   end wakeVelocity;
 
+  function horseshoeVelocity "Bound segment plus both trailing legs, sharing their regularized distances"
+    input Real p[3],a[3],b[3],downstream[3],core;
+    output Real velocity[3] "Equal to boundVelocity(p,a,b,core)+wakeVelocity(p,a,b,downstream,core)";
+  protected
+    Real first[3],last[3],axis[3],perpendicular[3],rootNormal[3],tipNormal[3];
+    Real coreSquared,firstLength,lastLength;
+  algorithm
+    first:=p-a;
+    last:=p-b;
+    axis:=b-a;
+    coreSquared:=core^2;
+    firstLength:=sqrt(first*first+coreSquared);
+    lastLength:=sqrt(last*last+coreSquared);
+    perpendicular:=cross(first,last);
+    rootNormal:=cross(downstream,first);
+    tipNormal:=cross(downstream,last);
+    velocity:=inverseFourPi*perpendicular*(axis*(first/firstLength-last/lastLength))/
+      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))+
+      (inverseFourPi*tipNormal*(1+(downstream*last)/lastLength)/(tipNormal*tipNormal+coreSquared)-
+      inverseFourPi*rootNormal*(1+(downstream*first)/firstLength)/(rootNormal*rootNormal+coreSquared));
+  end horseshoeVelocity;
+
   function geometry "Quarter-chord bound segment and core radius used by the solver"
     input Real corners[4,3];
     output Real root[3],tip[3],core;
@@ -58,8 +80,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     output Real velocity[3]=incident;
   algorithm
     for j in 1:size(root,1) loop
-      velocity:=velocity+gamma[j]*(boundVelocity(p,root[j,:],tip[j,:],core[j])
-        +wakeVelocity(p,root[j,:],tip[j,:],downstream,core[j]));
+      velocity:=velocity+gamma[j]*horseshoeVelocity(p,root[j,:],tip[j,:],downstream,core[j]);
     end for;
   end velocityAt;
 
@@ -136,7 +157,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
   protected
     Real root[size(corners,1),3],tip[size(corners,1),3],collocation[size(corners,1),3];
     Real normal[size(corners,1),3],core[size(corners,1)],center[3],span[3],chord[3],downstream[3],induced[3],diagonal;
-    Real a[3],b[3],radius;
+    Real a[3],b[3],radius,centerAir[3];
     Real coefficients[size(corners,1),size(corners,1)],rhs[size(corners,1)],influence[size(corners,1)];
     Boolean active[size(corners,1)];
   algorithm
@@ -165,8 +186,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
       if active[i] then
         for j in 1:size(corners,1) loop
           if active[j] then
-            induced:=boundVelocity(collocation[i,:],root[j,:],tip[j,:],core[j])+
-              wakeVelocity(collocation[i,:],root[j,:],tip[j,:],downstream,core[j]);
+            induced:=horseshoeVelocity(collocation[i,:],root[j,:],tip[j,:],downstream,core[j]);
             influence[j]:=normal[i,:]*induced;
           end if;
         end for;
@@ -182,17 +202,19 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     circulation:=solveCirculation(coefficients,rhs);
     for i in 1:size(corners,1) loop
       center:=.5*(root[i,:]+tip[i,:]);
-      effectiveAir[i,:]:=air[i,:];
+      centerAir:=air[i,:];
       for j in 1:size(corners,1) loop
         if abs(circulation[j])>0 then
-          induced:=wakeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
           if i<>j then
-            induced:=induced+boundVelocity(center,root[j,:],tip[j,:],core[j]);
+            induced:=horseshoeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
+          else
+            induced:=wakeVelocity(center,root[j,:],tip[j,:],downstream,core[j]);
           end if;
-          effectiveAir[i,:]:=effectiveAir[i,:]+circulation[j]*induced;
+          centerAir:=centerAir+circulation[j]*induced;
         end if;
       end for;
-      force[i,:]:=density*circulation[i]*cross(effectiveAir[i,:],tip[i,:]-root[i,:]);
+      effectiveAir[i,:]:=centerAir;
+      force[i,:]:=density*circulation[i]*cross(centerAir,tip[i,:]-root[i,:]);
     end for;
   end solve;
 end VortexLattice;

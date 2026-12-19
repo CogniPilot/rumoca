@@ -96,17 +96,14 @@ impl Emitter<'_> {
         let shape = self.program.register_types()[aggregate.index()].dimensions();
         let strides = row_major_strides(shape)?;
         let bounds = shape.to_vec();
-        let status = axes
-            .iter()
-            .any(|axis| matches!(axis, solve::SolveTensorViewAxis::Index(_)))
-            .then(|| {
-                self.fault(
-                    Some(index),
-                    "project_view",
-                    TypedCallFaultKind::IndexBounds,
-                    provenance,
-                )
-            });
+        let status = axes.iter().any(|axis| axis.register().is_some()).then(|| {
+            self.fault(
+                Some(index),
+                "project_view",
+                TypedCallFaultKind::IndexBounds,
+                provenance,
+            )
+        });
         let origin = self.view_origin(axes, &bounds, &strides, status);
         let destination = self.reg(destination);
         let source = self.reg(aggregate);
@@ -164,17 +161,14 @@ impl Emitter<'_> {
             .dimensions()
             .to_vec();
         let strides = row_major_strides(&bounds)?;
-        let status = axes
-            .iter()
-            .any(|axis| matches!(axis, solve::SolveTensorViewAxis::Index(_)))
-            .then(|| {
-                self.fault(
-                    Some(index),
-                    "update_view",
-                    TypedCallFaultKind::IndexBounds,
-                    operation.provenance(),
-                )
-            });
+        let status = axes.iter().any(|axis| axis.register().is_some()).then(|| {
+            self.fault(
+                Some(index),
+                "update_view",
+                TypedCallFaultKind::IndexBounds,
+                operation.provenance(),
+            )
+        });
         // Resolve all one-based indices in source-axis order before writing the result.
         let origin = self.view_origin(&axes, &bounds, &strides, status);
         let (destination, aggregate, value) = (
@@ -226,7 +220,10 @@ impl Emitter<'_> {
                     .zip(strides)
                     .map(|(axis, stride)| match axis {
                         solve::SolveTensorViewAxis::Span { origin, .. } => origin * stride,
-                        solve::SolveTensorViewAxis::Index(_) => unreachable!("span-only view"),
+                        solve::SolveTensorViewAxis::Index(_)
+                        | solve::SolveTensorViewAxis::Window { .. } => {
+                            unreachable!("span-only view")
+                        }
                     })
                     .sum(),
             );
@@ -235,8 +232,18 @@ impl Emitter<'_> {
         self.push(I::LocalSet(6));
         // Resolve every checked runtime axis before publishing any view cell.
         for ((axis, extent), stride) in axes.iter().zip(bounds).zip(strides) {
-            match *axis {
-                solve::SolveTensorViewAxis::Index(register) => {
+            // A window checks its start like an index whose largest value is
+            // the last start that keeps the whole window inside the axis.
+            let (register, extent) = match *axis {
+                solve::SolveTensorViewAxis::Index(register) => (Some(register), *extent),
+                solve::SolveTensorViewAxis::Window {
+                    start,
+                    extent: window,
+                } => (Some(start), extent - window + 1),
+                solve::SolveTensorViewAxis::Span { .. } => (None, *extent),
+            };
+            match (*axis, register) {
+                (_, Some(register)) => {
                     let status = status.expect("index axis has an issued bounds fault");
                     self.address(self.reg(register));
                     self.push(I::I64Load(CELL));
@@ -246,7 +253,7 @@ impl Emitter<'_> {
                     self.push(I::I64LtS);
                     self.fail_if(status);
                     self.push(I::LocalGet(5));
-                    self.push(I::I64Const(i64::from(*extent)));
+                    self.push(I::I64Const(i64::from(extent)));
                     self.push(I::I64GtS);
                     self.fail_if(status);
                     self.push(I::LocalGet(6));
@@ -254,10 +261,11 @@ impl Emitter<'_> {
                     self.push(I::I64Const(1));
                     self.push(I::I64Sub);
                 }
-                solve::SolveTensorViewAxis::Span { origin, .. } => {
+                (solve::SolveTensorViewAxis::Span { origin, .. }, None) => {
                     self.push(I::LocalGet(6));
                     self.push(I::I64Const(i64::from(origin)));
                 }
+                (_, None) => unreachable!("only a span reads no register"),
             }
             self.push(I::I64Const(i64::from(*stride)));
             self.push(I::I64Mul);
@@ -286,7 +294,8 @@ fn retained_spans(axes: &[solve::SolveTensorViewAxis], strides: &[u32]) -> (Vec<
         .zip(strides)
         .filter_map(|(axis, stride)| match *axis {
             solve::SolveTensorViewAxis::Index(_) => None,
-            solve::SolveTensorViewAxis::Span { extent, .. } => Some((extent, *stride)),
+            solve::SolveTensorViewAxis::Span { extent, .. }
+            | solve::SolveTensorViewAxis::Window { extent, .. } => Some((extent, *stride)),
         })
         .unzip()
 }

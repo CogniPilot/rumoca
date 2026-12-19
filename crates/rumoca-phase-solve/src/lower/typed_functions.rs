@@ -32,6 +32,7 @@ mod registration;
 mod runtime_tensors;
 mod scalar_expansion;
 mod scoped_conditionals;
+mod slice_windows;
 mod tensor;
 mod total_conditionals;
 mod value_types;
@@ -1768,12 +1769,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 .dimensions()
                 .to_vec();
             self.scatter_slice(base, value_register, &dimensions, subscripts, at)?
-        } else if subscripts.iter().all(|subscript| {
-            matches!(
-                subscript,
-                dae::SubscriptView::Whole { .. } | dae::SubscriptView::Slice { .. }
-            )
-        }) {
+        } else if self.static_slices(subscripts) {
             let origin = self.contiguous_slice_origin(subscripts, at)?;
             self.builder
                 .update_slice(base, value_register, origin, at)?

@@ -274,6 +274,17 @@ fn is_tested(operation: &SolveOperation) -> bool {
 /// the loop may write makes the predicate vary with the pass.
 #[must_use]
 pub fn invariant_guard(operation: &SolveOperation) -> Option<&SolveProgramRegion> {
+    fixed_guard(operation, &|_| false)
+}
+
+/// [`invariant_guard`] when the predicate's operations at the positions
+/// `decided` accepts are comparisons whose value is the same on every pass
+/// (their operand intervals decide them): what such a comparison reads does
+/// not make the predicate vary.
+pub(super) fn fixed_guard<'a>(
+    operation: &'a SolveOperation,
+    decided: &dyn Fn(usize) -> bool,
+) -> Option<&'a SolveProgramRegion> {
     let SolveOperation::Fold {
         initial,
         captures,
@@ -305,7 +316,7 @@ pub fn invariant_guard(operation: &SolveOperation) -> Option<&SolveProgramRegion
     // cannot make the test vary.
     let mut needed = vec![false; program.register_types().len()];
     let mut varies = false;
-    for operation in program.operations().iter().rev() {
+    for (position, operation) in program.operations().iter().enumerate().rev() {
         let operation = operation.operation();
         let feeds = match operation {
             SolveOperation::Store { .. } => true,
@@ -320,6 +331,9 @@ pub fn invariant_guard(operation: &SolveOperation) -> Option<&SolveProgramRegion
         }
         if let SolveOperation::Load { slot, .. } = operation {
             varies |= !fixed[slot.index()];
+        }
+        if decided(position) {
+            continue;
         }
         operation.visit_input_registers(|register| needed[register.index()] = true);
     }

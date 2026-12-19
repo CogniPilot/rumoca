@@ -90,9 +90,15 @@ impl SolveTemplateRenderer {
             None,
         );
         let renderer = Self::new_owned_model(model.clone(), dae_model)?;
+        let host = super::explicit_host::HostSources {
+            model,
+            refresh: Some(std::sync::Arc::new(refresh.admission)),
+        };
+        let host_shared_refresh = super::explicit_host::shared_refresh(&host)?;
         Ok(Self {
             context: minijinja::context! {
                 uses_real_extremum => uses_real_extremum,
+                host_shared_refresh => host_shared_refresh,
                 me_refresh => me_refresh,
                 me_bindings => me_bindings,
                 typed_pure_calls => pure_calls.owners_value(),
@@ -102,10 +108,7 @@ impl SolveTemplateRenderer {
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
-            host: Some(super::explicit_host::HostSources {
-                model,
-                refresh: Some(std::sync::Arc::new(refresh.admission)),
-            }),
+            host: Some(host),
             ..renderer
         })
     }

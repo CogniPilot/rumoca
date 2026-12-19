@@ -26,6 +26,7 @@ mod real_stores;
 mod register_recycling;
 mod repeated_calls;
 mod returned_storage;
+mod runtime_windows;
 mod scalar_cells;
 mod scalar_locals;
 mod slice_updates;

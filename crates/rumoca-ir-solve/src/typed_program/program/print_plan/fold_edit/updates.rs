@@ -67,7 +67,15 @@ impl SparseUpdates {
         for write in &mut writes {
             write.offset = capacity - write.offset;
         }
-        let span = if allow_span && writes.len() == 1 && capacity > 1 {
+        // A span delta copies the update's value register whole. A fused row
+        // update never stores that register, so its edit stays per element,
+        // where the printer writes the loop's element expression.
+        let fused = program
+            .storage_plan()
+            .fusion()
+            .row_updates()
+            .claims(writes[0].producer);
+        let span = if allow_span && writes.len() == 1 && capacity > 1 && !fused {
             Span::of(
                 program.register_types(),
                 program.operations()[writes[0].producer].operation(),

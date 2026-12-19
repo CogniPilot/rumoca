@@ -469,6 +469,9 @@ impl Inliner<'_> {
                     Some((Some(Self::static_index(frame, register)?), 0))
                 }
                 SolveTensorViewAxis::Span { origin, .. } => Some((None, origin)),
+                SolveTensorViewAxis::Window { start, .. } => {
+                    Some((None, u32::try_from(Self::static_index(frame, start)?).ok()?))
+                }
             })
             .collect()
     }

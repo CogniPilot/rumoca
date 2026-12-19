@@ -356,8 +356,17 @@ impl Frame<'_> {
 
     fn check_view(&self, aggregate: SolveRegisterId, axes: &[SolveTensorViewAxis]) -> Option<()> {
         for (axis, &extent) in axes.iter().zip(self.dimensions(aggregate)) {
-            if let SolveTensorViewAxis::Index(index) = *axis {
-                self.offset(index, extent)?;
+            match *axis {
+                SolveTensorViewAxis::Index(index) => {
+                    self.offset(index, extent)?;
+                }
+                SolveTensorViewAxis::Window {
+                    start,
+                    extent: window,
+                } => {
+                    self.offset(start, extent.checked_sub(window)?.checked_add(1)?)?;
+                }
+                SolveTensorViewAxis::Span { .. } => {}
             }
         }
         Some(())
