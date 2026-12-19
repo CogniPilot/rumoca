@@ -26,6 +26,9 @@
 //! The entry read this way equals the directional derivative's value. The
 //! only difference allowed is the sign of a zero: a directional evaluation
 //! adds the zero products of the other columns.
+mod block;
+pub use block::StoredValue;
+
 use std::collections::BTreeMap;
 
 use rumoca_ir_solve::{BinaryOp, LinearOp, Reg, TensorInputKind, UnaryOp};
@@ -420,5 +423,4 @@ pub fn stored_y_gradients(
 }
 
 #[cfg(test)]
-#[path = "stored_jacobian_tests.rs"]
 mod tests;

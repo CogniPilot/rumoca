@@ -4,7 +4,7 @@
 //! the block's directional evaluations. Admission is that fact alone; this
 //! module only names each value's read.
 
-use rumoca_eval_solve::{PreparedScalarProgramBlock, StoredValue};
+use rumoca_eval_solve::{PreparedScalarProgramBlock, stored::StoredValue};
 use rumoca_ir_solve::StructuralPattern;
 
 use super::table::ProgramTable;

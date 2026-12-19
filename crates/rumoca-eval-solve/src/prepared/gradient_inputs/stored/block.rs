@@ -21,7 +21,8 @@ use std::collections::btree_map::Entry;
 
 use rumoca_ir_solve::StructuralPattern;
 
-use super::{PreparedScalarProgramBlock, StoredEntry, StoredSource, stored_y_gradients};
+use super::{StoredEntry, StoredSource, stored_y_gradients};
+use crate::PreparedScalarProgramBlock;
 
 /// One entry of a block Jacobian read from storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

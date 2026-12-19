@@ -6,7 +6,8 @@
 
 use rumoca::Compiler;
 use rumoca_eval_solve::{
-    PreparedScalarProgramBlock, StoredEntry, StoredSource, stored_y_gradients,
+    PreparedScalarProgramBlock,
+    stored::{StoredEntry, StoredSource, stored_y_gradients},
     to_scalar_program_block,
 };
 use rumoca_ir_solve::ScalarSlot;
