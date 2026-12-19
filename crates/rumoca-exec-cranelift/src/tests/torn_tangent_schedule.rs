@@ -103,9 +103,15 @@ struct Case {
 
 impl Case {
     fn new() -> Self {
+        Self::over(Y)
+    }
+
+    /// The case issued for a solver Y of `y_len` values, of which the rows
+    /// read only the first `Y`.
+    fn over(y_len: usize) -> Self {
         let jvp = jvp();
         let plan = rumoca_ir_solve::TornTangentPlan::derive_directional(&tearing(), &jvp).unwrap();
-        let schedule = plan.issue_schedule(&jvp, Y).unwrap();
+        let schedule = plan.issue_schedule(&jvp, y_len).unwrap();
         let rows = schedule.rows();
         let compiled = compile_assignment_schedule_with_pure_calls(
             rows.rows().programs(),
@@ -162,6 +168,27 @@ impl Case {
             .unwrap()
             .expect("a finite point")
     }
+}
+
+/// The rows read only the point slots the schedule names: in a longer solver
+/// Y, with every other point slot poisoned, a call has the bits of the call
+/// over the block's own point.
+#[test]
+fn a_call_reads_only_the_point_slots_the_schedule_names() {
+    let wide = Case::over(Y + 3);
+    let block_point = std::iter::once(0..Y).collect::<Vec<_>>();
+    assert_eq!(wide.schedule.point_reads(), Some(block_point.as_slice()));
+    let (y, p) = ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]);
+    let mut slots = vec![0.0; wide.schedule.slots().total];
+    slots[..Y].copy_from_slice(&y);
+    slots[Y..Y + 3].fill(f64::NAN);
+    wide.compiled.call(&mut slots, &p, 0.0).unwrap();
+    let named = torn_tangent_schedule_outcome::<EvalSolveError>(&wide.schedule, &slots, Ok(()))
+        .unwrap()
+        .expect("a finite point");
+    let whole = Case::new().scheduled(&y, &p).expect("a finite point");
+    assert_eq!(bits(&named.residual), bits(&whole.residual));
+    assert_eq!(bits(&named.recovered), bits(&whole.recovered));
 }
 
 /// A complete call leaves every seed slot zero, so the next call over the

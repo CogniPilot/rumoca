@@ -117,7 +117,14 @@ impl CompiledTornTangent {
         }
         let mut slots = self.slots.borrow_mut();
         resize_runtime_values(&mut slots, layout.total, 0.0, "torn tangent slots")?;
-        slots[..layout.y].copy_from_slice(y);
+        match self.issued.point_reads() {
+            Some(reads) => {
+                for read in reads {
+                    slots[read.clone()].copy_from_slice(&y[read.clone()]);
+                }
+            }
+            None => slots[..layout.y].copy_from_slice(y),
+        }
         // The rows store every coefficient, recovered and reduced slot before
         // the host reads it, so only the seeds and `progress` must start at
         // zero, and a complete call left the seeds there.
