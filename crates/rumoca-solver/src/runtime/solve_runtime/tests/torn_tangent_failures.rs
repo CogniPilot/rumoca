@@ -521,3 +521,159 @@ fn the_tear_jacobian_is_read_from_one_issued_schedule_call_per_point() {
     }
     assert_eq!(backend.native_calls.get(), 0);
 }
+
+fn load_y(dst: u32, index: usize) -> solve::LinearOp {
+    solve::LinearOp::LoadY { dst, index }
+}
+
+fn load_seed(dst: u32, index: usize) -> solve::LinearOp {
+    solve::LinearOp::LoadSeed { dst, index }
+}
+
+fn binary(dst: u32, op: solve::BinaryOp, lhs: u32, rhs: u32) -> solve::LinearOp {
+    solve::LinearOp::Binary { dst, op, lhs, rhs }
+}
+
+fn store(src: u32) -> solve::LinearOp {
+    solve::LinearOp::StoreOutput { src }
+}
+
+/// Rows `y0^2/2 + y1` (reduced), `y1 - y2 y0` (the step for `y1`) and `y2`,
+/// a coordinate outside the torn block that the block's rows read.
+fn point_residual_rows() -> Vec<Vec<solve::LinearOp>> {
+    use solve::BinaryOp::{Add, Mul, Sub};
+    vec![
+        vec![
+            load_y(0, 0),
+            binary(1, Mul, 0, 0),
+            solve::LinearOp::Const { dst: 2, value: 0.5 },
+            binary(3, Mul, 1, 2),
+            load_y(4, 1),
+            binary(5, Add, 3, 4),
+            store(5),
+        ],
+        vec![
+            load_y(0, 1),
+            load_y(1, 2),
+            load_y(2, 0),
+            binary(3, Mul, 1, 2),
+            binary(4, Sub, 0, 3),
+            store(4),
+        ],
+        shifted_variable_residual_row(2, 0.0),
+    ]
+}
+
+/// The tangents of [`point_residual_rows`], each opening with its own
+/// coordinate's seed.
+fn point_tangent_rows() -> Vec<Vec<solve::LinearOp>> {
+    use solve::BinaryOp::{Add, Mul, Sub};
+    vec![
+        vec![
+            load_seed(1, 0),
+            load_y(0, 0),
+            binary(2, Mul, 0, 1),
+            load_seed(3, 1),
+            binary(4, Add, 2, 3),
+            store(4),
+        ],
+        vec![
+            load_seed(0, 1),
+            load_y(1, 2),
+            load_seed(2, 0),
+            binary(3, Mul, 1, 2),
+            binary(4, Sub, 0, 3),
+            load_y(5, 0),
+            load_seed(6, 2),
+            binary(7, Mul, 5, 6),
+            binary(8, Sub, 4, 7),
+            store(8),
+        ],
+        vec![load_seed(0, 2), store(0)],
+    ]
+}
+
+/// [`model`] over three coordinates with a tear Jacobian that moves with the
+/// point: the torn block of [`point_residual_rows`] and a block for `y2`.
+fn point_model() -> solve::SolveModel {
+    let mut model = model();
+    model.problem.solve_layout.algebraic_scalar_count = 3;
+    model.problem.layout = crate::fixture_layout::named_y_layout(
+        rumoca_ir_solve::VarLayout::from_parts(Default::default(), 0, 0),
+        vec!["x".to_string(), "z".to_string(), "w".to_string()],
+    );
+    model.problem.continuous.implicit_rhs = solve::ComputeBlock::from_scalar_program_block(
+        spanned_block(point_residual_rows(), "torn_point_residual.mo"),
+    );
+    set_test_implicit_jvp(&mut model, point_tangent_rows(), "torn_point_jvp.mo");
+    let mut blocks = model
+        .problem
+        .continuous
+        .algebraic_projection_plan
+        .blocks
+        .scalar_blocks()
+        .to_vec();
+    blocks.push(solve::AlgebraicProjectionBlock {
+        rows: vec![2],
+        y_indices: vec![2],
+        tearing: None,
+        alternate_charts: Vec::new(),
+    });
+    model.problem.continuous.algebraic_projection_plan.blocks = blocks.into();
+    derive_test_structural_artifacts(&mut model);
+    model
+}
+
+/// One evaluator called at point after point has, at each, the Jacobian a
+/// fresh evaluator gives there: its copy of the point slots the schedule
+/// reads supplies every coordinate the rows load, inside the block or not.
+#[test]
+fn a_reused_tear_jacobian_evaluator_matches_a_fresh_one_at_every_point() {
+    let model = point_model();
+    let runtime_over = || {
+        let backend = Rc::new(IssuingBackend {
+            native_calls: Rc::default(),
+            schedule_calls: Rc::default(),
+            table: model.pure_calls.clone(),
+        });
+        let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
+        (runtime, backend)
+    };
+    let jacobian = |runtime: &SolveRuntime, y: &[f64; 3]| {
+        runtime
+            .scalar_execution()
+            .unwrap()
+            .torn_tangent_jacobian(0, tearing(&model), y, &[], 0.0)
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    };
+    let (reused, backend) = runtime_over();
+    let points = [
+        [1.0, 2.0, 3.0],
+        [-3.0, 0.5, 2.0],
+        [-3.0, 0.5, -7.0],
+        [1.0, 2.0, 3.0],
+    ];
+    let mut seen = Vec::new();
+    for (index, y) in points.iter().enumerate() {
+        let again = jacobian(&reused, y);
+        let fresh = jacobian(&runtime_over().0, y);
+        assert_eq!(
+            (&again.residual, &again.recovered),
+            (&fresh.residual, &fresh.recovered),
+            "point {y:?}"
+        );
+        assert_eq!(backend.schedule_calls.get(), index + 1);
+        seen.push(again.residual);
+    }
+    assert_ne!(
+        seen[0], seen[1],
+        "the Jacobian moves with the block's point"
+    );
+    assert_ne!(
+        seen[1], seen[2],
+        "and with the coordinate outside the block"
+    );
+    assert_eq!(seen[0], seen[3]);
+}

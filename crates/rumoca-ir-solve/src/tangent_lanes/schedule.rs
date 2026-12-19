@@ -197,20 +197,19 @@ impl TornTangentPlan {
 /// The slots below `y_len` that `rows` read when they run, as ascending
 /// disjoint ranges; `None` when a row's reads cannot be bounded.
 fn point_reads(rows: &[Vec<LinearOp>], y_len: usize) -> Option<Box<[Range<usize>]>> {
-    let mut reads = std::collections::BTreeSet::new();
+    let mut reads = crate::IndexIntervals::default();
     for row in rows {
         let row_reads =
-            crate::StructuralPattern::derive_execution_y_dependency_union(row, None).ok()?;
-        reads.extend(row_reads.range(..y_len).copied());
+            crate::StructuralPattern::derive_execution_y_dependency_ranges(row, None).ok()?;
+        reads = reads.union(&row_reads);
     }
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    for slot in reads {
-        match ranges.last_mut() {
-            Some(last) if last.end == slot => last.end = slot + 1,
-            _ => ranges.push(slot..slot + 1),
-        }
-    }
-    Some(ranges.into_boxed_slice())
+    Some(
+        reads
+            .intervals()
+            .filter(|interval| *interval.start() < y_len)
+            .map(|interval| *interval.start()..(*interval.end() + 1).min(y_len))
+            .collect(),
+    )
 }
 
 /// Consecutive member ranges of the entries whose `group` counts are given.
