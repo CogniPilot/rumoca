@@ -54,6 +54,46 @@ impl CompiledAssignmentSchedule {
     }
 }
 
+/// Operations one native assignment function holds before the next segment
+/// starts a new one. Segments are independent programs that commit their
+/// targets in order, so a schedule cut between them computes the same values.
+/// One function for a whole schedule compiles on one core, and the register
+/// allocator's cost grows faster than the function: bounded slices compile
+/// together on every core.
+pub(super) const ASSIGNMENT_SLICE_OPERATIONS: usize = 4096;
+
+/// How many leading segments of `rows` one native assignment function runs:
+/// at least one, at most `segment_limit`, and no segment past the one that
+/// reaches [`ASSIGNMENT_SLICE_OPERATIONS`].
+pub(super) fn assignment_slice_segments<R: AsRef<[LinearOp]>>(
+    rows: &[R],
+    segment_limit: usize,
+) -> usize {
+    let mut operations = 0usize;
+    let mut segments = 0usize;
+    for row in rows.iter().take(segment_limit) {
+        segments += 1;
+        operations = operations.saturating_add(row.as_ref().len());
+        if operations >= ASSIGNMENT_SLICE_OPERATIONS {
+            break;
+        }
+    }
+    segments.max(1).min(rows.len())
+}
+
+/// The most segments one native call of a schedule runs. Expanded schedules
+/// keep each issued segment's commit boundary, and their source operation
+/// counts omit the native work of an expanded conditional, so few of their
+/// segments share one native call.
+pub(super) fn assignment_slice_segment_limit(expanded: bool) -> usize {
+    const EXPANDED_SEGMENTS_PER_SLICE: usize = 4;
+    if expanded {
+        EXPANDED_SEGMENTS_PER_SLICE
+    } else {
+        usize::MAX
+    }
+}
+
 /// The row kind of an assignment schedule: a seeded schedule's rows are
 /// forward-mode programs that read their seed.
 pub(super) fn schedule_row_kind(seed: Option<usize>) -> RowKind {
