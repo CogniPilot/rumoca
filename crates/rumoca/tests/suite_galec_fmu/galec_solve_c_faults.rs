@@ -545,6 +545,27 @@ fn nested_mixed(depth: i64) -> Expression {
     Expression::If(IfExpression::new(branches, otherwise))
 }
 
+/// Stack of the thread that lowers a deeply nested conditional. Solve lowers
+/// each nested conditional in its own region, by recursion, at about 51 KB of
+/// stack per level in a debug build: 40 levels need about 2.1 MB, more than a
+/// test thread's default 2 MiB. The command line runs on 64 MiB.
+const LOWERING_STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// `package` lowered on a thread with `LOWERING_STACK_BYTES` of stack.
+fn lower_deep(package: &AlgorithmCodePackage) -> SolveAlgorithmBlock {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("nested-conditional-lowering".into())
+            .stack_size(LOWERING_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                lower_algorithm_block(package, profile()).expect("lower")
+            })
+            .expect("the lowering thread starts")
+            .join()
+            .expect("the nesting lowers within the bounded stack")
+    })
+}
+
 /// The C template prints a chain of nested conditionals iteratively wherever
 /// the nesting sits, so neither form stops at the template engine's recursion
 /// limit: 40 levels nested in `elseif` guards and 40 in `else` tails print C
@@ -578,7 +599,7 @@ fn nested_conditionals_print_whatever_their_depth() {
         };
         let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
             .expect("package");
-        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let block = lower_deep(&package);
         let expected = evaluator_trace(&block, case.inputs);
         let dir = root.path().join(name);
         fs::create_dir_all(&dir).expect("case directory");
@@ -736,7 +757,7 @@ fn deep_chains_in_sibling_regions_both_print() {
         };
         let package = AlgorithmCodePackage::construct(case.block.clone(), vec![None; 7], "period")
             .expect("package");
-        let block = lower_algorithm_block(&package, profile()).expect("lower");
+        let block = lower_deep(&package);
         let expected = evaluator_trace(&block, case.inputs);
         let dir = root.path().join(name);
         fs::create_dir_all(&dir).expect("case directory");
