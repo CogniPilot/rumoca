@@ -11,6 +11,8 @@ use super::{SolveFrameCells, SolveSlotPlacement, SolveValueType};
 
 const CELL_BYTES: usize = 8;
 
+/// SOLVE-C152: the frame of one invocation. An array without a placement is
+/// a target-local array and takes no frame bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct HostFrame {
     /// The child slice starts where this invocation's storage ends.
@@ -18,40 +20,31 @@ struct HostFrame {
     slots: Vec<Option<HostArray>>,
     registers: Vec<Option<HostArray>>,
     payloads: Vec<Option<HostArray>>,
+    /// The local budget the placement was decided under.
+    #[serde(skip)]
+    local_budget: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct HostArray {
     offset: usize,
-    local_bytes: u64,
 }
 
-impl HostArray {
-    fn new(offset: usize, cells: usize) -> Self {
-        Self {
-            offset,
-            local_bytes: (cells * CELL_BYTES) as u64,
-        }
+/// SOLVE-C152: which arrays are target-local. Arrays are taken in ascending
+/// cell bytes (a stable order, so ties keep slot, register, payload order),
+/// and each is local while the running total stays within the budget.
+fn local_arrays(widths: &[usize], budget: u64) -> Vec<bool> {
+    let mut order = (0..widths.len())
+        .filter(|&index| widths[index] != 0)
+        .collect::<Vec<_>>();
+    order.sort_by_key(|&index| widths[index]);
+    let mut local = vec![false; widths.len()];
+    let mut total = 0u64;
+    for index in order {
+        total = total.saturating_add((widths[index] * CELL_BYTES) as u64);
+        local[index] = total <= budget;
     }
-}
-
-impl HostFrame {
-    fn with_local_costs(mut self) -> Self {
-        let mut arrays = self
-            .slots
-            .iter_mut()
-            .chain(&mut self.registers)
-            .chain(&mut self.payloads)
-            .flatten()
-            .collect::<Vec<_>>();
-        arrays.sort_by_key(|array| array.local_bytes);
-        let mut total = 0u64;
-        for array in arrays {
-            total = total.saturating_add(array.local_bytes);
-            array.local_bytes = total;
-        }
-        self
-    }
+    local
 }
 
 /// Placement is derived, so whether it has been prepared never changes the
@@ -79,11 +72,13 @@ impl Serialize for HostWorkspaceCell {
     }
 }
 
-/// Values that overlap by construction stay pinned until the call returns.
+/// Frame arrays that overlap by construction stay pinned until the call
+/// returns; target-local arrays request no range.
 struct SolveHostFrameRequest {
     lifetimes: Vec<WorkspaceLifetime>,
-    shared: Vec<Option<(usize, usize)>>,
+    shared: Vec<Option<usize>>,
     slots: usize,
+    local_budget: u64,
 }
 
 impl SolveHostFrameRequest {
@@ -92,29 +87,45 @@ impl SolveHostFrameRequest {
         registers: &[SolveValueType],
         assigned: &[SolveValueType],
         cells: Option<&SolveFrameCells>,
+        local_budget: u64,
     ) -> Option<Self> {
+        let slot_widths = slots.iter().map(|slot| match slot {
+            SolveSlotPlacement::Argument { .. } => 0,
+            SolveSlotPlacement::Frame { extent, .. } => array_width(*extent),
+        });
         let register_widths = registers
             .iter()
             .map(|ty| array_width(ty.scalar_count()))
             .collect::<Vec<_>>();
+        let payload_widths = assigned.iter().map(|ty| array_width(ty.scalar_count()));
+        let widths = slot_widths
+            .chain(register_widths.iter().copied())
+            .chain(payload_widths)
+            .collect::<Vec<_>>();
+        let local = local_arrays(&widths, local_budget);
+        let frame_widths = widths
+            .iter()
+            .zip(&local)
+            .map(|(&width, &local)| if local { 0 } else { width })
+            .collect::<Vec<_>>();
+        let (slot_frames, rest) = frame_widths.split_at(slots.len());
+        let (register_frames, payload_frames) = rest.split_at(registers.len());
+        // Only frame registers keep the cells they own in the shared prefix.
         let shared = (0..registers.len())
             .map(|index| {
-                Some(cells?.offsets()[index]? as usize).filter(|_| register_widths[index] != 0)
+                Some(cells?.offsets()[index]? as usize).filter(|_| register_frames[index] != 0)
             })
             .collect::<Vec<_>>();
-        let prefix = shared_extent(&shared, &register_widths)?;
+        let prefix = shared_extent(&shared, register_frames)?;
         let lifetimes = std::iter::once(prefix)
-            .chain(slots.iter().map(|slot| match slot {
-                SolveSlotPlacement::Argument { .. } => 0,
-                SolveSlotPlacement::Frame { extent, .. } => array_width(*extent),
-            }))
+            .chain(slot_frames.iter().copied())
             .chain(
-                register_widths
+                register_frames
                     .iter()
                     .zip(&shared)
                     .map(|(&width, offset)| if offset.is_some() { 0 } else { width }),
             )
-            .chain(assigned.iter().map(|ty| array_width(ty.scalar_count())))
+            .chain(payload_frames.iter().copied())
             .map(|width| WorkspaceLifetime {
                 width,
                 first: 0,
@@ -123,12 +134,9 @@ impl SolveHostFrameRequest {
             .collect();
         Some(Self {
             lifetimes,
-            shared: shared
-                .into_iter()
-                .zip(register_widths)
-                .map(|(offset, width)| offset.map(|cell| (cell, width)))
-                .collect(),
+            shared,
             slots: slots.len(),
+            local_budget,
         })
     }
 
@@ -142,8 +150,9 @@ impl SolveHostFrameRequest {
                 .zip(&self.lifetimes)
                 .skip(1)
                 .map(|(&offset, lifetime)| {
-                    (lifetime.width > 0)
-                        .then(|| HostArray::new(offset * CELL_BYTES, lifetime.width))
+                    (lifetime.width > 0).then(|| HostArray {
+                        offset: offset * CELL_BYTES,
+                    })
                 });
         let slots = placements.by_ref().take(self.slots).collect();
         let registers = self
@@ -152,19 +161,19 @@ impl SolveHostFrameRequest {
             .zip(placements.by_ref().take(self.shared.len()))
             .map(|(&shared, pinned)| {
                 shared
-                    .map(|(cell, width)| HostArray::new((base + cell) * CELL_BYTES, width))
+                    .map(|cell| HostArray {
+                        offset: (base + cell) * CELL_BYTES,
+                    })
                     .or(pinned)
             })
             .collect();
-        Some(
-            HostFrame {
-                child_offset,
-                slots,
-                registers,
-                payloads: placements.collect(),
-            }
-            .with_local_costs(),
-        )
+        Some(HostFrame {
+            child_offset,
+            slots,
+            registers,
+            payloads: placements.collect(),
+            local_budget: self.local_budget,
+        })
     }
 }
 
@@ -184,10 +193,12 @@ fn shared_extent(offsets: &[Option<usize>], widths: &[usize]) -> Option<usize> {
 
 impl TypedProgram {
     /// Issue just the frame used at each occurrence. The external placer
-    /// proposes ranges for both the native cells and the enclosing frame.
+    /// proposes ranges for both the native cells and the enclosing frame;
+    /// arrays within the target's `local_budget` stay local (SOLVE-C152).
     pub fn prepare_host_workspace(
         &self,
         place: impl Fn(&[WorkspaceLifetime]) -> Option<(Vec<usize>, usize)>,
+        local_budget: u64,
     ) -> Option<()> {
         self.visit_host_frames(&mut |body, isolated| {
             let storage = body.storage_plan();
@@ -203,6 +214,7 @@ impl TypedProgram {
                 body.register_types(),
                 body.assigned_state_types(),
                 cells.as_ref(),
+                local_budget,
             )?;
             let (offsets, extent) = place(&request.lifetimes)?;
             let frame = request.check((&offsets, extent))?;
@@ -219,24 +231,62 @@ impl TypedProgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SolveScalarType;
+
+    fn real(count: u32) -> SolveValueType {
+        let arithmetic = crate::SolveArithmeticProfile::construct(
+            crate::SolveRealFormat::Binary64,
+            crate::SolveIntegerDomain::construct(i64::MIN, i64::MAX).unwrap(),
+        );
+        let real = SolveScalarType::real(arithmetic);
+        if count == 1 {
+            SolveValueType::scalar(real)
+        } else {
+            SolveValueType::tensor(real, vec![count]).unwrap()
+        }
+    }
 
     #[test]
-    fn private_arrays_charge_both_declarations_of_reused_cells() {
-        let frame = HostFrame {
-            child_offset: 88,
-            slots: vec![None, Some(HostArray::new(0, 6))],
-            registers: vec![Some(HostArray::new(48, 3)), Some(HostArray::new(48, 2))],
-            payloads: vec![Some(HostArray::new(72, 2))],
-        }
-        .with_local_costs();
-        let costs = frame
-            .slots
-            .iter()
-            .chain(&frame.registers)
-            .chain(&frame.payloads)
-            .map(|array| array.as_ref().map(|a| a.local_bytes))
-            .collect::<Vec<_>>();
-        assert_eq!(costs, [None, Some(104), Some(56), Some(16), Some(32)]);
-        assert_eq!(frame.child_offset, 88);
+    fn arrays_are_local_while_the_ascending_total_fits_the_budget() {
+        // Cell bytes 0, 48, 24, 16, 16: ascending running totals 16, 32, 56, 104.
+        let widths = [0, 6, 3, 2, 2];
+        assert_eq!(local_arrays(&widths, 0), [false; 5]);
+        assert_eq!(local_arrays(&widths, 32), [false, false, false, true, true]);
+        assert_eq!(local_arrays(&widths, 56), [false, false, true, true, true]);
+        assert_eq!(local_arrays(&widths, 104), [false, true, true, true, true]);
+    }
+
+    #[test]
+    fn local_arrays_take_no_frame_bytes() {
+        let slots = [SolveSlotPlacement::Frame {
+            extent: 6,
+            argument: None,
+        }];
+        let registers = [real(3), real(1), real(2)];
+        let payloads = [real(2)];
+        let place = |request: &SolveHostFrameRequest| {
+            let mut next = 0;
+            let offsets = request
+                .lifetimes
+                .iter()
+                .map(|lifetime| {
+                    let offset = next;
+                    next += lifetime.width;
+                    offset
+                })
+                .collect::<Vec<_>>();
+            request.check((&offsets, next)).unwrap()
+        };
+        let all = SolveHostFrameRequest::new(&slots, &registers, &payloads, None, 0).unwrap();
+        let frame = place(&all);
+        assert_eq!(frame.child_offset, (6 + 3 + 2 + 2) * CELL_BYTES);
+        assert!(frame.registers[1].is_none());
+        // The two-cell register and payload fit 32 bytes and stay local.
+        let some = SolveHostFrameRequest::new(&slots, &registers, &payloads, None, 32).unwrap();
+        let frame = place(&some);
+        assert_eq!(frame.child_offset, (6 + 3) * CELL_BYTES);
+        assert!(frame.slots[0].is_some() && frame.registers[0].is_some());
+        assert!(frame.registers[2].is_none() && frame.payloads[0].is_none());
+        assert_eq!(frame.local_budget, 32);
     }
 }

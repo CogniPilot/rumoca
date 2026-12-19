@@ -146,7 +146,7 @@ fmpy validate generated/Plant.fmu
 ## Internal arithmetic precision
 
 The built-in targets use binary64. To select binary32 when deploying generated
-FMI C, copy the target directory and set `fmi_call_precision = "f32"` at the
+FMI C, copy the target directory and set `call_precision = "f32"` at the
 top level of its `target.toml`. Add `"f32"` alongside `"f64"` in
 `[capabilities.tensor].dtypes`, and pass the directory to `--target`.
 

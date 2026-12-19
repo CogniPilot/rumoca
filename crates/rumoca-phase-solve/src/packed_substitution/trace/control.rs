@@ -14,6 +14,7 @@ impl<'source> Trace<'source> {
         use SolveOperation as O;
         let (destinations, completed): (&[rumoca_ir_solve::SolveRegisterId], _) = match operation {
             O::Call {
+                assertion_forwarding,
                 owner,
                 arguments,
                 destinations,
@@ -28,7 +29,10 @@ impl<'source> Trace<'source> {
                     .iter()
                     .map(|state| frame.states[state.index()].clone())
                     .collect::<Option<Vec<_>>>()?;
-                let completed = self.owner(*owner, values, states)?;
+                self.enter_forwarding(assertion_forwarding);
+                let completed = self.owner(*owner, values, states);
+                self.leave_forwarding();
+                let completed = completed?;
                 Self::publish_states(frame, state_destinations, &completed.states)?;
                 (destinations, completed)
             }
@@ -47,6 +51,13 @@ impl<'source> Trace<'source> {
                 }
                 let carried = frame.values(initial)?;
                 let captures = frame.values(captures)?;
+                if self.probes(operation) {
+                    // The schedule trace stops at its fold.
+                    let points: Vec<Vec<i64>> = domain.index_tuple_iter().ok()?.collect();
+                    let passes = self.probe_fold(points, carried, &captures, transition);
+                    self.probe.as_mut()?.passes = passes;
+                    return None;
+                }
                 let states = state_captures
                     .iter()
                     .map(|source| frame.states[source.index()].clone())
@@ -60,13 +71,7 @@ impl<'source> Trace<'source> {
                     transition,
                     continuation.as_deref(),
                 )?;
-                (
-                    destinations,
-                    Completed {
-                        values,
-                        states: Vec::new(),
-                    },
-                )
+                (destinations, Completed::stateless(values))
             }
             O::Conditional {
                 condition,
@@ -79,13 +84,7 @@ impl<'source> Trace<'source> {
                 let test = frame.cell(*condition)?;
                 let tuple = frame.values(captures)?;
                 let values = self.conditional(test, tuple, if_true, else_ifs, otherwise)?;
-                (
-                    destinations,
-                    Completed {
-                        values,
-                        states: Vec::new(),
-                    },
-                )
+                (destinations, Completed::stateless(values))
             }
             O::AssignedConditional { program } => {
                 let test = frame.cell(program.condition())?;
@@ -94,9 +93,10 @@ impl<'source> Trace<'source> {
                     .iter()
                     .map(|state| frame.states[state.index()].clone())
                     .collect::<Option<Vec<_>>>()?;
+                let values = frame.values(program.captures())?;
                 let completed = self.assigned_conditional(
                     test,
-                    frame.values(program.captures())?,
+                    values,
                     states,
                     (program.if_true(), program.if_false()),
                 )?;
@@ -140,7 +140,10 @@ impl<'source> Trace<'source> {
         transition: &'source SolveProgramRegion,
         continuation: Option<&'source SolveProgramRegion>,
     ) -> Option<Vec<Value>> {
-        let mut runtime_stop = None;
+        // Data-dependent stops in pass order, each with the tuple it keeps.
+        // Other proofs admit one; an expression trace chains them.
+        let mut stops: Vec<(Cell, Vec<Value>)> = Vec::new();
+        let chained = self.defers_assertions();
         for (pass, point) in points.enumerate() {
             let domain = transition.body().arithmetic().integer_domain();
             if point.iter().any(|&coordinate| !domain.contains(coordinate)) {
@@ -153,26 +156,50 @@ impl<'source> Trace<'source> {
                     .into_iter()
                     .map(|value| vec![self.expressions.integer(value)]),
             );
-            let pending = runtime_stop.as_ref().map(|(test, _)| (*test, true));
-            let test = self.fold_test(continuation, &values, states, pending)?;
+            let pending: Vec<(Cell, bool)> = stops.iter().map(|(test, _)| (*test, true)).collect();
+            let test = self.under_all(&pending, |trace| {
+                trace.fold_test(continuation, &values, states, None)
+            })?;
             match self.expressions.known_bool(test) {
                 Some(false) => break,
                 Some(true) if pass < self.max_passes => {}
-                None if pass < self.max_passes && runtime_stop.is_none() => {
-                    runtime_stop = Some((test, carried.clone()));
+                None if pass < self.max_passes && (chained || stops.is_empty()) => {
+                    stops.push((test, carried.clone()));
                 }
                 _ => return None,
             }
-            let pending = runtime_stop.as_ref().map(|(test, _)| (*test, true));
-            carried = self.under(pending, |trace| {
+            let pending: Vec<(Cell, bool)> = stops.iter().map(|(test, _)| (*test, true)).collect();
+            let next = self.under_all(&pending, |trace| {
                 trace.normal(transition, values, states.to_vec())
             })?;
+            carried = next;
         }
-        if let Some((test, skipped)) = runtime_stop {
-            self.merge(test, carried, skipped)
-        } else {
-            Some(carried)
-        }
+        // `t1 ? (t2 ? ... : c1) : c0`, built from the last stop outward.
+        stops
+            .into_iter()
+            .rev()
+            .try_fold(carried, |kept, (test, skipped)| {
+                self.merge(test, kept, skipped)
+            })
+    }
+
+    /// Whether `operation` is the fold a pass-schedule probe targets.
+    fn probes(&self, operation: &SolveOperation) -> bool {
+        self.probe
+            .as_ref()
+            .is_some_and(|probe| probe.matches(self.active.last().copied(), operation))
+    }
+
+    fn under_all<T>(
+        &mut self,
+        facts: &[(Cell, bool)],
+        body: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let previous = self.assumptions.len();
+        self.assumptions.extend_from_slice(facts);
+        let result = body(self);
+        self.assumptions.truncate(previous);
+        result
     }
 
     fn fold_test(
@@ -282,7 +309,7 @@ impl<'source> Trace<'source> {
         self.normal(no, tuple, Vec::new())
     }
 
-    fn normal(
+    pub(in crate::packed_substitution) fn normal(
         &mut self,
         region: &'source SolveProgramRegion,
         values: Vec<Value>,

@@ -22,8 +22,9 @@ pub fn frame_cells(request: &SolveFrameCellsRequest) -> Option<SolveFrameCells> 
 }
 
 /// Place a typed body and its nested regions, including a specialized clone.
-pub fn prepare_host_program(program: &TypedProgram) -> Option<()> {
-    program.prepare_host_workspace(place_workspace_ranges)
+/// Arrays within the target's `local_budget` bytes stay local (SOLVE-C152).
+pub fn prepare_host_program(program: &TypedProgram, local_budget: u64) -> Option<()> {
+    program.prepare_host_workspace(place_workspace_ranges, local_budget)
 }
 
 /// Offsets in input order and the extent of the entire workspace.

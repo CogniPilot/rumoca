@@ -71,7 +71,7 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
 {%- if fmi.scalar_events %} bool rmc_domain[{{ [fmi.event_indicator_roots|length, 1]|max }}]; bool rmc_domain_valid; double rmc_indicator[{{ [fmi.event_indicator_roots|length, 1]|max }}];
 {%- if fmi.scalar_events.entry.scalar_count > 0 %} double rmc_entry_values[{{ fmi.scalar_events.entry.scalar_count }}];{% endif -%}
 {%- if fmi.scalar_events.time_events.clocks|length > 0 %} double rmc_clock_committed[{{ fmi.scalar_events.time_events.clocks|length }}];{% endif -%}
-{%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass; double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
+{%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass;{% if fmi.static_event_refresh %} bool rmc_refresh_held;{% endif %} double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
 {%- endmacro %}
 
 {%- macro event_scratch(name, offset) %}
@@ -98,7 +98,7 @@ static inline double rmc_now(const ModelInstance* m) { return m->time; }
 {%- endmacro %}
 
 {%- macro event_reset(fmi) -%}
-{%- if fmi.scalar_events %} m->rmc_domain_valid=false; m->rmc_entry_captured=false; m->rmc_initial_event=false; m->rmc_override_count=0; m->rmc_scan=0.0; m->rmc_pass=0; m->rmc_right_valid=false; {{ sliding_modes_reset("m->rmc_slide", [fmi.event_indicator_roots|length, 1]|max) }} m->rmc_slide_logged = false;{% endif -%}
+{%- if fmi.scalar_events %} m->rmc_domain_valid=false; m->rmc_entry_captured=false; m->rmc_initial_event=false; m->rmc_override_count=0; m->rmc_scan=0.0; m->rmc_pass=0;{% if fmi.static_event_refresh %} m->rmc_refresh_held=false;{% endif %} m->rmc_right_valid=false; {{ sliding_modes_reset("m->rmc_slide", [fmi.event_indicator_roots|length, 1]|max) }} m->rmc_slide_logged = false;{% endif -%}
 {%- if fmi.scalar_events and fmi.scalar_events.time_events.clocks|length > 0 %} for (size_t k = 0; k < {{ fmi.scalar_events.time_events.clocks|length }}; ++k) m->rmc_clock_committed[k] = -1.0;{% endif -%}
 {%- endmacro %}
 
@@ -444,7 +444,7 @@ static bool rmc_apply_overrides(ModelInstance* m) {
         long target = rmc_root_memory[m->rmc_override_root[k]];
         if (target < 0) continue;
         double value = m->rmc_override_value[k];
-        changed |= memcmp(&m->p[target], &value, sizeof(double)) != 0;
+        if (!changed) changed = memcmp(&m->p[target], &value, sizeof(double)) != 0;
         m->p[target] = value;
     }
     return changed;
@@ -474,7 +474,7 @@ static {{ prefix }}Status rmc_relation_refresh(ModelInstance* m, bool algebraic_
         long target = rmc_root_memory[root];
         if (target < 0 || (algebraic_only && !rmc_root_algebraic[root]) || rmc_root_overridden(m, root)) continue;
         double value = rmc_memory_value(rmc_orient_root(roots[root], rmc_root_zero[root]));
-        *changed |= memcmp(&m->p[target], &value, sizeof(double)) != 0;
+        if (!*changed) *changed = memcmp(&m->p[target], &value, sizeof(double)) != 0;
         m->p[target] = value;
     }
     return {{ prefix }}OK;
@@ -563,7 +563,6 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t gindex[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ slot.index }},{% endfor %} };
     /* Elements of a tensor owner share a clock. Keep their snapshot writes
        in their original order, testing each contiguous run once. */
-    static const size_t run_begin[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ begin }}, {% endfor %}{{ nguard }} };
     const bool run_on[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ guarded_clock_gate(clocks) }}, {% endfor %} };
     static const bool gin_y[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ "true" if slot.column == "y" else "false" }},{% endfor %} };
 {{- event_scratch("gvalues", fmi_event_workspace.guarded) }}
@@ -595,7 +594,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     }
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (memories_only != memory_row[d]) continue;
-        *changed |= memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;
+        if (!*changed) *changed = memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;
         m->p[targets[d]] = values[d];
     }
 {%- endif %}
@@ -606,13 +605,18 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
             if (memory < 0) continue;
             for (size_t g = 0; g < {{ nguard }}; ++g) if (!gin_y[g] && (long)gindex[g] == memory) gvalues[g] = m->rmc_override_value[k];
         }
-        for (size_t run = 0; run + 1 < sizeof(run_begin)/sizeof(run_begin[0]); ++run) {
-            if (!run_on[run]) continue;
-            for (size_t g = run_begin[run]; g < run_begin[run+1]; ++g) {
-                double* slot = gin_y[g] ? &m->y[gindex[g]] : &m->p[gindex[g]];
-                *changed |= memcmp(slot, &gvalues[g], sizeof(double)) != 0;
-                *slot = gvalues[g];
-            }
+        /* The issued commit runs (`guarded_commit_runs`), in program order.
+           `changed` only accumulates; once set, later runs need no compare. */
+        static const struct { size_t clock_run, staged, index, count; bool y; } commits[{{ ev.guarded_commit_runs|length }}] = {
+{%- for run in ev.guarded_commit_runs %}
+            { {{ run.clock_run }}, {{ run.staged }}, {{ run.index }}, {{ run.count }}, {{ "true" if run.column == "y" else "false" }} },
+{%- endfor %}
+        };
+        for (size_t c = 0; c < {{ ev.guarded_commit_runs|length }}; ++c) {
+            if (!run_on[commits[c].clock_run]) continue;
+            double* slot = (commits[c].y ? m->y : m->p) + commits[c].index;
+            if (!*changed) *changed = memcmp(slot, gvalues + commits[c].staged, commits[c].count * sizeof(double)) != 0;
+            memcpy(slot, gvalues + commits[c].staged, commits[c].count * sizeof(double));
         }
     }
 {%- endif %}
@@ -661,7 +665,7 @@ static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) 
 {{- discrete_row_values(solve, prefix, outline, fmi_event_workspace) }}
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (!observed[d]) continue;
-        *changed |= memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;
+        if (!*changed) *changed = memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;
         m->p[targets[d]] = values[d];
     }
     return {{ prefix }}OK;
@@ -722,7 +726,7 @@ static bool rmc_advance_lanes(ModelInstance* m) {
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) current[k] = rmc_pre_source(m->y, m->p, rmc_iteration_lanes[k]);
     for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) {
         double* pre = &m->p[rmc_pre_dest[rmc_iteration_lanes[k]]];
-        changed |= memcmp(pre, &current[k], sizeof(double)) != 0;
+        if (!changed) changed = memcmp(pre, &current[k], sizeof(double)) != 0;
         *pre = current[k];
     }
 {%- else %}
@@ -810,24 +814,17 @@ static const struct { size_t source, packed, count; } rmc_surface_runs[] = {
 {%- endfor %}
 };
 {%- endif %}
-typedef struct { const ModelInstance* owner; double* data; size_t count; size_t head; size_t width; } RmcSurface;
-static bool rmc_surface_open(const ModelInstance* m, RmcSurface* s) {
-    s->owner = m; s->count = 0; s->head = 0; s->data = NULL;
-    if ((size_t)Y_LEN > SIZE_MAX - (size_t)RMC_SURFACE_PARAMS) return false;
+typedef struct { double* data; size_t count; size_t head; size_t width; } RmcSurface;
+/* The history occupies its own range of the instance workspace, which the
+   Solve IR event workspace keeps disjoint from every range live during the
+   event (`storage`); each slot is written in full before its count is
+   published, so unused slots are never read. */
+static void rmc_surface_open(RmcSurface* s, double* storage) {
+    s->count = 0; s->head = 0;
     s->width = (size_t)Y_LEN + (size_t)RMC_SURFACE_PARAMS;
-    size_t window = (size_t)RMC_SURFACE_WINDOW;
-    if (window && s->width > SIZE_MAX/window) return false;
-{%- if prefix == "fmi3" %}
-    /* Each history slot is written in full before its count is published.
-       FMI 3 owns this scratch storage and can leave unused slots untouched. */
-    if (window && window * s->width > SIZE_MAX / sizeof(double)) return false;
-    s->data = window ? malloc(window * s->width * sizeof(double)) : NULL;
-{%- else %}
-    s->data = window ? rmc_instance_allocate(m, window * s->width, sizeof(double)) : NULL;
-{%- endif %}
-    return !window || s->data != NULL;
+    s->data = RMC_SURFACE_WINDOW ? storage : NULL;
 }
-static void rmc_surface_close(RmcSurface* s) { if (s->data) rmc_instance_free(s->owner, s->data); s->data = NULL; }
+static void rmc_surface_close(RmcSurface* s) { s->data = NULL; }
 static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
     if (!s->data) return false;
     bool repeats = false;
@@ -954,7 +951,7 @@ static {{ prefix }}Status rmc_relation_passes(ModelInstance* m, bool* changed_an
         if (rmc_runtime_assignments(m, &step_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}{{ fail("unsupported-feature:fmi.c.relation-step " ~ step) }}{% endif %}
 {%- endfor %}
-        if (!surface->data && !rmc_surface_open(m, surface)) { RMC_LOG(m, "the relation surface history could not be allocated"); return {{ prefix }}Error; }
+        if (!surface->data) rmc_surface_open(surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.relation_surface }});
         if (rmc_on_surface(m, surface)) {
             bool found = false;
             if (rmc_mode_search(m, surface, &found) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -975,6 +972,10 @@ static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
     *changed |= rmc_apply_overrides(m);
 {%- elif s == "RuntimeAssignments" %}
     if (rmc_runtime_assignments(m, &step) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- elif s == "AlgebraicProjection" and fmi.static_event_refresh %}
+    /* ME-NUM-011: the entry settle is current. Pass 0 writes only slots the
+       refresh does not read, so its projection would repeat the same bits. */
+    if ((m->rmc_pass != 0 || m->parameters_dirty) && rmc_event_projection(m, &step) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif s == "AlgebraicProjection" %}
 {{- projection_step("step", prefix) }}
 {%- elif s == "RelationRefresh" %}
@@ -995,6 +996,27 @@ static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
 static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canonicalize) {
 {{- entry_transfer(ev.entry.seed_history, "p") }}
     bool settled = false;
+{%- if fmi.clocked_tick %}
+    /* ME-CLOCK-001: with no relation override or parameter binding pending,
+       the first pass of a canonicalized event is the discrete settle and the
+       condition memories: overrides need roots, the certificate admits no
+       runtime assignment, and pass 0 holds the static refresh (ME-NUM-011).
+       The single pass is then the complete iteration. */
+    const bool single_tick = canonicalize && !m->parameters_dirty && m->rmc_override_count == 0;
+    if (single_tick) {
+        m->rmc_pass = 0;
+        bool changed = false;
+{%- for s in schedule.event_pass %}
+{%- if s == "RelationSettle" %}
+{%- if schedule.relation_pass[:2] != ["DiscreteSettle", "SettledIfRelationsUnchanged"] %}{{ fail("unsupported-feature:fmi.c.clocked-tick-relation-pass") }}{% endif %}
+        if (rmc_discrete_settle(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- elif s not in ["RelationOverrides", "RuntimeAssignments", "AlgebraicProjection", "RelationRefresh"] %}{{ fail("unsupported-feature:fmi.c.clocked-tick-event-step " ~ s) }}
+{%- endif %}
+{%- endfor %}
+        if (rmc_discrete_owners(m, &changed, true, false) != {{ prefix }}OK) return {{ prefix }}Error;
+        settled = true;
+    }
+{%- endif %}
     RmcSurface surface = {0};
     for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }} && !settled; ++pass) {
         m->rmc_pass = pass;
@@ -1004,8 +1026,16 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
            before the next pass advances the pre lanes. */
         if (rmc_discrete_owners(m, &changed, true, false) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
         settled = !changed && rmc_lanes_settled(m);
+{%- if ev.single_pass %}
+        /* clock_partition.rs single_pass_clock_partition: one ordered clocked
+           pass is the complete event iteration. A confirming pass would only
+           re-settle the view on advanced pre lanes, which the commit and the
+           canonicalized view below do; an uncanonicalized event keeps the
+           fixed point. */
+        settled = settled || canonicalize;
+{%- endif %}
         if (settled) continue;
-        if (!surface.data && !rmc_surface_open(m, &surface)) { RMC_LOG(m, "the event surface history could not be allocated"); return {{ prefix }}Error; }
+        if (!surface.data) rmc_surface_open(&surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.event_surface }});
         if (!rmc_on_surface(m, &surface)) continue;
         bool found = false;
         if (rmc_mode_search(m, &surface, &found) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
@@ -1041,6 +1071,16 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
 {{ event_scratch("committed_p", fmi_event_workspace.committed) }}
     memcpy(committed_p, m->p, sizeof(m->p));
 {%- endif %}
+{%- if fmi.clocked_tick %}
+    /* ME-CLOCK-001: canonicalization changes nothing for a single tick (no
+       post-commit assignment, root or pending binding), so the commit need
+       not find whether a history changed. */
+    if (single_tick) {
+{{- copy_history(fmi.history_runs, "m->p", "m->y",
+    "committed_p" if ev.pre_commit_needs_snapshot else "m->p", false) }}
+        return {{ prefix }}OK;
+    }
+{%- endif %}
 {{- copy_history(fmi.history_runs, "m->p", "m->y",
     "committed_p" if ev.pre_commit_needs_snapshot else "m->p", true) }}
     if (!canonicalize || !history) return {{ prefix }}OK;
@@ -1048,7 +1088,12 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     for (size_t round = 0; round < {{ schedule.fixed_point_cap }}; ++round) {
         bool changed = false, relations = false;
         if (rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- if fmi.static_event_refresh %}
+        /* ME-NUM-011: the commit and relation memories are not refresh reads. */
+        if ((m->parameters_dirty && rmc_event_projection(m, &changed) != {{ prefix }}OK) || rmc_relation_refresh(m, true, &relations) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
         if (rmc_event_projection(m, &changed) != {{ prefix }}OK || rmc_relation_refresh(m, true, &relations) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
         /* The coordinate is certified; its derived rows must agree with it. */
         changed = false;
         if (rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1184,7 +1229,8 @@ static bool rmc_observes_right_limit(double t, bool clock_active) {
    the completed step captured. Without a captured entry (a host-requested
    event), the entry is the current coordinate. A scheduled CS event can
    reuse the full settle from the accepted assertion check (ME-NUM-008). */
-static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_changed, bool entry_settled) {
+static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_changed, bool entry_settled, bool refresh_held) {
+    (void)refresh_held;
     bool initial = m->rmc_initial_event;
     double states[STATE_LEN];
     if (states_changed) memcpy(states, m->y, sizeof(states));
@@ -1196,7 +1242,15 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
                pre-event branch (MLS §8.5, §16.5). The states are the entry's. */
             double at = m->time;
             m->time = nextafter(at, -INFINITY);
+{%- if fmi.static_event_refresh %}
+            /* ME-NUM-011: the caller's settle already holds the refresh, which
+               reads no time; only the assertions observe the left limit. */
+            {{ prefix }}Status settled = !refresh_held || m->parameters_dirty ? settle_values(m)
+                : m->assertion_failed ? {{ prefix }}Error
+                : m->assertions_initialized ? check_assertions(m) : {{ prefix }}OK;
+{%- else %}
             {{ prefix }}Status settled = settle_values(m);
+{%- endif %}
             m->time = at;
             if (settled != {{ prefix }}OK) return {{ prefix }}Error;
         } else if (!entry_settled && settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1236,7 +1290,7 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
 }
 
 static {{ prefix }}Status rmc_events_update(ModelInstance* m, bool* states_changed) {
-    return rmc_events_update_at(m, states_changed, false);
+    return rmc_events_update_at(m, states_changed, false, false);
 }
 
 /* component.rs seed_settled_indicator_domains. */
@@ -1543,8 +1597,77 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     if (enter && (rmc_events_update(m, NULL) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
     return {{ prefix }}OK;
 }
+{%- if fmi.clocked_tick %}
+/* ME-CLOCK-001 (SPEC_0044): a step whose first time event is the clock's due
+   tick, with the refresh held (ME-NUM-011) and no event pending, makes the
+   general step's writes in its order: the stateless end point of the
+   interval the tick ends, the tick's event, and the stateless end point of a
+   tick-free remainder. Without event indicators there is no scan, domain or
+   refinement to observe. Any other step returns untaken and runs the general
+   path. */
+static {{ prefix }}Status rmc_clocked_tick(ModelInstance* m, double start, double step, bool* taken) {
+    double end = start + step, event = 0.0;
+    *taken = false;
+    if (m->rmc_initial_event || !m->rmc_refresh_held || m->parameters_dirty || m->assertion_failed ||
+        !m->assertions_initialized || m->rmc_entry_captured || m->rmc_override_count != 0 ||
+        rmc_discrete_inputs_changed(m)) return {{ prefix }}OK;
+    double h = end - start;
+    if (rmc_next_time_event(m, start, start + h, &event) != RMC_EVENT) return {{ prefix }}OK;
+    h = fmin(event, start + h) - start;
+    if (!(start + h > start)) return {{ prefix }}OK;
+    /* The general step's time after the interval the event ends. */
+    const double tick_at = h == end - start ? end : start + h;
+    /* The event must take its entry at the tick's left limit, and the tick
+       becomes each due clock's committed one. */
+    bool due = false;
+    double committed[RMC_CLOCKS];
+    for (size_t k = 0; k != RMC_CLOCKS; ++k) {
+        double tick = rmc_matching_clock_tick(k, tick_at);
+        bool ticks = tick > m->rmc_clock_committed[k];
+        due |= rmc_clock_entry_left[k] && ticks;
+        committed[k] = ticks ? tick : m->rmc_clock_committed[k];
+    }
+    if (!due) return {{ prefix }}OK;
+    const double rest = end - tick_at;
+    if (tick_at != end) {
+        double kept[RMC_CLOCKS], later = 0.0;
+        for (size_t k = 0; k != RMC_CLOCKS; ++k) { kept[k] = m->rmc_clock_committed[k]; m->rmc_clock_committed[k] = committed[k]; }
+        RmcNext next = rmc_next_time_event(m, tick_at, tick_at + rest, &later);
+        for (size_t k = 0; k != RMC_CLOCKS; ++k) m->rmc_clock_committed[k] = kept[k];
+        if (next != RMC_NO_EVENT || !(tick_at + rest > tick_at)) return {{ prefix }}OK;
+    }
+    *taken = true;
+    rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
+    m->rmc_refresh_held = true;
+    {{ prefix }}Status interval = {{ integrate }}(m, start, h, true);
+    m->rmc_refresh_held = false;
+    if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
+    m->time = tick_at;
+    if (rmc_events_update_at(m, NULL, false, true) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (tick_at != end) {
+        rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
+        m->rmc_refresh_held = true;
+        interval = {{ integrate }}(m, tick_at, rest, true);
+        m->rmc_refresh_held = false;
+        if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
+        m->time = end;
+    }
+    m->rmc_refresh_held = true;
+    return {{ prefix }}OK;
+}
+{%- endif %}
 static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double step) {
+{%- if fmi.clocked_tick %}
+    { bool taken = false; {{ prefix }}Status tick = rmc_clocked_tick(m, start, step, &taken); if (taken) return tick; }
+{%- endif %}
     double end = start + step, t = start;
+{%- if fmi.static_event_refresh %}
+    /* ME-NUM-011: whether the previous step ended with the algebraic refresh
+       current and nothing since wrote a slot it reads. Only a step that
+       completes holds it again. */
+    bool refresh_held = m->rmc_refresh_held;
+    m->rmc_refresh_held = false;
+{%- endif %}
     /* Co-Simulation has no Event Mode call: the initial event runs here. */
     if (m->rmc_initial_event && rmc_events_update(m, NULL) != {{ prefix }}OK) return {{ prefix }}Error;
     if (!m->rmc_domain_valid && rmc_events_continuous(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1583,7 +1706,14 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
 {%- if fmi.accepted_assertions %}
         bool endpoint_settled = false;
 {%- endif %}
+{%- if fmi.static_event_refresh %}
+        m->rmc_refresh_held = refresh_held;
+        refresh_held = false;
+{%- endif %}
         {{ prefix }}Status interval = rmc_cs_interval(m, t, h, at_event, &advanced{% if reuse_history %}, &history_ready{% endif %}{% if fmi.accepted_assertions %}, &endpoint_settled{% endif %});
+{%- if fmi.static_event_refresh %}
+        m->rmc_refresh_held = false;
+{%- endif %}
         if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
         t = advanced == end - t ? end : t + advanced;
 {%- if fmi.accepted_assertions %}
@@ -1591,6 +1721,13 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
 {%- endif %}
         m->time = t;
         bool entry_settled = false;
+{%- if fmi.static_event_refresh and integrate == "integrate_stateless" and fmi.event_indicator_roots|length == 0 %}
+        /* ME-NUM-011: the stateless interval refreshed at its end point and
+           no slot the refresh reads changed after it. */
+        bool endpoint_refreshed = advanced == h;
+{%- else %}
+        bool endpoint_refreshed = false;
+{%- endif %}
 {%- if fmi.accepted_assertions %}
         /* The interval's end is an accepted point (its integrator may also
            probe past it, which the interval discards). */
@@ -1600,8 +1737,17 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
             entry_settled = true;
         }
 {%- endif %}
-        if (at_event && advanced == h && (rmc_events_update_at(m, NULL, entry_settled) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
+        if (at_event && advanced == h && (rmc_events_update_at(m, NULL, entry_settled, endpoint_refreshed) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
+{%- if fmi.static_event_refresh and integrate == "integrate_stateless" and fmi.event_indicator_roots|length == 0 %}
+        /* ME-NUM-011: a completed time-event update ends with the refresh
+           current (its last refresh-read write is followed by a kept
+           projection), so the step's next interval may hold it. */
+        refresh_held = at_event && advanced == h;
+{%- endif %}
     }
+{%- if fmi.static_event_refresh %}
+    m->rmc_refresh_held = true;
+{%- endif %}
     return {{ prefix }}OK;
 }
 {%- endmacro %}

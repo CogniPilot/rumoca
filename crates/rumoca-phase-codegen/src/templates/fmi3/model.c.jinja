@@ -278,7 +278,8 @@ FMI_EXPORT fmi3Status fmi3Set##Name(fmi3Instance i, const fmi3ValueReference vr[
         const RmcValueReference* ref = &rmc_value_references[vr[k]]; double* target = ref->column == RMC_COLUMN_Y ? m->y : {% if dae %}ref->column == RMC_COLUMN_DAE_SWITCH ? &m->rmc_dae_switch : {% endif %}m->p; \
         for (size_t j = 0; j < ref->count; ++j) { Type value = values[cursor++]; target[ref->base + j] = STORE; } \
         if (ref->column == RMC_COLUMN_P) RMC_ASSERTION_PARAMETER_WRITE(m, ref->base, ref->count); \
-        if (ref->marks_parameters) m->parameters_dirty = true; \{% if dae %}
+        if (ref->marks_parameters) m->parameters_dirty = true; \{% if fmi.static_event_refresh %}
+        if (ref->access != RMC_ACCESS_INPUT) m->rmc_refresh_held = false; \{% endif %}{% if dae %}
         if (ref->column == RMC_COLUMN_DAE_SWITCH) m->rmc_dae_mode = m->rmc_dae_switch != 0.0; \{% endif %}
     } \
     return fmi3OK; \
@@ -303,7 +304,8 @@ FMI_EXPORT fmi3Status fmi3GetString(fmi3Instance i, const fmi3ValueReference vr[
 FMI_EXPORT fmi3Status fmi3SetString(fmi3Instance i, const fmi3ValueReference vr[], size_t nvr, const fmi3String values[], size_t nvalues) {
     ModelInstance* m = i; size_t cursor = 0;
     if (!m || (!vr && nvr) || (!values && nvalues) || !rmc_request(m, vr, nvr, nvalues, RMC_KIND_STRING, true)) return fmi3Error;
-    for (size_t k = 0; k < nvalues; ++k) if (!values[k]) return fmi3Error;
+    for (size_t k = 0; k < nvalues; ++k) if (!values[k]) return fmi3Error;{% if fmi.static_event_refresh %}
+    if (nvr) m->rmc_refresh_held = false;{% endif %}
     for (size_t k = 0; k < nvr; ++k) {
         const RmcValueReference* ref = &rmc_value_references[vr[k]];
         for (size_t j = 0; j < ref->count; ++j) if (!rmc_set_text(m, ref->base + j, values[cursor++])) return fmi3Error;

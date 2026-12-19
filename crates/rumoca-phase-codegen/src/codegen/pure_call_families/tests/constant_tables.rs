@@ -68,8 +68,9 @@ fn render(table: &solve::SolvePureCallTable) -> String {
     render_with_budget(table, 0)
 }
 
-fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u32) -> String {
-    let families = PureCallFamilies::new(table).unwrap();
+/// The host frame plan places arrays under the target's budget (SOLVE-C152).
+fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u64) -> String {
+    let families = PureCallFamilies::new_for_forms(table, true, bytes).unwrap();
     let mut environment = super::super::super::create_environment();
     environment
         .add_template(
@@ -82,19 +83,19 @@ fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u32) -> String {
         .unwrap()
         .render(minijinja::context! {
             table => families.owners_value(),
-            fmi => serde_json::json!({"local_tensor_bytes":bytes}),
         })
         .unwrap()
 }
 
 #[test]
 fn a_private_tensor_moves_only_when_the_whole_declaration_fits() {
-    let table = lookup_table(false, true);
+    // A frame is planned once per program, so each budget plans a fresh table.
+    let table = || lookup_table(false, true);
     let required = 17 * 8;
-    let workspace = render(&table);
+    let workspace = render(&table());
     assert!(workspace.contains("(*)[17])(rmc_frame_workspace +"));
-    assert_eq!(render_with_budget(&table, required - 1), workspace);
-    let local = render_with_budget(&table, required);
+    assert_eq!(render_with_budget(&table(), required - 1), workspace);
+    let local = render_with_budget(&table(), required);
     assert!(!local.contains("(*)[17])(rmc_frame_workspace +"));
     assert!(local.contains("[17]; (void)r"));
 }

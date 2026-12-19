@@ -231,3 +231,73 @@ fn a_zero_tangent_of_a_directional_call_is_passed_as_zeros() {
         "{passed:?}"
     );
 }
+
+fn constant(dst: Reg, value: f64) -> LinearOp {
+    LinearOp::Const { dst, value }
+}
+
+#[test]
+fn literal_registers_only_the_call_reads_are_passed_as_a_table() {
+    let program = [
+        constant(0, 1.5),
+        constant(1, -0.0),
+        constant(2, f64::INFINITY),
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 20 },
+    ];
+    let passed = passed_constant_call_inputs(&program);
+    assert_eq!(passed.len(), 1);
+    assert_eq!((passed[0].call, passed[0].input), (4, 0));
+    assert_eq!(passed[0].definitions, vec![0, 1, 2]);
+    let bits: Vec<_> = passed[0]
+        .values
+        .iter()
+        .map(|value| value.to_bits())
+        .collect();
+    assert_eq!(
+        bits,
+        vec![
+            1.5f64.to_bits(),
+            (-0.0f64).to_bits(),
+            f64::INFINITY.to_bits()
+        ]
+    );
+}
+
+#[test]
+fn a_literal_range_read_elsewhere_or_partly_computed_stays_in_registers() {
+    let read_elsewhere = [
+        constant(0, 1.0),
+        constant(1, 2.0),
+        constant(2, 3.0),
+        LinearOp::StoreOutput { src: 1 },
+        parameters(3, 40),
+        call(&[0, 3]),
+    ];
+    assert!(passed_constant_call_inputs(&read_elsewhere).is_empty());
+    let computed = [
+        constant(0, 1.0),
+        constant(1, 2.0),
+        LinearOp::Move { dst: 2, src: 1 },
+        parameters(3, 40),
+        call(&[0, 3]),
+    ];
+    assert!(passed_constant_call_inputs(&computed).is_empty());
+}
+
+#[test]
+fn a_literal_overwritten_before_the_call_uses_its_last_definition() {
+    let program = [
+        constant(0, 9.0),
+        constant(0, 1.0),
+        constant(1, 2.0),
+        constant(2, 3.0),
+        parameters(3, 40),
+        call(&[0, 3]),
+    ];
+    let passed = passed_constant_call_inputs(&program);
+    assert_eq!(passed.len(), 1);
+    assert_eq!(passed[0].definitions, vec![1, 2, 3]);
+    assert_eq!(passed[0].values, vec![1.0, 2.0, 3.0]);
+}

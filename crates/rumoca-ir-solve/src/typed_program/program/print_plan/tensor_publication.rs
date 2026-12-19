@@ -17,6 +17,15 @@ pub(super) struct TensorPublication {
     source: usize,
     private_outputs_only: bool,
     bind_private: bool,
+    /// SOLVE-C149. The source is a read-only input view. A caller may place
+    /// this output on that very input (a conditional's carried capture), so
+    /// the publication is a copy only when the two locations differ.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    input_view: bool,
+    /// The register a private destination backs: the source itself when it
+    /// is homed in the output slot, or the root whose cells a fold result
+    /// took when the slot is untouched over the root's whole life.
+    register: usize,
 }
 
 impl TensorPublication {
@@ -70,7 +79,8 @@ pub(super) fn plan(
             last_write[root] = Some(index);
         });
     }
-    slots
+    let first_definition = root_definitions(operations, homes);
+    let mut publications: Vec<TensorPublication> = slots
         .iter()
         .enumerate()
         .filter(|(_, slot)| slot.storage() == SolveStorageClass::Output)
@@ -113,17 +123,80 @@ pub(super) fn plan(
                 (SolveOperation::Load { .. }, SolveRegisterPlacement::View { .. }) => true,
                 _ => return None,
             };
+            // SOLVE-C146. A private destination can back the producer itself. Keep
+            // borrowed inputs in their own homes. A fold result that took a
+            // consumed carry's cells can bind that carry's root instead,
+            // when the slot is neither loaded nor stored while the root lives.
+            let (bind_private, register) = match homes[source.index()] {
+                SolveRegisterHome::OutputSlot { .. } => (!private_outputs_only, source.index()),
+                SolveRegisterHome::Register { register } => (
+                    !private_outputs_only
+                        && first_definition[register]
+                            .is_some_and(|first| !slot_touched(operations, slot, first..store)),
+                    register,
+                ),
+                _ => (false, source.index()),
+            };
             Some(TensorPublication {
                 slot,
                 output,
                 store,
                 source: source.index(),
                 private_outputs_only,
-                // A private destination can back the producer itself. Keep
-                // borrowed inputs and consumed registers in their own homes.
-                bind_private: !private_outputs_only
-                    && matches!(homes[source.index()], SolveRegisterHome::OutputSlot { .. }),
+                bind_private,
+                input_view: matches!(producer_op, SolveOperation::Load { .. }),
+                register,
             })
         })
-        .collect()
+        .collect();
+    unshared_bindings(&mut publications);
+    publications
+}
+
+/// The first operation that writes each own root's cells.
+fn root_definitions(
+    operations: &[SolveSpannedOperation],
+    homes: &[SolveRegisterHome],
+) -> Vec<Option<usize>> {
+    let mut first_definition = vec![None; homes.len()];
+    for (index, issued) in operations.iter().enumerate() {
+        issued.operation().visit_output_registers(|register| {
+            let root = match homes[register.index()] {
+                SolveRegisterHome::Own => register.index(),
+                SolveRegisterHome::Register { register } => register,
+                _ => return,
+            };
+            first_definition[root].get_or_insert(index);
+        });
+    }
+    first_definition
+}
+
+/// Whether output slot `slot` is loaded or stored within `range`.
+fn slot_touched(
+    operations: &[SolveSpannedOperation],
+    slot: usize,
+    range: std::ops::Range<usize>,
+) -> bool {
+    operations[range].iter().any(|issued| {
+        matches!(
+            *issued.operation(),
+            SolveOperation::Load { slot: touched, .. }
+                | SolveOperation::Store { slot: touched, .. } if touched.index() == slot
+        )
+    })
+}
+
+/// Two outputs can never share one destination.
+fn unshared_bindings(publications: &mut [TensorPublication]) {
+    let mut bound = std::collections::BTreeMap::<usize, usize>::new();
+    for publication in publications
+        .iter()
+        .filter(|publication| publication.bind_private)
+    {
+        *bound.entry(publication.register).or_default() += 1;
+    }
+    for publication in publications {
+        publication.bind_private &= bound.get(&publication.register) == Some(&1);
+    }
 }

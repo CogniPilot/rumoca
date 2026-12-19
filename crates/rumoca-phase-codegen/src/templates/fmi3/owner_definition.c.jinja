@@ -1,3 +1,2 @@
-{%- set fmi = {"local_tensor_bytes": options.local_tensor_bytes} -%}
 {%- from "fmi-typed-functions.jinja" import owner_definition -%}
 {{ owner_definition(item, options.kind, options.device, options.workspace) -}}

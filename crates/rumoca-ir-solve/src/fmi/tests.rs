@@ -217,7 +217,7 @@ mod scalar_count_agreement {
 
 mod exact_starts;
 
-mod max_step_duration_local {
+pub(super) mod max_step_duration_local {
     #[test]
     fn native_publication_refuses_the_original_derived_max_step_getter() {
         let (model, input) = delay_bearing_model_with_one_run();
@@ -314,7 +314,7 @@ mod max_step_duration_local {
 
     /// A delay-bearing kernel whose storage is one two-scalar state run, so the
     /// state inventory indices can be read back with the local present.
-    pub(super) fn delay_bearing_model_with_one_state() -> (SolveModel, FmiVariableInput) {
+    pub(in crate::fmi) fn delay_bearing_model_with_one_state() -> (SolveModel, FmiVariableInput) {
         let mut model = delay_bearing_model(1);
         model.problem.layout = VarLayout::from_parts(IndexMap::new(), 2, 1);
         model.initial_y = crate::SolveInitialValues::repeat(0.0, 2).unwrap();

@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#undef memcmp
 
 void *calloc(size_t count, size_t size) {
     if (count == 0 || size > (size_t)-1 / count) return NULL;

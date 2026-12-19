@@ -4,11 +4,18 @@ use rumoca_core::native_body::NativeBody;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-use super::TargetTemplateIr;
+
+/// Cataloged native bodies a target prints itself, so their external
+/// declarations need no foreign interface.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AdmittedNativeBodies {
+    pub fused_multiply_add: bool,
+    pub ptx: bool,
+}
 
 /// Whether the target would need a foreign interface. FMI's typed projection
 /// separately admits checked arithmetic operations from the native catalog.
-pub(super) fn dae_has_external_functions(model: &dae::Dae, target: TargetTemplateIr) -> bool {
+pub(super) fn dae_has_external_functions(model: &dae::Dae, admitted: AdmittedNativeBodies) -> bool {
     model.inspect(|view| {
         (0..view.function_count()).any(|index| {
             let id = view
@@ -16,11 +23,11 @@ pub(super) fn dae_has_external_functions(model: &dae::Dae, target: TargetTemplat
                 .expect("dense checked function identity resolves");
             let function = view.function(id).expect("checked function resolves");
             function.external().is_some_and(|external| {
-                target != TargetTemplateIr::Fmi
-                    || !matches!(
-                        external.native_body().map(|native| native.body()),
-                        Some(NativeBody::FusedMultiplyAdd | NativeBody::Ptx(_))
-                    )
+                !match external.native_body().map(|native| native.body()) {
+                    Some(NativeBody::FusedMultiplyAdd) => admitted.fused_multiply_add,
+                    Some(NativeBody::Ptx(_)) => admitted.ptx,
+                    _ => false,
+                }
             })
         })
     })

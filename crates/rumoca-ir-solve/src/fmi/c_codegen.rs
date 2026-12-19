@@ -395,6 +395,17 @@ impl FmiCCodegenView {
         self
     }
 
+    /// Whether a scalar program holding `registers` binary64 registers keeps
+    /// them in non-memory locals: the target profile's local budget bounds
+    /// simultaneously live register values, and values beyond it are placed
+    /// in explicit workspace cells. Without a profile every register file
+    /// stays in the workspace.
+    #[must_use]
+    pub fn keeps_scalar_registers_local(&self, registers: usize) -> bool {
+        self.local_tensor_bytes != 0
+            && registers.max(1).saturating_mul(8) <= self.local_tensor_bytes as usize
+    }
+
     /// Admit the device operations required by this correlated Solve call table.
     pub fn admit_device_arithmetic(
         &self,
@@ -423,6 +434,12 @@ impl FmiCCodegenView {
         self.target_profile.as_ref()
     }
 
+    /// The selected target's local array budget in bytes (SOLVE-C152), 0
+    /// without a target profile.
+    pub const fn local_tensor_bytes(&self) -> u32 {
+        self.local_tensor_bytes
+    }
+
     /// Deployment choice declared by the selected target.
     pub const fn integer_deployment(&self) -> crate::SolveIntegerDeployment {
         self.integer_deployment
@@ -449,6 +466,9 @@ impl FmiCCodegenView {
     }
 
     fn co_simulation(&self) -> super::CoSimulationStepPlan {
+        if self.problem().solve_layout.state_scalar_count == 0 {
+            return super::CoSimulationStepPlan::stateless();
+        }
         if let Some(step) = self.fixed_step {
             return super::CoSimulationStepPlan::fixed_step(step);
         }
@@ -740,6 +760,20 @@ impl FmiCCodegenView {
             &needs_direct_completion,
         )?;
         entries.serialize_entry("reuse_public_observation_refresh", &reuse_public_refresh)?;
+        let static_event_refresh = matches!(self.profile, Profile::ScalarEvents(..))
+            && self
+                .problem()
+                .static_event_refresh(&self.artifacts().continuous.structural);
+        entries.serialize_entry("static_event_refresh", &static_event_refresh)?;
+        // ME-CLOCK-001: the clocked tick step, for a component whose accepted
+        // points carry no actions of their own.
+        let clocked_tick = static_event_refresh
+            && !self.discrete_order.accepted_actions.contains(&true)
+            && self.event_indicator_roots().is_empty()
+            && self
+                .problem()
+                .clocked_tick_step(&self.artifacts().continuous.structural);
+        entries.serialize_entry("clocked_tick", &clocked_tick)?;
         entries.serialize_entry(
             "track_algebraic_refresh_completion",
             &(reuse_public_refresh || needs_direct_completion || held_interval),

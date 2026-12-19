@@ -53,28 +53,63 @@ export function lowerLaneWorkspace(input, blockCopies = false, groupedObjects) {
     return 'define ' + heading + ' {\n' + prefix +
       '  %rmc.arena = call ptr @rmc_reserve(i64 ' + frame + ')\n' + lowered + '}';
   });
-  return {ir: ir + '\n' + deviceStack(blockCopies), functions, maxFrame};
+  const declared = process.env.RMC_SHARED_ARENA_DEVICE ? ir.replace(/^declare [^\n]*@rmc_arena_init\(\)[^\n]*\n/m, '') : ir;
+  return {ir: declared + '\n' + deviceStack(blockCopies), functions, maxFrame};
 }
 
+// Every thread owns an arena stack: the lanes of one world each run passes
+// of a scheduled fold in their own frames.
 const threadLane = `%nt = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
   %tx = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   %i = mul i32 %bx,%nt
   %ix = add i32 %i,%tx
   %lane = zext i32 %ix to i64`;
+// EXPERIMENT (SPMD): the lanes of one world share its arena; they write identical values.
+const worldLane = lanes => `%nt = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
+  %tx = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  %i = mul i32 %bx,%nt
+  %ix = add i32 %i,%tx
+  %in = load volatile i32, ptr addrspace(3) @rmc_spmd_inside
+  %inside = icmp ne i32 %in, 0
+  %rk = urem i32 %ix,${lanes}
+  %iw = sub i32 %ix,%rk
+  %sel = select i1 %inside, i32 %ix, i32 %iw
+  %lane = zext i32 %sel to i64`;
 
+// EXPERIMENT (RMC_SHARED_ARENA_DEVICE): each thread's arena is a slice of
+// the block's dynamic shared memory; the kernel clears its header at entry.
+const sharedStack = `@rmc_arena_smem = external addrspace(3) global [0 x i8], align 16
+@rmc_scratch = addrspace(4) externally_initialized global ptr null, align 8
+@rmc_stride = addrspace(4) externally_initialized global i64 0, align 8
+define internal ptr @rmc_lane_ptr(){
+  %tx = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  %lane = zext i32 %tx to i64
+  %stride = load i64, ptr addrspace(4) @rmc_stride
+  %offset = mul i64 %lane,%stride
+  %base = addrspacecast ptr addrspace(3) @rmc_arena_smem to ptr
+  %p = getelementptr i8,ptr %base,i64 %offset
+  ret ptr %p
+}
+define void @rmc_arena_init(){
+  %lane = call ptr @rmc_lane_ptr()
+  store volatile i64 0,ptr %lane
+  ret void
+}`;
 // The host binds both values before launch. Every thread reads the same
 // constant-memory locations, while the arena itself lives in global memory.
-const deviceStack = blockCopies => `@rmc_scratch = addrspace(4) externally_initialized global ptr null, align 8
+const deviceStack = blockCopies => process.env.RMC_SHARED_ARENA_DEVICE ? sharedStack + reserveRelease : `@rmc_scratch = addrspace(4) externally_initialized global ptr null, align 8
 @rmc_stride = addrspace(4) externally_initialized global i64 0, align 8
 define internal ptr @rmc_lane_ptr(){
   %bx = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
-  ${blockCopies ? '%lane = zext i32 %bx to i64' : threadLane}
+  ${blockCopies ? '%lane = zext i32 %bx to i64' : process.env.RMC_SPMD_LANES ? worldLane(Number(process.env.RMC_SPMD_LANES)) : threadLane}
   %stride = load i64, ptr addrspace(4) @rmc_stride
   %offset = mul i64 %lane,%stride
   %base = load ptr, ptr addrspace(4) @rmc_scratch
   %p = getelementptr i8,ptr %base,i64 %offset
   ret ptr %p
 }
+` + reserveRelease;
+const reserveRelease = `
 define internal ptr @rmc_reserve(i64 %size){
   %lane = call ptr @rmc_lane_ptr()
   %sp = load volatile i64, ptr %lane

@@ -158,6 +158,7 @@ impl PlanRegionValue {
                 self.ops(),
             ),
             passed: solve::passed_pure_call_inputs(self.ops()),
+            passed_constants: solve::passed_constant_call_inputs(self.ops()),
             region: self,
             targets: Arc::new(targets),
         }
@@ -175,6 +176,9 @@ struct PlanRegionWithTargets {
         rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
     >,
     passed: Vec<solve::PassedCallInput>,
+    /// Literal call inputs passed as immutable tables; their `Const`
+    /// definitions are not emitted.
+    passed_constants: Vec<solve::PassedConstantInput>,
 }
 
 impl Object for PlanRegionWithTargets {
@@ -257,10 +261,16 @@ impl Object for PlanRegionOpValue {
                 self.region
                     .passed
                     .iter()
-                    .any(|input| input.defined_by == self.index),
+                    .any(|input| input.defined_by == self.index)
+                    || self
+                        .region
+                        .passed_constants
+                        .iter()
+                        .any(|input| input.definitions.contains(&self.index)),
             )),
             "passed_inputs" => Some(super::scalar_program_plan::passed_inputs(
                 &self.region.passed,
+                &self.region.passed_constants,
                 self.index,
                 op,
             )),

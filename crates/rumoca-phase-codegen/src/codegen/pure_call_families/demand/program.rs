@@ -12,7 +12,7 @@ use rumoca_phase_solve::packed_substitution::{PackedCallContext, PackedCallPaths
 use rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills;
 use rumoca_phase_solve::staged_outputs::{PreparedStagedOutputs, PrivateStagedOutputs};
 use rumoca_phase_solve::status_call_demands;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(super) struct Linker<'a, 'table> {
@@ -23,6 +23,8 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     pub(super) identities: Option<PreparedIdentityResults<'table>>,
     pub(super) packed: &'a PackedCallPaths,
+    /// The target's local array budget (SOLVE-C152).
+    pub(super) local_budget: u64,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
     pub(super) private_outputs: Option<PrivateStagedOutputs<'table>>,
     pub(super) read_only_fills: PreparedReadOnlyFills<'table>,
@@ -70,6 +72,9 @@ impl<'table> Linker<'_, 'table> {
             private_outputs: self.private_outputs.as_ref().filter(|_| !directional),
             read_only_fills: &self.read_only_fills,
             prefix_context: None,
+            depth: 0,
+            transitions: 0,
+            forwarded_call: None,
         };
         for view in views {
             let family = view["id"]
@@ -89,6 +94,7 @@ impl<'table> Linker<'_, 'table> {
                 view["unilateral_prefix"] = serde_json::to_value(plan)
                     .map_err(|error| CodegenError::template(error.to_string()))?;
             }
+            entry.forwarded_call = forwarded_call(view);
             entry.body(family, body, &mut view["body"], &Outputs::all())?;
         }
         Ok(())
@@ -118,6 +124,9 @@ impl<'table> Linker<'_, 'table> {
                 .filter(|_| !demand.directional),
             read_only_fills: &self.read_only_fills,
             prefix_context: demand.prefix_context.map(|(context, _)| context),
+            depth: 0,
+            transitions: 0,
+            forwarded_call: None,
         };
         let (body, outputs) = entry.interface(source_owner)?;
         if demand.reads.len() != outputs.len() {
@@ -139,7 +148,7 @@ impl<'table> Linker<'_, 'table> {
             let bytes = match bound.host_workspace_bytes() {
                 Some(bytes) => bytes,
                 None => {
-                    super::super::prepare_typed_body(&bound)?;
+                    super::super::prepare_typed_body(&bound, self.local_budget)?;
                     bound
                         .host_workspace_bytes()
                         .ok_or(CodegenError::UnboundedFmiWorkspace {
@@ -194,6 +203,7 @@ impl<'table> Linker<'_, 'table> {
         if !demand.directional && reads.first().copied() == Some(true) {
             self.attach_staged_output(source_owner, body, &mut view)?;
         }
+        entry.forwarded_call = forwarded_call(&view);
         entry.body(source_owner, body, &mut view["body"], &Outputs::of(reads))?;
         Ok((view, specialized_bytes))
     }
@@ -266,6 +276,8 @@ fn attach_entry_demand(
 struct CallContexts {
     prefix: Option<(usize, u32)>,
     packed: Option<(usize, u32)>,
+    /// The call site passes every result fresh private cells.
+    private: bool,
 }
 
 struct Entry<'a, 'table> {
@@ -276,6 +288,13 @@ struct Entry<'a, 'table> {
     private_outputs: Option<&'a PrivateStagedOutputs<'a>>,
     read_only_fills: &'a PreparedReadOnlyFills<'a>,
     prefix_context: Option<usize>,
+    /// Body nesting: 1 while linking the entry body itself.
+    depth: usize,
+    /// Enclosing fold transition bodies of the body being linked.
+    transitions: usize,
+    /// The entry body's call whose result the template forwards into the
+    /// caller's output (`staged_call_output`).
+    forwarded_call: Option<usize>,
 }
 
 impl<'table> Entry<'_, 'table> {
@@ -321,6 +340,20 @@ impl<'table> Entry<'_, 'table> {
     }
 
     fn entered_body(
+        &mut self,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+        demand: &Outputs,
+        prune_regions: bool,
+        intervals: solve::SolveIntegerIntervals<'_>,
+    ) -> Result<(), CodegenError> {
+        self.depth += 1;
+        let linked = self.entered_operations(body, view, demand, prune_regions, intervals);
+        self.depth -= 1;
+        linked
+    }
+
+    fn entered_operations(
         &mut self,
         body: &solve::TypedProgram,
         view: &mut Json,
@@ -412,13 +445,18 @@ impl<'table> Entry<'_, 'table> {
                 continue;
             }
             let prefix = self.entered_prefix_context(intervals.program(), index);
+            let private = self.private_destinations(body, index, view);
             self.call(
                 *owner,
                 destinations,
                 view,
                 &live,
                 literals,
-                CallContexts { prefix, packed },
+                CallContexts {
+                    prefix,
+                    packed,
+                    private,
+                },
             )?;
         }
         Ok(())
@@ -538,6 +576,28 @@ impl<'table> Entry<'_, 'table> {
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         Ok(context.map(|(index, context)| (index, context.owner)))
+    }
+
+    /// Whether this call passes fresh private cells for every result. Bodies
+    /// inside a fold transition are excluded: fold edits, direct and in-place
+    /// carries, retained branches and carry publications may print their
+    /// registers into the fold's carry or the caller's output. So are the
+    /// entry call whose result the template forwards to the caller's output,
+    /// calls with a borrowed identity result, and packed calls with their own
+    /// result ABI. Other region bodies are functions of their own whose
+    /// `Own` registers stay in their frames.
+    fn private_destinations(&self, body: &solve::TypedProgram, index: usize, view: &Json) -> bool {
+        !self.directional
+            && self.transitions == 0
+            && !(self.depth == 1 && self.forwarded_call == Some(index))
+            && view.get("private_packed_result").is_none()
+            && view
+                .get("identity_outputs")
+                .and_then(Json::as_array)
+                .is_none_or(Vec::is_empty)
+            && self
+                .private_outputs
+                .is_some_and(|plans| plans.private_call_destinations(body, index))
     }
 
     fn attach_grouped_prefix(
@@ -692,13 +752,16 @@ impl<'table> Entry<'_, 'table> {
             } => {
                 // Fold edits may publish a conditional directly into the carry's buffer.
                 // Its region ABI stays intact.
-                self.entered_body(
+                self.transitions += 1;
+                let linked = self.entered_body(
                     transition.body(),
                     &mut view["transition"]["body"],
                     &all,
                     false,
                     entered(0)?,
-                )?;
+                );
+                self.transitions -= 1;
+                linked?;
                 // A checked unroll count for a tested fold proves its continuation invariant.
                 if continuation.is_some()
                     && intervals.program().unrolled_passes(index, false).is_some()
@@ -784,7 +847,11 @@ impl<'table> Entry<'_, 'table> {
         view: &mut Json,
         live: &SolveLiveness,
         mut constant_booleans: Vec<solve::SolveBooleanInput>,
-        CallContexts { prefix, packed }: CallContexts,
+        CallContexts {
+            prefix,
+            packed,
+            private,
+        }: CallContexts,
     ) -> Result<(), CodegenError> {
         let family = self.linker.family(owner.index() as usize)?;
         let source_owner = packed
@@ -813,6 +880,20 @@ impl<'table> Entry<'_, 'table> {
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         constant_booleans.retain(|argument| body.boolean_input_slot(argument.input).is_some());
+        // A private interface binds each result to its destination, so the
+        // call passes one for every result. Only diagnostic outputs the status
+        // ABI delivers may be left out: their stores are omitted.
+        if private
+            && result_demand
+                .reads
+                .iter()
+                .zip(outputs)
+                .all(|(&read, output)| {
+                    read || output.kind() != solve::SolvePureCallOutputKind::Result
+                })
+        {
+            view["private_call"] = Json::Bool(true);
+        }
         let demand = Demand {
             family,
             directional: self.directional,
@@ -832,6 +913,65 @@ impl<'table> Entry<'_, 'table> {
         }
         Ok(())
     }
+}
+
+/// SOLVE-C145: mark each typed-only definition whose every call site passes private
+/// destinations (`private_call`). Host code reaches typed definitions only
+/// through scalar entries, which are never typed-only, so these call sites
+/// are all of the definition's callers.
+pub(super) fn mark_private_definitions(views: &mut [Json], directional: &[Json]) {
+    let mut callers = BTreeMap::<String, bool>::new();
+    for view in views.iter().chain(directional) {
+        collect_private_calls(view, &mut callers);
+    }
+    for view in views {
+        let symbol = definition_symbol(view);
+        if view["typed_only"].as_bool() == Some(true)
+            && symbol.is_some_and(|symbol| callers.get(&symbol) == Some(&true))
+        {
+            view["private_destinations"] = Json::Bool(true);
+        }
+    }
+}
+
+fn definition_symbol(view: &Json) -> Option<String> {
+    match (&view["symbol"], &view["id"]) {
+        (Json::String(symbol), _) => Some(symbol.clone()),
+        (_, Json::Number(id)) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+fn collect_private_calls(view: &Json, callers: &mut BTreeMap<String, bool>) {
+    match view {
+        Json::Object(fields) => {
+            if fields.get("operation").and_then(Json::as_str) == Some("call") {
+                let callee = match (fields.get("callee_symbol"), fields.get("owner")) {
+                    (Some(Json::String(symbol)), _) => Some(symbol.clone()),
+                    (_, Some(Json::Number(owner))) => Some(owner.to_string()),
+                    _ => None,
+                };
+                if let Some(callee) = callee {
+                    let private = fields.get("private_call").and_then(Json::as_bool) == Some(true);
+                    *callers.entry(callee).or_insert(true) &= private;
+                }
+            }
+            fields
+                .values()
+                .for_each(|field| collect_private_calls(field, callers));
+        }
+        Json::Array(items) => items
+            .iter()
+            .for_each(|item| collect_private_calls(item, callers)),
+        _ => {}
+    }
+}
+
+/// The operation whose result the entry's template forwards to its output.
+fn forwarded_call(view: &Json) -> Option<usize> {
+    view["staged_call_output"]["operation"]
+        .as_u64()
+        .and_then(|operation| usize::try_from(operation).ok())
 }
 
 fn conditional_demand(
@@ -887,6 +1027,11 @@ fn attach_identity_results(view: &mut Json, plan: &IdentityResults) -> Result<()
 }
 
 fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(), CodegenError> {
+    for (&ordinal, schedule) in &context.pass_schedules {
+        if let Some(plan) = lane_fold(view, ordinal, schedule) {
+            view["operations"][ordinal]["operation"]["lane_fold"] = plan;
+        }
+    }
     for (&ordinal, plan) in &context.accumulations {
         let operation = &mut view["operations"][ordinal]["operation"];
         if operation["operation"] != "fold" {
@@ -910,6 +1055,7 @@ fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(),
                 Region::Otherwise if assigned => &mut operation["program"]["if_false"],
                 Region::IfTrue => &mut operation["if_true"],
                 Region::Otherwise => &mut operation["otherwise"],
+                Region::ElseIf(arm) => &mut operation["else_ifs"][arm]["body"],
             };
             body = &mut child["body"];
         }
@@ -922,6 +1068,64 @@ fn mark_packed_calls(view: &mut Json, context: &PackedCallContext) -> Result<(),
         operation["packed_context"] = Json::from(edge.callee);
     }
     Ok(())
+}
+
+/// The rendered form of a pass-scheduled fold (SPEC_0040 SOLVE-C140) for a
+/// target that runs a level's passes on separate lanes: each pass returns
+/// sparse edits or edits its carry in place, so a lane writes exactly the
+/// elements the schedule's write sets name. A fold whose carry is written
+/// whole, deferred, retained or count-limited keeps its serial loop. Lanes
+/// run without the observer, so a failure in an `observed` fold reruns the
+/// serial loop, which reports it.
+fn lane_fold(
+    view: &Json,
+    ordinal: usize,
+    schedule: &rumoca_phase_solve::packed_substitution::PassSchedule,
+) -> Option<Json> {
+    let operation = &view["operations"][ordinal]["operation"];
+    let key = ordinal.to_string();
+    let destinations = operation["destinations"].as_array()?.len();
+    let edits = view["print"]["fold_edits"][&key].as_array()?;
+    let covered: BTreeSet<u64> = edits
+        .iter()
+        .filter_map(|edit| edit["output"].as_u64())
+        .collect();
+    let complete = covered.len() == destinations
+        && (0..destinations as u64).all(|output| covered.contains(&output));
+    let held = view["fold_carry_abis"].as_object().is_some_and(|abis| {
+        abis.values()
+            .any(|plan| !plan["folds"][&key].is_null() || !plan["retained"][&key].is_null())
+    });
+    if operation["operation"] != "fold"
+        || !complete
+        || held
+        || !view["print"]["fold_limits"][&key].is_null()
+        || !operation["continuation"].is_null()
+        || operation["domain"]["binders"].as_array()?.len() != 1
+        || !operation["state_captures"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    let mut passes = Vec::with_capacity(schedule.passes());
+    let mut ranks = Vec::with_capacity(schedule.passes());
+    let mut ends = Vec::with_capacity(schedule.levels.len());
+    for level in &schedule.levels {
+        for &rank in level {
+            passes.push(*schedule.binders.get(rank)?);
+            ranks.push(rank);
+        }
+        ends.push(passes.len());
+    }
+    Some(serde_json::json!({
+        "passes": passes,
+        "ranks": ranks,
+        "ends": ends,
+        "count": schedule.passes(),
+        "items": destinations + operation["captures"].as_array()?.len(),
+        "observed": schedule.observed,
+    }))
 }
 
 fn array(view: &mut Json) -> Result<&mut Vec<Json>, CodegenError> {

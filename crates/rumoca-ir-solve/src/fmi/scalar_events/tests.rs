@@ -276,3 +276,39 @@ fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
     problem.clocks.activation_parameter_indices = vec![2];
     assert!(!super::repeatable_guarded_rhs(&problem));
 }
+
+#[test]
+fn guarded_commit_runs_merge_consecutive_slots_within_one_clock_run() {
+    use super::{GuardedCommitRun, Slot, guarded_commit_runs};
+
+    let slot = |column, index| Slot { column, index };
+    // p[10..=12] under clock run 0, then p[13] starts clock run 1, then a
+    // y slot and a gap in p.
+    let targets = [
+        slot("p", 10),
+        slot("p", 11),
+        slot("p", 12),
+        slot("p", 13),
+        slot("y", 14),
+        slot("y", 15),
+        slot("p", 20),
+    ];
+    let clock_runs = [(0, vec![0]), (3, vec![1])];
+    let run = |clock_run, staged, column, index, count| GuardedCommitRun {
+        clock_run,
+        staged,
+        column,
+        index,
+        count,
+    };
+    assert_eq!(
+        guarded_commit_runs(&targets, &clock_runs),
+        vec![
+            run(0, 0, "p", 10, 3),
+            run(1, 3, "p", 13, 1),
+            run(1, 4, "y", 14, 2),
+            run(1, 6, "p", 20, 1),
+        ]
+    );
+    assert!(guarded_commit_runs(&[], &[]).is_empty());
+}

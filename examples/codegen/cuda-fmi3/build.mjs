@@ -24,6 +24,10 @@ const packets = packetWorkers || options.includes('--packet-buffers');
 const retainPacketStatus = options.includes('--retain-packet-status');
 const localScratch = Boolean(stageSite) || options.includes('--local-scratch');
 const groupedWorkspace = options.includes('--grouped-workspace');
+// Source lines for Nsight Compute's source view (profiling builds only).
+const lineInfo = process.env.RMC_LINEINFO
+  ? {clang: ['-gline-tables-only'], ptxas: ['-lineinfo']}
+  : {clang: [], ptxas: []};
 const entries = ['--block-copies', '--resident-buffers', '--packet-buffers', '--packet-workers'];
 const unknown = options.find(option => option !== stageOption && !['--local-scratch', '--retain-packet-status', '--grouped-workspace'].includes(option) && !entries.includes(option));
 if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
@@ -70,7 +74,13 @@ const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c'
   '-DNDEBUG', ...hostDefines.map(name => '-D' + name), '-DRMC_CUDA_NUMERIC_LANE',
   ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []),
   ...(packetWorkers ? ['-DRMC_CUDA_PACKET_WORKERS'] : []),
-  ...(retainPacketStatus ? ['-DRMC_CUDA_RETAIN_PACKET_STATUS'] : []), '-ffreestanding',
+  ...(retainPacketStatus ? ['-DRMC_CUDA_RETAIN_PACKET_STATUS'] : []),
+  /* Lanes per world for lane-scheduled expression programs, and the
+     shared slots each world's group holds. */
+  ...(process.env.RMC_WORLD_LANES ? ['-DRMC_WORLD_LANES=' + Number(process.env.RMC_WORLD_LANES),
+    '-DRMC_LANE_SLOTS=' + Number(process.env.RMC_LANE_SLOTS ?? 2304)] : []),
+  /* EXPERIMENT: every lane of a world's group runs the whole step (SPMD). */
+  ...(process.env.RMC_SPMD_LANES ? ['-DRMC_SPMD_LANES=' + Number(process.env.RMC_SPMD_LANES)] : []), ...(process.env.RMC_SHARED_ARENA_DEVICE ? ['-DRMC_SHARED_ARENA_DEVICE'] : []), '-ffreestanding',
   '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
@@ -87,7 +97,7 @@ if (!standaloneStage) {
 }
 const intermediates = sources.map((path, index) => {
   const destination = artifact('unit-' + index + '.ll');
-  run(clang, ...deviceFlags, '-O2', '-ffp-contract=off', '-fno-math-errno',
+  run(clang, ...deviceFlags, '-O2', ...lineInfo.clang, '-ffp-contract=off', '-fno-math-errno',
       '-S', '-emit-llvm', path, '-o', destination);
   return destination;
 });
@@ -111,9 +121,14 @@ run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimi
 const optimized = readFileSync(artifact('optimized.ll'), 'utf8');
 const groupedObjects = groupedWorkspace ? new Map() : undefined;
 const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies, groupedObjects);
-writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized));
-run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
-    ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
+const copySites = process.env.RMC_COPY_SITES ? [] : undefined;
+writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized, copySites));
+if (copySites) writeFileSync(artifact('copy-sites.json'), JSON.stringify(copySites));
+run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding', ...lineInfo.clang,
+    ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []),
+    ...(process.env.RMC_SPMD_LANES ? ['-DRMC_SPMD_LANES=' + Number(process.env.RMC_SPMD_LANES)] : []), ...(process.env.RMC_SHARED_ARENA_DEVICE ? ['-DRMC_SHARED_ARENA_DEVICE'] : []),
+    ...(copySites ? ['-DRMC_COPY_SITES'] : []),
+    '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
 const copyModules = [artifact('bulk-copy.bc')];
 if (blockCopies) {
   run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
@@ -121,6 +136,7 @@ if (blockCopies) {
   copyModules.push(artifact('block-copy.bc'));
 }
 run(join(LLVM_BIN, 'llvm-link'), artifact('arena.ll'), ...copyModules, '-o', artifact('arena.bc'));
+if (copySites) run(join(LLVM_BIN, 'opt'), '-passes=always-inline', artifact('arena.bc'), '-o', artifact('arena.bc'));
 let workspaceMetadata = {workspaceStorage: 'cuda-local'};
 if (orderedStage) {
   const bytes = Number(modelHeader.match(/^#define RMC_TYPED_WORKSPACE_BYTES (\d+)$/m)?.[1]);
@@ -156,7 +172,7 @@ if (workspace) {
 }
 run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arch, '-mattr=+ptx80',
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
-run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
+run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, ...lineInfo.ptxas, '-v', '-arch=' + arch,
     artifact('ensemble.ptx'), '-o', artifact('ensemble.cubin'));
 if (packets) copyFileSync(join(here, 'packet.h'), artifact('rmc_cuda_packet.h'));
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');

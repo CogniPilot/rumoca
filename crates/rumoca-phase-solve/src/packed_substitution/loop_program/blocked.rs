@@ -43,6 +43,7 @@ pub(in crate::packed_substitution) fn solve_blocked(rows: usize) -> LoopProgram 
     ));
     LoopProgram {
         symbol_hint: "blocked_solve",
+        real_format: rumoca_ir_solve::SolveRealFormat::Binary64,
         direct_result: false,
         tables: Vec::new(),
         buffers: vec![
@@ -73,6 +74,7 @@ pub(in crate::packed_substitution) fn solve_blocked(rows: usize) -> LoopProgram 
         ],
         body,
         status_output: None,
+        tile: Vec::new(),
     }
 }
 

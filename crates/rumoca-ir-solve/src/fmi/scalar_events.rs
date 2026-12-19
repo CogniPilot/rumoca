@@ -82,6 +82,10 @@ pub struct ScalarEventProfile {
     /// first pass of an event.
     guarded_clocks: Vec<Vec<usize>>,
     guarded_clock_runs: Vec<(usize, Vec<usize>)>,
+    /// The guarded results' commit as contiguous runs, in program order: each
+    /// copies consecutive staged values to consecutive slots of one column
+    /// within one clock run.
+    guarded_commit_runs: Vec<GuardedCommitRun>,
     /// The time events the component announces and stops at.
     /// The activation parameter of each clock-owned assertion program.
     action_clock_lanes: Vec<Option<usize>>,
@@ -124,9 +128,25 @@ impl ScalarEventProfile {
             self.iteration_lanes.len(),
             self.initial_seeds.seed_history_count,
             problem,
-            self.pre_commit_needs_snapshot,
+            workspace::EventSnapshots {
+                commit: self.pre_commit_needs_snapshot,
+                surface: self.surface_history_width(problem),
+            },
             outlined_extent,
         )
+    }
+
+    /// Doubles in one surface history: a window of coordinate and packed
+    /// parameter snapshots.
+    fn surface_history_width(&self, problem: &SolveProblem) -> usize {
+        let snapshot = problem
+            .layout
+            .y_scalars()
+            .max(1)
+            .saturating_add(self.surface.count());
+        self.schedule
+            .relation_surface_window()
+            .saturating_mul(snapshot)
     }
 
     /// The exact rows recomputed by this profile's public getter.
@@ -153,6 +173,53 @@ struct Slot {
     /// `y` or `p`.
     column: &'static str,
     index: usize,
+}
+
+/// `count` guarded results from staged value `staged` onward, committed to
+/// consecutive slots of `column` from `index` onward, gated by clock run
+/// `clock_run` of [`ScalarEventProfile::guarded_clock_runs`].
+#[derive(Debug, PartialEq, Serialize)]
+struct GuardedCommitRun {
+    clock_run: usize,
+    staged: usize,
+    column: &'static str,
+    index: usize,
+    count: usize,
+}
+
+/// Merge program-ordered guarded targets into commit runs. A run never
+/// crosses a clock run, so each keeps one gate; writes stay in program order
+/// and a run's slots are distinct, so a run's compare and copy observe what
+/// the element-wise commit would.
+fn guarded_commit_runs(
+    targets: &[Slot],
+    clock_runs: &[(usize, Vec<usize>)],
+) -> Vec<GuardedCommitRun> {
+    let mut runs: Vec<GuardedCommitRun> = Vec::new();
+    for (clock_run, (begin, _)) in clock_runs.iter().enumerate() {
+        let end = clock_runs
+            .get(clock_run + 1)
+            .map_or(targets.len(), |next| next.0);
+        for (staged, slot) in targets.iter().enumerate().take(end).skip(*begin) {
+            match runs.last_mut() {
+                Some(run)
+                    if run.clock_run == clock_run
+                        && run.column == slot.column
+                        && run.index + run.count == slot.index =>
+                {
+                    run.count += 1;
+                }
+                _ => runs.push(GuardedCommitRun {
+                    clock_run,
+                    staged,
+                    column: slot.column,
+                    index: slot.index,
+                    count: 1,
+                }),
+            }
+        }
+    }
+    runs
 }
 
 fn slots(targets: &[ScalarSlot]) -> Result<Vec<Slot>, &'static str> {
@@ -298,6 +365,12 @@ fn scalar_event_profile_inner(
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
     let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
+    let guarded_clock_runs: Vec<_> = guarded_clocks
+        .iter()
+        .enumerate()
+        .filter(|&(i, clocks)| i == 0 || &guarded_clocks[i - 1] != clocks)
+        .map(|(i, clocks)| (i, clocks.clone()))
+        .collect();
     Ok(ScalarEventProfile {
         has_quotient_memory: discrete
             .row_roles
@@ -330,13 +403,9 @@ fn scalar_event_profile_inner(
         observation_rows: discrete.observation_refresh.clone(),
         observation_reads_y: discrete.observation_refresh_reads_y,
         runtime_targets: slots(&discrete.runtime_assignment_targets)?,
+        guarded_commit_runs: guarded_commit_runs(&guarded_targets, &guarded_clock_runs),
         guarded_targets,
-        guarded_clock_runs: guarded_clocks
-            .iter()
-            .enumerate()
-            .filter(|&(i, clocks)| i == 0 || &guarded_clocks[i - 1] != clocks)
-            .map(|(i, clocks)| (i, clocks.clone()))
-            .collect(),
+        guarded_clock_runs,
         guarded_clocks,
         action_clock_lanes: action_clock_lanes(problem)?,
         time_events: super::time_events::derive(problem)?,

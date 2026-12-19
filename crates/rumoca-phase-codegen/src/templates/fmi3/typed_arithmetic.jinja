@@ -56,7 +56,7 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) { double v={{ expression }}; if (
 {% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" -%}
 {{ copy(dst, src) -}}
 {% elif binary32(ty) -%}
-for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=(float){{ src }}[k];
+rmc_narrow_reals({{ dst }}, {{ src }}, {{ ty.scalar_count }});
 {% elif ty.scalar.kind == "integer" -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) if (trunc({{ src }}[k]) != {{ src }}[k]) return 1;
 {{ to_integer(dst, src ~ "[k]", ty) -}}
@@ -196,6 +196,32 @@ if(!present{{ x.source }})return 1;
 {% if x.destination in state_projections %}const {{ ctype(program.register_types[x.destination]) }}* r{{ x.destination }}=v{{ x.source }}; (void)r{{ x.destination }};
 {% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
 {% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
+{%- endmacro -%}
+{#- A cataloged native body (SPEC_0057): fused multiply-add, or one NVIDIA
+    Binary32 instruction sequence, which the target admitted with its
+    device arithmetic before printing. -#}
+{%- macro native_operation(op, program) -%}
+{% if op.body == "fused_multiply_add" -%}
+{% set result = op.destinations[0] -%}
+r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op.operands[0] }}[0], r{{ op.operands[1] }}[0], r{{ op.operands[2] }}[0]);
+{% elif op.body.ptx is defined -%}
+{% set result = op.destinations[0] -%}
+{% set a = op.operands[0] -%}
+{% if op.body.ptx == "reciprocal_square_root" -%}
+__asm__("rsqrt.approx.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
+{% elif op.body.ptx == "square_root_ftz" -%}
+__asm__("sqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
+{% elif op.body.ptx == "divide_ftz" -%}
+__asm__("div.approx.ftz.f32 %0, %1, %2;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]));
+{% elif op.body.ptx == "subtract_quotient_ftz" -%}
+__asm__("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
+    : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]), "f"(r{{ op.operands[2] }}[0]));
+{% else -%}
+{{ fail("unrecognized PTX arithmetic operation") }}
+{% endif -%}
+{% else -%}
+{{ fail("unrecognized native body") }}
+{% endif -%}
 {%- endmacro -%}
 {%- macro device_arithmetic_guard(nvptx_f32) -%}
 {% if nvptx_f32 -%}

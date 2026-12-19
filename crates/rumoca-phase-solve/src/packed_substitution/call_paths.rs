@@ -18,9 +18,9 @@ use crate::literal_call_inputs::{
 use super::cholesky::prove_blocked_solve;
 use super::loop_program::LoopProgram;
 use super::{
-    GuardedUnilateralPrefix, PackedAncestryFactor, PackedAncestrySolve, PackedFmaGather,
-    PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan, PackedSymmetricProduct,
-    PanelCholeskyFactor, RankOneUpdate,
+    GuardedUnilateralPrefix, LiteralGather, PackedAncestryFactor, PackedAncestrySolve,
+    PackedFmaGather, PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan,
+    PackedSymmetricProduct, PanelCholeskyFactor, PassSchedule, RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
@@ -70,6 +70,9 @@ pub struct PackedCallContext {
     pub leaf: Option<PackedHostLeaf>,
     device_gather: Option<PackedFmaGather>,
     pub accumulations: BTreeMap<usize, PackedLowerAccumulation>,
+    /// Pass schedules of the owner's top-level folds (SOLVE-C140), by
+    /// operation ordinal.
+    pub pass_schedules: BTreeMap<usize, PassSchedule>,
     literals: Vec<Option<IntegerVector>>,
 }
 
@@ -97,6 +100,15 @@ impl PackedCallPaths {
         self.contexts.get(index)
     }
 
+    /// Owners with a pass-scheduled fold in some invocation context.
+    pub fn scheduled_owners(&self) -> BTreeSet<u32> {
+        self.contexts
+            .iter()
+            .filter(|context| !context.pass_schedules.is_empty())
+            .map(|context| context.owner)
+            .collect()
+    }
+
     /// The checked arithmetic for the exact owner and any of its host demands.
     pub fn owner_leaf(&self, owner: usize) -> Option<&PackedHostLeaf> {
         self.owner_leaves.get(&self.body_source(owner)?)
@@ -112,6 +124,18 @@ impl PackedCallPaths {
     }
 }
 
+/// Ordered host leaves replace a call with its checked program in the same
+/// Real format. Portable Binary64 admits every leaf. A Binary32 NVPTX target
+/// admits the leaves whose proofs are generic over the format (the ancestry
+/// factor and substitution); the other proofs refuse a Binary32 interface.
+fn admits_host_leaves(target: &SolveTargetProfile, table: &SolvePureCallTable) -> bool {
+    matches!(
+        (target.device_arithmetic(), table.arithmetic().real_format()),
+        (SolveDeviceArithmetic::Portable, SolveRealFormat::Binary64)
+            | (SolveDeviceArithmetic::NvptxF32, SolveRealFormat::Binary32)
+    )
+}
+
 pub fn prepare_packed_call_paths(
     table: &SolvePureCallTable,
     problem: &SolveProblem,
@@ -121,9 +145,7 @@ pub fn prepare_packed_call_paths(
     let Some(target) = target else {
         return PackedCallPaths::default();
     };
-    if target.device_arithmetic() != SolveDeviceArithmetic::Portable
-        || table.arithmetic().real_format() != SolveRealFormat::Binary64
-    {
+    if !admits_host_leaves(target, table) {
         return PackedCallPaths::default();
     }
     let mut collector = Collector {
@@ -242,7 +264,7 @@ pub fn prepare_device_packed_gathers(
         .collect()
 }
 
-type ContextKey = (u32, Vec<Option<IntegerVector>>);
+type ContextKey = (u32, Vec<Option<IntegerVector>>, Vec<Option<bool>>);
 
 struct Collector<'source> {
     table: &'source SolvePureCallTable,
@@ -285,7 +307,11 @@ impl<'source> Collector<'source> {
 
     fn owner(&mut self, entered: &LiteralCallInputs<'source>) -> Option<usize> {
         let owner = entered.site().0.index();
-        let key = (owner, entered.input_tables().to_vec());
+        let key = (
+            owner,
+            entered.input_tables().to_vec(),
+            entered.input_booleans().to_vec(),
+        );
         if let Some(index) = self.contexts.get(&key) {
             return *index;
         }
@@ -309,41 +335,70 @@ impl<'source> Collector<'source> {
         owner: u32,
     ) -> Option<PackedCallContext> {
         let portable = self.target.device_arithmetic() == SolveDeviceArithmetic::Portable;
-        let leaf = portable.then(|| self.packed_leaf(entered)).flatten();
+        let leaf = admits_host_leaves(self.target, self.table)
+            .then(|| self.packed_leaf(entered))
+            .flatten();
         let device_gather = (!portable)
             .then(|| PackedFmaGather::prove(entered).ok())
             .flatten();
         let mut edges = Vec::new();
         let mut accumulations = BTreeMap::new();
+        let mut pass_schedules = BTreeMap::new();
         if leaf.is_none() && device_gather.is_none() {
             self.region(entered, &mut Vec::new(), &mut edges);
             if portable {
                 accumulations = packed_accumulations(entered);
+            } else {
+                pass_schedules = super::prove_pass_schedules(entered);
             }
         }
         (leaf.is_some()
             || device_gather.is_some()
             || !edges.is_empty()
-            || !accumulations.is_empty())
+            || !accumulations.is_empty()
+            || !pass_schedules.is_empty())
         .then(|| PackedCallContext {
             owner,
             edges,
             leaf,
             device_gather,
             accumulations,
+            pass_schedules,
             literals: entered.input_tables().to_vec(),
         })
     }
 
     fn packed_leaf(&self, entered: &LiteralCallInputs<'source>) -> Option<PackedHostLeaf> {
-        if entered.input_tables().iter().all(Option::is_none) {
-            return None;
-        }
         let owner = self.table.owner(entered.site().0)?;
-        match owner.inputs().len() {
-            3 => PackedAncestryFactor::prove(entered)
+        if entered.input_tables().iter().all(Option::is_none) {
+            None
+        } else {
+            self.structured_leaf(entered, owner.inputs().len())
+                .or_else(|| {
+                    LiteralGather::prove(entered)
+                        .ok()
+                        .map(|proof| self.loop_leaf(proof.into_program()))
+                })
+        }
+    }
+
+    /// A loop program proved for this invocation, with its working buffers
+    /// placed in the target's tile storage (SOLVE-C153).
+    fn loop_leaf(&self, program: LoopProgram) -> PackedHostLeaf {
+        PackedHostLeaf::LoopProgram(
+            program.with_tile(self.target.tile_bytes(), self.target.tile_register_bytes()),
+        )
+    }
+
+    fn structured_leaf(
+        &self,
+        entered: &LiteralCallInputs<'source>,
+        inputs: usize,
+    ) -> Option<PackedHostLeaf> {
+        match inputs {
+            3 => PackedAncestryFactor::prove(entered, self.target.max_unrolled_operations())
                 .ok()
-                .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program())),
+                .map(|proof| self.loop_leaf(proof.into_program())),
             4 => Some(PackedHostLeaf::SymmetricProduct(
                 PackedSymmetricProduct::prove(entered)
                     .ok()?
@@ -351,11 +406,11 @@ impl<'source> Collector<'source> {
             )),
             5 => PackedSubstitution::prove(entered)
                 .ok()
-                .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program()))
+                .map(|proof| self.loop_leaf(proof.into_program()))
                 .or_else(|| {
-                    PackedAncestrySolve::prove(entered)
+                    PackedAncestrySolve::prove(entered, self.target.max_unrolled_operations())
                         .ok()
-                        .map(|proof| PackedHostLeaf::LoopProgram(proof.into_program()))
+                        .map(|proof| self.loop_leaf(proof.into_program()))
                 }),
             _ => None,
         }
@@ -378,8 +433,8 @@ impl<'source> Collector<'source> {
                 });
             }
             let children = children(issued.operation())
-                .iter()
-                .filter_map(|&kind| Some((kind, entered.region(operation, kind)?)));
+                .into_iter()
+                .filter_map(|kind| Some((kind, entered.region(operation, kind)?)));
             for (kind, child) in children {
                 path.push((operation, kind));
                 self.region(&child, path, edges);
@@ -397,14 +452,18 @@ fn packed_accumulations(
         .collect()
 }
 
-fn children(operation: &SolveOperation) -> &'static [LiteralInputRegion] {
+fn children(operation: &SolveOperation) -> Vec<LiteralInputRegion> {
     use LiteralInputRegion as R;
     use SolveOperation as O;
     match operation {
-        O::Map { .. } => &[R::Map],
-        O::Fold { .. } => &[R::FoldTransition, R::FoldContinuation],
-        O::Conditional { .. } | O::AssignedConditional { .. } => &[R::IfTrue, R::Otherwise],
-        _ => &[],
+        O::Map { .. } => vec![R::Map],
+        O::Fold { .. } => vec![R::FoldTransition, R::FoldContinuation],
+        O::Conditional { else_ifs, .. } => std::iter::once(R::IfTrue)
+            .chain((0..else_ifs.len()).map(R::ElseIf))
+            .chain([R::Otherwise])
+            .collect(),
+        O::AssignedConditional { .. } => vec![R::IfTrue, R::Otherwise],
+        _ => Vec::new(),
     }
 }
 

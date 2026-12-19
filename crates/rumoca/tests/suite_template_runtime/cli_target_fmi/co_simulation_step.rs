@@ -7,6 +7,7 @@
 
 use super::*;
 
+mod held_refresh;
 mod retained_state;
 
 fn fixed_target(work: &Path, step: f64) -> PathBuf {

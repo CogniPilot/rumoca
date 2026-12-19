@@ -26,7 +26,33 @@ enum Term {
     Not(Cell),
     Negate(Cell),
     Sqrt(Cell),
+    /// The Real magnitude, clearing only the sign bit (C `fabs`).
+    Abs(Cell),
+    /// A Real library function (`sin`, `exp`, `floor`, ...), never folded.
+    Math(rumoca_ir_solve::SolveUnaryOperator, Cell),
     Select(Cell, Cell, Cell),
+}
+
+impl Term {
+    fn operands(self) -> Vec<Cell> {
+        match self {
+            Self::Integer(_)
+            | Self::Boolean(_)
+            | Self::Real(_)
+            | Self::Real32(_)
+            | Self::Input(..) => Vec::new(),
+            Self::Binary(_, lhs, rhs)
+            | Self::Compare(_, lhs, rhs)
+            | Self::IntegerSubtract(lhs, rhs, ..) => vec![lhs, rhs],
+            Self::Not(operand)
+            | Self::Negate(operand)
+            | Self::Sqrt(operand)
+            | Self::Abs(operand)
+            | Self::Math(_, operand) => vec![operand],
+            Self::Select(test, yes, no) => vec![test, yes, no],
+            Self::FusedMultiplyAdd32(lhs, rhs, addend) => vec![lhs, rhs, addend],
+        }
+    }
 }
 
 pub(super) struct Expressions {
@@ -107,6 +133,39 @@ impl Expressions {
         self.intern(Term::Input(input, cell))
     }
 
+    /// The input element a cell names, if it is an input term.
+    pub(super) fn input_of(&self, value: Cell) -> Option<(usize, usize)> {
+        match self.terms[value] {
+            Term::Input(input, element) => Some((input, element)),
+            _ => None,
+        }
+    }
+
+    /// Whether a cell is an Integer or Boolean literal.
+    pub(super) fn is_literal(&self, value: Cell) -> bool {
+        matches!(self.terms[value], Term::Integer(_) | Term::Boolean(_))
+    }
+
+    /// Every input element a term reaches through its operands.
+    pub(super) fn reached_inputs(
+        &self,
+        roots: &[Cell],
+    ) -> std::collections::BTreeSet<(usize, usize)> {
+        let mut seen = vec![false; self.terms.len()];
+        let mut pending: Vec<Cell> = roots.to_vec();
+        let mut inputs = std::collections::BTreeSet::new();
+        while let Some(cell) = pending.pop() {
+            if std::mem::replace(&mut seen[cell], true) {
+                continue;
+            }
+            if let Term::Input(input, element) = self.terms[cell] {
+                inputs.insert((input, element));
+            }
+            pending.extend(self.terms[cell].operands());
+        }
+        inputs
+    }
+
     pub(super) fn known_bool(&self, value: Cell) -> Option<bool> {
         match self.terms[value] {
             Term::Boolean(value) => Some(value),
@@ -155,7 +214,10 @@ impl Expressions {
             return match operator {
                 rumoca_ir_solve::SolveUnaryOperator::Sqrt => Some(self.sqrt(value)),
                 rumoca_ir_solve::SolveUnaryOperator::Negate => Some(self.negate_real(value)),
-                _ => None,
+                rumoca_ir_solve::SolveUnaryOperator::Abs => Some(self.intern(Term::Abs(value))),
+                rumoca_ir_solve::SolveUnaryOperator::Not
+                | rumoca_ir_solve::SolveUnaryOperator::Sign => None,
+                library => Some(self.intern(Term::Math(library, value))),
             };
         }
         let literal = self.known_ordinal(value)?;
@@ -168,6 +230,22 @@ impl Expressions {
             Term::Negate(operand) => operand,
             _ => self.intern(Term::Negate(value)),
         }
+    }
+
+    /// MLS `min`/`max` of two Reals, as the target's NaN-propagating
+    /// `rumoca_real_min`/`rumoca_real_max`. Never folded.
+    pub(super) fn real_extremum(&mut self, operator: Binary, lhs: Cell, rhs: Cell) -> Option<Cell> {
+        matches!(
+            operator,
+            Binary::Min | Binary::Max | Binary::Atan2 | Binary::Power
+        )
+        .then(|| self.intern(Term::Binary(operator, lhs, rhs)))
+    }
+
+    /// An Integer or Boolean comparison whose operands are not literal
+    /// ordinals, kept as one exact term for an expression program.
+    pub(super) fn symbolic_compare(&mut self, operator: Compare, lhs: Cell, rhs: Cell) -> Cell {
+        self.intern(Term::Compare(operator, lhs, rhs))
     }
 
     pub(super) fn sqrt(&mut self, value: Cell) -> Cell {
@@ -248,6 +326,38 @@ impl Expressions {
             Term::Select(..) => self.select_integer_bounds.get(&value).copied(),
             _ => None,
         }
+    }
+
+    /// A Real library binary (`min`, `max`, `atan2`, `^`) as an opaque
+    /// term when `library`, otherwise exact arithmetic.
+    pub(super) fn library_or_binary(
+        &mut self,
+        library: bool,
+        ty: SolveScalarType,
+        operator: Binary,
+        lhs: Cell,
+        rhs: Cell,
+    ) -> Option<Cell> {
+        if library {
+            return self.real_extremum(operator, lhs, rhs);
+        }
+        self.binary(ty, operator, lhs, rhs)
+    }
+
+    /// A decided comparison, or, when `symbolic`, an undecided one kept as
+    /// a term.
+    pub(super) fn compare_or_symbolic(
+        &mut self,
+        symbolic: bool,
+        ty: SolveScalarType,
+        operator: Compare,
+        lhs: Cell,
+        rhs: Cell,
+    ) -> Option<Cell> {
+        if let Some(decided) = self.compare(ty, operator, lhs, rhs) {
+            return Some(decided);
+        }
+        symbolic.then(|| self.symbolic_compare(operator, lhs, rhs))
     }
 
     pub(super) fn compare(

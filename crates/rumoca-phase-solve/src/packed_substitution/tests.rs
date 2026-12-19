@@ -13,6 +13,7 @@ use super::*;
 mod accumulation;
 mod cholesky;
 mod gather;
+mod literal_gather;
 
 const PROFILE: SolveArithmeticProfile = SolveArithmeticProfile::BINARY64;
 
@@ -231,7 +232,8 @@ fn packed_inertia_substitution_cannot_drop_an_assigned_state_result() {
                 )
             })
             .unwrap();
-        let proof = PackedAncestrySolve::prove(&parent.call(call).unwrap());
+        let proof =
+            PackedAncestrySolve::prove(&parent.call(call).unwrap(), MAX_UNROLLED_OPERATIONS);
         if with_state {
             assert!(matches!(proof, Err(PackedSubstitutionRefusal::Interface)));
         } else {

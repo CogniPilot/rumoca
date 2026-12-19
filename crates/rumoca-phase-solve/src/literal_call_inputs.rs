@@ -4,9 +4,9 @@ use std::iter;
 use std::sync::{Arc, OnceLock};
 
 use rumoca_ir_solve::{
-    AncestryElimination, CompactPatternLayout, SolveOperation, SolveProgramRegion,
-    SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType, SolveSlotAccess,
-    SolveStorageClass, SolveValueType, TypedProgram,
+    AncestryElimination, CompactPatternLayout, SolveConditionalArm, SolveOperation,
+    SolveProgramRegion, SolvePureCallOwnerId, SolvePureCallTable, SolveRegisterId, SolveScalarType,
+    SolveSlotAccess, SolveStorageClass, SolveValueType, TypedProgram,
 };
 
 mod scalar;
@@ -23,6 +23,8 @@ pub struct LiteralCallInputs<'table> {
     owner: SolvePureCallOwnerId,
     body: &'table TypedProgram,
     inputs: Vec<Option<IntegerVector>>,
+    /// Literal Boolean arguments of the entered call, by input.
+    booleans: Vec<Option<bool>>,
     vectors: OnceLock<Vec<Option<IntegerVector>>>,
 }
 
@@ -33,6 +35,8 @@ pub enum LiteralInputRegion {
     FoldTransition,
     FoldContinuation,
     IfTrue,
+    /// The body of the `else if` arm at this index.
+    ElseIf(usize),
     Otherwise,
 }
 
@@ -44,6 +48,7 @@ impl<'table> LiteralCallInputs<'table> {
             owner,
             body: callable.body(),
             inputs: vec![None; callable.inputs().len()],
+            booleans: vec![None; callable.inputs().len()],
             vectors: OnceLock::new(),
         })
     }
@@ -70,6 +75,12 @@ impl<'table> LiteralCallInputs<'table> {
         };
         let mut callee = Self::entry(self.table, *owner)?;
         callee.inputs = self.capture(arguments);
+        let literals = self.body.literal_boolean_call_inputs();
+        for binding in literals.get(&operation).into_iter().flatten() {
+            if let Some(slot) = callee.booleans.get_mut(binding.input) {
+                *slot = Some(binding.value);
+            }
+        }
         Some(callee)
     }
 
@@ -85,6 +96,7 @@ impl<'table> LiteralCallInputs<'table> {
             table: self.table,
             owner: self.owner,
             body: region.body(),
+            booleans: vec![None; inputs.len()],
             inputs,
             vectors: OnceLock::new(),
         })
@@ -92,6 +104,15 @@ impl<'table> LiteralCallInputs<'table> {
 
     pub fn input(&self, input: usize) -> Option<&[i64]> {
         self.inputs.get(input)?.as_deref()
+    }
+
+    /// The literal Boolean the entered call passes for `input`.
+    pub fn boolean(&self, input: usize) -> Option<bool> {
+        *self.booleans.get(input)?
+    }
+
+    pub(crate) fn input_booleans(&self) -> &[Option<bool>] {
+        &self.booleans
     }
 
     /// Check one-based packed columns and the inclusive end of each row.
@@ -206,6 +227,19 @@ fn region_captures(
             },
             R::IfTrue,
         ) => Some((if_true, 0, captures)),
+        // A later arm sees the conditional's captures unchanged only when no
+        // earlier guard rebinds a capture position.
+        (
+            O::Conditional {
+                captures, else_ifs, ..
+            },
+            R::ElseIf(arm),
+        ) => {
+            let arms = else_ifs.get(..=arm)?;
+            arms.iter()
+                .all(SolveConditionalArm::guard_is_transparent)
+                .then(|| (else_ifs[arm].body(), 0, captures.as_ref()))
+        }
         (
             O::Conditional {
                 captures,
@@ -214,7 +248,12 @@ fn region_captures(
                 ..
             },
             R::Otherwise,
-        ) if else_ifs.is_empty() => Some((otherwise, 0, captures)),
+        ) if else_ifs
+            .iter()
+            .all(SolveConditionalArm::guard_is_transparent) =>
+        {
+            Some((otherwise, 0, captures))
+        }
         (O::AssignedConditional { program }, R::IfTrue) => {
             Some((program.if_true(), 0, program.captures()))
         }

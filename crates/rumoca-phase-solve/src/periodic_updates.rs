@@ -94,8 +94,15 @@ pub fn prepare_parameter_clock(
                 .programs()
                 .iter()
                 .all(|row| only_call_assertion_roots(row)));
-    if has_root_events || !problem.single_pass_periodic_owners() {
-        return Err("the model does not have a single-pass clock partition");
+    if has_root_events {
+        return Err(
+            "the model does not have a single-pass clock partition: it has root events other than call assertions",
+        );
+    }
+    if !problem.single_pass_periodic_owners() {
+        return Err(
+            "the model does not have a single-pass clock partition: its periodic owners need event iteration",
+        );
     }
     if discrete.guarded_assignments.is_empty()
         || !problem.events.scheduled_time_events.is_empty()

@@ -90,6 +90,7 @@ mod stencil_codegen_tests;
 mod symbol_alloc;
 #[cfg(test)]
 mod template_function_tests;
+mod typed_literal_calls;
 #[cfg(test)]
 mod wgsl_ode_tests;
 

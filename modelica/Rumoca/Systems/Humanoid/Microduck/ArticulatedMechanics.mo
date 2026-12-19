@@ -264,16 +264,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
   algorithm
     jointRotations := {Tree.axisRotation(rig.axis[i,:], position[7+i]) for i in 1:hinges};
     (bodyPosition, bodyRotation, jointAxis) := poseWithRotations(rig, position, jointRotations);
-    worldToRoot := transpose(bodyRotation[1,:,:]);
-    localVelocity := cat(1, velocity[4:6], worldToRoot * velocity[1:3], velocity[7:dofs]);
-    (localMass, localBias) := Tree.floatingTreeMassBias(parent, rig.mountPosition,
-      rig.mountRotation, rig.axis, position[8:positions], localVelocity, rig.spatialInertia,
-      rig.armature, worldToRoot * gravity, true, jointRotations);
-    rightMass := cat(2, localMass[:,4:6] * worldToRoot, localMass[:,1:3], localMass[:,7:dofs]);
-    mass := cat(1, bodyRotation[1,:,:] * rightMass[4:6,:], rightMass[1:3,:], rightMass[7:dofs,:]);
-    // Account for the time derivative of world-linear coordinates rotating into the trunk frame.
-    correctedBias := localBias - localMass[:,4:6] * cross(localVelocity[1:3], localVelocity[4:6]);
-    bias := cat(1, bodyRotation[1,:,:] * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
+    (mass, bias) := Rumoca.MultiBodyLie.CenterOfMassFrame.massAndBias(parent, bodyPosition,
+      bodyRotation, jointAxis, rig.spatialInertia, rig.armature, velocity, gravity);
     (,,effort,damping) := servoEffort(rig.armature, position[8:positions], velocity[7:dofs],
       action, usePolicyPosition, policyPosition, smoothDryFriction, penaltyStops);
     servo := cat(1, zeros(6), effort);

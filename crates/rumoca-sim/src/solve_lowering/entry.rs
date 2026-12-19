@@ -166,13 +166,42 @@ pub(crate) fn lower_correlated_for_simulation_with_profile<'source>(
     ),
     SimulationDiagnosticError,
 > {
+    lower_correlated_for_simulation_with_call_arithmetic(
+        model,
+        opts,
+        parameter_overrides,
+        profile,
+        solve::SolveArithmeticProfile::BINARY64,
+        begin_stage,
+    )
+}
+
+/// [`lower_correlated_for_simulation_with_profile`] with the arithmetic of
+/// retained typed calls selected by the target (rows stay Binary64).
+pub(crate) fn lower_correlated_for_simulation_with_call_arithmetic<'source>(
+    model: &'source dae::Dae,
+    opts: &SimOptions,
+    parameter_overrides: &std::collections::HashMap<String, f64>,
+    profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
+    begin_stage: impl FnMut(&'static str),
+) -> Result<
+    (
+        rumoca_phase_solve::LoweredSolveModel<'source>,
+        crate::BuildSimulationTimings,
+    ),
+    SimulationDiagnosticError,
+> {
     lower_correlated_with_input_policy(
         model,
         opts,
         parameter_overrides,
         dae::InputInitializationPolicy::default(),
         profile,
-        solve::SolveArithmeticProfile::BINARY64,
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: solve::SolveArithmeticProfile::BINARY64,
+            calls: call_arithmetic,
+        },
         begin_stage,
     )
 }

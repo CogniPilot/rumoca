@@ -49,6 +49,25 @@ pub(super) fn validate(
         }
         .into());
     }
+    // A device-arithmetic operation runs only under the arithmetic the target
+    // selects for it (SPEC_0057); the lane printer has a form for each.
+    let device = manifest.specialization.as_ref().map_or(
+        rumoca_ir_solve::SolveDeviceArithmetic::Portable,
+        |profile| profile.device_arithmetic(),
+    );
+    if let Some(span) = model.pure_calls.first_unadmitted_ptx_arithmetic(device) {
+        return Err(CompilerError::SourceDiagnosticsError {
+            summary: "Target 'cuda-ode' refused the model before any output".to_string(),
+            diagnostics: vec![rumoca_core::Diagnostic::error(
+                "EC006",
+                "unsupported-feature:ptx-arithmetic: select Binary32 calls and nvptx-f32 device arithmetic"
+                    .to_string(),
+                rumoca_core::PrimaryLabel::new(span).with_message("this operation"),
+            )],
+            source_map: Box::new(result.resolved.inner().source_map.clone()),
+        }
+        .into());
+    }
     // A lane refreshes on the primary chart alone: no lane kernel switches
     // among the executable alternate charts of a reduced chart set (SPEC_0040
     // STRUCT-T07), so such a model is refused rather than integrated on one.

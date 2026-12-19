@@ -30,6 +30,8 @@ pub struct SolveTargetProfile {
     admits_nested_map_frames: bool,
     max_call_partition_operations: u32,
     local_budget_bytes: u32,
+    tile_bytes: u32,
+    tile_register_bytes: u32,
     integer_deployment: SolveIntegerDeployment,
     device_arithmetic: SolveDeviceArithmetic,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +78,16 @@ struct Declaration {
     /// Required by version two, with no default.
     #[serde(default)]
     local_budget_bytes: Option<u32>,
+    /// SOLVE-C153: the bytes of on-chip storage the target provides per
+    /// component instance, shared by every thread that executes the
+    /// instance, for working buffers of a call's loop programs. Zero, the
+    /// default, provides none.
+    #[serde(default)]
+    tile_bytes: u32,
+    /// SOLVE-C153: the widest buffer, in bytes, one thread of a tile keeps
+    /// in registers; a wider working buffer goes to tile storage.
+    #[serde(default)]
+    tile_register_bytes: u32,
     #[serde(default)]
     integer_deployment: SolveIntegerDeployment,
     #[serde(default)]
@@ -138,11 +150,13 @@ impl TryFrom<Declaration> for SolveTargetProfile {
                 "fork work threshold must be positive",
             ));
         }
+        // SOLVE-C150. A profile may raise the straight-line operation budget;
+        // consumers that do not read it keep the smaller portable bound.
         if value.max_unrolled_passes as usize != MAX_UNROLLED_PASSES
-            || value.max_unrolled_operations as usize != MAX_UNROLLED_OPERATIONS
+            || (value.max_unrolled_operations as usize) < MAX_UNROLLED_OPERATIONS
         {
             return Err(SolveTargetProfileError(
-                "target expansion bounds are not implemented",
+                "target expansion bounds below the portable bounds are not implemented",
             ));
         }
         Ok(Self {
@@ -154,6 +168,8 @@ impl TryFrom<Declaration> for SolveTargetProfile {
             admits_nested_map_frames: value.admits_nested_map_frames,
             max_call_partition_operations,
             local_budget_bytes,
+            tile_bytes: value.tile_bytes,
+            tile_register_bytes: value.tile_register_bytes,
             integer_deployment: value.integer_deployment,
             device_arithmetic: value.device_arithmetic,
             min_fork_work: value.min_fork_work,
@@ -190,6 +206,8 @@ impl SolveTargetProfile {
             admits_nested_map_frames: false,
             max_call_partition_operations: 256,
             local_budget_bytes: 1 << 20,
+            tile_bytes: 0,
+            tile_register_bytes: 0,
             integer_deployment: SolveIntegerDeployment::Wide,
             device_arithmetic: SolveDeviceArithmetic::Portable,
             min_fork_work: None,
@@ -216,6 +234,26 @@ impl SolveTargetProfile {
     #[must_use]
     pub const fn min_fork_work(&self) -> Option<u64> {
         self.min_fork_work
+    }
+
+    /// The declared straight-line operation budget, never below the portable
+    /// [`MAX_UNROLLED_OPERATIONS`] (SOLVE-C150).
+    #[must_use]
+    pub const fn max_unrolled_operations(&self) -> usize {
+        self.max_unrolled_operations as usize
+    }
+
+    /// The declared per-instance tile storage in bytes (SOLVE-C153), zero
+    /// when the target provides none.
+    #[must_use]
+    pub const fn tile_bytes(&self) -> usize {
+        self.tile_bytes as usize
+    }
+
+    /// The widest buffer a tile thread keeps in registers (SOLVE-C153).
+    #[must_use]
+    pub const fn tile_register_bytes(&self) -> usize {
+        self.tile_register_bytes as usize
     }
 }
 

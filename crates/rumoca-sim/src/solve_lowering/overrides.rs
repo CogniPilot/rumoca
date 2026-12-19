@@ -35,6 +35,26 @@ pub fn lower_correlated_for_simulation_with_overrides<'source>(
     lower_correlated_for_profile(model, opts, RefreshProfile::Scalar)
 }
 
+/// [`lower_correlated_for_simulation_with_overrides`] whose retained typed
+/// calls use `call_arithmetic`, as a device target selects it.
+pub fn lower_correlated_for_simulation_with_call_arithmetic<'source>(
+    model: &'source dae::Dae,
+    opts: &SimOptions,
+    call_arithmetic: rumoca_ir_solve::SolveArithmeticProfile,
+) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
+    let overrides = tunable_param_overrides(model, opts)?;
+    let (mut lowered, _) = super::entry::lower_correlated_for_simulation_with_call_arithmetic(
+        model,
+        opts,
+        &overrides,
+        RefreshProfile::Scalar,
+        call_arithmetic,
+        |_| {},
+    )?;
+    apply_correlated_simulation_overrides(&mut lowered, model, opts)?;
+    Ok(lowered)
+}
+
 /// Lower one model for the retained native owner, whose refresh owners may be
 /// compact (see [`RefreshProfile`]). The scalar runtime refuses such a model.
 pub fn lower_correlated_for_native_execution_with_overrides<'source>(

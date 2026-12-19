@@ -1,15 +1,19 @@
 //! Bounded trace of the checked Solve operations used in packed substitution.
 
+mod assertions;
+use assertions::DeferredAssertions;
 mod control;
+mod tensors;
 
 use std::rc::Rc;
 
 use rumoca_core::native_body::NativeBody;
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
-    CompactPatternLayout, MAX_UNROLLED_PASSES, SolveAssertionMessage, SolveAssignedStateOperation,
-    SolveConversionOperator, SolveOperation, SolvePureCallOwnerId, SolvePureCallTable,
-    SolveRealFormat, SolveRegisterId, SolveScalarType, SolveStorageClass, SolveTensorViewAxis,
+    CompactPatternLayout, MAX_UNROLLED_PASSES, SolveAssertionMessage, SolveAssignedStateId,
+    SolveAssignedStateOperation, SolveBinaryOperator, SolveConversionOperator, SolveOperation,
+    SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat, SolveReductionOperator,
+    SolveRegisterId, SolveScalarType, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
     SolveValueKind, TypedProgram,
 };
 
@@ -21,10 +25,12 @@ type Assigned = Option<Rc<Value>>;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum State {
     Known(Assigned),
+    /// A decision tree over undecided tests; a read must follow one path
+    /// the current assumptions decide.
     Guarded {
         test: Cell,
-        when_true: Assigned,
-        when_false: Assigned,
+        when_true: Box<State>,
+        when_false: Box<State>,
     },
 }
 
@@ -38,7 +44,7 @@ impl State {
                 when_false,
             } => {
                 let &(_, taken) = assumptions.iter().rev().find(|(fact, _)| fact == test)?;
-                Some(if taken { when_true } else { when_false })
+                if taken { when_true } else { when_false }.resolve(assumptions)
             }
         }
     }
@@ -49,9 +55,61 @@ impl State {
         }
         Some(Self::Guarded {
             test,
-            when_true: yes.resolve(&[(test, true)])?.clone(),
-            when_false: no.resolve(&[(test, false)])?.clone(),
+            when_true: Box::new(yes),
+            when_false: Box::new(no),
         })
+    }
+
+    /// The payload along every assigned path, selected by the tree's tests.
+    /// An unassigned leaf contributes nothing: the caller has proven that
+    /// execution reaches the read only when the payload is assigned.
+    fn payload(
+        &self,
+        expressions: &mut Expressions,
+        assumptions: &[(Cell, bool)],
+    ) -> Option<Value> {
+        match self {
+            Self::Known(value) => value.as_deref().cloned(),
+            Self::Guarded {
+                test,
+                when_true,
+                when_false,
+            } => match assumptions.iter().rev().find(|(fact, _)| fact == test) {
+                Some(&(_, taken)) => {
+                    if taken { when_true } else { when_false }.payload(expressions, assumptions)
+                }
+                None => match (
+                    when_true.payload(expressions, assumptions),
+                    when_false.payload(expressions, assumptions),
+                ) {
+                    (Some(yes), Some(no)) => expressions.select_value(*test, yes, no),
+                    (Some(only), None) | (None, Some(only)) => Some(only),
+                    (None, None) => None,
+                },
+            },
+        }
+    }
+
+    /// Whether the payload is assigned, as one exact Boolean term: the
+    /// tree's tests select between the leaves' known answers.
+    fn presence(&self, expressions: &mut Expressions, assumptions: &[(Cell, bool)]) -> Cell {
+        match self {
+            Self::Known(value) => expressions.boolean(value.is_some()),
+            Self::Guarded {
+                test,
+                when_true,
+                when_false,
+            } => match assumptions.iter().rev().find(|(fact, _)| fact == test) {
+                Some(&(_, taken)) => {
+                    if taken { when_true } else { when_false }.presence(expressions, assumptions)
+                }
+                None => {
+                    let yes = when_true.presence(expressions, assumptions);
+                    let no = when_false.presence(expressions, assumptions);
+                    expressions.select(*test, yes, no).unwrap_or(yes)
+                }
+            },
+        }
     }
 }
 
@@ -76,6 +134,16 @@ pub(super) struct Completed {
     states: Vec<State>,
 }
 
+impl Completed {
+    /// Results of a region that assigns no state.
+    fn stateless(values: Vec<Value>) -> Self {
+        Self {
+            values,
+            states: Vec::new(),
+        }
+    }
+}
+
 pub(super) struct Trace<'source> {
     table: &'source SolvePureCallTable,
     pub(super) expressions: Expressions,
@@ -84,7 +152,19 @@ pub(super) struct Trace<'source> {
     max_cells: usize,
     max_passes: usize,
     real_format: SolveRealFormat,
+    /// Whether Binary32 Real `+ - * /`, negation, `sqrt` and comparisons
+    /// become symbolic terms. Only Binary64 `Real` terms are ever folded, so
+    /// a Binary32 term keeps the operation the owner wrote; an ordered
+    /// program proves equality only by building the identical term.
+    real32_arithmetic: bool,
+    /// Undecided assertions, recorded only by an expression trace.
+    deferred: Option<DeferredAssertions>,
     pub(super) first_refusal: Option<Span>,
+    /// The fold a pass-schedule trace stops at (SOLVE-C140).
+    pub(super) probe: Option<super::pass_schedule::FoldProbe<'source>>,
+    /// While a probed pass runs: every (overwritten, stored) cell pair of
+    /// an element update, so an unchanged store still counts as a write.
+    pub(super) stores: Option<Vec<(Cell, Cell)>>,
 }
 
 struct Frame<'source> {
@@ -164,13 +244,27 @@ impl<'source> Trace<'source> {
             max_cells: MAX_TRACE_CELLS,
             max_passes: MAX_UNROLLED_PASSES,
             real_format: SolveRealFormat::Binary64,
+            real32_arithmetic: false,
+            deferred: None,
             first_refusal: None,
+            probe: None,
+            stores: None,
         }
     }
 
     pub(super) fn for_binary32_gather(table: &'source SolvePureCallTable, work: usize) -> Self {
         Self {
             real_format: SolveRealFormat::Binary32,
+            ..Self::new(table, work)
+        }
+    }
+
+    /// A literal-input trace in the table's own Real format and arithmetic,
+    /// with the default cell and pass extents (`LiteralGather`).
+    pub(super) fn in_table_format(table: &'source SolvePureCallTable, work: usize) -> Self {
+        Self {
+            real_format: table.arithmetic().real_format(),
+            real32_arithmetic: true,
             ..Self::new(table, work)
         }
     }
@@ -185,6 +279,26 @@ impl<'source> Trace<'source> {
         Self {
             max_cells: layout.len().max(layout.rows() + 1),
             max_passes: layout.rows(),
+            real_format: table.arithmetic().real_format(),
+            real32_arithmetic: true,
+            ..Self::new(table, work)
+        }
+    }
+
+    /// A pass schedule (SOLVE-C140) evaluates a whole owner in the table's
+    /// own Real format, holding arrays up to `max_cells` as separate terms.
+    /// An assertion it cannot decide is recorded, never assumed, so a pass
+    /// that records one is refused.
+    pub(super) fn for_expression(
+        table: &'source SolvePureCallTable,
+        work: usize,
+        max_cells: usize,
+    ) -> Self {
+        Self {
+            max_cells,
+            real_format: table.arithmetic().real_format(),
+            real32_arithmetic: true,
+            deferred: Some(DeferredAssertions::default()),
             ..Self::new(table, work)
         }
     }
@@ -330,6 +444,21 @@ impl<'source> Trace<'source> {
             {
                 Some(())
             }
+            O::CheckAssertion {
+                condition,
+                captures,
+                destinations,
+                message,
+                message_outputs,
+                predicate_output,
+            } if matches!(message, SolveAssertionMessage::NoCaptures)
+                && captures.is_empty()
+                && destinations.is_empty()
+                && message_outputs.is_empty()
+                && self.defers_assertions() =>
+            {
+                self.defer_assertion(frame.cell(*condition)?, *predicate_output)
+            }
             O::AssignedState { operation } => self.assigned(frame, operation),
             O::Map {
                 domain,
@@ -382,37 +511,18 @@ impl<'source> Trace<'source> {
                 destination,
                 operator,
                 operand,
-            } if types[destination.index()].element_type() != real32 => {
+            } if (self.real32_arithmetic || types[destination.index()].element_type() != real32)
+                // Only a printed expression leaf consumes Real library terms.
+                && (!matches!(types[destination.index()].element_type(), SolveScalarType::Real { .. })
+                    || matches!(*operator, SolveUnaryOperator::Negate | SolveUnaryOperator::Sqrt)
+                    || self.defers_assertions()) =>
+            {
                 let ty = types[destination.index()].element_type();
                 let cells = frame
                     .value(*operand)?
                     .iter()
                     .map(|&value| self.expressions.unary(ty, *operator, value))
                     .collect::<Option<_>>()?;
-                (*destination, cells)
-            }
-            O::Binary {
-                destination,
-                operator,
-                lhs,
-                rhs,
-            } if types[destination.index()].element_type() != real32 => {
-                let ty = types[destination.index()].element_type();
-                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
-                    self.expressions.binary(ty, *operator, a, b)
-                })?;
-                (*destination, cells)
-            }
-            O::Compare {
-                destination,
-                operator,
-                lhs,
-                rhs,
-            } if types[lhs.index()].element_type() != real32 => {
-                let ty = types[lhs.index()].element_type();
-                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
-                    self.expressions.compare(ty, *operator, a, b)
-                })?;
                 (*destination, cells)
             }
             O::Convert {
@@ -429,6 +539,98 @@ impl<'source> Trace<'source> {
                 let test = frame.cell(*condition)?;
                 let cells = paired(frame.value(*if_true)?, frame.value(*if_false)?, |a, b| {
                     self.expressions.select(test, a, b)
+                })?;
+                (*destination, cells)
+            }
+            _ => return self.arithmetic(frame, op),
+        };
+        Some((destination, value))
+    }
+
+    /// Elementwise Real and Integer arithmetic and comparison.
+    fn arithmetic(
+        &mut self,
+        frame: &Frame<'_>,
+        op: &SolveOperation,
+    ) -> Option<(SolveRegisterId, Value)> {
+        use SolveOperation as O;
+        let types = frame.body.register_types();
+        let real32 = SolveScalarType::Real {
+            format: SolveRealFormat::Binary32,
+        };
+        let (destination, value) = match op {
+            O::Binary {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } if self.real32_arithmetic || types[destination.index()].element_type() != real32 => {
+                let ty = types[destination.index()].element_type();
+                let library = self.defers_assertions()
+                    && matches!(ty, SolveScalarType::Real { .. })
+                    && matches!(
+                        operator,
+                        SolveBinaryOperator::Min
+                            | SolveBinaryOperator::Max
+                            | SolveBinaryOperator::Atan2
+                            | SolveBinaryOperator::Power
+                    );
+                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
+                    self.expressions
+                        .library_or_binary(library, ty, *operator, a, b)
+                })?;
+                (*destination, cells)
+            }
+            O::BroadcastBinary {
+                destination,
+                operator,
+                aggregate,
+                scalar,
+                scalar_on_lhs,
+            } if self.real32_arithmetic || types[destination.index()].element_type() != real32 => {
+                let ty = types[destination.index()].element_type();
+                let scalar = frame.cell(*scalar)?;
+                let cells = frame
+                    .value(*aggregate)?
+                    .iter()
+                    .map(|&element| {
+                        let (a, b) = ordered(*scalar_on_lhs, scalar, element);
+                        self.expressions.binary(ty, *operator, a, b)
+                    })
+                    .collect::<Option<_>>()?;
+                (*destination, cells)
+            }
+            O::Scale {
+                destination,
+                aggregate,
+                scalar,
+            } if self.real32_arithmetic || types[destination.index()].element_type() != real32 => {
+                let ty = types[destination.index()].element_type();
+                if !matches!(ty, SolveScalarType::Real { .. }) {
+                    return None;
+                }
+                let scalar = frame.cell(*scalar)?;
+                let cells = frame
+                    .value(*aggregate)?
+                    .iter()
+                    .map(|&element| {
+                        self.expressions
+                            .binary(ty, SolveBinaryOperator::Multiply, element, scalar)
+                    })
+                    .collect::<Option<_>>()?;
+                (*destination, cells)
+            }
+            O::Compare {
+                destination,
+                operator,
+                lhs,
+                rhs,
+            } if self.real32_arithmetic || types[lhs.index()].element_type() != real32 => {
+                let ty = types[lhs.index()].element_type();
+                let symbolic = self.deferred.is_some();
+                let cells = paired(frame.value(*lhs)?, frame.value(*rhs)?, |a, b| {
+                    self.expressions
+                        .compare_or_symbolic(symbolic, ty, *operator, a, b)
                 })?;
                 (*destination, cells)
             }
@@ -468,7 +670,11 @@ impl<'source> Trace<'source> {
             .collect()
     }
 
-    fn tensor(&self, frame: &Frame<'_>, op: &SolveOperation) -> Option<(SolveRegisterId, Value)> {
+    fn tensor(
+        &mut self,
+        frame: &Frame<'_>,
+        op: &SolveOperation,
+    ) -> Option<(SolveRegisterId, Value)> {
         use SolveOperation as O;
         let types = frame.body.register_types();
         let (destination, value) = match op {
@@ -506,10 +712,92 @@ impl<'source> Trace<'source> {
                 destination,
                 aggregate,
                 axes,
+            } => {
+                let values = frame.value(*aggregate)?;
+                let offsets = self.view_offsets(frame, *aggregate, *destination, axes)?;
+                let cells = offsets
+                    .iter()
+                    .map(|&offset| values.get(offset).copied())
+                    .collect::<Option<_>>()?;
+                (*destination, cells)
+            }
+            O::MatrixMultiply {
+                destination,
+                lhs,
+                rhs,
             } => (
                 *destination,
-                self.project_view(frame, *aggregate, *destination, axes)?,
+                self.matrix_multiply(frame, *lhs, *rhs, *destination)?,
             ),
+            O::Reduce {
+                destination,
+                operator,
+                operand,
+            } => {
+                let ty = types[destination.index()].element_type();
+                (
+                    *destination,
+                    vec![self.reduce(ty, *operator, frame.value(*operand)?)?],
+                )
+            }
+            _ => return self.update(frame, op),
+        };
+        Some((destination, value))
+    }
+
+    /// An aggregate with some elements replaced; each overwritten element
+    /// is recorded for a pass probe.
+    fn update(
+        &mut self,
+        frame: &Frame<'_>,
+        op: &SolveOperation,
+    ) -> Option<(SolveRegisterId, Value)> {
+        use SolveOperation as O;
+        let types = frame.body.register_types();
+        let (destination, value) = match op {
+            O::UpdateSlice {
+                destination,
+                aggregate,
+                value,
+                origin,
+            } => {
+                let outer = types[aggregate.index()].dimensions();
+                let inner = &types[value.index()];
+                if origin.len() != outer.len() || inner.dimensions().len() != outer.len() {
+                    return None;
+                }
+                let mut cells = frame.value(*aggregate)?.to_vec();
+                let written = frame.value(*value)?;
+                for (ordinal, &cell) in written.iter().enumerate() {
+                    let relative = row_major_coordinates(inner.dimensions(), ordinal)?;
+                    let coordinates = origin
+                        .iter()
+                        .zip(relative)
+                        .map(|(&start, offset)| start.checked_add(offset))
+                        .collect::<Option<Vec<_>>>()?;
+                    let slot = cells.get_mut(flatten_coordinates(outer, &coordinates)?)?;
+                    self.store(slot, cell);
+                }
+                (*destination, cells)
+            }
+            O::UpdateView {
+                destination,
+                aggregate,
+                value,
+                axes,
+            } => {
+                let offsets = self.view_offsets(frame, *aggregate, *value, axes)?;
+                let mut cells = frame.value(*aggregate)?.to_vec();
+                let written = frame.value(*value)?;
+                if written.len() != offsets.len() {
+                    return None;
+                }
+                for (&offset, &cell) in offsets.iter().zip(written) {
+                    let slot = cells.get_mut(offset)?;
+                    self.store(slot, cell);
+                }
+                (*destination, cells)
+            }
             O::UpdateElement {
                 destination,
                 aggregate,
@@ -518,24 +806,138 @@ impl<'source> Trace<'source> {
             } => {
                 let offset = self.dynamic_offset(frame, *aggregate, indices)?;
                 let mut cells = frame.value(*aggregate)?.to_vec();
-                *cells.get_mut(offset)? = frame.cell(*value)?;
+                let cell = frame.cell(*value)?;
+                let slot = cells.get_mut(offset)?;
+                self.store(slot, cell);
                 (*destination, cells)
             }
-            _ => return None,
+            _ => return self.structural(frame, op),
         };
         Some((destination, value))
     }
 
-    fn project_view(
+    /// Overwrite one aggregate element, recording the store for a pass probe.
+    fn store(&mut self, slot: &mut Cell, cell: Cell) {
+        if let Some(stores) = &mut self.stores {
+            stores.push((*slot, cell));
+        }
+        *slot = cell;
+    }
+
+    /// A Real reduction seeded with the first element and combined in
+    /// source order, as the typed program evaluates it.
+    fn reduce(
+        &mut self,
+        ty: SolveScalarType,
+        operator: SolveReductionOperator,
+        cells: &[Cell],
+    ) -> Option<Cell> {
+        use SolveReductionOperator as R;
+        if !self.defers_assertions() || !matches!(ty, SolveScalarType::Real { .. }) {
+            return None;
+        }
+        let (&first, rest) = cells.split_first()?;
+        rest.iter().try_fold(first, |acc, &cell| match operator {
+            R::Sum => self
+                .expressions
+                .binary(ty, SolveBinaryOperator::Add, acc, cell),
+            R::Product => self
+                .expressions
+                .binary(ty, SolveBinaryOperator::Multiply, acc, cell),
+            R::Minimum => self
+                .expressions
+                .real_extremum(SolveBinaryOperator::Min, acc, cell),
+            R::Maximum => self
+                .expressions
+                .real_extremum(SolveBinaryOperator::Max, acc, cell),
+            R::All => None,
+        })
+    }
+
+    /// Each result element as `sum = 0; sum += lhs[i,k]*rhs[k,j]` in
+    /// ascending `k`, every product and sum rounded separately.
+    fn matrix_multiply(
+        &mut self,
+        frame: &Frame<'_>,
+        lhs: SolveRegisterId,
+        rhs: SolveRegisterId,
+        destination: SolveRegisterId,
+    ) -> Option<Value> {
+        let types = frame.body.register_types();
+        let ty = types[destination.index()].element_type();
+        if !matches!(ty, SolveScalarType::Real { .. })
+            || (!self.real32_arithmetic
+                && ty
+                    != SolveScalarType::Real {
+                        format: SolveRealFormat::Binary64,
+                    })
+        {
+            return None;
+        }
+        let (a, b) = (
+            types[lhs.index()].dimensions(),
+            types[rhs.index()].dimensions(),
+        );
+        let (rows, inner) = match *a {
+            [inner] => (1, inner as usize),
+            [rows, inner] => (rows as usize, inner as usize),
+            _ => return None,
+        };
+        let columns = match *b {
+            [k] if k as usize == inner => 1,
+            [k, columns] if k as usize == inner => columns as usize,
+            _ => return None,
+        };
+        let (left, right) = (frame.value(lhs)?.to_vec(), frame.value(rhs)?.to_vec());
+        let zero = match ty {
+            SolveScalarType::Real {
+                format: SolveRealFormat::Binary32,
+            } => self.expressions.real32(0.0_f32.to_bits()),
+            _ => self.expressions.real(0.0_f64.to_bits()),
+        };
+        let mut cells = Vec::with_capacity(rows * columns);
+        for i in 0..rows {
+            let row = left.get(i * inner..(i + 1) * inner)?;
+            for j in 0..columns {
+                let column = (0..inner)
+                    .map(|k| right.get(k * columns + j).copied())
+                    .collect::<Option<Vec<_>>>()?;
+                cells.push(self.dot(ty, zero, row, &column)?);
+            }
+        }
+        (cells.len() == types[destination.index()].scalar_count() as usize).then_some(cells)
+    }
+
+    /// `sum = zero; sum += row[k]*column[k]` in ascending `k`, every product
+    /// and sum rounded separately.
+    fn dot(
+        &mut self,
+        ty: SolveScalarType,
+        zero: Cell,
+        row: &[Cell],
+        column: &[Cell],
+    ) -> Option<Cell> {
+        row.iter().zip(column).try_fold(zero, |sum, (&lhs, &rhs)| {
+            let product = self
+                .expressions
+                .binary(ty, SolveBinaryOperator::Multiply, lhs, rhs)?;
+            self.expressions
+                .binary(ty, SolveBinaryOperator::Add, sum, product)
+        })
+    }
+
+    /// Row-major offsets into `aggregate` of each element of the view whose
+    /// shape `view` declares, in the view's own row-major order.
+    fn view_offsets(
         &self,
         frame: &Frame<'_>,
         aggregate: SolveRegisterId,
-        destination: SolveRegisterId,
+        view: SolveRegisterId,
         axes: &[SolveTensorViewAxis],
-    ) -> Option<Value> {
+    ) -> Option<Vec<usize>> {
         let types = frame.body.register_types();
         let input = types[aggregate.index()].dimensions();
-        let output = &types[destination.index()];
+        let output = &types[view.index()];
         if axes.len() != input.len() {
             return None;
         }
@@ -569,18 +971,27 @@ impl<'source> Trace<'source> {
             };
             coordinates.push(origin);
         }
-        let values = frame.value(aggregate)?;
         (0..output.scalar_count() as usize)
             .map(|ordinal| {
                 let relative = row_major_coordinates(output.dimensions(), ordinal)?;
                 for (&(axis, origin), offset) in offset_axes.iter().zip(relative) {
                     coordinates[axis] = origin.checked_add(offset)?;
                 }
-                values
-                    .get(flatten_coordinates(input, &coordinates)?)
-                    .copied()
+                flatten_coordinates(input, &coordinates)
             })
             .collect()
+    }
+
+    /// Undecided presence as a term: `p1 && p2 && ...` built as selects.
+    fn all_present(&mut self, frame: &Frame<'_>, sources: &[SolveAssignedStateId]) -> Option<Cell> {
+        let mut all = self.expressions.boolean(true);
+        for source in sources {
+            let state = frame.states[source.index()].clone()?;
+            let present = state.presence(&mut self.expressions, &self.assumptions);
+            let no = self.expressions.boolean(false);
+            all = self.expressions.select(all, present, no)?;
+        }
+        Some(all)
     }
 
     fn assigned(&mut self, frame: &mut Frame<'_>, op: &SolveAssignedStateOperation) -> Option<()> {
@@ -606,14 +1017,19 @@ impl<'source> Trace<'source> {
                 destination,
                 sources,
             } => {
-                let present = sources.iter().try_fold(true, |present, source| {
+                let decided = sources.iter().try_fold(true, |present, source| {
                     let assigned = frame.states[source.index()]
                         .as_ref()?
                         .resolve(&self.assumptions)?
                         .is_some();
                     Some(present && assigned)
-                })?;
-                let cell = self.expressions.boolean(present);
+                });
+                let cell = match decided {
+                    Some(present) => self.expressions.boolean(present),
+                    // An expression trace keeps undecided presence as a term.
+                    None if self.defers_assertions() => self.all_present(frame, sources)?,
+                    None => return None,
+                };
                 self.write(frame, *destination, vec![cell])?;
             }
             A::ProjectChecked {
@@ -621,12 +1037,17 @@ impl<'source> Trace<'source> {
                 source,
                 ..
             } => {
-                let cells = frame.states[source.index()]
-                    .as_ref()?
-                    .resolve(&self.assumptions)?
-                    .as_ref()?
-                    .as_ref()
-                    .clone();
+                let state = frame.states[source.index()].clone()?;
+                let cells = match state.resolve(&self.assumptions) {
+                    Some(assigned) => assigned.as_ref()?.as_ref().clone(),
+                    // The checked assertion before this projection stops the
+                    // owner when the payload is absent; an expression trace
+                    // checks it at run time, so only assigned leaves remain.
+                    None if self.defers_assertions() => {
+                        state.payload(&mut self.expressions, &self.assumptions)?
+                    }
+                    None => return None,
+                };
                 self.write(frame, *destination, cells)?;
             }
             _ => return None,
@@ -666,4 +1087,13 @@ fn paired(
         .zip(rhs)
         .map(|(&lhs, &rhs)| evaluate(lhs, rhs))
         .collect()
+}
+
+/// The operands of a broadcast in source order.
+fn ordered(scalar_on_lhs: bool, scalar: Cell, element: Cell) -> (Cell, Cell) {
+    if scalar_on_lhs {
+        (scalar, element)
+    } else {
+        (element, scalar)
+    }
 }

@@ -123,9 +123,10 @@ pub(crate) fn prelude(language: &str) -> Option<String> {
 /// The helper definitions of `language` for exactly the demanded operators, so
 /// a translation unit never defines an unused helper.
 pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<String> {
-    // `c-f32` prints the binary32 helpers, which only binary32 typed
-    // operations call; every other language prints the binary64 ones.
-    let (minimum, maximum) = if language == "c-f32" {
+    // `c-f32` and `cuda-f32` print the binary32 helpers, which only binary32
+    // typed operations call; every other language prints the binary64 ones.
+    let binary32 = matches!(language, "c-f32" | "cuda-f32");
+    let (minimum, maximum) = if binary32 {
         (demand.minimum32, demand.maximum32)
     } else {
         (demand.minimum, demand.maximum)
@@ -138,13 +139,13 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
             .collect::<String>()
     };
     Some(match language {
-        "c" | "c-f32" | "cuda" => {
-            let qualifier = if language == "cuda" {
+        "c" | "c-f32" | "cuda" | "cuda-f32" => {
+            let qualifier = if language.starts_with("cuda") {
                 "__host__ __device__ static inline"
             } else {
                 "static inline"
             };
-            let (real, suffix) = if language == "c-f32" {
+            let (real, suffix) = if binary32 {
                 ("float", "32")
             } else {
                 ("double", "")

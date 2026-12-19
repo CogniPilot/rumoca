@@ -14,7 +14,7 @@ use rumoca_phase_codegen::templates;
 use serde::{Deserialize, Serialize};
 
 use feature_analysis::{
-    dae_has_clocks, dae_has_dynamic_derivative_subscripts, dae_has_dynamic_ranges, dae_has_events,
+    AdmittedNativeBodies, dae_has_clocks, dae_has_dynamic_derivative_subscripts, dae_has_dynamic_ranges, dae_has_events,
     dae_has_external_functions, dae_has_initialization, dae_has_runtime_events,
     dae_has_unlowered_source_temporal_operators, dae_uses_external_tables, dae_uses_random,
     solve_requires_residual_equations,
@@ -64,7 +64,7 @@ pub enum TargetStage {
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum FmiCallPrecision {
+enum CallPrecision {
     F32,
     F64,
 }
@@ -88,8 +88,10 @@ pub struct TargetManifest {
     pub readiness_level: Option<u8>,
     pub package: Option<TargetPackage>,
     pub integer: Option<TargetIntegerDomain>,
-    /// Selects arithmetic inside retained typed calls in generated FMI C.
-    fmi_call_precision: Option<FmiCallPrecision>,
+    /// Selects arithmetic inside retained typed calls of an FMI or Solve
+    /// target (`fmi_call_precision` is the earlier FMI-only spelling).
+    #[serde(alias = "fmi_call_precision")]
+    call_precision: Option<CallPrecision>,
     /// Opts in to fixed Heun substeps bounded by this duration in seconds.
     pub fmi_fixed_step: Option<rumoca_ir_solve::fmi::FixedCoSimulationStep>,
     pub fmi_co_simulation_accuracy: Option<rumoca_ir_solve::fmi::CoSimulationAccuracy>,
@@ -775,14 +777,15 @@ impl TargetManifest {
         self.reads.contains(&stage)
     }
 
-    /// Resolve the call arithmetic before constructing the checked FMI component.
-    pub fn fmi_call_arithmetic(&self) -> SolveArithmeticProfile {
-        match self.fmi_call_precision {
-            Some(FmiCallPrecision::F32) => SolveArithmeticProfile::construct(
+    /// Resolve the arithmetic of retained typed calls before the checked
+    /// component or Solve model is constructed.
+    pub fn call_arithmetic(&self) -> SolveArithmeticProfile {
+        match self.call_precision {
+            Some(CallPrecision::F32) => SolveArithmeticProfile::construct(
                 SolveRealFormat::Binary32,
                 SolveIntegerDomain::FULL,
             ),
-            Some(FmiCallPrecision::F64) | None => SolveArithmeticProfile::BINARY64,
+            Some(CallPrecision::F64) | None => SolveArithmeticProfile::BINARY64,
         }
     }
 
@@ -953,7 +956,7 @@ pub fn validate_dae_target_capabilities(
         )?;
     }
     if capabilities.external_functions == Some(false)
-        && dae_has_external_functions(dae, manifest.ir)
+        && dae_has_external_functions(dae, admitted_native_bodies(manifest))
     {
         unsupported_feature(
             manifest,
@@ -1357,6 +1360,21 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     Ok(())
 }
 
+/// Native bodies whose external declarations the target prints itself: the
+/// FMI C projection admits both catalogs (its typed admission then checks the
+/// selected device arithmetic); another target admits them only with the
+/// NVIDIA device arithmetic, whose printer has a form for each.
+fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
+    let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
+        profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
+    });
+    let fmi = manifest.ir == TargetTemplateIr::Fmi;
+    AdmittedNativeBodies {
+        fused_multiply_add: fmi || nvptx,
+        ptx: fmi || nvptx,
+    }
+}
+
 fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
         bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
@@ -1364,13 +1382,13 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     if manifest.fmi_co_simulation_accuracy.is_some() && manifest.ir != TargetTemplateIr::Fmi {
         bail!("fmi_co_simulation_accuracy is only valid for ir = \"fmi\" targets");
     }
-    if let Some(precision) = manifest.fmi_call_precision {
-        if manifest.ir != TargetTemplateIr::Fmi {
-            bail!("fmi_call_precision is only valid for ir = \"fmi\" targets");
+    if let Some(precision) = manifest.call_precision {
+        if !matches!(manifest.ir, TargetTemplateIr::Fmi | TargetTemplateIr::Solve) {
+            bail!("call_precision is only valid for ir = \"fmi\" or ir = \"solve\" targets");
         }
         let dtype = match precision {
-            FmiCallPrecision::F32 => "f32",
-            FmiCallPrecision::F64 => "f64",
+            CallPrecision::F32 => "f32",
+            CallPrecision::F64 => "f64",
         };
         let tensor = manifest
             .capabilities
@@ -1380,17 +1398,14 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
             .iter()
             .any(|supported| supported == dtype)
         {
-            bail!("fmi_call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
+            bail!("call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
         }
     }
     if manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
-    }) && (manifest.ir != TargetTemplateIr::Fmi
-        || !matches!(manifest.fmi_call_precision, Some(FmiCallPrecision::F32)))
+    }) && !matches!(manifest.call_precision, Some(CallPrecision::F32))
     {
-        bail!(
-            "device_arithmetic = \"nvptx-f32\" requires ir = \"fmi\" and fmi_call_precision = \"f32\""
-        );
+        bail!("device_arithmetic = \"nvptx-f32\" requires call_precision = \"f32\"");
     }
     Ok(())
 }

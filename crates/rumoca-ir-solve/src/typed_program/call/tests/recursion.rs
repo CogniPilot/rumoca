@@ -458,8 +458,9 @@ fn recursive_host_workspace_reserves_the_largest_specialized_member_at_each_dept
 
 fn place_host_frames(program: &crate::TypedProgram) {
     program
-        .prepare_host_workspace(|lifetimes| {
-            Some(crate::workspace_ranges::fixture_first_fit(lifetimes))
-        })
+        .prepare_host_workspace(
+            |lifetimes| Some(crate::workspace_ranges::fixture_first_fit(lifetimes)),
+            0,
+        )
         .unwrap();
 }

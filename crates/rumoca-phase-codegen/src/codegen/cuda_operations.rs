@@ -34,8 +34,12 @@ impl SolveVisitor for CudaOperations {
 
 fn check_operation(operation: &SolveOperation) -> Result<(), &'static str> {
     match operation {
+        // The shared `native_operation` printer has a form for each body; the
+        // lane gate admits a PTX body only under its device arithmetic.
         SolveOperation::Native {
-            body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+            body:
+                rumoca_core::native_body::NativeBody::FusedMultiplyAdd
+                | rumoca_core::native_body::NativeBody::Ptx(_),
             ..
         }
         | SolveOperation::AssignedState { .. }

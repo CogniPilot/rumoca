@@ -30,7 +30,10 @@ pub(crate) use shared_values::operation_identity::OperationIdentity;
 pub(crate) use shared_values::{check_same_output, check_same_output_transformed};
 
 pub use block_split::{BlockResidualSplit, BlockResidualSplitError};
-pub use call_inputs::{PassedCallInput, PassedCallInputSource, passed_pure_call_inputs};
+pub use call_inputs::{
+    PassedCallInput, PassedCallInputSource, PassedConstantInput, passed_constant_call_inputs,
+    passed_pure_call_inputs,
+};
 pub use dead_constants::prune_dead_constants;
 pub use dead_operations::{prune_unread_pure_operations, prune_unread_pure_operations_publishing};
 pub use integer_power::{IntegerPower, IntegerPowerStep, IntegerPowerSteps};

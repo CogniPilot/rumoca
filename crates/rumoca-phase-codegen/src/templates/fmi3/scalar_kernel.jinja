@@ -124,14 +124,40 @@
 seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else %}{{ index }}{% endif %}]
 {%- endmacro %}
 
-{%- macro scalar_call_arguments(op, borrowed=[]) -%}
+{%- macro scalar_call_arguments(op, borrowed=[], typed=false) -%}
 {% set passed = op.passed_inputs|default([]) -%}
 {% for start in op.input_starts -%}
 {% set input = borrowed[loop.index0]|default(none) -%}
 {% set source = passed[loop.index0]|default(none) -%}
 {% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
-{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.coordinates is defined %}&m->y[{{ source.coordinates }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% else %}&r[{{ start }}],{% endif -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.coordinates is defined %}&m->y[{{ source.coordinates }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% elif source and source.constants is defined and typed and source.real32 %}NULL,{% elif source and source.constants is defined %}{{ source.constants }},{% else %}&r[{{ start }}],{% endif -%}
 {% else %}NULL{% endfor -%}
+{%- endmacro %}
+
+{#- Immutable tables for the literal inputs a call reads where they are
+    (`solve::passed_constant_call_inputs`); their `Const` operations are not
+    emitted. #}
+{%- macro scalar_call_literal_tables(op, typed=false) -%}
+{% for source in op.passed_inputs|default([]) -%}
+{% if source and source.constants is defined and typed and source.real32 %}
+    static const float {{ source.constants }}_f32[{{ source.real32|length }}] = { {% for bits in source.real32 %}{{ bits|c_hex_real(true) }},{% endfor %} };
+{%- elif source and source.constants is defined %}
+    static const double {{ source.constants }}[{{ source.values|length }}] = { {% for value in source.values %}{{ scalar_const(value) }},{% endfor %} };
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- The callee-typed images of a call's literal inputs (`typed_literal_calls`),
+    NULL where the wrapper imports the input itself. -#}
+{%- macro scalar_call_typed_arguments(op) -%}
+{% for source in op.passed_inputs|default([]) -%}
+{% if source and source.constants is defined and source.real32 %}{{ source.constants }}_f32,{% else %}NULL,{% endif -%}
+{% else %}NULL{% endfor -%}
+{%- endmacro %}
+
+{#- Whether this plain call passes Binary32 literal images to a typed entry. -#}
+{%- macro scalar_call_typed(op, device=false) -%}
+{% if op.kind == "PureCall" and op.borrowed_call_inputs is not defined and not (reusable_pure_calls is defined and not device and reusable_pure_calls[op.owner] is defined) and typed_literal_owners is defined and op.owner in typed_literal_owners and op.passed_inputs|default([])|selectattr("real32")|list|length > 0 %}1{% endif -%}
 {%- endmacro %}
 
 {%- macro conditional_scratch(name, count, offset) %}
@@ -194,6 +220,8 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     {
     RmcModelAssertionContext context={m, {{ op.owner }}, {{ observation_mode }}, {% if op.kind == "PureCallObservation" %}&r[{{ op.dst }}]{% else %}NULL{% endif %}, {% if observation_mode == 2 %}warnings.notices{% else %}NULL{% endif %}};
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
+{%- set typed_call = scalar_call_typed(op, device) == "1" %}
+{{- scalar_call_literal_tables(op, typed_call) }}
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- set demand = op.call_demand|default(none) %}
 {%- if demand and pure_call_variants is defined and pure_call_variants[callee ~ demand] is defined %}{% set callee = callee ~ demand %}{% endif -%}
@@ -206,7 +234,11 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- if packed_callee %}{% set callee = packed_callee %}{% endif -%}
 {%- endif -%}
 {%- set reuse = reusable_pure_calls[op.owner]|default(none) if reusable_pure_calls is defined and not device and op.kind == "PureCall" and callee == "rumoca_scalar_pure_" ~ pure_symbol(op.owner) else none -%}
-{%- if reuse %}
+{%- if typed_call %}
+    const double* call_in[]={ {{ scalar_call_arguments(op, [], true) }} };
+    const void* call_typed[]={ {{ scalar_call_typed_arguments(op) }} };
+    int status={{ callee }}_typed(call_in, call_typed, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
+{%- elif reuse %}
     const double* call_in[]={ {{ scalar_call_arguments(op) }} };
     double* key=m->pure_{{ op.owner }}_arguments;
     double* result=m->pure_{{ op.owner }}_results;
@@ -1195,14 +1227,43 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {#- The component's Co-Simulation step rule (ir-solve fmi::CoSimulationStepPlan,
     SPEC_0044 ME-LSW-001): the name of the substep integrator it selects. -#}
 {%- macro cs_integrator(fmi) -%}
-{%- if fmi.co_simulation.substep == "ErrorControlled" and fmi.co_simulation.adaptive_step -%}integrate_adaptive
+{%- if fmi.co_simulation.substep == "Stateless" -%}integrate_stateless
+{%- elif fmi.co_simulation.substep == "ErrorControlled" and fmi.co_simulation.adaptive_step -%}integrate_adaptive
 {%- elif fmi.co_simulation.method == "Heun" and fmi.co_simulation.substep == "FixedMaximum" -%}integrate_heun
 {%- else -%}{{ fail("unsupported-feature:fmi.c.co-simulation-step " ~ fmi.co_simulation.method ~ "/" ~ fmi.co_simulation.substep) }}
 {%- endif -%}
 {%- endmacro %}
 
 {%- macro cs_integrator_function(fmi, solve, me, prefix) %}
-{%- if cs_integrator(fmi) == "integrate_heun" %}
+{%- if cs_integrator(fmi) == "integrate_stateless" %}
+/* Co-Simulation step rule (Solve IR CoSimulationStepPlan, Stateless): the
+   component has no continuous state, so an interval between event boundaries
+   advances time to its end and settles the algebraic values and assertions
+   there once. A non-finite value at the end is discarded like a substep that
+   cannot complete; a failed assertion is an error. */
+static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, double step, bool update_history) {
+    m->time = start + step;
+    m->rmc_nonfinite = false;
+{%- if fmi.static_event_refresh %}
+    /* ME-NUM-011: the refresh reads no time, and the previous step ended
+       with it current and nothing has written a slot it reads since
+       (`rmc_refresh_held`): only the assertions observe the new end point. */
+    const {{ prefix }}Status settled = !m->rmc_refresh_held || m->parameters_dirty ? settle_assertion_event(m, update_history, false)
+        : m->assertion_failed ? {{ prefix }}Error
+        : !m->assertions_initialized ? (update_history ? update_assertion_memory(m) : {{ prefix }}OK)
+        : check_assertions(m) != {{ prefix }}OK || report_warnings(m) != {{ prefix }}OK ? {{ prefix }}Error
+        : update_history ? update_assertion_memory(m) : {{ prefix }}OK;
+{%- else %}
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history, false);
+{%- endif %}
+    if (settled == {{ prefix }}Error && m->rmc_nonfinite && !m->assertion_failed) {
+        RMC_LOG(m, "Co-Simulation interval end is not finite");
+        return {{ prefix }}Discard;
+    }
+    if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
+    return settled;
+}
+{%- elif cs_integrator(fmi) == "integrate_heun" %}
 {{- cs_integrator_heun(fmi, solve, me, prefix) }}
 {%- else %}
 {{- cs_integrator_adaptive(fmi, solve, prefix) }}
