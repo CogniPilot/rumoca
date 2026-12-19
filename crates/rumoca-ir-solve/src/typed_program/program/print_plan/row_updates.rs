@@ -190,6 +190,14 @@ impl RowUpdates {
         self.kernels.is_empty()
     }
 
+    /// Whether a fused loop prints update `operation`: as its run's last
+    /// update, or as an earlier update the loop writes at element `k`. Its
+    /// value register is then never stored, so only a printer that writes
+    /// the loop's element expression may give the update a destination.
+    pub(in crate::typed_program::program) fn claims(&self, operation: usize) -> bool {
+        self.kernels.contains_key(&operation) || self.omitted_operations.contains(&operation)
+    }
+
     /// Each register a loop reads or writes, with the operation it must live
     /// to: the fusion plan extends its last read there, and aliases and frame
     /// cells follow.
