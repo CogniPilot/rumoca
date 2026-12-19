@@ -389,7 +389,7 @@ fn reverse_owner_pulls_back_a_map_with_an_aggregate_body() {
 }
 
 #[test]
-fn a_folded_program_has_no_reverse_owner_yet() {
+fn a_fold_whose_pullback_needs_its_carry_has_no_reverse_form() {
     let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
         table.add_owner(
             identity(990),
@@ -421,7 +421,7 @@ fn a_folded_program_has_no_reverse_owner_yet() {
     assert!(owner.directional().is_some());
     assert!(
         owner.reverse().is_none(),
-        "folds have no reverse rule in this stage, so the owner has no reverse form"
+        "the capture's adjoint is acc·λ, which needs the carry no pass keeps"
     );
 }
 
@@ -704,4 +704,315 @@ fn reverse_owner_inlines_calls_and_calls_in_a_map() {
         ],
         &[(&[3], &[0.5, -1.1, 0.25]), (&[4], &[0.8, -0.3, 0.6, -0.45])],
     );
+}
+
+/// `f(c, s) = (Σᵢ s·sin cᵢ + cᵢ², M)` over a fold whose carries are the
+/// running sum and a matrix `M` it fills row by row, `M[i, :] = (s cᵢ, cᵢ²)`.
+/// No pass needs a carried value, so nothing is taped.
+fn accumulating_fold_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1120),
+            vec![real_type(&[4]), real_type(&[])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[])),
+                SolvePureCallOutput::result(real_type(&[4, 2])),
+            ],
+            span(1120),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1121))?;
+                let s = builder.load(inputs[1], span(1122))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1123),
+                )?;
+                let rows = builder.fill(zero, vec![4, 2], span(1124))?;
+                let totals = builder.fold(
+                    ordinal(4),
+                    &[zero, rows],
+                    &[c, s],
+                    span(1125),
+                    |builder, carried, captures, binders, outputs| {
+                        let sum = builder.load(carried[0], span(1126))?;
+                        let rows = builder.load(carried[1], span(1127))?;
+                        let c = builder.load(captures[0], span(1128))?;
+                        let s = builder.load(captures[1], span(1129))?;
+                        let i = builder.load(binders[0], span(1130))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1131))?;
+                        let sine = builder.unary(SolveUnaryOperator::Sin, ci, span(1132))?;
+                        let scaled =
+                            builder.binary(SolveBinaryOperator::Multiply, s, sine, span(1133))?;
+                        let square =
+                            builder.binary(SolveBinaryOperator::Multiply, ci, ci, span(1134))?;
+                        let term =
+                            builder.binary(SolveBinaryOperator::Add, scaled, square, span(1135))?;
+                        let next =
+                            builder.binary(SolveBinaryOperator::Add, sum, term, span(1136))?;
+                        builder.store(outputs[0], next, span(1137))?;
+                        let first =
+                            builder.binary(SolveBinaryOperator::Multiply, s, ci, span(1138))?;
+                        let row =
+                            builder.construct_aggregate(&[first, square], vec![2], span(1139))?;
+                        let full = ProgramTensorViewAxis::Span {
+                            origin: 0,
+                            extent: 2,
+                        };
+                        let updated = builder.update_view(
+                            rows,
+                            row,
+                            &[ProgramTensorViewAxis::Index(i), full],
+                            span(1140),
+                        )?;
+                        builder.store(outputs[1], updated, span(1141))
+                    },
+                )?;
+                builder.store(outputs[0], totals[0], span(1142))?;
+                builder.store(outputs[1], totals[1], span(1143))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn reverse_owner_pulls_back_a_fold_without_a_tape() {
+    let table = accumulating_fold_table();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[4], &[0.3, -0.8, 1.1, 0.45], &[0.2, -0.5, 0.35, 0.9]),
+            (&[], &[1.7], &[-0.6]),
+        ],
+        &[
+            (&[], &[0.8]),
+            (&[4, 2], &[0.5, -1.1, 0.25, 0.7, -0.3, 0.4, 1.2, -0.9]),
+        ],
+    );
+}
+
+/// `Σ_{i ≤ t} cᵢ·x` over `i` in 1..4 with an early exit once `i > t`: three
+/// passes at `t = 3.5`, none at `t = 0.5`.
+fn early_exit_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1150),
+            vec![real_type(&[4]), real_type(&[]), real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
+            span(1150),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1151))?;
+                let x = builder.load(inputs[1], span(1152))?;
+                let t = builder.load(inputs[2], span(1153))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1154),
+                )?;
+                let total = builder.fold_while(
+                    ordinal(4),
+                    &[zero],
+                    &[c, x, t],
+                    span(1155),
+                    |builder, _carried, captures, binders, outputs| {
+                        let t = builder.load(captures[2], span(1156))?;
+                        let i = builder.load(binders[0], span(1157))?;
+                        let i = builder.convert(
+                            SolveConversionOperator::IntegerToReal,
+                            i,
+                            span(1158),
+                        )?;
+                        let running =
+                            builder.compare(SolveCompareOperator::LessEqual, i, t, span(1159))?;
+                        builder.store(outputs[0], running, span(1160))
+                    },
+                    |builder, carried, captures, binders, outputs| {
+                        let sum = builder.load(carried[0], span(1161))?;
+                        let c = builder.load(captures[0], span(1162))?;
+                        let x = builder.load(captures[1], span(1163))?;
+                        let i = builder.load(binders[0], span(1164))?;
+                        let ci = builder.project_element_dynamic(c, &[i], span(1165))?;
+                        let term =
+                            builder.binary(SolveBinaryOperator::Multiply, ci, x, span(1166))?;
+                        let next =
+                            builder.binary(SolveBinaryOperator::Add, sum, term, span(1167))?;
+                        builder.store(outputs[0], next, span(1168))
+                    },
+                )?;
+                builder.store(outputs[0], total[0], span(1169))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn reverse_owner_pulls_back_only_the_passes_an_early_exit_ran() {
+    let table = early_exit_table();
+    let owner = &table.owners()[0];
+    let c = [0.3, -0.8, 1.1, 0.45];
+    for (t, passes) in [(3.5, 3), (0.5, 0), (9.0, 4)] {
+        let reverse = eval_pure_call_reverse(
+            &table,
+            owner.id(),
+            &[
+                real_value(&[4], &c),
+                real_value(&[], &[2.0]),
+                real_value(&[], &[t]),
+                real_value(&[], &[1.0]),
+            ],
+        )
+        .unwrap();
+        let expected_c: Vec<f64> = (0..4).map(|i| if i < passes { 2.0 } else { 0.0 }).collect();
+        assert_eq!(elements(&reverse[1]), expected_c, "dc at t = {t}");
+        assert_eq!(
+            elements(&reverse[2]),
+            [c[..passes].iter().sum::<f64>()],
+            "dx at t = {t}"
+        );
+        assert_eq!(elements(&reverse[3]), [0.0], "dt at t = {t}");
+    }
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[4], &c, &[0.2, -0.5, 0.35, 0.9]),
+            (&[], &[2.0], &[-0.6]),
+            (&[], &[2.5], &[0.4]),
+        ],
+        &[(&[], &[0.8])],
+    );
+}
+
+/// `c ← c·(1 + i/10) + xᵢ` over `i` in 1..4 from `c = 0`: the factor
+/// depends on the pass only, so `∂c/∂xᵢ = Π_{q > i} (1 + q/10)`, which
+/// depends on the order the passes pull back in.
+#[test]
+fn a_fold_pulls_its_passes_back_in_reverse_order() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1170),
+            vec![real_type(&[4])],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
+            span(1170),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1171))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1172),
+                )?;
+                let total = builder.fold(
+                    ordinal(4),
+                    &[zero],
+                    &[x],
+                    span(1173),
+                    |builder, carried, captures, binders, outputs| {
+                        let c = builder.load(carried[0], span(1174))?;
+                        let x = builder.load(captures[0], span(1175))?;
+                        let i = builder.load(binders[0], span(1176))?;
+                        let xi = builder.project_element_dynamic(x, &[i], span(1177))?;
+                        let i = builder.convert(
+                            SolveConversionOperator::IntegerToReal,
+                            i,
+                            span(1178),
+                        )?;
+                        let real =
+                            |value| SolveValue::real(profile(SolveRealFormat::Binary64), value);
+                        let tenth = builder.constant(real(0.1), span(1179))?;
+                        let one = builder.constant(real(1.0), span(1180))?;
+                        let step =
+                            builder.binary(SolveBinaryOperator::Multiply, i, tenth, span(1181))?;
+                        let factor =
+                            builder.binary(SolveBinaryOperator::Add, one, step, span(1182))?;
+                        let scaled =
+                            builder.binary(SolveBinaryOperator::Multiply, c, factor, span(1183))?;
+                        let next =
+                            builder.binary(SolveBinaryOperator::Add, scaled, xi, span(1184))?;
+                        builder.store(outputs[0], next, span(1185))
+                    },
+                )?;
+                builder.store(outputs[0], total[0], span(1186))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let owner = &table.owners()[0];
+    let reverse = eval_pure_call_reverse(
+        &table,
+        owner.id(),
+        &[
+            real_value(&[4], &[1.0, 2.0, 3.0, 4.0]),
+            real_value(&[], &[1.0]),
+        ],
+    )
+    .unwrap();
+    let factor = |q: f64| 1.0 + q * 0.1;
+    let expected = [
+        factor(2.0) * factor(3.0) * factor(4.0),
+        factor(3.0) * factor(4.0),
+        factor(4.0),
+        1.0,
+    ];
+    for (actual, expected) in elements(&reverse[1]).iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() <= 1e-15,
+            "dx = {actual}, expected {expected}"
+        );
+    }
+    assert_dot_product_identity(
+        &table,
+        &[(&[4], &[1.0, 2.0, 3.0, 4.0], &[0.2, -0.5, 0.35, 0.9])],
+        &[(&[], &[0.8])],
+    );
+}
+
+/// `while acc < x: acc += 1` over at most four passes: the early exit reads
+/// the carry, which no reverse pass has, so there is no reverse form; the
+/// table still constructs.
+#[test]
+fn a_fold_whose_exit_reads_its_carry_has_no_reverse_form() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1190),
+            vec![real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
+            span(1190),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1191))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1192),
+                )?;
+                let total = builder.fold_while(
+                    ordinal(4),
+                    &[zero],
+                    &[x],
+                    span(1193),
+                    |builder, carried, captures, _binders, outputs| {
+                        let acc = builder.load(carried[0], span(1194))?;
+                        let x = builder.load(captures[0], span(1195))?;
+                        let below =
+                            builder.compare(SolveCompareOperator::Less, acc, x, span(1196))?;
+                        builder.store(outputs[0], below, span(1197))
+                    },
+                    |builder, carried, _captures, _binders, outputs| {
+                        let acc = builder.load(carried[0], span(1198))?;
+                        let one = builder.constant(
+                            SolveValue::real(profile(SolveRealFormat::Binary64), 1.0),
+                            span(1199),
+                        )?;
+                        let next =
+                            builder.binary(SolveBinaryOperator::Add, acc, one, span(1200))?;
+                        builder.store(outputs[0], next, span(1201))
+                    },
+                )?;
+                builder.store(outputs[0], total[0], span(1202))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let owner = &table.owners()[0];
+    assert!(owner.directional().is_some());
+    assert!(owner.reverse().is_none(), "the exit test needs the carry");
 }

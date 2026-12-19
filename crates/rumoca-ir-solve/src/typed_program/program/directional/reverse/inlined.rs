@@ -19,6 +19,8 @@ pub(super) const MAX_INLINED_CALL_DEPTH: usize = 8;
 pub(super) struct CallFrame<'program> {
     slots: Vec<ProgramSlot<'program>>,
     values: Vec<Option<ProgramRegister<'program>>>,
+    unavailable: Vec<bool>,
+    slot_unavailable: Vec<bool>,
     frames: HashMap<usize, CallFrame<'program>>,
 }
 
@@ -31,8 +33,9 @@ impl<'program> ReverseBuilder<'_, 'program> {
         destinations: &[SolveRegisterId],
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
-        let callees = self.callees;
-        let callee = callees
+        let scope = self.scope;
+        let callee = scope
+            .callees
             .get(owner.index() as usize)
             .ok_or(SolveProgramConstructionError::UnknownCallOwner { provenance })?;
         let body = callee.body();
@@ -40,7 +43,10 @@ impl<'program> ReverseBuilder<'_, 'program> {
         let first = destinations
             .first()
             .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
-        let arguments = self.values_of(arguments, provenance)?;
+        let available: Vec<_> = arguments
+            .iter()
+            .map(|argument| !self.unavailable[argument.index()])
+            .collect();
         let mut slots = Vec::with_capacity(body.slots().len());
         for slot in body.slots() {
             slots.push(self.builder.declare_slot(
@@ -53,17 +59,31 @@ impl<'program> ReverseBuilder<'_, 'program> {
         if arguments.len() != input_count || slots.len() < input_count + destinations.len() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
-        for (slot, argument) in slots.iter().zip(&arguments) {
-            self.builder.store(*slot, *argument, provenance)?;
+        for ((slot, argument), &present) in slots.iter().zip(arguments).zip(&available) {
+            if present {
+                let value = self.value(*argument, provenance)?;
+                self.builder.store(*slot, value, provenance)?;
+            }
         }
-        let mut nested = ReverseBuilder::new(body, &mut *self.builder, slots.clone(), callees);
+        let mut nested = ReverseBuilder::new(body, &mut *self.builder, slots.clone(), scope);
+        // An argument this sweep has no value for is one the callee has none
+        // for either.
+        for (index, &present) in available.iter().enumerate() {
+            nested.slot_unavailable[index] = !present;
+        }
         nested.forward()?;
         let frame = CallFrame {
             slots,
             values: nested.values,
+            unavailable: nested.unavailable,
+            slot_unavailable: nested.slot_unavailable,
             frames: nested.frames,
         };
         for (index, destination) in destinations.iter().enumerate() {
+            if frame.slot_unavailable[input_count + index] {
+                self.unavailable[destination.index()] = true;
+                continue;
+            }
             let value = self
                 .builder
                 .load(frame.slots[input_count + index], provenance)?;
@@ -99,14 +119,16 @@ impl<'program> ReverseBuilder<'_, 'program> {
         let guard = destinations
             .iter()
             .any(|destination| self.guarded[destination.index()]);
-        let callees = self.callees;
-        let callee = callees
+        let scope = self.scope;
+        let callee = scope
+            .callees
             .get(owner.index() as usize)
             .ok_or(SolveProgramConstructionError::UnknownCallOwner { provenance })?;
         let input_count = callee.inputs().len();
-        let mut nested =
-            ReverseBuilder::new(callee.body(), &mut *self.builder, frame.slots, callees);
+        let mut nested = ReverseBuilder::new(callee.body(), &mut *self.builder, frame.slots, scope);
         nested.values = frame.values;
+        nested.unavailable = frame.unavailable;
+        nested.slot_unavailable = frame.slot_unavailable;
         nested.frames = frame.frames;
         for (index, seed) in seeds.into_iter().enumerate() {
             nested.slot_adjoints[input_count + index] = seed;
@@ -114,7 +136,7 @@ impl<'program> ReverseBuilder<'_, 'program> {
         }
         nested.backward()?;
         let adjoints = nested.slot_adjoints[..input_count].to_vec();
-        self.current_guard = guard || tensor::contains_select(callee.body(), callees);
+        self.current_guard = guard || tensor::contains_select(callee.body(), scope.callees);
         for (argument, adjoint) in arguments.iter().zip(adjoints) {
             if let Some(adjoint) = adjoint
                 && is_real(&self.type_of(*argument))

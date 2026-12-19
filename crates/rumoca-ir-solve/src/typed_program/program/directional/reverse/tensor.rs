@@ -432,6 +432,16 @@ pub(super) fn contains_select(program: &TypedProgram, callees: &[SolvePureCallOw
         .any(|operation| match operation.operation() {
             SolveOperation::Select { .. } => true,
             SolveOperation::Map { body, .. } => contains_select(body.body(), callees),
+            SolveOperation::Fold {
+                transition,
+                continuation,
+                ..
+            } => {
+                contains_select(transition.body(), callees)
+                    || continuation
+                        .as_ref()
+                        .is_some_and(|predicate| contains_select(predicate.body(), callees))
+            }
             SolveOperation::Call { owner, .. } => callees
                 .get(owner.index() as usize)
                 .is_some_and(|callee| contains_select(callee.body(), callees)),
