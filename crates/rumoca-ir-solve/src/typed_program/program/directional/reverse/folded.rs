@@ -138,11 +138,7 @@ impl<'program> ReverseBuilder<'_, 'program> {
         let real_captures: Vec<usize> = (0..fold.captures.len())
             .filter(|&index| is_real(&self.type_of(fold.captures[index])))
             .collect();
-        let guard = self.current_guard
-            || fold
-                .destinations
-                .iter()
-                .any(|destination| self.guarded[destination.index()]);
+        let guard = self.fold_guard(fold, &real_carries);
         let mut initial = Vec::with_capacity(real_carries.len() + real_captures.len());
         for &index in &real_carries {
             let destination = fold.destinations[index];
@@ -224,6 +220,20 @@ impl<'program> ReverseBuilder<'_, 'program> {
             self.accumulate(fold.captures[index], *total, provenance)?;
         }
         Ok(())
+    }
+
+    /// Whether the fold's adjoints are marked (see `zero_guard`): already
+    /// marked, or a Real carry nothing reads, which is seeded with a
+    /// structural zero that an infinite partial must not turn into NaN.
+    fn fold_guard(&self, fold: &Fold<'_>, real_carries: &[usize]) -> bool {
+        self.current_guard
+            || fold
+                .destinations
+                .iter()
+                .any(|destination| self.guarded[destination.index()])
+            || real_carries
+                .iter()
+                .any(|&index| self.adjoints[fold.destinations[index].index()].is_none())
     }
 
     /// How many passes a fold with an early exit runs: a fold over the same
