@@ -9,6 +9,7 @@
 use super::assertion_flow::CheckedAssertionFlow;
 use super::dependency::{self, SolveCallDependency};
 use super::execution_reads::ExecutionReads;
+use super::facts::{CallFacts, FactsRef};
 use super::{
     SolvePureCallIdentity, SolvePureCallInterface, SolvePureCallOutput, SolvePureCallOutputKind,
     SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTableView, next_owner_id,
@@ -145,8 +146,10 @@ impl PendingOwner {
             state_outputs: &[],
             runtime_tensor_inputs: &[],
             runtime_tensor_results: &[],
-            dependencies: &self.dependencies,
-            execution_reads: &self.execution_reads,
+            facts: FactsRef::Held {
+                dependencies: &self.dependencies,
+                execution_reads: &self.execution_reads,
+            },
             projections: None,
             affinity: None,
             assertion_flow: Some(&self.assertion_flow),
@@ -170,6 +173,21 @@ fn require_member_results(
         return Err(SolveProgramConstructionError::RecursiveAssertion { provenance });
     }
     Ok(())
+}
+
+/// The largest member frame of `bodies`, in cells, once the profile's depth
+/// limit of such frames is shown to fit its frame-cell budget.
+fn require_frame_bound(
+    profile: SolveRecursionProfile,
+    bodies: &[TypedProgram],
+    provenance: Span,
+) -> Result<u64, SolveProgramConstructionError> {
+    let frame_cells = bodies.iter().map(program_cells).max().unwrap_or(0);
+    let stack_cells = u64::from(profile.depth_limit()).checked_mul(frame_cells);
+    if stack_cells.is_none_or(|cells| cells > profile.frame_cell_budget()) {
+        return Err(SolveProgramConstructionError::RecursionFrameBound { provenance });
+    }
+    Ok(frame_cells)
 }
 
 /// Construct one group after `owners`, building member `i`'s body with
@@ -244,11 +262,7 @@ pub(super) fn construct_group(
         })
         .collect::<Result<Vec<_>, _>>()?;
     least_dependencies(owners, &mut pending, &bodies)?;
-    let frame_cells = bodies.iter().map(program_cells).max().unwrap_or(0);
-    let stack_cells = u64::from(profile.depth_limit()).checked_mul(frame_cells);
-    if stack_cells.is_none_or(|cells| cells > profile.frame_cell_budget()) {
-        return Err(SolveProgramConstructionError::RecursionFrameBound { provenance });
-    }
+    let frame_cells = require_frame_bound(profile, &bodies, provenance)?;
     let start = ids[0].index();
     for (((pending, member), body), input_coordinate) in pending
         .into_iter()
@@ -262,8 +276,10 @@ pub(super) fn construct_group(
             quaternion: None,
             input_coordinate,
             assertion_flow: Some(pending.assertion_flow),
-            dependencies: Arc::from(pending.dependencies),
-            execution_reads: Arc::new(pending.execution_reads),
+            facts: Arc::new(CallFacts::derived(dependency::Execution {
+                dependencies: pending.dependencies,
+                execution_reads: pending.execution_reads,
+            })),
             projections: None,
             affinity: None,
             id: pending.id,
@@ -273,6 +289,7 @@ pub(super) fn construct_group(
             body: Arc::new(body),
             body_source: None,
             directional: None,
+            reverse: None,
             provenance: member.provenance,
         });
     }

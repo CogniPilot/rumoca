@@ -121,23 +121,62 @@ pub(super) fn algebraic_block_scales<M: ImplicitProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     structure: Option<&solve::StructuralPattern>,
 ) -> (Vec<f64>, Vec<f64>) {
+    let targets = fallback_targets(model, owner, block);
+    let measures = algebraic_block_measures(model, y, (block, &targets), jacobian, structure);
+    (measures.row_scales, measures.variable_scales)
+}
+
+/// A block's scales at one point with what its origin-bounded certificate
+/// reads of the same Jacobian, each row measured once.
+pub(super) struct BlockMeasures {
+    /// Each row's scale: its largest contribution, or its fallback's scale.
+    pub(super) row_scales: Vec<f64>,
+    pub(super) variable_scales: Vec<f64>,
+    /// Largest finite magnitude of each row over its structural entries
+    /// (every column without a pattern).
+    pub(super) row_magnitudes: Vec<f64>,
+    /// Whether each row's scale comes from a nonzero finite contribution
+    /// rather than its fallback.
+    pub(super) row_derived: Vec<bool>,
+}
+
+/// [`BlockMeasures`] of `block` at `y`, where `targets` are its rows'
+/// [`fallback_targets`].
+pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    y: &[f64],
+    (block, targets): (&solve::AlgebraicProjectionBlock, &[Option<usize>]),
+    jacobian: &BlockJacobian,
+    structure: Option<&solve::StructuralPattern>,
+) -> BlockMeasures {
     let variable_scales = block
         .y_indices
         .iter()
         .map(|&index| model_variable_scale(model, index, y[index]))
         .collect::<Vec<_>>();
-    let fallback_scales = fallback_targets(model, owner, block)
-        .into_iter()
-        .enumerate()
-        .map(|(offset, target)| {
-            target.map_or_else(
-                || variable_scales.get(offset).copied().unwrap_or(1.0),
-                |index| model_variable_scale(model, index, y[index]),
-            )
-        })
-        .collect::<Vec<_>>();
-    let row_scales = jacobian_row_scales(jacobian, &variable_scales, &fallback_scales, structure);
-    (row_scales, variable_scales)
+    let rows = jacobian.nrows();
+    let mut measures = BlockMeasures {
+        row_scales: Vec::with_capacity(rows),
+        variable_scales,
+        row_magnitudes: Vec::with_capacity(rows),
+        row_derived: Vec::with_capacity(rows),
+    };
+    for row in 0..rows {
+        let measure = RowMeasure::of(jacobian, row, &measures.variable_scales, structure);
+        let scale = if measure.derived() {
+            measure.contribution
+        } else {
+            match targets.get(row) {
+                Some(Some(index)) => model_variable_scale(model, *index, y[*index]),
+                Some(None) => measures.variable_scales.get(row).copied().unwrap_or(1.0),
+                None => 1.0,
+            }
+        };
+        measures.row_scales.push(scale);
+        measures.row_magnitudes.push(measure.magnitude);
+        measures.row_derived.push(measure.derived());
+    }
+    measures
 }
 
 fn initial_block_scales<M: AlgebraicProjectionModel + ?Sized>(
@@ -506,49 +545,6 @@ fn sparse_triplets(
         .collect()
 }
 
-/// Largest finite magnitude of each row of `jacobian` over its structural
-/// entries (every column without a pattern).
-/// Whether each row's scale at `variable_scales` comes from a nonzero finite
-/// contribution rather than its fallback.
-pub(super) fn jacobian_row_derived(
-    jacobian: &BlockJacobian,
-    variable_scales: &[f64],
-    structure: Option<&solve::StructuralPattern>,
-) -> Vec<bool> {
-    (0..jacobian.nrows())
-        .map(|row| jacobian_row_scale(jacobian, row, variable_scales, 0.0, structure) > 0.0)
-        .collect()
-}
-
-pub(super) fn jacobian_row_magnitudes(
-    jacobian: &BlockJacobian,
-    structure: Option<&solve::StructuralPattern>,
-) -> Vec<f64> {
-    (0..jacobian.nrows())
-        .map(|row| jacobian_row_magnitude(jacobian, row, structure))
-        .collect()
-}
-
-/// One row of [`jacobian_row_magnitudes`].
-pub(super) fn jacobian_row_magnitude(
-    jacobian: &BlockJacobian,
-    row: usize,
-    structure: Option<&solve::StructuralPattern>,
-) -> f64 {
-    let mut magnitude = 0.0_f64;
-    jacobian.visit_row(
-        row,
-        matching_pattern(jacobian, structure),
-        &mut |_, value| {
-            let value = value.abs();
-            if value.is_finite() {
-                magnitude = magnitude.max(value);
-            }
-        },
-    );
-    magnitude
-}
-
 /// `structure` when it is shaped like `jacobian`.
 fn matching_pattern<'a>(
     jacobian: &BlockJacobian,
@@ -569,18 +565,67 @@ pub(super) fn jacobian_row_scale(
     fallback: f64,
     structure: Option<&solve::StructuralPattern>,
 ) -> f64 {
-    let mut scale = 0.0_f64;
-    jacobian.visit_row(
-        row,
-        matching_pattern(jacobian, structure),
-        &mut |column, value| {
-            let contribution = value.abs() * valid_variable_scale(variable_scales[column]);
-            if contribution.is_finite() {
-                scale = scale.max(contribution);
-            }
-        },
-    );
-    if scale > 0.0 { scale } else { fallback }
+    RowMeasure::of(jacobian, row, variable_scales, structure).scale(fallback)
+}
+
+/// One pass over a Jacobian row's entries that can be nonzero.
+#[derive(Clone, Copy)]
+pub(super) struct RowMeasure {
+    /// The largest finite `|J[row, column]| * scale(column)`; zero without one.
+    contribution: f64,
+    /// The largest finite `|J[row, column]|`; zero without one.
+    magnitude: f64,
+}
+
+impl RowMeasure {
+    pub(super) fn of(
+        jacobian: &BlockJacobian,
+        row: usize,
+        variable_scales: &[f64],
+        structure: Option<&solve::StructuralPattern>,
+    ) -> Self {
+        let mut measure = Self {
+            contribution: 0.0,
+            magnitude: 0.0,
+        };
+        jacobian.visit_row(
+            row,
+            matching_pattern(jacobian, structure),
+            &mut |column, value| {
+                let value = value.abs();
+                if value.is_finite() {
+                    measure.magnitude = measure.magnitude.max(value);
+                }
+                let contribution = value * valid_variable_scale(variable_scales[column]);
+                if contribution.is_finite() {
+                    measure.contribution = measure.contribution.max(contribution);
+                }
+            },
+        );
+        measure
+    }
+
+    /// The row's scale: its largest contribution, or `fallback` when none
+    /// is positive.
+    pub(super) fn scale(self, fallback: f64) -> f64 {
+        if self.derived() {
+            self.contribution
+        } else {
+            fallback
+        }
+    }
+
+    /// Whether the row's scale comes from a nonzero finite contribution
+    /// rather than its fallback.
+    pub(super) fn derived(self) -> bool {
+        self.contribution > 0.0
+    }
+
+    /// Largest finite magnitude of the row over its structural entries
+    /// (every column without a pattern).
+    pub(super) fn magnitude(self) -> f64 {
+        self.magnitude
+    }
 }
 
 /// A fixed block Jacobian with the row scales it had at the arithmetic
@@ -590,9 +635,9 @@ pub(super) struct OriginRowScales<'a> {
     pub(super) structure: Option<&'a solve::StructuralPattern>,
     /// [`algebraic_block_scales`] at the origin.
     pub(super) scales: &'a [f64],
-    /// [`jacobian_row_magnitudes`] of the same Jacobian.
+    /// [`BlockMeasures::row_magnitudes`] of the same Jacobian.
     pub(super) magnitudes: &'a [f64],
-    /// [`jacobian_row_derived`] at the origin variable scales.
+    /// [`BlockMeasures::row_derived`] at the origin variable scales.
     pub(super) derived: &'a [bool],
 }
 

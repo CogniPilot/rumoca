@@ -69,6 +69,8 @@ pub struct TornTangentSchedule {
     tears: usize,
     /// Exclusive step ends of the coefficient groups, in commit order.
     group_ends: Box<[usize]>,
+    resets_seeds: bool,
+    point_reads: Option<Box<[Range<usize>]>>,
 }
 
 impl TornTangentSchedule {
@@ -90,6 +92,31 @@ impl TornTangentSchedule {
     #[must_use]
     pub const fn tears(&self) -> usize {
         self.tears
+    }
+
+    /// Whether a call that runs every row leaves every seed slot zero again.
+    ///
+    /// The rows seed and unseed in place: each coefficient group unseeds
+    /// itself, and the last reduced row of a tear column resets that tear and
+    /// every step. A host may then start the next call from the same slots
+    /// after clearing only `progress`. A call that ends early gives no such
+    /// promise, and neither does a plan with tears but no reduced row, whose
+    /// tear seeds nothing resets.
+    #[must_use]
+    pub const fn resets_seeds(&self) -> bool {
+        self.resets_seeds
+    }
+
+    /// The point slots the rows read, as ascending disjoint ranges: the
+    /// union of every row's execution reads below the seed slots, which
+    /// counts a load whether or not a stored value depends on it. A
+    /// torn block reads the few coordinates of its own equations, so a host
+    /// need not copy the whole point before a call; a slot outside these
+    /// ranges may hold anything. `None` when the dependency walk cannot bound
+    /// a row, and the host then supplies every point slot.
+    #[must_use]
+    pub fn point_reads(&self) -> Option<&[Range<usize>]> {
+        self.point_reads.as_deref()
     }
 
     /// Causal steps whose coefficients are committed once `progress` groups
@@ -150,6 +177,8 @@ impl TornTangentPlan {
             issue.column(column)?;
         }
         let group_ends = issue.step_groups.iter().map(|group| group.end).collect();
+        let resets_seeds = tears == 0 || !issue.residual_groups.is_empty();
+        let point_reads = point_reads(&issue.rows, y_len);
         let rows = IssuedAssignmentRows::new(issue.rows, issue.spans, issue.targets, slots.total)
             .and_then(|rows| rows.with_seed(seed..seed + y_len))
             .map_err(TornTangentScheduleRefusal::Rows)?;
@@ -159,8 +188,28 @@ impl TornTangentPlan {
             steps,
             tears,
             group_ends,
+            resets_seeds,
+            point_reads,
         })
     }
+}
+
+/// The slots below `y_len` that `rows` read when they run, as ascending
+/// disjoint ranges; `None` when a row's reads cannot be bounded.
+fn point_reads(rows: &[Vec<LinearOp>], y_len: usize) -> Option<Box<[Range<usize>]>> {
+    let mut reads = crate::IndexIntervals::default();
+    for row in rows {
+        let row_reads =
+            crate::StructuralPattern::derive_execution_y_dependency_ranges(row, None).ok()?;
+        reads = reads.union(&row_reads);
+    }
+    Some(
+        reads
+            .intervals()
+            .filter(|interval| *interval.start() < y_len)
+            .map(|interval| *interval.start()..(*interval.end() + 1).min(y_len))
+            .collect(),
+    )
 }
 
 /// Consecutive member ranges of the entries whose `group` counts are given.

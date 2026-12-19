@@ -239,6 +239,30 @@ pub fn eval_pure_call_directional(
     .into_complete()
 }
 
+/// Evaluate the construction-issued reverse (adjoint) form of one typed owner.
+/// Arguments are the primal inputs, then the cotangents of the outputs that
+/// carry tangents; results are the primal outputs, then the cotangents of the
+/// Real inputs (`SolvePureCallReverseOwner`).
+pub fn eval_pure_call_reverse(
+    table: &SolvePureCallTable,
+    owner: SolvePureCallOwnerId,
+    arguments: &[TypedValue],
+) -> Result<Vec<TypedValue>, TypedProgramEvalError> {
+    let owner = table
+        .owner(owner)
+        .ok_or(TypedProgramEvalError::UnknownOwner { owner })?;
+    let chain = RecursionChain::ROOT.enter(table, owner.id(), owner.provenance())?;
+    eval_owner_in_scope(
+        table,
+        owner,
+        arguments,
+        EvaluationMode::reverse(AssertionPolicy::Value),
+        chain,
+        None,
+    )?
+    .into_complete()
+}
+
 /// Evaluate one owner with its source assertions in force: the first failed
 /// Error-level assertion ends the call and is returned as the diagnostic
 /// failure. Rows never evaluate this way; it serves diagnostics and the
@@ -319,6 +343,8 @@ impl RecursionChain {
 enum Direction {
     Primal,
     Directional,
+    /// The owner's reverse (adjoint) form.
+    Reverse,
 }
 
 /// What an Error-level source assertion does to the evaluation that reaches it.
@@ -351,6 +377,14 @@ impl EvaluationMode<'_> {
     const fn directional(policy: AssertionPolicy) -> Self {
         Self {
             direction: Direction::Directional,
+            policy,
+            entry_plan: None,
+        }
+    }
+
+    const fn reverse(policy: AssertionPolicy) -> Self {
+        Self {
+            direction: Direction::Reverse,
             policy,
             entry_plan: None,
         }
@@ -472,6 +506,15 @@ fn eval_owner_with_states<'model>(
                 directional.outputs(),
                 directional.body(),
             )
+        }
+        Direction::Reverse => {
+            let reverse = owner
+                .reverse()
+                .ok_or(TypedProgramEvalError::InvalidCheckedProgram {
+                    operation: "evaluate unavailable reverse owner",
+                    provenance: owner.provenance(),
+                })?;
+            (reverse.inputs(), reverse.outputs(), reverse.body())
         }
     };
     validate_arguments(inputs, arguments, owner.provenance())?;

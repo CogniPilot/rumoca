@@ -7,10 +7,13 @@ use super::{
 /// reserved members of one recursive group under construction (SOLVE-C62).
 /// Lookup preserves their exact identities and selects the primal or
 /// directional contract without copying. Reserved members have no
-/// directional form.
+/// directional form. A deferred walk sees only the owners its body calls
+/// ([`Self::callees`]), ordered by id.
 #[derive(Clone, Copy, Default)]
 pub(in crate::typed_program) struct SolvePureCallTableView<'owner> {
     owners: &'owner [SolvePureCallOwner],
+    /// `owners` holds only a body's callees, ordered by id.
+    sparse: bool,
     pending: &'owner [PendingOwner],
     directional: bool,
     bound: Option<&'owner [BoundSolvePureCallBody<'owner>]>,
@@ -22,6 +25,7 @@ impl<'owner> SolvePureCallTableView<'owner> {
     pub(in crate::typed_program) const fn primal(owners: &'owner [SolvePureCallOwner]) -> Self {
         Self {
             owners,
+            sparse: false,
             pending: &[],
             directional: false,
             bound: None,
@@ -35,6 +39,7 @@ impl<'owner> SolvePureCallTableView<'owner> {
     ) -> Self {
         Self {
             owners,
+            sparse: false,
             pending: &[],
             directional: true,
             bound: None,
@@ -50,7 +55,22 @@ impl<'owner> SolvePureCallTableView<'owner> {
     ) -> Self {
         Self {
             owners,
+            sparse: false,
             pending,
+            directional: false,
+            bound: None,
+            bound_original: &[],
+            bound_directional: &[],
+        }
+    }
+
+    /// The owners one body calls, ordered by id: what its deferred walk
+    /// reads ([`super::facts::CallFacts`]).
+    pub(in crate::typed_program) const fn callees(owners: &'owner [SolvePureCallOwner]) -> Self {
+        Self {
+            owners,
+            sparse: true,
+            pending: &[],
             directional: false,
             bound: None,
             bound_original: &[],
@@ -65,6 +85,7 @@ impl<'owner> SolvePureCallTableView<'owner> {
     ) -> Self {
         Self {
             owners: &[],
+            sparse: false,
             pending: &[],
             directional: false,
             bound: Some(bindings),
@@ -112,6 +133,18 @@ impl<'owner> SolvePureCallTableView<'owner> {
         if let Some(bindings) = self.bound {
             let id = SolvePureCallOwnerId::from_index(u32::try_from(index).ok()?);
             return bindings.get(index).map(|binding| binding.interface(id));
+        }
+        if self.sparse {
+            let position = self
+                .owners
+                .binary_search_by_key(&index, |owner| owner.id.index() as usize)
+                .ok()?;
+            let owner = &self.owners[position];
+            return if self.directional {
+                Some(owner.directional.as_ref()?.interface(owner.id))
+            } else {
+                Some(owner.interface())
+            };
         }
         let Some(owner) = self.owners.get(index) else {
             if self.directional {

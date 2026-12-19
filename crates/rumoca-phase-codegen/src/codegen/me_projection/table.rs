@@ -306,6 +306,9 @@ pub(super) struct ProgramTable {
     pub(super) causal: FunctionFamily<CausalKey>,
     /// Distinct Jacobian application sources, compared by owner identity.
     pub(super) jvp_sources: Vec<solve::ScalarProgramBlock>,
+    /// The distinct constants stored Jacobians read, as IEEE 754 bits, each
+    /// at its index in the printed constant table.
+    stored_constants: BTreeMap<u64, usize>,
     pool: Vec<usize>,
 }
 
@@ -321,6 +324,12 @@ impl ProgramTable {
         self.dep.share_contents();
         self.causal.share_contents();
         self.isolators.share_contents = true;
+    }
+
+    /// The index of `bits` in the stored-Jacobian constant table.
+    pub(super) fn stored_constant(&mut self, bits: u64) -> usize {
+        let next = self.stored_constants.len();
+        *self.stored_constants.entry(bits).or_insert(next)
     }
 
     /// The pool entries `[start, start + count)`.
@@ -411,6 +420,10 @@ impl ProgramTable {
         } else {
             self.pool
         };
+        let mut stored_constants = vec![0_u64; self.stored_constants.len()];
+        for (bits, index) in self.stored_constants {
+            stored_constants[index] = bits;
+        }
         let value = minijinja::context! {
             rows => rows,
             row_sharing => row_sharing,
@@ -426,6 +439,7 @@ impl ProgramTable {
             iso_max_outputs => iso_max_outputs,
             row_max_outputs => row_max_outputs,
             pool => pool,
+            stored_constants => stored_constants,
         };
         Ok((value, single_lane))
     }

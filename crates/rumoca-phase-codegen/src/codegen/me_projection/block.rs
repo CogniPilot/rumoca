@@ -151,6 +151,12 @@ pub(super) struct BlockRecord {
     lin_fallback: usize,
     lin_d: usize,
     lin_s: usize,
+    /// Whether eval-solve reads an affine block's Jacobian from storage
+    /// (`PreparedScalarProgramBlock::stored_block_jacobian`), in place of the
+    /// directional evaluation; and the offset of its `(kind, index)` pairs in
+    /// pattern order (`StoredKind`).
+    stored: bool,
+    stored_entries: usize,
     /// The block's ES016 fold message, read from the problem of the chart
     /// the block belongs to; the C table holds its offset in a pool instead.
     #[serde(skip)]
@@ -589,6 +595,9 @@ pub(super) fn block_record(
     record.row_ptr = table.push(csr.row_ptr.iter().copied());
     record.col_idx = table.push(csr.col_idx.iter().copied());
     record.nnz = csr.col_idx.len();
+    if affine && !singleton_exact {
+        record_stored(sources, table, block, structure.pattern(), &mut record);
+    }
     // An exact singleton settles or declines through its isolator alone; no
     // path of the linked projection linearizes it.
     if !singleton_exact {
@@ -625,6 +634,26 @@ pub(super) fn block_record(
     record.scalar = scalar_stage(table, canonical, sources.seed_len, &record);
     record.split_rows = split_residual(table, &record);
     Ok(record)
+}
+
+/// The stored Jacobian of an affine block whose Jacobian eval-solve reads
+/// from storage (`super::stored`); nothing for any other block.
+fn record_stored(
+    sources: &BlockSources<'_>,
+    table: &mut ProgramTable,
+    block: &solve::AlgebraicProjectionBlock,
+    pattern: &solve::StructuralPattern,
+    record: &mut BlockRecord,
+) {
+    if let Some(pairs) = super::stored::stored_entries(
+        sources.implicit,
+        (&block.rows, &block.y_indices),
+        pattern,
+        table,
+    ) {
+        record.stored = true;
+        record.stored_entries = table.push(pairs);
+    }
 }
 
 /// The certified parameter slots of a coupled affine block whose rows all
@@ -1473,6 +1502,26 @@ impl BlockRecord {
     }
 
     /// Place the retained storage at these offsets.
+    /// What a block's retained factorization is formed from besides the
+    /// values its key compares, when it reads a stored Jacobian: its size,
+    /// pattern and stored sources. Two blocks of one class form the same
+    /// factorization from the same key bits, so they can keep one: the
+    /// retained key (Jacobian and both scales, compared bit for bit) decides
+    /// at run time whether the kept factors serve. `None` for a block that
+    /// retains anything else (an elimination or a linearization) or reads its
+    /// Jacobian by directional evaluation.
+    pub(super) fn factor_class(&self, table: &ProgramTable) -> Option<Vec<usize>> {
+        if !self.stored || self.elimination || self.lin_certified {
+            return None;
+        }
+        self.retained()?;
+        let mut class = vec![self.n, self.nnz];
+        class.extend_from_slice(table.pooled(self.row_ptr, self.n.checked_add(1)?));
+        class.extend_from_slice(table.pooled(self.col_idx, self.nnz));
+        class.extend_from_slice(table.pooled(self.stored_entries, self.nnz.checked_mul(2)?));
+        Some(class)
+    }
+
     pub(super) fn keep_at(&mut self, (doubles, sizes): Retained) {
         (self.keep, self.keep_d, self.keep_s) = (true, doubles, sizes);
         if self.lin_certified {
@@ -1490,6 +1539,11 @@ impl BlockRecord {
 
     pub(super) const fn lane_max(&self) -> usize {
         self.lane_max
+    }
+
+    /// Whether the block reads its Jacobian from stored values.
+    pub(super) const fn stored(&self) -> bool {
+        self.stored
     }
 
     /// Upper bound of the arena this block's deepest projection frame uses,

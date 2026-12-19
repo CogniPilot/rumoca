@@ -6,6 +6,7 @@ mod boolean_link;
 mod bound_body;
 pub(super) mod dependency;
 pub(in crate::typed_program) mod execution_reads;
+mod facts;
 mod quaternion;
 mod recursion;
 pub use quaternion::BodyQuaternionKinematics;
@@ -37,7 +38,7 @@ use std::sync::Arc;
 use dependency::SolveCallDependency;
 use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
-use execution_reads::ExecutionReads;
+use facts::{CallFacts, FactsRef, SharedFacts};
 pub(super) use recursion::visit_calls;
 pub use recursion::{
     SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
@@ -107,6 +108,7 @@ impl SolvePureCallInputCoordinate {
     }
 }
 
+use super::program::SolvePureCallReverseOwner;
 use super::program::{
     ProgramAssignedState, ProgramSlot, SolveOperation, SolveProgramConstructionError,
     SolveSlotAccess, SolveStorageClass, TypedProgram, TypedProgramBuilder,
@@ -115,6 +117,12 @@ use super::types::{SolveArithmeticProfile, SolveScalarType, SolveValueType};
 
 fn shared_slice_eq<T: Eq>(left: &Arc<[T]>, right: &Arc<[T]>) -> bool {
     // Eq is reflexive; PartialEq alone would not justify shared-storage equality.
+    Arc::ptr_eq(left, right) || left == right
+}
+
+/// Shared facts compare by identity first, so an owner and the sites it
+/// issued never derive deferred facts to compare them.
+fn shared_facts_eq(left: &SharedFacts, right: &SharedFacts) -> bool {
     Arc::ptr_eq(left, right) || left == right
 }
 
@@ -272,7 +280,7 @@ pub(in crate::typed_program) fn directional_output_locations(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) struct SolvePureCallInterface<'owner> {
     pub(super) id: SolvePureCallOwnerId,
     pub(super) inputs: &'owner [SolveValueType],
@@ -284,8 +292,7 @@ pub(super) struct SolvePureCallInterface<'owner> {
     pub(super) state_outputs: &'owner [SolveValueType],
     pub(super) runtime_tensor_inputs: &'owner [super::SolveRuntimeTensorType],
     pub(super) runtime_tensor_results: &'owner [super::SolveRuntimeTensorType],
-    pub(super) dependencies: &'owner [Box<[SolveCallDependency]>],
-    pub(super) execution_reads: &'owner ExecutionReads,
+    pub(super) facts: FactsRef<'owner>,
     pub(super) projections: Option<&'owner ValueProjections>,
     pub(super) affinity: Option<&'owner Affinity>,
     pub(super) assertion_flow: Option<&'owner CheckedAssertionFlow>,
@@ -294,8 +301,7 @@ pub(super) struct SolvePureCallInterface<'owner> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolvePureCallDirectionalOwner {
     input_coordinate: SolvePureCallInputCoordinate,
-    dependencies: Arc<[Box<[SolveCallDependency]>]>,
-    execution_reads: Arc<ExecutionReads>,
+    facts: SharedFacts,
     projections: Option<Arc<ValueProjections>>,
     affinity: Option<Arc<Affinity>>,
     inputs: Arc<[SolveValueType]>,
@@ -318,9 +324,7 @@ pub struct SolvePureCallOwner {
     #[serde(skip)]
     assertion_flow: Option<CheckedAssertionFlow>,
     #[serde(skip)]
-    dependencies: Arc<[Box<[SolveCallDependency]>]>,
-    #[serde(skip)]
-    execution_reads: Arc<ExecutionReads>,
+    facts: SharedFacts,
     #[serde(skip)]
     projections: Option<Arc<ValueProjections>>,
     #[serde(skip)]
@@ -336,6 +340,8 @@ pub struct SolvePureCallOwner {
     body_source: Option<SolvePureCallOwnerId>,
     #[serde(skip)]
     directional: Option<SolvePureCallDirectionalOwner>,
+    #[serde(skip)]
+    reverse: Option<SolvePureCallReverseOwner>,
     provenance: Span,
 }
 
@@ -346,8 +352,7 @@ pub struct SolvePureCallOwner {
 #[derive(Debug, Clone, Eq)]
 pub struct SolvePureCallDirectionalSite {
     proof_issuer: Arc<()>,
-    dependencies: Arc<[Box<[SolveCallDependency]>]>,
-    execution_reads: Arc<ExecutionReads>,
+    facts: SharedFacts,
     projections: Option<Arc<ValueProjections>>,
     affinity: Option<Arc<Affinity>>,
     owner: SolvePureCallOwnerId,
@@ -372,8 +377,7 @@ pub struct SolvePureCallSite {
     proof_issuer: Arc<()>,
     quaternion: Option<BodyQuaternionKinematics>,
     source_assertion_flow: bool,
-    dependencies: Arc<[Box<[SolveCallDependency]>]>,
-    execution_reads: Arc<ExecutionReads>,
+    facts: SharedFacts,
     projections: Option<Arc<ValueProjections>>,
     affinity: Option<Arc<Affinity>>,
     owner: SolvePureCallOwnerId,
@@ -385,8 +389,7 @@ pub struct SolvePureCallSite {
 impl PartialEq for SolvePureCallDirectionalSite {
     fn eq(&self, other: &Self) -> bool {
         self.owner == other.owner
-            && shared_slice_eq(&self.dependencies, &other.dependencies)
-            && self.execution_reads == other.execution_reads
+            && shared_facts_eq(&self.facts, &other.facts)
             && self.projections == other.projections
             && self.affinity == other.affinity
             && shared_slice_eq(&self.inputs, &other.inputs)
@@ -399,8 +402,7 @@ impl PartialEq for SolvePureCallSite {
         self.quaternion == other.quaternion
             && self.source_assertion_flow == other.source_assertion_flow
             && self.owner == other.owner
-            && shared_slice_eq(&self.dependencies, &other.dependencies)
-            && self.execution_reads == other.execution_reads
+            && shared_facts_eq(&self.facts, &other.facts)
             && self.projections == other.projections
             && self.affinity == other.affinity
             && shared_slice_eq(&self.inputs, &other.inputs)
@@ -446,20 +448,20 @@ impl SolvePureCallSite {
     /// The enclosing owner table checks this summary against its issued body.
     #[must_use]
     pub fn output_dependencies(&self) -> &[Box<[SolveCallDependency]>] {
-        &self.dependencies
+        self.facts.dependencies()
     }
 
     /// Whole typed input leaves whose values can affect execution obligations.
     /// This constructor-derived fact is independent of value/Jacobian sparsity.
     #[must_use]
     pub fn execution_reads(&self) -> &[usize] {
-        self.execution_reads.inputs()
+        self.facts.execution_reads().inputs()
     }
 
     /// Whether execution has an obligation, including a constant guard.
     #[must_use]
     pub fn has_execution_obligations(&self) -> bool {
-        self.execution_reads.has_obligations()
+        self.facts.execution_reads().has_obligations()
     }
 
     #[must_use]
@@ -529,20 +531,20 @@ impl SolvePureCallDirectionalSite {
     /// The enclosing owner table checks this summary against its issued body.
     #[must_use]
     pub fn output_dependencies(&self) -> &[Box<[SolveCallDependency]>] {
-        &self.dependencies
+        self.facts.dependencies()
     }
 
     /// Whole typed input leaves whose values can affect execution obligations.
     /// This constructor-derived fact is independent of value/Jacobian sparsity.
     #[must_use]
     pub fn execution_reads(&self) -> &[usize] {
-        self.execution_reads.inputs()
+        self.facts.execution_reads().inputs()
     }
 
     /// Whether execution has an obligation, including a constant guard.
     #[must_use]
     pub fn has_execution_obligations(&self) -> bool {
-        self.execution_reads.has_obligations()
+        self.facts.execution_reads().has_obligations()
     }
 
     #[must_use]
@@ -584,8 +586,7 @@ impl SolvePureCallDirectionalOwner {
         let input_coordinate = validate_owner_body(&body, &inputs, &outputs, provenance)?;
         Ok(Self {
             input_coordinate,
-            dependencies: dependencies.dependencies.into(),
-            execution_reads: Arc::new(dependencies.execution_reads),
+            facts: Arc::new(CallFacts::derived(dependencies)),
             projections: projections.map(Arc::new),
             affinity: affinity.map(Arc::new),
             inputs: inputs.into(),
@@ -617,8 +618,7 @@ impl SolvePureCallDirectionalOwner {
 
     fn interface(&self, id: SolvePureCallOwnerId) -> SolvePureCallInterface<'_> {
         SolvePureCallInterface {
-            dependencies: &self.dependencies,
-            execution_reads: &self.execution_reads,
+            facts: FactsRef::Cell(&self.facts),
             projections: self.projections.as_deref(),
             affinity: self.affinity.as_deref(),
             assertion_flow: None,
@@ -639,8 +639,7 @@ impl SolvePureCallDirectionalOwner {
     ) -> SolvePureCallDirectionalSite {
         SolvePureCallDirectionalSite {
             proof_issuer: Arc::clone(issuer),
-            dependencies: self.dependencies.clone(),
-            execution_reads: self.execution_reads.clone(),
+            facts: Arc::clone(&self.facts),
             projections: self.projections.clone(),
             affinity: self.affinity.clone(),
             owner,
@@ -655,8 +654,7 @@ impl SolvePureCallDirectionalOwner {
         site: &SolvePureCallDirectionalSite,
     ) -> bool {
         owner == site.owner
-            && shared_slice_eq(&self.dependencies, &site.dependencies)
-            && self.execution_reads == site.execution_reads
+            && shared_facts_eq(&self.facts, &site.facts)
             && self.projections == site.projections
             && self.affinity == site.affinity
             && shared_slice_eq(&self.inputs, &site.inputs)
@@ -777,6 +775,13 @@ impl SolvePureCallOwner {
         self.directional.as_ref()
     }
 
+    /// The checked reverse (adjoint) form, when every operation of the body
+    /// has a reverse rule.
+    #[must_use]
+    pub const fn reverse(&self) -> Option<&SolvePureCallReverseOwner> {
+        self.reverse.as_ref()
+    }
+
     #[must_use]
     pub const fn provenance(&self) -> Span {
         self.provenance
@@ -792,8 +797,7 @@ impl SolvePureCallOwner {
             state_outputs: self.body.assigned_state_outputs(),
             runtime_tensor_inputs: self.body.runtime_tensor_inputs(),
             runtime_tensor_results: self.body.runtime_tensor_results(),
-            dependencies: &self.dependencies,
-            execution_reads: &self.execution_reads,
+            facts: FactsRef::Cell(&self.facts),
             projections: self.projections.as_deref(),
             affinity: self.affinity.as_deref(),
         }
@@ -805,8 +809,7 @@ impl SolvePureCallOwner {
             proof_issuer: self.proof_issuer.clone(),
             quaternion: self.quaternion,
             source_assertion_flow: self.assertion_flow.is_some(),
-            dependencies: self.dependencies.clone(),
-            execution_reads: self.execution_reads.clone(),
+            facts: Arc::clone(&self.facts),
             projections: self.projections.clone(),
             affinity: self.affinity.clone(),
             owner: self.id,
@@ -1005,8 +1008,7 @@ impl SolvePureCallTable {
     #[must_use]
     pub fn matches_site(&self, site: &SolvePureCallSite) -> bool {
         self.owner(site.owner).is_some_and(|owner| {
-            shared_slice_eq(&owner.dependencies, &site.dependencies)
-                && owner.execution_reads == site.execution_reads
+            shared_facts_eq(&owner.facts, &site.facts)
                 && owner.projections == site.projections
                 && owner.affinity == site.affinity
                 && owner.quaternion == site.quaternion
@@ -1288,30 +1290,41 @@ impl SolvePureCallTableBuilder {
             &self.owners,
             provenance,
         )?;
-        let dependency::Execution {
-            dependencies,
-            execution_reads,
-        } = dependency::derive_with_execution(&body, inputs.len(), outputs.len(), interfaces)?;
+        let reverse = derive_reverse_form(
+            self.forms,
+            &body,
+            (&inputs, &outputs),
+            &self.owners,
+            provenance,
+        )?;
         let projections = derive_value_projections(&body, inputs.len(), &outputs, &self.owners);
         let affinity = derive_affinity(&body, inputs.len(), outputs.len(), &self.owners);
         let assertion_flow = assertion_flow::derive(&body, inputs.len(), &outputs, interfaces);
+        let articulated = articulated::derive(&body, &inputs, &outputs);
+        let quaternion = quaternion::derive(&body, &inputs, &outputs);
+        let body = Arc::new(body);
         self.owners.push(SolvePureCallOwner {
             proof_issuer: Arc::new(()),
-            articulated: articulated::derive(&body, &inputs, &outputs),
-            quaternion: quaternion::derive(&body, &inputs, &outputs),
+            articulated,
+            quaternion,
             input_coordinate,
             assertion_flow,
-            dependencies: dependencies.into(),
-            execution_reads: Arc::new(execution_reads),
+            facts: Arc::new(CallFacts::deferred(
+                Arc::clone(&body),
+                inputs.len(),
+                outputs.len(),
+                &self.owners,
+            )),
             projections: projections.map(Arc::new),
             affinity: affinity.map(Arc::new),
             id,
             identity,
             inputs: inputs.into(),
             outputs: outputs.into(),
-            body: Arc::new(body),
+            body,
             body_source: source.declaration.is_some().then_some(id),
             directional,
+            reverse,
             provenance,
         });
         Ok(id)
@@ -1551,6 +1564,26 @@ fn validate_owner_body(
         return Err(SolveProgramConstructionError::IncompleteCallOutput { provenance });
     }
     SolvePureCallInputCoordinate::construct(inputs, outputs, provenance)
+}
+
+/// An owner's reverse form in `forms`: like the directional form, derived
+/// against the owners before it, or none for a primal table.
+fn derive_reverse_form(
+    forms: SolvePureCallForms,
+    body: &TypedProgram,
+    (inputs, outputs): (&[SolveValueType], &[SolvePureCallOutput]),
+    prior: &[SolvePureCallOwner],
+    provenance: Span,
+) -> Result<Option<SolvePureCallReverseOwner>, SolveProgramConstructionError> {
+    match forms {
+        SolvePureCallForms::Primal => Ok(None),
+        SolvePureCallForms::PrimalAndDirectional => body.derive_reverse_owner(
+            inputs,
+            outputs,
+            SolvePureCallTableView::directional(prior),
+            provenance,
+        ),
+    }
 }
 
 /// An owner's directional form in `forms`: derived against the directional

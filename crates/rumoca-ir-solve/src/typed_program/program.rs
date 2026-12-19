@@ -27,6 +27,7 @@ mod pass_flow;
 mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
+mod real_facts;
 mod register_uses;
 mod row_contraction;
 mod runtime_tensor;
@@ -59,7 +60,7 @@ pub use assigned_state::{
 };
 pub use directional::{
     SolveAggregateBinaryDirectionalSource, SolveAggregateDirectionalColumns,
-    SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource,
+    SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource, SolvePureCallReverseOwner,
     SolveUnaryDirectionalSource,
 };
 pub use print_layout::{
@@ -84,6 +85,7 @@ use value_numbering::ValueKey;
 
 pub use loop_flow::{MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, invariant_guard};
 pub use pass_flow::index_forms;
+pub use real_facts::{SolveRealFact, SolveRealFlow};
 pub use row_contraction::SolveRowContraction;
 pub use tensor::promoted_concatenate_dimensions;
 

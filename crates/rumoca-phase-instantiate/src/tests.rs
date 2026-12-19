@@ -1577,3 +1577,98 @@ fn test_root_overlay_records_partial_with_or_without_a_span() {
     assert!(overlay.is_partial);
     assert_eq!(overlay.root_class_span, None);
 }
+
+/// Inside `with_eval_components` a class of the borrowed tree is resolved
+/// once and its answer shared; a class value that only carries the same
+/// identifier, another tree, and a call outside any scope are each resolved
+/// on their own.
+#[test]
+fn eval_components_are_kept_per_tree_and_only_for_the_trees_own_classes() {
+    let source = r#"
+package P
+  record Base
+    parameter Integer n = 2;
+  end Base;
+  record Data
+    extends Base;
+    parameter Integer m = 3;
+  end Data;
+end P;
+"#;
+    let resolve = |file_name: &str| {
+        let parsed =
+            rumoca_phase_parse::parse_to_ast(source, file_name).expect("source should parse");
+        let mut tree = ast::ClassTree::from_parsed(parsed);
+        tree.source_map.add(file_name, source);
+        rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("source should resolve")
+    };
+    let resolved = resolve("kept_components.mo");
+    let other = resolve("other_components.mo");
+    let data = resolved
+        .get_class_by_qualified_name("P.Data")
+        .expect("resolved record");
+    let names = |components: &rumoca_eval_ast::eval_instantiate::ClassComponents| {
+        components.keys().cloned().collect::<Vec<_>>()
+    };
+
+    let outside = resolve_effective_components_for_eval(&resolved, data);
+    assert_eq!(names(&outside), ["n", "m"], "inherited fields come first");
+    assert!(
+        !std::rc::Rc::ptr_eq(
+            &outside,
+            &resolve_effective_components_for_eval(&resolved, data)
+        ),
+        "nothing is kept outside a scope"
+    );
+
+    crate::inheritance::with_eval_components(&resolved, || {
+        let first = resolve_effective_components_for_eval(&resolved, data);
+        let again = resolve_effective_components_for_eval(&resolved, data);
+        assert!(std::rc::Rc::ptr_eq(&first, &again), "resolved once");
+        assert_eq!(names(&first), names(&outside));
+
+        let copy = data.clone();
+        assert_eq!(copy.def_id, data.def_id);
+        let copied = resolve_effective_components_for_eval(&resolved, &copy);
+        assert!(
+            !std::rc::Rc::ptr_eq(&first, &copied),
+            "a copy of the class is not the tree's definition"
+        );
+
+        let other_data = other
+            .get_class_by_qualified_name("P.Data")
+            .expect("resolved record");
+        let foreign = resolve_effective_components_for_eval(&other, other_data);
+        assert!(
+            !std::rc::Rc::ptr_eq(&foreign, &first)
+                && !std::rc::Rc::ptr_eq(
+                    &foreign,
+                    &resolve_effective_components_for_eval(&other, other_data)
+                ),
+            "another tree's classes are not kept in this scope"
+        );
+
+        // A nested scope keeps its own answers and restores the outer ones.
+        let nested = crate::inheritance::with_eval_components(&other, || {
+            let nested = resolve_effective_components_for_eval(&other, other_data);
+            assert!(std::rc::Rc::ptr_eq(
+                &nested,
+                &resolve_effective_components_for_eval(&other, other_data)
+            ));
+            nested
+        });
+        assert!(!std::rc::Rc::ptr_eq(&nested, &first));
+        assert!(std::rc::Rc::ptr_eq(
+            &first,
+            &resolve_effective_components_for_eval(&resolved, data)
+        ));
+    });
+
+    assert!(
+        !std::rc::Rc::ptr_eq(
+            &outside,
+            &resolve_effective_components_for_eval(&resolved, data)
+        ),
+        "the scope's answers end with it"
+    );
+}

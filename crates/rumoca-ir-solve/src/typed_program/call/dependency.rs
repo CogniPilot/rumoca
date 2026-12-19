@@ -248,9 +248,26 @@ fn may_depend_coordinates(
 }
 
 /// The two independent facts issued from one checked dependency-flow walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::typed_program) struct Execution {
     pub(in crate::typed_program) dependencies: Box<[Box<[SolveCallDependency]>]>,
     pub(in crate::typed_program) execution_reads: super::execution_reads::ExecutionReads,
+}
+
+impl Execution {
+    /// Facts that cover any walk of a body with this interface: each output
+    /// leaf depends on every input leaf, and execution reads every input.
+    pub(in crate::typed_program) fn covering(input_count: usize, output_count: usize) -> Self {
+        let every_input: Box<[SolveCallDependency]> = if input_count == 0 {
+            Box::default()
+        } else {
+            Box::new([SolveCallDependency::whole_run(0, input_count)])
+        };
+        Self {
+            dependencies: vec![every_input; output_count].into(),
+            execution_reads: super::execution_reads::ExecutionReads::every(input_count),
+        }
+    }
 }
 
 pub(in crate::typed_program) fn derive(
@@ -547,7 +564,7 @@ fn substitute_call(
     } = context;
     let error = || SolveProgramConstructionError::InvalidCallInterface { provenance };
     let interface = available.get(owner.index() as usize).ok_or_else(error)?;
-    let summaries = interface.dependencies;
+    let summaries = interface.facts.dependencies();
     if summaries.len() != destinations.len() {
         return Err(error());
     }

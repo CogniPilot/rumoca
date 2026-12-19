@@ -22,6 +22,9 @@ use rumoca_ir_ast::{
 
 mod constraining;
 mod duplicate_identity;
+mod eval_components;
+pub use eval_components::resolve_effective_components_for_eval;
+pub(crate) use eval_components::with_eval_components;
 mod in_place;
 use in_place::{InPlace, Place};
 mod function_interfaces;
@@ -1818,16 +1821,6 @@ pub fn get_effective_components(
 ) -> InstantiateResult<IndexMap<String, ast::Component>> {
     let mut cache = InheritanceCache::default();
     get_effective_components_with_cache(tree, class, &mut cache)
-}
-
-/// Callback for resolving effective components.
-/// Suitable for use as `InstantiateEvalCtx::resolve_class_components`.
-pub fn resolve_effective_components_for_eval(
-    tree: &ast::ClassTree,
-    class: &ast::ClassDef,
-) -> IndexMap<String, ast::Component> {
-    get_effective_components(tree, class)
-        .expect("inheritance must be validated before resolving components for eval")
 }
 
 /// Get the effective components for a class with caching.

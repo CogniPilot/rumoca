@@ -14,10 +14,7 @@ use super::*;
 pub(super) fn resolve_class_constant_binding(
     comp_ref: &ast::ComponentReference,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() < 2
         || comp_ref
@@ -53,10 +50,7 @@ pub(super) fn resolve_component_ref_from_record_defaults(
     comp_ref: &ast::ComponentReference,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: crate::eval_instantiate::ResolveClassComponents,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() < 2 || comp_ref.parts.iter().any(|part| part.subs.is_some()) {
         return None;

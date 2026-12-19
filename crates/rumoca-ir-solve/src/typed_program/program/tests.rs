@@ -15,6 +15,7 @@ mod pass_flow;
 mod pass_tiles;
 mod print_plan;
 mod read_flow;
+mod real_facts;
 mod row_contraction;
 mod static_element_update;
 mod storage_layout_reads;

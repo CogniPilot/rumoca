@@ -35,9 +35,9 @@ use block_step::{
 use converged_correction::Correction;
 use initial_diagnostics::initial_projection_error;
 use scaling::{
-    CertificateScales, OriginRowScales, algebraic_block_scales, algebraic_plan_row_scales,
-    fallback_targets, initial_block_fallback_scales, initial_residual_scales, jacobian_row_derived,
-    jacobian_row_magnitudes, jacobian_row_scales, model_variable_scale,
+    CertificateScales, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
+    algebraic_plan_row_scales, fallback_targets, initial_block_fallback_scales,
+    initial_residual_scales, jacobian_row_scales, model_variable_scale,
     origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
     scaled_tolerance,
 };

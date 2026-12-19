@@ -66,6 +66,19 @@ fn checked_span_preserves_overlap_capacity_empty_and_faults() {
         Ok(())
     })
     .unwrap();
+    // With unit strides the limit counts the cursor i, which each pass
+    // advances. A stride of 2 is not a cursor span, so that fold has no limit.
+    let limit = |owner: usize| {
+        let body = table.owners()[owner].body();
+        let fold = body
+            .operations()
+            .iter()
+            .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
+            .unwrap();
+        let plan = body.print_plan();
+        (plan.has_fold_limit(fold), plan.has_cursor_limit(fold))
+    };
+    assert_eq!((limit(0), limit(1)), ((true, true), (false, false)));
     let families = PureCallFamilies::new(&table).unwrap();
     let mut env = crate::codegen::create_environment();
     env.add_template("cursor", EMIT).unwrap();

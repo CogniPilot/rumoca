@@ -14,6 +14,7 @@
 //! SPEC_0008 `WX002`) is reported through the same log at every settled
 //! event that activates it.
 
+use super::native_specialization::ProgramSelection;
 use super::*;
 use crate::{MODEL_MESSAGE_CODE, SimDiagnostic, WARNING_ASSERTION_CODE};
 
@@ -33,9 +34,29 @@ enum AssertionScope {
 pub(super) struct WarningLog {
     reported: BTreeSet<usize>,
     diagnostics: Vec<SimDiagnostic>,
+    /// The actions each kind of observation evaluates, formed for the
+    /// current `reported` set.
+    observed: Vec<((bool, AssertionScope), Rc<ObservedActions>)>,
+}
+
+/// The action rows one kind of observation evaluates, ascending, and their
+/// selection of the action-condition programs. Which rows an observation
+/// evaluates depends only on its kind and on the warning sites already
+/// reported, so they are formed once per kind and again after a report.
+struct ObservedActions {
+    rows: Box<[usize]>,
+    selection: ProgramSelection,
 }
 
 impl WarningLog {
+    /// Record the first violation of warning site `row`. The observed
+    /// actions no longer evaluate it, so every kind is formed again.
+    fn report(&mut self, row: usize, diagnostic: SimDiagnostic) {
+        self.reported.insert(row);
+        self.diagnostics.push(diagnostic);
+        self.observed.clear();
+    }
+
     pub(super) fn diagnostics(&self) -> Vec<SimDiagnostic> {
         self.diagnostics.clone()
     }
@@ -82,8 +103,7 @@ impl ScalarExecutionView<'_> {
         drop(log);
         let mut log = self.warning_log.borrow_mut();
         for (row, diagnostic) in pending {
-            log.reported.insert(row);
-            log.diagnostics.push(diagnostic);
+            log.report(row, diagnostic);
         }
         Ok(())
     }
@@ -223,9 +243,67 @@ impl ScalarExecutionView<'_> {
         errors: AssertionScope,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
         let events = &self.model.problem.events;
-        let rows = {
+        let observed = self.observed_actions(warnings, errors)?;
+        if observed.rows.is_empty() {
+            return Ok(EventActionOutcome::Continue);
+        }
+        let mut action_p = copy_runtime_values(p, "warning observation parameters")?;
+        write_clock_activation_params(&self.model, &mut action_p, t);
+        let mut values = vec![0.0; events.actions.len()];
+        let observations = self.event_observations();
+        let context = RowEvalContext {
+            event_observations: Some(&observations),
+            ..self.row_eval_context()
+        };
+        self.eval_program_selection(
+            SpecializedRows {
+                block: &self.scalar.event_action_conditions,
+                cache: &self.scalar.compiled_event_action_rows,
+                failed: &self.scalar.failed_event_action_rows,
+            },
+            &observed.selection,
+            RowEvalPoint { y, p: &action_p, t },
+            &mut values,
+            context,
+        )?;
+        for &row in &observed.rows {
+            let action = &events.actions[row];
+            if action.kind == solve::SolveEventActionKind::Assert && values[row] > 0.5 {
+                let message = self.event_action_message(
+                    action,
+                    RowEvalPoint { y, p: &action_p, t },
+                    context,
+                )?;
+                return Ok(EventActionOutcome::AssertionFailed { time: t, message });
+            }
+        }
+        self.report_violated_warnings(&values, y, &action_p, t, context)?;
+        Ok(EventActionOutcome::Continue)
+    }
+
+    /// The actions an observation of this kind evaluates: the unclocked
+    /// warnings not yet reported when `warnings`, and the error-level
+    /// assertions `errors` names.
+    fn observed_actions(
+        &self,
+        warnings: bool,
+        errors: AssertionScope,
+    ) -> Result<Rc<ObservedActions>, RuntimeSolveError> {
+        let key = (warnings, errors);
+        if let Some((_, observed)) = self
+            .warning_log
+            .borrow()
+            .observed
+            .iter()
+            .find(|(kind, _)| *kind == key)
+        {
+            return Ok(Rc::clone(observed));
+        }
+        let rows: Box<[usize]> = {
             let log = self.warning_log.borrow();
-            events
+            self.model
+                .problem
+                .events
                 .actions
                 .iter()
                 .enumerate()
@@ -240,42 +318,47 @@ impl ScalarExecutionView<'_> {
                         || self.observed_assertion(*row, action, errors)
                 })
                 .map(|(row, _)| row)
-                .collect::<Vec<_>>()
+                .collect()
         };
-        if rows.is_empty() {
-            return Ok(EventActionOutcome::Continue);
-        }
-        let mut action_p = copy_runtime_values(p, "warning observation parameters")?;
-        write_clock_activation_params(&self.model, &mut action_p, t);
-        let mut values = vec![0.0; events.actions.len()];
-        let observations = self.event_observations();
-        let context = RowEvalContext {
-            event_observations: Some(&observations),
-            ..self.row_eval_context()
+        let selection = ProgramSelection::of(&self.scalar.event_action_conditions, &rows)?;
+        let observed = Rc::new(ObservedActions { rows, selection });
+        self.warning_log
+            .borrow_mut()
+            .observed
+            .push((key, Rc::clone(&observed)));
+        Ok(observed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A warning site leaves the observed actions at its first report, so
+    /// no later observation evaluates its condition again.
+    #[test]
+    fn a_reported_warning_site_leaves_every_observed_kind() {
+        let runtime =
+            SolveRuntime::new_fixture(&super::super::tests::scalar_dispatch::warning_model())
+                .expect("valid runtime should prepare");
+        let view = runtime.scalar_execution().expect("scalar runtime");
+        let rows = |scope| {
+            view.observed_actions(true, scope)
+                .expect("observed")
+                .rows
+                .clone()
         };
-        self.eval_selected_outputs_with_context(
-            SpecializedRows {
-                block: &self.scalar.event_action_conditions,
-                cache: &self.scalar.compiled_event_action_rows,
-                failed: &self.scalar.failed_event_action_rows,
-            },
-            &rows,
-            RowEvalPoint { y, p: &action_p, t },
-            &mut values,
-            context,
-        )?;
-        for &row in &rows {
-            let action = &events.actions[row];
-            if action.kind == solve::SolveEventActionKind::Assert && values[row] > 0.5 {
-                let message = self.event_action_message(
-                    action,
-                    RowEvalPoint { y, p: &action_p, t },
-                    context,
-                )?;
-                return Ok(EventActionOutcome::AssertionFailed { time: t, message });
-            }
-        }
-        self.report_violated_warnings(&values, y, &action_p, t, context)?;
-        Ok(EventActionOutcome::Continue)
+        assert_eq!(&*rows(AssertionScope::None), &[0]);
+        assert_eq!(&*rows(AssertionScope::OutputPoint), &[0]);
+
+        runtime
+            .observe_warnings(&[], &[], 0.5)
+            .expect("the warning site is observed");
+        assert!(rows(AssertionScope::None).is_empty());
+        assert!(
+            rows(AssertionScope::OutputPoint).is_empty(),
+            "a report drops every kind formed before it"
+        );
+        assert_eq!(runtime.diagnostics().len(), 1);
     }
 }
