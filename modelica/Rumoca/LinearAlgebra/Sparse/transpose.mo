@@ -41,7 +41,7 @@ algorithm
     end if;
   end for;
   annotation(Documentation(info = "<html>
-<p>A counting sort of the entries by row (Davis 2006, <code>cs_transpose</code>).
+<p>A counting sort of the entries by row (Davis 2006).
 The values of <code>transpose(A)</code> are <code>values[source]</code>, so
 the pattern is computed once and every later transpose is a gather. The
 entries of each column of the result come out in increasing row order,

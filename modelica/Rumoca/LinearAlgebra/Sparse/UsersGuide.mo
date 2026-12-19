@@ -54,7 +54,7 @@ functions make before each access.</p>
 <h4>References</h4>
 <ul>
 <li>T. A. Davis, <em>Direct Methods for Sparse Linear Systems</em>, SIAM,
-2006 (CSparse: elimination tree, row patterns, up- and left-looking
+2006 (elimination tree, row patterns, up- and left-looking
 Cholesky).</li>
 <li>J. W. H. Liu, The role of elimination trees in sparse factorization,
 <em>SIAM J. Matrix Anal. Appl.</em> 11(1), 1990.</li>

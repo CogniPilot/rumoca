@@ -4,6 +4,26 @@ model SparseLinearAlgebraTests "Every LinearAlgebra.Sparse function against dens
   import Rumoca.LinearAlgebra.Sparse;
   import Rumoca.LinearAlgebra.Sparse.Cholesky;
   constant Real tolerance = 1.0e-12;
+
+  function nanPivot "Factor finite data whose last pivot is NaN: column 3 is updated by +inf, then by -inf"
+    output Boolean ok;
+    output Integer regularized;
+  protected
+    Integer lColPtr[4];
+    Integer lRowIdx[5];
+    Integer aSlot[5];
+    Integer schedule[7, 4];
+    Boolean valid;
+    Real factorValues[5];
+  algorithm
+    // L(3, 1) = 1e200 / 1e-200 overflows to +inf, and L(3, 2) to -inf over a
+    // negative second pivot, so w(3, 3) = 1 - inf - (-inf) is NaN.
+    (lColPtr, lRowIdx, aSlot, schedule, valid) := Cholesky.analyze({1, 3, 5, 6}, {1, 3, 2, 3, 3}, 5, 7);
+    (factorValues, ok, regularized) := Cholesky.factor(
+      3, 5, aSlot, schedule, {1e-200, 1e200, -1e-200, 1e200, 1}, {1, -1, 1});
+    ok := ok and valid;
+  end nanPivot;
+
   // A = [4, 0, 1; 2, 5, 0; 0, 0, 6]
   constant Integer colPtr[4] = {1, 3, 4, 6};
   constant Integer rowIdx[5] = {1, 2, 2, 1, 3};
@@ -109,6 +129,13 @@ model SparseLinearAlgebraTests "Every LinearAlgebra.Sparse function against dens
   Real rFactor[6];
   Boolean rOk;
   Integer rRegularized;
+  // Pivots of either sign: the negative KKT pivot passes unregularized.
+  Real eFactor[6];
+  Boolean eOk;
+  Integer eRegularized;
+  // A NaN pivot fails.
+  Boolean nOk;
+  Integer nRegularized;
   // Wrong sizes are reported, not trusted.
   Integer wLColPtr[4];
   Integer wLRows[6];
@@ -137,6 +164,8 @@ equation
   (kReference, kReferenceOk) = LinearAlgebra.solve(kktDense, [kktB]);
   (fFactor, fOk, fRegularized) = Cholesky.factor(3, 6, kSlot, kSchedule, kktValues);
   (rFactor, rOk, rRegularized) = Cholesky.factor(3, 6, kSlot, kSchedule, kktValues, regularization = 1.0e-3);
+  (eFactor, eOk, eRegularized) = Cholesky.factor(3, 6, kSlot, kSchedule, kktValues, {0, 0, 0});
+  (nOk, nRegularized) = nanPivot();
   (wLColPtr, wLRows, wSlot, wSchedule, wValid) = Cholesky.analyze(kktPtr, kktRows, 6, 9);
 
   assert(validGood and not validUnsorted and not validRowRange and not validStart and not validDecreasing,
@@ -190,5 +219,8 @@ equation
     "a failed pivot was not reported or not replaced by 1");
   assert(rOk and rRegularized == 1 and abs(rFactor[6] - 1.0e-3) == 0,
     "regularization did not replace the failing pivot");
+  assert(eOk and eRegularized == 0 and eFactor[6] == kFactor[6],
+    "a negative pivot failed with signs {0, 0, 0}");
+  assert(not nOk and nRegularized == 0, "a NaN pivot passed");
   assert(not wValid, "analyze accepted a wrong schedule length");
 end SparseLinearAlgebraTests;

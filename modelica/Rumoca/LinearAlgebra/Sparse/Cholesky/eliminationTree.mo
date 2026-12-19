@@ -20,7 +20,7 @@ algorithm
   ancestor := zeros(n);
   (colPtrT, rowIdxT, source) := Sparse.transpose(n, colPtr, rowIdx);
   columnT := Sparse.entryColumns(colPtrT, nnz);
-  // Liu's algorithm with path compression (Davis 2006, cs_etree): row k of
+  // Liu's algorithm with path compression (Liu 1990; Davis 2006): row k of
   // the lower triangle, column by column of its transpose, links every
   // column it reaches to k.
   for q in 1:nnz loop

@@ -37,7 +37,7 @@ algorithm
   pairs := 0;
   // Row k of L is the set of columns reached by climbing the tree from each
   // entry of row k of A, stopping at k or at a column already reached
-  // (Davis 2006, cs_ereach). Rows are visited in increasing order.
+  // (Davis 2006, the row pattern by reach). Rows are visited in increasing order.
   for t in 1:nnz loop
     k := columnT[t];
     r := rowIdxT[t];
