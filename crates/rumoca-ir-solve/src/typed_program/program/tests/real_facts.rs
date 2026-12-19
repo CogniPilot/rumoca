@@ -328,3 +328,169 @@ fn a_selected_block_keeps_its_zeros_when_the_binder_decides_it() {
     assert!(block[0].is_zero() && block[1].is_zero());
     assert!(!block[2].is_zero() && !block[3].is_zero());
 }
+
+/// Each reshaping rule moves element facts where its operation moves values,
+/// a product and a magnitude bound their results, and an operation the walk
+/// does not model (a cross product) leaves its result unknown.
+#[test]
+fn reshaping_rules_move_each_element_fact_with_its_value() {
+    let arithmetic = profile();
+    let mut ids = Vec::new();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let x = input(builder, tensor(vec![2, 3]))?;
+        let v = input(builder, tensor(vec![3]))?;
+        let transposed = builder.transpose(x, span(2))?;
+        let diagonal = builder.diagonal(v, span(3))?;
+        let row = builder.project_slice(x, vec![1, 0], vec![1, 3], span(4))?;
+        let first = builder.project_element(v, vec![0], span(5))?;
+        let size = builder.unary(SolveUnaryOperator::Abs, first, span(6))?;
+        let negated = builder.unary(SolveUnaryOperator::Negate, first, span(7))?;
+        let pair = builder.construct_aggregate(&[size, negated], vec![2], span(8))?;
+        let product = builder.matrix_multiply(x, v, span(9))?;
+        let crossed = builder.cross(v, v, span(10))?;
+        ids.extend([transposed, diagonal, row, pair, product, crossed].map(|r| r.id));
+        output(builder, product, tensor(vec![2]))
+    })
+    .unwrap();
+    let x = facts([1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(SolveRealFact::exact));
+    let v = facts([-1.0, 0.0, 2.0].map(SolveRealFact::exact));
+    let flow = program.real_facts(&[x, v]);
+    let [transposed, diagonal, row, pair, product, crossed] = ids[..] else {
+        panic!("six registers")
+    };
+    let value = |register, element| {
+        let fact = flow.element(register, element);
+        assert!(!fact.may_be_nan() && fact.low() == fact.high(), "{fact:?}");
+        fact.low()
+    };
+    // transpose(x)[1, 2] is x[2, 1] and transpose(x)[2, 1] is x[1, 2].
+    assert_eq!((value(transposed, 1), value(transposed, 2)), (4.0, 2.0));
+    let on_diagonal = [0, 4, 8].map(|element| value(diagonal, element));
+    assert_eq!(on_diagonal, [-1.0, 0.0, 2.0]);
+    assert!(flow.register(diagonal).unwrap()[1].is_zero());
+    assert_eq!(
+        [0, 1, 2].map(|element| value(row, element)),
+        [4.0, 5.0, 6.0]
+    );
+    assert_eq!((value(pair, 0), value(pair, 1)), (1.0, 1.0));
+    let sums = flow.register(product).unwrap();
+    assert!(sums.iter().all(|fact| fact.is_finite()));
+    assert!(sums[0].low() <= 5.0 && 5.0 <= sums[0].high());
+    assert!(sums[1].low() <= 8.0 && 8.0 <= sums[1].high());
+    assert!(flow.register(crossed).is_none());
+    assert_eq!(flow.element(crossed, 0), SolveRealFact::ANY);
+}
+
+/// The guard of an `elseif`: the Boolean capture at position 1.
+fn second_capture_decides<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &mut crate::SolveGuardOutputs<'r>,
+) -> Result<(), SolveProgramConstructionError> {
+    let decision = region.load(inputs[1], span(40))?;
+    outputs.decide(region, decision, span(41))
+}
+
+fn constant_arm<'r>(
+    arm: &mut TypedProgramBuilder<'r>,
+    outputs: &[ProgramSlot<'r>],
+    value: f64,
+) -> Result<(), SolveProgramConstructionError> {
+    let value = arm.constant(SolveValue::real(profile(), value), span(42))?;
+    arm.store(outputs[0], value, span(43))
+}
+
+fn arm_one<'r>(
+    arm: &mut TypedProgramBuilder<'r>,
+    _: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    constant_arm(arm, outputs, 1.0)
+}
+
+fn arm_two<'r>(
+    arm: &mut TypedProgramBuilder<'r>,
+    _: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    constant_arm(arm, outputs, 2.0)
+}
+
+fn arm_three<'r>(
+    arm: &mut TypedProgramBuilder<'r>,
+    _: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    constant_arm(arm, outputs, 3.0)
+}
+
+/// `2 * v[i]`, one element of a map over `i`.
+fn doubled_element<'r>(
+    region: &mut TypedProgramBuilder<'r>,
+    captures: &[ProgramSlot<'r>],
+    binders: &[ProgramSlot<'r>],
+    output: ProgramSlot<'r>,
+) -> Result<(), SolveProgramConstructionError> {
+    let v = region.load(captures[0], span(44))?;
+    let i = region.load(binders[0], span(45))?;
+    let element = region.project_element_dynamic(v, &[i], span(46))?;
+    let two = region.constant(SolveValue::real(profile(), 2.0), span(47))?;
+    let doubled = region.binary(SolveBinaryOperator::Multiply, element, two, span(48))?;
+    region.store(output, doubled, span(49))
+}
+
+/// `y = if c then 1 elseif d then 2 else 3` with `c` and `d` unknown joins
+/// all three arms, and `z = {2 * v[i] for i in 1:3}` walks each element.
+#[test]
+fn undecided_arms_join_and_a_map_walks_each_element() {
+    let arithmetic = profile();
+    let scalar = SolveValueType::scalar(real());
+    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let c = input(builder, boolean.clone())?;
+        let d = input(builder, boolean.clone())?;
+        let v = input(builder, tensor(vec![3]))?;
+        let types = vec![scalar.clone()];
+        let middle = builder.conditional_arm(
+            &[c, d],
+            &[],
+            types.clone(),
+            span(3),
+            second_capture_decides,
+            arm_two,
+        )?;
+        let y = builder.conditional_chain(
+            c,
+            &[c, d],
+            (vec![middle], types),
+            span(3),
+            arm_one,
+            arm_three,
+        )?;
+        let z = builder.map(
+            domain("i", 3),
+            &[v],
+            scalar.clone(),
+            span(4),
+            doubled_element,
+        )?;
+        output(builder, y[0], scalar.clone())?;
+        output(builder, z, tensor(vec![3]))
+    })
+    .unwrap();
+    let v = facts([1.0, 2.0, 3.0].map(SolveRealFact::exact));
+    let flow = program.real_facts(&[None, None, v]);
+    let [Some(y), Some(z)] = flow.outputs() else {
+        panic!("both outputs known")
+    };
+    assert_eq!(
+        (y[0].low(), y[0].high(), y[0].may_be_nan()),
+        (1.0, 3.0, false)
+    );
+    for (fact, doubled) in z.iter().zip([2.0, 4.0, 6.0]) {
+        assert!(
+            fact.is_finite() && fact.low() <= doubled && doubled <= fact.high(),
+            "{fact:?}"
+        );
+    }
+}
