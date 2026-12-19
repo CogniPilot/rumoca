@@ -2,7 +2,10 @@
 //! A single basis seed at a time keeps the local Jacobian implicit. The outer
 //! program still visits each call site once on the reverse sweep.
 use super::{EvalSolveError, Reg, add_adj, unsupported};
-use crate::{RowEvalContext, eval_pure_call_directional_payload, eval_pure_call_payload};
+use crate::{
+    RowEvalContext, eval_pure_call_directional_payload, eval_pure_call_payload,
+    eval_pure_call_reverse_payload,
+};
 use rumoca_ir_solve::{SolvePureCallSite, SolveScalarType};
 
 pub(super) fn admitted(dst: Reg, starts: &[Reg], site: &SolvePureCallSite) -> bool {
@@ -90,23 +93,51 @@ pub(super) fn reverse(
         .directional()
         .ok_or_else(|| unsupported("missing directional call owner"))?;
     let mut weights = Vec::new();
+    let mut cotangents = Vec::with_capacity(site.outputs().len());
     let mut primal = dst as usize;
     let mut dual = 0;
     let mut unselected = false;
     for out in site.outputs() {
         let width = out.value_type().scalar_count() as usize;
         dual += width;
+        let mut cotangent = Vec::with_capacity(width);
         for i in 0..width {
             let weight = std::mem::take(&mut adj[primal + i]);
             unselected |= std::mem::take(&mut untaken[primal + i]);
+            cotangent.push(weight);
             if out.carries_tangent() && weight != 0.0 {
                 weights.push((dual + i, weight));
             }
         }
+        cotangents.push(out.carries_tangent().then_some(cotangent));
         primal += width;
         if out.carries_tangent() {
             dual += width;
         }
+    }
+    // One reverse evaluation, where the callee has a reverse form.
+    if !weights.is_empty()
+        && let Some(gradient) = eval_pure_call_reverse_payload(
+            context,
+            site,
+            starts,
+            |r| Ok(regs[r as usize]),
+            &cotangents,
+        )?
+    {
+        let mut values = gradient.into_iter();
+        for (&start, ty) in starts.iter().zip(site.inputs()) {
+            if !matches!(ty.element_type(), SolveScalarType::Real { .. }) {
+                continue;
+            }
+            for i in 0..ty.scalar_count() {
+                let value = values
+                    .next()
+                    .ok_or_else(|| unsupported("reverse call returned too few cotangents"))?;
+                add_adj(adj, start + i as Reg, value);
+            }
+        }
+        return Ok(());
     }
     let mut args = Arguments::pack(site, starts, regs)?;
     for (slot, r) in args.seeds {

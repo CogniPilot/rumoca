@@ -264,3 +264,84 @@ fn a_missing_runtime_table_is_atomic_across_rows() {
     ));
     assert_eq!(gy, [17.]);
 }
+
+/// `f(a, b) = (a·b + sin a, a / b)`: the row's pullback through the call is
+/// one evaluation of its reverse owner and equals the analytic gradient.
+#[test]
+fn a_typed_call_pulls_back_through_its_reverse_owner() {
+    use rumoca_ir_solve::{
+        SolveArithmeticProfile, SolveBinaryOperator, SolveIntegerDomain, SolvePureCallIdentity,
+        SolvePureCallOutput, SolvePureCallTable, SolveRealFormat, SolveScalarType,
+        SolveUnaryOperator, SolveValueType,
+    };
+    let arithmetic = SolveArithmeticProfile::construct(
+        SolveRealFormat::Binary64,
+        SolveIntegerDomain::construct(i64::MIN, i64::MAX).unwrap(),
+    );
+    let real = SolveValueType::scalar(SolveScalarType::real(arithmetic));
+    let table = SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(std::num::NonZeroU64::new(1).unwrap()),
+            vec![real.clone(), real.clone()],
+            vec![
+                SolvePureCallOutput::result(real.clone()),
+                SolvePureCallOutput::result(real.clone()),
+            ],
+            span(),
+            |builder, inputs, outputs| {
+                let a = builder.load(inputs[0], span())?;
+                let b = builder.load(inputs[1], span())?;
+                let product = builder.binary(SolveBinaryOperator::Multiply, a, b, span())?;
+                let sine = builder.unary(SolveUnaryOperator::Sin, a, span())?;
+                let first = builder.binary(SolveBinaryOperator::Add, product, sine, span())?;
+                builder.store(outputs[0], first, span())?;
+                let second = builder.binary(SolveBinaryOperator::Divide, a, b, span())?;
+                builder.store(outputs[1], second, span())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(table.owners()[0].reverse().is_some());
+    let site = table.owners()[0].call_site();
+    let rows = vec![vec![
+        LoadY { dst: 0, index: 0 },
+        LoadY { dst: 1, index: 1 },
+        PureCall {
+            dst_start: 2,
+            input_starts: Box::new([0, 1]),
+            site,
+        },
+        StoreOutputRange {
+            start: 2,
+            count: 2,
+            stride: 1,
+        },
+    ]];
+    let block = ScalarProgramBlock::with_program_spans(rows, vec![span()]).unwrap();
+    let (a, b) = (0.8_f64, 1.7_f64);
+    let weights = [1.3, -0.6];
+    let mut gradient = [0.0; 2];
+    pullback(
+        &block,
+        &[a, b],
+        RowEvalContext {
+            pure_calls: Some(&table),
+            ..Default::default()
+        },
+        &weights,
+        &mut gradient,
+        &mut [],
+    )
+    .unwrap();
+    let expected = [
+        weights[0] * (b + a.cos()) + weights[1] / b,
+        weights[0] * a - weights[1] * a / (b * b),
+    ];
+    for (actual, expected) in gradient.iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() <= 1e-15 * expected.abs().max(1.0),
+            "{actual:e} vs {expected:e}"
+        );
+    }
+}
