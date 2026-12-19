@@ -24,6 +24,19 @@ fn passthrough_table() -> SolvePureCallTable {
     .unwrap()
 }
 
+/// Every kind the count-down members hold is a published kind.
+#[test]
+fn every_named_kind_is_published() {
+    let table = mutual_table();
+    assert_eq!(table.first_unprinted_operation(SOLVE_OPERATION_KINDS), None);
+    let unique: std::collections::BTreeSet<_> = SOLVE_OPERATION_KINDS.iter().collect();
+    assert_eq!(
+        unique.len(),
+        SOLVE_OPERATION_KINDS.len(),
+        "no kind is listed twice"
+    );
+}
+
 /// A printer that names every kind the count-down members hold prints them;
 /// without `call`, the first member is named at its source.
 #[test]

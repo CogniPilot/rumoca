@@ -416,6 +416,10 @@ return 0;
 {% endmacro %}
 
 {#- The workspace accessors and every owner of `table` under `prefix`. -#}
+{#- The binding of `rmc_work`, which the shader declares and the layout
+    reports to the host. -#}
+{%- macro workspace_binding() -%}6{%- endmacro %}
+
 {%- macro functions(table, prefix, cell_bytes) -%}
 {% if table.owners|length > 0 -%}
 const RMC_I32_MIN: i32 = -2147483648;

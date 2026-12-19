@@ -624,10 +624,6 @@ function validatedKernelSchedule(block, options) {
     return schedule;
 }
 
-// Normalize and validate the derivative kernel schedule in the wgsl-ode
-// layout. Native kernels write through generated WGSL output maps, so the host
-// only dispatches them; it still validates the maps before building pipelines
-// because the RK4 path assumes a dense derivative vector matching state order.
 // The typed-function workspace the refresh entry reads at `binding`: one
 // 32-bit word per issued cell. Null when the shader declares none.
 export function gpuTypedWorkspace(layout) {
@@ -641,6 +637,10 @@ export function gpuTypedWorkspace(layout) {
     return {binding, words};
 }
 
+// Normalize and validate the derivative kernel schedule in the wgsl-ode
+// layout. Native kernels write through generated WGSL output maps, so the host
+// only dispatches them; it still validates the maps before building pipelines
+// because the RK4 path assumes a dense derivative vector matching state order.
 export function derivativeKernelSchedule(layout) {
     return validatedKernelSchedule(layout, {
         layoutLabel: 'GPU layout',

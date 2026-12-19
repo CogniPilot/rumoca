@@ -1724,14 +1724,17 @@ fn validate_target_capabilities(
             "typed_operations, typed_recursion and max_lane_workspace_cells describe a typed_owners printer"
         );
     }
-    // The C printers keep their own operation check; any other printer
-    // admits only the kinds it declares.
-    if capabilities
-        .typed_owners
-        .is_some_and(|language| language != TypedOwnerLanguage::C)
-        && capabilities.typed_operations.is_none()
+    // A printer admits only the kinds it declares, each one Solve names.
+    if capabilities.typed_owners.is_some() && capabilities.typed_operations.is_none() {
+        bail!("a typed_owners printer must declare typed_operations");
+    }
+    if let Some(unknown) = capabilities
+        .typed_operations
+        .iter()
+        .flatten()
+        .find(|kind| !rumoca_ir_solve::SOLVE_OPERATION_KINDS.contains(&kind.as_str()))
     {
-        bail!("a typed_owners printer other than \"c\" must declare typed_operations");
+        bail!("typed_operations names '{unknown}', which is not a Solve operation kind");
     }
     if capabilities.tensor.is_some()
         && !matches!(manifest.ir, TargetTemplateIr::Solve | TargetTemplateIr::Fmi)

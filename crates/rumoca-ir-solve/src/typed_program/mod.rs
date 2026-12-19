@@ -28,7 +28,7 @@ pub(crate) use call::dependency::CheckedCallDependencyProjection;
 pub use call::dependency::SolveCallDependency;
 pub use call::{
     ArticulatedJointReduction, AssertionRegionKind, AssertionRegionStep, AssertionSource,
-    BodyQuaternionKinematics, BoundSolvePureCallBody, CheckedAssertionFlow,
+    BodyQuaternionKinematics, BoundSolvePureCallBody, CheckedAssertionFlow, SOLVE_OPERATION_KINDS,
     ScopedSolvePureCallTable, SolveAssertionLevel, SolveCallSiteCount, SolveCallValueRole,
     SolveLaneStaging, SolveLaneWorkspace, SolvePureCallDirectionalOwner,
     SolvePureCallDirectionalSite, SolvePureCallForms, SolvePureCallIdentity,

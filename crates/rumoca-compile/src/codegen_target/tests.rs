@@ -906,9 +906,31 @@ path = "model.out"
 template = "model.out.jinja"
 "#,
     )
-    .expect_err("a WGSL printer declares the kinds it prints");
+    .expect_err("a typed-owner printer declares the kinds it prints");
     assert!(
         error.to_string().contains("must declare typed_operations"),
+        "{error}"
+    );
+    let error = super::parse_target_manifest(
+        r#"
+version = 1
+ir = "solve"
+reads = ["solve"]
+name = "misspelled"
+readiness_level = 1
+
+[capabilities]
+typed_owners = "wgsl"
+typed_operations = ["constant", "matrix_multiply.integer"]
+
+[[files]]
+path = "model.out"
+template = "model.out.jinja"
+"#,
+    )
+    .expect_err("a kind Solve does not name is refused");
+    assert!(
+        error.to_string().contains("'matrix_multiply.integer'"),
         "{error}"
     );
 }

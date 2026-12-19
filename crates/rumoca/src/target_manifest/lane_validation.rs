@@ -35,15 +35,11 @@ pub(super) fn validate(
     let target = manifest.name.as_deref().unwrap_or("custom");
     let capabilities_ref = manifest.capabilities.as_ref();
     let printed = capabilities_ref.and_then(|caps| caps.typed_operations.as_deref());
-    // A printer prints only the kinds it declares (none, when it declares
-    // none); the C printers keep their own check.
-    let unprintable = match (printed, manifest.typed_owner_language()) {
-        (Some(printed), _) => model.pure_calls.first_unprinted_operation(printed),
-        (None, Some(TypedOwnerLanguage::C)) => {
-            rumoca_phase_codegen::first_unprintable_cuda_operation(&model.pure_calls)
-        }
-        (None, _) => model.pure_calls.first_unprinted_operation::<&str>(&[]),
-    };
+    // A printer prints only the kinds it declares (manifest validation
+    // requires the list; none, without one).
+    let unprintable = model
+        .pure_calls
+        .first_unprinted_operation(printed.unwrap_or_default());
     let refuse = |feature: String, message: String, span| -> anyhow::Error {
         CompilerError::SourceDiagnosticsError {
             summary: format!("Target '{target}' refused the model before any output"),

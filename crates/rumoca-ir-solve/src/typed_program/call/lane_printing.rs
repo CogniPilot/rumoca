@@ -11,39 +11,107 @@ use crate::{
     TypedProgram,
 };
 
+/// Declares the kinds [`solve_operation_kind`] names: an enum its match must
+/// return, and the published list, both from one table, so every kind the
+/// match returns is listed by construction.
+macro_rules! operation_kinds {
+    ($($kind:ident => $name:literal,)*) => {
+        #[derive(Clone, Copy)]
+        enum OperationKind { $($kind,)* }
+
+        impl OperationKind {
+            const fn name(self) -> &'static str {
+                match self { $(Self::$kind => $name,)* }
+            }
+        }
+
+        /// Every kind [`solve_operation_kind`] names, which a target's
+        /// `typed_operations` may list.
+        pub const SOLVE_OPERATION_KINDS: &[&str] = &[$($name,)*];
+    };
+}
+
+operation_kinds! {
+    RuntimeTensor => "runtime_tensor",
+    CheckFinite => "check_finite",
+    AssignedConditional => "assigned_conditional",
+    AssignedState => "assigned_state",
+    CheckAssertion => "check_assertion",
+    Constant => "constant",
+    Load => "load",
+    Store => "store",
+    Unary => "unary",
+    Binary => "binary",
+    Compare => "compare",
+    Convert => "convert",
+    Select => "select",
+    ConditionalElseIf => "conditional.else_if",
+    Conditional => "conditional",
+    Map => "map",
+    FoldStateCaptures => "fold.state_captures",
+    Fold => "fold",
+    Scale => "scale",
+    BroadcastBinary => "broadcast_binary",
+    Transpose => "transpose",
+    MatrixMultiplyNonReal => "matrix_multiply.non_real",
+    MatrixMultiply => "matrix_multiply",
+    Cross => "cross",
+    Reduce => "reduce",
+    Identity => "identity",
+    Diagonal => "diagonal",
+    Concatenate => "concatenate",
+    Fill => "fill",
+    ConstructAggregate => "construct_aggregate",
+    ProjectElement => "project_element",
+    ProjectElementDynamic => "project_element_dynamic",
+    ProjectSlice => "project_slice",
+    ProjectView => "project_view",
+    SelectElement => "select_element",
+    UpdateElement => "update_element",
+    UpdateSlice => "update_slice",
+    UpdateView => "update_view",
+    CallStateArguments => "call.state_arguments",
+    Call => "call",
+    LinearSolve => "linear_solve",
+    NativeFusedMultiplyAdd => "native.fused_multiply_add",
+    Native => "native",
+}
+
 /// The printed name of `operation`'s kind in `program`: its serialized tag,
 /// or `tag.variant` for a variant a printer may lack: an `elseif` chain, a
 /// fold that captures assigned states, a call with assigned-state or runtime
-/// arguments, a matrix product of non-Real elements. Every unary, binary,
+/// arguments, a matrix product of non-Real elements, a fused multiply-add
+/// among native bodies. Every unary, binary,
 /// conversion and reduction operator the program builder admits is one kind.
 #[must_use]
 pub fn solve_operation_kind(program: &TypedProgram, operation: &SolveOperation) -> &'static str {
-    match operation {
-        SolveOperation::RuntimeTensor { .. } => "runtime_tensor",
-        SolveOperation::CheckFinite { .. } => "check_finite",
-        SolveOperation::AssignedConditional { .. } => "assigned_conditional",
-        SolveOperation::AssignedState { .. } => "assigned_state",
-        SolveOperation::CheckAssertion { .. } => "check_assertion",
-        SolveOperation::Constant { .. } => "constant",
-        SolveOperation::Load { .. } => "load",
-        SolveOperation::Store { .. } => "store",
-        SolveOperation::Unary { .. } => "unary",
-        SolveOperation::Binary { .. } => "binary",
-        SolveOperation::Compare { .. } => "compare",
-        SolveOperation::Convert { .. } => "convert",
-        SolveOperation::Select { .. } => "select",
+    use OperationKind as K;
+    let kind = match operation {
+        SolveOperation::RuntimeTensor { .. } => K::RuntimeTensor,
+        SolveOperation::CheckFinite { .. } => K::CheckFinite,
+        SolveOperation::AssignedConditional { .. } => K::AssignedConditional,
+        SolveOperation::AssignedState { .. } => K::AssignedState,
+        SolveOperation::CheckAssertion { .. } => K::CheckAssertion,
+        SolveOperation::Constant { .. } => K::Constant,
+        SolveOperation::Load { .. } => K::Load,
+        SolveOperation::Store { .. } => K::Store,
+        SolveOperation::Unary { .. } => K::Unary,
+        SolveOperation::Binary { .. } => K::Binary,
+        SolveOperation::Compare { .. } => K::Compare,
+        SolveOperation::Convert { .. } => K::Convert,
+        SolveOperation::Select { .. } => K::Select,
         SolveOperation::Conditional { else_ifs, .. } if !else_ifs.is_empty() => {
-            "conditional.else_if"
+            K::ConditionalElseIf
         }
-        SolveOperation::Conditional { .. } => "conditional",
-        SolveOperation::Map { .. } => "map",
+        SolveOperation::Conditional { .. } => K::Conditional,
+        SolveOperation::Map { .. } => K::Map,
         SolveOperation::Fold { state_captures, .. } if !state_captures.is_empty() => {
-            "fold.state_captures"
+            K::FoldStateCaptures
         }
-        SolveOperation::Fold { .. } => "fold",
-        SolveOperation::Scale { .. } => "scale",
-        SolveOperation::BroadcastBinary { .. } => "broadcast_binary",
-        SolveOperation::Transpose { .. } => "transpose",
+        SolveOperation::Fold { .. } => K::Fold,
+        SolveOperation::Scale { .. } => K::Scale,
+        SolveOperation::BroadcastBinary { .. } => K::BroadcastBinary,
+        SolveOperation::Transpose { .. } => K::Transpose,
         SolveOperation::MatrixMultiply { destination, .. }
             if !matches!(
                 program
@@ -53,24 +121,24 @@ pub fn solve_operation_kind(program: &TypedProgram, operation: &SolveOperation) 
                 Some(SolveScalarType::Real { .. })
             ) =>
         {
-            "matrix_multiply.non_real"
+            K::MatrixMultiplyNonReal
         }
-        SolveOperation::MatrixMultiply { .. } => "matrix_multiply",
-        SolveOperation::Cross { .. } => "cross",
-        SolveOperation::Reduce { .. } => "reduce",
-        SolveOperation::Identity { .. } => "identity",
-        SolveOperation::Diagonal { .. } => "diagonal",
-        SolveOperation::Concatenate { .. } => "concatenate",
-        SolveOperation::Fill { .. } => "fill",
-        SolveOperation::ConstructAggregate { .. } => "construct_aggregate",
-        SolveOperation::ProjectElement { .. } => "project_element",
-        SolveOperation::ProjectElementDynamic { .. } => "project_element_dynamic",
-        SolveOperation::ProjectSlice { .. } => "project_slice",
-        SolveOperation::ProjectView { .. } => "project_view",
-        SolveOperation::SelectElement { .. } => "select_element",
-        SolveOperation::UpdateElement { .. } => "update_element",
-        SolveOperation::UpdateSlice { .. } => "update_slice",
-        SolveOperation::UpdateView { .. } => "update_view",
+        SolveOperation::MatrixMultiply { .. } => K::MatrixMultiply,
+        SolveOperation::Cross { .. } => K::Cross,
+        SolveOperation::Reduce { .. } => K::Reduce,
+        SolveOperation::Identity { .. } => K::Identity,
+        SolveOperation::Diagonal { .. } => K::Diagonal,
+        SolveOperation::Concatenate { .. } => K::Concatenate,
+        SolveOperation::Fill { .. } => K::Fill,
+        SolveOperation::ConstructAggregate { .. } => K::ConstructAggregate,
+        SolveOperation::ProjectElement { .. } => K::ProjectElement,
+        SolveOperation::ProjectElementDynamic { .. } => K::ProjectElementDynamic,
+        SolveOperation::ProjectSlice { .. } => K::ProjectSlice,
+        SolveOperation::ProjectView { .. } => K::ProjectView,
+        SolveOperation::SelectElement { .. } => K::SelectElement,
+        SolveOperation::UpdateElement { .. } => K::UpdateElement,
+        SolveOperation::UpdateSlice { .. } => K::UpdateSlice,
+        SolveOperation::UpdateView { .. } => K::UpdateView,
         SolveOperation::Call {
             state_arguments,
             state_destinations,
@@ -80,12 +148,17 @@ pub fn solve_operation_kind(program: &TypedProgram, operation: &SolveOperation) 
             && state_destinations.is_empty()
             && runtime_arguments.is_empty()) =>
         {
-            "call.state_arguments"
+            K::CallStateArguments
         }
-        SolveOperation::Call { .. } => "call",
-        SolveOperation::LinearSolve { .. } => "linear_solve",
-        SolveOperation::Native { .. } => "native",
-    }
+        SolveOperation::Call { .. } => K::Call,
+        SolveOperation::LinearSolve { .. } => K::LinearSolve,
+        SolveOperation::Native {
+            body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+            ..
+        } => K::NativeFusedMultiplyAdd,
+        SolveOperation::Native { .. } => K::Native,
+    };
+    kind.name()
 }
 
 /// Where one owner's scalar wrapper stages its arrays, in workspace cells:

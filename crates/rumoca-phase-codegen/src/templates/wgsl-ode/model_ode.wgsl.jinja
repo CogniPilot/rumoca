@@ -5,7 +5,7 @@
 //
 // Precision note: WGSL baseline is f32; reference solvers integrate in
 // f64. Expect single-precision drift on long horizons.
-{%- from "wgsl-typed-functions.jinja" import functions as typed_functions, tag, wtype %}
+{%- from "wgsl-typed-functions.jinja" import functions as typed_functions, tag, workspace_binding, wtype %}
 {%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
 {#- Without scalar exact assignments, the refresh runs the staged lane
     refresh, whose rows call the typed owners below. -#}
@@ -283,7 +283,7 @@ fn periodic_tick() {
 @group(0) @binding(5) var<storage, read_write> solved_y: array<f32>;
 {%- if has_functions %}
 // One lane's typed workspace: {{ workspace.cells }} 32-bit cells.
-@group(0) @binding(6) var<storage, read_write> rmc_work: array<u32>;
+@group(0) @binding({{ workspace_binding() }}) var<storage, read_write> rmc_work: array<u32>;
 {{ typed_functions(lane_functions.table, "rmc_pure_", workspace.cell_bytes) }}
 {%- endif %}
 

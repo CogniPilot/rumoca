@@ -40,7 +40,9 @@ use dependency::SolveCallDependency;
 use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
 use facts::{CallFacts, FactsRef, SharedFacts};
-pub use lane_printing::{SolveLaneStaging, SolveLaneWorkspace, solve_operation_kind};
+pub use lane_printing::{
+    SOLVE_OPERATION_KINDS, SolveLaneStaging, SolveLaneWorkspace, solve_operation_kind,
+};
 pub(super) use recursion::visit_calls;
 pub use recursion::{
     SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
