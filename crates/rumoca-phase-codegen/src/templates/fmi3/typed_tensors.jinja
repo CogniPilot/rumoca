@@ -40,12 +40,28 @@ r{{ dst }}[{{ at }}]={{ addend ~ "+sum" if plan.addend_first else "sum+" ~ adden
 {% endfor -%}
 {% endmacro %}
 
-{%- macro slice_edit(edit, value) -%}
+{%- macro slice_edit(edit, value, expression=none) -%}
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
+{% if expression -%}
+{ const double element={{ expression }}; delta[k].index=offset; memcpy(&delta[k].value, &element, sizeof(element)); }
+{% else -%}
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
+{% endif -%}
 {% endmacro %}
 
-{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false) -%}
+{#- Index of element `k` of a row update's row (`print.row_updates`). -#}
+{%- macro row_index(e) -%}{% for axis in e.base %}(size_t)(r{{ axis.register }}[0]-1)*{{ axis.stride }}+{% endfor %}{{ e.origin }}+k{%- endmacro %}
+
+{#- Element `k` of a row update's issued value (`print.row_updates`). -#}
+{%- macro row_expression(e, ty) -%}
+{%- if e.kind == "row" -%}r{{ e.aggregate }}[{{ row_index(e) }}]
+{%- elif e.kind == "broadcast" -%}r{{ e.register }}[0]
+{%- elif e.kind == "local" -%}l{{ e.register }}
+{%- elif e.kind == "scale" -%}({{ row_expression(e.aggregate, ty) }}*r{{ e.scalar }}[0])
+{%- else -%}{{ binary(e.operator, row_expression(e.lhs, ty), row_expression(e.rhs, ty), ty) }}{% endif -%}
+{%- endmacro %}
+
+{%- macro tensor(op, program, edit=none, consumed=false, checked_span=false, row_update=none, row_steps=[]) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% set packed = (program.integer_frame|default({}))[op.destination|string]|default(none) -%}
@@ -195,8 +211,11 @@ offset+=({{ op.origin[i] }}+rest%{{ slice.dimensions[i] }})*{{ stride }}; rest/=
 {% elif op.operation in ["project_view", "update_view"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set count = program.register_types[op.value].scalar_count if op.operation == "update_view" else ty.scalar_count -%}
+{% for item in row_steps if item.step.kind == "store" and not item.edit and not item.consumed %}{{ copy("r" ~ item.step.destination, "r" ~ item.step.aggregate) }}{% endfor -%}
 {% if op.operation == "update_view" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% if row_update %}{% for check in row_update.checks %}{{ bounds(check.index, check.extent) }}{% endfor %}{% endif -%}
 {% for axis in op.axes %}{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}{% endif %}{% endfor -%}
+{% set fused = row_expression(row_update.value, ty) if row_update else none -%}
 for (size_t k=0; k<{{ count }}; ++k) { size_t rest=k; size_t offset=0; (void)rest;
 {% for i in range(op.axes|length)|reverse -%}
 {% set axis = op.axes[i] -%}
@@ -207,10 +226,19 @@ offset+=(size_t)(r{{ axis.index }}[0]-1)*{{ stride }};
 offset+=({{ axis.span.origin }}+rest%{{ axis.span.extent }})*{{ stride }}; rest/={{ axis.span.extent }};
 {% endif -%}
 {% endfor -%}
+{% for item in row_steps -%}
+{% if item.step.kind == "local" -%}
+const double l{{ item.step.register }}={{ row_expression(item.step.value, ty) }};
+{% elif item.edit -%}
+{ const size_t offset={{ row_index(item.step.target) }}; {{ slice_edit(item.edit, none, row_expression(item.step.value, ty)) -}} }
+{% else -%}
+{{ row_expression(item.step.target, ty) }}={{ row_expression(item.step.value, ty) }};
+{% endif -%}
+{% endfor -%}
 {% if edit -%}
-{{ slice_edit(edit, op.value) -}}
+{{ slice_edit(edit, op.value, fused) -}}
 {% elif op.operation == "update_view" -%}
-{{ dst }}[offset]=r{{ op.value }}[k];
+{{ dst }}[offset]={{ fused if fused else "r" ~ op.value ~ "[k]" }};
 {% else -%}
 {{ dst }}[k]=r{{ op.aggregate }}[offset];
 {% endif -%}

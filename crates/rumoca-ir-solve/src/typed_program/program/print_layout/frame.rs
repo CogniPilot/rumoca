@@ -57,28 +57,6 @@ impl SolveRegionField {
         }
     }
 
-    /// The region at serialized path `place` (the fields from the operation
-    /// to the region, without the region's own `body`), if any.
-    fn at(place: &[String]) -> Option<Self> {
-        let arm = |index: &str| index.parse::<u32>().ok();
-        Some(match place {
-            [field] => match field.as_str() {
-                "if_true" => Self::IfTrue,
-                "otherwise" => Self::Otherwise,
-                "body" => Self::Body,
-                "transition" => Self::Transition,
-                "continuation" => Self::Continuation,
-                _ => return None,
-            },
-            [arms, index, part] if arms == "else_ifs" => match part.as_str() {
-                "guard" => Self::ElseIfGuard(arm(index)?),
-                "body" => Self::ElseIfBody(arm(index)?),
-                _ => return None,
-            },
-            _ => return None,
-        })
-    }
-
     /// The identifier-safe token the field serializes as.
     #[must_use]
     pub fn token(self) -> String {
@@ -193,12 +171,11 @@ impl TypedProgram {
     ///
     /// # Errors
     ///
-    /// When a form the decision reads does not serialize, or a nested
-    /// program sits where no region is known. It surfaces as the printer's
-    /// error, never as a silently different decision.
+    /// When a program's print layout cannot be built, or an operation holds
+    /// regions a frame cannot name. It surfaces as the printer's error, never
+    /// as a silently different decision.
     pub fn frame_layout(&self) -> Result<SolveFrameLayout, String> {
-        let owner = serde_json::to_value(self).map_err(|error| format!("frame pools: {error}"))?;
-        let pools::Allocation { pools, programs } = pools::allocate(&owner)?;
+        let pools::Allocation { pools, programs } = pools::allocate(self)?;
         let members = members::of(self, &programs)?;
         Ok(SolveFrameLayout {
             pools,

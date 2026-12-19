@@ -119,31 +119,33 @@ fn replay_single_owner(
         prior,
         owner.provenance,
     )?;
-    let execution = dependency::derive_with_execution(
-        &body,
-        owner.inputs.len(),
-        owner.outputs.len(),
-        interfaces,
-    )?;
     let projections = derive_value_projections(&body, owner.inputs.len(), &owner.outputs, prior);
     let affinity = derive_affinity(&body, owner.inputs.len(), owner.outputs.len(), prior);
     let assertion_flow =
         assertion_flow::derive(&body, owner.inputs.len(), &owner.outputs, interfaces);
+    let articulated = articulated::derive(&body, &owner.inputs, &owner.outputs);
+    let quaternion = quaternion::derive(&body, &owner.inputs, &owner.outputs);
+    let body = Arc::new(body);
+    let facts = Arc::new(CallFacts::deferred(
+        Arc::clone(&body),
+        owner.inputs.len(),
+        owner.outputs.len(),
+        prior,
+    ));
     Ok(SolvePureCallOwner {
         proof_issuer: Arc::new(()),
-        articulated: articulated::derive(&body, &owner.inputs, &owner.outputs),
-        quaternion: quaternion::derive(&body, &owner.inputs, &owner.outputs),
+        articulated,
+        quaternion,
         input_coordinate,
         assertion_flow,
-        dependencies: execution.dependencies.into(),
-        execution_reads: Arc::new(execution.execution_reads),
+        facts,
         projections: projections.map(Arc::new),
         affinity: affinity.map(Arc::new),
         id: owner.id,
         identity: owner.identity,
         inputs: owner.inputs.into(),
         outputs: owner.outputs.into(),
-        body: Arc::new(body),
+        body,
         body_source: owner.body_source,
         directional,
         reverse,

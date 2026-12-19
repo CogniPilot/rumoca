@@ -70,12 +70,12 @@ pub use program::{
     SolveIntegerFrame, SolveIntegerIntervals, SolveIntegerLiteral, SolveIntegerWidth, SolveKernel,
     SolveLiteral, SolveName, SolveNameSpace, SolveOperation, SolveOutputCopy, SolvePrintFacts,
     SolvePrintPlan, SolveProgramConstructionError, SolveProgramRegion, SolvePureCallReverseOwner,
-    SolveReductionOperator, SolveRegisterFrame, SolveRegisterHome, SolveRegisterId,
-    SolveRegisterPlacement, SolveRowContraction, SolveScalarLifetime, SolveSlot, SolveSlotAccess,
-    SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass, SolveStoragePlan,
-    SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator, SolveUnaryToken,
-    TypedProgram, TypedProgramBuilder, conditional_regions, index_forms, invariant_guard,
-    promoted_concatenate_dimensions,
+    SolveRealFact, SolveRealFlow, SolveReductionOperator, SolveRegisterFrame, SolveRegisterHome,
+    SolveRegisterId, SolveRegisterPlacement, SolveRowContraction, SolveScalarLifetime, SolveSlot,
+    SolveSlotAccess, SolveSlotId, SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass,
+    SolveStoragePlan, SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator,
+    SolveUnaryToken, TypedProgram, TypedProgramBuilder, conditional_regions, index_forms,
+    invariant_guard, promoted_concatenate_dimensions,
 };
 pub use program::{
     SolveFrameCellsRequest, SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind,

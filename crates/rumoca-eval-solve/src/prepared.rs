@@ -13,7 +13,7 @@ mod capability_tests;
 mod construction;
 mod dependency;
 mod gradient_inputs;
-pub use gradient_inputs::{YGradientColumn, y_gradient_inputs};
+pub use gradient_inputs::{YGradientColumn, stored, y_gradient_inputs};
 mod isolated_value;
 #[cfg(test)]
 mod isolated_value_tests;

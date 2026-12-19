@@ -1,8 +1,8 @@
 //! The pools an owner's array registers share (`TypedProgram::frame_layout`).
 //!
-//! Spans start at offset 100: the decision counts every number an operation
-//! serializes as a register reference, a region's provenance offsets
-//! included, and these programs have fewer than 100 registers.
+//! An operation references exactly the registers its visitors name; no other
+//! number it holds (an element index, an extent, a provenance offset) extends
+//! a register's life.
 
 use super::*;
 use crate::{SolveRegionField, SolveRegionStep};
@@ -80,6 +80,31 @@ fn arrays_with_disjoint_lives_share_a_pool() {
             .all(|pool| pool.scalar_count() == 3
                 && pool.scalar() == SolveScalarType::real(profile()))
     );
+}
+
+/// An element index that equals a dead register's id does not keep that
+/// register alive: `b` dies at `c`, so `d`, read by a projection at index 1
+/// (`b`'s id), shares `b`'s pool.
+#[test]
+fn an_element_index_is_not_a_register_reference() {
+    let program = TypedProgram::construct(profile(), |builder| {
+        let (input, output) = slots(builder)?;
+        let a = builder.load(input, at(2))?;
+        let b = builder.unary(SolveUnaryOperator::Negate, a, at(3))?;
+        let c = builder.binary(SolveBinaryOperator::Add, b, b, at(4))?;
+        let d = builder.unary(SolveUnaryOperator::Negate, c, at(5))?;
+        let e = builder.project_element(d, vec![1], at(6))?;
+        let f = builder.fill(e, vec![3], at(7))?;
+        builder.store(output, f, at(8))
+    })
+    .unwrap();
+    let issued = program.frame_layout().unwrap();
+    let [owner] = issued.programs() else {
+        panic!("one program, the owner: {issued:?}");
+    };
+    let pool_of = owner.pool_of();
+    assert!(pool_of[1].is_some() && pool_of[3].is_some());
+    assert_eq!(pool_of[1], pool_of[3], "b is dead when d is written");
 }
 
 /// A value a conditional captures stays live through both arms, so no arm

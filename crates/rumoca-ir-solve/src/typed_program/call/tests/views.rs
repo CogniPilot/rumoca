@@ -67,8 +67,8 @@ fn call_interfaces_borrow_the_checked_owner_storage() {
         owner.outputs.as_ptr()
     ));
     assert!(std::ptr::eq(
-        interface.dependencies.as_ptr(),
-        owner.dependencies.as_ptr()
+        interface.facts.dependencies().as_ptr(),
+        owner.facts.dependencies().as_ptr()
     ));
     assert!(std::ptr::eq(
         interface.projections.unwrap(),
@@ -89,8 +89,8 @@ fn call_interfaces_borrow_the_checked_owner_storage() {
         owner.outputs.as_ptr()
     ));
     assert!(std::ptr::eq(
-        interface.dependencies.as_ptr(),
-        owner.dependencies.as_ptr()
+        interface.facts.dependencies().as_ptr(),
+        owner.facts.dependencies().as_ptr()
     ));
     assert!(std::ptr::eq(
         interface.projections.unwrap(),
@@ -110,7 +110,7 @@ fn shared_call_facts_retain_value_equality_after_wire_replay() {
     let site = owner.call_site();
     assert!(Arc::ptr_eq(&owner.inputs, &site.inputs));
     assert!(Arc::ptr_eq(&owner.outputs, &site.outputs));
-    assert!(Arc::ptr_eq(&owner.dependencies, &site.dependencies));
+    assert!(Arc::ptr_eq(&owner.facts, &site.facts));
     assert!(std::ptr::eq(
         owner.projections.as_deref().unwrap(),
         site.projections.as_deref().unwrap(),
@@ -174,7 +174,7 @@ fn shared_call_site_equality_preserves_owner_and_directional_interfaces() {
     let _scope = table.enter_wire_scope();
     let site = table.owners[0].call_site();
     let shared = site.clone();
-    assert!(Arc::ptr_eq(&site.dependencies, &shared.dependencies));
+    assert!(Arc::ptr_eq(&site.facts, &shared.facts));
     assert_eq!(site, shared);
     assert_ne!(site, table.owners[1].call_site());
 
@@ -189,9 +189,6 @@ fn shared_call_site_equality_preserves_owner_and_directional_interfaces() {
     assert_ne!(directional, &foreign);
     let wire = serde_json::to_value(directional).unwrap();
     let replayed: SolvePureCallDirectionalSite = serde_json::from_value(wire).unwrap();
-    assert!(Arc::ptr_eq(
-        &directional.dependencies,
-        &replayed.dependencies
-    ));
+    assert!(Arc::ptr_eq(&directional.facts, &replayed.facts));
     assert_eq!(directional, &replayed);
 }

@@ -101,6 +101,24 @@ fn own_root(homes: &[SolveRegisterHome], register: SolveRegisterId) -> Option<us
     }
 }
 
+/// The registers that read an input buffer in place: the first alias rule,
+/// which no later rule undoes into cells an update may take.
+pub(super) fn input_views(
+    slots: &[SolveSlot],
+    register_types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+) -> Vec<bool> {
+    let mut homes = vec![SolveRegisterHome::Own; register_types.len()];
+    let same_type = |register: SolveRegisterId, slot: SolveSlotId| {
+        register_types.get(register.index()) == slots.get(slot.index()).map(SolveSlot::value_type)
+    };
+    alias_read_only_loads(slots, operations, &same_type, &mut homes);
+    homes
+        .iter()
+        .map(|home| matches!(home, SolveRegisterHome::InputSlot { .. }))
+        .collect()
+}
+
 /// Only the call or region input buffer is an immutable external view.
 /// Constant slots are also read-only but live in the body's own cells, and
 /// aliasing one into a consumed update could corrupt a later load of it.

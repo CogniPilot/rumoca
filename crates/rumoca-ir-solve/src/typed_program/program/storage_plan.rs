@@ -153,7 +153,8 @@ impl SolveStoragePlan {
                 *placement = SolveRegisterPlacement::View { slot: slot.index() };
             }
         }
-        let fusion = SolveFusionPlan::of(register_types, operations, last_reads);
+        let views = aliases::input_views(slots, register_types, operations);
+        let fusion = SolveFusionPlan::of(register_types, operations, last_reads, &views);
         let aliases = SolveAliasPlan::of(slots, register_types, operations, &fusion, &[]);
         let cells = cells::frame_cell_request(
             register_types,

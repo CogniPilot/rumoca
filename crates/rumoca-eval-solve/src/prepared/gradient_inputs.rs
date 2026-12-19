@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rumoca_ir_solve::{BinaryOp, LinearOp, UnaryOp};
 
+/// Each column's value, where a block's Jacobian entries are stored values.
+pub mod stored;
+
 /// The largest input set tracked for one value or one column; a row beyond
 /// it is declined rather than carried.
 const INPUT_BOUND: usize = 64;

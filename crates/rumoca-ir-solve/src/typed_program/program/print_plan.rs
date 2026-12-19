@@ -13,6 +13,7 @@ mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
 mod region_link;
+pub(super) mod row_updates;
 mod scalar;
 mod span;
 mod tensor;
@@ -263,6 +264,8 @@ pub struct SolvePrintPlan {
     assigned_dispatches: BTreeMap<usize, region_dispatch::AssignedDispatch>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
+    #[serde(skip_serializing_if = "row_updates::RowUpdates::is_empty")]
+    row_updates: row_updates::RowUpdates,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
     /// How each structured operation's nested regions are reached.
@@ -396,6 +399,7 @@ impl SolvePrintPlan {
                 })
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
+            row_updates: storage.fusion().row_updates().clone(),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
             region_links: operations
                 .iter()
