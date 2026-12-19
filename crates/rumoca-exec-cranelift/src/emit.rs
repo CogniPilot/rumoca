@@ -856,6 +856,30 @@ const fn frame_form(kind: RowKind) -> rumoca_ir_solve::SolveFrameForm {
     }
 }
 
+/// Operations one native assignment function holds before the next segment
+/// starts a new one. Segments are independent programs that commit their
+/// targets in order, so a schedule cut between them computes the same values.
+/// One function for a whole schedule compiles on one core, and the register
+/// allocator's cost grows faster than the function: bounded slices compile
+/// together on every core.
+const ASSIGNMENT_SLICE_OPERATIONS: usize = 4096;
+
+/// How many leading segments of `rows` one native assignment function runs:
+/// at least one, at most `segment_limit`, and no segment past the one that
+/// reaches [`ASSIGNMENT_SLICE_OPERATIONS`].
+fn assignment_slice_segments<R: AsRef<[LinearOp]>>(rows: &[R], segment_limit: usize) -> usize {
+    let mut operations = 0usize;
+    let mut segments = 0usize;
+    for row in rows.iter().take(segment_limit) {
+        segments += 1;
+        operations = operations.saturating_add(row.as_ref().len());
+        if operations >= ASSIGNMENT_SLICE_OPERATIONS {
+            break;
+        }
+    }
+    segments.max(1).min(rows.len())
+}
+
 /// The first frame-stack chunk of an entry whose one native function runs
 /// `rows` as `kind`: their issued frame bounds (`frame_cells_bound`) plus
 /// the call-table reservation.
@@ -2128,24 +2152,30 @@ impl CraneliftEmitter {
         seed: Option<usize>,
     ) -> Result<Vec<FuncId>, CompileError> {
         let kind = schedule_row_kind(seed);
-        if !self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)? {
-            return self
-                .compile_assignment_slice(rows, target_y_indices, seed)
-                .map(|function| vec![function]);
-        }
-        // Expanded schedules keep each issued segment's commit boundary.
-        // A small slice keeps several segments in one native call.
-        const SEGMENTS_PER_SLICE: usize = 4;
+        let expanded = self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), kind)?;
+        // Expanded schedules keep each issued segment's commit boundary, and
+        // their source operation counts omit the native work of an expanded
+        // conditional, so few of their segments share one native call.
+        const EXPANDED_SEGMENTS_PER_SLICE: usize = 4;
+        let segment_limit = if expanded {
+            EXPANDED_SEGMENTS_PER_SLICE
+        } else {
+            usize::MAX
+        };
+        let mut remaining_rows = rows;
         let mut remaining_targets = target_y_indices;
-        let mut slices = Vec::with_capacity(rows.len().div_ceil(SEGMENTS_PER_SLICE));
-        for rows in rows.chunks(SEGMENTS_PER_SLICE) {
+        let mut slices = Vec::new();
+        while !remaining_rows.is_empty() {
+            let segments = assignment_slice_segments(remaining_rows, segment_limit);
+            let (rows, rest) = remaining_rows.split_at(segments);
             let count = rows
                 .iter()
                 .map(|row| ScalarProgramBlock::program_output_count(row.as_ref()))
                 .sum();
-            let (targets, remaining) = remaining_targets.split_at(count);
+            let (targets, rest_targets) = remaining_targets.split_at(count);
             slices.push(self.compile_assignment_slice(rows, targets, seed)?);
-            remaining_targets = remaining;
+            remaining_rows = rest;
+            remaining_targets = rest_targets;
         }
         Ok(slices)
     }

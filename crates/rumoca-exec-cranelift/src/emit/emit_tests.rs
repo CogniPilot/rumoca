@@ -1204,3 +1204,60 @@ fn every_emitted_call_declares_its_callee_through_the_far_call_helper() {
         "direct callee declarations: {offenders:?}"
     );
 }
+
+/// A slice ends with the segment that reaches the operation bound, never
+/// inside a segment, and never holds more segments than its limit.
+#[test]
+fn assignment_slices_end_on_the_segment_that_reaches_the_operation_bound() {
+    let segment = |operations: usize| vec![LinearOp::Const { dst: 0, value: 0.0 }; operations];
+    let bound = ASSIGNMENT_SLICE_OPERATIONS;
+    let rows = [
+        segment(bound - 1),
+        segment(1),
+        segment(1),
+        segment(2 * bound),
+    ];
+    assert_eq!(assignment_slice_segments(&rows, usize::MAX), 2);
+    assert_eq!(assignment_slice_segments(&rows[2..], usize::MAX), 2);
+    assert_eq!(assignment_slice_segments(&rows[3..], usize::MAX), 1);
+    assert_eq!(assignment_slice_segments(&rows, 1), 1);
+    let small = [segment(1), segment(1), segment(1)];
+    assert_eq!(assignment_slice_segments(&small, usize::MAX), 3);
+    assert_eq!(assignment_slice_segments(&small, 2), 2);
+}
+
+/// A schedule past the operation bound compiles as several native functions,
+/// and each segment still reads what the segments before it committed, also
+/// across a cut.
+#[test]
+fn a_long_assignment_schedule_is_cut_between_segments_and_keeps_commit_order() {
+    const SEGMENT_OPERATIONS: usize = 4;
+    let segments = 2 * ASSIGNMENT_SLICE_OPERATIONS / SEGMENT_OPERATIONS + 10;
+    let rows = (0..segments)
+        .map(|segment| {
+            vec![
+                LinearOp::LoadY {
+                    dst: 0,
+                    index: segment,
+                },
+                LinearOp::Const { dst: 1, value: 1.0 },
+                LinearOp::Binary {
+                    dst: 2,
+                    op: BinaryOp::Add,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ]
+        })
+        .collect::<Vec<_>>();
+    let targets = (1..=segments).collect::<Vec<_>>();
+    let compiled = compile_assignment_schedule(&rows, &targets).unwrap();
+    assert_eq!(compiled.slices.len(), 3);
+    let mut y = vec![f64::NAN; segments + 1];
+    y[0] = 5.0;
+    compiled.call(&mut y, &[], 0.0).unwrap();
+    for (index, value) in y.iter().enumerate() {
+        assert_eq!(*value, 5.0 + index as f64, "y[{index}]");
+    }
+}
