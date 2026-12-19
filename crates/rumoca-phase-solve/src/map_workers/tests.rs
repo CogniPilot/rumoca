@@ -324,3 +324,63 @@ fn binds_only_a_sole_call_consumer_with_the_complete_point_count() {
             .is_none()
     );
 }
+
+/// `y[i] := 2 * y[i]` over `i` in `1..=4`, a fold whose passes each write
+/// their own element of the carry.
+fn doubling_fold_table() -> SolvePureCallTable {
+    let source = Span::from_offsets(SourceId::from_source_name("fold.mo"), 1, 2);
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let data = SolveValueType::tensor(SolveScalarType::real(profile), vec![4]).unwrap();
+    let mut table = SolvePureCallTable::builder(profile);
+    table
+        .add_owner(
+            identity(1),
+            vec![data.clone()],
+            vec![SolvePureCallOutput::result(data)],
+            source,
+            |builder, inputs, outputs| {
+                let y = builder.load(inputs[0], source)?;
+                let domain = StructuredIndexDomain {
+                    binders: vec![StructuredIndexBinder {
+                        provenance: IndexBinderProvenance::Generated,
+                        id: 0,
+                        display_name: "i".into(),
+                        lower: 1,
+                        upper: 4,
+                        step: 1,
+                    }],
+                };
+                let doubled = builder.fold(
+                    domain,
+                    &[y],
+                    &[],
+                    source,
+                    |pass, carried, _, binders, out| {
+                        let y = pass.load(carried[0], source)?;
+                        let i = pass.load(binders[0], source)?;
+                        let own = pass.project_element_dynamic(y, &[i], source)?;
+                        let twice = pass.binary(SolveBinaryOperator::Add, own, own, source)?;
+                        let next = pass.update_element(y, twice, &[i], source)?;
+                        pass.store(out[0], next, source)
+                    },
+                )?;
+                builder.store(outputs[0], doubled[0], source)
+            },
+        )
+        .unwrap();
+    table.finish()
+}
+
+#[test]
+fn a_fold_writing_its_own_elements_runs_on_infallible_workers() {
+    let table = doubling_fold_table();
+    let proofs = prove_fold_workers(&table, &SolveTargetProfile::current_dense_host());
+    let [fold] = &proofs[..] else {
+        panic!("the fold is proven: {} proofs", proofs.len());
+    };
+    assert_eq!(fold.passes(), 4);
+    // y[i] with i in 1..=4 is inside y's extent, so no pass can fail.
+    assert_eq!(fold.completion(), SolveMapCompletion::Infallible);
+    assert!(!fold.nested());
+}

@@ -510,7 +510,11 @@ fn emit_without_retention(mode: FoldMode) -> String {
         .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
         .unwrap();
     match mode {
-        FoldMode::Counted => assert!(body.print_plan().has_fold_limit(fold)),
+        FoldMode::Counted => {
+            // The limit counts the binder, not a cursor the pass advances.
+            assert!(body.print_plan().has_fold_limit(fold));
+            assert!(!body.print_plan().has_cursor_limit(fold));
+        }
         FoldMode::Edited => assert!(body.print_plan().has_fold_edit(fold)),
         FoldMode::Retained | FoldMode::RetainedPair => unreachable!(),
     }

@@ -114,8 +114,9 @@ fn a_loop_writing_its_own_rows_runs_on_independent_workers() {
     let table = &lowered.model().pure_calls;
     let proofs = prove_fold_workers(table, &SolveTargetProfile::current_dense_host());
     // The row loop over i and the column loop over j inside it.
+    let summary = census(&proofs);
     let [inner, outer] = sorted(&proofs)[..] else {
-        panic!("both loops are proven: {}", census(&proofs));
+        panic!("both loops are proven: {summary}");
     };
     assert_eq!((inner.passes(), outer.passes()), (4, 4));
     // The column loop's element subscripts are proven inside their extents,
@@ -126,8 +127,8 @@ fn a_loop_writing_its_own_rows_runs_on_independent_workers() {
     assert_eq!(outer.completion(), SolveMapCompletion::OrderedFault);
     // A column pass calls `weight`, whose body (two products, two sums, a
     // square root) counts in the estimate, and a row pass runs four columns.
-    assert!(inner.work() >= 4 * 5, "{}", census(&proofs));
-    assert!(outer.work() >= 4 * inner.work(), "{}", census(&proofs));
+    assert!(inner.work() >= 4 * 5, "{summary}");
+    assert!(outer.work() >= 4 * inner.work(), "{summary}");
     // The column fold runs within each row pass, on that pass's worker.
     assert_eq!((inner.nested(), outer.nested()), (true, false));
 }
@@ -140,8 +141,9 @@ fn a_gather_through_a_runtime_index_completes_in_pass_order() {
         &lowered.model().pure_calls,
         &SolveTargetProfile::current_dense_host(),
     );
+    let summary = census(&proofs);
     let [gather] = sorted(&proofs)[..] else {
-        panic!("the gather is proven: {}", census(&proofs));
+        panic!("the gather is proven: {summary}");
     };
     // x[index[i]] can fail at any pass; the lowest failing pass reports.
     assert_eq!(gather.completion(), SolveMapCompletion::OrderedFault);
@@ -190,8 +192,9 @@ fn a_host_target_forks_the_outermost_fold_whose_work_reaches_its_threshold() {
     let lowered = lowered(&compiled);
     let table = &lowered.model().pure_calls;
     let proofs = prove_fold_workers(table, &SolveTargetProfile::current_dense_host());
+    let summary = census(&proofs);
     let [inner, outer] = sorted(&proofs)[..] else {
-        panic!("both loops are proven: {}", census(&proofs));
+        panic!("both loops are proven: {summary}");
     };
     let forked = |min_fork_work| {
         host_forks(table, &host(min_fork_work))
@@ -215,9 +218,10 @@ fn a_fold_that_cannot_fork_leaves_the_fold_in_its_pass_free_to() {
     let lowered = lowered(&compiled);
     let table = &lowered.model().pure_calls;
     let proofs = prove_fold_workers(table, &SolveTargetProfile::current_dense_host());
+    let summary = census(&proofs);
     let passes: Vec<_> = sorted(&proofs).iter().map(|proof| proof.passes()).collect();
     // The row loop over (i, k) and the column loop within each of its passes.
-    assert_eq!(passes, vec![64, 4], "{}", census(&proofs));
+    assert_eq!(passes, vec![64, 4], "{summary}");
     // The row loop has two binders, so it is not printed as one forked loop;
     // the column loop within it forks instead.
     let forks = host_forks(table, &host(Some(1)));
