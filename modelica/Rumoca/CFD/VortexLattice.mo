@@ -101,48 +101,23 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     end for;
   end streamline;
 
-  function solveCirculation "Pivoted elimination of the normal-velocity constraints"
+  function solveCirculation "Circulation from the normal-velocity constraints by Rumoca.LinearAlgebra.solve; zero when a pivot is no larger than 1e-8"
     input Real coefficients[:,:];
     input Real rhs[size(coefficients,1)];
     output Real gamma[size(coefficients,1)];
   protected
-    Real system[size(coefficients,1),size(coefficients,1)],residual[size(coefficients,1)];
-    Real swapRow[size(coefficients,1)],swap,scale;
-    Integer pivot,row;
+    Real solution[size(coefficients,1),1];
+    Real column[size(coefficients,1),1];
+    Boolean accepted;
   algorithm
-    system:=coefficients;
-    residual:=rhs;
-    gamma:=zeros(size(coefficients,1));
-    for column in 1:size(coefficients,1) loop
-      pivot:=column;
-      for candidate in 1:size(coefficients,1) loop
-        if candidate>column and abs(system[candidate,column])>abs(system[pivot,column]) then
-          pivot:=candidate;
-        end if;
-      end for;
-      if abs(system[pivot,column])<1e-8 then
-        return;
-      end if;
-      if pivot<>column then
-        swapRow:=system[column,:];
-        system[column,:]:=system[pivot,:];
-        system[pivot,:]:=swapRow;
-        swap:=residual[column];
-        residual[column]:=residual[pivot];
-        residual[pivot]:=swap;
-      end if;
-      for lower in 1:size(coefficients,1) loop
-        if lower>column then
-          scale:=system[lower,column]/system[column,column];
-          system[lower,:]:=system[lower,:]-scale*system[column,:];
-          residual[lower]:=residual[lower]-scale*residual[column];
-        end if;
-      end for;
+    for i in 1:size(coefficients,1) loop
+      column[i,1] := rhs[i];
     end for;
-    for reverse in 1:size(coefficients,1) loop
-      row:=size(coefficients,1)+1-reverse;
-      gamma[row]:=(residual[row]-system[row,:]*gamma)/system[row,row];
-    end for;
+    (solution, accepted) := Rumoca.LinearAlgebra.solve(coefficients, column, 1e-8);
+    gamma := zeros(size(coefficients,1));
+    if accepted then
+      gamma := solution[:,1];
+    end if;
   end solveCirculation;
 
   function solve "Solve interacting lifting surfaces against their mutual induced velocities"
