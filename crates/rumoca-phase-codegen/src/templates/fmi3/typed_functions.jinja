@@ -187,7 +187,7 @@ for (; b0[0]<=fold_count; ++b0[0]) {
 for (; {% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(limit.end) }} && b0[0] {{ tests[limit.comparison] }} fold_bound; b0[0] += {{ integer(binder.step) }}) {
 {% endif -%}
 {% endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, roots=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, roots=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none, row_update=none, row_steps=[]) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -415,7 +415,7 @@ size_t map_point=0;
 {% else -%}
 {% if op.destination is undefined %}{{ fail("unsupported-feature:fmi.c.pure-call: " ~ op.operation) }}{% endif -%}
 {% set consumed = bound_update or op.destination in direct_registers or (op.aggregate is defined and roots[op.destination]|default(op.destination) == roots[op.aggregate]|default(op.aggregate)) -%}
-{{ tensor(op, program, edit, consumed, checked_span) -}}
+{{ tensor(op, program, edit, consumed, checked_span, row_update, row_steps) -}}
 {% endif -%}
 {% endmacro %}
 
@@ -490,6 +490,11 @@ size_t map_point=0;
 {% set row_registers = products.omitted_registers|default([]) -%}
 {% set row_operations = products.omitted_operations|default([]) -%}
 {% set row_kernels = products.kernels|default({}) -%}
+{% set fused_rows = program.print.row_updates|default({}) -%}
+{% set row_updates = fused_rows.kernels|default({}) -%}
+{% set row_update_operations = fused_rows.omitted_operations|default([]) -%}
+{#- Updates whose destination is bound to its aggregate's cells. -#}
+{% set bound_ordinals = carry_updates + ([bound_seed] if bound_seed is not none else []) + (bound_updates.consumed if bound_updates else []) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set roots = [] if carries else program.storage.register_roots|default([]) -%}
 {% set frame = program.storage.host_workspace if workspace else none -%}
@@ -637,7 +642,7 @@ const {{ ctype(ty, width) }}* r{{ id }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination|string in static_fills or op.destination in omitted_fill_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
+{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or loop.index0 in row_update_operations or loop.index0 in selection_groups.followers|default([]) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals or op.destination|string in static_fills or op.destination in omitted_fill_inputs)) %}{% elif loop.index0|string in selection_groups.starts|default({}) -%}
 {% set group = selection_groups.starts[loop.index0|string] -%}
 if (r{{ group.condition }}[0]) {
 {% for result in group.copies %}{{ copy("r" ~ result.destination, "r" ~ result.if_true) }}{% endfor -%}
@@ -663,12 +668,22 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
 {% set ordinal = loop.index0 -%}
+{#- An earlier update of a fused row loop is printed as its own update would be. -#}
+{% set row_update = row_updates[ordinal|string]|default(none) -%}
+{% set row_steps = namespace(items=[]) -%}
+{% for step in (row_update.steps|default([]) if row_update else []) -%}
+{% if step.kind == "store" -%}
+{% set row_steps.items = row_steps.items + [{"step": step, "edit": patches.writes|selectattr("producer", "equalto", step.update)|first|default(none), "consumed": step.update in bound_ordinals or step.destination in patches.direct_registers or roots[step.destination]|default(step.destination) == roots[step.aggregate]|default(step.aggregate)}] -%}
+{% else -%}
+{% set row_steps.items = row_steps.items + [{"step": step}] -%}
+{% endif -%}
+{% endfor -%}
 {% set route = retention.branch if retention and retention.branch and retention.branch.operation == ordinal else none -%}
 {% set keep = retained_folds[ordinal|string]|default(none) -%}
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal == bound_seed or ordinal in carry_updates or (bound_updates and ordinal in bound_updates.consumed), abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none)) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal in bound_ordinals, abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none), row_update=row_update, row_steps=row_steps.items) -}}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}

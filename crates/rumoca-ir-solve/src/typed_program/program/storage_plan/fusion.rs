@@ -17,6 +17,7 @@
 
 use serde::Serialize;
 
+use super::super::print_plan::row_updates::RowUpdates;
 use super::super::{
     SolveBinaryOperator, SolveConversionOperator, SolveOperation, SolveProgramRegion,
     SolveRegisterId, SolveSpannedOperation, SolveUnaryOperator, SolveValueType,
@@ -43,13 +44,18 @@ pub struct SolveFusedRegister {
 pub struct SolveFusionPlan {
     fused: Box<[Option<SolveFusedRegister>]>,
     last_reads: Box<[Option<usize>]>,
+    /// Row updates the print plan issues as one per-element expression.
+    #[serde(skip)]
+    row_updates: RowUpdates,
 }
 
 impl SolveFusionPlan {
+    /// `views` marks the registers that read an input buffer in place.
     pub(super) fn of(
         register_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         last_reads: &[Option<usize>],
+        views: &[bool],
     ) -> Self {
         let flow = Flow::of(register_types.len(), operations);
         let shapes = operations
@@ -96,9 +102,17 @@ impl SolveFusionPlan {
                 point: materialized[index],
             });
         }
+        // A row update evaluates its omitted operations inside its own loop.
+        let row_updates = RowUpdates::of(register_types, operations, views);
+        for (register, update) in row_updates.reads() {
+            if let Some(last) = last_reads.get_mut(register.index()) {
+                *last = Some(last.map_or(update, |last| last.max(update)));
+            }
+        }
         Self {
             fused: fused.into_boxed_slice(),
             last_reads: last_reads.into_boxed_slice(),
+            row_updates,
         }
     }
 
@@ -113,6 +127,10 @@ impl SolveFusionPlan {
     #[must_use]
     pub fn last_reads(&self) -> &[Option<usize>] {
         &self.last_reads
+    }
+
+    pub(in crate::typed_program::program) fn row_updates(&self) -> &RowUpdates {
+        &self.row_updates
     }
 }
 
