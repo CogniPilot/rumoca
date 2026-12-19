@@ -488,21 +488,24 @@ fn locate(
     let mut z_high = *z1;
     let tolerance = interval_roundoff(step.t0, step.t1 - step.t0).min(step.t1 - step.t0);
     let mut bracket = RootBracket::open(step.t0, step.t1, tolerance, MINMAX_SLACK);
+    let mut follows = [true; INDICATOR_SLOTS];
     for _ in 0..budget {
         if bracket.is_located() {
             break;
         }
-        let mut least = 1.0_f64;
-        for k in 0..INDICATORS {
-            if entered(&z_high, k) {
-                least = least.min(bracket.crossing_fraction(z_low[k], z_high[k]));
-            }
-        }
+        let least = bracket.least_crossing(
+            (0..INDICATORS)
+                .filter(|&k| entered(&z_high, k))
+                .map(|k| (z_low[k], z_high[k], follows[k])),
+        );
         let Some(trial) = bracket.trial(least) else {
             break;
         };
         let z = evaluate(trial)?;
         let hit = (0..INDICATORS).any(|k| entered(&z, k));
+        for k in 0..INDICATORS {
+            follows[k] = bracket.follows_chord(trial, z_low[k], z_high[k], z[k]);
+        }
         bracket.narrow(trial, hit);
         if hit {
             z_high = z;
@@ -1650,9 +1653,51 @@ impl RootBracket {
         }
     }
 
-    /// The next coordinate to evaluate, from the least
-    /// [`crossing_fraction`](Self::crossing_fraction) over the indicators that
-    /// have entered their new domain at `high`.
+    /// Whether an indicator moved at `trial` as the chord through its end
+    /// values `at_low` and `at_high` said it would: from each end, by at
+    /// least a quarter of the chord's change over that distance.
+    ///
+    /// An indicator that crosses smoothly does, the more closely the
+    /// narrower the bracket. One that steps between two levels holds an end
+    /// value at every trial, so its chord says nothing about where it
+    /// crosses and its [`crossing_fraction`](Self::crossing_fraction) should
+    /// not choose the next trial.
+    #[must_use]
+    pub fn follows_chord(&self, trial: f64, at_low: f64, at_high: f64, value: f64) -> bool {
+        let fraction = (trial - self.low) / (self.high - self.low);
+        let change = at_high - at_low;
+        (value - at_low).abs() >= 0.25 * (fraction * change).abs()
+            && (value - at_high).abs() >= 0.25 * ((1.0 - fraction) * change).abs()
+    }
+
+    /// The crossing fraction the next trial is taken from, over the
+    /// indicators that have entered their new domain at `high`, each given as
+    /// its values at the two ends and whether it followed its chord at the
+    /// last trial ([`follows_chord`](Self::follows_chord)).
+    ///
+    /// It is the least [`crossing_fraction`](Self::crossing_fraction) of
+    /// those that followed, or of all of them when none did; `1.0` when no
+    /// indicator has entered.
+    #[must_use]
+    pub fn least_crossing(&self, entered: impl IntoIterator<Item = (f64, f64, bool)>) -> f64 {
+        let (mut least, mut least_following) = (1.0_f64, 2.0_f64);
+        for (at_low, at_high, follows) in entered {
+            let fraction = self.crossing_fraction(at_low, at_high);
+            least = least.min(fraction);
+            if follows {
+                least_following = least_following.min(fraction);
+            }
+        }
+        if least_following <= 1.0 {
+            least_following
+        } else {
+            least
+        }
+    }
+
+    /// The next coordinate to evaluate, from the
+    /// [`least_crossing`](Self::least_crossing) of the indicators that have
+    /// entered their new domain at `high`.
     ///
     /// The secant point is kept half a tolerance inside each end, so a bracket
     /// whose crossing lies within that distance of an end is located by the

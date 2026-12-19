@@ -1294,6 +1294,13 @@ static double rmc_root_fraction(const RmcRootBracket* b, double at_low, double a
     double sum = low + high;
     return sum > 0.0 && isfinite(sum) ? low / sum : 0.5;
 }
+/* RootBracket::follows_chord. */
+static bool rmc_root_follows(const RmcRootBracket* b, double trial, double at_low, double at_high, double value) {
+    double fraction = (trial - b->low) / (b->high - b->low);
+    double change = at_high - at_low;
+    return fabs(value - at_low) >= 0.25 * fabs(fraction * change)
+        && fabs(value - at_high) >= 0.25 * fabs((1.0 - fraction) * change);
+}
 /* RootBracket::trial. */
 static bool rmc_root_trial(const RmcRootBracket* b, double least, double* trial) {
     double width = b->high - b->low;
@@ -1390,16 +1397,25 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
     RmcRootBracket bracket = rmc_root_open(0.0, h, rmc_location_tolerance(t, h));
 {%- endif %}
     bool exhausted = true;
+    bool follows[{{ [fmi.event_indicator_roots|length, 1]|max }}];
+    for (size_t k = 0; k != sizeof(follows) / sizeof(follows[0]); ++k) follows[k] = true;
     for (size_t iter = 0; iter < {{ plan.refinement_iteration_cap }}; ++iter) {
-        double least = 1.0, trial = 0.0;
+        /* RootBracket::least_crossing. */
+        double least = 1.0, least_following = 2.0, trial = 0.0;
         if (rmc_root_located(&bracket)) { exhausted = false; break; }
         for (size_t k = 0; k != RMC_EVENT_INDICATORS; ++k) {
-            if (m->rmc_domain[k] != (z_high[k] > 0.0)) least = fmin(least, rmc_root_fraction(&bracket, z_low[k], z_high[k]));
+            if (m->rmc_domain[k] != (z_high[k] > 0.0)) {
+                double fraction = rmc_root_fraction(&bracket, z_low[k], z_high[k]);
+                least = fmin(least, fraction);
+                if (follows[k]) least_following = fmin(least_following, fraction);
+            }
         }
+        if (least_following <= 1.0) least = least_following;
         /* No representable coordinate strictly inside the bracket. */
         if (!rmc_root_trial(&bracket, least, &trial)) { exhausted = false; break; }
         memcpy(m->y, y0, sizeof(m->y));
         if ({{ integrate }}(m, t, trial, {{ "false" if reuse_history else "true" }}) != {{ prefix }}OK || rmc_domains_changed(m, z, &changed{% if share_endpoint %}, true{% endif %}) != {{ prefix }}OK) return {{ prefix }}Error;
+        for (size_t k = 0; k != RMC_EVENT_INDICATORS; ++k) follows[k] = rmc_root_follows(&bracket, trial, z_low[k], z_high[k], z[k]);
         rmc_root_narrow(&bracket, trial, changed);
         memcpy(changed ? z_high : z_low, z, sizeof(z));
     }
