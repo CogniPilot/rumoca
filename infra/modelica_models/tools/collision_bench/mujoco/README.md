@@ -30,7 +30,7 @@ occur outside the timer. This measures primitive narrow-phase queries.
 ## Mechanical step parity
 
 `DampedContactProbe` compares a single 5 ms mechanical step with the official
-MuJoCo 3.11.0 WebAssembly runtime. It uses a sphere and plane, one slide joint,
+MuJoCo 4.1.0 WebAssembly runtime. It uses a sphere and plane, one slide joint,
 implicit joint damping, armature, and a single frictionless contact. Each case
 gives both implementations the same state and compares the normal force and
 the next position and velocity.
@@ -44,7 +44,7 @@ MuJoCo. A complete MicroDuck comparison also requires matching articulated
 state updates, collision and constraint assembly, joint limits and the controller.
 
 Build the fixture from the Rumoca repository root, then run it with an
-installed `@mujoco/mujoco` 3.11.0 package, a MicroDuck Web checkout that
+installed `@mujoco/mujoco` 4.1.0 package, a MicroDuck Web checkout that
 provides `buildFmu` and `openFmuSession`, and `@bytecodealliance/jco-transpile`.
 The comparison was developed against MicroDuck Web revision
 `f567b8c452d5c759436a568ffad5632dc1046916` and jco-transpile 0.23.0.
@@ -422,7 +422,7 @@ Add `--paired-mujoco=/tmp/pollen.mjb` to the closed-loop benchmark and use
 `MicroDuckPrimalStepProbe.fmu` as the final step archive. It is built with
 the same command as `ArticulatedStepProbe.fmu`, using
 `MicroDuckPrimalStepProbe.mo` as the source.
-The host loads the exact compiled arena model in MuJoCo 3.11.0, resets
+The host loads the exact compiled arena model in MuJoCo 4.1.0, resets
 both engines to the same recorded initial state, and runs the same
 Modelica observation function and ONNX controller for either engine.
 Both do four 5 ms Euler substeps per policy update with dense Newton,
@@ -655,7 +655,10 @@ on the authored grade, the visible seam, and the footbridge and outside edges.
 Build the Ocean FMI 3 LS Wasm hull sidecar from the
 [pinned Pollen Robotics MicroDuck browser simulator](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3).
 Use the reference capture from the MicroDuck benchmark workflow or capture
-the same revision locally. With the pinned simulator running at `POLLEN_URL`
+the same revision locally. Build the simulator on MuJoCo 4.1.0, as the
+workflow does (`npm install --no-save @mujoco/mujoco@4.1.0` after `npm ci`):
+a model binary loads only in the MuJoCo release that wrote it, and the paired
+runtime is 4.1.0. With the pinned simulator running at `POLLEN_URL`
 and Playwright on `NODE_PATH`, run these commands from this directory.
 
 ```sh
@@ -759,7 +762,7 @@ taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
 ```
 
 Supply the captured 14-hinge Pollen MJB from the workflow above.
-Use Playwright and Chromium, MuJoCo Wasm 3.11.0, Node 24, jco-transpile 0.23.0,
+Use Playwright and Chromium, MuJoCo Wasm 4.1.0, Node 24, jco-transpile 0.23.0,
 and the ONNX Runtime Web 1.31.1 directory containing `ort.js` and the SIMD WASM
 files. The script verifies the pinned ONNX hash. The boardwalk asset used for
 the reported run has SHA-256
@@ -885,7 +888,7 @@ node check-ocean-joint-limits.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE MUJOCO_DIR 
 
 `MicroDuckSolidPlankManifoldProbe.mo` checks the finite hull–hull geometry in
 isolation. Compile it as an FMI 3 LS Wasm component. Use the paired boardwalk
-benchmark's 15-hinge deck-only `boardwalk.mjb` and pinned MuJoCo 3.11 WASM.
+benchmark's 15-hinge deck-only `boardwalk.mjb` and pinned MuJoCo 4.1 WASM.
 The check replays both feet against two adjacent planks over 101 consecutive
 states and six additional placements, including the seam, edge, and air.
 It requires matching contact counts, ordered witness positions, signed gaps,
