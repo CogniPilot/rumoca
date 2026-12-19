@@ -9,6 +9,7 @@
 use super::assertion_flow::CheckedAssertionFlow;
 use super::dependency::{self, SolveCallDependency};
 use super::execution_reads::ExecutionReads;
+use super::facts::{CallFacts, FactsRef};
 use super::{
     SolvePureCallIdentity, SolvePureCallInterface, SolvePureCallOutput, SolvePureCallOutputKind,
     SolvePureCallOwner, SolvePureCallOwnerId, SolvePureCallTableView, next_owner_id,
@@ -145,8 +146,10 @@ impl PendingOwner {
             state_outputs: &[],
             runtime_tensor_inputs: &[],
             runtime_tensor_results: &[],
-            dependencies: &self.dependencies,
-            execution_reads: &self.execution_reads,
+            facts: FactsRef::Held {
+                dependencies: &self.dependencies,
+                execution_reads: &self.execution_reads,
+            },
             projections: None,
             affinity: None,
             assertion_flow: Some(&self.assertion_flow),
@@ -262,8 +265,10 @@ pub(super) fn construct_group(
             quaternion: None,
             input_coordinate,
             assertion_flow: Some(pending.assertion_flow),
-            dependencies: Arc::from(pending.dependencies),
-            execution_reads: Arc::new(pending.execution_reads),
+            facts: Arc::new(CallFacts::derived(dependency::Execution {
+                dependencies: pending.dependencies,
+                execution_reads: pending.execution_reads,
+            })),
             projections: None,
             affinity: None,
             id: pending.id,
