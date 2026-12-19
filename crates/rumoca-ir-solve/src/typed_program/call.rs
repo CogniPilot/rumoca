@@ -108,6 +108,7 @@ impl SolvePureCallInputCoordinate {
     }
 }
 
+use super::program::SolvePureCallReverseOwner;
 use super::program::{
     ProgramAssignedState, ProgramSlot, SolveOperation, SolveProgramConstructionError,
     SolveSlotAccess, SolveStorageClass, TypedProgram, TypedProgramBuilder,
@@ -339,6 +340,8 @@ pub struct SolvePureCallOwner {
     body_source: Option<SolvePureCallOwnerId>,
     #[serde(skip)]
     directional: Option<SolvePureCallDirectionalOwner>,
+    #[serde(skip)]
+    reverse: Option<SolvePureCallReverseOwner>,
     provenance: Span,
 }
 
@@ -770,6 +773,13 @@ impl SolvePureCallOwner {
     #[must_use]
     pub const fn directional(&self) -> Option<&SolvePureCallDirectionalOwner> {
         self.directional.as_ref()
+    }
+
+    /// The checked reverse (adjoint) form, when every operation of the body
+    /// has a reverse rule.
+    #[must_use]
+    pub const fn reverse(&self) -> Option<&SolvePureCallReverseOwner> {
+        self.reverse.as_ref()
     }
 
     #[must_use]
@@ -1280,6 +1290,13 @@ impl SolvePureCallTableBuilder {
             &self.owners,
             provenance,
         )?;
+        let reverse = derive_reverse_form(
+            self.forms,
+            &body,
+            (&inputs, &outputs),
+            &self.owners,
+            provenance,
+        )?;
         let projections = derive_value_projections(&body, inputs.len(), &outputs, &self.owners);
         let affinity = derive_affinity(&body, inputs.len(), outputs.len(), &self.owners);
         let assertion_flow = assertion_flow::derive(&body, inputs.len(), &outputs, interfaces);
@@ -1307,6 +1324,7 @@ impl SolvePureCallTableBuilder {
             body,
             body_source: source.declaration.is_some().then_some(id),
             directional,
+            reverse,
             provenance,
         });
         Ok(id)
@@ -1546,6 +1564,26 @@ fn validate_owner_body(
         return Err(SolveProgramConstructionError::IncompleteCallOutput { provenance });
     }
     SolvePureCallInputCoordinate::construct(inputs, outputs, provenance)
+}
+
+/// An owner's reverse form in `forms`: like the directional form, derived
+/// against the owners before it, or none for a primal table.
+fn derive_reverse_form(
+    forms: SolvePureCallForms,
+    body: &TypedProgram,
+    (inputs, outputs): (&[SolveValueType], &[SolvePureCallOutput]),
+    prior: &[SolvePureCallOwner],
+    provenance: Span,
+) -> Result<Option<SolvePureCallReverseOwner>, SolveProgramConstructionError> {
+    match forms {
+        SolvePureCallForms::Primal => Ok(None),
+        SolvePureCallForms::PrimalAndDirectional => body.derive_reverse_owner(
+            inputs,
+            outputs,
+            SolvePureCallTableView::directional(prior),
+            provenance,
+        ),
+    }
 }
 
 /// An owner's directional form in `forms`: derived against the directional

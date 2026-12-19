@@ -175,6 +175,21 @@ fn require_member_results(
     Ok(())
 }
 
+/// The largest member frame of `bodies`, in cells, once the profile's depth
+/// limit of such frames is shown to fit its frame-cell budget.
+fn require_frame_bound(
+    profile: SolveRecursionProfile,
+    bodies: &[TypedProgram],
+    provenance: Span,
+) -> Result<u64, SolveProgramConstructionError> {
+    let frame_cells = bodies.iter().map(program_cells).max().unwrap_or(0);
+    let stack_cells = u64::from(profile.depth_limit()).checked_mul(frame_cells);
+    if stack_cells.is_none_or(|cells| cells > profile.frame_cell_budget()) {
+        return Err(SolveProgramConstructionError::RecursionFrameBound { provenance });
+    }
+    Ok(frame_cells)
+}
+
 /// Construct one group after `owners`, building member `i`'s body with
 /// `body(i, ids, view)`. Shared by the table builder and wire replay.
 pub(super) fn construct_group(
@@ -247,11 +262,7 @@ pub(super) fn construct_group(
         })
         .collect::<Result<Vec<_>, _>>()?;
     least_dependencies(owners, &mut pending, &bodies)?;
-    let frame_cells = bodies.iter().map(program_cells).max().unwrap_or(0);
-    let stack_cells = u64::from(profile.depth_limit()).checked_mul(frame_cells);
-    if stack_cells.is_none_or(|cells| cells > profile.frame_cell_budget()) {
-        return Err(SolveProgramConstructionError::RecursionFrameBound { provenance });
-    }
+    let frame_cells = require_frame_bound(profile, &bodies, provenance)?;
     let start = ids[0].index();
     for (((pending, member), body), input_coordinate) in pending
         .into_iter()
@@ -278,6 +289,7 @@ pub(super) fn construct_group(
             body: Arc::new(body),
             body_source: None,
             directional: None,
+            reverse: None,
             provenance: member.provenance,
         });
     }

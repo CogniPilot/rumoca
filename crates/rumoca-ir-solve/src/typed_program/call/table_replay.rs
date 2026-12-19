@@ -112,6 +112,13 @@ fn replay_single_owner(
         prior,
         owner.provenance,
     )?;
+    let reverse = derive_reverse_form(
+        forms,
+        &body,
+        (&owner.inputs, &owner.outputs),
+        prior,
+        owner.provenance,
+    )?;
     let projections = derive_value_projections(&body, owner.inputs.len(), &owner.outputs, prior);
     let affinity = derive_affinity(&body, owner.inputs.len(), owner.outputs.len(), prior);
     let assertion_flow =
@@ -141,6 +148,7 @@ fn replay_single_owner(
         body,
         body_source: owner.body_source,
         directional,
+        reverse,
         provenance: owner.provenance,
     })
 }
