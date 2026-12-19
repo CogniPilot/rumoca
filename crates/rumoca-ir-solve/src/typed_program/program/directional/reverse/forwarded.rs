@@ -29,7 +29,15 @@ enum Coordinate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Axis {
     Index(Coordinate),
-    Span { origin: u32, extent: u32 },
+    Span {
+        origin: u32,
+        extent: u32,
+    },
+    /// A runtime start is the same place only at the same coordinate.
+    Window {
+        start: Coordinate,
+        extent: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +88,10 @@ impl Writes {
                 .map(|axis| match *axis {
                     SolveTensorViewAxis::Index(index) => Axis::Index(self.coordinate(index)),
                     SolveTensorViewAxis::Span { origin, extent } => Axis::Span { origin, extent },
+                    SolveTensorViewAxis::Window { start, extent } => Axis::Window {
+                        start: self.coordinate(start),
+                        extent,
+                    },
                 })
                 .collect(),
         )

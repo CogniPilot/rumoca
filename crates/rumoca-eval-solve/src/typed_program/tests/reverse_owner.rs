@@ -519,6 +519,73 @@ fn reverse_owner_pulls_back_the_kernel_tensor_rules() {
     );
 }
 
+/// Windows with a runtime start, as the LU wing's tiles use them: `w =
+/// v[k:k+2]` with `k = 2`, the output `w·s`, and `v` with `v[j:j+2]`
+/// replaced by `w·s` at `j = 4`, so the two windows overlap at `v[4]`.
+#[test]
+fn reverse_owner_pulls_back_windows_with_a_runtime_start() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1070),
+            vec![real_type(&[6]), real_type(&[])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[3])),
+                SolvePureCallOutput::result(real_type(&[6])),
+            ],
+            span(1070),
+            |builder, inputs, outputs| {
+                let v = builder.load(inputs[0], span(1071))?;
+                let s = builder.load(inputs[1], span(1072))?;
+                let k = integer(builder, 2, 1073);
+                let j = integer(builder, 4, 1074);
+                let w = builder.project_view(
+                    v,
+                    &[ProgramTensorViewAxis::Window {
+                        start: k,
+                        extent: 3,
+                    }],
+                    span(1075),
+                )?;
+                let scaled = builder.broadcast_binary(
+                    SolveBinaryOperator::Multiply,
+                    w,
+                    s,
+                    false,
+                    span(1076),
+                )?;
+                builder.store(outputs[0], scaled, span(1077))?;
+                let replaced = builder.update_view(
+                    v,
+                    scaled,
+                    &[ProgramTensorViewAxis::Window {
+                        start: j,
+                        extent: 3,
+                    }],
+                    span(1078),
+                )?;
+                builder.store(outputs[1], replaced, span(1079))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (
+                &[6],
+                &[0.5, -1.0, 2.0, 1.5, 0.25, -0.75],
+                &[0.1, 0.3, -0.2, 0.4, -0.6, 0.05],
+            ),
+            (&[], &[1.3], &[0.6]),
+        ],
+        &[
+            (&[3], &[-1.2, 0.8, 0.35]),
+            (&[6], &[0.15, 0.6, -0.35, 1.4, -0.25, 0.5]),
+        ],
+    );
+}
+
 /// `f(x, a) = (select(x > 100, x, exp x), select(x > 100, a·x, exp(a·x)))`.
 fn overflowing_select_table() -> SolvePureCallTable {
     SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {

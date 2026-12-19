@@ -326,6 +326,12 @@ impl<'program> ReverseBuilder<'_, 'program> {
                     SolveTensorViewAxis::Span { origin, extent } => {
                         ProgramTensorViewAxis::Span { origin, extent }
                     }
+                    SolveTensorViewAxis::Window { start, extent } => {
+                        ProgramTensorViewAxis::Window {
+                            start: self.value(start, provenance)?,
+                            extent,
+                        }
+                    }
                 })
             })
             .collect()
