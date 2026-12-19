@@ -50,7 +50,7 @@ fn cuda_ode_shared_projection_kernel_compiles_with_required_nvcc() {
 /// GCC optimize pragma and the host vector tile of the matrix product. This
 /// holds where NVCC is absent too.
 #[test]
-fn a_device_unit_prints_no_host_only_kernel_code() {
+fn cuda_ode_device_unit_prints_no_host_only_kernel_code() {
     let mut products = 0;
     for (compiled, model) in models() {
         let units = [
