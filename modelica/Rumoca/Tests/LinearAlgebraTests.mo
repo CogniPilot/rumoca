@@ -46,6 +46,8 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
   Real solveResidual40;
   Real acceptedSingular;
   Real acceptedScaled40;
+  parameter Real overflowing = 1.0e300 "Squared at run time to make a NaN pivot; a literal would be folded at translation";
+  Real acceptedNaN;
   Real symmetric3[3, 3];
   Real joseph[3, 3];
 equation
@@ -58,6 +60,7 @@ equation
   solveResidual40 = Tests.Assertions.solveResidual(shifted40, B40);
   acceptedSingular = Tests.Assertions.solveAccepted(asymmetric);
   acceptedScaled40 = Tests.Assertions.solveAccepted(5.0 * identity(40), 1.0);
+  acceptedNaN = Tests.Assertions.solveNaNAccepted(overflowing);
   symmetric3 = LinearAlgebra.symmetrize(asymmetric);
   joseph = LinearAlgebra.josephUpdate(
     identity(3),
@@ -72,6 +75,7 @@ equation
   assert(acceptedSingular < 0.5, "solve accepted a singular matrix");
   assert(acceptedScaled40 > 0.5,
     "solve rejected the identity border's pivots against a tolerance above one");
+  assert(acceptedNaN < 0.5, "solve accepted a NaN pivot");
   assert(residual1 < tolerance,
     "solveSPD 1x1 residual exceeded tolerance");
   assert(residual3 < tolerance,

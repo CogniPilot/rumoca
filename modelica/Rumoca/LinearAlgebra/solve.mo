@@ -50,7 +50,9 @@ algorithm
             pivotMagnitude := abs(M[row, c]);
           end if;
         end for;
-        if pivotMagnitude <= pivotTolerance then
+        // Written so that a NaN pivot is refused: every comparison with NaN
+        // is false.
+        if not (pivotMagnitude > pivotTolerance) then
           accepted := false;
         elseif accepted then
           if p <> c then
@@ -119,6 +121,6 @@ inverse of the panel's unit lower diagonal tile. The trailing matrix then
 takes one tile product per tile. The rows of B are exchanged in the same
 order, then forward and back substitution give X.</p>
 <p><code>accepted</code> is false when no remaining row offers a pivot
-larger than <code>pivotTolerance</code>; X is then zero.</p>
+larger than <code>pivotTolerance</code> (a NaN pivot included); X is then zero. Only the pivots are checked: a NaN in B is not refused and gives NaN in X.</p>
 </html>"));
 end solve;
