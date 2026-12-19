@@ -279,7 +279,7 @@ pub(in crate::typed_program) fn directional_output_locations(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) struct SolvePureCallInterface<'owner> {
     pub(super) id: SolvePureCallOwnerId,
     pub(super) inputs: &'owner [SolveValueType],

@@ -158,25 +158,5 @@ impl<'owner> FactsRef<'owner> {
     }
 }
 
-impl std::fmt::Debug for FactsRef<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("FactsRef")
-    }
-}
-
-impl PartialEq for FactsRef<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Cell(left), Self::Cell(right)) if std::ptr::eq(*left, *right) => true,
-            _ => {
-                self.dependencies() == other.dependencies()
-                    && self.execution_reads() == other.execution_reads()
-            }
-        }
-    }
-}
-
-impl Eq for FactsRef<'_> {}
-
 /// Facts shared by an owner and its sites.
 pub(in crate::typed_program) type SharedFacts = Arc<CallFacts>;
