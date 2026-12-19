@@ -144,6 +144,10 @@ struct PureCallSymbol {
 /// Owns the code memory for one completely compiled checked call table.
 pub(crate) struct CompiledPureCallTable {
     scratch: scratch::ScratchOwner,
+    /// The source table's largest frame reservation, which sized `scratch`
+    /// and which every entry compiled against this table adds to its own
+    /// frame bound.
+    frame_reservation: u64,
     symbols: Box<[Option<PureCallSymbol>]>,
     directional_symbols: Box<[Option<PureCallSymbol>]>,
     observation_symbols: Box<[Option<PureCallSymbol>]>,
@@ -171,6 +175,13 @@ pub(super) fn take_import_declarations() -> usize {
 impl CompiledPureCallTable {
     pub(super) fn expansion_source(&self) -> &solve::SolvePureCallTable {
         &self._source
+    }
+
+    /// The largest frame reservation of any owner of the source table
+    /// (`SolvePureCallTable::largest_frame_reservation`), read once when the
+    /// table was compiled.
+    pub(super) fn frame_reservation(&self) -> u64 {
+        self.frame_reservation
     }
 
     pub(crate) fn compile(table: &solve::SolvePureCallTable) -> Result<Self, CompileError> {
@@ -878,8 +889,10 @@ impl TableCompiler {
             .flatten()
             .map(|symbol| (symbol.name.clone(), symbol.address as usize))
             .collect();
+        let frame_reservation = table.largest_frame_reservation();
         Ok(CompiledPureCallTable {
-            scratch: scratch::ScratchOwner::with_first_chunk(table.largest_frame_reservation()),
+            scratch: scratch::ScratchOwner::with_first_chunk(frame_reservation),
+            frame_reservation,
             symbols: symbols.into_boxed_slice(),
             directional_symbols: directional_symbols.into_boxed_slice(),
             observation_symbols: observation_symbols.into_boxed_slice(),
