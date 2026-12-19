@@ -133,9 +133,9 @@ pub(crate) struct AffineLinearization {
     jacobian: BlockJacobian,
     row_scales: Vec<f64>,
     variable_scales: Vec<f64>,
-    /// [`jacobian_row_magnitudes`] of `jacobian`.
+    /// The row magnitudes of `jacobian`.
     row_magnitudes: Vec<f64>,
-    /// [`jacobian_row_derived`] at the origin variable scales.
+    /// Whether each row scale at the origin variable scales is derived.
     row_derived: Vec<bool>,
     /// Each row's fallback coordinate: its implicit target in solver Y.
     fallback_targets: Vec<Option<usize>>,
@@ -364,10 +364,14 @@ impl AffineLinearization {
         let (jacobian, by_rows) =
             affine_block_jacobian(model, candidate, (p, t), block, structure, storage)?;
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
-        let (row_scales, variable_scales) =
-            algebraic_block_scales(model, candidate, (block, owner), &jacobian, pattern);
-        let row_magnitudes = jacobian_row_magnitudes(&jacobian, pattern);
-        let row_derived = jacobian_row_derived(&jacobian, &variable_scales, pattern);
+        let fallback_targets = fallback_targets(model, owner, block);
+        let measures = algebraic_block_measures(
+            model,
+            candidate,
+            (block, &fallback_targets),
+            &jacobian,
+            pattern,
+        );
         // A reuse refills its uncertified rows from reverse gradients, which
         // stands for the formation only when the formation also filled them
         // that way. With every row certified nothing is refilled, so a
@@ -381,11 +385,11 @@ impl AffineLinearization {
             .and_then(|layout| ReuseKey::at(layout, p, candidate));
         Ok(Self {
             jacobian,
-            row_scales,
-            variable_scales,
-            row_magnitudes,
-            row_derived,
-            fallback_targets: fallback_targets(model, owner, block),
+            row_scales: measures.row_scales,
+            variable_scales: measures.variable_scales,
+            row_magnitudes: measures.row_magnitudes,
+            row_derived: measures.row_derived,
+            fallback_targets,
             reuse,
             layout,
             revision: next_revision(),
@@ -423,12 +427,10 @@ impl AffineLinearization {
         for &row in uncertified {
             let fallback = self.fallback_scale(model, point.candidate, row);
             let (jacobian, scales) = (&self.jacobian, &self.variable_scales);
-            self.row_scales[row] =
-                super::scaling::jacobian_row_scale(jacobian, row, scales, fallback, Some(pattern));
-            self.row_derived[row] =
-                super::scaling::jacobian_row_scale(jacobian, row, scales, 0.0, Some(pattern)) > 0.0;
-            self.row_magnitudes[row] =
-                super::scaling::jacobian_row_magnitude(jacobian, row, Some(pattern));
+            let measure = super::scaling::RowMeasure::of(jacobian, row, scales, Some(pattern));
+            self.row_scales[row] = measure.scale(fallback);
+            self.row_derived[row] = measure.derived();
+            self.row_magnitudes[row] = measure.magnitude();
         }
         for row in 0..self.row_scales.len() {
             if let Some(index) = self.fallback_targets[row]
