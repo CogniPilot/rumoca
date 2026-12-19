@@ -1,0 +1,382 @@
+{#- Typed pure-call owners of a checked Solve model, printed as Rust functions
+    with loops: one `fn pure_<symbol>` per emitted owner, its body the owner's
+    typed program in order.
+
+    Registers are values: a scalar, an owned array (`[T; n]` up to 32
+    elements, else `Vec<T>`) or a slice borrowed in place. Solve issues the
+    two facts ownership is printed from:
+    - `print.consumed_registers`: the registers some operation takes whole.
+      Only a load of such a register gets its own value; every other load
+      borrows its slot.
+    - `storage.fusion.last_reads`: a register is moved at its last read and
+      copied before it, so an update of a value read nowhere later is in
+      place.
+    A wrong move is a rustc error, never a silent copy or alias.
+
+    Every fault (an index out of range, an integer overflow, a checked
+    conversion out of its domain) returns `SolveError::FunctionFault`, as the
+    C target's typed functions return a nonzero status. An operation this
+    printer does not print refuses the render as an unsupported feature. -#}
+
+{%- macro scal(ty) -%}{% if ty.scalar.kind == "real" %}f64{% elif ty.scalar.kind == "integer" %}i64{% else %}bool{% endif %}{%- endmacro %}
+{%- macro small(ty) -%}{% if ty.dimensions|length > 0 and ty.scalar_count <= 32 %}1{% endif %}{%- endmacro %}
+{%- macro rty(ty) -%}{% if small(ty) %}[{{ scal(ty) }}; {{ ty.scalar_count }}]{% elif ty.dimensions|length > 0 %}Vec<{{ scal(ty) }}>{% else %}{{ scal(ty) }}{% endif %}{%- endmacro %}
+{%- macro zero(ty) -%}{% if ty.scalar.kind == "real" %}0.0f64{% elif ty.scalar.kind == "integer" %}0i64{% else %}false{% endif %}{%- endmacro %}
+{%- macro zeros(ty) -%}{% if small(ty) %}[{{ zero(ty) }}; {{ ty.scalar_count }}]{% else %}vec![{{ zero(ty) }}; {{ ty.scalar_count }}]{% endif %}{%- endmacro %}
+{%- macro el(name, ty, k="k") -%}{% if ty.dimensions|length > 0 %}{{ name }}[{{ k }}]{% else %}{{ name }}{% endif %}{%- endmacro %}
+{%- macro fault() -%}SolveError::FunctionFault{%- endmacro %}
+
+{#- An owned value of register `id` at operation `at`: moved at its last
+    read, else copied, or copied out of a borrow. -#}
+{%- macro own(p, id, ty, at, ns) -%}
+{%- if ty.dimensions|length == 0 -%}{{ p.name }}r{{ id }}
+{%- elif id in ns.borrowed -%}{% if small(ty) %}<{{ rty(ty) }}>::try_from({{ p.name }}r{{ id }}).unwrap(){% else %}{{ p.name }}r{{ id }}.to_vec(){% endif %}
+{%- elif p.last_reads[id] == at -%}{{ p.name }}r{{ id }}
+{%- else -%}{{ p.name }}r{{ id }}.clone(){%- endif -%}
+{%- endmacro %}
+
+{%- macro real_lit(value) -%}f64::from_bits({{ value.kind.bits }}u64){%- endmacro %}
+
+{%- macro unary(o, a, ty) -%}
+{%- if o == "negate" %}{% if ty.scalar.kind == "integer" %}{{ a }}.checked_neg().ok_or({{ fault() }})?{% else %}(-{{ a }}){% endif %}
+{%- elif o == "not" %}(!{{ a }})
+{%- elif o == "abs" %}{% if ty.scalar.kind == "real" %}{{ a }}.abs(){% else %}{{ a }}.checked_abs().ok_or({{ fault() }})?{% endif %}
+{%- elif o == "sign" %}(if {{ a }} > {{ zero(ty) }} { 1 as {{ scal(ty) }} } else if {{ a }} < {{ zero(ty) }} { -1 as {{ scal(ty) }} } else { {{ zero(ty) }} })
+{%- elif o == "ceiling" %}{{ a }}.ceil()
+{%- elif o == "truncate" %}{{ a }}.trunc()
+{%- elif o in ["sqrt", "floor", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log10"] and ty.scalar.kind == "real" %}{{ a }}.{{ o }}()
+{%- elif o == "log" and ty.scalar.kind == "real" %}{{ a }}.ln()
+{%- else %}{{ fail("unsupported-feature:rust-ode.typed.unary." ~ o) }}{% endif -%}
+{%- endmacro %}
+
+{%- macro binary(o, a, b, ty) -%}
+{%- if ty.scalar.kind == "real" -%}
+{%- if o == "add" %}({{ a }} + {{ b }})
+{%- elif o == "subtract" %}({{ a }} - {{ b }})
+{%- elif o == "multiply" %}({{ a }} * {{ b }})
+{%- elif o == "divide" %}({{ a }} / {{ b }})
+{%- elif o == "power" %}{{ a }}.powf({{ b }})
+{%- elif o == "atan2" %}{{ a }}.atan2({{ b }})
+{%- elif o == "min" %}rumoca_real_min({{ a }}, {{ b }})
+{%- elif o == "max" %}rumoca_real_max({{ a }}, {{ b }})
+{%- else %}{{ fail("unsupported-feature:rust-ode.typed.real_binary." ~ o) }}{% endif -%}
+{%- elif ty.scalar.kind == "integer" -%}
+{%- if o == "add" %}{{ a }}.checked_add({{ b }}).ok_or({{ fault() }})?
+{%- elif o == "subtract" %}{{ a }}.checked_sub({{ b }}).ok_or({{ fault() }})?
+{%- elif o == "multiply" %}{{ a }}.checked_mul({{ b }}).ok_or({{ fault() }})?
+{#- As the C target: a zero divisor faults, and so does the one quotient
+    that overflows; a remainder by -1 is 0, and a modulo takes the divisor's
+    sign. #}
+{%- elif o == "integer_quotient" %}{{ a }}.checked_div({{ b }}).ok_or({{ fault() }})?
+{%- elif o == "integer_remainder" %}{ let (a, b) = ({{ a }}, {{ b }}); if b == 0 { return Err({{ fault() }}); } if b == -1 { 0 } else { a % b } }
+{%- elif o == "integer_modulo" %}{ let (a, b) = ({{ a }}, {{ b }}); if b == 0 { return Err({{ fault() }}); } let r = if b == -1 { 0 } else { a % b }; if r != 0 && ((r < 0) != (b < 0)) { r + b } else { r } }
+{%- elif o == "min" %}{{ a }}.min({{ b }})
+{%- elif o == "max" %}{{ a }}.max({{ b }})
+{%- else %}{{ fail("unsupported-feature:rust-ode.typed.integer_binary." ~ o) }}{% endif -%}
+{%- else -%}
+{%- if o in ["and", "min"] %}({{ a }} && {{ b }}){% elif o in ["or", "max"] %}({{ a }} || {{ b }}){% else %}{{ fail("unsupported-feature:rust-ode.typed.boolean_binary." ~ o) }}{% endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro compare(o, a, b) -%}
+({{ a }} {{ {"equal": "==", "not_equal": "!=", "less": "<", "less_equal": "<=", "greater": ">", "greater_equal": ">="}[o] }} {{ b }})
+{%- endmacro %}
+
+{#- Bounds-checked 1-based index of `r` on an axis of extent `n`. -#}
+{%- macro index(r, n) -%}{ let i = {{ r }}; if i < 1 || i > {{ n }} { return Err({{ fault() }}); } (i - 1) as usize }{%- endmacro %}
+
+{#- One program (an owner or a region body) as a block whose value is the
+    tuple of its output slots. `bindings` gives each input slot its value
+    expression; `owned` marks those bound by value (moved in); `alias` maps an
+    input to an earlier input bound to the same register, which shares its
+    variable. -#}
+{%- macro body(program, p, bindings, owned, alias=none) -%}
+{% set ns = namespace(borrowed=[], input=0, names=[], owned=[], taken_slots=[], taken_regs=[]) -%}
+{% set last_reads = program.storage.fusion.last_reads -%}
+{% set consumed = program.print.consumed_registers|default([]) -%}
+{#- Integers are printed as i64 with overflow checks; a narrower domain would
+    need the C target's domain checks, which this printer does not print. -#}
+{% for t in program.register_types if t.scalar.kind == "integer" and (t.scalar.profile.minimum != -9223372036854775808 or t.scalar.profile.maximum != 9223372036854775807) %}{{ fail("unsupported-feature:rust-ode.typed.narrow_integer_domain") }}{% endfor -%}
+{% for slot in program.slots -%}
+{% if slot.storage == "input" and alias is not none and alias[ns.input] is not none -%}
+{% set ns.names = ns.names + [ns.names[alias[ns.input]]] -%}
+{% else -%}
+{% set ns.names = ns.names + [p ~ "s" ~ slot.id] -%}
+{% endif -%}
+{% if slot.storage == "input" %}{% if owned[ns.input] %}{% set ns.owned = ns.owned + [slot.id] %}{% endif %}{% set ns.input = ns.input + 1 %}{% endif -%}
+{% endfor -%}
+{% set p = {"name": p, "last_reads": last_reads, "names": ns.names, "consumed": consumed} -%}
+{% set ns.input = 0 -%}
+{% for slot in program.slots -%}
+{% if slot.storage == "input" -%}
+{% if alias is none or alias[ns.input] is none %}let {% if owned[ns.input] and slot.value_type.dimensions|length > 0 %}mut {% endif %}{{ p.names[slot.id] }} = {{ bindings[ns.input] }};
+{% endif -%}
+{% set ns.input = ns.input + 1 -%}
+{% else -%}
+let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
+{% endif -%}
+{% endfor -%}
+{% for entry in program.operations -%}
+{% if not entry.omitted|default(false) -%}
+{{ operation(entry.operation, loop.index0, program, p, ns, ns.owned) }}
+{% endif -%}
+{% endfor -%}
+({% for slot in program.slots if slot.storage == "output" %}{{ p.names[slot.id] }}, {% endfor %})
+{%- endmacro %}
+
+{%- macro operation(op, at, program, p, ns, owned_slots) -%}
+{% set types = program.register_types -%}
+{% set kind = op.operation -%}
+{% set pn = p.name -%}
+{% if kind == "load" -%}
+{% set ty = types[op.destination] -%}
+{% set slot = program.slots[op.slot] -%}
+{% set sv = p.names[op.slot] -%}
+{% if ty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ sv }};
+{% elif sv in ns.taken_slots %}{% set hs = namespace(r=none) %}{% for s in ns.taken_slots %}{% if s == sv %}{% set hs.r = ns.taken_regs[loop.index0] %}{% endif %}{% endfor %}let {{ pn }}r{{ op.destination }}: &[{{ scal(ty) }}] = &{{ hs.r }}[..];{% set ns.borrowed = ns.borrowed + [op.destination] %}
+{% elif (slot.storage == "input" and op.slot not in owned_slots) or op.destination not in p.consumed %}let {{ pn }}r{{ op.destination }}: &[{{ scal(ty) }}] = &{{ sv }}[..];{% set ns.borrowed = ns.borrowed + [op.destination] %}
+{% else %}let mut {{ pn }}r{{ op.destination }} = {{ sv }};{% set ns.taken_slots = ns.taken_slots + [sv] %}{% set ns.taken_regs = ns.taken_regs + [pn ~ "r" ~ op.destination] %}
+{% endif -%}
+{% elif kind == "store" -%}
+{#- A store gives the slot a new value: a later load reads that value, not
+    a register an earlier load moved the slot into. -#}
+{% set sv = p.names[op.slot] -%}
+{% if sv in ns.taken_slots %}{% set kept = namespace(slots=[], regs=[]) %}{% for s in ns.taken_slots %}{% if s != sv %}{% set kept.slots = kept.slots + [s] %}{% set kept.regs = kept.regs + [ns.taken_regs[loop.index0]] %}{% endif %}{% endfor %}{% set ns.taken_slots = kept.slots %}{% set ns.taken_regs = kept.regs %}{% endif -%}
+{{ sv }} = {{ own(p, op.source, types[op.source], at, ns) }};
+{% elif kind == "constant" -%}
+{% set ty = types[op.destination] -%}
+{% if ty.dimensions|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.tensor_constant") }}{% endif -%}
+let {{ pn }}r{{ op.destination }}: {{ scal(ty) }} = {% if op.value.kind.kind == "real64" %}{{ real_lit(op.value) }}{% elif op.value.kind.kind == "integer" %}({{ op.value.kind.bits }}u64 as i64){% else %}{{ "true" if op.value.kind.bits else "false" }}{% endif %};
+{% elif kind in ["unary", "binary", "compare", "convert", "broadcast_binary", "scale"] -%}
+{% set ty = types[op.destination] -%}
+{% if kind == "unary" -%}{% set e = unary(op.operator, el(pn ~ "r" ~ op.operand, types[op.operand]), ty) -%}
+{% elif kind == "binary" -%}{% set e = binary(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs]), ty) -%}
+{% elif kind == "compare" -%}{% set e = compare(op.operator, el(pn ~ "r" ~ op.lhs, types[op.lhs]), el(pn ~ "r" ~ op.rhs, types[op.rhs])) -%}
+{% elif kind == "convert" -%}{% if op.operator == "integer_to_real" %}{% set e = "(" ~ el(pn ~ "r" ~ op.operand, types[op.operand]) ~ " as f64)" %}{% else %}{{ fail("unsupported-feature:rust-ode.typed.convert." ~ op.operator) }}{% endif -%}
+{% elif kind == "scale" -%}{% set e = "(" ~ pn ~ "r" ~ op.aggregate ~ "[k] * " ~ el(pn ~ "r" ~ op.scalar, types[op.scalar], "0") ~ ")" -%}
+{% else -%}{% set a = pn ~ "r" ~ op.aggregate ~ "[k]" %}{% set s = el(pn ~ "r" ~ op.scalar, types[op.scalar], "0") %}{% set e = binary(op.operator, s if op.scalar_on_lhs else a, a if op.scalar_on_lhs else s, ty) -%}
+{% endif -%}
+{% if ty.dimensions|length > 0 %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+for k in 0..{{ ty.scalar_count }} { {{ pn }}r{{ op.destination }}[k] = {{ e }}; }
+{% else %}let {{ pn }}r{{ op.destination }} = {{ e }};
+{% endif -%}
+{% elif kind == "select" -%}
+{% set ty = types[op.destination] -%}
+let {{ pn }}r{{ op.destination }} = if {{ pn }}r{{ op.condition }} { {{ own(p, op.if_true, ty, at, ns) }} } else { {{ own(p, op.if_false, ty, at, ns) }} };
+{% elif kind == "fill" -%}
+{% set ty = types[op.destination] -%}
+let {{ pn }}r{{ op.destination }}: {{ rty(ty) }} = {% if small(ty) %}[{{ el(pn ~ "r" ~ op.value, types[op.value], "0") }}; {{ ty.scalar_count }}]{% else %}vec![{{ el(pn ~ "r" ~ op.value, types[op.value], "0") }}; {{ ty.scalar_count }}]{% endif %};
+{% elif kind == "construct_aggregate" -%}
+{% set ty = types[op.destination] -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+{% set off = namespace(n=0) %}{% for e in op.elements %}{% if types[e].dimensions|length > 0 %}{{ pn }}r{{ op.destination }}[{{ off.n }}..{{ off.n + types[e].scalar_count }}].copy_from_slice(&{{ pn }}r{{ e }}[..]);{% else %}{{ pn }}r{{ op.destination }}[{{ off.n }}] = {{ pn }}r{{ e }};{% endif %}{% set off.n = off.n + types[e].scalar_count %}
+{% endfor -%}
+{% elif kind == "matrix_multiply" -%}
+{% set lt = types[op.lhs] %}{% set rt = types[op.rhs] %}{% set ty = types[op.destination] -%}
+{% set rows = lt.dimensions[0] if lt.dimensions|length == 2 else 1 -%}
+{% set inner = lt.dimensions[-1] -%}
+{% set cols = rt.dimensions[1] if rt.dimensions|length == 2 else 1 -%}
+{% if ty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = { let mut s = 0.0f64; for k in 0..{{ inner }} { s += {{ pn }}r{{ op.lhs }}[k] * {{ pn }}r{{ op.rhs }}[k]; } s };
+{% else %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+rumoca_typed_matmul(&{{ pn }}r{{ op.lhs }}[..], &{{ pn }}r{{ op.rhs }}[..], &mut {{ pn }}r{{ op.destination }}[..], {{ rows }}, {{ inner }}, {{ cols }});
+{% endif -%}
+{% elif kind == "identity" -%}
+{% set ty = types[op.destination] %}{% set size = ty.dimensions[0] -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+for i in 0..{{ size }}usize { {{ pn }}r{{ op.destination }}[i * {{ size }} + i] = {% if ty.scalar.kind == "real" %}1.0f64{% else %}1i64{% endif %}; }
+{% elif kind == "update_slice" -%}
+{% set shape = types[op.aggregate].dimensions %}{% set slice = types[op.value] -%}
+let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggregate], at, ns) }};
+for k in 0..{{ slice.scalar_count }}usize { let mut rest = k; let mut offset = 0usize; let _ = rest;
+{% for i in range(slice.dimensions|length)|reverse %}offset += ({{ op.origin[i] }} + rest % {{ slice.dimensions[i] }}) * {{ shape[i+1:]|product }}; rest /= {{ slice.dimensions[i] }};
+{% endfor %}{{ pn }}r{{ op.destination }}[offset] = {{ el(pn ~ "r" ~ op.value, slice) }}; }
+{% elif kind == "map" -%}
+{{ map(op, at, program, p, ns) }}
+{% elif kind == "cross" -%}
+{% set l = pn ~ "r" ~ op.lhs %}{% set r = pn ~ "r" ~ op.rhs -%}
+let {{ pn }}r{{ op.destination }} = [{{ l }}[1] * {{ r }}[2] - {{ l }}[2] * {{ r }}[1], {{ l }}[2] * {{ r }}[0] - {{ l }}[0] * {{ r }}[2], {{ l }}[0] * {{ r }}[1] - {{ l }}[1] * {{ r }}[0]];
+{% elif kind == "reduce" -%}
+{% set ty = types[op.destination] %}{% set ot = types[op.operand] -%}
+{% set o = {"sum": "add", "product": "multiply", "minimum": "min", "maximum": "max", "all": "and"}[op.operator]|default(none) -%}
+{% if o is none or ot.scalar_count == 0 %}{{ fail("unsupported-feature:rust-ode.typed.reduce." ~ op.operator) }}{% endif -%}
+let {{ pn }}r{{ op.destination }} = { let mut acc = {{ pn }}r{{ op.operand }}[0]; for k in 1..{{ ot.scalar_count }} { let x = {{ pn }}r{{ op.operand }}[k]; acc = {{ binary(o, "acc", "x", ty) }}; } acc };
+{% elif kind in ["project_element_dynamic", "update_element"] -%}
+{% set at_ty = types[op.aggregate] -%}
+{% set shape = at_ty.dimensions -%}
+let {{ pn }}i{{ at }} = { let mut idx = 0usize; {% for r in op.indices %}idx = idx * {{ shape[loop.index0] }} + {{ index(pn ~ "r" ~ r, shape[loop.index0]) }}; {% endfor %}idx };
+{% if kind == "project_element_dynamic" %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ pn }}i{{ at }}];
+{% else %}let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, at_ty, at, ns) }}; {{ pn }}r{{ op.destination }}[{{ pn }}i{{ at }}] = {{ el(pn ~ "r" ~ op.value, types[op.value], "0") }};
+{% endif -%}
+{% elif kind in ["project_view", "update_view"] -%}
+{{ view(op, at, program, p, ns) }}
+{% elif kind == "conditional" -%}
+{% if op.else_ifs|default([])|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.conditional_elseif") }}{% endif -%}
+{% set binds = namespace(exprs=[], owned=[], alias=[]) -%}
+{% for c in op.captures -%}
+{% set cty = types[c] -%}
+{% set fs = namespace(i=none) %}{% for x in op.captures %}{% if x == c and fs.i is none %}{% set fs.i = loop.index0 %}{% endif %}{% endfor -%}
+{% if cty.dimensions|length == 0 %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none] -%}
+{% elif c not in ns.borrowed and p.last_reads[c] == at %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none if fs.i == loop.index0 else fs.i] -%}
+{% else %}{% set binds.exprs = binds.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set binds.owned = binds.owned + [false] %}{% set binds.alias = binds.alias + [none] %}{% endif -%}
+{% endfor -%}
+let ({% for d in op.destinations %}{% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }}, {% endfor %}) = if {{ pn }}r{{ op.condition }} {
+{{ body(op.if_true.body, pn ~ "c" ~ at ~ "t", binds.exprs, binds.owned, binds.alias) }}
+} else {
+{{ body(op.otherwise.body, pn ~ "c" ~ at ~ "f", binds.exprs, binds.owned, binds.alias) }}
+};
+{% elif kind == "fold" -%}
+{{ fold(op, at, program, p, ns) }}
+{% elif kind == "call" -%}
+{% set callee = op.callee_symbol|default(none) if op.callee_symbol|default(none) is not none else op.owner -%}
+let ({% for d in op.destinations %}{% if op.unread_outputs|default(none) and op.unread_outputs[loop.index0] %}_{% else %}{% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }}{% endif %}, {% endfor %}) = pure_{{ callee }}({% for a in op.arguments %}{% if types[a].dimensions|length > 0 %}&{{ pn }}r{{ a }}[..]{% else %}{{ pn }}r{{ a }}{% endif %}, {% endfor %})?;
+{% else -%}
+{{ fail("unsupported-feature:rust-ode.typed." ~ kind) }}
+{% endif -%}
+{%- endmacro %}
+
+{#- project_view / update_view: one nested loop per retained axis, the last
+    retained axis innermost, so `k` walks the view in row-major order; a view
+    whose last axis is retained copies each innermost run as one slice. -#}
+{%- macro view(op, at, program, p, ns) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name -%}
+{% set shape = types[op.aggregate].dimensions -%}
+{% set vty = types[op.destination] if op.operation == "project_view" else types[op.value] -%}
+{% for axis in op.axes -%}
+{% if axis.index is defined %}let {{ pn }}v{{ at }}_{{ loop.index0 }} = {{ index(pn ~ "r" ~ axis.index, shape[loop.index0]) }};
+{% elif axis.window is defined %}let {{ pn }}v{{ at }}_{{ loop.index0 }} = { let s = {{ pn }}r{{ axis.window.start }}; if s < 1 || s > {{ shape[loop.index0] - axis.window.extent + 1 }} { return Err({{ fault() }}); } (s - 1) as usize };
+{% endif -%}
+{% endfor -%}
+{% set acc = namespace(offset="0", opens="", closes="", last=false, extent=0, ooffset="0", oopens="", ocloses="") -%}
+{% for axis in op.axes -%}
+{% set stride = shape[loop.index0 + 1:]|product -%}
+{% if axis.index is defined -%}
+{% set acc.offset = acc.offset ~ " + " ~ pn ~ "v" ~ at ~ "_" ~ loop.index0 ~ " * " ~ stride -%}
+{% set acc.ooffset = acc.ooffset ~ " + " ~ pn ~ "v" ~ at ~ "_" ~ loop.index0 ~ " * " ~ stride -%}
+{% else -%}
+{% set var = "a" ~ loop.index0 -%}
+{% set extent = axis.window.extent if axis.window is defined else axis.span.extent -%}
+{% set origin = (pn ~ "v" ~ at ~ "_" ~ loop.index0) if axis.window is defined else axis.span.origin -%}
+{% set acc.opens = acc.opens ~ "for " ~ var ~ " in 0.." ~ extent ~ "usize { " -%}
+{% set acc.closes = acc.closes ~ "}" -%}
+{% set acc.offset = acc.offset ~ " + (" ~ origin ~ " + " ~ var ~ ") * " ~ stride -%}
+{% set acc.last = loop.last %}{% set acc.extent = extent -%}
+{% if loop.last %}{% set acc.ooffset = acc.ooffset ~ " + " ~ origin -%}
+{% else %}{% set acc.oopens = acc.oopens ~ "for " ~ var ~ " in 0.." ~ extent ~ "usize { " %}{% set acc.ocloses = acc.ocloses ~ "}" %}{% set acc.ooffset = acc.ooffset ~ " + (" ~ origin ~ " + " ~ var ~ ") * " ~ stride %}{% endif -%}
+{% endif -%}
+{% endfor -%}
+{% if op.operation == "project_view" -%}
+{% if vty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}];
+{% elif acc.last %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(vty) }};
+{ let mut k = 0usize; {{ acc.oopens }}{ let b = {{ acc.ooffset }}; {{ pn }}r{{ op.destination }}[k..k + {{ acc.extent }}].copy_from_slice(&{{ pn }}r{{ op.aggregate }}[b..b + {{ acc.extent }}]); k += {{ acc.extent }}; } {{ acc.ocloses }} let _ = k; }
+{% else %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(vty) }};
+{ let mut k = 0usize; {{ acc.opens }}{{ pn }}r{{ op.destination }}[k] = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}]; k += 1; {{ acc.closes }} let _ = k; }
+{% endif -%}
+{% else -%}
+let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggregate], at, ns) }};
+{% if vty.dimensions|length == 0 %}{{ pn }}r{{ op.destination }}[{{ acc.offset }}] = {{ pn }}r{{ op.value }};
+{% elif acc.last %}{ let mut k = 0usize; {{ acc.oopens }}{ let b = {{ acc.ooffset }}; {{ pn }}r{{ op.destination }}[b..b + {{ acc.extent }}].copy_from_slice(&{{ pn }}r{{ op.value }}[k..k + {{ acc.extent }}]); k += {{ acc.extent }}; } {{ acc.ocloses }} let _ = k; }
+{% else %}{ let mut k = 0usize; {{ acc.opens }}{{ pn }}r{{ op.destination }}[{{ acc.offset }}] = {{ pn }}r{{ op.value }}[k]; k += 1; {{ acc.closes }} let _ = k; }
+{% endif -%}
+{% endif -%}
+{%- endmacro %}
+
+{#- A fold: its carries live in `fc` locals, moved into each pass and back
+    out, so a pass updates a carry in place. -#}
+{%- macro fold(op, at, program, p, ns) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name -%}
+{% set f = pn ~ "f" ~ at -%}
+{% if op.state_captures|default([])|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.fold_state_captures") }}{% endif -%}
+{% for init in op.initial -%}
+let mut {{ f }}c{{ loop.index0 }} = {% if init in op.initial[loop.index:] or init in op.captures %}{{ pn }}r{{ init }}{% if types[init].dimensions|length > 0 %}{% if init in ns.borrowed %}.to_vec(){% else %}.clone(){% endif %}{% endif %}{% else %}{{ own(p, init, types[init], at, ns) }}{% endif %};
+{% endfor -%}
+{% set caps = namespace(exprs=[], owned=[]) -%}
+{% for c in op.captures -%}
+{% if types[c].dimensions|length > 0 %}{% set caps.exprs = caps.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set caps.owned = caps.owned + [false] %}{% else %}{% set caps.exprs = caps.exprs + [pn ~ "r" ~ c] %}{% set caps.owned = caps.owned + [true] %}{% endif -%}
+{% endfor -%}
+{% set binders = op.domain.binders -%}
+{% set carry_in = namespace(exprs=[], refs=[], owned=[], refowned=[]) -%}
+{% for init in op.initial -%}
+{% set carry_in.exprs = carry_in.exprs + [f ~ "c" ~ loop.index0] -%}
+{% set carry_in.owned = carry_in.owned + [true] -%}
+{% if types[init].dimensions|length > 0 %}{% set carry_in.refs = carry_in.refs + ["&" ~ f ~ "c" ~ loop.index0 ~ "[..]"] %}{% set carry_in.refowned = carry_in.refowned + [false] %}{% else %}{% set carry_in.refs = carry_in.refs + [f ~ "c" ~ loop.index0] %}{% set carry_in.refowned = carry_in.refowned + [true] %}{% endif -%}
+{% endfor -%}
+{% set bexprs = namespace(list=[], owned=[]) %}{% for b in binders %}{% set bexprs.list = bexprs.list + [f ~ "b" ~ loop.index0] %}{% set bexprs.owned = bexprs.owned + [true] %}{% endfor -%}
+'{{ f }}: {% for b in binders %}for {{ f }}b{{ loop.index0 }} in ({{ b.lower }}i64..={{ b.upper }}i64).step_by({{ b.step }}) {
+{% endfor -%}
+{% if op.continuation|default(none) -%}
+let ({{ f }}go,) = {
+{{ body(op.continuation.body, f ~ "k", carry_in.refs + caps.exprs + bexprs.list, carry_in.refowned + caps.owned + bexprs.owned) }}
+};
+if !{{ f }}go { break '{{ f }}; }
+{% endif -%}
+let ({% for init in op.initial %}{{ f }}n{{ loop.index0 }}, {% endfor %}) = {
+{{ body(op.transition.body, f ~ "t", carry_in.exprs + caps.exprs + bexprs.list, carry_in.owned + caps.owned + bexprs.owned) }}
+};
+{% for init in op.initial %}{{ f }}c{{ loop.index0 }} = {{ f }}n{{ loop.index0 }};
+{% endfor -%}
+{% for b in binders %}}{% endfor %}
+{% for d in op.destinations %}let {% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }} = {{ f }}c{{ loop.index0 }};
+{% endfor -%}
+{%- endmacro %}
+
+{#- A map: one body evaluation per domain point in row-major order, writing
+    that point's element(s) of the destination. -#}
+{%- macro map(op, at, program, p, ns) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name %}{% set m = pn ~ "m" ~ at -%}
+{% if op.broadcast_input|default(none) is not none %}{{ fail("unsupported-feature:rust-ode.typed.map_broadcast_input") }}{% endif -%}
+{% set ty = types[op.destination] %}{% set out = op.body.outputs[0] -%}
+{% set caps = namespace(exprs=[], owned=[]) -%}
+{% for c in op.captures -%}
+{% if types[c].dimensions|length > 0 %}{% set caps.exprs = caps.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set caps.owned = caps.owned + [false] %}{% else %}{% set caps.exprs = caps.exprs + [pn ~ "r" ~ c] %}{% set caps.owned = caps.owned + [true] %}{% endif -%}
+{% endfor -%}
+{% set bx = namespace(list=[], owned=[]) %}{% for b in op.domain.binders %}{% set bx.list = bx.list + [m ~ "b" ~ loop.index0] %}{% set bx.owned = bx.owned + [true] %}{% endfor -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+{ let mut point = 0usize;
+{% for b in op.domain.binders %}for {{ m }}b{{ loop.index0 }} in ({{ b.lower }}i64..={{ b.upper }}i64).step_by({{ b.step }}) {
+{% endfor -%}
+let ({{ m }}v,) = {
+{{ body(op.body.body, m ~ "x", caps.exprs + bx.list, caps.owned + bx.owned) }}
+};
+{% if out.dimensions|length > 0 %}{{ pn }}r{{ op.destination }}[point * {{ out.scalar_count }}..(point + 1) * {{ out.scalar_count }}].copy_from_slice(&{{ m }}v[..]);{% else %}{{ pn }}r{{ op.destination }}[point] = {{ m }}v;{% endif %}
+point += 1;
+{% for b in op.domain.binders %}}{% endfor %} let _ = point; }
+{%- endmacro %}
+
+{#- One emitted owner: inputs by slice (tensor) or value (scalar), outputs as
+    one tuple of owned values. -#}
+{%- macro owner_fn(owner) -%}
+{% set name = owner.symbol|default(none) if owner.symbol|default(none) is not none else owner.id -%}
+#[allow(unused_variables, unused_mut, unused_assignments, unused_labels, unused_braces, unused_parens, clippy::all)]
+fn pure_{{ name }}({% for ty in owner.inputs %}i{{ loop.index0 }}: {% if ty.dimensions|length > 0 %}&[{{ scal(ty) }}]{% else %}{{ scal(ty) }}{% endif %}, {% endfor %}) -> Result<({% for o in owner.outputs %}{{ rty(o.value_type) }}, {% endfor %}), SolveError> {
+{% set b = namespace(exprs=[], owned=[]) -%}
+{% for ty in owner.inputs %}{% set b.exprs = b.exprs + ["i" ~ loop.index0] %}{% set b.owned = b.owned + [ty.dimensions|length == 0] %}{% endfor -%}
+let out = {
+{{ body(owner.body, "o" ~ (name|string|replace("_", "x")) ~ "_", b.exprs, b.owned) }}
+};
+Ok(out)
+}
+{%- endmacro %}
+
+{#- Every emitted owner, and the matrix product their bodies call: each
+    element seeded with +0.0 and accumulated in `k` order, the order the C
+    target's typed functions use, so the bits agree. -#}
+{%- macro owners(table) -%}
+#[allow(dead_code)]
+fn rumoca_typed_matmul(l: &[f64], r: &[f64], d: &mut [f64], rows: usize, inner: usize, cols: usize) {
+    for i in 0..rows {
+        for j in 0..cols {
+            let mut s = 0.0f64;
+            for k in 0..inner {
+                s += l[i * inner + k] * r[k * cols + j];
+            }
+            d[i * cols + j] = s;
+        }
+    }
+}
+{% for owner in table.owners %}
+{{ owner_fn(owner) }}
+{% endfor %}
+{%- endmacro %}

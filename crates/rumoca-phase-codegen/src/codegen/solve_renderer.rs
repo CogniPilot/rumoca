@@ -316,6 +316,12 @@ impl SolveTemplateRenderer {
         super::explicit_host::c_ode(self.host.as_ref())
     }
 
+    /// Admit the issued view for the built-in Rust ODE target before any file
+    /// is written (`explicit_host::rust_ode`); the template only prints it.
+    pub fn admit_rust_ode_host(&self) -> Result<(), CodegenError> {
+        super::explicit_host::rust_ode(self.host.as_ref())
+    }
+
     /// Admit the issued view for the built-in CasADi ODE target, with or
     /// without its numeric affine refresh, before any file is written
     /// (`explicit_host::casadi`); the template only prints it.

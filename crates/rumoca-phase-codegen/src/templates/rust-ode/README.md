@@ -14,12 +14,29 @@ kernel.
 - Algebraic variables: when every algebraic slot has an issued exact
   assignment (`exact_algebraic_assignments`), the function assigns them
   in-function, in checked order, before the derivative rows. Only the state
-  slots of the input are read. Coupled or implicit algebraic blocks, and
-  tensor-affine assignments, are still rejected (`residual_equations`).
+  slots of the input are read.
+- Algebraic refresh through functions: an assignment the scalar block cannot
+  print (a call with a run-time Integer argument, a loop) takes the shared
+  refresh route c-ode takes. The module prints the refresh plan's assignment
+  steps, and every typed pure-call owner as a Rust function with loops
+  (`typed_owners.rs.jinja`). Registers are values; Solve's
+  `print.consumed_registers` and `storage.fusion.last_reads` say which a
+  load owns and where a value is moved. Each assigned slot is checked
+  finite, as in C. The results are bit-identical to c-ode
+  (`rust_ode_typed_refresh`). The gate (`explicit_host::rust_ode`) admits
+  assignment steps only. It refuses an algebraic block or a projection step
+  (`residual_equations`), an initialization projection, a second chart or a
+  state manifold, and a runtime parameter binding update.
+- `refresh_algebraics(time, y, p)` assigns every algebraic slot of `y` in
+  place, as `derivative_rhs` does before its rows; on an error `y` is
+  unchanged.
 - Output: one standalone Rust source module using slice-based state, parameter,
   and output storage.
 - Scalar fallback is a generated view of compact tensor nodes, not a second IR.
-- Linear-solve helpers report `SolveError` rather than fabricating values.
+- Linear-solve helpers report `SolveError` rather than fabricating values. A
+  typed function's fault (an index out of range, an integer overflow, an
+  input outside its checked domain) is `SolveError::FunctionFault`, and a
+  non-finite refresh or state derivative is `SolveError::NonFinite`.
 
 ## Unsupported
 
@@ -34,6 +51,15 @@ at render time.
 - `scalar_plan_template_tests` verifies operation semantics and failure ABI.
 - `explicit_rhs_targets_reject_implicit_algebraic_models` proves fail-closed
   residual handling.
+- `rust_ode_typed_refresh` renders c-ode and rust-ode for one model whose
+  refresh calls a function with a fold that edits its carry in place. It
+  compiles both, with `-Werror` and `-Dwarnings`, and checks bit-identical
+  results over six cases, three of which fail in both targets (an index
+  fault, a non-finite refresh and a non-integral Integer input). The
+  function also uses Integer `div`, `mod` and `rem`. It also checks that a
+  refresh block is refused.
+- `explicit_host::tests::rust_ode_admits_assignment_steps_and_refuses_each_other_fact`
+  covers the gate.
 
 ## Example
 

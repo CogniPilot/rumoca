@@ -48,6 +48,35 @@
 {%- endif -%}
 {%- endmacro %}
 
+{#- A scalar register as the checked value of an owner input of type `ty`:
+    an Integer input must be integral and in range, a Boolean input 0 or 1,
+    as the C target's typed functions check them. -#}
+{%- macro scalar_input(expr, ty) -%}
+{%- if ty.scalar.kind == "real" %}{{ expr }}
+{%- elif ty.scalar.kind == "integer" %}{ let x = {{ expr }}; if x.trunc() != x || !(x >= -9223372036854775808.0 && x < 9223372036854775808.0) { return Err(SolveError::FunctionFault); } x as i64 }
+{%- else %}{ let x = {{ expr }}; if x != 0.0 && x != 1.0 { return Err(SolveError::FunctionFault); } x != 0.0 }{% endif -%}
+{%- endmacro %}
+
+{#- A scalar `PureCall`: the typed owner the C target calls, its demand
+    variant when one is emitted, with each input taken from consecutive
+    registers and each output element bound to the next register. -#}
+{%- macro pure_call(op) %}
+{%- set symbol = pure_call_symbols[op.owner]|string %}
+{%- set demand = op.call_demand|default(none) %}
+{%- set callee = symbol ~ demand if demand and pure_call_variants["rumoca_scalar_pure_" ~ symbol ~ demand] is defined else symbol %}
+{%- set found = namespace(owner=none) %}
+{%- for owner in typed_pure_calls.owners %}{% if (owner.symbol|default(none) if owner.symbol|default(none) is not none else owner.id)|string == callee %}{% set found.owner = owner %}{% endif %}{% endfor %}
+{%- if found.owner is none %}{{ fail("unsupported-feature:rust-ode.pure_call." ~ callee) }}{% endif %}
+    let __call_{{ op.dst }} = pure_{{ callee }}({% for ty in found.owner.inputs %}{% set start = op.input_starts[loop.index0] %}{% if ty.dimensions|length > 0 %}&[{% for k in range(ty.scalar_count) %}{{ scalar_input("__r" ~ (start + k), ty) }}, {% endfor %}]{% else %}{{ scalar_input("__r" ~ start, ty) }}{% endif %}, {% endfor %})?;
+{%- set off = namespace(n=op.dst) %}
+{%- for output in found.owner.outputs %}{% set position = loop.index0 %}
+{%- for k in range(output.value_type.scalar_count) %}
+    let __r{{ off.n + k }}: f64 = __call_{{ op.dst }}.{{ position }}{% if output.value_type.dimensions|length > 0 %}[{{ k }}]{% endif %}{% if output.value_type.scalar.kind != "real" %} as i64 as f64{% endif %};
+{%- endfor %}
+{%- set off.n = off.n + output.value_type.scalar_count %}
+{%- endfor %}
+{%- endmacro %}
+
 {%- macro scalar_op(op, y="y", out="__out") %}
 {%- if op.kind == "Const" %}
     let __r{{ op.dst }}: f64 = {{ scalar_const(op) }};
@@ -59,6 +88,10 @@
     let __r{{ op.dst }}: f64 = p[{{ op.index }}];
 {%- elif op.kind == "LoadIndexedP" %}
     let __r{{ op.dst }}: f64 = p[{{ op.base }} + __r{{ op.index_ref }}.round().clamp(0.0, {{ op.count - 1 if op.count > 0 else 0 }} as f64) as usize];
+{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
+{%- for k in range(op.count) %}
+    let __r{{ op.dst + k }}: f64 = {{ y if (op.input | lower) == "y" else "p" }}[{{ op.input_start + k }}];
+{%- endfor %}
 {%- elif op.kind == "Move" %}
     let __r{{ op.dst }}: f64 = __r{{ op.src }};
 {%- elif op.kind == "LinearSolveComponent" %}
@@ -109,6 +142,8 @@
 {%- for offset in range(op.result_count) %}
     let __r{{ op.dst + offset }}: f64 = __result_{{ op.dst }}[{{ offset }}];
 {%- endfor %}
+{%- elif op.kind == "PureCall" %}
+{{ pure_call(op) }}
 {%- elif op.kind == "StoreOutput" %}
     {{ out }}[{{ op.output_index }}] = __r{{ op.src }};
 {%- elif op.kind == "StoreOutputRange" %}
@@ -131,7 +166,62 @@ pub const DERIVATIVE_LEN: usize = {{ (solve_blocks.continuous.derivative_rhs_sca
 pub enum SolveError {
     InvalidLinearSystem,
     SingularLinearSystem,
+    /// A typed function faulted: an index out of range, an integer overflow
+    /// or an input outside its checked domain.
+    FunctionFault,
+    /// The algebraic refresh assigned a non-finite value, or the derivative
+    /// of a state is non-finite after it.
+    NonFinite,
 }
+{%- set shared_refresh = host_shared_refresh is defined and host_shared_refresh %}
+{%- if shared_refresh %}
+{%- from "rust-typed-owners.jinja" import owners %}
+
+// Typed pure-call owners, printed with loops from checked Solve IR.
+{{ owners(typed_pure_calls) }}
+
+{#- One assignment program of the shared refresh: it writes its algebraic
+    slots of `y`, each checked finite, as the C target's refresh does. An
+    assignment program carries its source residual's prefix, which can load
+    registers the isolated value never reads. #}
+{%- for program in me_refresh.assign.plan.programs %}
+#[allow(unused_variables, unused_parens, clippy::all)]
+fn rumoca_assign_{{ loop.index0 }}(time: f64, y: &mut [f64], p: &[f64]) -> Result<(), SolveError> {
+{%- for op in program.ops %}
+{%- if op.kind == "StoreOutput" %}
+    y[{{ op.output_index }}] = __r{{ op.src }};
+    if !y[{{ op.output_index }}].is_finite() {
+        return Err(SolveError::NonFinite);
+    }
+{%- elif op.kind == "StoreOutputRange" %}
+{%- for output_index in op.output_indices %}
+    y[{{ output_index }}] = __r{{ op.start + loop.index0 * op.stride }};
+    if !y[{{ output_index }}].is_finite() {
+        return Err(SolveError::NonFinite);
+    }
+{%- endfor %}
+{%- else %}
+{{ scalar_op(op, y="y", out="y") }}
+{%- endif %}
+{%- endfor %}
+    Ok(())
+}
+{%- endfor %}
+
+{#- A refresh plan: its assignment steps in order (the gate admits no other
+    step); the first failing program stops it. #}
+{%- for name, plan in [("derivative", me_refresh.derivative), ("algebraic", me_refresh.algebraic)] %}
+#[allow(unused_variables)]
+fn rumoca_refresh_{{ name }}(time: f64, y: &mut [f64], p: &[f64]) -> Result<(), SolveError> {
+{%- for step in plan.steps %}
+{%- for index in me_refresh.assign.sequence[step[1]:step[1] + step[2]] %}
+    rumoca_assign_{{ index }}(time, y, p)?;
+{%- endfor %}
+{%- endfor %}
+    Ok(())
+}
+{%- endfor %}
+{%- endif %}
 
 {%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
@@ -250,7 +340,13 @@ pub fn derivative_rhs(
 ) -> Result<(), SolveError> {
     let _ = time;
     let _ = p;
-{%- if alg_plan and alg_plan.output_count > 0 %}
+{%- if shared_refresh %}
+    // Shared refresh: the derivative plan assigns the algebraic slots of a
+    // copy of y that the derivative rows read.
+    let mut __y: Vec<f64> = y[..Y_LEN].to_vec();
+    rumoca_refresh_derivative(time, &mut __y, p)?;
+    let y: &[f64] = &__y;
+{%- elif alg_plan and alg_plan.output_count > 0 %}
     // Algebraic refresh: the derivative rows read algebraic slots of y. Only
     // the state slots of the input are read; every algebraic slot is assigned
     // here first, in checked exact-assignment order.
@@ -271,6 +367,36 @@ pub fn derivative_rhs(
 {{ scalar_op(op) }}
 {%- endfor %}
 {%- endfor %}
+{%- if shared_refresh %}
+    // As the C target: a state derivative is finite after the shared refresh.
+    for value in &__out[..{{ [solve.solve_layout.state_scalar_count, 1]|max }}usize.min(DERIVATIVE_LEN)] {
+        if !f64::is_finite(*value) {
+            return Err(SolveError::NonFinite);
+        }
+    }
+{%- endif %}
     out[..DERIVATIVE_LEN].copy_from_slice(&__out);
+    Ok(())
+}
+
+/// Assign every algebraic slot of `y` in place from its state slots and `p`,
+/// as `derivative_rhs` does before its rows. On an error `y` is unchanged.
+pub fn refresh_algebraics(time: f64, y: &mut [f64], p: &[f64]) -> Result<(), SolveError> {
+    let _ = (time, &p, &y);
+{%- if shared_refresh %}
+    let mut __y: Vec<f64> = y[..Y_LEN].to_vec();
+    rumoca_refresh_algebraic(time, &mut __y, p)?;
+    y[..Y_LEN].copy_from_slice(&__y);
+{%- elif alg_plan and alg_plan.output_count > 0 %}
+    let mut __y: Vec<f64> = y[..Y_LEN].to_vec();
+{%- for program in alg_plan.programs %}
+    {
+{%- for op in program.ops %}
+{{ scalar_op(op, y="__y", out="__y") }}
+{%- endfor %}
+    }
+{%- endfor %}
+    y[..Y_LEN].copy_from_slice(&__y);
+{%- endif %}
     Ok(())
 }

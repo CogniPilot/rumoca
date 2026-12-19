@@ -43,3 +43,7 @@ dtypes = ["f64"]
 [[files]]
 path = "{{ model_name }}_ode.rs"
 template = "model_ode.rs.jinja"
+
+[[partials]]
+template = "typed_owners.rs.jinja"
+name = "rust-typed-owners.jinja"

@@ -1,6 +1,7 @@
 mod arithmetic;
 mod assigned_state;
 mod boolean_extrema;
+mod consumed_registers;
 mod fault_flow;
 mod finite_multiply;
 mod fold_in_place;
