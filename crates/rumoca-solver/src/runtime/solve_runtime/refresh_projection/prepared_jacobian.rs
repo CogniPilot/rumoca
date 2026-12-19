@@ -67,7 +67,6 @@ pub(crate) fn projection_jacobian_demand(
 
 pub(in crate::runtime::solve_runtime) fn prepare_projection_jacobians(
     structures: &solve::ContinuousStructuralArtifacts,
-    primal: ProgramAnalysis<'_>,
     owner: &DirectionalProgram,
     demanded: &BTreeSet<usize>,
 ) -> Result<Vec<Option<Rc<dyn CompiledSolveProjectionJacobian>>>, EvalSolveError> {
@@ -89,16 +88,13 @@ pub(in crate::runtime::solve_runtime) fn prepare_projection_jacobians(
             if !demanded.contains(&slot) {
                 return None;
             }
+            // A row that also has a reverse gradient is no reason to decline:
+            // the compiled runtime never takes the reverse path (see
+            // `reverse_row`), so every row of the block is a forward row here.
             let application = structure.jacobian_application()?;
-            let all_forward = application.rows().iter().all(|&row| {
-                primal
-                    .row_output_position(row)
-                    .is_some_and(|(program, _)| !primal.reverse_row_y_gradient_supported(program))
-            });
-            (owner
+            owner
                 .source()
                 .shares_program_owner(application.canonical_source())
-                && all_forward)
                 .then_some((slot, application))
         })
         .unzip();
