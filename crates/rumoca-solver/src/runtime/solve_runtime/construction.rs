@@ -268,7 +268,6 @@ impl SolveRuntime {
             ),
             None => refresh_projection::prepare_projection_jacobians(
                 &continuous_structural,
-                implicit_scalar_rhs.source(),
                 &implicit_projection_scalar_jacobian_v,
                 &projection_demand,
             )?,

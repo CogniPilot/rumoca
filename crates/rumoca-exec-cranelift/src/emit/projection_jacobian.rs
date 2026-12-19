@@ -79,6 +79,12 @@ impl CompiledProjectionJacobian {
             .collect()
     }
 
+    /// The issued size of this application's first frame-stack chunk.
+    #[cfg(test)]
+    pub(crate) fn first_chunk_cells(&self) -> usize {
+        self.batch.first_chunk_cells()
+    }
+
     fn with_batch(
         application: ProjectionJacobianApplication,
         batch: super::projection_batch::ProjectionBatch,
