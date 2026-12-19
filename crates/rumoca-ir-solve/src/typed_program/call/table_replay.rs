@@ -112,6 +112,13 @@ fn replay_single_owner(
         prior,
         owner.provenance,
     )?;
+    let reverse = derive_reverse_form(
+        forms,
+        &body,
+        (&owner.inputs, &owner.outputs),
+        prior,
+        owner.provenance,
+    )?;
     let execution = dependency::derive_with_execution(
         &body,
         owner.inputs.len(),
@@ -139,6 +146,7 @@ fn replay_single_owner(
         body: Arc::new(body),
         body_source: owner.body_source,
         directional,
+        reverse,
         provenance: owner.provenance,
     })
 }

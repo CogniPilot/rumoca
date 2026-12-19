@@ -59,7 +59,7 @@ pub use assigned_state::{
 };
 pub use directional::{
     SolveAggregateBinaryDirectionalSource, SolveAggregateDirectionalColumns,
-    SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource,
+    SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource, SolvePureCallReverseOwner,
     SolveUnaryDirectionalSource,
 };
 pub use print_layout::{

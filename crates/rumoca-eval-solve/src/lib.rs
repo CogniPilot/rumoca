@@ -131,7 +131,8 @@ pub use typed_program::{
     AssertionInvocationEvaluation, AssertionReport, RuntimeTensorValue, TypedAssertionFailure,
     TypedProgramEvalError, TypedValue, TypedValueConstructionError, eval_algorithm_method,
     eval_assertion_invocation, eval_pure_call, eval_pure_call_checked, eval_pure_call_directional,
-    eval_pure_call_directional_checked, eval_shared_entry_checked, render_retained_message,
+    eval_pure_call_directional_checked, eval_pure_call_reverse, eval_shared_entry_checked,
+    render_retained_message,
 };
 pub use update_rows::{
     UpdateRowApplication, apply_scalar_slot_value, apply_scalar_slot_value_exact,
