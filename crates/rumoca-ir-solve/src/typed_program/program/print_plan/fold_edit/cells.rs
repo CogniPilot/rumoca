@@ -290,3 +290,111 @@ fn outputs(program: &TypedProgram) -> impl Iterator<Item = usize> + '_ {
         .filter(|slot| slot.storage() == SolveStorageClass::Output)
         .map(|slot| slot.id().index())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        SolveArithmeticProfile, SolveBinaryOperator, SolveFoldHome, SolveIntegerDomain,
+        SolveRealFormat, SolveScalarType, SolveSlotAccess, SolveValueType,
+    };
+    use rumoca_core::{
+        IndexBinderProvenance, SourceId, Span, StructuredIndexBinder, StructuredIndexDomain,
+    };
+
+    fn span(start: usize) -> Span {
+        Span::from_offsets(SourceId::from_source_name("cells.alg"), start, start + 1)
+    }
+
+    /// The carry's home in `transition`: its load, then its one update.
+    fn home(transition: &TypedProgram) -> Vec<Option<SolveFoldHome>> {
+        let operations = transition.operations();
+        let root = operations.iter().find_map(|op| match op.operation() {
+            SolveOperation::Load { destination, .. } => Some(*destination),
+            _ => None,
+        });
+        let update = operations.iter().find_map(|op| match op.operation() {
+            SolveOperation::UpdateElement { destination, .. } => Some(*destination),
+            _ => None,
+        });
+        vec![
+            root.zip(update)
+                .map(|(root, update)| SolveFoldHome::new(root, vec![update])),
+        ]
+    }
+
+    /// `y[i] := y[i] + y[i]` over `i` in `1..=3`, the carry edited in place.
+    fn doubling() -> TypedProgram {
+        let profile =
+            SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+        let vector = SolveValueType::tensor(SolveScalarType::real(profile), vec![3]).unwrap();
+        TypedProgram::construct(profile, |builder| {
+            let input = builder.declare_slot(
+                vector.clone(),
+                SolveStorageClass::Input,
+                SolveSlotAccess::ReadOnly,
+                span(0),
+            )?;
+            let output = builder.declare_slot(
+                vector,
+                SolveStorageClass::Output,
+                SolveSlotAccess::ReadWrite,
+                span(1),
+            )?;
+            let y = builder.load(input, span(2))?;
+            let domain = StructuredIndexDomain {
+                binders: vec![StructuredIndexBinder {
+                    provenance: IndexBinderProvenance::Generated,
+                    id: 0,
+                    display_name: "i".into(),
+                    lower: 1,
+                    upper: 3,
+                    step: 1,
+                }],
+            };
+            let carried = builder.fold(
+                domain,
+                &[y],
+                &[],
+                span(3),
+                |pass, carried, _, binders, out| {
+                    let y = pass.load(carried[0], span(4))?;
+                    let i = pass.load(binders[0], span(5))?;
+                    let own = pass.project_element_dynamic(y, &[i], span(6))?;
+                    let twice = pass.binary(SolveBinaryOperator::Add, own, own, span(7))?;
+                    let next = pass.update_element(y, twice, &[i], span(8))?;
+                    pass.store(out[0], next, span(9))
+                },
+            )?;
+            builder.retain_fold_homes(home);
+            builder.store(output, carried[0], span(10))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_trace_through_a_register_no_carry_load_produced_names_its_producer() {
+        let program = doubling();
+        let (fold, edits) = program.print_plan().fold_edit_plans().next().unwrap();
+        let SolveOperation::Fold { transition, .. } = program.operations()[fold].operation() else {
+            panic!("operation {fold} is the fold");
+        };
+        let body = transition.body();
+        let edits: Vec<_> = edits.iter().collect();
+        assert!(edits[0].in_place_trace().is_some());
+        // With the carry an argument, its load holds the cells and the
+        // whole trace follows from it.
+        assert!(SolvePassCells::of(body, &BTreeSet::from([0]), &edits).is_ok());
+        // Without it, no register holds the cells, so the update on the trace
+        // comes from no cell. The refusal names the operation that wrote it.
+        let update = body
+            .operations()
+            .iter()
+            .position(|op| matches!(op.operation(), SolveOperation::UpdateElement { .. }))
+            .unwrap();
+        assert_eq!(
+            SolvePassCells::of(body, &BTreeSet::new(), &edits),
+            Err(update)
+        );
+    }
+}
