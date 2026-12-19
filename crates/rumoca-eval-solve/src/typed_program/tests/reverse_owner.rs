@@ -424,3 +424,174 @@ fn a_folded_program_has_no_reverse_owner_yet() {
         "folds have no reverse rule in this stage, so the owner has no reverse form"
     );
 }
+
+fn integer<'program>(
+    builder: &mut TypedProgramBuilder<'program>,
+    value: i64,
+    at: usize,
+) -> ProgramRegister<'program> {
+    let value = SolveValue::integer(profile(SolveRealFormat::Binary64), value).unwrap();
+    builder.constant(value, span(at)).unwrap()
+}
+
+/// The 1b-ii tensor rules, as the wing's kernels use them: a row view of
+/// `M`, `c = a × M[1,:]`, `y = c·s` and `q = s / a` (broadcasts), the rows
+/// `[y; q]`, the scalars `[s, a[1]]`, and `M` with `M[2,3] = s²` and then row
+/// 2 replaced by `q`.
+#[test]
+fn reverse_owner_pulls_back_the_kernel_tensor_rules() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1040),
+            vec![real_type(&[2, 3]), real_type(&[3]), real_type(&[])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[2, 3])),
+                SolvePureCallOutput::result(real_type(&[2])),
+                SolvePureCallOutput::result(real_type(&[2, 3])),
+            ],
+            span(1040),
+            |builder, inputs, outputs| {
+                let m = builder.load(inputs[0], span(1041))?;
+                let a = builder.load(inputs[1], span(1042))?;
+                let s = builder.load(inputs[2], span(1043))?;
+                let one = integer(builder, 1, 1044);
+                let two = integer(builder, 2, 1045);
+                let three = integer(builder, 3, 1046);
+                let full = ProgramTensorViewAxis::Span {
+                    origin: 0,
+                    extent: 3,
+                };
+                let first_row = builder.project_view(
+                    m,
+                    &[ProgramTensorViewAxis::Index(one), full],
+                    span(1047),
+                )?;
+                let c = builder.cross(a, first_row, span(1048))?;
+                let y = builder.broadcast_binary(
+                    SolveBinaryOperator::Multiply,
+                    c,
+                    s,
+                    false,
+                    span(1049),
+                )?;
+                let q = builder.broadcast_binary(
+                    SolveBinaryOperator::Divide,
+                    a,
+                    s,
+                    true,
+                    span(1050),
+                )?;
+                let rows = builder.construct_aggregate(&[y, q], vec![2, 3], span(1051))?;
+                builder.store(outputs[0], rows, span(1052))?;
+                let a1 = builder.project_element(a, vec![0], span(1053))?;
+                let pair = builder.construct_aggregate(&[s, a1], vec![2], span(1054))?;
+                builder.store(outputs[1], pair, span(1055))?;
+                let square = builder.binary(SolveBinaryOperator::Multiply, s, s, span(1056))?;
+                let updated = builder.update_element(m, square, &[two, three], span(1057))?;
+                let replaced = builder.update_view(
+                    updated,
+                    q,
+                    &[ProgramTensorViewAxis::Index(two), full],
+                    span(1058),
+                )?;
+                builder.store(outputs[2], replaced, span(1059))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (
+                &[2, 3],
+                &[0.5, -1.0, 2.0, 1.5, 0.25, -0.75],
+                &[0.1, 0.3, -0.2, 0.4, -0.6, 0.05],
+            ),
+            (&[3], &[1.2, -0.4, 0.9], &[-0.5, 0.25, 0.7]),
+            (&[], &[1.3], &[0.6]),
+        ],
+        &[
+            (&[2, 3], &[0.3, -0.7, 1.1, 0.2, 0.45, -0.9]),
+            (&[2], &[-1.2, 0.8]),
+            (&[2, 3], &[0.15, 0.6, -0.35, 1.4, -0.25, 0.5]),
+        ],
+    );
+}
+
+/// `f(x, a) = (select(x > 100, x, exp x), select(x > 100, a·x, exp(a·x)))`.
+fn overflowing_select_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1060),
+            vec![real_type(&[]), real_type(&[3])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[])),
+                SolvePureCallOutput::result(real_type(&[3])),
+            ],
+            span(1060),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1061))?;
+                let a = builder.load(inputs[1], span(1062))?;
+                let bound = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 100.0),
+                    span(1063),
+                )?;
+                let large = builder.compare(SolveCompareOperator::Greater, x, bound, span(1064))?;
+                let grown = builder.unary(SolveUnaryOperator::Exp, x, span(1065))?;
+                let scalar = builder.select(large, x, grown, span(1066))?;
+                builder.store(outputs[0], scalar, span(1067))?;
+                let scaled = builder.broadcast_binary(
+                    SolveBinaryOperator::Multiply,
+                    a,
+                    x,
+                    false,
+                    span(1068),
+                )?;
+                let grown = builder.unary(SolveUnaryOperator::Exp, scaled, span(1069))?;
+                let vector = builder.select(large, scaled, grown, span(1070))?;
+                builder.store(outputs[1], vector, span(1071))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// At `x = 1000` the untaken `exp` overflows, and its partial is the
+/// infinite primal. Its zero adjoint must pass back zero, as the directional
+/// form's tangent does, not `0 · ∞ = NaN`: the gradient is the taken
+/// branch's, `dx = 1 + Σ λᵢ aᵢ`, `da = λ x`. Where `exp` is taken the identity
+/// holds.
+#[test]
+fn an_untaken_select_operand_passes_back_zero_not_nan() {
+    let table = overflowing_select_table();
+    let owner = &table.owners()[0];
+    let (a, lambda) = ([1.0, -2.0, 0.5], [0.4, -0.3, 0.8]);
+    let reverse = eval_pure_call_reverse(
+        &table,
+        owner.id(),
+        &[
+            real_value(&[], &[1000.0]),
+            real_value(&[3], &a),
+            real_value(&[], &[1.0]),
+            real_value(&[3], &lambda),
+        ],
+    )
+    .unwrap();
+    let dx = elements(&reverse[2])[0];
+    let expected = 1.0 + dot(&lambda, &a);
+    assert!(
+        (dx - expected).abs() <= 1e-15 * expected,
+        "dx = {dx:e}, expected {expected:e}"
+    );
+    let da = elements(&reverse[3]);
+    for (actual, weight) in da.iter().zip(lambda) {
+        assert!((actual - weight * 1000.0).abs() <= 1e-12, "da = {da:?}");
+    }
+    assert_dot_product_identity(
+        &table,
+        &[(&[], &[0.5], &[0.3]), (&[3], &a, &[-0.4, 0.2, 0.9])],
+        &[(&[], &[1.0]), (&[3], &lambda)],
+    );
+}

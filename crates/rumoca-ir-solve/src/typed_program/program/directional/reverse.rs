@@ -57,6 +57,8 @@ use super::*;
 use rumoca_core::StructuredIndexBinder;
 use std::sync::Arc;
 
+mod tensor;
+
 /// One owner's checked reverse form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolvePureCallReverseOwner {
@@ -166,6 +168,14 @@ fn body_admitted(program: &TypedProgram) -> bool {
                 | SolveOperation::MatrixMultiply { .. }
                 | SolveOperation::Fill { .. }
                 | SolveOperation::ProjectElementDynamic { .. }
+                | SolveOperation::Select { .. }
+                | SolveOperation::BroadcastBinary { .. }
+                | SolveOperation::Cross { .. }
+                | SolveOperation::ConstructAggregate { .. }
+                | SolveOperation::ProjectView { .. }
+                | SolveOperation::UpdateElement { .. }
+                | SolveOperation::UpdateView { .. }
+                | SolveOperation::Convert { .. }
                 | SolveOperation::LinearSolve { .. } => true,
                 SolveOperation::Map { body, .. } => {
                     body.outputs().len() == 1
@@ -175,7 +185,6 @@ fn body_admitted(program: &TypedProgram) -> bool {
                 SolveOperation::Reduce {
                     operator, operand, ..
                 } => *operator == SolveReductionOperator::Sum || !real(operand),
-                SolveOperation::Convert { operand, .. } => !real(operand),
                 SolveOperation::ProjectElement {
                     aggregate, indices, ..
                 } => types
@@ -196,6 +205,13 @@ struct ReverseBuilder<'primal, 'program> {
     adjoints: Vec<Option<ProgramRegister<'program>>>,
     /// Each primal slot's accumulated adjoint; none is zero.
     slot_adjoints: Vec<Option<ProgramRegister<'program>>>,
+    /// Whether a register's adjoint may hold the zero an untaken `Select`
+    /// operand receives (see `tensor::zero_guard`).
+    guarded: Vec<bool>,
+    slot_guarded: Vec<bool>,
+    /// The guard of the operation being pulled back, given to every
+    /// contribution it makes.
+    current_guard: bool,
 }
 
 /// The owner's reverse body. Slots: primal inputs, output cotangents, primal
@@ -303,6 +319,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             values: vec![None; registers],
             adjoints: vec![None; registers],
             slot_adjoints: vec![None; slot_count],
+            guarded: vec![false; registers],
+            slot_guarded: vec![false; slot_count],
+            current_guard: false,
         }
     }
 
@@ -335,6 +354,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             {
                 handed.push(slot.index());
                 self.adjoints[destination.index()] = self.slot_adjoints[slot.index()].take();
+                self.guarded[destination.index()] = self.slot_guarded[slot.index()];
             }
         }
         for operation in self.primal.operations().iter().rev() {
@@ -537,6 +557,15 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                         .project_element_dynamic(aggregate, &indices, provenance)?,
                 )
             }
+            SolveOperation::Select { destination, .. }
+            | SolveOperation::BroadcastBinary { destination, .. }
+            | SolveOperation::Cross { destination, .. }
+            | SolveOperation::ConstructAggregate { destination, .. }
+            | SolveOperation::ProjectView { destination, .. }
+            | SolveOperation::UpdateElement { destination, .. }
+            | SolveOperation::UpdateView { destination, .. } => {
+                (*destination, self.replay_tensor(operation, provenance)?)
+            }
             SolveOperation::Map {
                 domain,
                 captures,
@@ -592,6 +621,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             None => contribution,
         };
         self.adjoints[register.index()] = Some(sum);
+        self.guarded[register.index()] |= self.current_guard;
         Ok(())
     }
 
@@ -609,6 +639,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             None => contribution,
         };
         self.slot_adjoints[slot] = Some(sum);
+        self.slot_guarded[slot] |= self.current_guard;
         Ok(())
     }
 
@@ -622,6 +653,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
         if let SolveOperation::Store { slot, source } = operation {
+            self.current_guard = self.slot_guarded[slot.index()];
             if let Some(adjoint) = self.slot_adjoints[slot.index()].take() {
                 self.accumulate(*source, adjoint, provenance)?;
             }
@@ -636,6 +668,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         let Some(cotangent) = self.adjoints[destination.index()] else {
             return Ok(());
         };
+        self.current_guard = self.guarded[destination.index()];
         match operation {
             SolveOperation::Load { slot, .. } => {
                 self.accumulate_slot(slot.index(), cotangent, provenance)
@@ -658,7 +691,10 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     provenance,
                 )?;
                 match contribution {
-                    Some(contribution) => self.accumulate(*operand, contribution, provenance),
+                    Some(contribution) => {
+                        let contribution = self.zero_guard(contribution, cotangent, provenance)?;
+                        self.accumulate(*operand, contribution, provenance)
+                    }
                     None => Ok(()),
                 }
             }
@@ -724,7 +760,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     indices.to_vec(),
                     provenance,
                 )?;
-                self.adjoints[aggregate.index()] = Some(updated);
+                self.replace_adjoint(*aggregate, updated);
                 Ok(())
             }
             SolveOperation::ProjectElementDynamic {
@@ -748,8 +784,17 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 let updated = self
                     .builder
                     .update_element(current, sum, &indices, provenance)?;
-                self.adjoints[aggregate.index()] = Some(updated);
+                self.replace_adjoint(*aggregate, updated);
                 Ok(())
+            }
+            SolveOperation::Select { .. }
+            | SolveOperation::BroadcastBinary { .. }
+            | SolveOperation::Cross { .. }
+            | SolveOperation::ConstructAggregate { .. }
+            | SolveOperation::ProjectView { .. }
+            | SolveOperation::UpdateElement { .. }
+            | SolveOperation::UpdateView { .. } => {
+                self.pull_back_tensor(operation, destination, cotangent, provenance)
             }
             SolveOperation::Map {
                 domain,
@@ -813,6 +858,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         let capture_count = captures.len();
         let body_type = &body.outputs()[0];
         let real_captures = &real;
+        let guard = self.current_guard;
         let totals = self.builder.fold(
             ordinal_domain(domain, provenance)?,
             &initial,
@@ -844,6 +890,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     sweep.builder.project_view(mapped, &axes, provenance)?
                 };
                 sweep.slot_adjoints[body.inputs().len()] = Some(seed);
+                sweep.slot_guarded[body.inputs().len()] = guard;
                 for (carry, &index) in real_captures.iter().enumerate() {
                     let running = sweep.builder.load(carried[carry], provenance)?;
                     sweep.slot_adjoints[index] = Some(running);
@@ -859,6 +906,8 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 Ok(())
             },
         )?;
+        // A select in the body can leave an untaken zero in a capture's adjoint.
+        self.current_guard |= tensor::contains_select(body.body());
         for (&index, total) in real.iter().zip(totals) {
             self.accumulate(captures[index], total, provenance)?;
         }
@@ -896,6 +945,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 provenance,
             )?;
             if let Some(contribution) = contribution {
+                let contribution = self.zero_guard(contribution, cotangent, provenance)?;
                 self.accumulate(operand_register, contribution, provenance)?;
             }
         }
@@ -1004,6 +1054,13 @@ fn operation_destination(operation: &SolveOperation) -> Option<SolveRegisterId> 
         | SolveOperation::ProjectElement { destination, .. }
         | SolveOperation::ProjectElementDynamic { destination, .. }
         | SolveOperation::Map { destination, .. }
+        | SolveOperation::Select { destination, .. }
+        | SolveOperation::BroadcastBinary { destination, .. }
+        | SolveOperation::Cross { destination, .. }
+        | SolveOperation::ConstructAggregate { destination, .. }
+        | SolveOperation::ProjectView { destination, .. }
+        | SolveOperation::UpdateElement { destination, .. }
+        | SolveOperation::UpdateView { destination, .. }
         | SolveOperation::LinearSolve { destination, .. } => Some(*destination),
         _ => None,
     }
