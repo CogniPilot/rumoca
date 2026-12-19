@@ -1016,3 +1016,218 @@ fn a_fold_whose_exit_reads_its_carry_has_no_reverse_form() {
     assert!(owner.directional().is_some());
     assert!(owner.reverse().is_none(), "the exit test needs the carry");
 }
+
+/// `f(x, v) = if x > 0 then (x·v, sin x) else (eˣ·v, cos x)`.
+fn branching_table() -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1210),
+            vec![real_type(&[]), real_type(&[3])],
+            vec![
+                SolvePureCallOutput::result(real_type(&[3])),
+                SolvePureCallOutput::result(real_type(&[])),
+            ],
+            span(1210),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1211))?;
+                let v = builder.load(inputs[1], span(1212))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1213),
+                )?;
+                let positive =
+                    builder.compare(SolveCompareOperator::Greater, x, zero, span(1214))?;
+                let results = builder.conditional(
+                    positive,
+                    &[x, v],
+                    vec![real_type(&[3]), real_type(&[])],
+                    span(1215),
+                    |arm, inputs, outputs| {
+                        let x = arm.load(inputs[0], span(1216))?;
+                        let v = arm.load(inputs[1], span(1217))?;
+                        let scaled = arm.scale(v, x, span(1218))?;
+                        arm.store(outputs[0], scaled, span(1219))?;
+                        let sine = arm.unary(SolveUnaryOperator::Sin, x, span(1220))?;
+                        arm.store(outputs[1], sine, span(1221))
+                    },
+                    |arm, inputs, outputs| {
+                        let x = arm.load(inputs[0], span(1222))?;
+                        let v = arm.load(inputs[1], span(1223))?;
+                        let grown = arm.unary(SolveUnaryOperator::Exp, x, span(1224))?;
+                        let scaled = arm.scale(v, grown, span(1225))?;
+                        arm.store(outputs[0], scaled, span(1226))?;
+                        let cosine = arm.unary(SolveUnaryOperator::Cos, x, span(1227))?;
+                        arm.store(outputs[1], cosine, span(1228))
+                    },
+                )?;
+                builder.store(outputs[0], results[0], span(1229))?;
+                builder.store(outputs[1], results[1], span(1230))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn reverse_owner_pulls_back_the_taken_arm() {
+    let table = branching_table();
+    for x in [0.7, -0.4] {
+        assert_dot_product_identity(
+            &table,
+            &[
+                (&[], &[x], &[0.3]),
+                (&[3], &[1.2, -0.4, 0.9], &[-0.5, 0.25, 0.7]),
+            ],
+            &[(&[3], &[0.5, -1.1, 0.25]), (&[], &[0.8])],
+        );
+    }
+}
+
+/// A fold over `i` in 1..4 whose conditional updates the carry:
+/// `m[i] = if i ≤ 2 then s·cᵢ else cᵢ²`. The arms capture the carry, which no
+/// reverse pass has, and only update it.
+#[test]
+fn a_conditional_in_a_fold_updates_its_carry_without_a_tape() {
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1240),
+            vec![real_type(&[4]), real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[4]))],
+            span(1240),
+            |builder, inputs, outputs| {
+                let c = builder.load(inputs[0], span(1241))?;
+                let s = builder.load(inputs[1], span(1242))?;
+                let zero = builder.constant(
+                    SolveValue::real(profile(SolveRealFormat::Binary64), 0.0),
+                    span(1243),
+                )?;
+                let start = builder.fill(zero, vec![4], span(1244))?;
+                let filled = builder.fold(
+                    ordinal(4),
+                    &[start],
+                    &[c, s],
+                    span(1245),
+                    |builder, carried, captures, binders, outputs| {
+                        let m = builder.load(carried[0], span(1246))?;
+                        let c = builder.load(captures[0], span(1247))?;
+                        let s = builder.load(captures[1], span(1248))?;
+                        let i = builder.load(binders[0], span(1249))?;
+                        let two = integer(builder, 2, 1250);
+                        let early =
+                            builder.compare(SolveCompareOperator::LessEqual, i, two, span(1251))?;
+                        let updated = builder.conditional(
+                            early,
+                            &[m, c, s, i],
+                            vec![real_type(&[4])],
+                            span(1252),
+                            |arm, inputs, outputs| update_at_binder(arm, inputs, outputs[0], true),
+                            |arm, inputs, outputs| update_at_binder(arm, inputs, outputs[0], false),
+                        )?;
+                        builder.store(outputs[0], updated[0], span(1268))
+                    },
+                )?;
+                builder.store(outputs[0], filled[0], span(1269))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_dot_product_identity(
+        &table,
+        &[
+            (&[4], &[0.3, -0.8, 1.1, 0.45], &[0.2, -0.5, 0.35, 0.9]),
+            (&[], &[1.7], &[-0.6]),
+        ],
+        &[(&[4], &[0.5, -1.1, 0.25, 0.7])],
+    );
+}
+
+/// `acc ← if acc > 1 then acc + x else 2·acc + x`: the branch reads the
+/// carry, which no reverse pass has, so there is no reverse form.
+#[test]
+fn a_branch_on_a_carry_has_no_reverse_form() {
+    let real = |value| SolveValue::real(profile(SolveRealFormat::Binary64), value);
+    let table = SolvePureCallTable::construct(profile(SolveRealFormat::Binary64), |table| {
+        table.add_owner(
+            identity(1270),
+            vec![real_type(&[])],
+            vec![SolvePureCallOutput::result(real_type(&[]))],
+            span(1270),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1271))?;
+                let zero = builder.constant(real(0.0), span(1272))?;
+                let total = builder.fold(
+                    ordinal(3),
+                    &[zero],
+                    &[x],
+                    span(1273),
+                    |builder, carried, captures, _binders, outputs| {
+                        let acc = builder.load(carried[0], span(1274))?;
+                        let x = builder.load(captures[0], span(1275))?;
+                        let one = builder.constant(real(1.0), span(1276))?;
+                        let large =
+                            builder.compare(SolveCompareOperator::Greater, acc, one, span(1277))?;
+                        let next = builder.conditional(
+                            large,
+                            &[acc, x],
+                            vec![real_type(&[])],
+                            span(1278),
+                            |arm, inputs, outputs| add_to_carry(arm, inputs, outputs[0], false),
+                            |arm, inputs, outputs| add_to_carry(arm, inputs, outputs[0], true),
+                        )?;
+                        builder.store(outputs[0], next[0], span(1288))
+                    },
+                )?;
+                builder.store(outputs[0], total[0], span(1289))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(table.owners()[0].directional().is_some());
+    assert!(
+        table.owners()[0].reverse().is_none(),
+        "the branch needs the carry"
+    );
+}
+
+/// An arm over `[m, c, s, i]`: `m` with `m[i] = s·cᵢ`, or `cᵢ²` when not
+/// `scaled`.
+fn update_at_binder<'region>(
+    arm: &mut TypedProgramBuilder<'region>,
+    inputs: &[ProgramSlot<'region>],
+    output: ProgramSlot<'region>,
+    scaled: bool,
+) -> Result<(), SolveProgramConstructionError> {
+    let m = arm.load(inputs[0], span(1253))?;
+    let c = arm.load(inputs[1], span(1254))?;
+    let i = arm.load(inputs[3], span(1255))?;
+    let ci = arm.project_element_dynamic(c, &[i], span(1256))?;
+    let factor = if scaled {
+        arm.load(inputs[2], span(1257))?
+    } else {
+        ci
+    };
+    let value = arm.binary(SolveBinaryOperator::Multiply, factor, ci, span(1258))?;
+    let updated = arm.update_element(m, value, &[i], span(1259))?;
+    arm.store(output, updated, span(1260))
+}
+
+/// An arm over `[acc, x]`: `acc + x`, or `2·acc + x` when `doubled`.
+fn add_to_carry<'region>(
+    arm: &mut TypedProgramBuilder<'region>,
+    inputs: &[ProgramSlot<'region>],
+    output: ProgramSlot<'region>,
+    doubled: bool,
+) -> Result<(), SolveProgramConstructionError> {
+    let acc = arm.load(inputs[0], span(1279))?;
+    let x = arm.load(inputs[1], span(1280))?;
+    let base = if doubled {
+        arm.binary(SolveBinaryOperator::Add, acc, acc, span(1281))?
+    } else {
+        acc
+    };
+    let sum = arm.binary(SolveBinaryOperator::Add, base, x, span(1282))?;
+    arm.store(output, sum, span(1283))
+}

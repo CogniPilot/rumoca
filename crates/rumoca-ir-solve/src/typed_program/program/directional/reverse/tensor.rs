@@ -432,6 +432,13 @@ pub(super) fn contains_select(program: &TypedProgram, callees: &[SolvePureCallOw
         .any(|operation| match operation.operation() {
             SolveOperation::Select { .. } => true,
             SolveOperation::Map { body, .. } => contains_select(body.body(), callees),
+            SolveOperation::Conditional {
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => conditional_regions(if_true, else_ifs, otherwise)
+                .any(|region| contains_select(region.body(), callees)),
             SolveOperation::Fold {
                 transition,
                 continuation,

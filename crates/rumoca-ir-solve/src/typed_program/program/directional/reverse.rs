@@ -55,7 +55,10 @@
 //!   nothing is taped (`folded`). A pullback that needs a value its sweep
 //!   does not have refuses, and the owner has no reverse form.
 //!
-//! Anything else — conditionals, folds over several binders, assertions,
+//! - **`Conditional`** with two arms: the taken arm pulls back, recomputed
+//!   inside a second conditional on the same condition (`branched`).
+//!
+//! Anything else — `elseif` chains, folds over several binders, assertions,
 //! assigned states, run-time tensors, the non-sum reductions — is not
 //! admitted, and the owner has no reverse form. Its callers keep the
 //! directional column sweep.
@@ -69,6 +72,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod branched;
 mod folded;
 mod inlined;
 mod linear;
@@ -243,6 +247,17 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                                     .all(|output| output.assertion_level().is_none())
                                 && body_admitted(callee.body(), callees, depth + 1)
                         })
+                }
+                // Two arms: the backward sweep branches on the same condition.
+                SolveOperation::Conditional {
+                    if_true,
+                    else_ifs,
+                    otherwise,
+                    ..
+                } => {
+                    else_ifs.is_empty()
+                        && body_admitted(if_true.body(), callees, depth)
+                        && body_admitted(otherwise.body(), callees, depth)
                 }
                 // One binder: the reverse counts the passes back down.
                 SolveOperation::Fold {
@@ -619,6 +634,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         if let Some(fold) = folded::Fold::of(operation) {
             return self.replay_fold(&fold, provenance);
         }
+        if let Some(branch) = branched::Branch::of(operation) {
+            return self.replay_branch(&branch, provenance);
+        }
         let b = &mut *self.builder;
         let (destination, value) = match operation {
             SolveOperation::Call {
@@ -866,6 +884,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         }
         if let Some(fold) = folded::Fold::of(operation) {
             return self.pull_back_fold(&fold, provenance);
+        }
+        if let Some(branch) = branched::Branch::of(operation) {
+            return self.pull_back_branch(&branch, provenance);
         }
         if let SolveOperation::Store { slot, source } = operation {
             self.current_guard = self.slot_guarded[slot.index()];
