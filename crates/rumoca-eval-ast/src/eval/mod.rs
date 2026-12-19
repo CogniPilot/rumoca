@@ -143,6 +143,10 @@ pub struct TypeCheckEvalContext {
     pub declared_constants: rumoca_ir_ast::DeclaredConstants,
     /// Function definitions for compile-time evaluation (MLS §12.4).
     pub functions: Arc<FxHashMap<String, ClassDef>>,
+    /// The name in `functions` of each function, by its declaration. A call
+    /// names its function by the declaration its reference resolved to, so a
+    /// name written relative to an enclosing class (MLS §5.3) finds it.
+    pub function_names: Arc<FxHashMap<rumoca_core::DefId, String>>,
     pub func_eval_depth: usize,
     pub enum_sizes: FxHashMap<String, usize>,
     pub enum_ordinals: FxHashMap<String, i64>,
@@ -169,6 +173,7 @@ impl TypeCheckEvalContext {
             declared_constants: Default::default(),
             dimension_walk: Default::default(),
             functions: Arc::new(FxHashMap::default()),
+            function_names: Arc::default(),
             func_eval_depth: 0,
             enum_sizes: FxHashMap::default(),
             enum_ordinals: FxHashMap::default(),
@@ -548,6 +553,22 @@ fn eval_integer_size_with_scope(
 
 const MAX_FUNC_EVAL_DEPTH: usize = 10;
 
+/// The name a called function is evaluated under: the name of the declaration
+/// its reference resolved to, and its spelling where it resolved to none (a
+/// builtin).
+fn called_function_name<'a>(
+    function: &'a rumoca_ir_ast::ComponentReference,
+    ctx: &'a TypeCheckEvalContext,
+) -> Cow<'a, str> {
+    function
+        .target_def_id()
+        .and_then(|declaration| ctx.function_names.get(&declaration))
+        .map_or_else(
+            || component_reference_path(function),
+            |name| Cow::Borrowed(name.as_str()),
+        )
+}
+
 fn lookup_function<'a>(func_name: &str, ctx: &'a TypeCheckEvalContext) -> Option<&'a ClassDef> {
     ctx.functions.get(func_name)
 }
@@ -614,6 +635,7 @@ fn build_func_eval_context(
 ) -> Option<TypeCheckEvalContext> {
     let mut local = TypeCheckEvalContext::new();
     local.functions = Arc::clone(&ctx.functions);
+    local.function_names = Arc::clone(&ctx.function_names);
     local.declared_dimensions = Arc::clone(&ctx.declared_dimensions);
     local.func_eval_depth = ctx.func_eval_depth + 1;
     if local.func_eval_depth > MAX_FUNC_EVAL_DEPTH {
@@ -754,8 +776,28 @@ fn interpret_stmt(stmt: &Statement, ctx: &mut TypeCheckEvalContext) -> Option<Fu
         Statement::Break { .. } => Some(FunctionStmtFlow::Break),
         Statement::Return { .. } => Some(FunctionStmtFlow::Return),
         Statement::Empty => Some(FunctionStmtFlow::Continue),
+        Statement::Assert { condition, .. } => interpret_assertion(condition, ctx),
+        Statement::FunctionCall {
+            comp,
+            args,
+            outputs,
+        } if outputs.is_empty() && comp.to_string() == "assert" => {
+            interpret_assertion(args.first()?, ctx)
+        }
         _ => None,
     }
+}
+
+/// An assertion whose condition holds lets the evaluation continue (MLS
+/// §8.3.7). One that fails, or whose condition has no translation-time value,
+/// declines the fold, so the call stays in the model and reports there.
+fn interpret_assertion(
+    condition: &Expression,
+    ctx: &TypeCheckEvalContext,
+) -> Option<FunctionStmtFlow> {
+    eval_boolean_with_scope(condition, ctx, "")
+        .filter(|holds| *holds)
+        .map(|_| FunctionStmtFlow::Continue)
 }
 
 /// Interpret an if-elseif-else statement (MLS §11.2.6).
@@ -974,7 +1016,7 @@ impl AstScalarContext for TypeCheckScalarAdapter<'_> {
         _depth: usize,
         span: Span,
     ) -> Option<i64> {
-        let function = component_reference_path(function);
+        let function = called_function_name(function, self.ctx);
         eval_integer_func_with_scope(&function, args, self.ctx, scope, span)
     }
 
@@ -986,7 +1028,7 @@ impl AstScalarContext for TypeCheckScalarAdapter<'_> {
         _depth: usize,
         _span: Span,
     ) -> Option<f64> {
-        let function = component_reference_path(function);
+        let function = called_function_name(function, self.ctx);
         eval_real_func_with_scope(&function, args, self.ctx, scope)
     }
 

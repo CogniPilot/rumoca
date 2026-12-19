@@ -568,11 +568,9 @@ fn eval_for_stmt_break_exits_only_inner_loop() {
     assert_eq!(ctx.integers.get("x"), Some(&1));
 }
 
-#[test]
-fn eval_unsupported_function_statement_fails_evaluation() {
-    let mut ctx = TypeCheckEvalContext::new();
-    let statements = vec![Statement::Assert {
-        condition: bool_expr(true),
+fn assertion(condition: bool) -> Vec<Statement> {
+    vec![Statement::Assert {
+        condition: bool_expr(condition),
         message: Expression::Terminal {
             terminal_type: TerminalType::String,
             token: token("ok"),
@@ -580,9 +578,22 @@ fn eval_unsupported_function_statement_fails_evaluation() {
             span: rumoca_core::Span::DUMMY,
         },
         level: None,
-    }];
+    }]
+}
 
-    assert_eq!(interpret_stmts(&statements, &mut ctx), None);
+#[test]
+fn eval_holding_assertion_continues_evaluation() {
+    let mut ctx = TypeCheckEvalContext::new();
+    assert_eq!(
+        interpret_stmts(&assertion(true), &mut ctx),
+        Some(FunctionStmtFlow::Continue)
+    );
+}
+
+#[test]
+fn eval_failing_assertion_fails_evaluation() {
+    let mut ctx = TypeCheckEvalContext::new();
+    assert_eq!(interpret_stmts(&assertion(false), &mut ctx), None);
 }
 
 #[test]
