@@ -956,6 +956,9 @@ static int {{ symbol }}(const void* const in[], void* const out[], const RmcAsse
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
+{# Only a host unit forks a fold (`parallel` is none on a device), so a
+    device unit prints none of the fork prelude, nor its headers. -#}
+{% if not device -%}
 /* A fold whose passes Solve proved independent, and whose work Solve found
  * to pay for a fork, forks them onto OpenMP threads when no OpenMP
  * region is active; a failing pass publishes nothing and the lowest failing
@@ -994,6 +997,7 @@ static inline unsigned char* rmc_thread_pass_workspace(void) {
 #define RMC_PASS_FRAME(fork, first, at) (void)0
 #define RMC_PASS_CHILD RMC_TYPED_CHILD
 #endif
+{% endif -%}
 {#- A nested region the print plan places inline at its one call (see
     `definition`). A unit that includes model.h has the macro already. #}
 #ifndef RMC_ALWAYS_INLINE
