@@ -1109,3 +1109,48 @@ fn a_continuation_ends_the_walk_where_it_ends_the_loop() {
         assert_eq!(*cell, SolveRealFact::between(0.0, 1.0));
     }
 }
+
+/// `identity(2)` as GALEC spells it: a fold over cells whose element is the
+/// Integer `if i == j then 1 else 0` converted to Real. The binders decide
+/// each select, so the off-diagonal cells are exact zeros.
+#[test]
+fn a_decided_integer_select_keeps_the_taken_arm() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let start = builder.constant(SolveValue::real(arithmetic, 7.0), span(2))?;
+        let initial = builder.fill(start, vec![2, 2], span(3))?;
+        let mut cells = domain("i", 2);
+        let mut column = domain("j", 2).binders.remove(0);
+        column.id = 1;
+        cells.binders.push(column);
+        let identity = builder.fold(
+            cells,
+            &[initial],
+            &[],
+            span(4),
+            |region, carried, _captures, binders, outputs| {
+                let current = region.load(carried[0], span(5))?;
+                let row = region.load(binders[0], span(6))?;
+                let column = region.load(binders[1], span(7))?;
+                let diagonal = region.compare(SolveCompareOperator::Equal, row, column, span(8))?;
+                let one = region.constant(SolveValue::integer(arithmetic, 1).unwrap(), span(9))?;
+                let zero =
+                    region.constant(SolveValue::integer(arithmetic, 0).unwrap(), span(10))?;
+                let chosen = region.select(diagonal, one, zero, span(11))?;
+                let value =
+                    region.convert(SolveConversionOperator::IntegerToReal, chosen, span(12))?;
+                let updated = region.update_element(current, value, &[row, column], span(13))?;
+                region.store(outputs[0], updated, span(14))
+            },
+        )?;
+        output(builder, identity[0], tensor(vec![2, 2]))
+    })
+    .unwrap();
+    let flow = program.real_facts(&[], &[]);
+    let [Some(cells)] = flow.outputs() else {
+        panic!("known output")
+    };
+    assert_eq!(cells[0], SolveRealFact::exact(1.0));
+    assert!(cells[1].is_zero() && cells[2].is_zero());
+    assert_eq!(cells[3], SolveRealFact::exact(1.0));
+}

@@ -609,6 +609,11 @@ impl<'p> Walk<'p> {
         work: &mut Work<'_>,
     ) {
         let chosen = self.boolean(condition);
+        // The shared Integer transfer hulls both arms; a decided select takes one.
+        if let Some(taken) = chosen {
+            let source = if taken { if_true } else { if_false };
+            self.integers[destination.index()] = self.integers[source.index()];
+        }
         self.booleans[destination.index()] = match chosen {
             Some(true) => self.boolean(if_true),
             Some(false) => self.boolean(if_false),
