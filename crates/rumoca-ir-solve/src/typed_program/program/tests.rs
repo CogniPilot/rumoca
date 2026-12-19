@@ -22,6 +22,7 @@ mod storage_plan_cells;
 mod storage_plan_fusion;
 mod storage_plan_scalar;
 mod value_numbering;
+mod window_products;
 mod zero_result_conditional;
 
 use super::*;
