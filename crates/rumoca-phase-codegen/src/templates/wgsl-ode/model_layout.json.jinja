@@ -1,5 +1,6 @@
 {%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
-{%- if solve_blocks.continuous.implicit_rhs.output_count > 0 and not algebraic %}
+{%- set lane_refresh = none if algebraic else solve_blocks.lanes.refresh %}
+{%- if solve_blocks.continuous.implicit_rhs.output_count > 0 and not algebraic and not lane_refresh %}
 {{ fail("unsupported-feature:residual_equations: wgsl-ode emits explicit ODE derivatives only") }}
 {%- endif %}
 {%- set derivative = solve_blocks.continuous.derivative_rhs %}
@@ -28,8 +29,11 @@
     "include_empty_scalar_chunk": true
   }) }},
   "native_families": {{ wgsl_native_family_inventory_json(derivative.native_families) }},
-  {%- if algebraic %}
+  {%- if algebraic or lane_refresh %}
   "algebraic_refresh": "refresh_algebraics",
+  {%- endif %}
+  {%- if lane_refresh and solve_blocks.lanes.functions.table.owners | length > 0 %}
+  "typed_workspace": {"binding": 6, "cells_per_lane": {{ solve_blocks.lanes.functions.workspace.cells }}},
   {%- endif %}
   "rows": {{ derivative.output_count }},
   "y_len": {{ solve.layout.y_scalars }},

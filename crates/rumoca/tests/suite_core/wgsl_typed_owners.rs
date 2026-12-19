@@ -1,0 +1,251 @@
+//! wgsl-ode prints Solve's typed owners as WGSL functions: a function with
+//! loops and arrays keeps its loops, its arrays live in one per-lane storage
+//! workspace at the frame cells Solve issues, and the staged refresh calls
+//! the owner. An operation the printer has no form for, or a recursion,
+//! is refused at the call that needs it.
+
+use rumoca::Compiler;
+use rumoca_compile::codegen::targets::RenderedTargetFile;
+
+const SOURCE: &str = r#"
+package TypedOwners
+  function influence "A dense Cauchy-kernel influence matrix over n panels"
+    input Integer n;
+    input Real x[8];
+    output Real A[8, 8];
+  algorithm
+    for i in 1:8 loop
+      for j in 1:8 loop
+        A[i, j] := if i == j then 2.0 + abs(x[i]) else 1.0 / (1.0 + (x[i] - x[j])^2 + n);
+      end for;
+    end for;
+  end influence;
+
+  function lu_solve "Doolittle LU without pivoting, then forward and back substitution"
+    input Real A[8, 8];
+    input Real b[8];
+    output Real v[8];
+  protected
+    Real L[8, 8];
+    Real U[8, 8];
+    Real z[8];
+    Real s;
+  algorithm
+    U := A;
+    L := zeros(8, 8);
+    for k in 1:8 loop
+      L[k, k] := 1.0;
+      for i in k + 1:8 loop
+        L[i, k] := U[i, k] / U[k, k];
+        U[i, :] := U[i, :] - L[i, k] * U[k, :];
+      end for;
+    end for;
+    z := zeros(8);
+    for i in 1:8 loop
+      z[i] := b[i] - L[i, :] * z;
+    end for;
+    v := zeros(8);
+    for r in 1:8 loop
+      s := z[9 - r];
+      for c in 10 - r:8 loop
+        s := s - U[9 - r, c] * v[c];
+      end for;
+      v[9 - r] := s / U[9 - r, 9 - r];
+    end for;
+  end lu_solve;
+
+  function lift "Solve the panel system and sum the circulation"
+    input Integer n;
+    input Real alpha;
+    output Real cl;
+    output Real steps;
+  protected
+    Real x[8];
+    Real g[8];
+    Real e;
+    Integer k;
+  algorithm
+    for i in 1:8 loop
+      x[i] := sin(i * alpha) + cos(i);
+    end for;
+    g := lu_solve(influence(n, x), fill(alpha, 8));
+    cl := sum(g) + max(g) * min(x);
+    e := 1.0;
+    k := 0;
+    while e > 1e-3 and k < 40 loop
+      e := e / 2.0;
+      k := k + 1;
+    end while;
+    steps := k;
+  end lift;
+
+  model Wing
+    parameter Integer n = 3;
+    parameter Real alpha = 0.1;
+    output Real cl;
+    output Real steps;
+  equation
+    (cl, steps) = lift(n, alpha);
+  end Wing;
+
+  model Transposed "An operation wgsl-ode cannot print"
+    parameter Integer n = 3;
+    output Real y;
+  protected
+    function flip
+      input Integer n;
+      input Real a[2, 3];
+      output Real s;
+    protected
+      Real b[3, 2];
+    algorithm
+      b := transpose(a);
+      s := b[1, 2] * n;
+    end flip;
+  equation
+    y = flip(n, {{1, 2, 3}, {4, 5, 6}});
+  end Transposed;
+  model Counted "An Integer matrix product, which wgsl-ode does not print"
+    parameter Integer n = 2;
+    output Real y;
+  protected
+    function count
+      input Integer n;
+      input Integer a[2, 2];
+      output Real s;
+    protected
+      Integer c[2, 2];
+    algorithm
+      c := a * a;
+      s := c[1, 2] * n;
+    end count;
+  equation
+    y = count(n, {{1, 2}, {3, 4}});
+  end Counted;
+  model Recursive "A recursive function, which WGSL cannot call"
+    parameter Integer n = 4;
+    output Real y;
+  protected
+    function fact
+      input Integer n;
+      output Real f;
+    algorithm
+      f := if n <= 1 then 1.0 else n * fact(n - 1);
+    end fact;
+  equation
+    y = fact(n);
+  end Recursive;
+end TypedOwners;
+"#;
+
+fn render(model: &str) -> anyhow::Result<Vec<RenderedTargetFile>> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(SOURCE, "TypedOwners.mo")
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+    rumoca::render_target_files(&compiled, model, "wgsl-ode", None)
+}
+
+fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
+    &files
+        .iter()
+        .find(|file| file.path.ends_with(suffix))
+        .unwrap_or_else(|| panic!("a `{suffix}` file"))
+        .content
+}
+
+/// An LU solve of a Map-built influence matrix and a while loop print as
+/// WGSL functions with their loops, which naga accepts, and the refresh
+/// calls the owner on the published workspace.
+#[test]
+fn typed_owners_print_as_wgsl_functions_over_a_lane_workspace() {
+    let files = render("TypedOwners.Wing").expect("wgsl-ode prints the typed owners");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
+    assert!(
+        shader.contains("var<storage, read_write> rmc_work: array<u32>"),
+        "the typed workspace is bound"
+    );
+    for loops in ["_map(cf", "_fold(cf", "_continue(cf"] {
+        assert!(shader.contains(loops), "a `{loops}` region call is printed");
+    }
+    assert!(
+        shader.contains("for (var k = 0u; k < 64u; k++)"),
+        "an 8x8 matrix is copied by a loop, not unrolled"
+    );
+    let refresh = shader
+        .split("fn refresh_algebraics() {")
+        .nth(1)
+        .expect("a refresh entry");
+    assert!(refresh.contains("rmc_pure_"), "the refresh calls an owner");
+    assert!(
+        refresh.contains("solved_y[0] = "),
+        "the refresh assigns `cl`"
+    );
+    let layout = file(&files, "_layout.json");
+    assert!(
+        layout.contains("\"typed_workspace\": {\"binding\": 6, \"cells_per_lane\": "),
+        "the layout reports the workspace:\n{layout}"
+    );
+}
+
+/// The message of `model`'s lane refusal and the source it is located at.
+fn refusal(model: &str) -> (String, &'static str) {
+    let error = render(model).expect_err("wgsl-ode refuses the model");
+    let diagnostic = error
+        .chain()
+        .find_map(
+            |cause| match cause.downcast_ref::<rumoca::CompilerError>() {
+                Some(rumoca::CompilerError::SourceDiagnosticsError { diagnostics, .. }) => {
+                    diagnostics.first()
+                }
+                _ => None,
+            },
+        )
+        .unwrap_or_else(|| panic!("a source diagnostic: {error:#}"));
+    let span = diagnostic.labels.first().expect("a located refusal").span;
+    (
+        diagnostic.message.clone(),
+        &SOURCE[span.start.0..span.end.0],
+    )
+}
+
+/// `transpose` is not among the kinds wgsl-ode prints: the target refuses at
+/// the call that needs it, naming the operation.
+#[test]
+fn an_unprintable_typed_operation_is_refused_at_its_call() {
+    let (message, located) = refusal("TypedOwners.Transposed");
+    assert!(
+        message.contains("lane.op.transpose") && message.contains("Target 'wgsl-ode'"),
+        "{message}"
+    );
+    assert_eq!(located, "flip(n, {{1, 2, 3}, {4, 5, 6}})");
+}
+
+/// A kind's variant the template lacks is a kind of its own, refused at the
+/// call before anything prints.
+#[test]
+fn an_unprinted_operation_variant_is_refused_at_its_call() {
+    let (message, located) = refusal("TypedOwners.Counted");
+    assert!(
+        message.contains("lane.op.matrix_multiply.non_real"),
+        "{message}"
+    );
+    assert_eq!(located, "count(n, {{1, 2}, {3, 4}})");
+}
+
+/// WGSL functions cannot recurse: a recursive function is refused at its
+/// recursive call.
+#[test]
+fn a_recursive_typed_owner_is_refused_at_its_call() {
+    let (message, located) = refusal("TypedOwners.Recursive");
+    assert!(message.contains("lane.recursion"), "{message}");
+    assert_eq!(located, "fact(n - 1)");
+}

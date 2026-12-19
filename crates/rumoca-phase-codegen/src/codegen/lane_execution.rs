@@ -788,7 +788,29 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
         table => families.owners_value(),
         symbols => families.symbols_value(),
         shapes => shapes,
+        workspace => lane_workspace_value(table)?,
     })
+}
+
+/// One lane's typed workspace as Solve issues it
+/// ([`solve::SolvePureCallTable::lane_workspace`]), after placing every
+/// owner's host frame; `None` when a frame has no bound.
+pub fn lane_workspace(table: &solve::SolvePureCallTable) -> Option<solve::SolveLaneWorkspace> {
+    for owner in table.owners() {
+        rumoca_pass_workspace::prepare_host_program(owner.body())?;
+    }
+    table.lane_workspace()
+}
+
+fn lane_workspace_value(table: &solve::SolvePureCallTable) -> Result<Value, CodegenError> {
+    lane_workspace(table)
+        .map(|workspace| Value::from_serialize(&workspace))
+        .ok_or_else(|| {
+            refuse(
+                "typed_owner_workspace",
+                "an owner's host workspace has no bound",
+            )
+        })
 }
 
 fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenError> {

@@ -205,6 +205,8 @@ wasmi = { version = "0.46", default-features = false, features = ["std"] }
 wasmparser = "0.241"
 # Fixture authoring verifies its actual executable and exact source bytes.
 sha2 = "0.10"
+# Validates generated WGSL shaders.
+naga = { version = "27", features = ["wgsl-in"] }
 rumoca-exec-wasm = { workspace = true, features = ["component-build"] }
 rumoca-eval-dae = { workspace = true }
 crossterm = { workspace = true }

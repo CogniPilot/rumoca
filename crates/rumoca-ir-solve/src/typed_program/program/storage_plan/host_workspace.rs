@@ -183,6 +183,9 @@ fn shared_extent(offsets: &[Option<usize>], widths: &[usize]) -> Option<usize> {
 }
 
 impl TypedProgram {
+    /// Bytes of one host-frame cell: every issued offset is a multiple.
+    pub const HOST_CELL_BYTES: usize = CELL_BYTES;
+
     /// Issue just the frame used at each occurrence. The external placer
     /// proposes ranges for both the native cells and the enclosing frame.
     pub fn prepare_host_workspace(

@@ -5,8 +5,8 @@ mod projection_refusals;
 
 use super::{
     TargetFeatureSupport, TargetManifest, TargetStage, TargetTemplateIr, TensorCapability,
-    TensorLayoutCapability, builtin_target_compatibility_matrix, parse_target_manifest,
-    safe_target_join, templates, validate_dae_target_capabilities,
+    TensorLayoutCapability, TypedOwnerLanguage, builtin_target_compatibility_matrix,
+    parse_target_manifest, safe_target_join, templates, validate_dae_target_capabilities,
     validate_solve_target_capabilities, validate_target_manifest,
 };
 use rumoca_core::{SourceMap, StructuredIndexBinder, StructuredIndexDomain, VarName};
@@ -844,6 +844,73 @@ host_callbacks = false
     assert_eq!(capabilities.reverse_ad, Some(false));
     assert_eq!(capabilities.dynamic_control_flow, Some(true));
     assert_eq!(capabilities.host_callbacks, Some(false));
+}
+
+/// A typed-owner target with only f32 tensors lowers its call owners in
+/// binary32 and its declared Integer domain; another Solve target keeps
+/// binary64. The printer facts describe a typed-owner printer only.
+#[test]
+fn typed_owner_targets_issue_their_call_arithmetic() {
+    use rumoca_ir_solve::{SolveArithmeticProfile, SolveRealFormat};
+
+    let builtin = |name| {
+        let target = templates::builtin_target(name).expect("a built-in target");
+        parse_target_manifest(target.manifest).expect("the manifest parses")
+    };
+    let wgsl = builtin("wgsl-ode");
+    assert_eq!(wgsl.typed_owner_language(), Some(TypedOwnerLanguage::Wgsl));
+    let arithmetic = wgsl.solve_call_arithmetic().expect("binary32 arithmetic");
+    assert_eq!(arithmetic.real_format(), SolveRealFormat::Binary32);
+    assert_eq!(arithmetic.integer_domain().minimum(), i64::from(i32::MIN));
+    assert_eq!(arithmetic.integer_domain().maximum(), i64::from(i32::MAX));
+    let cuda = builtin("cuda-ode");
+    assert_eq!(cuda.typed_owner_language(), Some(TypedOwnerLanguage::C));
+    assert_eq!(
+        cuda.solve_call_arithmetic().unwrap(),
+        SolveArithmeticProfile::BINARY64
+    );
+    let error = super::parse_target_manifest(
+        r#"
+version = 1
+ir = "solve"
+reads = ["solve"]
+name = "untyped"
+readiness_level = 1
+
+[capabilities]
+typed_recursion = false
+
+[[files]]
+path = "model.out"
+template = "model.out.jinja"
+"#,
+    )
+    .expect_err("typed_recursion needs a typed-owner printer");
+    assert!(
+        error.to_string().contains("typed_owners printer"),
+        "{error}"
+    );
+    let error = super::parse_target_manifest(
+        r#"
+version = 1
+ir = "solve"
+reads = ["solve"]
+name = "undeclared"
+readiness_level = 1
+
+[capabilities]
+typed_owners = "wgsl"
+
+[[files]]
+path = "model.out"
+template = "model.out.jinja"
+"#,
+    )
+    .expect_err("a WGSL printer declares the kinds it prints");
+    assert!(
+        error.to_string().contains("must declare typed_operations"),
+        "{error}"
+    );
 }
 
 #[test]

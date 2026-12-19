@@ -148,6 +148,7 @@ pub(crate) fn lower_correlated_for_simulation_with_stage_timing_and_param_overri
         opts,
         parameter_overrides,
         RefreshProfile::Scalar,
+        solve::SolveArithmeticProfile::BINARY64,
         begin_stage,
     )
 }
@@ -158,6 +159,7 @@ pub(crate) fn lower_correlated_for_simulation_with_profile<'source>(
     opts: &SimOptions,
     parameter_overrides: &std::collections::HashMap<String, f64>,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
     begin_stage: impl FnMut(&'static str),
 ) -> Result<
     (
@@ -172,7 +174,10 @@ pub(crate) fn lower_correlated_for_simulation_with_profile<'source>(
         parameter_overrides,
         dae::InputInitializationPolicy::default(),
         profile,
-        solve::SolveArithmeticProfile::BINARY64,
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: solve::SolveArithmeticProfile::BINARY64,
+            calls: call_arithmetic,
+        },
         begin_stage,
     )
 }
