@@ -84,10 +84,19 @@ package TypedOwners
     parameter Real alpha = 0.1;
     output Real cl;
     output Real steps;
+    output Real q;
   equation
     (cl, steps) = lift(n, alpha);
+    q = 1.225 * cl;
   end Wing;
 
+  model Plain "An algebraic model that calls no function"
+    Real x(start = 1);
+    output Real q;
+  equation
+    der(x) = -x;
+    q = 1.225 * x;
+  end Plain;
   model Transposed "An operation wgsl-ode cannot print"
     parameter Integer n = 3;
     output Real y;
@@ -189,6 +198,11 @@ fn typed_owners_print_as_wgsl_functions_over_a_lane_workspace() {
         refresh.contains("solved_y[0] = "),
         "the refresh assigns `cl`"
     );
+    // Solve issues the row constant 1.225 in binary32, so the literal is the
+    // value the device uses, not one the WGSL compiler rounds either way.
+    let issued = format!("f32({})", f64::from(1.225_f32));
+    assert!(refresh.contains(&issued), "{issued} in the refresh");
+    assert!(!refresh.contains("f32(1.225)"), "no binary64 row constant");
     let layout = file(&files, "_layout.json");
     assert!(
         layout.contains("\"typed_workspace\": {\"binding\": 6, \"cells_per_lane\": "),
@@ -215,6 +229,29 @@ fn refusal(model: &str) -> (String, &'static str) {
         diagnostic.message.clone(),
         &SOURCE[span.start.0..span.end.0],
     )
+}
+
+/// wgsl-ode issues every row in binary32, with or without functions: the
+/// algebraic row of a function-free model holds the binary32 value of its
+/// constant.
+#[test]
+fn a_function_free_model_prints_binary32_rows() {
+    let files = render("TypedOwners.Plain").expect("wgsl-ode prints a function-free model");
+    let shader = file(&files, "_ode.wgsl");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|error| panic!("{}\n{shader}", error.emit_to_string(shader)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{error:?}\n{shader}"));
+    let issued = f64::from(1.225_f32).to_string();
+    assert!(shader.contains(&issued), "{issued} in\n{shader}");
+    assert!(
+        !shader.contains("1.225)"),
+        "no binary64 constant in\n{shader}"
+    );
 }
 
 /// `transpose` is not among the kinds wgsl-ode prints: the target refuses at

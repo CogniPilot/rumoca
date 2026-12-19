@@ -217,7 +217,10 @@ fn refresh_value(
             }
         }
     }
-    Ok(minijinja::context! { steps => rendered })
+    Ok(minijinja::context! {
+        steps => rendered,
+        real_format => problem.row_arithmetic.real_format(),
+    })
 }
 
 fn zero_domain(domain: solve::RootZeroDomain) -> i8 {

@@ -13,6 +13,8 @@
 {%- if solve_blocks.continuous.implicit_rhs.output_count > 0 and not algebraic and not lane_refresh %}
 {{ fail("unsupported-feature:residual_equations: wgsl-ode emits explicit ODE derivatives only") }}
 {%- endif %}
+{#- Each constant holds its issued binary32 value, so the literal converts
+    exactly. -#}
 {%- macro lane_const(op) -%}
 {%- if op.value_class == "finite" -%}f32({{ op.value }})
 {%- elif op.value_class == "positive_infinity" -%}bitcast<f32>(0x7f800000u)
@@ -272,6 +274,9 @@ fn periodic_tick() {
 
 
 {%- if lane_refresh %}
+{%- if lane_refresh.real_format != "binary32" %}
+{{ fail("unsupported-feature:wgsl.lane-refresh: the rows are issued in " ~ lane_refresh.real_format ~ ", and WGSL prints binary32") }}
+{%- endif %}
 {%- set lane_functions = solve_blocks.lanes.functions %}
 {%- set workspace = lane_functions.workspace %}
 {%- set has_functions = lane_functions.table.owners | length > 0 %}
