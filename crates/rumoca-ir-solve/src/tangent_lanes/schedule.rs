@@ -69,6 +69,7 @@ pub struct TornTangentSchedule {
     tears: usize,
     /// Exclusive step ends of the coefficient groups, in commit order.
     group_ends: Box<[usize]>,
+    resets_seeds: bool,
 }
 
 impl TornTangentSchedule {
@@ -90,6 +91,19 @@ impl TornTangentSchedule {
     #[must_use]
     pub const fn tears(&self) -> usize {
         self.tears
+    }
+
+    /// Whether a call that runs every row leaves every seed slot zero again.
+    ///
+    /// The rows seed and unseed in place: each coefficient group unseeds
+    /// itself, and the last reduced row of a tear column resets that tear and
+    /// every step. A host may then start the next call from the same slots
+    /// after clearing only `progress`. A call that ends early gives no such
+    /// promise, and neither does a plan with tears but no reduced row, whose
+    /// tear seeds nothing resets.
+    #[must_use]
+    pub const fn resets_seeds(&self) -> bool {
+        self.resets_seeds
     }
 
     /// Causal steps whose coefficients are committed once `progress` groups
@@ -150,6 +164,7 @@ impl TornTangentPlan {
             issue.column(column)?;
         }
         let group_ends = issue.step_groups.iter().map(|group| group.end).collect();
+        let resets_seeds = tears == 0 || !issue.residual_groups.is_empty();
         let rows = IssuedAssignmentRows::new(issue.rows, issue.spans, issue.targets, slots.total)
             .and_then(|rows| rows.with_seed(seed..seed + y_len))
             .map_err(TornTangentScheduleRefusal::Rows)?;
@@ -159,6 +174,7 @@ impl TornTangentPlan {
             steps,
             tears,
             group_ends,
+            resets_seeds,
         })
     }
 }

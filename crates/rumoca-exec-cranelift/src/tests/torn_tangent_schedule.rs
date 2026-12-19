@@ -151,6 +151,44 @@ impl Case {
         );
         torn_tangent_schedule_outcome(&self.schedule, &slots, called).unwrap()
     }
+
+    /// One call over `slots` as a previous call left them, with only the
+    /// point and `progress` set by the host.
+    fn scheduled_again(&self, slots: &mut [f64], y: &[f64], p: &[f64]) -> TornTangentJacobian {
+        slots[..Y].copy_from_slice(y);
+        slots[self.schedule.slots().progress] = 0.0;
+        self.compiled.call(slots, p, 0.0).unwrap();
+        torn_tangent_schedule_outcome::<EvalSolveError>(&self.schedule, slots, Ok(()))
+            .unwrap()
+            .expect("a finite point")
+    }
+}
+
+/// A complete call leaves every seed slot zero, so the next call over the
+/// same slots, with only the point and `progress` set, has the bits of a call
+/// over fresh slots.
+#[test]
+fn a_complete_call_resets_its_seeds_for_the_next_one() {
+    let case = Case::new();
+    assert!(case.schedule.resets_seeds());
+    let layout = case.schedule.slots();
+    let mut slots = vec![0.0; layout.total];
+    for (y, p) in [
+        ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]),
+        ([-2.5, -1.25, -1.5, 4.0, 7.0], [-3.0, 0.25]),
+        ([0.75, -1.25, 1.5, 4.0, 7.0], [0.5, 0.25]),
+    ] {
+        let again = case.scheduled_again(&mut slots, &y, &p);
+        assert!(
+            slots[layout.seed..layout.coefficient]
+                .iter()
+                .all(|seed| seed.to_bits() == 0),
+            "seeds after a complete call"
+        );
+        let fresh = case.scheduled(&y, &p).expect("a finite point");
+        assert_eq!(bits(&again.residual), bits(&fresh.residual));
+        assert_eq!(bits(&again.recovered), bits(&fresh.recovered));
+    }
 }
 
 fn bits(values: &[f64]) -> Vec<u64> {
