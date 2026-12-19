@@ -1994,6 +1994,6 @@ mod precompiled_declines;
 mod prepared_projection_jacobian;
 mod projection_output_mapping;
 mod projection_sensitivity;
-mod scalar_dispatch;
+pub(super) mod scalar_dispatch;
 mod slot_updates;
 mod split_sweep;
