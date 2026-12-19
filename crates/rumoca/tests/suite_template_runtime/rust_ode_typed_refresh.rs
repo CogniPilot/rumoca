@@ -49,9 +49,18 @@ end TypedRefresh;
 "#;
 
 fn render(target: &str, model: &str) -> Result<Vec<RenderedTargetFile>, String> {
+    render_source(SOURCE, "TypedRefresh.mo", target, model)
+}
+
+fn render_source(
+    source: &str,
+    file: &str,
+    target: &str,
+    model: &str,
+) -> Result<Vec<RenderedTargetFile>, String> {
     let compiled = Compiler::new()
         .model(model)
-        .compile_str(SOURCE, "TypedRefresh.mo")
+        .compile_str(source, file)
         .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
     rumoca::render_target_files(&compiled, model, target, None)
         .map_err(|error| format!("{error:#}"))
@@ -239,4 +248,237 @@ fn rust_ode_refuses_a_refresh_block() {
             && error.contains("not an algebraic block"),
         "{error}"
     );
+}
+
+/// Three folds Solve proves independent (SPEC_0040 SOLVE-C104), one per
+/// shape: an elimination whose passes edit their rows of the carry in place
+/// behind an invariant guard, a pass that sums along its row and then writes
+/// one contiguous row of each output, and a pass that writes two Integer
+/// flags apart, which has no fork shape in rust-ode and runs in order. `N` is
+/// set so that every fold's work reaches rust-ode's fork threshold. `B`'s
+/// row goes through `rowScale` because c-ode copies a fused row update's
+/// unwritten value into a fold's span (a separate fix).
+const FORK_SOURCE: &str = r#"
+package ForkShapes
+  function eliminate "Pivoted elimination: each pass below the pivot edits its own row in place"
+    input Real A0[N, N];
+    output Real A[N, N];
+  protected
+    Real swapRow[N], scale;
+    Integer pivot;
+  algorithm
+    A := A0;
+    for column in 1:N loop
+      pivot := column;
+      for candidate in 1:N loop
+        if candidate > column and abs(A[candidate, column]) > abs(A[pivot, column]) then
+          pivot := candidate;
+        end if;
+      end for;
+      if abs(A[pivot, column]) < 1e-8 then
+        return;
+      end if;
+      if pivot <> column then
+        swapRow := A[column, :];
+        A[column, :] := A[pivot, :];
+        A[pivot, :] := swapRow;
+      end if;
+      for lower in 1:N loop
+        if lower > column then
+          scale := A[lower, column] / A[column, column];
+          A[lower, :] := A[lower, :] - scale * A[column, :];
+        end if;
+      end for;
+    end for;
+  end eliminate;
+  function rowScale "A row times a scalar"
+    input Real row[N];
+    input Real s;
+    output Real scaledRow[N];
+  algorithm
+    scaledRow := row * s;
+  end rowScale;
+  function scaled "Each pass sums along its row, then writes its row of each output once"
+    input Real A[N, N];
+    output Real B[N, N];
+    output Real C[N, N];
+  protected
+    Real s;
+  algorithm
+    for i in 1:N loop
+      s := 0;
+      for j in 1:N loop
+        if abs(A[i, j]) > 0 then
+          s := s + A[i, j] * A[j, i];
+        end if;
+      end for;
+      B[i, :] := rowScale(A[i, :], s);
+      C[i, :] := A[i, :] / (1 + abs(s));
+    end for;
+  end scaled;
+  function flags "Each pass writes two Integer flags N apart"
+    input Real B[N, N];
+    output Integer v[2 * N];
+  algorithm
+    for i in 1:N loop
+      v[i] := if sum(B[i, :] .* B[i, :]) > sum(B[i, :]) then i else -i;
+      v[N + i] := if max(B[i, :]) - min(B[i, :]) > 1 then i else 0;
+    end for;
+  end flags;
+  function shapes "The three folds on one matrix, summarized"
+    input Real x;
+    output Real r[4];
+  protected
+    Real A[N, N], B[N, N], C[N, N];
+    Integer v[2 * N];
+  algorithm
+    A := eliminate({{x * sin(i * j) + (if i == j then N else 0) for j in 1:N} for i in 1:N});
+    (B, C) := scaled(A);
+    v := flags(B);
+    r := {sum(A), sum(B), sum(C), sum(v) + max(v)};
+  end shapes;
+  model Shapes
+    parameter Real gain = 1e-9;
+    Real x(start = 1, fixed = true);
+    Real r[4] = shapes(x);
+  equation
+    der(x) = -x + gain * r[3];
+  end Shapes;
+end ForkShapes;
+"#;
+
+/// The panels of each fold, chosen so its work reaches the threshold.
+const FORK_N: usize = 256;
+
+/// Prints the bits of every entry of `y` after the refresh, as the Rust host
+/// does, given the state's slot first.
+const FORK_C_DRIVER: &str = r#"
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include "PREFIX_ode.h"
+int main(void) {
+    static double p[RUMOCA_UPPER_P_LEN], y[RUMOCA_UPPER_Y_LEN];
+    int x = PREFIX_y_slot("x");
+    if (x < 0) return 3;
+    printf("%d\n", x);
+    memcpy(p, PREFIX_default_p, sizeof p);
+    y[x] = 1.0;
+    if (PREFIX_init_params(p) != 0 || PREFIX_refresh_algebraics(0.0, y, p) != 0) {
+        printf("fail\n");
+        return 0;
+    }
+    for (size_t i = 0; i < RUMOCA_UPPER_Y_LEN; ++i) {
+        uint64_t word;
+        memcpy(&word, &y[i], sizeof word);
+        printf("%016llx\n", (unsigned long long)word);
+    }
+    return 0;
+}
+"#;
+
+/// rust-ode forks the folds Solve proves independent on Rayon when the host
+/// enables `rayon`, and runs them in order without it. Each fork shape, at
+/// 1, 8 and 15 threads and in order, gives c-ode's bits; the fold with no
+/// shape runs in order, with Solve's reason printed beside it.
+#[test]
+fn rust_ode_forks_proven_folds_on_rayon_bit_identical_to_c_ode() {
+    let source = FORK_SOURCE.replace('N', &FORK_N.to_string());
+    let model = "ForkShapes.Shapes";
+    let work = tempfile::tempdir().expect("work directory");
+    let c = work.path().join("c");
+    let host = work.path().join("host");
+    let c_files = render_source(&source, "ForkShapes.mo", "c-ode", model).expect("c-ode prints it");
+    let rust_files =
+        render_source(&source, "ForkShapes.mo", "rust-ode", model).expect("rust-ode prints it");
+    let module = &rust_files
+        .iter()
+        .find(|file| file.path.ends_with(".rs"))
+        .expect("a rust-ode module")
+        .content;
+    let forks = module
+        .lines()
+        .filter(|line| line.contains("passes as one fork"))
+        .count();
+    let serial: Vec<_> = module
+        .lines()
+        .filter(|line| line.contains("Solve forks this fold"))
+        .collect();
+    assert_eq!(
+        forks, 2,
+        "the elimination and the row writes fork:\n{module}"
+    );
+    assert!(
+        module.contains("pass_cells(") && module.contains("copy_from_slice(&"),
+        "one fork shares carry cells and one writes spans:\n{module}"
+    );
+    assert!(
+        serial.len() == 1 && serial[0].contains("runs in order here: carry 0"),
+        "the Integer flag writes run in order, with their reason: {serial:?}"
+    );
+    write(&c_files, &c);
+    let header = c_files
+        .iter()
+        .find(|file| file.path.ends_with("_ode.h"))
+        .expect("a c-ode header");
+    let prefix = header.path.strip_suffix("_ode.h").expect("an _ode header");
+    std::fs::write(
+        c.join("driver.c"),
+        FORK_C_DRIVER
+            .replace("PREFIX", prefix)
+            .replace("UPPER", &prefix.to_uppercase()),
+    )
+    .unwrap();
+    let units = c_files
+        .iter()
+        .filter(|file| file.path.ends_with(".c"))
+        .map(|file| c.join(&file.path));
+    run(
+        Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"])
+            .arg(format!("-I{}", c.display()))
+            .arg(c.join("driver.c"))
+            .args(units)
+            .args(["-lm", "-o"])
+            .arg(c.join("driver")),
+        "compile the c-ode driver",
+    );
+    let c_output = run(&mut Command::new(c.join("driver")), "run the c-ode driver");
+    let (state, c_bits) = c_output
+        .split_once('\n')
+        .expect("the state slot, then bits");
+    assert!(
+        c_bits.lines().count() >= 5 && !c_bits.contains("fail"),
+        "{c_bits}"
+    );
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-ode-rayon-host");
+    std::fs::create_dir_all(host.join("src")).unwrap();
+    for file in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+        std::fs::copy(fixture.join(file), host.join(file)).unwrap();
+    }
+    std::fs::write(host.join("src/generated.rs"), module).unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|root| Path::new(&root).join("rumoca-rust-ode-rayon-host"))
+        .unwrap_or_else(|| work.path().join("host-target"));
+    let host_run = |features: &[&str], threads: &str| {
+        run(
+            Command::new("cargo")
+                .args(["run", "--quiet", "--locked", "--manifest-path"])
+                .arg(host.join("Cargo.toml"))
+                .args(features)
+                .args(["--", &format!("{state}=1")])
+                .env("CARGO_TARGET_DIR", &target)
+                .env("RUSTFLAGS", "-Dwarnings")
+                .env("RAYON_NUM_THREADS", threads),
+            "run the rust-ode host",
+        )
+    };
+    assert_eq!(host_run(&[], "1"), c_bits, "the passes in order");
+    for threads in ["1", "8", "15"] {
+        assert_eq!(
+            host_run(&["--features", "rayon"], threads),
+            c_bits,
+            "the passes on {threads} Rayon threads"
+        );
+    }
 }

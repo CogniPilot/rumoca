@@ -69,6 +69,7 @@ impl SolveTemplateRenderer {
     pub fn new_owned_model_with_me_projection(
         model: std::sync::Arc<solve::SolveModel>,
         dae_model: Option<&dae::Dae>,
+        host_forks: Option<&solve::SolveHostForks>,
     ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
         let refresh = super::me_projection::me_refresh_view(&admitted)?;
@@ -79,6 +80,7 @@ impl SolveTemplateRenderer {
             &model.problem,
             &model.artifacts,
             refresh.emits_directional,
+            host_forks,
         )?;
         let assertion_observations =
             super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;

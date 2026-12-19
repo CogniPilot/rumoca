@@ -31,6 +31,14 @@ impl SparseUpdates {
         self.capacity
     }
 
+    /// Whether the carry leaves a pass as one contiguous span written by
+    /// one update and read by nothing else in the pass.
+    pub(super) fn is_one_contiguous_write(&self) -> bool {
+        self.writes.len() == 1
+            && self.reads.is_empty()
+            && self.span.as_ref().is_some_and(Span::is_contiguous)
+    }
+
     pub(super) fn collect(
         program: &TypedProgram,
         uses: &RegisterUses,

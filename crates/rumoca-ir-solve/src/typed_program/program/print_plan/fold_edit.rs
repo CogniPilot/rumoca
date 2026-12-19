@@ -9,8 +9,11 @@ use super::super::{
 };
 use updates::SparseUpdates;
 
+mod cells;
 mod direct;
 mod updates;
+
+pub use cells::SolvePassCells;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FoldEdit {
@@ -41,6 +44,34 @@ enum Change {
 }
 
 impl FoldEdit {
+    /// The fold output (carry position) this edit describes.
+    pub(super) const fn output(&self) -> usize {
+        self.output
+    }
+
+    /// Whether this carry leaves a pass as one contiguous span written by one
+    /// update and read by nothing else in the pass.
+    pub(super) fn is_one_contiguous_write(&self) -> bool {
+        matches!(&self.change, Change::Updates(updates) if updates.is_one_contiguous_write())
+    }
+
+    /// The checked trace along which a pass can edit this carry in its own
+    /// storage: a Direct edit's, or the one sparse updates or a sparse
+    /// branch keep beside their edit (`home`).
+    fn in_place_trace(&self) -> Option<&direct::Trace> {
+        match (&self.change, &self.home) {
+            (Change::Direct(trace), _)
+            | (Change::Updates(_) | Change::Branch { .. }, Some(trace)) => Some(trace),
+            (Change::Unchanged, _) | (Change::Updates(_) | Change::Branch { .. }, None) => None,
+        }
+    }
+
+    /// Whether a pass edits this carry in its own storage along a checked
+    /// trace.
+    pub(super) fn has_in_place_trace(&self) -> bool {
+        self.in_place_trace().is_some()
+    }
+
     /// The checked whole-carry interface for a sparse branch, if available.
     #[must_use]
     pub fn direct_branch(&self) -> Option<Self> {

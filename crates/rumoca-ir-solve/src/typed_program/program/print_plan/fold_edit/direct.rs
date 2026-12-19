@@ -39,6 +39,13 @@ impl Trace {
     pub(super) fn registers(&self) -> &[usize] {
         &self.registers
     }
+
+    /// Each conditional the trace passes through, with its arms' edits.
+    pub(super) fn conditionals(&self) -> impl Iterator<Item = (usize, [&FoldEdit; 2])> {
+        self.conditionals
+            .iter()
+            .map(|conditional| (conditional.operation, [&conditional.yes, &conditional.no]))
+    }
 }
 
 pub(super) fn trace(

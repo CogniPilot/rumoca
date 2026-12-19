@@ -1,0 +1,211 @@
+//! The registers of one pass that keep a fold's carry cells, for a target
+//! whose passes share those cells rather than own a copy of the carry. A
+//! register keeps them when it loads a carried input or lies on the carry's
+//! checked in-place trace; every other use of one reads single cells or a
+//! view of them, so a target prints each use as a cell access.
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::{Change, FoldEdit, SolveOperation, SolveRegisterId, SolveStorageClass, TypedProgram};
+
+/// The cells a pass body shares with the fold's carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SolvePassCells {
+    /// Registers that hold a carry's cells: loads of a carried input and
+    /// the carry's in-place trace through updates and conditionals.
+    registers: BTreeSet<usize>,
+    /// Output slots that return a carry's cells.
+    slots: BTreeSet<usize>,
+    /// For each two-way conditional a cell passes into, the cells of its
+    /// `[if_true, otherwise]` arms, keyed by operation.
+    arms: BTreeMap<usize, [SolvePassCells; 2]>,
+}
+
+type ArmEdits<'edit> = BTreeMap<usize, [Vec<&'edit FoldEdit>; 2]>;
+
+impl SolvePassCells {
+    /// The cells of `program`, whose inputs `arguments` (counted among its
+    /// input slots) are carry cells and whose cell outputs leave through
+    /// `edits`.
+    ///
+    /// # Errors
+    /// The operation of `program` that uses a cell other than as a read of
+    /// cells, a step of its in-place trace or its output.
+    pub(in crate::typed_program::program::print_plan) fn of(
+        program: &TypedProgram,
+        arguments: &BTreeSet<usize>,
+        edits: &[&FoldEdit],
+    ) -> Result<Self, usize> {
+        let mut traced = BTreeSet::new();
+        let mut arm_edits = ArmEdits::new();
+        for edit in edits {
+            let trace = match (&edit.change, edit.in_place_trace()) {
+                (Change::Unchanged, _) => continue,
+                (_, Some(trace)) => trace,
+                (_, None) => return Err(edit.producer),
+            };
+            traced.extend(trace.registers().iter().copied());
+            for (operation, [yes, no]) in trace.conditionals() {
+                let arms = arm_edits.entry(operation).or_default();
+                arms[0].push(yes);
+                arms[1].push(no);
+            }
+        }
+        let inputs: Vec<_> = program
+            .slots()
+            .iter()
+            .filter(|slot| slot.storage() == SolveStorageClass::Input)
+            .map(|slot| slot.id().index())
+            .collect();
+        let carried: BTreeSet<_> = arguments
+            .iter()
+            .filter_map(|&argument| inputs.get(argument).copied())
+            .collect();
+        let mut cells = Self::default();
+        for (at, issued) in program.operations().iter().enumerate() {
+            match issued.operation() {
+                SolveOperation::Load { slot, destination } if carried.contains(&slot.index()) => {
+                    cells.registers.insert(destination.index());
+                }
+                SolveOperation::Load { .. } => {}
+                op => cells.step(program, at, op, &traced, &arm_edits)?,
+            }
+        }
+        // Every register the trace names keeps a carry's cells, so each
+        // was produced from one above.
+        match traced
+            .iter()
+            .find(|register| !cells.registers.contains(register))
+        {
+            Some(&register) => Err(producer(program, register).unwrap_or_default()),
+            None => Ok(cells),
+        }
+    }
+
+    /// Account for operation `at` of the body, which is not a load.
+    fn step(
+        &mut self,
+        program: &TypedProgram,
+        at: usize,
+        op: &SolveOperation,
+        traced: &BTreeSet<usize>,
+        arm_edits: &ArmEdits<'_>,
+    ) -> Result<(), usize> {
+        let reads = self.reads(op);
+        if reads == 0 {
+            return Ok(());
+        }
+        let cell = |register: &SolveRegisterId| self.registers.contains(&register.index());
+        match op {
+            // A read of cells: the aggregate is the only cell it reads.
+            SolveOperation::ProjectElementDynamic { aggregate, .. }
+            | SolveOperation::ProjectView { aggregate, .. }
+                if cell(aggregate) && reads == 1 =>
+            {
+                Ok(())
+            }
+            // A step of the trace: the update edits the cells it consumes.
+            SolveOperation::UpdateElement {
+                destination,
+                aggregate,
+                ..
+            }
+            | SolveOperation::UpdateView {
+                destination,
+                aggregate,
+                ..
+            } if cell(aggregate) && reads == 1 && traced.contains(&destination.index()) => {
+                self.registers.insert(destination.index());
+                Ok(())
+            }
+            // Only an output returns cells: a local slot would carry them past
+            // the trace.
+            SolveOperation::Store { slot, .. }
+                if slot_storage(program, slot.index()) == Some(SolveStorageClass::Output) =>
+            {
+                self.slots.insert(slot.index());
+                Ok(())
+            }
+            SolveOperation::Conditional {
+                condition,
+                captures,
+                destinations,
+                if_true,
+                else_ifs,
+                otherwise,
+            } if else_ifs.is_empty() && !cell(condition) => {
+                let arguments: BTreeSet<_> = captures
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, capture)| cell(capture))
+                    .map(|(argument, _)| argument)
+                    .collect();
+                let unedited = [Vec::new(), Vec::new()];
+                let [yes, no] = arm_edits.get(&at).unwrap_or(&unedited);
+                let arms = [
+                    Self::of(if_true.body(), &arguments, yes).map_err(|_| at)?,
+                    Self::of(otherwise.body(), &arguments, no).map_err(|_| at)?,
+                ];
+                // Each arm returns cells exactly for the destinations the trace
+                // names, so a destination is cells whichever arm ran.
+                let returns_cells = |arm: &TypedProgram, cells: &Self| {
+                    outputs(arm)
+                        .map(|slot| cells.slots.contains(&slot))
+                        .collect::<Vec<_>>()
+                };
+                let traced_destinations: Vec<_> = destinations
+                    .iter()
+                    .map(|destination| traced.contains(&destination.index()))
+                    .collect();
+                if returns_cells(if_true.body(), &arms[0]) != traced_destinations
+                    || returns_cells(otherwise.body(), &arms[1]) != traced_destinations
+                {
+                    return Err(at);
+                }
+                self.registers.extend(
+                    destinations
+                        .iter()
+                        .map(|destination| destination.index())
+                        .filter(|destination| traced.contains(destination)),
+                );
+                self.arms.insert(at, arms);
+                Ok(())
+            }
+            _ => Err(at),
+        }
+    }
+
+    /// How many of the registers `op` reads hold cells, once per read.
+    fn reads(&self, op: &SolveOperation) -> usize {
+        let mut reads = 0;
+        op.visit_input_registers(|register| {
+            reads += usize::from(self.registers.contains(&register.index()));
+        });
+        reads
+    }
+}
+
+/// The operation of `program` that writes `register`.
+fn producer(program: &TypedProgram, register: usize) -> Option<usize> {
+    program.operations().iter().position(|issued| {
+        let mut writes = false;
+        issued
+            .operation()
+            .visit_output_registers(|destination| writes |= destination.index() == register);
+        writes
+    })
+}
+
+fn slot_storage(program: &TypedProgram, slot: usize) -> Option<SolveStorageClass> {
+    program.slots().get(slot).map(|slot| slot.storage())
+}
+
+/// The output slots of `program`, in output order.
+fn outputs(program: &TypedProgram) -> impl Iterator<Item = usize> + '_ {
+    program
+        .slots()
+        .iter()
+        .filter(|slot| slot.storage() == SolveStorageClass::Output)
+        .map(|slot| slot.id().index())
+}

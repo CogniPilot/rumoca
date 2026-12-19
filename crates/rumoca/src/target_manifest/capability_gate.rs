@@ -320,6 +320,7 @@ fn validate_host_c_projection(
         manifest
             .reads(TargetStage::Dae)
             .then(|| lowered.prepared_dae()),
+        manifest.host_forks.as_ref(),
     )?;
     require_scalar_derivatives(&renderer)?;
     match target {

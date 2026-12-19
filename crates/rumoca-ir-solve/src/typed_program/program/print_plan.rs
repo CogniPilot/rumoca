@@ -9,7 +9,9 @@
 
 mod consumed;
 mod fold_edit;
-pub use fold_edit::FoldEdit;
+pub use fold_edit::{FoldEdit, SolvePassCells};
+mod fork_carries;
+pub use fork_carries::{SolveForkCarries, SolveSerialFold};
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;

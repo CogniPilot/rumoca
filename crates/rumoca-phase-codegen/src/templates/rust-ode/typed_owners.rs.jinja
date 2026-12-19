@@ -16,7 +16,19 @@
     Every fault (an index out of range, an integer overflow, a checked
     conversion out of its domain) returns `SolveError::FunctionFault`, as the
     C target's typed functions return a nonzero status. An operation this
-    printer does not print refuses the render as an unsupported feature. -#}
+    printer does not print refuses the render as an unsupported feature.
+
+    A fold Solve forks onto host threads (`op.parallel`, SPEC_0040
+    SOLVE-C104) runs its passes on Rayon when the host crate enables its
+    `rayon` feature, and in domain order otherwise. Solve says where the
+    passes leave the carries (`op.parallel.carries`):
+    - `contiguous_span_writes`: each pass returns its one span per carry,
+      and the spans are written in pass order after the passes;
+    - `in_place_traces`: the passes share the carries' cells, and
+      `carries.cells` names the registers and output slots that hold them.
+    A fold with neither shape (`op.parallel.serial`) runs serially, with
+    Solve's reason printed beside it. -#}
+
 
 {%- macro scal(ty) -%}{% if ty.scalar.kind == "real" %}f64{% elif ty.scalar.kind == "integer" %}i64{% else %}bool{% endif %}{%- endmacro %}
 {%- macro small(ty) -%}{% if ty.dimensions|length > 0 and ty.scalar_count <= 32 %}1{% endif %}{%- endmacro %}
@@ -89,8 +101,10 @@
     tuple of its output slots. `bindings` gives each input slot its value
     expression; `owned` marks those bound by value (moved in); `alias` maps an
     input to an earlier input bound to the same register, which shares its
-    variable. -#}
-{%- macro body(program, p, bindings, owned, alias=none) -%}
+    variable. In a forked pass, `cells` is Solve's `SolvePassCells` of the
+    body, and `spans` the carries' contiguous span writes, whose spans the
+    block returns in place of its outputs. -#}
+{%- macro body(program, p, bindings, owned, alias=none, cells=none, spans=none) -%}
 {% set ns = namespace(borrowed=[], input=0, names=[], owned=[], taken_slots=[], taken_regs=[]) -%}
 {% set last_reads = program.storage.fusion.last_reads -%}
 {% set consumed = program.print.consumed_registers|default([]) -%}
@@ -105,13 +119,16 @@
 {% endif -%}
 {% if slot.storage == "input" %}{% if owned[ns.input] %}{% set ns.owned = ns.owned + [slot.id] %}{% endif %}{% set ns.input = ns.input + 1 %}{% endif -%}
 {% endfor -%}
-{% set p = {"name": p, "last_reads": last_reads, "names": ns.names, "consumed": consumed} -%}
+{% set sp = namespace(at=[]) %}{% for edit in spans or [] %}{% set sp.at = sp.at + [edit.change.writes[0].producer] %}{% endfor -%}
+{% set p = {"name": p, "last_reads": last_reads, "names": ns.names, "consumed": consumed, "cells": cells.registers if cells else [], "cell_slots": cells.slots if cells else [], "arms": cells.arms if cells else {}, "spans": spans or [], "span_at": sp.at} -%}
 {% set ns.input = 0 -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "input" -%}
 {% if alias is none or alias[ns.input] is none %}let {% if owned[ns.input] and slot.value_type.dimensions|length > 0 %}mut {% endif %}{{ p.names[slot.id] }} = {{ bindings[ns.input] }};
 {% endif -%}
 {% set ns.input = ns.input + 1 -%}
+{% elif slot.id in p.cell_slots -%}
+let mut {{ p.names[slot.id] }}: &[PassCell<f64>] = &[];
 {% else -%}
 let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
 {% endif -%}
@@ -121,22 +138,30 @@ let mut {{ p.names[slot.id] }}: {{ rty(slot.value_type) }} = Default::default();
 {{ operation(entry.operation, loop.index0, program, p, ns, ns.owned) }}
 {% endif -%}
 {% endfor -%}
-({% for slot in program.slots if slot.storage == "output" %}{{ p.names[slot.id] }}, {% endfor %})
+{% if spans %}({% for edit in spans %}{{ p.name }}d{{ edit.output }}, {% endfor %})
+{%- else %}({% for slot in program.slots if slot.storage == "output" %}{{ p.names[slot.id] }}, {% endfor %}){% endif %}
 {%- endmacro %}
 
 {%- macro operation(op, at, program, p, ns, owned_slots) -%}
 {% set types = program.register_types -%}
 {% set kind = op.operation -%}
 {% set pn = p.name -%}
-{% if kind == "load" -%}
+{% if at in p.span_at -%}
+{{ span_write(op, at, program, p) }}
+{% elif kind == "load" -%}
 {% set ty = types[op.destination] -%}
 {% set slot = program.slots[op.slot] -%}
 {% set sv = p.names[op.slot] -%}
-{% if ty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ sv }};
+{% if op.destination in p.cells %}let {{ pn }}r{{ op.destination }} = {{ sv }};
+{% elif ty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ sv }};
 {% elif sv in ns.taken_slots %}{% set hs = namespace(r=none) %}{% for s in ns.taken_slots %}{% if s == sv %}{% set hs.r = ns.taken_regs[loop.index0] %}{% endif %}{% endfor %}let {{ pn }}r{{ op.destination }}: &[{{ scal(ty) }}] = &{{ hs.r }}[..];{% set ns.borrowed = ns.borrowed + [op.destination] %}
 {% elif (slot.storage == "input" and op.slot not in owned_slots) or op.destination not in p.consumed %}let {{ pn }}r{{ op.destination }}: &[{{ scal(ty) }}] = &{{ sv }}[..];{% set ns.borrowed = ns.borrowed + [op.destination] %}
 {% else %}let mut {{ pn }}r{{ op.destination }} = {{ sv }};{% set ns.taken_slots = ns.taken_slots + [sv] %}{% set ns.taken_regs = ns.taken_regs + [pn ~ "r" ~ op.destination] %}
 {% endif -%}
+{% elif kind == "store" and at in p.spans|map(attribute="store")|list -%}
+{#- A span write leaves the pass as its span, not in the output. -#}
+{% elif kind == "store" and op.source in p.cells -%}
+{{ p.names[op.slot] }} = {{ pn }}r{{ op.source }};
 {% elif kind == "store" -%}
 {#- A store gives the slot a new value: a later load reads that value, not
     a register an earlier load moved the slot into. -#}
@@ -204,7 +229,8 @@ let {{ pn }}r{{ op.destination }} = { let mut acc = {{ pn }}r{{ op.operand }}[0]
 {% set at_ty = types[op.aggregate] -%}
 {% set shape = at_ty.dimensions -%}
 let {{ pn }}i{{ at }} = { let mut idx = 0usize; {% for r in op.indices %}idx = idx * {{ shape[loop.index0] }} + {{ index(pn ~ "r" ~ r, shape[loop.index0]) }}; {% endfor %}idx };
-{% if kind == "project_element_dynamic" %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ pn }}i{{ at }}];
+{% if kind == "project_element_dynamic" %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ pn }}i{{ at }}]{% if op.aggregate in p.cells %}.get(){% endif %};
+{% elif op.aggregate in p.cells %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}; {{ pn }}r{{ op.destination }}[{{ pn }}i{{ at }}].set({{ el(pn ~ "r" ~ op.value, types[op.value], "0") }});
 {% else %}let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, at_ty, at, ns) }}; {{ pn }}r{{ op.destination }}[{{ pn }}i{{ at }}] = {{ el(pn ~ "r" ~ op.value, types[op.value], "0") }};
 {% endif -%}
 {% elif kind in ["project_view", "update_view"] -%}
@@ -215,17 +241,25 @@ let {{ pn }}i{{ at }} = { let mut idx = 0usize; {% for r in op.indices %}idx = i
 {% for c in op.captures -%}
 {% set cty = types[c] -%}
 {% set fs = namespace(i=none) %}{% for x in op.captures %}{% if x == c and fs.i is none %}{% set fs.i = loop.index0 %}{% endif %}{% endfor -%}
-{% if cty.dimensions|length == 0 %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none] -%}
+{% if c in p.cells %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [false] %}{% set binds.alias = binds.alias + [none] -%}
+{% elif cty.dimensions|length == 0 %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none] -%}
 {% elif c not in ns.borrowed and p.last_reads[c] == at %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none if fs.i == loop.index0 else fs.i] -%}
 {% else %}{% set binds.exprs = binds.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set binds.owned = binds.owned + [false] %}{% set binds.alias = binds.alias + [none] %}{% endif -%}
 {% endfor -%}
-let ({% for d in op.destinations %}{% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }}, {% endfor %}) = if {{ pn }}r{{ op.condition }} {
-{{ body(op.if_true.body, pn ~ "c" ~ at ~ "t", binds.exprs, binds.owned, binds.alias) }}
+{% set arms = p.arms[at|string]|default([none, none]) -%}
+let ({% for d in op.destinations %}{% if types[d].dimensions|length > 0 and d not in p.cells %}mut {% endif %}{{ pn }}r{{ d }}, {% endfor %}) = if {{ pn }}r{{ op.condition }} {
+{{ body(op.if_true.body, pn ~ "c" ~ at ~ "t", binds.exprs, binds.owned, binds.alias, arms[0]) }}
 } else {
-{{ body(op.otherwise.body, pn ~ "c" ~ at ~ "f", binds.exprs, binds.owned, binds.alias) }}
+{{ body(op.otherwise.body, pn ~ "c" ~ at ~ "f", binds.exprs, binds.owned, binds.alias, arms[1]) }}
 };
 {% elif kind == "fold" -%}
+{% set carries = op.parallel.carries|default(none) if op.parallel|default(none) else none -%}
+{% if carries %}{{ fork(op, at, program, p, ns, carries) }}
+{% else -%}
+{% if op.parallel|default(none) %}// Solve forks this fold (work {{ op.parallel.work }}); it runs in order here: {{ op.parallel.serial }}.
+{% endif -%}
 {{ fold(op, at, program, p, ns) }}
+{% endif -%}
 {% elif kind == "call" -%}
 {% set callee = op.callee_symbol|default(none) if op.callee_symbol|default(none) is not none else op.owner -%}
 let ({% for d in op.destinations %}{% if op.unread_outputs|default(none) and op.unread_outputs[loop.index0] %}_{% else %}{% if types[d].dimensions|length > 0 %}mut {% endif %}{{ pn }}r{{ d }}{% endif %}, {% endfor %}) = pure_{{ callee }}({% for a in op.arguments %}{% if types[a].dimensions|length > 0 %}&{{ pn }}r{{ a }}[..]{% else %}{{ pn }}r{{ a }}{% endif %}, {% endfor %})?;
@@ -265,12 +299,20 @@ let ({% for d in op.destinations %}{% if op.unread_outputs|default(none) and op.
 {% else %}{% set acc.oopens = acc.oopens ~ "for " ~ var ~ " in 0.." ~ extent ~ "usize { " %}{% set acc.ocloses = acc.ocloses ~ "}" %}{% set acc.ooffset = acc.ooffset ~ " + (" ~ origin ~ " + " ~ var ~ ") * " ~ stride %}{% endif -%}
 {% endif -%}
 {% endfor -%}
+{% set cell = op.aggregate in p.cells -%}
 {% if op.operation == "project_view" -%}
-{% if vty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}];
+{% if vty.dimensions|length == 0 %}let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}]{% if cell %}.get(){% endif %};
+{% elif cell %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(vty) }};
+{ let mut k = 0usize; {{ acc.opens }}{{ pn }}r{{ op.destination }}[k] = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}].get(); k += 1; {{ acc.closes }} let _ = k; }
 {% elif acc.last %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(vty) }};
 { let mut k = 0usize; {{ acc.oopens }}{ let b = {{ acc.ooffset }}; {{ pn }}r{{ op.destination }}[k..k + {{ acc.extent }}].copy_from_slice(&{{ pn }}r{{ op.aggregate }}[b..b + {{ acc.extent }}]); k += {{ acc.extent }}; } {{ acc.ocloses }} let _ = k; }
 {% else %}let mut {{ pn }}r{{ op.destination }} = {{ zeros(vty) }};
 { let mut k = 0usize; {{ acc.opens }}{{ pn }}r{{ op.destination }}[k] = {{ pn }}r{{ op.aggregate }}[{{ acc.offset }}]; k += 1; {{ acc.closes }} let _ = k; }
+{% endif -%}
+{% elif cell -%}
+let {{ pn }}r{{ op.destination }} = {{ pn }}r{{ op.aggregate }};
+{% if vty.dimensions|length == 0 %}{{ pn }}r{{ op.destination }}[{{ acc.offset }}].set({{ pn }}r{{ op.value }});
+{% else %}{ let mut k = 0usize; {{ acc.opens }}{{ pn }}r{{ op.destination }}[{{ acc.offset }}].set({{ pn }}r{{ op.value }}[k]); k += 1; {{ acc.closes }} let _ = k; }
 {% endif -%}
 {% else -%}
 let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggregate], at, ns) }};
@@ -281,6 +323,105 @@ let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggrega
 {% endif -%}
 {%- endmacro %}
 
+{#- A fold's carries as `fc` locals: each initial value, moved at its last
+    read and copied otherwise. -#}
+{%- macro fold_carries(op, at, program, p, ns) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name -%}
+{% set f = pn ~ "f" ~ at -%}
+{% for init in op.initial -%}
+let mut {{ f }}c{{ loop.index0 }} = {% if init in op.initial[loop.index:] or init in op.captures %}{{ pn }}r{{ init }}{% if types[init].dimensions|length > 0 %}{% if init in ns.borrowed %}.to_vec(){% else %}.clone(){% endif %}{% endif %}{% else %}{{ own(p, init, types[init], at, ns) }}{% endif %};
+{% endfor -%}
+{%- endmacro %}
+
+{#- A fold Solve forks (`op.parallel`), its passes run by one closure: on
+    Rayon with the host's `rayon` feature, in domain order without it. Every
+    pass runs and its status is kept, so the first failing pass in domain
+    order reports, as the passes in order would.
+    - `contiguous_span_writes`: the passes read the carries, each returns its
+      span per carry, and the spans are written in pass order.
+    - `in_place_traces`: the passes share the carries' cells
+      (`carries.cells`). The early exit of a proven fold is invariant
+      (`invariant_continuation`), so it is tested once, before the passes. -#}
+{%- macro fork(op, at, program, p, ns, carries) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name -%}
+{% set f = pn ~ "f" ~ at -%}
+{% set b = op.domain.binders[0] -%}
+{% set count = ((b.upper - b.lower) // b.step) + 1 if (b.upper - b.lower) * b.step >= 0 else 0 -%}
+{% set spans = carries.kind == "contiguous_span_writes" -%}
+{% set edits = program.print.fold_edits[at|string] if spans else [] -%}
+{{ fold_carries(op, at, program, p, ns) -}}
+{% set caps = namespace(exprs=[], owned=[]) -%}
+{% for c in op.captures -%}
+{% if types[c].dimensions|length > 0 %}{% set caps.exprs = caps.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set caps.owned = caps.owned + [false] %}{% else %}{% set caps.exprs = caps.exprs + [pn ~ "r" ~ c] %}{% set caps.owned = caps.owned + [true] %}{% endif -%}
+{% endfor -%}
+{% set carry = namespace(read=[], pass=[], owned=[]) -%}
+{% for init in op.initial -%}
+{% set carry.read = carry.read + ["&" ~ f ~ "c" ~ loop.index0 ~ "[..]"] -%}
+{% set carry.pass = carry.pass + [("&" ~ f ~ "c" ~ loop.index0 ~ "[..]") if spans else (f ~ "cells" ~ loop.index0)] -%}
+{% set carry.owned = carry.owned + [false] -%}
+{% endfor -%}
+// Fold {{ at }} runs its {{ count }} passes as one fork (work {{ op.parallel.work }}).
+{
+{% if op.continuation|default(none) -%}
+let {{ f }}go = {
+let {{ f }}b0: i64 = {{ b.lower }}i64;
+let ({{ f }}go,) = {
+{{ body(op.continuation.body, f ~ "k", carry.read + caps.exprs + [f ~ "b0"], carry.owned + caps.owned + [true]) }}
+};
+{{ f }}go
+};
+if {{ f }}go {
+{% endif -%}
+{% if not spans -%}
+// SAFETY: Solve proved the passes of this fold independent (SOLVE-C104):
+// a carry cell one pass writes, no other pass reads or writes, and nothing
+// outside the fold sees the carries until every pass has returned.
+{% for init in op.initial %}let {{ f }}cells{{ loop.index0 }}: &[PassCell<f64>] = unsafe { pass_cells(&mut {{ f }}c{{ loop.index0 }}[..]) };
+{% endfor -%}
+{% endif -%}
+let {{ f }}pass = |{{ f }}i: i64| -> Result<_, SolveError> {
+let {{ f }}b0: i64 = {{ b.lower }}i64 + {{ f }}i * {{ b.step }}i64;
+Ok({
+{{ body(op.transition.body, f ~ "t", carry.pass + caps.exprs + [f ~ "b0"], carry.owned + caps.owned + [true], none, none if spans else carries.cells, edits if spans else none) }}
+})
+};
+#[cfg(feature = "rayon")]
+let {{ f }}passes: Vec<Result<_, SolveError>> = { use rayon::prelude::*; (0..{{ count }}i64).into_par_iter().map({{ f }}pass).collect() };
+#[cfg(not(feature = "rayon"))]
+let {{ f }}passes: Vec<Result<_, SolveError>> = (0..{{ count }}i64).map({{ f }}pass).collect();
+for {{ f }}out in {{ f }}passes {
+{% if spans -%}
+let ({% for edit in edits %}{{ f }}e{{ edit.output }}, {% endfor %}) = {{ f }}out?;
+{% for edit in edits %}{{ f }}c{{ edit.output }}[{{ f }}e{{ edit.output }}.0..{{ f }}e{{ edit.output }}.0 + {{ f }}e{{ edit.output }}.1.len()].copy_from_slice(&{{ f }}e{{ edit.output }}.1);
+{% endfor -%}
+{% else -%}
+{{ f }}out?;
+{% endif -%}
+}
+{% if op.continuation|default(none) %}}
+{% endif -%}
+}
+{% for d in op.destinations %}let mut {{ pn }}r{{ d }} = {{ f }}c{{ loop.index0 }};
+{% endfor -%}
+{%- endmacro %}
+
+{#- A span write of a forked pass (`contiguous_span_writes`): the update's
+    value and where it starts in the carry, its dynamic indices checked as
+    the update checks them. -#}
+{%- macro span_write(op, at, program, p) -%}
+{% set types = program.register_types -%}
+{% set pn = p.name -%}
+{% for edit in p.spans if edit.change.writes[0].producer == at -%}
+{% set span = edit.change.span -%}
+{% set vty = types[op.value] -%}
+{% for axis in span.indices %}{{ index(pn ~ "r" ~ axis.register, axis.extent) }};
+{% endfor -%}
+let {{ pn }}d{{ edit.output }}: (usize, [{{ scal(vty) }}; {{ vty.scalar_count }}]) = ({{ span.offset }}usize{% for axis in span.indices %} + ({{ pn }}r{{ axis.register }} - 1) as usize * {{ axis.stride }}{% endfor %}, {% if vty.dimensions|length > 0 %}<[{{ scal(vty) }}; {{ vty.scalar_count }}]>::try_from(&{{ pn }}r{{ op.value }}[..]).unwrap(){% else %}[{{ pn }}r{{ op.value }}]{% endif %});
+{% endfor -%}
+{%- endmacro %}
+
 {#- A fold: its carries live in `fc` locals, moved into each pass and back
     out, so a pass updates a carry in place. -#}
 {%- macro fold(op, at, program, p, ns) -%}
@@ -288,9 +429,7 @@ let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggrega
 {% set pn = p.name -%}
 {% set f = pn ~ "f" ~ at -%}
 {% if op.state_captures|default([])|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.fold_state_captures") }}{% endif -%}
-{% for init in op.initial -%}
-let mut {{ f }}c{{ loop.index0 }} = {% if init in op.initial[loop.index:] or init in op.captures %}{{ pn }}r{{ init }}{% if types[init].dimensions|length > 0 %}{% if init in ns.borrowed %}.to_vec(){% else %}.clone(){% endif %}{% endif %}{% else %}{{ own(p, init, types[init], at, ns) }}{% endif %};
-{% endfor -%}
+{{ fold_carries(op, at, program, p, ns) -}}
 {% set caps = namespace(exprs=[], owned=[]) -%}
 {% for c in op.captures -%}
 {% if types[c].dimensions|length > 0 %}{% set caps.exprs = caps.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set caps.owned = caps.owned + [false] %}{% else %}{% set caps.exprs = caps.exprs + [pn ~ "r" ~ c] %}{% set caps.owned = caps.owned + [true] %}{% endif -%}
@@ -375,6 +514,41 @@ fn rumoca_typed_matmul(l: &[f64], r: &[f64], d: &mut [f64], rows: usize, inner: 
             d[i * cols + j] = s;
         }
     }
+}
+
+/// A carry cell that the passes of one forked fold share.
+#[allow(dead_code)]
+#[repr(transparent)]
+struct PassCell<T>(std::cell::Cell<T>);
+// SAFETY: a `&[PassCell<T>]` exists only inside the passes of one fold that
+// Solve proved independent (SPEC_0040 SOLVE-C104), made by `pass_cells` at
+// that fold's fork. A cell one pass writes, no other pass reads or writes,
+// so two threads touch one cell only to read it. Rayon returns from the
+// passes only after all have finished, which orders them before the code
+// after the fork.
+#[cfg(feature = "rayon")]
+unsafe impl<T: Copy + Send> Sync for PassCell<T> {}
+#[allow(dead_code)]
+impl<T: Copy> PassCell<T> {
+    #[inline(always)]
+    fn get(&self) -> T {
+        self.0.get()
+    }
+    #[inline(always)]
+    fn set(&self, value: T) {
+        self.0.set(value)
+    }
+}
+/// The cells of `values`, for the passes of one forked fold.
+///
+/// # Safety
+/// The caller is the fork of a fold Solve proved independent (SOLVE-C104),
+/// and the cells live only for that fold's passes.
+#[allow(dead_code)]
+unsafe fn pass_cells<T>(values: &mut [T]) -> &[PassCell<T>] {
+    let cells = std::cell::Cell::from_mut(values).as_slice_of_cells();
+    // SAFETY: PassCell<T> is repr(transparent) over Cell<T>.
+    unsafe { &*(cells as *const [std::cell::Cell<T>] as *const [PassCell<T>]) }
 }
 {% for owner in table.owners %}
 {{ owner_fn(owner) }}

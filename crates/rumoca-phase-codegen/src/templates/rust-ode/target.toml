@@ -9,6 +9,13 @@ readiness_level = 2
 completion_message = """Rust ODE right-hand-side source written to: {{ out_dir }}
 Compile: rustc --crate-type lib {{ out_dir }}/{{ model_name }}_ode.rs"""
 
+# The proven folds this host target forks onto Rayon threads (SPEC_0040
+# SOLVE-C104): those whose work estimate reaches min_work. On the
+# vortex-lattice wing at 8 threads, a fork of work 86017 ran no faster than
+# its passes in order and one of 335873 ran 1.4x faster.
+[host_forks]
+min_work = 200000
+
 [capabilities]
 continuous_states = true
 residual_equations = false
