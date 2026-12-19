@@ -798,3 +798,83 @@ fn a_fold_past_the_work_budget_leaves_its_result_unknown() {
             .is_none_or(|facts| !facts[0].is_zero())
     );
 }
+
+/// `f(n) = if n < 2^30 then f(2n) + f(2n + 1) else 0`, called as `f(1)`:
+/// every node of its call tree has new argument facts, so only the work
+/// budget stops it, about a billion walks short of the tree. Its result is
+/// unknown, and the analysis returns at once.
+#[test]
+fn a_branching_recursion_stops_at_the_work_budget() {
+    let identity =
+        |id| crate::SolvePureCallIdentity::issued(std::num::NonZeroU64::new(id).unwrap());
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
+    let table = crate::SolvePureCallTable::construct(profile(), |table| {
+        let group = table.add_recursive_group(
+            vec![crate::SolveRecursiveMember::new(
+                identity(921),
+                vec![integer.clone()],
+                vec![crate::SolvePureCallOutput::result(SolveValueType::scalar(
+                    real(),
+                ))],
+                span(921),
+            )],
+            |_, ids, b, inputs, outputs| {
+                let me = ids[0];
+                let n = b.load(inputs[0], span(50))?;
+                let limit =
+                    b.constant(SolveValue::integer(profile(), 1 << 30).unwrap(), span(51))?;
+                let small = b.compare(SolveCompareOperator::Less, n, limit, span(52))?;
+                let result = b.conditional(
+                    small,
+                    &[n],
+                    vec![SolveValueType::scalar(real())],
+                    span(53),
+                    |region, inputs, outputs| {
+                        let n = region.load(inputs[0], span(54))?;
+                        let two = region
+                            .constant(SolveValue::integer(profile(), 2).unwrap(), span(55))?;
+                        let one = region
+                            .constant(SolveValue::integer(profile(), 1).unwrap(), span(56))?;
+                        let left =
+                            region.binary(SolveBinaryOperator::Multiply, n, two, span(57))?;
+                        let right = region.binary(SolveBinaryOperator::Add, left, one, span(58))?;
+                        let a = region.call(me, &[left], span(59))?;
+                        let b2 = region.call(me, &[right], span(60))?;
+                        let value =
+                            region.binary(SolveBinaryOperator::Add, a[0], b2[0], span(61))?;
+                        region.store(outputs[0], value, span(62))
+                    },
+                    |region, _, outputs| {
+                        let zero = region.constant(SolveValue::real(profile(), 0.0), span(63))?;
+                        region.store(outputs[0], zero, span(64))
+                    },
+                )?;
+                b.store(outputs[0], result[0], span(65))
+            },
+        )?;
+        table.add_owner(
+            identity(922),
+            vec![SolveValueType::scalar(real())],
+            vec![crate::SolvePureCallOutput::result(SolveValueType::scalar(
+                real(),
+            ))],
+            span(66),
+            |b, _, outputs| {
+                let one = b.constant(SolveValue::integer(profile(), 1).unwrap(), span(67))?;
+                let r = b.call(group[0], &[one], span(68))?;
+                b.store(outputs[0], r[0], span(69))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let flow = table.owners()[1].body().real_facts(&[None], table.owners());
+    let [result] = flow.outputs() else {
+        panic!("one output")
+    };
+    assert!(
+        result
+            .as_ref()
+            .is_none_or(|facts| facts[0] == SolveRealFact::ANY)
+    );
+}

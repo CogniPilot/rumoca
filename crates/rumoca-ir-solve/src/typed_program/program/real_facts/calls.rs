@@ -3,6 +3,12 @@
 //! owner with the same argument facts. A recursive call is walked while its
 //! argument facts differ from those of every walk it is nested in, at most
 //! [`CALL_DEPTH`] deep; otherwise its results are unknown.
+//!
+//! Each new walk spends its owner's operation count from the work budget
+//! before it starts, so the walks one analysis makes are bounded whatever
+//! their argument facts: a recursion whose Integer argument differs at every
+//! node runs out of budget instead of walking its whole call tree. A walk
+//! made already is reused for free.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -36,7 +42,9 @@ impl<'t> Calls<'t> {
 
 impl Work<'_> {
     /// The facts of `owner`'s outputs, in Output slot order, when its Input
-    /// slots hold `arguments`; `None` when it cannot be walked.
+    /// slots hold `arguments`; `None` when it cannot be walked: no such
+    /// owner, too deep, already in progress with the same facts, or past the
+    /// work budget.
     pub(super) fn call(
         &mut self,
         owner: SolvePureCallOwnerId,
@@ -54,7 +62,10 @@ impl Work<'_> {
             .get(owner.index() as usize)
             .filter(|candidate| candidate.id() == owner)?
             .body();
-        if self.calls.active.len() >= CALL_DEPTH || self.calls.active.contains(&key) {
+        if self.calls.active.len() >= CALL_DEPTH
+            || self.calls.active.contains(&key)
+            || !self.spend(body.operations().len() as u64)
+        {
             return None;
         }
         self.calls.active.push(key.clone());
