@@ -115,7 +115,8 @@ impl WindowProducts {
                 plan.checks.insert(view, checks);
             }
             plan.omitted_operations.extend(product);
-            plan.reads.extend(reads.into_iter().map(|read| (read, update)));
+            plan.reads
+                .extend(reads.into_iter().map(|read| (read, update)));
             plan.kernels.insert(update, kernel);
         }
         plan.omitted_operations.sort_unstable();
@@ -215,20 +216,14 @@ impl Pattern {
             return None;
         }
         let mut views = vec![(target_view, target_checks)];
-        let mut operand = |register: Register| -> Option<Window> {
-            match uses.producer(register, multiply).map(|view| (view, operations[view].operation())) {
-                Some((view, Op::ProjectView { aggregate, axes, .. })) if sole(register, multiply) => {
-                    let (window, checks) = Window::of_view(types, *aggregate, axes)?;
-                    views.push((view, checks));
-                    Some(window.window)
-                }
-                // A product operand belongs to `matrix_rows`' schedule.
-                Some((_, Op::MatrixMultiply { .. })) => None,
-                _ => Window::whole(register, types.get(register.index())?),
-            }
+        let operands = Operands {
+            types,
+            operations,
+            uses,
+            multiply,
         };
-        let lhs_window = operand(*left)?;
-        let rhs_window = operand(*right)?;
+        let lhs_window = operands.window(*left, &mut views)?;
+        let rhs_window = operands.window(*right, &mut views)?;
         // Every omitted operation sits before the update, and nothing between
         // an omitted view and the update writes what the kernel reads: the
         // registers are values, and `reads` keeps their cells until then.
@@ -238,7 +233,8 @@ impl Pattern {
         // The kernel evaluates the omitted operations at the update, so every
         // register they read lives until it.
         let mut reads = Vec::new();
-        for omitted in views.iter().map(|(view, _)| *view).chain([multiply, binary]) {
+        let omitted = views.iter().map(|(view, _)| *view);
+        for omitted in omitted.chain([multiply, binary]) {
             operations[omitted]
                 .operation()
                 .visit_input_registers(|register| reads.push(register));
@@ -258,6 +254,37 @@ impl Pattern {
             },
             reads,
         })
+    }
+}
+
+/// The operands of the product at `multiply`.
+struct Operands<'a> {
+    types: &'a [SolveValueType],
+    operations: &'a [SolveSpannedOperation],
+    uses: &'a RegisterUses,
+    multiply: usize,
+}
+
+impl Operands<'_> {
+    /// The window operand `register` reads: a two-axis view only the product
+    /// reads, whose position and checks join `views`, or a whole matrix.
+    fn window(&self, register: Register, views: &mut Vec<(usize, Vec<Check>)>) -> Option<Window> {
+        let producer = self.uses.producer(register, self.multiply);
+        match producer.map(|view| (view, self.operations[view].operation())) {
+            Some((
+                view,
+                Op::ProjectView {
+                    aggregate, axes, ..
+                },
+            )) if self.uses.readers(register) == [self.multiply] => {
+                let (window, checks) = Window::of_view(self.types, *aggregate, axes)?;
+                views.push((view, checks));
+                Some(window.window)
+            }
+            // A product operand belongs to `matrix_rows`' schedule.
+            Some((_, Op::MatrixMultiply { .. })) => None,
+            _ => Window::whole(register, self.types.get(register.index())?),
+        }
     }
 }
 
@@ -289,7 +316,9 @@ impl Window {
         for (axis, coordinate) in axes.iter().enumerate() {
             let stride = shape[axis + 1..]
                 .iter()
-                .try_fold(1u64, |product, &extent| product.checked_mul(u64::from(extent)))?;
+                .try_fold(1u64, |product, &extent| {
+                    product.checked_mul(u64::from(extent))
+                })?;
             match *coordinate {
                 Axis::Index(register) => {
                     base.push(Stride {

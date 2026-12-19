@@ -154,15 +154,18 @@ impl<'table> SolveFoldWorkers<'table> {
     }
 
     /// Whether the printed loop of this fold keeps nothing between passes but
-    /// its binder: it has one binder and the print plan gives it no counted
-    /// limit. Its continuation, if any, is an invariant guard (the proof
-    /// requires one), tested once before the passes.
+    /// its binder: it has one binder and no counted limit on a cursor its
+    /// transition advances. Its continuation, if any, is an invariant guard
+    /// (the proof requires one), tested once before the passes. A limit
+    /// counted on the binder then ends no pass early: it is the domain's end
+    /// when the guard holds and its start when it does not, so a forked fold
+    /// prints the test once in its place.
     fn forkable(&self) -> bool {
         let one_binder = matches!(
             self.enclosing.operations()[self.operation].operation(),
             SolveOperation::Fold { domain, .. } if domain.binders.len() == 1
         );
-        one_binder && !self.enclosing.print_plan().has_fold_limit(self.operation)
+        one_binder && !self.enclosing.print_plan().has_cursor_limit(self.operation)
     }
 }
 
@@ -311,7 +314,7 @@ impl<'table> WorkerChecker<'table> {
                     self.record(owner, program, index, domain, own);
                 }
                 SolveOperation::Fold { domain, .. }
-                    if program.independent_passes(index).is_some() =>
+                    if entered.independent_passes(index).is_some() =>
                 {
                     self.record_fold(owner, program, index, domain, (own, cost), within);
                 }

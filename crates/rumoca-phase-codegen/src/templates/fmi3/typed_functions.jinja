@@ -562,7 +562,7 @@ size_t map_point=0;
 {% set retain_transition = keep.transition if keep else none -%}
 {% set early = op.transition.body.early_fold_outputs|default(none) if abi == "private_staged_host" and not retention and not identity_aliases and not staged_call_output else none -%}
 {{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined, workspace=workspace, checked_span=loop.index0|string in limits and limits[loop.index0|string].span is not none, retention=retain_transition, early_fold_outputs=early) -}}
-{% if op.continuation and loop.index0|string not in limits -%}
+{% if op.continuation and (loop.index0|string not in limits or op.parallel|default(none)) -%}
 {{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined, workspace=workspace) -}}
 {% endif -%}
 {% endif -%}
@@ -700,7 +700,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set forwarded = staged_call_output if staged_call_output and staged_call_output.operation == ordinal else none -%}
 {% set retained_store = retained_stores[ordinal|string]|default(none) -%}
 {% if retained_store is not none %}if (!retained[{{ retained_store }}]) { {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal in bound_ordinals, abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none), row_update=row_update, row_steps=row_steps.items) -}}
+{{ operation(op, program, name ~ "_region_" ~ ordinal, prefix, assertion_outputs, source_predicate_outputs, device, edits[ordinal|string]|default(none), edit, roots, patches.direct_registers, none if op.parallel|default(none) else limits[ordinal|string]|default(none), state_borrows, state_projections, axis_ends[ordinal|string]|default([]), assigned_dispatches[ordinal|string]|default(none), state_publications, checked_span, deferred_folds[ordinal|string]|default([]), route, keep, forwarded, ordinal in bound_ordinals, abi, consumed_deferred, rank_carry_calls[ordinal|string]|default(none), row_update=row_update, row_steps=row_steps.items) -}}
 {% if retained_store is not none %} } {% endif -%}
 {% if route %}{{ retained_views(retention.results, program.register_types) -}}{% endif -%}
 {% if row_kernel or row_omitted %}

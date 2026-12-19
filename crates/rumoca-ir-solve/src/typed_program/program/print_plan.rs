@@ -14,11 +14,11 @@ mod matrix_rows;
 mod region_dispatch;
 mod region_link;
 pub(super) mod row_updates;
-pub(super) mod window_products;
 mod scalar;
 mod span;
 mod tensor;
 mod tensor_publication;
+pub(super) mod window_products;
 
 use std::collections::BTreeMap;
 
@@ -318,6 +318,15 @@ impl SolvePrintPlan {
     #[must_use]
     pub fn has_fold_limit(&self, operation: usize) -> bool {
         self.fold_limits.contains_key(&operation)
+    }
+
+    /// Whether the counted limit of the fold at `operation` counts a cursor
+    /// its transition advances (a span), rather than its binder.
+    #[must_use]
+    pub fn has_cursor_limit(&self, operation: usize) -> bool {
+        self.fold_limits
+            .get(&operation)
+            .is_some_and(fold_limit::FoldLimit::counts_cursor)
     }
 
     /// For the fold at `operation`, each whole-carry output this plan edits
