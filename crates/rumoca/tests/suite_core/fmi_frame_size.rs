@@ -112,18 +112,5 @@ fn the_largest_generated_frame_is_reported_and_bounded() {
     }
 }
 
-#[test]
-fn the_cuda_lane_configuration_uses_the_same_frame_bound() {
-    let work = tempfile::tempdir().expect("a work directory");
-    for len in [256, 4096] {
-        let (bytes, function) = largest_frame(work.path(), len, &["-DRMC_CUDA_NUMERIC_LANE"]);
-        eprintln!("largest CUDA-lane frame at length {len}: {bytes} B ({function})");
-        assert!(
-            bytes <= FRAME_BOUND,
-            "the CUDA-lane frame at length {len} exceeds {FRAME_BOUND} B: {bytes} B ({function})"
-        );
-    }
-}
-
-// A shared bound for both widths catches arrays returning to automatic storage.
+// A shared bound for both lengths catches arrays returning to automatic storage.
 const FRAME_BOUND: usize = 4 * 1024;

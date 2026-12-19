@@ -223,13 +223,6 @@ __asm__("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
 {{ fail("unrecognized native body") }}
 {% endif -%}
 {%- endmacro -%}
-{%- macro device_arithmetic_guard(nvptx_f32) -%}
-{% if nvptx_f32 -%}
-#if !defined(__NVPTX__) || !defined(RMC_CUDA_NUMERIC_LANE)
-#error "This arithmetic profile requires the NVIDIA PTX device compilation"
-#endif
-{% endif -%}
-{%- endmacro -%}
 {%- macro retained_views(results, register_types) -%}
 {% for result in results -%}
 {% set scalar = ctype(register_types[result.source]) -%}

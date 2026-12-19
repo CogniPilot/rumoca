@@ -4,7 +4,6 @@ use rumoca_core::native_body::NativeBody;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-
 /// Cataloged native bodies a target prints itself, so their external
 /// declarations need no foreign interface.
 #[derive(Debug, Clone, Copy)]
@@ -22,12 +21,13 @@ pub(super) fn dae_has_external_functions(model: &dae::Dae, admitted: AdmittedNat
                 .function_id(index)
                 .expect("dense checked function identity resolves");
             let function = view.function(id).expect("checked function resolves");
-            function.external().is_some_and(|external| {
-                !match external.native_body().map(|native| native.body()) {
-                    Some(NativeBody::FusedMultiplyAdd) => admitted.fused_multiply_add,
-                    Some(NativeBody::Ptx(_)) => admitted.ptx,
-                    _ => false,
-                }
+            function.external().is_some_and(|external| !match external
+                .native_body()
+                .map(|native| native.body())
+            {
+                Some(NativeBody::FusedMultiplyAdd) => admitted.fused_multiply_add,
+                Some(NativeBody::Ptx(_)) => admitted.ptx,
+                _ => false,
             })
         })
     })

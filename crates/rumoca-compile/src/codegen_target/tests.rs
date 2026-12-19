@@ -216,9 +216,7 @@ template = "model.c.jinja"
 
     let default = source("fmi", r#"["f64"]"#).replace("call_precision = \"f32\"", "");
     assert_eq!(
-        parse_target_manifest(&default)
-            .unwrap()
-            .call_arithmetic(),
+        parse_target_manifest(&default).unwrap().call_arithmetic(),
         SolveArithmeticProfile::BINARY64,
     );
     let unsupported = parse_target_manifest(&source("fmi", r#"["f64"]"#)).unwrap_err();
@@ -232,9 +230,13 @@ template = "model.c.jinja"
         solve.call_arithmetic().real_format(),
         SolveRealFormat::Binary32
     );
-    let earlier = source("fmi", r#"["f32", "f64"]"#).replace("call_precision", "fmi_call_precision");
+    let earlier =
+        source("fmi", r#"["f32", "f64"]"#).replace("call_precision", "fmi_call_precision");
     assert_eq!(
-        parse_target_manifest(&earlier).unwrap().call_arithmetic().real_format(),
+        parse_target_manifest(&earlier)
+            .unwrap()
+            .call_arithmetic()
+            .real_format(),
         SolveRealFormat::Binary32
     );
     let wrong_ir = parse_target_manifest(&source("dae", r#"["f32", "f64"]"#)).unwrap_err();

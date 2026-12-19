@@ -14,10 +14,10 @@ use rumoca_phase_codegen::templates;
 use serde::{Deserialize, Serialize};
 
 use feature_analysis::{
-    AdmittedNativeBodies, dae_has_clocks, dae_has_dynamic_derivative_subscripts, dae_has_dynamic_ranges, dae_has_events,
-    dae_has_external_functions, dae_has_initialization, dae_has_runtime_events,
-    dae_has_unlowered_source_temporal_operators, dae_uses_external_tables, dae_uses_random,
-    solve_requires_residual_equations,
+    AdmittedNativeBodies, dae_has_clocks, dae_has_dynamic_derivative_subscripts,
+    dae_has_dynamic_ranges, dae_has_events, dae_has_external_functions, dae_has_initialization,
+    dae_has_runtime_events, dae_has_unlowered_source_temporal_operators, dae_uses_external_tables,
+    dae_uses_random, solve_requires_residual_equations,
 };
 pub use file_each::{EachOutputPattern, TargetFileEach, bind_template, target_file_bindings};
 
@@ -1361,17 +1361,15 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
 }
 
 /// Native bodies whose external declarations the target prints itself: the
-/// FMI C projection admits both catalogs (its typed admission then checks the
-/// selected device arithmetic); another target admits them only with the
-/// NVIDIA device arithmetic, whose printer has a form for each.
+/// FMI C projection prints fused multiply-add; a device target with the
+/// NVIDIA device arithmetic prints both catalogs (SPEC_0057).
 fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
     let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
     });
-    let fmi = manifest.ir == TargetTemplateIr::Fmi;
     AdmittedNativeBodies {
-        fused_multiply_add: fmi || nvptx,
-        ptx: fmi || nvptx,
+        fused_multiply_add: manifest.ir == TargetTemplateIr::Fmi || nvptx,
+        ptx: nvptx,
     }
 }
 
@@ -1403,9 +1401,14 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
     }
     if manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
-    }) && !matches!(manifest.call_precision, Some(CallPrecision::F32))
+    }) && (manifest.ir != TargetTemplateIr::Solve
+        || !matches!(manifest.call_precision, Some(CallPrecision::F32)))
     {
-        bail!("device_arithmetic = \"nvptx-f32\" requires call_precision = \"f32\"");
+        // An FMU's C sources are compiled by its importer's C compiler, which
+        // has no device instruction sequence (SPEC_0057).
+        bail!(
+            "device_arithmetic = \"nvptx-f32\" requires ir = \"solve\" and call_precision = \"f32\""
+        );
     }
     Ok(())
 }

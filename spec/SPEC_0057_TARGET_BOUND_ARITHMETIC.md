@@ -23,9 +23,9 @@ specializes the admission and arithmetic contracts of SPEC_0045 and SPEC_0048.
 |---|---|---|
 | Bind an operation only through a pure, cataloged scalar Real return declaration with checked arity, scalar operands, and no linkage overrides. | DAE-C30 construction | A source declaration selects the operation explicitly. |
 | Issue each operation as a distinct Native body whose values are Binary32. Construction and wire replay enforce the same interface. | Typed Solve IR | Device arithmetic is part of the executable semantics. |
-| Admit a body only for an explicitly selected target implementation in the specialization profile. Check the complete typed call table and its nested regions before emission. Unsupported executors refuse the operation. | Target preparation and execution admission | A host result cannot stand in for a device result. |
+| Admit a body only for an explicitly selected target implementation in the specialization profile. Check the complete typed call table and its nested regions before emission. Unsupported executors refuse the operation. An FMI target refuses the NVIDIA implementation, since an FMU's sources are built by the importer's C compiler. | Target preparation and execution admission | A host result cannot stand in for a device result. |
 | Leave directional derivatives unavailable for these bodies until a sensitivity contract is declared. | Solve call construction | Approximate arithmetic alone supplies no derivative contract. |
-| Publish the checked operation and selected implementation. Emit its fixed instruction sequence with the checked operands and preserve the surrounding arithmetic. | Solve target admission and C projection | Unrelated operations keep their arithmetic. |
+| Publish the checked operation and selected implementation. Emit its fixed instruction sequence with the checked operands and preserve the surrounding arithmetic. | Solve target admission and cuda-ode lane projection | Unrelated operations keep their arithmetic. |
 | Qualify bit equality against the same device architecture and toolchain for every admitted sequence. A target ISA error bound alone gives no cross-device bit guarantee. | Verification | An error bound permits multiple bit patterns. |
 
 ### NVIDIA Binary32 operations
@@ -37,8 +37,8 @@ specializes the admission and arithmetic contracts of SPEC_0045 and SPEC_0048.
 | `rumoca_ptx_div_approx_ftz_f32` | numerator, denominator | `div.approx.ftz.f32` |
 | `rumoca_ptx_sub_div_approx_ftz_f32` | base, numerator, denominator | `div.approx.ftz.f32` and `sub.ftz.f32` in a single contraction-enabled PTX expression |
 
-The first deployment exposes CUDA device source through the existing C
-projection. A consolidated hardware replay has a separate proof obligation
+cuda-ode prints these sequences in its device source, one thread per lane.
+A consolidated hardware replay has a separate proof obligation
 for the floating-point environment of any surrounding arithmetic.
 
 The operation identity comes from `crates/rumoca-core/src/native_body.rs`.
@@ -52,8 +52,9 @@ pub enum PtxArithmetic {
 }
 ```
 
-`FmiCCodegenView::admit_device_arithmetic` binds that vocabulary to
-`SolveDeviceArithmetic::NvptxF32` during target preparation.
+`SolvePureCallTable::first_unadmitted_ptx_arithmetic` binds that vocabulary
+to `SolveDeviceArithmetic::NvptxF32` and Binary32 calls during lane
+admission.
 
 ## References
 

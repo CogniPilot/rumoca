@@ -157,14 +157,6 @@ template = "ordered_arithmetic.c.jinja"
 name = "fmi-ordered-arithmetic.c.jinja"
 
 [[partials]]
-template = "ordered_lane_stages.jinja"
-name = "fmi-ordered-lane-stages.jinja"
-
-[[partials]]
-template = "packed_gather_stages.jinja"
-name = "fmi-packed-gather-stages.jinja"
-
-[[partials]]
 template = "typed_arithmetic.jinja"
 name = "fmi-typed-arithmetic.jinja"
 
@@ -191,17 +183,3 @@ name = "fmi-state-serialization.jinja"
 [[partials]]
 template = "dae_mode.jinja"
 name = "fmi-dae-mode.jinja"
-
-[[files]]
-path = "sources/rmc_cuda_step.c.inc"
-template = "cuda_step.c.jinja"
-
-[[files]]
-path = "sources/rmc_ordered_lane_stages.json"
-template = "ordered_lane_stages.json.jinja"
-omit_if_empty = true
-
-[[files]]
-path = "sources/rmc_packed_gather_stages.json"
-template = "packed_gather_stages.json.jinja"
-omit_if_empty = true
