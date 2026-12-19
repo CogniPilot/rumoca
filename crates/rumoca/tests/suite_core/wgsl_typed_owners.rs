@@ -90,6 +90,32 @@ package TypedOwners
     q = 1.225 * cl;
   end Wing;
 
+  model Subscripted "A run-time subscript a lane checks"
+    parameter Integer n = 7;
+    parameter Integer m = 2;
+    output Real y;
+  protected
+    function share
+      input Integer n;
+      input Integer m;
+      output Real y;
+    protected
+      Real x[4];
+      Real e;
+      Integer k;
+    algorithm
+      x := {1, 2, 3, 4};
+      e := 1.0;
+      k := 0;
+      while e > 1e-3 and k < 40 loop
+        e := e / 2.0;
+        k := k + 1;
+      end while;
+      y := k + x[n];
+    end share;
+  equation
+    y = share(n, m);
+  end Subscripted;
   model Plain "An algebraic model that calls no function"
     Real x(start = 1);
     output Real q;
@@ -148,11 +174,34 @@ end TypedOwners;
 "#;
 
 fn render(model: &str) -> anyhow::Result<Vec<RenderedTargetFile>> {
+    render_source(SOURCE, model)
+}
+
+fn render_source(source: &str, model: &str) -> anyhow::Result<Vec<RenderedTargetFile>> {
     let compiled = Compiler::new()
         .model(model)
-        .compile_str(SOURCE, "TypedOwners.mo")
+        .compile_str(source, "TypedOwners.mo")
         .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
     rumoca::render_target_files(&compiled, model, "wgsl-ode", None)
+}
+
+/// `TypedOwners.mo:line:column` of `needle`'s one occurrence in `source`.
+fn location(source: &str, needle: &str) -> String {
+    assert_eq!(source.matches(needle).count(), 1, "`{needle}` occurs once");
+    let before = &source[..source.find(needle).expect("the needle")];
+    let line = before.matches('\n').count() + 1;
+    let column = before.len() - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("TypedOwners.mo:{line}:{column}")
+}
+
+fn lane_status(files: &[RenderedTargetFile]) -> (Vec<String>, Vec<String>) {
+    let layout: serde_json::Value =
+        serde_json::from_str(file(files, "_layout.json")).expect("the layout is JSON");
+    let strings = |key: &str| -> Vec<String> {
+        serde_json::from_value(layout["lane_status"][key].clone())
+            .unwrap_or_else(|error| panic!("lane_status.{key}: {error}"))
+    };
+    (strings("fault_sites"), strings("rows"))
 }
 
 fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
@@ -229,6 +278,53 @@ fn refusal(model: &str) -> (String, &'static str) {
         diagnostic.message.clone(),
         &SOURCE[span.start.0..span.end.0],
     )
+}
+
+/// A checked operation returns its issued fault site, which the layout
+/// locates; the refresh keeps the first faulted call in the lane status.
+#[test]
+fn a_checked_fault_returns_its_located_site() {
+    let files = render("TypedOwners.Subscripted")
+        .unwrap_or_else(|_| panic!("{:?}", refusal("TypedOwners.Subscripted")));
+    let shader = file(&files, "_ode.wgsl");
+    let (sites, rows) = lane_status(&files);
+    let sum = sites
+        .iter()
+        .position(|site| *site == location(SOURCE, "x[n]"))
+        .unwrap_or_else(|| panic!("the subscript is a fault site: {sites:?}"));
+    assert!(
+        shader.contains(&format!("return {};", sum + 1)),
+        "the subscript returns its site\n{shader}"
+    );
+    assert!(shader.contains("fn rmc_fault(site: u32, row: u32)"));
+    assert_eq!(rows, [location(SOURCE, "y = share(n, m)")]);
+}
+
+/// Site ids run past a byte: a caller that narrowed the status to eight bits
+/// would read site 256 as no fault.
+#[test]
+fn fault_site_ids_run_past_a_byte() {
+    let sums = (1..=300)
+        .map(|row| format!("    y := y + x[{row}, n];\n"))
+        .collect::<String>();
+    let source = format!(
+        "model Many\n  parameter Integer n = 1;\n  output Real y;\nprotected\n  \
+         function total\n    input Integer n;\n    output Real y;\n  protected\n    \
+         Real x[300, 2];\n    Real e;\n    Integer k;\n  algorithm\n    \
+         x := fill(1.0, 300, 2);\n    e := 1.0;\n    k := 0;\n    \
+         while e > 1e-3 and k < 40 loop\n      e := e / 2.0;\n      k := k + 1;\n    \
+         end while;\n    y := k;\n{sums}  end total;\nequation\n  y = total(n);\nend Many;\n"
+    );
+    let files = render_source(&source, "Many").unwrap_or_else(|error| panic!("{error:?}"));
+    let (sites, _) = lane_status(&files);
+    assert!(sites.len() > 256, "{} sites", sites.len());
+    let shader = file(&files, "_ode.wgsl");
+    for id in [256, sites.len()] {
+        assert!(
+            shader.contains(&format!("return {id};")),
+            "site {id} returns its id"
+        );
+    }
 }
 
 /// wgsl-ode issues every row in binary32, with or without functions: the

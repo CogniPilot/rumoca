@@ -35,6 +35,15 @@
   {%- endif %}
   {%- if lane_refresh and solve_blocks.lanes.functions.table.owners | length > 0 %}
   "typed_workspace": {"binding": {{ workspace_binding() }}, "cells_per_lane": {{ solve_blocks.lanes.functions.workspace.cells }}},
+  {%- set row_spans = namespace(items=[]) %}
+  {%- for step in lane_refresh.steps %}{% set row_spans.items = row_spans.items + step.spans %}{% endfor %}
+  {%- macro located(span) -%}
+  {%- if source_location is defined and source_location(span) is not none -%}{{ source_location(span) | tojson }}
+  {%- else -%}{{ ("source " ~ span.source ~ " bytes " ~ span.start ~ "-" ~ span.end) | tojson }}{%- endif -%}
+  {%- endmacro %}
+  "lane_status": {"cell": {{ solve_blocks.lanes.functions.workspace.status }},
+    "fault_sites": [{% for site in solve_blocks.lanes.functions.fault_sites %}{% if not loop.first %}, {% endif %}{{ located(site.span) }}{% endfor %}],
+    "rows": [{% for span in row_spans.items %}{% if not loop.first %}, {% endif %}{{ located(span) }}{% endfor %}]},
   {%- endif %}
   "rows": {{ derivative.output_count }},
   "y_len": {{ solve.layout.y_scalars }},

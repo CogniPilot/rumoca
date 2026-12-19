@@ -180,8 +180,10 @@ fn assignment_step(
         outputs.extend(program.target_indices().iter().copied());
     }
     let count = outputs.len();
+    // Each row's source, which a lane reports with the row's first fault.
+    let sources = Value::from_serialize(&spans);
     let rows = scalar_block_value(programs, spans, outputs, pure_calls, FEATURE)?;
-    Ok(minijinja::context! { rows => rows, output_count => count })
+    Ok(minijinja::context! { rows => rows, output_count => count, spans => sources })
 }
 
 /// The ordered algebraic refresh of every continuous evaluation: its exact
@@ -787,11 +789,21 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
             minijinja::context! { inputs => inputs, outputs => outputs }
         })
         .collect::<Vec<_>>();
+    // A lane reports its first fault as the 1-based position of the site;
+    // the printer finds each checked operation's site by its key.
+    let fault_sites = table.lane_fault_sites();
+    let site_ids = fault_sites
+        .iter()
+        .enumerate()
+        .map(|(index, site)| (site.key.clone(), index + 1))
+        .collect::<std::collections::BTreeMap<_, _>>();
     Ok(minijinja::context! {
         table => families.owners_value(),
         symbols => families.symbols_value(),
         shapes => shapes,
         workspace => lane_workspace_value(table)?,
+        fault_sites => Value::from_serialize(&fault_sites),
+        site_ids => site_ids,
     })
 }
 

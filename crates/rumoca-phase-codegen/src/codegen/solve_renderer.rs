@@ -308,6 +308,22 @@ impl SolveTemplateRenderer {
         Ok(renderer)
     }
 
+    /// This renderer with `source_location(span)`, which names a span of the
+    /// compiled sources `sources` as `file:line:column`. A template without
+    /// it keeps the span's byte range.
+    #[must_use]
+    pub fn with_source_map(self, sources: &rumoca_core::SourceMap) -> Self {
+        let locations =
+            super::source_locations::SourceLocations(std::sync::Arc::new(sources.clone()));
+        Self {
+            context: minijinja::context! {
+                source_location => Value::from_object(locations),
+                ..self.context
+            },
+            ..self
+        }
+    }
+
     pub fn render(&self, template: &str) -> Result<String, CodegenError> {
         Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, &self.context)?)
     }

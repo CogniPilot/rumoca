@@ -58,6 +58,25 @@ fn the_first_unprinted_operation_kind_is_named_at_its_owner() {
     );
 }
 
+/// The count-down members' one self-faulting operation is the Integer
+/// `n - 1` inside the conditional's true arm, keyed by its place in the
+/// printed function tree and located at its source.
+#[test]
+fn fault_sites_are_the_operations_that_fault_by_themselves() {
+    let table = mutual_table();
+    let sites = table.lane_fault_sites();
+    let keys = sites
+        .iter()
+        .map(|site| site.key.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        ["1_region_3_true_region_2", "2_region_3_true_region_2"]
+    );
+    assert!(sites.iter().all(|site| site.span == span(26)));
+    assert!(passthrough_table().lane_fault_sites().is_empty());
+}
+
 #[test]
 fn the_first_recursive_owner_is_located() {
     let table = mutual_table();
@@ -86,6 +105,14 @@ fn a_lane_stages_its_arrays_below_the_owner_frame() {
         }]
     );
     assert_eq!(workspace.frame, 6);
-    assert!(workspace.cells > workspace.frame, "the owner frame follows");
+    assert!(
+        workspace.status > workspace.frame,
+        "the owner frame follows"
+    );
+    assert_eq!(
+        workspace.cells,
+        workspace.status + SolveLaneWorkspace::STATUS_CELLS,
+        "the lane status closes the workspace"
+    );
     assert_eq!(workspace.cell_bytes, TypedProgram::HOST_CELL_BYTES);
 }

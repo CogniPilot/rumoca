@@ -58,7 +58,7 @@
 {%- elif ty.scalar.kind == "integer" -%}f32({{ value }})
 {%- else -%}select(0.0, 1.0, {{ value }}){% endif -%}
 {%- endmacro %}
-{%- macro lane_op(op, functions) -%}
+{%- macro lane_op(op, functions, row) -%}
 {%- if op.kind == "Const" %}
         let lr{{ op.dst }}: f32 = {{ lane_const(op) }};
 {%- elif op.kind == "LoadTime" %}
@@ -108,9 +108,15 @@
             var lb{{ loop.index0 }}: {{ wtype(output.value_type) }};
 {%- endif %}
 {%- endfor %}
-            if (ok && rmc_pure_{{ owner.id }}({{ frame }}u
+            var status = -1;
+            if (ok) {
+                status = rmc_pure_{{ owner.id }}({{ frame }}u
 {%- for ty in owner.inputs %}, {% if ty.scalar_count > 1 %}{{ staging.inputs[loop.index0] }}u{% else %}la{{ loop.index0 }}{% endif %}{% endfor %}
-{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}{{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %}) == 0) {
+{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}{{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %});
+            }
+            if (status != 0) {
+                rmc_fault(bitcast<u32>(status), {{ row }}u);
+            } else {
 {%- set cursor = namespace(value=op.dst) %}
 {%- for output in owner.outputs %}
 {%- set ty = output.value_type %}
@@ -284,7 +290,17 @@ fn periodic_tick() {
 {%- if has_functions %}
 // One lane's typed workspace: {{ workspace.cells }} 32-bit cells.
 @group(0) @binding({{ workspace_binding() }}) var<storage, read_write> rmc_work: array<u32>;
-{{ typed_functions(lane_functions.table, "rmc_pure_", workspace.cell_bytes) }}
+{{ typed_functions(lane_functions.table, "rmc_pure_", workspace.cell_bytes, lane_functions.site_ids) }}
+// The lane's status: the number of faulted calls, then the first one's fault
+// site (1-based among the issued sites; all ones for an argument that is not
+// an Integer or Boolean value) and its refresh row.
+fn rmc_fault(site: u32, row: u32) {
+    if (rmc_work[{{ workspace.status }}u] == 0u) {
+        rmc_work[{{ workspace.status + 1 }}u] = site;
+        rmc_work[{{ workspace.status + 2 }}u] = row;
+    }
+    rmc_work[{{ workspace.status }}u] += 1u;
+}
 {%- endif %}
 
 // One invocation replays the staged refresh in issue order.
@@ -295,13 +311,15 @@ fn refresh_algebraics() {
 {%- if has_functions %}
     _ = arrayLength(&rmc_work);
 {%- endif %}
+{%- set row = namespace(index=0) %}
 {%- for step in lane_refresh.steps %}
 {%- for program in step.rows.scalar_plan.programs %}
     {
 {%- for op in program.ops %}
-{{ lane_op(op, lane_functions) }}
+{{ lane_op(op, lane_functions, row.index) }}
 {%- endfor %}
     }
+{%- set row.index = row.index + 1 %}
 {%- endfor %}
 {%- endfor %}
 }

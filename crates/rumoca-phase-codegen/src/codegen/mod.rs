@@ -83,6 +83,7 @@ mod solve_sparse_output_tests;
 #[cfg(test)]
 mod solve_template_context_tests;
 mod solver_names;
+mod source_locations;
 #[cfg(test)]
 mod stencil_codegen_tests;
 mod symbol_alloc;
