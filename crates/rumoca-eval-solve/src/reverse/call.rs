@@ -115,8 +115,14 @@ pub(super) fn reverse(
             dual += width;
         }
     }
-    // One reverse evaluation, where the callee has a reverse form.
+    // One reverse evaluation, where the callee has a reverse form. An output
+    // marked untaken must pass nothing back, while the reverse form would
+    // pull its zero cotangent back as 0 times its partial (NaN where the
+    // partial overflows), so such a call keeps the column sweep, which skips
+    // zero weights. An output that is merely unused still pulls back 0 times
+    // its partial, as the inline scalar sweep does.
     if !weights.is_empty()
+        && !unselected
         && let Some(gradient) = eval_pure_call_reverse_payload(
             context,
             site,

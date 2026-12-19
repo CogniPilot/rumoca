@@ -345,3 +345,72 @@ fn a_typed_call_pulls_back_through_its_reverse_owner() {
         );
     }
 }
+
+/// `f(a) = (exp a, a)`; the row returns `if true then f(a)[2] else f(a)[1]`
+/// at `a = 1000`, where `exp a` overflows. The unselected output's zero
+/// cotangent must pass nothing back, as the scalar sweep's untaken rule and
+/// the column sweep both do: the gradient is 1.
+#[test]
+fn an_unselected_call_output_passes_nothing_back_through_the_reverse_owner() {
+    use rumoca_ir_solve::{
+        SolveArithmeticProfile, SolveIntegerDomain, SolvePureCallIdentity, SolvePureCallOutput,
+        SolvePureCallTable, SolveRealFormat, SolveScalarType, SolveUnaryOperator, SolveValueType,
+    };
+    let arithmetic = SolveArithmeticProfile::construct(
+        SolveRealFormat::Binary64,
+        SolveIntegerDomain::construct(i64::MIN, i64::MAX).unwrap(),
+    );
+    let real = SolveValueType::scalar(SolveScalarType::real(arithmetic));
+    let table = SolvePureCallTable::construct(arithmetic, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(std::num::NonZeroU64::new(1).unwrap()),
+            vec![real.clone()],
+            vec![
+                SolvePureCallOutput::result(real.clone()),
+                SolvePureCallOutput::result(real.clone()),
+            ],
+            span(),
+            |builder, inputs, outputs| {
+                let a = builder.load(inputs[0], span())?;
+                let grown = builder.unary(SolveUnaryOperator::Exp, a, span())?;
+                builder.store(outputs[0], grown, span())?;
+                builder.store(outputs[1], a, span())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(table.owners()[0].reverse().is_some());
+    let site = table.owners()[0].call_site();
+    let rows = vec![vec![
+        LoadY { dst: 0, index: 0 },
+        PureCall {
+            dst_start: 1,
+            input_starts: Box::new([0]),
+            site,
+        },
+        Const { dst: 3, value: 1.0 },
+        Select {
+            dst: 4,
+            cond: 3,
+            if_true: 2,
+            if_false: 1,
+        },
+        StoreOutput { src: 4 },
+    ]];
+    let block = ScalarProgramBlock::with_program_spans(rows, vec![span()]).unwrap();
+    let mut gradient = [0.0];
+    pullback(
+        &block,
+        &[1000.0],
+        RowEvalContext {
+            pure_calls: Some(&table),
+            ..Default::default()
+        },
+        &[1.0],
+        &mut gradient,
+        &mut [],
+    )
+    .unwrap();
+    assert_eq!(gradient, [1.0]);
+}
