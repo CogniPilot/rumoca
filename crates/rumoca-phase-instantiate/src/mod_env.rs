@@ -861,8 +861,9 @@ fn collect_bound_structural_integer_fields(
         .type_def_id
         .and_then(|id| eval_ctx.tree.get_class_by_def_id(id))
     {
-        for (field_name, field) in resolve_effective_components_for_eval(eval_ctx.tree, record) {
-            if values.iter().any(|(name, _)| name == &field_name) || field.def_id.is_none() {
+        let fields = resolve_effective_components_for_eval(eval_ctx.tree, record);
+        for (field_name, field) in fields.iter() {
+            if values.iter().any(|(name, _)| name == field_name) || field.def_id.is_none() {
                 continue;
             }
             let field_type = super::type_lookup::resolve_primitive_type_id(
@@ -889,7 +890,7 @@ fn collect_bound_structural_integer_fields(
             let expression = ast::Expression::ComponentReference(reference);
             if let Some(value) = try_eval_integer_expr(eval_ctx, &expression) {
                 values.push((
-                    field_name,
+                    field_name.clone(),
                     ast::Expression::Terminal {
                         terminal_type: ast::TerminalType::UnsignedInteger,
                         token: rumoca_core::Token {

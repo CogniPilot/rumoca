@@ -49,6 +49,13 @@ use scoped_condition::eval_scoped_string_condition_with_depth;
 /// reached from an array dimension continues the dimension's depth.
 const MAX_EXPR_EVAL_DEPTH: usize = 20;
 
+/// A class's effective components (own and inherited), shared: a resolver may
+/// hand the same answer to every question about one class.
+pub type ClassComponents = std::rc::Rc<IndexMap<String, ast::Component>>;
+
+/// Resolves the effective components of an arbitrary class of the tree.
+pub type ResolveClassComponents = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
+
 /// Context for instantiation-phase AST expression evaluation.
 pub struct InstantiateEvalCtx<'a> {
     pub tree: &'a ast::ClassTree,
@@ -57,8 +64,7 @@ pub struct InstantiateEvalCtx<'a> {
     /// Resolve effective components of an arbitrary class (including inherited).
     /// Implementations must return the class's own components when inherited
     /// component expansion is unavailable.
-    pub resolve_class_components:
-        fn(&ast::ClassTree, &ast::ClassDef) -> IndexMap<String, ast::Component>,
+    pub resolve_class_components: ResolveClassComponents,
 }
 
 #[derive(Copy, Clone)]
@@ -66,8 +72,7 @@ struct ConditionEvalEnv<'a> {
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    resolve_class_components:
-        fn(&ast::ClassTree, &ast::ClassDef) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
 }
 
 /// Look up a class by name in the class tree.
@@ -194,10 +199,7 @@ fn evaluate_component_condition_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     depth: usize,
 ) -> Option<bool> {
     if depth > MAX_EXPR_EVAL_DEPTH {
@@ -223,10 +225,7 @@ fn eval_param_ref(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     depth: usize,
 ) -> Option<bool> {
     // Build qualified path for multi-part references (e.g., smpmData.useDamperCage)
@@ -337,10 +336,7 @@ fn evaluate_enum_equality_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     depth: usize,
 ) -> Option<bool> {
     // Prevent deep recursion
@@ -384,10 +380,7 @@ fn enum_value_for_comparison_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     scope_prefix: Option<&str>,
     depth: usize,
 ) -> Option<String> {
@@ -462,10 +455,7 @@ fn get_enum_value_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     scope_prefix: Option<&str>,
     depth: usize,
 ) -> Option<ResolvedValueText> {
@@ -578,10 +568,7 @@ fn resolve_component_ref_expr(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     scope_prefix: Option<&str>,
 ) -> Option<(ast::Expression, Option<String>)> {
     let dotted = component_ref_to_dotted_no_subscripts(comp_ref)?;
@@ -624,10 +611,7 @@ fn resolve_class_redeclare_field_expr(
     comp_ref: &ast::ComponentReference,
     mod_env: &ast::ModificationEnvironment,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
 ) -> Option<ast::Expression> {
     if comp_ref.parts.len() != 2
         || comp_ref
@@ -739,8 +723,7 @@ pub(super) struct IntegerEvalEnv<'a> {
     mod_env: &'a ast::ModificationEnvironment,
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
-    resolve_class_components:
-        fn(&ast::ClassTree, &ast::ClassDef) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
 }
 
 struct InstantiateScalarAdapter<'a> {
@@ -1032,10 +1015,7 @@ fn try_eval_integer_expr_with_depth(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     depth: usize,
 ) -> Option<i64> {
     try_eval_integer_expr_with_depth_and_locals(
@@ -1054,10 +1034,7 @@ fn try_eval_integer_expr_with_depth_and_locals(
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     tree: &ast::ClassTree,
-    resolve_class_components: fn(
-        &ast::ClassTree,
-        &ast::ClassDef,
-    ) -> IndexMap<String, ast::Component>,
+    resolve_class_components: ResolveClassComponents,
     depth: usize,
     local_ints: Option<&FxHashMap<String, i64>>,
 ) -> Option<i64> {
@@ -1379,7 +1356,7 @@ fn eval_integer_record_field_ref(
     // effective components rather than only what the class declares itself.
     let record_fields = (env.resolve_class_components)(env.tree, record_class);
     let mut local_values: FxHashMap<String, i64> = FxHashMap::default();
-    for (name, field_comp) in &record_fields {
+    for (name, field_comp) in record_fields.iter() {
         let field_mod = root_comp.modifications.get(name);
         let extends_override = record_extends_field_override(record_class, name);
         let field_expr = field_mod
