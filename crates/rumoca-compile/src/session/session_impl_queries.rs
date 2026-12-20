@@ -1246,6 +1246,19 @@ impl Session {
             .map(|target| target.qualified_name)
     }
 
+    /// URI of the document that declares the class named exactly `qualified_name`.
+    ///
+    /// Unlike [`Self::class_lookup_query`], a name without a dot is not matched
+    /// as a suffix of a nested class: it names a top-level class only.
+    pub fn class_declaration_uri_query(&mut self, qualified_name: &str) -> Option<&str> {
+        let file_id = self
+            .session_package_def_map_query()?
+            .declared_class(qualified_name)?
+            .item_key
+            .file_id();
+        self.file_uris.get(&file_id).map(String::as_str)
+    }
+
     pub(in crate::session) fn model_key_query(&mut self, qualified_name: &str) -> Option<ModelKey> {
         let target = self.lookup_query_class_target(qualified_name)?;
         self.class_interface_index_query(&target.uri)?
@@ -1259,14 +1272,9 @@ impl Session {
         class_name: &str,
     ) -> Option<QueryClassLookup> {
         if rumoca_core::has_top_level_dot(class_name) {
-            let file_id = self
-                .session_package_def_map_query()?
-                .declared_class(class_name)?
-                .item_key
-                .file_id();
-            let uri = self.file_uris.get(&file_id).map(String::as_str)?;
+            let uri = self.class_declaration_uri_query(class_name)?.to_string();
             return Some(QueryClassLookup {
-                uri: uri.to_string(),
+                uri,
                 qualified_name: class_name.to_string(),
             });
         }
