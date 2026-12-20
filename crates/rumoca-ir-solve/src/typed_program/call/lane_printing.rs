@@ -192,7 +192,8 @@ pub struct SolveLaneStaging {
 /// with every callee and region frame above it, then the lane's status at
 /// `status`, `cells` in all. Every array slot and register of a program sits
 /// at its issued host-frame cell; a scalar has none and is the program's own
-/// value.
+/// value. `lane_bytes` and `frame_bytes` are `cells` and `frame` in bytes, so
+/// a printer that addresses bytes prints them as issued.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveLaneWorkspace {
     pub staging: Vec<SolveLaneStaging>,
@@ -203,6 +204,8 @@ pub struct SolveLaneWorkspace {
     pub status: usize,
     pub cells: usize,
     pub cell_bytes: usize,
+    pub frame_bytes: usize,
+    pub lane_bytes: usize,
 }
 
 impl SolveLaneWorkspace {
@@ -284,12 +287,15 @@ impl SolvePureCallTable {
         let bytes = self.host_workspace_bytes(&frames).ok()?;
         let cell_bytes = TypedProgram::HOST_CELL_BYTES;
         let status = frame.checked_add(bytes.div_ceil(cell_bytes))?;
+        let cells = status.checked_add(SolveLaneWorkspace::STATUS_CELLS)?;
         Some(SolveLaneWorkspace {
             staging,
             frame,
             status,
-            cells: status.checked_add(SolveLaneWorkspace::STATUS_CELLS)?,
+            cells,
             cell_bytes,
+            frame_bytes: frame.checked_mul(cell_bytes)?,
+            lane_bytes: cells.checked_mul(cell_bytes)?,
         })
     }
 }
