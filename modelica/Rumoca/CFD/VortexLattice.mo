@@ -9,29 +9,39 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     output Real velocity[3];
   protected
     Real first[3],last[3],axis[3],perpendicular[3];
-    Real coreSquared,firstLength,lastLength,firstAlong,lastAlong;
-    Boolean beyond;
+    Real coreSquared,firstSquared,lastSquared,firstLength,lastLength,axisSquared,along,firstAlong,lastAlong;
+    Boolean beyond,crossAxis;
   algorithm
     first:=p-a;
     last:=p-b;
     axis:=b-a;
     coreSquared:=core^2;
-    firstLength:=sqrt(first*first+coreSquared);
-    lastLength:=sqrt(last*last+coreSquared);
-    firstAlong:=axis*first;
-    lastAlong:=axis*last;
+    firstSquared:=first*first;
+    lastSquared:=last*last;
+    firstLength:=sqrt(firstSquared+coreSquared);
+    lastLength:=sqrt(lastSquared+coreSquared);
+    axisSquared:=axis*axis;
+    // Both projections come from the one through the midpoint, so firstAlong-lastAlong is
+    // axisSquared with one rounding. Projected separately, far from a short segment, each
+    // would lose about eps*|axis|*|first|, and their difference is what the velocity reads.
+    along:=axis*(p-0.5*(a+b));
+    firstAlong:=along+0.5*axisSquared;
+    lastAlong:=along-0.5*axisSquared;
     // Beyond one end, firstAlong/firstLength-lastAlong/lastLength subtracts nearly equal
     // terms. With firstAlong-lastAlong=axis*axis and |perpendicular|^2+coreSquared*(axis*axis)
     // equal to axis*axis times the regularized squared distance from the line, the difference
     // over that denominator is a sum. Between the ends the two terms already add.
     beyond:=firstAlong*lastAlong>0;
-    // The perpendicular is the cross of the shortest pair: the axis and the nearer end's
-    // vector beyond an end, first and last between the ends.
-    perpendicular:=cross(if beyond then axis else first,if firstAlong<0 then first else last);
+    // The perpendicular is the cross of the shortest pair. That is the axis and the nearer
+    // end's vector beyond an end, or beside the segment when both ends are longer than the
+    // axis (firstSquared-lastSquared=firstAlong+lastAlong); otherwise first and last.
+    crossAxis:=beyond or min(firstSquared,lastSquared)>axisSquared;
+    perpendicular:=cross(if crossAxis then axis else first,
+      if crossAxis and firstSquared<=lastSquared then first else last);
     velocity:=perpendicular*(inverseFourPi*
       (if beyond then firstAlong+lastAlong else firstAlong*lastLength-lastAlong*firstLength)/
       (if beyond then (firstAlong*lastLength+lastAlong*firstLength)*firstLength*lastLength else
-      firstLength*lastLength*max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))));
+      firstLength*lastLength*max(1e-24,perpendicular*perpendicular+coreSquared*axisSquared)));
   end boundVelocity;
 
   function trailingVelocity "Regularized velocity of a semi-infinite line vortex per unit circulation"
