@@ -49,7 +49,7 @@ package SolidConvexDeck "Broad and narrow phase for static convex deck pieces an
     Real rotation[meshCount,3,3];
     Real pairPoints[4,3];
     Real pairNormal[3];
-    Real pairGap;
+    Real pairGaps[4];
     Integer pairCount;
     Integer body;
     Real centerLocal[3];
@@ -79,7 +79,7 @@ package SolidConvexDeck "Broad and narrow phase for static convex deck pieces an
     for solid in 1:size(deck.centers,1) loop
       for mesh in 1:meshCount loop
         if Rumoca.Collision.aabbOverlap(box[mesh,1:3],box[mesh,4:6],deck.boxes[solid,1:3],deck.boxes[solid,4:6]) then
-          (pairPoints,pairNormal,pairGap,pairCount,converged) := pairContacts(
+          (pairPoints,pairNormal,pairGaps,pairCount,converged) := pairContacts(
             deck,solid,robot,mesh,center[mesh,:],rotation[mesh,:,:]);
           assert(converged,"Convex deck penetration query did not converge ");
           assert(count+pairCount <= capacity,"Convex deck contact capacity exhausted ");
@@ -90,7 +90,7 @@ package SolidConvexDeck "Broad and narrow phase for static convex deck pieces an
             count := count+1;
             point[count,:] := pairPoints[i,:]+deckOrigin;
             normal[count,:] := pairNormal;
-            gap[count] := pairGap;
+            gap[count] := pairGaps[i];
             owner[count] := integer(robot.owners[mesh]);
           end for;
         end if;
@@ -108,11 +108,12 @@ protected
     input Real rotation[3,3];
     output Real point[4,3];
     output Real normal[3];
-    output Real gap;
+    output Real gaps[4] "Signed gap of each contact";
     output Integer count;
     output Boolean converged;
   protected
     constant Integer hullCapacity=1343;
+    Real gap;
     constant Integer faceCapacity=16;
     constant Integer polygonCapacity=59;
     Real hull[hullCapacity,3];
@@ -131,6 +132,7 @@ protected
   algorithm
     point := zeros(4,3);
     normal := zeros(3);
+    gaps := zeros(4);
     count := 0;
     firstVertex := integer(robot.meshVertexFirst[mesh]);
     lastVertex := integer(robot.meshVertexFirst[mesh+1])-1;
@@ -156,10 +158,10 @@ protected
         "Penetration support does not name a vertex in the moving hull ");
       (offsetsB,indicesB,normalsB) := incidentTopology(robot,firstVertex+localFirst-1,
         rotation,faceCapacity,polygonCapacity,lastVertex-firstVertex+1);
-      (point,normal,count) := ConvexManifold.hullHullFromFeatures(
+      (point,normal,gaps,count) := ConvexManifold.hullHullFromFeatures(
         board,{integer(deck.faceOffsets[solid,i]) for i in 1:9},
         {integer(deck.faceVertex[solid,i]) for i in 1:28},4,deck.faceNormal[solid,:,:],
-        hull,offsetsB,indicesB,polygonCapacity,normalsB,featureA,featureB,0.5*(witnessA+witnessB),-axis,gap);
+        hull,offsetsB,indicesB,polygonCapacity,normalsB,featureA,featureB,witnessA,witnessB,-axis,gap);
     end if;
   end pairContacts;
 

@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-// Convex mesh feature recovery adapted to Modelica from MuJoCo 3.11.0, engine_collision_gjk.c.
+// Convex mesh feature recovery adapted to Modelica from MuJoCo 4.1.0, engine_collision_gjk.c.
 // Copyright 2024 DeepMind Technologies Limited
 within Rumoca.Collision;
 package ConvexManifold "Clip incident contact features against a finite reference polygon"
+  constant Real faceTolerance = 0.996 "Least cosine between the normals of an opposed face pair (MuJoCo mjFACE_TOL)";
+  constant Real edgeTolerance = 0.0888 "Largest cosine between an edge and a face it lies along (MuJoCo mjEDGE_TOL)";
   function clip "Return up to four witness pairs from an incident polygon or edge"
     input Real reference[:, 3] "Ordered vertices of the reference polygon";
     input Integer referenceCount "Active vertices in the reference polygon";
     input Real incident[:, 3] "Ordered incident vertices, or two endpoints of an edge";
     input Integer incidentCount "Active vertices in the incident feature";
     input Real referenceNormal[3] "Unit outward normal of the reference polygon";
-    input Real depth "Nonnegative penetration depth supplied by the convex query";
+    input Real witnessNormal[3] = referenceNormal "Unit direction from the incident witness to the reference witness";
+    input Real margin = 0 "Largest kept height of a clipped vertex above the reference plane";
     input Real tolerance = 1e-12 "Distance tolerance for points on a clipping plane";
-    input Real witnessNormal[3] = referenceNormal "Direction from the incident witness to the reference witness";
     output Real referencePoints[4, 3];
     output Real incidentPoints[4, 3];
+    output Real gaps[4] "Signed gap of each witness pair; negative for penetration";
     output Integer count;
   protected
     Real polygon[size(reference, 1) + size(incident, 1), 3];
+    Real kept[size(reference, 1) + size(incident, 1), 3];
     Real centroid[3];
     Real inward[3];
     Real inwardLength;
+    Real vertex[3];
     Integer active;
     Integer next;
     Integer indices[4];
@@ -27,8 +32,9 @@ package ConvexManifold "Clip incident contact features against a finite referenc
     assert(referenceCount >= 3 and referenceCount <= size(reference, 1) and
       incidentCount >= 2 and incidentCount <= size(incident, 1),
       "A convex manifold requires a reference polygon and an incident polygon or edge");
-    assert(depth >= 0 and tolerance >= 0 and referenceNormal * referenceNormal > 0,
-      "A convex manifold requires a valid normal and nonnegative depth and tolerance");
+    assert(margin >= 0 and tolerance >= 0 and referenceNormal * referenceNormal > 0 and
+      witnessNormal * witnessNormal > 0,
+      "A convex manifold requires valid normals and a nonnegative margin and tolerance");
     centroid := zeros(3);
     for i in 1:size(reference, 1) loop
       if i > referenceCount then
@@ -53,23 +59,40 @@ package ConvexManifold "Clip incident contact features against a finite referenc
         (polygon, active) := clipHalfSpace(polygon, active, reference[i,:], inward, tolerance);
       end if;
     end for;
-    (indices, count) := chooseContacts(polygon, active, incidentCount == 2);
+    // Drop clipped vertices that lie farther than the margin above the reference plane.
+    kept := zeros(size(kept, 1), 3);
+    next := 0;
+    for i in 1:size(polygon, 1) loop
+      if i > active then
+        break;
+      end if;
+      if (polygon[i,:] - reference[1,:]) * referenceNormal <= margin then
+        next := next + 1;
+        kept[next,:] := polygon[i,:];
+      end if;
+    end for;
+    (indices, count) := chooseContacts(kept, next, incidentCount == 2);
     referencePoints := zeros(4, 3);
     incidentPoints := zeros(4, 3);
+    gaps := zeros(4);
     for i in 1:4 loop
       if i > count then
         break;
       end if;
-      incidentPoints[i,:] := polygon[indices[i],:];
-      referencePoints[i,:] := incidentPoints[i,:] + depth * witnessNormal;
+      // Project each vertex onto the reference plane, then measure its own gap along the witness normal.
+      vertex := kept[indices[i],:];
+      referencePoints[i,:] := vertex - ((vertex - reference[1,:]) * referenceNormal) * referenceNormal;
+      gaps[i] := (vertex - referencePoints[i,:]) * witnessNormal;
+      incidentPoints[i,:] := referencePoints[i,:] + gaps[i] * witnessNormal;
     end for;
     annotation(Documentation(info="<html>
 <p>Clips the incident feature against the side planes of the reference polygon.
 Both vertex orderings are accepted for the reference polygon. The incident
-vertices retain their cyclic order. The paired reference witnesses use
-the supplied penetration depth along the witness normal, which defaults
-to the reference face normal. See
-<a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo's convex multicontact recovery</a>.</p>
+vertices retain their cyclic order. Vertices more than the margin above the
+reference plane are dropped. Each surviving vertex is projected onto the
+reference plane, and its gap is measured along the witness normal, which
+defaults to the reference face normal, so every pair has its own gap. See
+<a href='https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_collision_gjk.c'>MuJoCo's convex multicontact recovery</a>.</p>
 <p>The polygon clip follows
 <a href='https://doi.org/10.1145/360767.360802'>Sutherland and Hodgman (1974)</a>.</p>
 </html>"));
@@ -88,9 +111,10 @@ to the reference face normal. See
     input Integer maxIterations = 96;
     output Real points[4, 3] "Midpoints of the paired witnesses";
     output Real normal[3] "Normal from the box toward the mesh";
-    output Real gap;
+    output Real gap "Signed distance of the convex query; negative for penetration";
     output Integer count;
     output Boolean converged;
+    output Real gaps[4] "Signed gap of each contact";
   protected
     Real boxVertices[8, 3];
     Real pointA[3];
@@ -102,6 +126,7 @@ to the reference face normal. See
     points := zeros(4, 3);
     normal := zeros(3);
     gap := 0;
+    gaps := zeros(4);
     count := 0;
     converged := true;
     assert(min(boxHalfExtent) > 0 and size(meshVertices, 1) > 0 and size(meshFaceVertices, 1) > 0,
@@ -111,9 +136,9 @@ to the reference face normal. See
       ConvexPolytope.signedDistanceWithFeatures(boxVertices, meshVertices, boxOrigin - meshOrigin,
         tolerance, maxIterations, requireSeparationDistance = false);
     if converged and gap < 0 then
-      (points, normal, count) := boxHullFromFeatures(boxVertices, boxRotation, meshVertices,
+      (points, normal, gaps, count) := boxHullFromFeatures(boxVertices, boxRotation, meshVertices,
         meshFaceVertices, meshFaceSize, meshFaceNormals, featureA, featureB,
-        0.5 * (pointA + pointB), -closestNormal, gap);
+        pointA, pointB, -closestNormal, gap);
     end if;
   end boxHull;
 
@@ -133,9 +158,10 @@ to the reference face normal. See
     input Integer maxIterations(min=1) = 96;
     output Real points[4,3] "Midpoints of the witness pairs";
     output Real normal[3] "Contact normal from A to B";
-    output Real gap "Signed gap; negative for penetration";
+    output Real gap "Signed distance of the convex query; negative for penetration";
     output Integer count;
     output Boolean converged;
+    output Real gaps[4] "Signed gap of each contact";
   protected
     Real pointA[3];
     Real pointB[3];
@@ -145,19 +171,20 @@ to the reference face normal. See
   algorithm
     points := zeros(4,3);
     normal := zeros(3);
+    gaps := zeros(4);
     count := 0;
     (gap,pointA,pointB,closestNormal,converged,featureA,featureB) :=
       ConvexPolytope.signedDistanceWithFeatures(verticesA,verticesB,centerDifference,
         tolerance,maxIterations,requireSeparationDistance=false);
     if converged and gap < 0 then
-      (points,normal,count) := hullHullFromFeatures(verticesA,faceOffsetsA,faceVerticesA,maxFaceVerticesA,faceNormalsA,
+      (points,normal,gaps,count) := hullHullFromFeatures(verticesA,faceOffsetsA,faceVerticesA,maxFaceVerticesA,faceNormalsA,
         verticesB,faceOffsetsB,faceVerticesB,maxFaceVerticesB,faceNormalsB,featureA,featureB,
-        0.5*(pointA+pointB),-closestNormal,gap);
+        pointA,pointB,-closestNormal,gap);
     end if;
     annotation(Documentation(info="<html>
 <p>Uses GJK/EPA to recover the witness pair and the supporting simplex.
 When the simplex identifies compatible finite faces or edges, it also uses
-their clipped intersection. See the <a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo native convex manifold method</a>.</p>
+their clipped intersection, with a gap for each contact. See the <a href='https://github.com/google-deepmind/mujoco/blob/4.1.0/src/engine/engine_collision_gjk.c'>MuJoCo native convex manifold method</a>.</p>
 </html>"));
   end hullHull;
 
@@ -170,19 +197,20 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     input Real meshFaceNormals[size(meshFaceVertices, 1), 3] "Unit outward normals in the query frame";
     input Real featureA[3, 3];
     input Real featureB[3, 3];
-    input Real midpoint[3];
+    input Real witnessA[3] "Penetration witness on the box";
+    input Real witnessB[3] "Penetration witness on the mesh";
     input Real penetrationNormal[3];
     input Real gap;
     output Real points[4, 3];
     output Real normal[3];
+    output Real gaps[4];
     output Integer count;
   protected
     constant Integer boxFaces[6, 4] = [1, 5, 7, 3; 6, 2, 4, 8; 6, 5, 1, 2;
       4, 3, 7, 8; 2, 1, 3, 4; 5, 6, 8, 7];
     constant Real boxLocalNormals[6, 3] = [1, 0, 0; -1, 0, 0; 0, 1, 0;
       0, -1, 0; 0, 0, 1; 0, 0, -1];
-    constant Real faceTolerance = 0.99999872;
-    constant Real edgeTolerance = 0.00159999931;
+    Real direction[3] = witnessB - witnessA "From the box witness to the mesh witness";
     Real boxNormals[6, 3];
     Integer idsA[3];
     Integer idsB[3];
@@ -203,10 +231,14 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     Real clippedA[4, 3];
     Real clippedB[4, 3];
     Integer clippedCount;
+    Boolean meshEdgeFirst;
+    Boolean tryMeshEdge;
   algorithm
     points := zeros(4, 3);
-    points[1,:] := midpoint;
+    points[1,:] := 0.5 * (witnessA + witnessB);
     normal := penetrationNormal;
+    gaps := zeros(4);
+    gaps[1] := gap;
     count := 1;
     idsA := distinctVertices(boxVertices, featureA);
     idsB := distinctVertices(meshVertices, featureB);
@@ -215,25 +247,35 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     dimB := if idsB[3] > 0 then 3 else if idsB[2] > 0 then 2 else 1;
     boxNormals := {boxRotation * boxLocalNormals[i,:] for i in 1:6};
     facesA := incidentFaces(boxFaces, fill(4, 6), idsA, dimA);
-    if dimA > 1 and sum(facesA) <> 4 - dimA then
+    // A triangle off one face, or a space diagonal, keeps only a face nearly along the normal.
+    if dimA == 3 and sum(facesA) <> 1 or dimA == 2 and sum(facesA) == 0 then
       facesA := {if boxNormals[i,:] * normal > faceTolerance then 1 else 0 for i in 1:6};
     end if;
     facesB := incidentFaces(meshFaceVertices, meshFaceSize, idsB, dimB);
-    (boxFace, meshFace) := opposingFaces(boxNormals, facesA, meshFaceNormals, facesB, faceTolerance);
+    (boxFace, meshFace) := opposingFaces(boxNormals, facesA, meshFaceNormals, facesB, faceTolerance, direction);
     edgeOnBox := 0;
     edgeOnMesh := 0;
     boxEnds := zeros(3, 3);
     meshEnds := zeros(size(meshEnds, 1), 3);
+    boxEdgeCount := 0;
+    meshEdgeCount := 0;
     if boxFace == 0 then
-      if dimA < 3 and dimA <= dimB then
-        (boxEnds, boxEdgeCount) := boxIncidentEdges(boxVertices, idsA, dimA);
-        (meshFace, edgeOnBox) := faceAndEdge(meshFaceNormals, facesB, boxVertices[idsA[1],:],
-          boxEnds, boxEdgeCount, edgeTolerance);
-      elseif dimB < 3 then
-        (meshEnds, meshEdgeCount) := meshIncidentEdges(meshVertices, meshFaceVertices, meshFaceSize, facesB, idsB, dimB);
-        (boxFace, edgeOnMesh) := faceAndEdge(boxNormals, facesA, meshVertices[idsB[1],:],
-          meshEnds, meshEdgeCount, edgeTolerance);
-      end if;
+      meshEdgeFirst := (dimB < dimA or sum(facesB) == 0) and dimB < 3 and sum(facesA) > 0;
+      for attempt in 1:2 loop
+        tryMeshEdge := if attempt == 1 then meshEdgeFirst else not meshEdgeFirst;
+        if not tryMeshEdge and dimA < 3 and sum(facesB) > 0 then
+          (boxEnds, boxEdgeCount) := boxIncidentEdges(boxVertices, idsA, dimA);
+          (meshFace, edgeOnBox) := faceAndEdge(meshFaceNormals, facesB, boxVertices[idsA[1],:],
+            boxEnds, boxEdgeCount, edgeTolerance, direction);
+        elseif tryMeshEdge and dimB < 3 and sum(facesA) > 0 then
+          (meshEnds, meshEdgeCount) := meshIncidentEdges(meshVertices, meshFaceVertices, meshFaceSize, facesB, idsB, dimB);
+          (boxFace, edgeOnMesh) := faceAndEdge(boxNormals, facesA, meshVertices[idsB[1],:],
+            meshEnds, meshEdgeCount, edgeTolerance, -direction);
+        end if;
+        if edgeOnBox > 0 or edgeOnMesh > 0 then
+          break;
+        end if;
+      end for;
     end if;
     polygonA := zeros(4, 3);
     polygonB := zeros(size(polygonB, 1), 3);
@@ -247,19 +289,25 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     clippedA := zeros(4, 3);
     clippedB := zeros(4, 3);
     if edgeOnBox > 0 then
-      (clippedB, clippedA, clippedCount) := clip(polygonB, meshFaceSize[meshFace],
-        {boxVertices[idsA[1],:], boxEnds[edgeOnBox,:]}, 2, meshFaceNormals[meshFace,:], -gap);
+      (clippedB, clippedA, gaps, clippedCount) := clip(polygonB, meshFaceSize[meshFace],
+        {boxVertices[idsA[1],:], boxEnds[edgeOnBox,:]}, 2, meshFaceNormals[meshFace,:]);
+      normal := -meshFaceNormals[meshFace,:];
     elseif edgeOnMesh > 0 then
-      (clippedA, clippedB, clippedCount) := clip(polygonA, 4,
-        {meshVertices[idsB[1],:], meshEnds[edgeOnMesh,:]}, 2, boxNormals[boxFace,:], -gap);
+      (clippedA, clippedB, gaps, clippedCount) := clip(polygonA, 4,
+        {meshVertices[idsB[1],:], meshEnds[edgeOnMesh,:]}, 2, boxNormals[boxFace,:]);
+      normal := boxNormals[boxFace,:];
     elseif boxFace > 0 and meshFace > 0 then
-      (clippedA, clippedB, clippedCount) := clip(polygonA, 4, polygonB, meshFaceSize[meshFace],
-        boxNormals[boxFace,:], -gap);
+      (clippedA, clippedB, gaps, clippedCount) := clip(polygonA, 4, polygonB, meshFaceSize[meshFace],
+        boxNormals[boxFace,:], witnessNormal = -meshFaceNormals[meshFace,:]);
+      normal := -meshFaceNormals[meshFace,:];
     end if;
     if clippedCount > 0 then
       points := 0.5 * (clippedA + clippedB);
-      normal := if edgeOnBox > 0 then -meshFaceNormals[meshFace,:] else boxNormals[boxFace,:];
       count := clippedCount;
+    else
+      normal := penetrationNormal;
+      gaps := zeros(4);
+      gaps[1] := gap;
     end if;
   end boxHullFromFeatures;
 
@@ -276,15 +324,16 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     input Real faceNormalsB[size(faceOffsetsB,1)-1,3];
     input Real featureA[3,3];
     input Real featureB[3,3];
-    input Real midpoint[3];
+    input Real witnessA[3] "Penetration witness on A";
+    input Real witnessB[3] "Penetration witness on B";
     input Real penetrationNormal[3];
     input Real gap;
     output Real points[4,3];
     output Real normal[3];
+    output Real gaps[4];
     output Integer count;
   protected
-    constant Real faceTolerance = 0.99999872;
-    constant Real edgeTolerance = 0.00159999931;
+    Real direction[3] = witnessB - witnessA "From the witness on A to the witness on B";
     Integer idA[3];
     Integer idB[3];
     Integer dimA;
@@ -293,18 +342,22 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     Real incidentB[size(faceOffsetsB,1)-1];
     Integer faceA;
     Integer faceB;
-    Integer edge;
+    Integer edgeOnA;
+    Integer edgeOnB;
     Real endsA[max(1,size(faceOffsetsA,1)-1),3];
     Real endsB[max(1,size(faceOffsetsB,1)-1),3];
     Integer edgeCount;
     Real clippedA[4,3];
     Real clippedB[4,3];
-    Real alignedNormal[3];
     Integer clippedCount;
+    Boolean edgeBFirst;
+    Boolean tryEdgeB;
   algorithm
     points := zeros(4,3);
-    points[1,:] := midpoint;
+    points[1,:] := 0.5*(witnessA+witnessB);
     normal := penetrationNormal;
+    gaps := zeros(4);
+    gaps[1] := gap;
     count := 1;
     idA := distinctVertices(verticesA,featureA);
     idB := distinctVertices(verticesB,featureB);
@@ -313,38 +366,54 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     dimB := sum({if idB[i] > 0 then 1 else 0 for i in 1:3});
     incidentA := packedIncidentFaces(faceOffsetsA,faceVerticesA,idA,dimA);
     incidentB := packedIncidentFaces(faceOffsetsB,faceVerticesB,idB,dimB);
-    (faceA,faceB) := opposingFaces(faceNormalsA,incidentA,faceNormalsB,incidentB,faceTolerance);
+    (faceA,faceB) := opposingFaces(faceNormalsA,incidentA,faceNormalsB,incidentB,faceTolerance,direction);
+    edgeOnA := 0;
+    edgeOnB := 0;
+    endsA := zeros(size(endsA,1),3);
+    endsB := zeros(size(endsB,1),3);
+    edgeCount := 0;
+    if faceA == 0 then
+      // Try the edge of the lower-dimensional feature first, as MuJoCo 4.1 does.
+      edgeBFirst := (dimB < dimA or sum(incidentB) == 0) and dimB < 3 and sum(incidentA) > 0;
+      for attempt in 1:2 loop
+        tryEdgeB := if attempt == 1 then edgeBFirst else not edgeBFirst;
+        if not tryEdgeB and dimA < 3 and sum(incidentB) > 0 then
+          (endsA,edgeCount) := packedIncidentEdges(verticesA,faceOffsetsA,faceVerticesA,incidentA,idA,dimA);
+          (faceB,edgeOnA) := faceAndEdge(faceNormalsB,incidentB,verticesA[idA[1],:],endsA,edgeCount,edgeTolerance,direction);
+        elseif tryEdgeB and dimB < 3 and sum(incidentA) > 0 then
+          (endsB,edgeCount) := packedIncidentEdges(verticesB,faceOffsetsB,faceVerticesB,incidentB,idB,dimB);
+          (faceA,edgeOnB) := faceAndEdge(faceNormalsA,incidentA,verticesB[idB[1],:],endsB,edgeCount,edgeTolerance,-direction);
+        end if;
+        if edgeOnA > 0 or edgeOnB > 0 then
+          break;
+        end if;
+      end for;
+    end if;
     clippedA := zeros(4,3);
     clippedB := zeros(4,3);
     clippedCount := 0;
-    alignedNormal := penetrationNormal;
-    if faceA > 0 then
-      alignedNormal := -faceNormalsB[faceB,:];
-      (clippedA,clippedB,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
+    if edgeOnA > 0 then
+      (clippedB,clippedA,gaps,clippedCount) := clip(packedPolygon(verticesB,faceOffsetsB,faceVerticesB,faceB,maxFaceVerticesB),
+        faceOffsetsB[faceB+1]-faceOffsetsB[faceB],{verticesA[idA[1],:],endsA[edgeOnA,:]},2,faceNormalsB[faceB,:]);
+      normal := -faceNormalsB[faceB,:];
+    elseif edgeOnB > 0 then
+      (clippedA,clippedB,gaps,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
+        faceOffsetsA[faceA+1]-faceOffsetsA[faceA],{verticesB[idB[1],:],endsB[edgeOnB,:]},2,faceNormalsA[faceA,:]);
+      normal := faceNormalsA[faceA,:];
+    elseif faceA > 0 then
+      (clippedA,clippedB,gaps,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
         faceOffsetsA[faceA+1]-faceOffsetsA[faceA],
         packedPolygon(verticesB,faceOffsetsB,faceVerticesB,faceB,maxFaceVerticesB),faceOffsetsB[faceB+1]-faceOffsetsB[faceB],
-        faceNormalsA[faceA,:],-gap,witnessNormal=alignedNormal);
-    elseif dimA < 3 and dimA <= dimB then
-      (endsA,edgeCount) := packedIncidentEdges(verticesA,faceOffsetsA,faceVerticesA,incidentA,idA,dimA);
-      (faceB,edge) := faceAndEdge(faceNormalsB,incidentB,verticesA[idA[1],:],endsA,edgeCount,edgeTolerance);
-      if edge > 0 then
-        (clippedB,clippedA,clippedCount) := clip(packedPolygon(verticesB,faceOffsetsB,faceVerticesB,faceB,maxFaceVerticesB),
-          faceOffsetsB[faceB+1]-faceOffsetsB[faceB],{verticesA[idA[1],:],endsA[edge,:]},2,faceNormalsB[faceB,:],-gap);
-        alignedNormal := -faceNormalsB[faceB,:];
-      end if;
-    elseif dimB < 3 then
-      (endsB,edgeCount) := packedIncidentEdges(verticesB,faceOffsetsB,faceVerticesB,incidentB,idB,dimB);
-      (faceA,edge) := faceAndEdge(faceNormalsA,incidentA,verticesB[idB[1],:],endsB,edgeCount,edgeTolerance);
-      if edge > 0 then
-        (clippedA,clippedB,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
-          faceOffsetsA[faceA+1]-faceOffsetsA[faceA],{verticesB[idB[1],:],endsB[edge,:]},2,faceNormalsA[faceA,:],-gap);
-        alignedNormal := faceNormalsA[faceA,:];
-      end if;
+        faceNormalsA[faceA,:],witnessNormal=-faceNormalsB[faceB,:]);
+      normal := -faceNormalsB[faceB,:];
     end if;
     if clippedCount > 0 then
       points := 0.5*(clippedA+clippedB);
-      normal := alignedNormal;
       count := clippedCount;
+    else
+      normal := penetrationNormal;
+      gaps := zeros(4);
+      gaps[1] := gap;
     end if;
   end hullHullFromFeatures;
 
@@ -496,28 +565,35 @@ protected
     end for;
   end incidentFaces;
 
-  function opposingFaces
+  function opposingFaces "Pick the most nearly opposed pair of faces that face the penetration direction"
     input Real normalsA[:, 3];
     input Real facesA[size(normalsA, 1)];
     input Real normalsB[:, 3];
     input Real facesB[size(normalsB, 1)];
     input Real tolerance;
+    input Real direction[3] "From the witness on A to the witness on B";
     output Integer faceA;
     output Integer faceB;
   protected
-    Integer first;
-    Integer second;
-    Integer sizeB = size(normalsB, 1);
+    Real directionTolerance = edgeTolerance * sqrt(direction * direction);
+    Real best;
+    Real alignment;
   algorithm
     faceA := 0;
     faceB := 0;
-    for pair in 1:size(normalsA, 1) * sizeB loop
-      first := 1 + div(pair - 1, sizeB);
-      second := 1 + mod(pair - 1, sizeB);
-      if facesA[first] > 0.5 and facesB[second] > 0.5 and normalsA[first,:] * normalsB[second,:] < -tolerance then
-        faceA := first;
-        faceB := second;
-        break;
+    best := -tolerance;
+    for i in 1:size(normalsA, 1) loop
+      if facesA[i] > 0.5 and normalsA[i,:] * direction < -directionTolerance then
+        for j in 1:size(normalsB, 1) loop
+          if facesB[j] > 0.5 and normalsB[j,:] * direction > directionTolerance then
+            alignment := normalsA[i,:] * normalsB[j,:];
+            if alignment < best then
+              best := alignment;
+              faceA := i;
+              faceB := j;
+            end if;
+          end if;
+        end for;
       end if;
     end for;
   end opposingFaces;
@@ -580,23 +656,25 @@ protected
     end if;
   end meshIncidentEdges;
 
-  function faceAndEdge
+  function faceAndEdge "Find a face that faces the direction and lies along an incident edge"
     input Real normals[:, 3];
     input Real faces[size(normals, 1)];
     input Real start[3];
     input Real ends[:, 3];
     input Integer activeEdges;
     input Real tolerance;
+    input Real direction[3] "Faces must point along this direction";
     output Integer face;
     output Integer edge;
   protected
+    constant Real minimumValue = 1e-15;
     Real axis[3];
     Real length;
   algorithm
     face := 0;
     edge := 0;
     for i in 1:size(normals, 1) loop
-      if faces[i] > 0.5 then
+      if faces[i] > 0.5 and normals[i,:] * direction > minimumValue then
         for j in 1:size(ends, 1) loop
           if j > activeEdges then
             break;
@@ -676,7 +754,7 @@ protected
     end for;
   end clipHalfSpace;
 
-  function chooseContacts "Keep segment extremes or a maximum-area quadrilateral"
+  function chooseContacts "Keep a large quadrilateral, the extremes of a clipped edge, or every vertex"
     input Real polygon[:, 3];
     input Integer active;
     input Boolean incidentEdge;
@@ -684,16 +762,72 @@ protected
     output Integer count;
   protected
     Integer capacity = size(polygon, 1);
+    Integer b;
+    Integer c;
+    Integer d;
+    Integer candidate;
     Real delta[3];
-    Real areaVector[3];
     Real measure;
     Real best;
   algorithm
     indices := {1, 2, 3, 4};
     count := min(4, active);
-    best := -1;
-    if incidentEdge and active > 2 then
+    if active > 4 then
+      // Grow a quadrilateral by advancing its corners while the area increases (MuJoCo hull4).
+      // Every advance strictly increases the area, so no corner tuple repeats: for one first
+      // corner, c and b each advance fewer than active times in a row, and the
+      // other three corners take fewer than active^3 distinct values in all.
+      b := 1;
+      c := 2;
+      d := 3;
+      best := quadArea(polygon, 0, b, c, d);
+      for a in 0:capacity - 1 loop
+        if a >= active then
+          break;
+        end if;
+        for growth in 1:capacity ^ 3 + 1 loop
+          candidate := mod(d + 1, active);
+          measure := quadArea(polygon, a, b, c, candidate);
+          if measure <= best then
+            break;
+          end if;
+          d := candidate;
+          best := measure;
+          indices := {a, b, c, d} .+ 1;
+          for step in 1:capacity loop
+            candidate := mod(c + 1, active);
+            measure := quadArea(polygon, a, b, candidate, d);
+            if measure <= best then
+              break;
+            end if;
+            c := candidate;
+            best := measure;
+            indices := {a, b, c, d} .+ 1;
+          end for;
+          for step in 1:capacity loop
+            candidate := mod(b + 1, active);
+            measure := quadArea(polygon, a, candidate, c, d);
+            if measure <= best then
+              break;
+            end if;
+            b := candidate;
+            best := measure;
+            indices := {a, b, c, d} .+ 1;
+          end for;
+        end for;
+        if b == a then
+          b := mod(b + 1, active);
+          if c == b then
+            c := mod(c + 1, active);
+            if d == c then
+              d := mod(d + 1, active);
+            end if;
+          end if;
+        end if;
+      end for;
+    elseif incidentEdge and active > 2 then
       count := 2;
+      best := -1;
       for i in 1:capacity loop
         if i >= active then
           break;
@@ -710,33 +844,20 @@ protected
           end if;
         end for;
       end for;
-    elseif active > 4 then
-      for i in 1:capacity loop
-        if i + 3 > active then
-          break;
-        end if;
-        for j in i + 1:capacity loop
-          if j + 2 > active then
-            break;
-          end if;
-          for k in j + 1:capacity loop
-            if k + 1 > active then
-              break;
-            end if;
-            for l in k + 1:capacity loop
-              if l > active then
-                break;
-              end if;
-              areaVector := cross(polygon[k,:] - polygon[i,:], polygon[l,:] - polygon[j,:]);
-              measure := areaVector * areaVector;
-              if measure > best then
-                best := measure;
-                indices := {i, j, k, l};
-              end if;
-            end for;
-          end for;
-        end for;
-      end for;
     end if;
   end chooseContacts;
+
+  function quadArea "Area of the quadrilateral through four zero-based polygon corners, from its diagonals"
+    input Real polygon[:, 3];
+    input Integer a;
+    input Integer b;
+    input Integer c;
+    input Integer d;
+    output Real area;
+  protected
+    Real diagonals[3];
+  algorithm
+    diagonals := cross(polygon[a + 1,:] - polygon[c + 1,:], polygon[b + 1,:] - polygon[d + 1,:]);
+    area := 0.5 * sqrt(diagonals * diagonals);
+  end quadArea;
 end ConvexManifold;
