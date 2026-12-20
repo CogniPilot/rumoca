@@ -8,16 +8,30 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     input Real p[3],a[3],b[3],core;
     output Real velocity[3];
   protected
-    Real first[3],last[3],axis[3],perpendicular[3],coreSquared;
+    Real first[3],last[3],axis[3],perpendicular[3];
+    Real coreSquared,firstLength,lastLength,firstAlong,lastAlong;
+    Boolean beyond;
   algorithm
     first:=p-a;
     last:=p-b;
     axis:=b-a;
-    perpendicular:=cross(first,last);
     coreSquared:=core^2;
-    velocity:=inverseFourPi*perpendicular*
-      (axis*(first/sqrt(first*first+coreSquared)-last/sqrt(last*last+coreSquared)))/
-      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis));
+    firstLength:=sqrt(first*first+coreSquared);
+    lastLength:=sqrt(last*last+coreSquared);
+    firstAlong:=axis*first;
+    lastAlong:=axis*last;
+    // Beyond one end, firstAlong/firstLength-lastAlong/lastLength subtracts nearly equal
+    // terms. With firstAlong-lastAlong=axis*axis and |perpendicular|^2+coreSquared*(axis*axis)
+    // equal to axis*axis times the regularized squared distance from the line, the difference
+    // over that denominator is a sum. Between the ends the two terms already add.
+    beyond:=firstAlong*lastAlong>0;
+    // The perpendicular is the cross of the shortest pair: the axis and the nearer end's
+    // vector beyond an end, first and last between the ends.
+    perpendicular:=cross(if beyond then axis else first,if firstAlong<0 then first else last);
+    velocity:=perpendicular*(inverseFourPi*
+      (if beyond then firstAlong+lastAlong else firstAlong*lastLength-lastAlong*firstLength)/
+      (if beyond then (firstAlong*lastLength+lastAlong*firstLength)*firstLength*lastLength else
+      firstLength*lastLength*max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))));
   end boundVelocity;
 
   function trailingVelocity "Regularized velocity of a semi-infinite line vortex per unit circulation"
@@ -40,24 +54,21 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     velocity:=trailingVelocity(p,b,downstream,core)-trailingVelocity(p,a,downstream,core);
   end wakeVelocity;
 
-  function horseshoeVelocity "Bound segment plus both trailing legs, sharing their regularized distances"
+  function horseshoeVelocity "Bound segment plus both trailing legs, the legs sharing their regularized distances"
     input Real p[3],a[3],b[3],downstream[3],core;
     output Real velocity[3] "Equal to boundVelocity(p,a,b,core)+wakeVelocity(p,a,b,downstream,core)";
   protected
-    Real first[3],last[3],axis[3],perpendicular[3],rootNormal[3],tipNormal[3];
+    Real first[3],last[3],rootNormal[3],tipNormal[3];
     Real coreSquared,firstLength,lastLength;
   algorithm
     first:=p-a;
     last:=p-b;
-    axis:=b-a;
     coreSquared:=core^2;
     firstLength:=sqrt(first*first+coreSquared);
     lastLength:=sqrt(last*last+coreSquared);
-    perpendicular:=cross(first,last);
     rootNormal:=cross(downstream,first);
     tipNormal:=cross(downstream,last);
-    velocity:=inverseFourPi*perpendicular*(axis*(first/firstLength-last/lastLength))/
-      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))+
+    velocity:=boundVelocity(p,a,b,core)+
       (inverseFourPi*tipNormal*(1+(downstream*last)/lastLength)/(tipNormal*tipNormal+coreSquared)-
       inverseFourPi*rootNormal*(1+(downstream*first)/firstLength)/(rootNormal*rootNormal+coreSquared));
   end horseshoeVelocity;
