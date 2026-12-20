@@ -7,7 +7,7 @@
 //! to an infinity). IEEE exceptional results set `nan`: `0 * inf`,
 //! `inf - inf`, `0 / 0`, `inf / inf` and the square root of a negative value.
 
-use crate::SolveRealFormat;
+use crate::{SolveCompareOperator, SolveRealFormat};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SolveRealFact {
@@ -98,6 +98,46 @@ impl SolveRealFact {
             low: self.low.min(other.low),
             high: self.high.max(other.high),
             nan: self.nan || other.nan,
+        }
+    }
+
+    /// What this value can be where `self operator other` evaluated to
+    /// `holds`. A comparison with NaN is false except `!=`, so only a true
+    /// ordering (or a false `!=`) rules NaN out, and a false ordering bounds
+    /// `self` only when `other` is not NaN. An unreachable branch keeps the
+    /// fact unrefined, which is sound.
+    #[must_use]
+    pub(crate) fn refined(self, operator: SolveCompareOperator, other: Self, holds: bool) -> Self {
+        use SolveCompareOperator as C;
+        let ordered = Self { nan: false, ..self };
+        let refined = match (operator, holds) {
+            (C::Less | C::LessEqual, true) => Self {
+                high: self.high.min(other.high),
+                ..ordered
+            },
+            (C::Greater | C::GreaterEqual, true) => Self {
+                low: self.low.max(other.low),
+                ..ordered
+            },
+            (C::Less | C::LessEqual, false) if !other.nan => Self {
+                low: self.low.max(other.low),
+                ..self
+            },
+            (C::Greater | C::GreaterEqual, false) if !other.nan => Self {
+                high: self.high.min(other.high),
+                ..self
+            },
+            (C::Equal, true) | (C::NotEqual, false) => Self {
+                low: self.low.max(other.low),
+                high: self.high.min(other.high),
+                nan: false,
+            },
+            _ => self,
+        };
+        if refined.low <= refined.high {
+            refined
+        } else {
+            self
         }
     }
 
