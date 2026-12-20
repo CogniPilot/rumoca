@@ -75,7 +75,10 @@ fn a_lane_stages_its_arrays_below_the_owner_frame() {
     let table = passthrough_table();
     assert_eq!(table.lane_workspace(), None, "the frames are not placed");
     for owner in table.owners() {
-        owner.body().prepare_host_workspace(side_by_side).unwrap();
+        owner
+            .body()
+            .prepare_host_workspace(side_by_side, 0)
+            .unwrap();
     }
     let workspace = table.lane_workspace().expect("placed frames");
     assert_eq!(

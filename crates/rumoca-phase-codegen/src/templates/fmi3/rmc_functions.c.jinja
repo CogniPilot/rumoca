@@ -6,4 +6,135 @@
 {{ device_arithmetic_guard(fmi_device_arithmetic_ptx) -}}
 /* Pure functions and their directional derivatives. */
 typedef int RmcFunctionsUnit;
+#ifdef RMC_WORLD_LANES
+/* Lanes of one world evaluate a lane-scheduled expression program. Lane 0
+   runs the step; at a program it publishes the program's body and inputs,
+   and every lane of the group runs the body: each run of one dependence
+   level evaluates every RMC_WORLD_LANES-th term, with a warp barrier
+   between levels. */
+typedef union { float r; uint32_t b; } RmcLaneSlot;
+typedef __attribute__((address_space(3))) RmcLaneSlot RmcLaneShared;
+typedef struct { uint16_t d, a, b, c; } RmcLaneOp;
+static const RmcLaneOp rmc_lane_no_op = { 0, 0, 0, 0 };
+typedef void (*RmcLaneBody)(RmcLaneShared* s, const void* const* in, unsigned rank, unsigned mask);
+#define RMC_LANE_INPUTS 64
+#define RMC_LANE_FRAME_BYTES {{ typed_lane_frame_bytes|default(0) }}
+#define RMC_LANE_STAGE_BYTES 4096
+typedef struct {
+    RmcLaneBody body;
+    unsigned active;
+    unsigned char stage[RMC_LANE_STAGE_BYTES] __attribute__((aligned(16)));
+    const void* in[RMC_LANE_INPUTS];
+    RmcLaneSlot slots[RMC_LANE_SLOTS];
+} RmcLaneGroup;
+#define RMC_LANE_STRIDE RMC_WORLD_LANES
+#define RMC_LANE_GROUPS (32 / RMC_WORLD_LANES > 0 ? 32 / RMC_WORLD_LANES : 1)
+static __attribute__((address_space(3))) RmcLaneGroup rmc_lane_groups[RMC_LANE_GROUPS];
+#define RMC_LANE_GROUP (rmc_lane_groups[__nvvm_read_ptx_sreg_tid_x() / RMC_WORLD_LANES])
+static inline unsigned rmc_lane_mask(void) {
+    const unsigned group = RMC_WORLD_LANES >= 32 ? 0xffffffffu : ((1u << RMC_WORLD_LANES) - 1u);
+    return RMC_WORLD_LANES >= 32 ? group : group << (__nvvm_read_ptx_sreg_tid_x() % 32 / RMC_WORLD_LANES * RMC_WORLD_LANES);
+}
+static inline void rmc_lane_sync(unsigned mask) { __asm__ volatile("bar.warp.sync %0;" :: "r"(mask) : "memory"); }
+#define RMC_LANE_CELL(op) ((uint32_t)(op).b | ((uint32_t)(op).c << 16))
+/* Lane 0: whether the group can evaluate a program with these inputs. Other
+   lanes cannot read lane 0's local memory. */
+static inline bool rmc_lanes_admit(const void* const in[], unsigned count) {
+    /* A body already running on the group runs its own calls serially. */
+    if (count > RMC_LANE_INPUTS || RMC_LANE_GROUP.active) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        if (in[i] && __nvvm_isspacep_local(in[i])) return false;
+    }
+    return true;
+}
+/* Lane 0: whether no body is running on the group. */
+static inline bool rmc_lanes_idle(void) { return !RMC_LANE_GROUP.active; }
+/* Lane 0, while idle: give an input an address every lane of the group can
+   read, copying lane 0's local storage to the group's staging bytes. */
+static inline bool rmc_lanes_stage(const void** input, size_t bytes, size_t* used) {
+    if (!*input || !__nvvm_isspacep_local(*input)) return true;
+    const size_t at = (*used + 15) & ~(size_t)15;
+    if (at + bytes > RMC_LANE_STAGE_BYTES) return false;
+    void* staged = (void*)&RMC_LANE_GROUP.stage[at];
+    memcpy(staged, *input, bytes);
+    *input = staged;
+    *used = at + bytes;
+    return true;
+}
+/* Lane 0: evaluate one program across the group; the slots hold every
+   retained term when this returns. */
+static RmcLaneShared* rmc_lanes_run(RmcLaneBody body, const void* const in[], unsigned count) {
+    const unsigned mask = rmc_lane_mask();
+    RMC_LANE_GROUP.body = body;
+    RMC_LANE_GROUP.active = 1;
+    for (unsigned i = 0; i < count; ++i) RMC_LANE_GROUP.in[i] = in[i];
+    rmc_lane_sync(mask);
+    body(RMC_LANE_GROUP.slots, (const void* const*)RMC_LANE_GROUP.in, 0, mask);
+    rmc_lane_sync(mask);
+    RMC_LANE_GROUP.active = 0;
+    return RMC_LANE_GROUP.slots;
+}
+/* Lane 0: run a pass-scheduled fold (SOLVE-C140) across the group. Slot k
+   holds the status of the pass of rank k; the first failing pass in the
+   fold's own order reports. */
+static int rmc_lanes_fold(RmcLaneBody body, const void* const in[], unsigned count, unsigned passes) {
+    const RmcLaneShared* s = rmc_lanes_run(body, in, count);
+    for (unsigned k = 0; k < passes; ++k) {
+        if (s[k].b) return (int)s[k].b;
+    }
+    return 0;
+}
+/* Every other lane: run each published body until lane 0 finishes. */
+void rmc_lanes_follow(void) {
+    const unsigned mask = rmc_lane_mask();
+    const unsigned rank = __nvvm_read_ptx_sreg_tid_x() % RMC_WORLD_LANES;
+    for (;;) {
+        rmc_lane_sync(mask);
+        const RmcLaneBody body = RMC_LANE_GROUP.body;
+        if (!body) break;
+        body(RMC_LANE_GROUP.slots, (const void* const*)RMC_LANE_GROUP.in, rank, mask);
+        rmc_lane_sync(mask);
+    }
+}
+void rmc_lanes_finish(void) {
+    RMC_LANE_GROUP.body = NULL;
+    rmc_lane_sync(rmc_lane_mask());
+}
+#endif
+#ifdef RMC_SPMD_LANES
+/* EXPERIMENT (SPMD tile): every lane of a world runs the whole step from
+   identical operands. At a pass-scheduled fold (SOLVE-C140) whose carries
+   live in world-shared memory, each lane runs its own passes in a private
+   frame, then the world's lanes meet at a warp barrier. */
+typedef union { float r; uint32_t b; } RmcLaneSlot;
+typedef __attribute__((address_space(3))) RmcLaneSlot RmcLaneShared;
+#define RMC_LANE_FRAME_BYTES {{ typed_lane_frame_bytes|default(0) }}
+#define RMC_LANE_STRIDE RMC_SPMD_LANES
+#ifndef RMC_SPMD_BLOCK
+#define RMC_SPMD_BLOCK 32
+#endif
+#define RMC_SPMD_GROUPS (RMC_SPMD_BLOCK / RMC_SPMD_LANES)
+#define RMC_SPMD_SLOTS 64
+extern __attribute__((address_space(3))) volatile unsigned rmc_spmd_inside[RMC_SPMD_GROUPS];
+static __attribute__((address_space(3))) RmcLaneSlot rmc_spmd_slots[RMC_SPMD_GROUPS][RMC_SPMD_SLOTS];
+static inline unsigned rmc_spmd_group(void) { return __nvvm_read_ptx_sreg_tid_x() / RMC_SPMD_LANES; }
+static inline unsigned rmc_spmd_rank(void) { return __nvvm_read_ptx_sreg_tid_x() % RMC_SPMD_LANES; }
+static inline unsigned rmc_lane_mask(void) {
+    const unsigned group = RMC_SPMD_LANES >= 32 ? 0xffffffffu : ((1u << RMC_SPMD_LANES) - 1u);
+    return RMC_SPMD_LANES >= 32 ? group : group << (__nvvm_read_ptx_sreg_tid_x() % 32 / RMC_SPMD_LANES * RMC_SPMD_LANES);
+}
+static inline void rmc_lane_sync(unsigned mask) { __asm__ volatile("bar.warp.sync %0;" :: "r"(mask) : "memory"); }
+static inline bool rmc_spmd_shared(const void* pointer) { return !pointer || __nvvm_isspacep_global(pointer); }
+/* SOLVE-C153: a component's tile storage is its world's shared memory, one
+   copy that every lane of the world reads and writes. */
+#define RMC_TILE_ARRAY(type, name, count) \
+    static __attribute__((address_space(3), aligned(16))) type name##_tile[RMC_SPMD_GROUPS][(count + 3) / 4 * 4]; \
+    type* const name = (type*)name##_tile[rmc_spmd_group()]
+static inline bool rmc_lane_any(unsigned mask, bool value) {
+    unsigned any;
+    __asm__ volatile("{ .reg .pred p, q; setp.ne.u32 p, %1, 0; vote.sync.any.pred q, p, %2; selp.u32 %0, 1, 0, q; }"
+                     : "=r"(any) : "r"((unsigned)value), "r"(mask) : "memory");
+    return any != 0;
+}
+#endif
 {{ functions(typed_pure_calls, typed_directional_calls if me_refresh.blocks|length > 0 or me_refresh.table.jvp.programs|length > 0 or fmi_tangents.available else [], workspace=true) }}{{ ordered_lane_stages(typed_ordered_lane_stages|default([])) }}{{ packed_gather_stages(typed_packed_gather_stages|default([])) }}

@@ -9,7 +9,7 @@
     and a failed warning-level assertion is ignored.
 
     Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, trip_count, real_math, region_pointers, assigned_operation %}
+{%- from "fmi-typed-arithmetic.jinja" import native_operation, ctype, integer, declaration, copy, import_scalars, arithmetic, trip_count, real_math, region_pointers, assigned_operation %}
 {%- from "fmi-typed-tensors.jinja" import tensor %}
 
 {%- macro call(name, inputs, outputs, obs="obs") -%}
@@ -34,9 +34,8 @@ if (status) return status;
 {{ assigned_operation(op.state_operation, program, state_borrows, [], []) -}}
 {% elif op.operation == "check_finite" -%}
 for (size_t k=0; k<{{ program.register_types[op.operand].scalar_count }}; ++k) if (!isfinite(r{{ op.operand }}[k])) return 1;
-{% elif op.operation == "native" and op.body == "fused_multiply_add" -%}
-{% set result = op.destinations[0] -%}
-r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op.operands[0] }}[0], r{{ op.operands[1] }}[0], r{{ op.operands[2] }}[0]);
+{% elif op.operation == "native" -%}
+{{ native_operation(op, program) -}}
 {% elif op.operation == "check_assertion" -%}
 {% for destination in op.destinations -%}
 {{ arithmetic({"operation": "constant", "destination": destination, "value": inactive_assertion_message(program.register_types[destination].scalar)}, program) -}}
@@ -244,7 +243,7 @@ return 0;
 {% endmacro %}
 
 {#- Every emitted function family under `prefix`, then its scalar wrapper. -#}
-{%- macro functions(table, prefix) -%}
+{%- macro functions(table, prefix, real_bits=64) -%}
 {% if table.owners|length > 0 -%}
 #if defined(__GNUC__) || defined(__clang__)
 #define RUMOCA_CUDA_PURE __device__ static __attribute__((unused))
@@ -265,6 +264,13 @@ return 0;
 #define INT64_MIN (-INT64_MAX - 1)
 #endif
 RUMOCA_CUDA_PURE double rumoca_real64(uint64_t bits) { double value; memcpy(&value, &bits, sizeof(value)); return value; }
+{% if real_bits == 32 -%}
+{#- Binary32 calls (the target's call arithmetic): typed constants and the
+    narrowing and widening of each call's Real arguments and results. -#}
+RUMOCA_CUDA_PURE float rumoca_real32(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
+RUMOCA_CUDA_PURE void rmc_narrow_reals(float* dst, const double* src, size_t count) { for (size_t k = 0; k < count; ++k) dst[k] = (float)src[k]; }
+RUMOCA_CUDA_PURE void rmc_widen_reals(double* dst, const float* src, size_t count) { for (size_t k = 0; k < count; ++k) dst[k] = (double)src[k]; }
+{% endif -%}
 {% for owner in table.owners %}RUMOCA_CUDA_PURE int {{ prefix }}{{ owner.id }}(const void* const in[], void* const out[], double* obs);
 {% endfor -%}
 {% for owner in table.owners -%}

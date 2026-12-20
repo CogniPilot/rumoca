@@ -11,12 +11,13 @@ use super::loop_program::{self, LoopProgram};
 use super::{PackedSubstitutionRefusal as Refusal, Trace, index_input};
 use crate::literal_call_inputs::LiteralCallInputs;
 
-const REAL: SolveScalarType = SolveScalarType::Real {
-    format: SolveRealFormat::Binary64,
-};
 const LOWER_PIVOT: f64 = 1.0e-300;
 const UPPER_PIVOT: f64 = 1.0e300;
 const PROOF_WORK: usize = 12_000_000;
+/// No target selects the separated factorization until a target profile
+/// declares concurrent lanes for a component invocation (SOLVE-C148,
+/// proposed SOLVE-C141); its own tests check it directly.
+const SELECT_SEPARATED: bool = false;
 
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
@@ -27,7 +28,9 @@ impl PackedAncestryFactor {
         self.0
     }
 
-    pub fn prove(invocation: &LiteralCallInputs<'_>) -> Result<Self, Refusal> {
+    /// `budget` is the target's straight-line operation budget (SOLVE-C150):
+    /// the serial program is expanded when it fits.
+    pub fn prove(invocation: &LiteralCallInputs<'_>, budget: usize) -> Result<Self, Refusal> {
         let ancestry = invocation
             .ancestry_row_starts(1, 2)
             .ok_or(Refusal::Layout)?;
@@ -35,7 +38,8 @@ impl PackedAncestryFactor {
         let table = invocation.call_table();
         let (owner, body) = invocation.site();
         let definition = table.owner(owner).ok_or(Refusal::Interface)?;
-        if !std::ptr::eq(definition.body(), body) || !interface(definition, layout) {
+        let format = table.arithmetic().real_format();
+        if !std::ptr::eq(definition.body(), body) || !interface(definition, layout, format) {
             return Err(Refusal::Interface);
         }
         let mut trace = Trace::for_ancestry(table, PROOF_WORK, layout);
@@ -43,31 +47,51 @@ impl PackedAncestryFactor {
         let starts = index_input(invocation, 1, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let columns = index_input(invocation, 2, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let arguments = vec![packed, starts, columns];
-        let program =
-            loop_program::expand_small(loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT));
-        for failure in (0..layout.rows()).map(Some).chain([None]) {
-            check(&mut trace, definition, &arguments, &program, failure)?;
+        let serial = || {
+            let program = loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT);
+            loop_program::expand_within(program, budget)
+        };
+        let separated = SELECT_SEPARATED
+            .then(|| loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT))
+            .flatten();
+        let mut refusal = Refusal::Result;
+        for program in separated.into_iter().chain([serial()]) {
+            let program = program.in_format(format);
+            match (0..layout.rows())
+                .map(Some)
+                .chain([None])
+                .try_for_each(|failure| {
+                    check(&mut trace, definition, &arguments, &program, failure)
+                }) {
+                Ok(()) => return Ok(Self(program)),
+                Err(error) => refusal = error,
+            }
         }
-        Ok(Self(program))
+        Err(refusal)
     }
 }
 
-fn interface(owner: &SolvePureCallOwner, layout: &CompactPatternLayout) -> bool {
+fn interface(
+    owner: &SolvePureCallOwner,
+    layout: &CompactPatternLayout,
+    format: SolveRealFormat,
+) -> bool {
     use SolvePureCallOutputKind as Output;
+    let real = SolveScalarType::Real { format };
     let ([packed, starts, columns], [matrix, inverse, status, predicates @ ..]) =
         (owner.inputs(), owner.outputs())
     else {
         return false;
     };
     layout.len() <= MAX_UNROLLED_OPERATIONS
-        && packed.element_type() == REAL
+        && packed.element_type() == real
         && packed.dimensions() == [layout.len() as u32]
         && starts.dimensions() == [(layout.rows() + 1) as u32]
         && columns.dimensions() == [layout.len() as u32]
         && matrix.kind() == Output::Result
         && matrix.value_type() == packed
         && inverse.kind() == Output::Result
-        && inverse.value_type().element_type() == REAL
+        && inverse.value_type().element_type() == real
         && inverse.value_type().dimensions() == [layout.rows() as u32]
         && status.kind() == Output::Result
         && status.value_type().element_type() == SolveScalarType::Boolean

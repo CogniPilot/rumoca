@@ -74,14 +74,15 @@ operation_kinds! {
     Call => "call",
     LinearSolve => "linear_solve",
     NativeFusedMultiplyAdd => "native.fused_multiply_add",
+    NativePtx => "native.ptx",
     Native => "native",
 }
 
 /// The printed name of `operation`'s kind in `program`: its serialized tag,
 /// or `tag.variant` for a variant a printer may lack: an `elseif` chain, a
 /// fold that captures assigned states, a call with assigned-state or runtime
-/// arguments, a matrix product of non-Real elements, a fused multiply-add
-/// among native bodies. Every unary, binary,
+/// arguments, a matrix product of non-Real elements, a fused multiply-add or a
+/// PTX body among native bodies. Every unary, binary,
 /// conversion and reduction operator the program builder admits is one kind.
 #[must_use]
 pub fn solve_operation_kind(program: &TypedProgram, operation: &SolveOperation) -> &'static str {
@@ -156,6 +157,10 @@ pub fn solve_operation_kind(program: &TypedProgram, operation: &SolveOperation) 
             body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
             ..
         } => K::NativeFusedMultiplyAdd,
+        SolveOperation::Native {
+            body: rumoca_core::native_body::NativeBody::Ptx(_),
+            ..
+        } => K::NativePtx,
         SolveOperation::Native { .. } => K::Native,
     };
     kind.name()

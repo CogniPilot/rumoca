@@ -86,7 +86,7 @@ fn validate_requirements(
                 } else {
                     rumoca_sim::lower_fmi_c_export_component_with_call_arithmetic
                 };
-                let component = lower(&result.dae, manifest.fmi_call_arithmetic())
+                let component = lower(&result.dae, manifest.call_arithmetic())
                     .map_err(|error| fmi_component_error(result, error))?;
                 validate_solve_target_capabilities(component.problem(), manifest, capabilities)?;
                 validated.fmi_component = Some(component);
@@ -95,16 +95,32 @@ fn validate_requirements(
             let initializes_lanes = lane_validation::initializes_lanes(manifest);
             let casadi = manifest.ir == TargetTemplateIr::Solve
                 && manifest.name.as_deref() == Some("casadi-ode");
+            // Only the lane kernels print typed calls in the selected call
+            // arithmetic; another Solve export would silently drop it.
+            if !initializes_lanes
+                && manifest.call_arithmetic() != rumoca_ir_solve::SolveArithmeticProfile::BINARY64
+            {
+                anyhow::bail!(
+                    "unsupported-feature:call_precision: this Solve target renders typed calls in Binary64 only"
+                );
+            }
             if initializes_lanes || casadi {
                 let options = rumoca_sim::SimOptions::default();
+                // An f32-only typed-owner target issues rows and calls in its
+                // binary32 profile (its `call_precision` can only be f32);
+                // otherwise rows stay Binary64 and typed calls take the selected
+                // `call_precision`.
+                let lanes = manifest.solve_call_arithmetic()?;
                 let lowered = if casadi {
                     rumoca_sim::lower_correlated_for_host_export(&result.dae, &options)
-                } else {
-                    rumoca_sim::lower_correlated_for_lanes(
+                } else if lanes == rumoca_ir_solve::SolveArithmeticProfile::BINARY64 {
+                    rumoca_sim::lower_correlated_for_simulation_with_call_arithmetic(
                         &result.dae,
                         &options,
-                        manifest.solve_call_arithmetic()?,
+                        manifest.call_arithmetic(),
                     )
+                } else {
+                    rumoca_sim::lower_correlated_for_lanes(&result.dae, &options, lanes)
                 }
                 .map_err(|error| anyhow::anyhow!(error.to_string()))
                 .context("Lower complete Solve model for target capability validation")?;

@@ -25,6 +25,7 @@ pub(in crate::packed_substitution) fn substitute_diagonal_last(
     body.extend((0..rows).filter_map(|row| ascending(layout, row)));
     LoopProgram {
         symbol_hint: "substitution",
+        real_format: rumoca_ir_solve::SolveRealFormat::Binary64,
         direct_result: false,
         tables: Vec::new(),
         buffers: vec![
@@ -34,6 +35,7 @@ pub(in crate::packed_substitution) fn substitute_diagonal_last(
         ],
         body,
         status_output: None,
+        tile: Vec::new(),
     }
 }
 

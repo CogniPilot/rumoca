@@ -1,14 +1,15 @@
 //! Resolve exact index expressions and expand small, statically bounded regions.
 
-use rumoca_ir_solve::MAX_UNROLLED_OPERATIONS;
-
 use super::{Index, IndexBindings, IndexTable, LoopProgram, Predicate, Real, Step};
 
-pub(in crate::packed_substitution) fn expand_small(mut program: LoopProgram) -> LoopProgram {
+pub(in crate::packed_substitution) fn expand_within(
+    mut program: LoopProgram,
+    budget: usize,
+) -> LoopProgram {
     let mut expansion = Expansion {
         tables: &program.tables,
-        remaining: MAX_UNROLLED_OPERATIONS,
-        visits: 4 * MAX_UNROLLED_OPERATIONS,
+        remaining: budget,
+        visits: budget.saturating_mul(4),
     };
     if let Some(body) = expansion.steps(&program.body, IndexBindings::new()) {
         program.body = body;
@@ -136,7 +137,7 @@ impl Expansion<'_> {
 
     fn real(&self, expr: &Real, indices: &IndexBindings) -> Option<Real> {
         match expr {
-            Real::Literal(_) | Real::Local(_) => Some(expr.clone()),
+            Real::Literal(_) | Real::Literal32(_) | Real::Local(_) => Some(expr.clone()),
             Real::Read(buffer, index) => Some(self.index(index, indices)?.read(buffer)),
             Real::Binary(operator, left, right) => Some(
                 self.real(left, indices)?

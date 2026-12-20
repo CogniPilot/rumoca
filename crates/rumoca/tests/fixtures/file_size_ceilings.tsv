@@ -10,7 +10,7 @@
 2330	crates/rumoca-eval-solve/src/tests.rs
 9348	crates/rumoca-exec-cranelift/src/emit.rs
 3229	crates/rumoca-ir-solve/src/lib.rs
-3321	crates/rumoca-ir-solve/src/linear_op.rs
+3267	crates/rumoca-ir-solve/src/linear_op.rs
 4398	crates/rumoca-ir-solve/src/structural_pattern.rs
 2810	crates/rumoca-ir-solve/src/tests.rs
 2256	crates/rumoca-phase-codegen/src/codegen/render_solve.rs

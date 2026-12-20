@@ -44,13 +44,25 @@ fn invalid_native_target_declarations_refuse_instead_of_using_host_defaults() {
         source.replacen("schema_version = 2", "schema_version = 1", 1),
         source.replace(
             "max_unrolled_operations = 1024",
-            "max_unrolled_operations = 1025",
+            "max_unrolled_operations = 1023",
         ),
+        source.replace("max_unrolled_passes = 32", "max_unrolled_passes = 33"),
         source.replace("[specialization]", "unknown = true\n[specialization]"),
         format!("{source}\nwcet_budget = 1\n"),
     ] {
         assert!(profile_from_target(&changed).is_err(), "{changed}");
     }
+}
+
+/// SOLVE-C150: a target may raise its straight-line operation budget.
+#[test]
+fn a_native_target_may_raise_its_straight_line_budget() {
+    let raised = include_str!("../../../targets/cranelift/target.toml").replace(
+        "max_unrolled_operations = 1024",
+        "max_unrolled_operations = 4096",
+    );
+    let profile = profile_from_target(&raised).expect("a raised budget is admitted");
+    assert_eq!(profile.max_unrolled_operations(), 4096);
 }
 
 #[test]

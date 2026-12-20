@@ -139,6 +139,9 @@ equation
 {%- for a in flat.assert_equations %}
   {{ render_assert_eq(a) }};
 {%- endfor %}
+{%- for chain in flat.when_chains %}
+{{ render_when_chain(chain, cfg, "  ") }}
+{%- endfor %}
 {%- if flat.initial_equations | length > 0 or flat.initial_assert_equations | length > 0 %}
 
 initial equation
@@ -148,6 +151,16 @@ initial equation
   {{ render_assert_eq(a) }};
 {%- endfor %}
 {%- endif %}
+{%- for section in flat.algorithms %}
+
+algorithm
+{{ render_statements(section.statements, cfg, "  ") }}
+{%- endfor %}
+{%- for section in flat.initial_algorithms %}
+
+initial algorithm
+{{ render_statements(section.statements, cfg, "  ") }}
+{%- endfor %}
 
 end '{{ model_name }}';
 end '{{ model_name }}';

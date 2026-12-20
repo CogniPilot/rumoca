@@ -10,7 +10,7 @@ use super::{
     ClockPartitionStep, DiscreteRowRole, DiscreteSolveSystem, EventTransactionProducerOwner,
     SolveProblem,
 };
-use crate::SolveProblemShapeContractError;
+use crate::{ContinuousStructuralArtifacts, SolveProblemShapeContractError};
 
 /// One flag per clock-partition producer, used both for the transaction-owned
 /// exclusion set and for the coverage the issued order claims.
@@ -157,6 +157,25 @@ impl SolveProblem {
             }
         }
         covered.into_iter().all(|value| value)
+    }
+
+    /// ME-CLOCK-001 (SPEC_0044): certificate for the clocked tick step.
+    ///
+    /// The single periodic pass is the complete event iteration
+    /// ([`Self::single_pass_clock_partition`]), no static instant can share or
+    /// precede the tick, the component has no continuous state, its event
+    /// commit has no post-commit assignment, and the algebraic refresh is a
+    /// function of parameter values alone (ME-NUM-011). A Co-Simulation step
+    /// whose first time event is the clock's due tick then reduces to the
+    /// stateless end point, the tick's event and a tick-free remainder; the
+    /// root scan, indicator domains and interval refinement have nothing to
+    /// observe.
+    pub(crate) fn clocked_tick_step(&self, structural: &ContinuousStructuralArtifacts) -> bool {
+        self.single_pass_clock_partition()
+            && self.events.scheduled_time_events.is_empty()
+            && self.discrete.post_commit_assignment_targets.is_empty()
+            && self.solve_layout.state_scalar_count() == 0
+            && self.static_event_refresh(structural)
     }
 }
 

@@ -128,16 +128,23 @@ pub(super) struct PureCallFamilies {
     /// Whether any emitted body checks an assertion, the only caller of
     /// `rmc_observe_assertion`.
     observes_assertions: bool,
+    /// Owners a scalar call passes Binary32 literal images
+    /// (`typed_literal_calls`).
+    typed_literal_owners: std::collections::BTreeSet<usize>,
+    /// The target's local array budget every typed frame is placed under
+    /// (SOLVE-C152), 0 without a target profile.
+    local_budget: u64,
 }
 
 impl PureCallFamilies {
     pub(super) fn new(table: &solve::SolvePureCallTable) -> Result<Self, CodegenError> {
-        Self::new_for_forms(table, true)
+        Self::new_for_forms(table, true, 0)
     }
 
     fn new_for_forms(
         table: &solve::SolvePureCallTable,
         emit_directional: bool,
+        local_budget: u64,
     ) -> Result<Self, CodegenError> {
         let mut families = BTreeMap::new();
         let mut symbols = Vec::with_capacity(table.owners().len());
@@ -151,7 +158,7 @@ impl PureCallFamilies {
                 .par_iter()
                 .map(|owner| match table.shared_body_source(owner.id()) {
                     Some(source) => Ok(PreparedOwner::Shared(source)),
-                    None => prepare_owner_views(owner, emit_directional),
+                    None => prepare_owner_views(owner, emit_directional, local_budget),
                 })
                 .collect::<Vec<_>>();
             for view in views {
@@ -173,13 +180,32 @@ impl PureCallFamilies {
             packed: Default::default(),
             forwards_assertions,
             observes_assertions,
+            typed_literal_owners: std::collections::BTreeSet::new(),
             owners: owners.into(),
             directional: directional.into(),
             emit_directional,
+            local_budget,
         })
     }
 
     /// `{ owners: [...] }`, the table shape `functions(table, ...)` reads.
+    /// Host bytes one lane needs to run any pass of a pass-scheduled fold
+    /// alone: the largest reservation of an owner holding such a fold.
+    pub(super) fn lane_frame_bytes(
+        &self,
+        table: &solve::SolvePureCallTable,
+        specialized: &solve::SpecializedFrames<'_>,
+    ) -> Option<u64> {
+        let scheduled = self.packed.scheduled_owners();
+        table
+            .owners()
+            .iter()
+            .filter(|owner| scheduled.contains(&owner.id().index()))
+            .try_fold(0, |largest, owner| {
+                Some(largest.max(table.host_reservation_bytes(owner.id(), specialized)?))
+            })
+    }
+
     pub(super) fn owners_value(&self) -> Value {
         minijinja::context! {
             owners => json_view::array_value(Arc::clone(&self.owners)),
@@ -198,6 +224,31 @@ impl PureCallFamilies {
     }
 
     /// Owner id -> emitted symbol id, indexed by `op.owner`.
+    #[cfg(test)]
+    pub(super) fn symbols(&self) -> &[u32] {
+        &self.symbols
+    }
+
+    pub(super) fn typed_literal_owners_value(&self) -> Value {
+        Value::from_serialize(&self.typed_literal_owners)
+    }
+
+    /// Issue the typed literal entries of the families scalar calls pass
+    /// Binary32 literal images.
+    pub(super) fn mark_typed_literal_entries(
+        &mut self,
+        problem: &solve::SolveProblem,
+        artifacts: &solve::SolveArtifacts,
+    ) {
+        self.typed_literal_owners =
+            super::typed_literal_calls::typed_literal_owners(problem, artifacts);
+        super::typed_literal_calls::mark_typed_entries(
+            Arc::make_mut(&mut self.owners).as_mut_slice(),
+            &self.typed_literal_owners,
+            &self.symbols,
+        );
+    }
+
     pub(super) fn symbols_value(&self) -> Value {
         Value::from_serialize(&self.symbols)
     }
@@ -209,11 +260,6 @@ impl PureCallFamilies {
                 .map(|v| (v, true))
                 .collect::<BTreeMap<_, _>>(),
         )
-    }
-
-    #[cfg(test)]
-    pub(super) fn symbols(&self) -> &[u32] {
-        &self.symbols
     }
 
     #[cfg(test)]
@@ -313,11 +359,12 @@ fn owner_entry_json(
 fn prepare_owner_views(
     owner: &solve::SolvePureCallOwner,
     emit_directional: bool,
+    local_budget: u64,
 ) -> Result<PreparedOwner, CodegenError> {
-    prepare_typed_body(owner.body())?;
+    prepare_typed_body(owner.body(), local_budget)?;
     let direction = owner.directional();
     if emit_directional && let Some(direction) = direction {
-        prepare_typed_body(direction.body())?;
+        prepare_typed_body(direction.body(), local_budget)?;
     }
     let primal = owner_entry_json(owner, false, owner.body())?;
     let directional = emit_directional
@@ -352,8 +399,8 @@ fn source_predicate_outputs(
         .collect()
 }
 
-fn prepare_typed_body(body: &solve::TypedProgram) -> Result<(), CodegenError> {
-    rumoca_pass_workspace::prepare_host_program(body).ok_or_else(|| {
+fn prepare_typed_body(body: &solve::TypedProgram, local_budget: u64) -> Result<(), CodegenError> {
+    rumoca_pass_workspace::prepare_host_program(body, local_budget).ok_or_else(|| {
         CodegenError::UnboundedFmiWorkspace {
             span: body.operations().first().map(|issued| issued.provenance()),
         }

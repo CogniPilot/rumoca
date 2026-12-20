@@ -9,6 +9,8 @@ mod nested_demand;
 mod nocaptures_directional;
 #[cfg(target_os = "linux")]
 mod output_storage;
+#[cfg(target_os = "linux")]
+mod private_destinations;
 mod reductions;
 #[cfg(target_os = "linux")]
 mod shared_selections;

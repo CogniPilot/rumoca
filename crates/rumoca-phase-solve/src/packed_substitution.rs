@@ -13,8 +13,12 @@ pub use call_paths::{
 };
 mod cholesky;
 mod expression;
+mod pass_schedule;
+pub use pass_schedule::{PassSchedule, prove_pass_schedules};
 mod loop_program;
 pub use loop_program::LoopProgram;
+mod literal_gather;
+pub use literal_gather::LiteralGather;
 mod packed_gather;
 pub use packed_gather::PackedFmaGather;
 mod panel_factor;

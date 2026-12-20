@@ -19,6 +19,11 @@ struct SurfaceRun {
 }
 
 impl SurfaceParameters {
+    /// Parameters packed into each history snapshot.
+    pub(super) fn count(&self) -> usize {
+        self.count
+    }
+
     pub(super) fn new(
         problem: &SolveProblem,
         roots: &[ScalarEventRoot],

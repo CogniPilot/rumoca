@@ -786,6 +786,10 @@ fn render_component_ref(comp: &Value, cfg: &ExprConfig) -> RenderResult {
     if let Some(s) = comp.as_str() {
         return super::emitted_symbol(s, cfg);
     }
+    // A resolved callee carries its source reference beside the resolution.
+    if let Ok(inner) = get_field(comp, "component_ref") {
+        return render_component_ref(&inner, cfg);
+    }
 
     let parts_val = get_field(comp, "parts")
         .map_err(|_| render_err(format!("ComponentReference missing 'parts': {comp}")))?;
@@ -929,6 +933,9 @@ pub(crate) fn render_ast_expression(expr: &Value, cfg: &ExprConfig) -> RenderRes
         return render_component_ref(&comp_ref, cfg);
     }
     if let Ok(if_expr) = get_field(expr, "If") {
+        if get_field(&if_expr, "branches").is_ok() {
+            return render_expression(expr, cfg);
+        }
         return render_ast_if_expr(&if_expr, cfg);
     }
     if let Ok(func_call) = get_field(expr, "FunctionCall") {

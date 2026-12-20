@@ -208,7 +208,7 @@ impl PureCallFamilies {
         emit_directional: bool,
         host_forks: Option<&solve::SolveHostForks>,
     ) -> Result<Self, CodegenError> {
-        Self::new_for_forms(table, emit_directional)?
+        Self::new_for_forms(table, emit_directional, 0)?
             .link_model_calls(
                 table,
                 problem,
@@ -233,7 +233,13 @@ impl PureCallFamilies {
         // The family views and target proofs read the same immutable owner
         // table. Link their results only after both are prepared.
         let (families, (grouped_prefix, packed, deferred)) = rayon::join(
-            || Self::new_for_forms(table, emit_directional),
+            || {
+                Self::new_for_forms(
+                    table,
+                    emit_directional,
+                    u64::from(component.local_tensor_bytes()),
+                )
+            },
             || {
                 let grouped_prefix = portable.then(|| {
                     rumoca_phase_solve::grouped_prefix::prepare_grouped_prefix_calls(table)
@@ -252,7 +258,7 @@ impl PureCallFamilies {
                 (grouped_prefix, packed, deferred)
             },
         );
-        families?.link_model_calls(
+        let (mut families, frames) = families?.link_model_calls(
             table,
             component.problem(),
             component.artifacts(),
@@ -265,7 +271,11 @@ impl PureCallFamilies {
                 portable,
                 packed: Arc::new(packed),
             },
-        )
+        )?;
+        if !portable {
+            families.mark_typed_literal_entries(component.problem(), component.artifacts());
+        }
+        Ok((families, frames))
     }
 
     fn link_model_calls<'table>(
@@ -334,13 +344,14 @@ impl PureCallFamilies {
                 .portable
                 .then(|| rumoca_phase_solve::identity_results::PreparedIdentityResults::new(table)),
             packed: &self.packed,
+            local_budget: self.local_budget,
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
             parallel_folds: parallel_folds(table, prepared.host_forks),
-            private_outputs: prepared.portable.then(|| {
-                rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table)
-            }),
+            private_outputs: Some(
+                rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table),
+            ),
             staged_outputs: prepared
                 .deferred
                 .is_some()
@@ -370,8 +381,7 @@ impl PureCallFamilies {
                 scalar.insert(demand);
             }
         }
-        let mut pending = scalar.clone();
-        pending.extend(observations.iter().cloned());
+        let mut pending: BTreeSet<_> = scalar.iter().chain(&observations).cloned().collect();
         linker.link_complete(
             Arc::make_mut(&mut self.owners).as_mut_slice(),
             false,
@@ -407,6 +417,10 @@ impl PureCallFamilies {
                 self.variants.insert(demand.scalar_symbol(true));
             }
         }
+        program::mark_private_definitions(
+            Arc::make_mut(&mut self.owners).as_mut_slice(),
+            &self.directional,
+        );
         // Reservations follow original owner edges, while C calls route by family.
         let owner_frames = self
             .symbols

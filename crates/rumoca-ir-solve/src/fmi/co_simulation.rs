@@ -43,6 +43,10 @@ pub enum CoSimulationSubstep {
     /// Substeps bounded by a declared duration in seconds and shortened at
     /// communication points and event boundaries.
     FixedMaximum,
+    /// No substeps: a component without continuous states has nothing to
+    /// integrate, so each interval between event boundaries advances time to
+    /// its end and settles the algebraic values and assertions there once.
+    Stateless,
 }
 
 /// An explicitly selected finite, positive maximum substep in seconds.
@@ -234,6 +238,16 @@ impl CoSimulationStepPlan {
         fixed_step: None,
     };
 
+    /// The plan of a component without continuous states.
+    pub(super) const fn stateless() -> Self {
+        Self {
+            substep: CoSimulationSubstep::Stateless,
+            adaptive_step: None,
+            fixed_step: None,
+            ..Self::STANDARD
+        }
+    }
+
     pub(super) const fn fixed_step(max_step: FixedCoSimulationStep) -> Self {
         Self {
             method: CoSimulationMethod::Heun,
@@ -274,10 +288,39 @@ mod tests {
         );
     }
 
+    /// The step rules below integrate states; the model's state count, not
+    /// its rows, is what selects them over the stateless step.
+    fn stateful_component() -> super::super::FmiComponent {
+        let (mut model, input) =
+            super::super::tests::max_step_duration_local::delay_bearing_model_with_one_state();
+        model.problem.events.delays = crate::SolveDelayPartition::default();
+        super::super::FmiComponent::construct(model, vec![input]).expect("stateful component")
+    }
+
+    /// A component without continuous states has nothing to integrate: its
+    /// step is the stateless plan whatever step rule the target selects.
     #[test]
-    fn the_c_view_serializes_the_selected_step_rule() {
+    fn a_component_without_states_takes_the_stateless_step() {
         let component = super::super::FmiComponent::construct(crate::SolveModel::default(), vec![])
             .expect("empty component");
+        let c_view = component.into_codegen_view().try_c().expect("C view");
+        let step = FixedCoSimulationStep::try_from(0.025).unwrap();
+        let view = c_view.with_fixed_co_simulation_step(Some(step));
+        let plan = serde_json::to_value(&view).unwrap()["co_simulation"].clone();
+        assert_eq!(plan["substep"], "Stateless");
+        assert!(
+            plan.get("fixed_step")
+                .is_none_or(serde_json::Value::is_null)
+        );
+        assert!(
+            plan.get("adaptive_step")
+                .is_none_or(serde_json::Value::is_null)
+        );
+    }
+
+    #[test]
+    fn the_c_view_serializes_the_selected_step_rule() {
+        let component = stateful_component();
         let c_view = component.into_codegen_view().try_c().expect("C view");
         let standard = serde_json::to_value(CoSimulationStepPlan::STANDARD).unwrap();
         let step = FixedCoSimulationStep::try_from(0.025).unwrap();
@@ -306,8 +349,7 @@ mod tests {
 
     #[test]
     fn the_c_view_applies_the_target_adaptive_method_and_tolerance() {
-        let component = super::super::FmiComponent::construct(crate::SolveModel::default(), vec![])
-            .expect("empty component");
+        let component = stateful_component();
         let accuracy = serde_json::from_value(serde_json::json!({
             "adaptive_method": "bogacki_shampine32",
             "integration_tolerance": 1e-5,

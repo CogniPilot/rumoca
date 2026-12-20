@@ -1,6 +1,6 @@
 //! Check a packed ancestry substitution with row-start indexing.
 
-use rumoca_ir_solve::{MAX_UNROLLED_OPERATIONS, SolveRealFormat, SolveScalarType, SolveValueType};
+use rumoca_ir_solve::{MAX_UNROLLED_OPERATIONS, SolveScalarType, SolveValueType};
 use serde::Serialize;
 
 use super::loop_program::{self, LoopProgram};
@@ -17,7 +17,8 @@ impl PackedAncestrySolve {
         self.0
     }
 
-    pub fn prove(invocation: &LiteralCallInputs<'_>) -> Result<Self, Refusal> {
+    /// `budget` is the target's straight-line operation budget (SOLVE-C150).
+    pub fn prove(invocation: &LiteralCallInputs<'_>, budget: usize) -> Result<Self, Refusal> {
         let ancestry = invocation
             .ancestry_row_starts(3, 4)
             .ok_or(Refusal::Layout)?;
@@ -30,9 +31,8 @@ impl PackedAncestrySolve {
         };
         let rows = layout.rows();
         let entries = layout.len();
-        let real = SolveScalarType::Real {
-            format: SolveRealFormat::Binary64,
-        };
+        let format = table.arithmetic().real_format();
+        let real = SolveScalarType::Real { format };
         if !std::ptr::eq(definition.body(), body)
             || entries > MAX_UNROLLED_OPERATIONS
             || !is_vector(factor, entries, real)
@@ -53,7 +53,8 @@ impl PackedAncestrySolve {
         let starts = index_input(invocation, 3, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let columns = index_input(invocation, 4, &mut trace.expressions).ok_or(Refusal::Layout)?;
         let arguments = vec![factor, rhs, inverse, starts, columns];
-        let program = loop_program::expand_small(loop_program::substitute(layout));
+        let program =
+            loop_program::expand_within(loop_program::substitute(layout), budget).in_format(format);
         let expected = loop_program::evaluate(&program, &arguments, None, &mut trace.expressions)
             .ok_or(Refusal::Result)?;
         let actual = trace

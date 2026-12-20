@@ -1,6 +1,6 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count, region_pointers, output_count, assigned_operation, retained_views %}
+{%- from "fmi-typed-arithmetic.jinja" import native_operation, ctype, binary32, integer, declaration, copy, import_scalars, arithmetic, integer_binary, real_math, trip_count, region_pointers, output_count, assigned_operation, retained_views %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 {%- from "fmi-matrix-product.jinja" import matrix_product %}
 
@@ -107,12 +107,20 @@ r{{ destination }}[0] = true;
 {% endfor -%}
 }
 {%- endmacro %}
-{%- macro scalar_inputs(owner) -%}
+{%- macro scalar_inputs(owner, typed=false) -%}
 {% set inputs = owner.literal_inputs|default([]) -%}
 {% for ty in owner.inputs -%}
 {% set literal = inputs[loop.index0]|default(none) -%}
 {% if literal is not none and literal|length > 0 -%}
 static const int64_t a{{ loop.index0 }}[{{ literal|length }}] = { {% for value in literal %}{{ integer(value) }},{% endfor %} };
+{% elif typed and ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" and ty.scalar_count > 0 -%}
+{#- A call site may pass the input's Binary32 image (`typed_literal_calls`). -#}
+const float* a{{ loop.index0 }} = typed ? (const float*)typed[{{ loop.index0 }}] : NULL;
+float a{{ loop.index0 }}_import[{{ ty.scalar_count }}];
+if (!a{{ loop.index0 }}) {
+{{ import_scalars("a" ~ loop.index0 ~ "_import", "in[" ~ loop.index0 ~ "]", ty) -}}
+a{{ loop.index0 }} = a{{ loop.index0 }}_import;
+}
 {% elif not direct(ty) -%}
 {{ declaration("a" ~ loop.index0, ty) }}
 {{ import_scalars("a" ~ loop.index0, "in[" ~ loop.index0 ~ "]", ty) -}}
@@ -143,6 +151,63 @@ return status;
 {% endif -%}
 {% endmacro %}
 
+{#- The lanes of one world run a pass-scheduled fold (SPEC_0040 SOLVE-C140):
+    level by level, each lane runs every RMC_WORLD_LANES-th pass of the level
+    in its own frame and writes that pass's edits to the shared carries; a
+    warp barrier separates levels. Slot `rank` receives the pass status. -#}
+{%- macro lane_fold_body(op, child, program, edits) -%}
+{% set plan = op.lane_fold -%}
+#if defined(RMC_WORLD_LANES) || defined(RMC_SPMD_LANES)
+static void {{ child }}_lanes(RmcLaneShared* s, const void* const* in, unsigned rank, unsigned mask) {
+static const int64_t passes[]={ {{ plan.passes|join(", ") }} };
+static const uint16_t ranks[]={ {{ plan.ranks|join(", ") }} };
+static const uint16_t ends[]={ {{ plan.ends|join(", ") }} };
+#ifdef RMC_TYPED_WORKSPACE_OFFSET
+unsigned char rmc_lane_frame[RMC_LANE_FRAME_BYTES + 16] __attribute__((aligned(16)));
+unsigned char* const rmc_child_workspace = rmc_lane_frame;
+#endif
+unsigned start=0;
+for (unsigned level=0; level<{{ plan.ends|length }}; ++level) {
+for (unsigned k=start+rank; k<ends[level]; k+=RMC_LANE_STRIDE) {
+int64_t b0[1]={ passes[k] };
+{% for e in edits -%}
+{% if e.change.span|default(none) -%}
+{{ ctype(program.register_types[op.destinations[e.output]]) }} values{{ e.output }}[{{ e.capacity }}];
+RmcFoldSpan delta{{ e.output }}={0, values{{ e.output }}};
+{% elif e.change.kind in ["updates", "branch"] -%}
+RmcFoldEdit delta{{ e.output }}[{{ e.capacity }}];
+{% if e.change.kind == "branch" -%}
+for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
+{% endif -%}
+{% endif -%}
+{% endfor -%}
+const void* call_in[]={ {% for item in range(plan.items) %}in[{{ item }}],{% endfor %}b0,NULL };
+void* call_out[]={ {% for output in op.destinations %}{% set e = edits|selectattr("output", "equalto", loop.index0)|first %}{% if e.change.kind == "direct" %}(void*)in[{{ loop.index0 }}]{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% endfor %} };
+int status={{ child }}_fold(call_in, call_out, NULL RMC_TYPED_CHILD);
+if (!status) {
+{% for e in edits -%}
+{% set dest = "((" ~ ctype(program.register_types[op.destinations[e.output]]) ~ "*)in[" ~ e.output ~ "])" -%}
+{% set delta = "delta" ~ e.output -%}
+{% set span = e.change.span|default(none) -%}
+{% if span and span.step == 1 -%}
+memcpy(&{{ dest }}[{{ delta }}.offset], values{{ e.output }}, sizeof(values{{ e.output }}));
+{% elif span -%}
+for (size_t i=0; i<{{ e.capacity }}; ++i)
+    memcpy(&{{ dest }}[{{ delta }}.offset+i*{{ span.step }}], &values{{ e.output }}[i], sizeof({{ dest }}[0]));
+{% elif e.change.kind in ["updates", "branch"] -%}
+for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delta }}[i].index!=SIZE_MAX{% endif %}; ++i)
+    memcpy(&{{ dest }}[{{ delta }}[i].index], &{{ delta }}[i].value, sizeof({{ dest }}[0]));
+{% endif -%}
+{% endfor -%}
+}
+s[ranks[k]].b=(uint32_t)status;
+}
+start=ends[level];
+rmc_lane_sync(mask);
+}
+}
+#endif
+{%- endmacro %}
 {%- macro fold_items(op) -%}
 {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% for i in op.state_captures %}&present{{ i }},v{{ i }},{% endfor %}NULL
 {%- endmacro %}
@@ -221,24 +286,8 @@ if (!r{{ op.condition }}[0]) {
 {{ arithmetic({"operation": "constant", "destination": destination, "value": inactive_assertion_message(program.register_types[destination].scalar)}, program) -}}
 {% endfor -%}
 }
-{% elif op.operation == "native" and op.body == "fused_multiply_add" -%}
-{% set result = op.destinations[0] -%}
-r{{ result }}[0] = {{ real_math("fma", program.register_types[result]) }}(r{{ op.operands[0] }}[0], r{{ op.operands[1] }}[0], r{{ op.operands[2] }}[0]);
-{% elif op.operation == "native" and op.body.ptx is defined -%}
-{% set result = op.destinations[0] -%}
-{% set a = op.operands[0] -%}
-{% if op.body.ptx == "reciprocal_square_root" -%}
-__asm__("rsqrt.approx.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
-{% elif op.body.ptx == "square_root_ftz" -%}
-__asm__("sqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]));
-{% elif op.body.ptx == "divide_ftz" -%}
-__asm__("div.approx.ftz.f32 %0, %1, %2;" : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]));
-{% elif op.body.ptx == "subtract_quotient_ftz" -%}
-__asm__("{ .reg .f32 q; div.approx.ftz.f32 q, %2, %3; sub.ftz.f32 %0, %1, q; }"
-    : "=f"(r{{ result }}[0]) : "f"(r{{ a }}[0]), "f"(r{{ op.operands[1] }}[0]), "f"(r{{ op.operands[2] }}[0]));
-{% else -%}
-{{ fail("unrecognized PTX arithmetic operation") }}
-{% endif -%}
+{% elif op.operation == "native" -%}
+{{ native_operation(op, program) -}}
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
 {{ arithmetic(op, program, checked_span) -}}
 {% elif op.operation == "load" -%}
@@ -310,6 +359,57 @@ const RmcAssertionObserver* observer=&forwarded;
 {% endif -%}
 {% elif dst not in direct_registers and roots[dst]|default(dst) != roots[src]|default(src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
+{% set lane_fold = op.lane_fold if op.lane_fold is defined else none -%}
+{% if lane_fold -%}
+#if defined(RMC_SPMD_LANES)
+int fold_lanes=0;
+if (!rmc_spmd_inside[rmc_spmd_group()]{% for dst in op.destinations %} && rmc_spmd_shared(r{{ dst }}){% endfor %}) {
+const void* lane_in[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %} };
+const unsigned group=rmc_spmd_group(), mask=rmc_lane_mask();
+RmcLaneShared* slots=rmc_spmd_slots[group];
+rmc_lane_sync(mask);
+rmc_spmd_inside[group]=1;
+{{ region_name }}_lanes(slots, lane_in, rmc_spmd_rank(), mask);
+int status=0;
+for (unsigned k=0; k<{{ lane_fold.count }} && !status; ++k) status=(int)slots[k].b;
+rmc_lane_sync(mask);
+rmc_spmd_inside[group]=0;
+rmc_lane_sync(mask);
+{% if lane_fold.observed -%}
+fold_lanes=!status;
+{% else -%}
+if (status) return status;
+fold_lanes=1;
+{% endif -%}
+}
+if (!fold_lanes)
+#elif defined(RMC_WORLD_LANES)
+int fold_lanes=0;
+if (rmc_lanes_idle()) {
+const void* lane_in[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %} };
+size_t lane_staged=0; bool lane_ready=true;
+{% for input in op.destinations + op.captures -%}
+{% set ty = program.register_types[input] -%}
+lane_ready = lane_ready && rmc_lanes_stage(&lane_in[{{ loop.index0 }}], {{ ty.scalar_count if ty.scalar_count > 0 else 1 }}*sizeof({{ ctype(ty) }}), &lane_staged);
+{% endfor -%}
+if (lane_ready && rmc_lanes_admit(lane_in, {{ lane_fold.items }})) {
+int status=rmc_lanes_fold(&{{ region_name }}_lanes, lane_in, {{ lane_fold.items }}, {{ lane_fold.count }});
+{% for dst in op.destinations -%}
+{% set ty = program.register_types[dst] -%}
+if (lane_in[{{ loop.index0 }}] != (const void*)r{{ dst }}) memcpy((void*)r{{ dst }}, lane_in[{{ loop.index0 }}], {{ ty.scalar_count if ty.scalar_count > 0 else 1 }}*sizeof({{ ctype(ty) }}));
+{% endfor -%}
+{% if lane_fold.observed -%}
+fold_lanes=!status;
+{% else -%}
+if (status) return status;
+fold_lanes=1;
+{% endif -%}
+}
+}
+if (!fold_lanes)
+#endif
+{
+{% endif -%}
 {% if op.packed_accumulation is defined -%}
 {% set packed = op.packed_accumulation -%}
 static const int32_t offsets[]={ {{ packed.offsets|join(", ") }} };
@@ -413,6 +513,7 @@ if (!kept[{{ borrowed[carry|string] }}]) r{{ dst }}=carry{{ dst }};
 {% endif -%}
 {% if not limit and op.invariant_continuation|default(false) %} } {% endif %}
 {% endif -%}
+{% if lane_fold %} }{% endif %}
 }
 {% elif op.operation == "map" -%}
 {#- One body call per domain point in row-major order, writing its element. -#}
@@ -436,9 +537,10 @@ size_t map_point=0;
 {% endif -%}
 {% endmacro %}
 
+{#- SOLVE-C152: the host frame plan places an array in the frame or leaves
+    it local; the template prints the placement it is given. -#}
 {%- macro frame_declaration(name, ty, placement, width="i64") -%}
-{% set budget = fmi.local_tensor_bytes|default(0) if fmi is defined else 0 -%}
-{% if placement is not none and placement.local_bytes > budget -%}
+{% if placement is not none -%}
 {{ "\n" }}#define {{ name }} (*(({{ ctype(ty, width) }} (*)[{{ ty.scalar_count }}])(rmc_frame_workspace + {{ placement.offset }})))
 {% else -%}
 {{ declaration(name, ty, width) -}}
@@ -476,6 +578,10 @@ size_t map_point=0;
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs or staged_values %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs and not staged_values else [] -%}
+{#- An omitted store publishes nothing, so its output receives no address. -#}
+{% set kept_bound = namespace(tensors=[]) -%}
+{% for tensor in bound_tensors if not program.operations[tensor.store].omitted|default(false) %}{% set kept_bound.tensors = kept_bound.tensors + [tensor] %}{% endfor -%}
+{% set bound_tensors = kept_bound.tensors -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
 {% set edited_stores = (carries + publications)|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
@@ -607,6 +713,16 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% if loop.index0 in state_borrows %}const {{ ctype(ty) }}* v{{ loop.index0 }}=NULL; (void)v{{ loop.index0 }};
 {% else %}{{ frame_declaration("v" ~ loop.index0, ty, frame.payloads[loop.index0] if frame else none) }}{% endif -%}
 {% endfor -%}
+{#- A bound root keeps the earlier homes below: a register already printed
+    there is not bound, and its output is published as usual. -#}
+{% set claimed = namespace(tensors=[]) -%}
+{% for tensor in bound_tensors -%}
+{% set key = tensor.register|string -%}
+{% if tensor.register == tensor.source or not (key in static_tables or key in static_fills or key in unused_literals or tensor.register in omitted_fill_inputs or (early_fold_outputs and key in early_fold_outputs.registers) or key in carry_registers or (identity_aliases and key in identity_aliases) or (bound_updates and key in bound_updates.homes) or (in_place and tensor.register == in_place.root)) -%}
+{% set claimed.tensors = claimed.tensors + [tensor] -%}
+{% endif -%}
+{% endfor -%}
+{% set bound_tensors = claimed.tensors -%}
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
 {% set root = roots[id]|default(id) -%}
@@ -630,8 +746,8 @@ static const {{ ctype(ty, width) }} r{{ id }}[{{ ty.scalar_count }}]={
 {{ "\n" }}#define r{{ id }} r{{ bound_updates.homes[id|string] }}
 {% elif in_place and id == in_place.root -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ staged_call_output.caller_output }}], {{ ctype(ty) }})))
-{% elif id in bound_tensors|map(attribute="source")|list -%}
-{% set tensor = bound_tensors|selectattr("source", "equalto", id)|first -%}
+{% elif id in bound_tensors|map(attribute="register")|list -%}
+{% set tensor = bound_tensors|selectattr("register", "equalto", id)|first -%}
 {{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ tensor.output }}], {{ ctype(ty) }})))
 {% elif id in state_publications|map(attribute="register")|list -%}
 {% set publication = state_publications|selectattr("register", "equalto", id)|first -%}
@@ -716,7 +832,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set retained_output = retained_outputs[output.index|string]|default(none) -%}
 {% if publication and publication not in bound_tensors -%}
 {% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif -%}
-{% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
+{% if not bound_outputs %}if (out[{{ publication.output }}]) {% endif %}{% if publication.input_view|default(false) %}if ((const void*)out[{{ publication.output }}] != (const void*)r{{ publication.source }}) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
 {% elif slot.id not in edited_slots %}{% if retained_output is not none %}if (!retained[{{ retained_output }}]) {% endif %}{% if not bound_outputs %}if (out[{{ output.index }}]) {% endif %}memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
 {% endif -%}
@@ -751,7 +867,7 @@ return 0;
 {% endif -%}
 {% endfor -%}
 {% endif -%}
-{% for tensor in bound_tensors %}#undef r{{ tensor.source }}
+{% for tensor in bound_tensors %}#undef r{{ tensor.register }}
 {% endfor -%}
 {% if bound_updates -%}
 {% for id in bound_updates.homes -%}
@@ -771,11 +887,27 @@ return 0;
 
 {#- Binary64 inputs and outputs pass the caller's arrays straight through;
     other types convert through local arrays. -#}
+{#- Whether a call site passes Binary32 literal images to this family's
+    wrappers (`typed_literal_calls`). -#}
+{%- macro typed_literal_entry(owner, kind) -%}
+{% if not kind and owner.typed_literal_entry|default(false) %}1{% endif -%}
+{%- endmacro %}
+
 {%- macro wrapper(owner, kind="", device=false) -%}
+{% set typed = typed_literal_entry(owner, kind) == "1" -%}
+{% if typed -%}
+{{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}_typed(const double* const in[], const void* const typed[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
 {{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+return rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}_typed(in, NULL, out, observer RMC_TYPED_SAME);
+}
+{{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}_typed(const double* const in[], const void* const typed[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+(void)typed;
+{% else -%}
+{{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL) {
+{% endif -%}
 (void)in;
 if (!out) return 1;
-{{ scalar_inputs(owner) }}
+{{ scalar_inputs(owner, typed) }}
 {% set offset = namespace(value=0, args="", validation="", conversions="") -%}
 {% for output in owner.outputs -%}
 {% if output.omitted|default(false) -%}
@@ -789,7 +921,11 @@ if (!out) return 1;
 {% if output.role.kind == "result" and output.value_type.scalar.kind == "integer" -%}
 {% set offset.validation = offset.validation ~ "for (size_t k=0; k<" ~ count ~ "; ++k) { double candidate=(double)" ~ buffer ~ "[k]; if (candidate>=0x1p63 || (int64_t)candidate!=" ~ buffer ~ "[k]) return 1; }\n" -%}
 {% endif -%}
+{% if binary32(output.value_type) -%}
+{% set offset.conversions = offset.conversions ~ "rmc_widen_reals(out+" ~ offset.value ~ ", " ~ buffer ~ ", " ~ count ~ ");\n" -%}
+{% else -%}
 {% set offset.conversions = offset.conversions ~ "for (size_t k=0; k<" ~ count ~ "; ++k) out[" ~ offset.value ~ "+k]=(double)" ~ buffer ~ "[k];\n" -%}
+{% endif -%}
 {% endif -%}
 {% set offset.value = offset.value + output.value_type.scalar_count -%}
 {% endfor %}
@@ -935,7 +1071,7 @@ static int {{ symbol }}(const void* const in[], void* const out[], const RmcAsse
     return {{ symbol }}_fallback(in, out, observer RMC_TYPED_SAME);
 }
 {% else -%}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output) -}}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
 {% endif -%}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}
@@ -1018,14 +1154,45 @@ __attribute__((unused))
 __attribute__((unused))
 #endif
 {{ device_qualifier(device) }} inline float rumoca_real32(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
+{#- Each block loads all its elements before its first store. A store
+    through one pointer may alias a later load through another, so an
+    interleaved copy waits one full load latency per element on an
+    in-order processor. #}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} RMC_ALWAYS_INLINE void rmc_narrow_reals(float* dst, const double* src, size_t count) {
+    size_t k = 0;
+    for (; k + 16 <= count; k += 16) {
+        double block[16];
+        for (size_t j = 0; j < 16; ++j) block[j] = src[k + j];
+        for (size_t j = 0; j < 16; ++j) dst[k + j] = (float)block[j];
+    }
+    double tail[16];
+    for (size_t j = 0; k + j < count; ++j) tail[j] = src[k + j];
+    for (size_t j = 0; k + j < count; ++j) dst[k + j] = (float)tail[j];
+}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} RMC_ALWAYS_INLINE void rmc_widen_reals(double* dst, const float* src, size_t count) {
+    size_t k = 0;
+    for (; k + 16 <= count; k += 16) {
+        float block[16];
+        for (size_t j = 0; j < 16; ++j) block[j] = src[k + j];
+        for (size_t j = 0; j < 16; ++j) dst[k + j] = (double)block[j];
+    }
+    float tail[16];
+    for (size_t j = 0; k + j < count; ++j) tail[j] = src[k + j];
+    for (size_t j = 0; k + j < count; ++j) dst[k + j] = (double)tail[j];
+}
 #endif
 {{ matrix_product(device) }}
 {% endif -%}
 {% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
 {% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}
-{% set local_tensor_bytes = fmi.local_tensor_bytes|default(0) if fmi is defined else 0 -%}
-{{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
-{{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace, "local_tensor_bytes": local_tensor_bytes}) }}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace}) }}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace}) }}
 #undef RMC_TYPED_OUTPUT
 #undef RMC_PRESENT_OUTPUT
 {% if not device and table.owners|length > 0 -%}
@@ -1107,7 +1274,8 @@ typedef struct { ModelInstance* instance; size_t owner; int mode; double* predic
     symbols (kernel_declarations). -#}
 {{ shared_prefix() }}{% for owner in table.owners %}
 {% if not owner.typed_only|default(false) %}{{ shared_symbol("rumoca_scalar_pure_" ~ emitted_symbol(owner)) }}{{ device_qualifier(device, true) }} int rumoca_scalar_pure_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
-{% endif %}
+{% if typed_literal_entry(owner, "") == "1" %}{{ shared_symbol("rumoca_scalar_pure_" ~ emitted_symbol(owner) ~ "_typed") }}{{ device_qualifier(device, true) }} int rumoca_scalar_pure_{{ emitted_symbol(owner) }}_typed(const double* const in[], const void* const typed[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
+{% endif %}{% endif %}
 {% if (owner.symbol is undefined or owner.observation_entry|default(false)) and owner.outputs|selectattr("role.kind", "equalto", "assertion_predicate")|list|length > 0 %}{{ shared_symbol("rumoca_scalar_observe_" ~ emitted_symbol(owner)) }}{{ device_qualifier(device, true) }} int rumoca_scalar_observe_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer RMC_TYPED_FORMAL);
 {% endif %}
 {% endfor -%}

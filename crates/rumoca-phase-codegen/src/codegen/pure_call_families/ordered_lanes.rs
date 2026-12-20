@@ -42,7 +42,7 @@ impl PureCallFamilies {
     ) -> Result<StageView, CodegenError> {
         let (owner, operation) = stage.site();
         let body = stage.worker();
-        prepare_typed_body(body)?;
+        prepare_typed_body(body, self.local_budget)?;
         let worker = serde_json::to_value(body)
             .map_err(|error| CodegenError::template(error.to_string()))?;
         let domain = stage.map().domain();

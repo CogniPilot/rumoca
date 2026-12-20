@@ -58,7 +58,7 @@ fn unsupported_profile_choices_refuse_instead_of_using_host_defaults() {
         ("layout", serde_json::json!("sparse")),
         ("integer_deployment", serde_json::json!("i24")),
         ("max_unrolled_passes", serde_json::json!(33)),
-        ("max_unrolled_operations", serde_json::json!(1025)),
+        ("max_unrolled_operations", serde_json::json!(1023)),
         ("wcet_budget", serde_json::json!(100)),
         ("admits_nested_map_frames", serde_json::json!("true")),
     ] {
@@ -69,6 +69,16 @@ fn unsupported_profile_choices_refuse_instead_of_using_host_defaults() {
             "{key}"
         );
     }
+}
+
+/// SOLVE-C150: a profile may raise its straight-line operation budget.
+#[test]
+fn a_profile_may_raise_its_straight_line_budget() {
+    let mut declared = declaration("host");
+    declared["max_unrolled_operations"] = serde_json::json!(4096);
+    let profile = serde_json::from_value::<SolveTargetProfile>(declared).unwrap();
+    assert_eq!(profile.max_unrolled_operations(), 4096);
+    assert_eq!(profile.select().max_unrolled_operations(), 4096);
 }
 
 #[test]

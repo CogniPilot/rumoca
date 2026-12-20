@@ -767,6 +767,7 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
             table => minijinja::context! { owners => Vec::<Value>::new() },
             symbols => Vec::<u32>::new(),
             shapes => Vec::<Value>::new(),
+            real_bits => 64,
         });
     };
     let families = super::pure_call_families::PureCallFamilies::new(table)?;
@@ -787,10 +788,17 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
             minijinja::context! { inputs => inputs, outputs => outputs }
         })
         .collect::<Vec<_>>();
+    // The Real format of every typed call: the target's selected call
+    // arithmetic, which the printer narrows to at each call boundary.
+    let real_bits = match table.arithmetic().real_format() {
+        solve::SolveRealFormat::Binary32 => 32,
+        solve::SolveRealFormat::Binary64 => 64,
+    };
     Ok(minijinja::context! {
         table => families.owners_value(),
         symbols => families.symbols_value(),
         shapes => shapes,
+        real_bits => real_bits,
         workspace => lane_workspace_value(table)?,
     })
 }
@@ -798,9 +806,11 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
 /// One lane's typed workspace as Solve issues it
 /// ([`solve::SolvePureCallTable::lane_workspace`]), after placing every
 /// owner's host frame; `None` when a frame has no bound.
+/// Placed with no local array budget, as the lane families are
+/// (`PureCallFamilies::new`): every array sits in the workspace.
 pub fn lane_workspace(table: &solve::SolvePureCallTable) -> Option<solve::SolveLaneWorkspace> {
     for owner in table.owners() {
-        rumoca_pass_workspace::prepare_host_program(owner.body())?;
+        rumoca_pass_workspace::prepare_host_program(owner.body(), 0)?;
     }
     table.lane_workspace()
 }

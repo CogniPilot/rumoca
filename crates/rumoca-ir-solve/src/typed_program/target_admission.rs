@@ -146,6 +146,22 @@ impl SolvePureCallTable {
             .find_map(|owner| first_ptx_arithmetic(owner.body()))
     }
 
+    /// The first device-arithmetic operation that `device` does not admit
+    /// (SPEC_0048 TRP-043): such an operation runs only under the NVIDIA device
+    /// arithmetic, with Binary32 calls.
+    #[must_use]
+    pub fn first_unadmitted_ptx_arithmetic(
+        &self,
+        device: crate::SolveDeviceArithmetic,
+    ) -> Option<Span> {
+        if device == crate::SolveDeviceArithmetic::NvptxF32
+            && self.arithmetic().real_format() == crate::SolveRealFormat::Binary32
+        {
+            return None;
+        }
+        self.first_ptx_arithmetic()
+    }
+
     /// The first runtime tensor that requires frame-local descriptor storage.
     #[must_use]
     pub fn first_runtime_tensor(&self) -> Option<Span> {

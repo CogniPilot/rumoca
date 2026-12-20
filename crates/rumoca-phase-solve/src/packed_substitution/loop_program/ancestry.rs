@@ -3,7 +3,7 @@ use rumoca_ir_solve::{CompactPatternLayout, SolveBinaryOperator as B, SolveCompa
 use super::{Buffer, Index, IndexTable, LoopProgram, Real, Step, independent_range, range};
 
 mod factor;
-pub(in crate::packed_substitution) use factor::factor;
+pub(in crate::packed_substitution) use factor::{factor, factor_separated};
 
 pub(in crate::packed_substitution) fn substitute(layout: &CompactPatternLayout) -> LoopProgram {
     let rows = layout.rows();
@@ -201,6 +201,7 @@ fn program(
 ) -> LoopProgram {
     LoopProgram {
         symbol_hint: "ancestry_solve",
+        real_format: rumoca_ir_solve::SolveRealFormat::Binary64,
         direct_result: true,
         tables: vec![
             IndexTable {
@@ -219,6 +220,7 @@ fn program(
         buffers,
         body,
         status_output,
+        tile: Vec::new(),
     }
 }
 

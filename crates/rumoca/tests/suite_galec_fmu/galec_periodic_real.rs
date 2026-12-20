@@ -86,6 +86,47 @@ fn rejected_periodic_real(source: &str, feature: &str) {
     );
 }
 
+/// `DoStep` call `k` (from 0) is the base tick at `k` base periods, so a
+/// phase of whole base periods is a start delay the block counts itself:
+/// `sample(0.1, 0.1)` first ticks on the second call, and a slower clock
+/// with phase 0.2 on the third (MLS §16.5.1).
+#[test]
+fn periodic_real_whole_period_phase_is_counted_in_the_block() {
+    let source = "model Delayed
+  discrete Real y(start=0);
+  discrete Real z(start=0);
+  discrete Real w(start=0);
+equation
+  when sample(0.1, 0.1) then y = pre(y) + 1; end when;
+  when sample(0, 0.1) then z = pre(z) + 1; end when;
+  when sample(0.2, 0.2) then w = pre(w) + 1; end when;
+end Delayed;";
+    let compiled = rumoca::Compiler::new()
+        .model("Delayed")
+        .compile_str(source, "Delayed.mo")
+        .expect("delayed periodic model compiles");
+    let package = lower_to_algorithm_code(
+        &GalecInput::new(&compiled.dae, "Delayed"),
+        &GalecOptions::default(),
+    )
+    .expect("a whole-period phase projects to a counted start");
+    let mut evaluator = Evaluator::new(package.checked_block(), IntegerDomain::signed_32())
+        .expect("checked GALEC evaluator");
+    evaluator.startup().expect("Startup");
+    evaluator.recalibrate().expect("Recalibrate");
+    for call in 1..=7_i64 {
+        evaluator.do_step().expect("DoStep");
+        let tick = call - 1;
+        for (name, count) in [("y", tick), ("z", call), ("w", tick / 2)] {
+            assert_eq!(
+                evaluator.state(name).unwrap(),
+                &Value::Real(count as f64),
+                "`{name}` after DoStep call {call}"
+            );
+        }
+    }
+}
+
 #[test]
 fn periodic_real_shifted_event_stays_refused() {
     rejected_periodic_real(

@@ -187,7 +187,7 @@ template = "model.out.jinja"
 }
 
 #[test]
-fn fmi_call_precision_requires_an_fmi_target_and_matching_dtype() {
+fn call_precision_requires_an_fmi_or_solve_target_and_matching_dtype() {
     use rumoca_ir_solve::{SolveArithmeticProfile, SolveRealFormat};
 
     let source = |ir, dtypes| {
@@ -196,7 +196,7 @@ fn fmi_call_precision_requires_an_fmi_target_and_matching_dtype() {
 version = 1
 ir = "{ir}"
 reads = ["{ir_stage}"]
-fmi_call_precision = "f32"
+call_precision = "f32"
 
 [capabilities.tensor]
 dtypes = {dtypes}
@@ -210,15 +210,13 @@ template = "model.c.jinja"
     };
     let manifest = parse_target_manifest(&source("fmi", r#"["f32", "f64"]"#)).unwrap();
     assert_eq!(
-        manifest.fmi_call_arithmetic().real_format(),
+        manifest.call_arithmetic().real_format(),
         SolveRealFormat::Binary32
     );
 
-    let default = source("fmi", r#"["f64"]"#).replace("fmi_call_precision = \"f32\"", "");
+    let default = source("fmi", r#"["f64"]"#).replace("call_precision = \"f32\"", "");
     assert_eq!(
-        parse_target_manifest(&default)
-            .unwrap()
-            .fmi_call_arithmetic(),
+        parse_target_manifest(&default).unwrap().call_arithmetic(),
         SolveArithmeticProfile::BINARY64,
     );
     let unsupported = parse_target_manifest(&source("fmi", r#"["f64"]"#)).unwrap_err();
@@ -227,7 +225,21 @@ template = "model.c.jinja"
             .to_string()
             .contains("requires target tensor dtype f32")
     );
-    let wrong_ir = parse_target_manifest(&source("solve", r#"["f32", "f64"]"#)).unwrap_err();
+    let solve = parse_target_manifest(&source("solve", r#"["f32", "f64"]"#)).unwrap();
+    assert_eq!(
+        solve.call_arithmetic().real_format(),
+        SolveRealFormat::Binary32
+    );
+    let earlier =
+        source("fmi", r#"["f32", "f64"]"#).replace("call_precision", "fmi_call_precision");
+    assert_eq!(
+        parse_target_manifest(&earlier)
+            .unwrap()
+            .call_arithmetic()
+            .real_format(),
+        SolveRealFormat::Binary32
+    );
+    let wrong_ir = parse_target_manifest(&source("dae", r#"["f32", "f64"]"#)).unwrap_err();
     assert!(wrong_ir.to_string().contains("only valid for"));
 }
 

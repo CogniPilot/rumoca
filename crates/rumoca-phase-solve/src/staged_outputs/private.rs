@@ -50,6 +50,7 @@ pub struct PrivateStagedOutputs<'a> {
     in_place: BTreeMap<usize, BTreeMap<usize, InPlaceCarry>>,
     early_outputs: BTreeMap<usize, BTreeMap<usize, EarlyFoldOutputs>>,
     local_call_results: BTreeMap<usize, BTreeMap<usize, LocalCallResult>>,
+    private_destination_calls: BTreeMap<usize, BTreeSet<usize>>,
     direct_fold_edits: BTreeMap<usize, BTreeMap<usize, Vec<SolveFoldEdit>>>,
     source: PhantomData<&'a TypedProgram>,
 }
@@ -112,6 +113,16 @@ impl<'a> PrivateStagedOutputs<'a> {
             .copied()
     }
 
+    /// Whether this call passes every result fresh cells of the caller's own,
+    /// disjoint from each argument and from every other result, which no
+    /// printer binding moves into a caller output. Such a call site meets the
+    /// callee's private-output interface: it may build each result in place.
+    pub fn private_call_destinations(&self, body: &TypedProgram, operation: usize) -> bool {
+        self.private_destination_calls
+            .get(&std::ptr::from_ref(body).addr())
+            .is_some_and(|calls| calls.contains(&operation))
+    }
+
     /// The branch edits that can use the calling fold's private carry.
     pub fn direct_fold_edits(
         &self,
@@ -138,6 +149,10 @@ impl SolveVisitor for Collector<'_, '_> {
         let calls = local_call_results(program, self.0.updates.get(&key));
         if !calls.is_empty() {
             self.0.local_call_results.insert(key, calls);
+        }
+        let private = private_destination_calls(program, self.0.updates.get(&key));
+        if !private.is_empty() {
+            self.0.private_destination_calls.insert(key, private);
         }
         let edits = direct_fold_edits(program);
         if !edits.is_empty() {
@@ -247,6 +262,49 @@ fn local_call_results(
             };
             calls.insert(index, plan);
         }
+    }
+    calls
+}
+
+/// SOLVE-C145: calls whose results each own fresh cells first defined by the call.
+/// A register homed in its own cells shares them with no argument (those
+/// are defined earlier) and with no other result. A register homed in an
+/// output slot is the slot's only final producer: a staged interface pins
+/// it to cells of its own, and a private or bound interface binds it to the
+/// caller's destination, which is private in turn. An assigned publication
+/// or a bound update chain would print the register into a caller output
+/// outside these rules, so either one refuses the call.
+fn private_destination_calls(
+    body: &TypedProgram,
+    updates: Option<&BoundUpdates>,
+) -> BTreeSet<usize> {
+    let storage = body.storage_plan();
+    let homes = storage.aliases().registers();
+    let assigned = storage
+        .private_assigned_publications()
+        .map(|(register, _)| register)
+        .collect::<BTreeSet<_>>();
+    let mut defined = vec![false; homes.len()];
+    let mut calls = BTreeSet::new();
+    for (index, issued) in body.operations().iter().enumerate() {
+        let operation = issued.operation();
+        if let Op::Call { destinations, .. } = operation
+            && !destinations.is_empty()
+            && destinations.iter().all(|&result| {
+                let root = result.index();
+                matches!(homes[root], Home::Own | Home::OutputSlot { .. })
+                    && !defined[root]
+                    && !assigned.contains(&root)
+                    && !updates.is_some_and(|plan| plan.homes.contains_key(&root))
+            })
+        {
+            calls.insert(index);
+        }
+        operation.visit_output_registers(|register| {
+            if let Some(slot) = defined.get_mut(register.index()) {
+                *slot = true;
+            }
+        });
     }
     calls
 }

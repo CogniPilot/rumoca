@@ -4,7 +4,7 @@
 //! references. It validates and attaches each `StoreOutput` to its checked
 //! output slot, but deliberately contains no target-language text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -37,6 +37,11 @@ struct ProgramMetadata {
     /// are (`solve::passed_pure_call_inputs`); the operations that define
     /// them are not emitted.
     passed: Vec<solve::PassedCallInput>,
+    /// The pure-call inputs the program passes as immutable literal tables
+    /// (`solve::passed_constant_call_inputs`), and the `Const` operations
+    /// that define them, which are not emitted.
+    passed_constants: Vec<solve::PassedConstantInput>,
+    passed_constant_definitions: BTreeSet<usize>,
     /// Store groups issued from the checked assignment when first requested.
     deferred: OnceLock<Option<solve::DeferredStores>>,
 }
@@ -300,11 +305,19 @@ impl Object for PlanOpValue {
                     metadata
                         .passed
                         .iter()
-                        .any(|input| input.defined_by == self.op_index),
+                        .any(|input| input.defined_by == self.op_index)
+                        || metadata
+                            .passed_constant_definitions
+                            .contains(&self.op_index),
                 ));
             }
             "passed_inputs" => {
-                return Some(passed_inputs(&metadata.passed, self.op_index, self.op()));
+                return Some(passed_inputs(
+                    &metadata.passed,
+                    &metadata.passed_constants,
+                    self.op_index,
+                    self.op(),
+                ));
             }
             "flush" => {
                 return self
@@ -354,10 +367,12 @@ impl Object for PlanOpValue {
 }
 
 /// Per input of the call `op` at `call`, how the renderer passes it: `none`
-/// for its registers, else the proven parameter, coordinate or zero range;
-/// empty for an operation that is no pure call.
+/// for its registers, else the proven parameter, coordinate, zero or literal
+/// range; empty for an operation that is no pure call. A literal range names
+/// the table the renderer declares before the call and lists its values.
 pub(super) fn passed_inputs(
     passed: &[solve::PassedCallInput],
+    constants: &[solve::PassedConstantInput],
     call: usize,
     op: &solve::LinearOp,
 ) -> Value {
@@ -379,7 +394,51 @@ pub(super) fn passed_inputs(
             solve::PassedCallInputSource::Zeros => minijinja::context! { zeros => input.count },
         };
     }
+    let site_inputs = match op {
+        solve::LinearOp::PureCall { site, .. } => site.inputs(),
+        _ => &[],
+    };
+    for input in constants.iter().filter(|input| input.call == call) {
+        let real32 = binary32_literal(site_inputs.get(input.input), &input.values);
+        let values: Vec<Value> = input
+            .values
+            .iter()
+            .map(|&value| {
+                minijinja::context! {
+                    value => value.is_finite().then_some(value),
+                    value_class => float_class(value),
+                }
+            })
+            .collect();
+        inputs[input.input] = minijinja::context! {
+            constants => format!("rmc_call_literal_{}_{}", input.call, input.input),
+            values => values,
+            real32 => real32,
+        };
+    }
     Value::from(inputs)
+}
+
+/// The callee's Binary32 image of a literal Real input, when every value is
+/// finite: the same rounding the wrapper's `(float)` import performs, done
+/// once at generation so the call passes the image without converting it.
+pub(super) fn binary32_literal(
+    ty: Option<&solve::SolveValueType>,
+    values: &[f64],
+) -> Option<Vec<u32>> {
+    let solve::SolveScalarType::Real {
+        format: solve::SolveRealFormat::Binary32,
+    } = ty?.element_type()
+    else {
+        return None;
+    };
+    values
+        .iter()
+        .map(|&value| {
+            let rounded = value as f32;
+            rounded.is_finite().then_some(rounded.to_bits())
+        })
+        .collect()
 }
 
 fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetadata>, CodegenError> {
@@ -431,6 +490,7 @@ fn build_program_metadata(
         )?);
     }
     let demands = rumoca_phase_solve::status_call_demands::scalar_demands(program);
+    let passed_constants = solve::passed_constant_call_inputs(program);
     let metadata = ProgramMetadata {
         output_targets,
         output_count,
@@ -443,6 +503,11 @@ fn build_program_metadata(
         ),
         call_demands: scalar_call_symbols(demands),
         passed: solve::passed_pure_call_inputs(program),
+        passed_constant_definitions: passed_constants
+            .iter()
+            .flat_map(|input| input.definitions.iter().copied())
+            .collect(),
+        passed_constants,
         deferred: OnceLock::new(),
     };
     Ok(metadata)

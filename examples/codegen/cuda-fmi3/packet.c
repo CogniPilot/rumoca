@@ -1,6 +1,11 @@
 /* Compiled in the same translation unit as the generated CUDA entry. */
 #include "packet.h"
 
+#ifdef RMC_WORLD_LANES
+void rmc_lanes_follow(void);
+void rmc_lanes_finish(void);
+#endif
+
 static fmi3Status rmc_packet_run(ModelInstance *instance, bool input,
                                const RmcFmi3PacketRun *run, const fmi3ValueReference *refs,
                                fmi3Float64 *reals, fmi3Boolean *flags) {
@@ -69,9 +74,37 @@ void RMC_PACKET_ENTRY(void *instances, double current, double dt, int *statuses,
                       const RmcFmi3PacketLane *lanes, const RmcFmi3PacketRun *runs,
                       const fmi3ValueReference *refs, fmi3Float64 *reals, fmi3Boolean *flags) {
     const size_t width = __nvvm_read_ptx_sreg_ntid_x();
-    const size_t worker = (size_t)__nvvm_read_ptx_sreg_ctaid_x() * width + __nvvm_read_ptx_sreg_tid_x();
+    const size_t thread = (size_t)__nvvm_read_ptx_sreg_ctaid_x() * width + __nvvm_read_ptx_sreg_tid_x();
+#ifdef RMC_WORLD_LANES
+    /* A group of lanes owns one world: lane 0 runs the step, and every lane
+       of the group evaluates the step's lane-scheduled expression programs. */
+    const size_t worker = thread / RMC_WORLD_LANES;
+    if (width % RMC_WORLD_LANES) return;
+#elif defined(RMC_SPMD_LANES)
+    /* EXPERIMENT: every lane of the group runs the world's whole step. */
+    const size_t worker = thread / RMC_SPMD_LANES;
+    if (width % RMC_SPMD_LANES) return;
+#ifndef RMC_SPMD_BLOCK
+#define RMC_SPMD_BLOCK 32
+#endif
+    extern __attribute__((address_space(3))) volatile unsigned rmc_spmd_inside[RMC_SPMD_BLOCK / RMC_SPMD_LANES];
+    if (width > RMC_SPMD_BLOCK) return;
+    rmc_spmd_inside[__nvvm_read_ptx_sreg_tid_x() / RMC_SPMD_LANES] = 0;
+    __asm__ volatile("bar.warp.sync 0xffffffff;" ::: "memory");
+#else
+    const size_t worker = thread;
+#ifdef RMC_SHARED_ARENA_DEVICE
+    { extern void rmc_arena_init(void); rmc_arena_init(); }
+#endif
+#endif
     if (count <= 0 || worker >= (size_t)count || __nvvm_read_ptx_sreg_tid_y() || __nvvm_read_ptx_sreg_tid_z() ||
         __nvvm_read_ptx_sreg_ctaid_y() || __nvvm_read_ptx_sreg_ctaid_z()) return;
+#ifdef RMC_WORLD_LANES
+    if (thread % RMC_WORLD_LANES) {
+        rmc_lanes_follow();
+        return;
+    }
+#endif
     const bool valid = __nvvm_read_ptx_sreg_ntid_y() == 1 && __nvvm_read_ptx_sreg_ntid_z() == 1 &&
         __nvvm_read_ptx_sreg_nctaid_y() == 1 && __nvvm_read_ptx_sreg_nctaid_z() == 1;
 #ifdef RMC_CUDA_PACKET_WORKERS
@@ -86,13 +119,17 @@ void RMC_PACKET_ENTRY(void *instances, double current, double dt, int *statuses,
 #else
 #ifdef RMC_CUDA_RETAIN_PACKET_STATUS
     const int prior = statuses[worker];
-    if (prior > fmi3Warning) return;
+    if (prior <= fmi3Warning) {
 #endif
     if (valid) rmc_advance_packet(instances, current, dt, statuses, count, (unsigned)worker,
         lanes, runs, refs, reals, flags);
     else statuses[worker] = fmi3Error;
 #ifdef RMC_CUDA_RETAIN_PACKET_STATUS
     if (prior > statuses[worker]) statuses[worker] = prior;
+    }
+#endif
+#ifdef RMC_WORLD_LANES
+    rmc_lanes_finish();
 #endif
 #endif
 }

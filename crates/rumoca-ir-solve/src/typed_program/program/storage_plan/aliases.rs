@@ -7,6 +7,8 @@
 //! - the cells of the aggregate a functional update consumes, or of the
 //!   entry value a fold consumes, when both live in the body's own cells.
 //!   A fold result's planned output home can also yield to a private carry.
+//! - the cells of a capture a conditional consumes, when one arm returns
+//!   that capture unchanged as the result and no other arm loads it.
 //!
 //! The rules are applied in that order, each reading the locations the
 //! earlier ones left, exactly as the in-process compiled target applied them
@@ -20,8 +22,8 @@ use super::{SolveFusionPlan, SolveScalarLifetime};
 use serde::Serialize;
 
 use super::super::{
-    SolveOperation, SolveRegisterId, SolveSlot, SolveSlotAccess, SolveSlotId,
-    SolveSpannedOperation, SolveStorageClass, SolveValueType,
+    SolveOperation, SolveProgramRegion, SolveRegisterId, SolveSlot, SolveSlotAccess, SolveSlotId,
+    SolveSpannedOperation, SolveStorageClass, SolveValueType, TypedProgram,
 };
 
 /// Where one register's value lives once the alias rules are applied.
@@ -73,6 +75,7 @@ impl SolveAliasPlan {
         );
         alias_consumed_functional_updates(register_types, operations, last_reads, &mut homes);
         alias_consumed_fold_carries(register_types, operations, last_reads, &mut homes);
+        alias_carried_conditional_captures(register_types, operations, last_reads, &mut homes);
         super::scalar::issue(register_types, operations, fusion, &mut homes);
         Self {
             homes: homes.into_boxed_slice(),
@@ -272,6 +275,107 @@ fn alias_consumed_fold_carries(
             }
         }
     }
+}
+
+/// SOLVE-C149. A conditional result can live in the cells of a capture the
+/// conditional consumes when an arm returns that capture unchanged as the
+/// result and every other arm never loads it, and no guard rebinds it. The
+/// returning arm then publishes the capture onto itself, and any other arm
+/// writes the result without reading the capture; guards run before arms.
+fn alias_carried_conditional_captures(
+    register_types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+    last_reads: &[Option<usize>],
+    homes: &mut [SolveRegisterHome],
+) {
+    for (index, issued) in operations.iter().enumerate() {
+        let SolveOperation::Conditional {
+            condition,
+            captures,
+            destinations,
+            if_true,
+            else_ifs,
+            otherwise,
+        } = &issued.operation
+        else {
+            continue;
+        };
+        let arms = std::iter::once(&**if_true)
+            .chain(else_ifs.iter().map(|arm| &arm.body))
+            .chain(std::iter::once(&**otherwise))
+            .collect::<Vec<_>>();
+        for (output, destination) in destinations.iter().enumerate() {
+            // A guard that rebinds the position hands later arms another value.
+            let Some(capture) = carried_input(&arms, captures.len(), output)
+                .filter(|input| else_ifs.iter().all(|arm| !arm.rebinds().contains(input)))
+                .and_then(|input| captures.get(input).copied())
+            else {
+                continue;
+            };
+            let reads = std::iter::once(condition)
+                .chain(captures.iter())
+                .filter(|&&register| register == capture)
+                .count();
+            if reads == 1 && last_read_at(last_reads, capture, index) {
+                take_own_cells(register_types, homes, capture, *destination, false);
+            }
+        }
+    }
+}
+
+/// The input that at least one arm returns unchanged as `output`, when every
+/// arm either returns that same input or never loads it.
+fn carried_input(arms: &[&SolveProgramRegion], inputs: usize, output: usize) -> Option<usize> {
+    let returned = arms
+        .iter()
+        .map(|arm| returned_input(arm.body(), inputs, output))
+        .collect::<Vec<_>>();
+    let input = returned.iter().flatten().copied().next()?;
+    arms.iter()
+        .zip(&returned)
+        .all(|(arm, &returned)| returned == Some(input) || !loads_slot(arm.body(), input))
+        .then_some(input)
+}
+
+/// The read-only input slot whose loaded value is the one value `body`
+/// stores into output `output`, the loaded register written nowhere else.
+fn returned_input(body: &TypedProgram, inputs: usize, output: usize) -> Option<usize> {
+    let slot = inputs.checked_add(output)?;
+    let mut stores = body
+        .operations()
+        .iter()
+        .filter_map(|issued| match issued.operation {
+            SolveOperation::Store {
+                slot: stored,
+                source,
+            } if stored.index() == slot => Some(source),
+            _ => None,
+        });
+    let source = stores.next()?;
+    if stores.next().is_some() {
+        return None;
+    }
+    let mut writes = body.operations().iter().filter(|issued| {
+        let mut writes = false;
+        issued
+            .operation
+            .visit_output_registers(|register| writes |= register == source);
+        writes
+    });
+    let SolveOperation::Load { slot: loaded, .. } = writes.next()?.operation else {
+        return None;
+    };
+    let read_only = body.slots().get(loaded.index()).is_some_and(|declared| {
+        declared.access() == SolveSlotAccess::ReadOnly
+            && declared.storage() == SolveStorageClass::Input
+    });
+    (writes.next().is_none() && read_only && loaded.index() < inputs).then_some(loaded.index())
+}
+
+fn loads_slot(body: &TypedProgram, slot: usize) -> bool {
+    body.operations().iter().any(|issued| {
+        matches!(issued.operation, SolveOperation::Load { slot: loaded, .. } if loaded.index() == slot)
+    })
 }
 
 /// `destination` takes `source`'s private cells when both have the same

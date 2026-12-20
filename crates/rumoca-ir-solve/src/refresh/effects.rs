@@ -2,7 +2,9 @@
 use std::collections::BTreeSet;
 
 use super::{ExactRefreshAssignmentSchedule, RefreshPlan, StagedRefreshStep};
-use crate::{ContinuousStructuralArtifacts, PreParamSource, ScalarSlot, SolveLayout, SolveProblem};
+use crate::{
+    ContinuousStructuralArtifacts, LinearOp, PreParamSource, ScalarSlot, SolveLayout, SolveProblem,
+};
 
 /// Solver coordinates an assignment-only refresh can write, grouped into contiguous ranges.
 pub struct DirectRefreshEffects {
@@ -290,6 +292,114 @@ impl SolveProblem {
             })
     }
 
+    /// ME-NUM-011 (SPEC_0044): the issued algebraic refresh is a function of parameter
+    /// values alone. It executes only exact assignment programs. Each reads
+    /// no time, state, seed or effect, and each solver value it reads was
+    /// assigned by an earlier program of the same refresh. It repeats
+    /// silently and reads no parameter slot that event bookkeeping or an
+    /// importer input writes. Two such refreshes, with no parameter binding
+    /// pending and no other parameter write in between, produce the same bits.
+    pub(crate) fn static_event_refresh(&self, structural: &ContinuousStructuralArtifacts) -> bool {
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.algebraic();
+        if self
+            .continuous
+            .reduced_chart_set
+            .charts
+            .iter()
+            .any(|chart| chart.plan.is_some())
+        {
+            return false;
+        }
+        let Ok(steps) = owners.staged_refresh_steps(plan, plan.stage_schedule(structural)) else {
+            return false;
+        };
+        let Some(written) = self.event_written_parameters() else {
+            return false;
+        };
+        let state_count = self.solve_layout.state_scalar_count();
+        let mut assigned = BTreeSet::new();
+        let Some(schedules) = steps
+            .iter()
+            .map(|step| match step {
+                StagedRefreshStep::Assignments(schedule) => Some(schedule.program_ids()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        for &id in schedules.into_iter().flatten() {
+            let assignment = owners.exact_assignment_program(id);
+            let admitted = assignment.and_then(|assignment| {
+                self.parameter_assignment(assignment, &assigned, &written, state_count)
+            });
+            let Some(targets) = admitted else {
+                return false;
+            };
+            assigned.extend(targets.iter().copied());
+        }
+        !assigned.is_empty()
+    }
+
+    /// The targets of one refresh assignment that `parameter_function`
+    /// admits as executed by backends (unread pure operations pruned), when
+    /// it assigns no state.
+    fn parameter_assignment<'a>(
+        &self,
+        assignment: &'a super::ExactRefreshAssignmentProgram,
+        assigned: &BTreeSet<usize>,
+        written: &BTreeSet<usize>,
+        state_count: usize,
+    ) -> Option<&'a [usize]> {
+        let targets = assignment.target_indices();
+        let held = assignment
+            .bind_source(&self.continuous.implicit_rhs)
+            .and_then(|bound| bound.final_scalar_program())
+            .is_ok_and(|block| {
+                block
+                    .programs()
+                    .iter()
+                    .all(|program| parameter_function(program, assigned, written))
+            });
+        (held && targets.iter().all(|&index| index >= state_count)).then_some(targets)
+    }
+
+    /// Parameter slots written by event entry, iteration and commit, or by an
+    /// importer input, or `None` when an event writes a slot no parameter
+    /// index names (runtime and post-commit assignments).
+    fn event_written_parameters(&self) -> Option<BTreeSet<usize>> {
+        let discrete = &self.discrete;
+        if !discrete.runtime_assignment_targets.is_empty()
+            || !discrete.post_commit_assignment_targets.is_empty()
+        {
+            return None;
+        }
+        let layout = &self.solve_layout;
+        let mut written = BTreeSet::new();
+        written.extend(&self.clocks.activation_parameter_indices);
+        written.extend(&self.events.condition_memory_parameter_indices);
+        written.extend(
+            layout
+                .pre_param_bindings
+                .iter()
+                .map(|binding| binding.dest_p_index),
+        );
+        written.extend(
+            layout.parameter_count..layout.parameter_count + layout.input_scalar_names.len(),
+        );
+        for target in &self.events.root_relation_memory_targets {
+            match target {
+                None => {}
+                Some(ScalarSlot::P { index, .. }) => {
+                    written.insert(*index);
+                }
+                Some(_) => return None,
+            }
+        }
+        Some(written)
+    }
+
     /// The first derivative stage has only held-parameter dependencies and its
     /// outputs survive every subsequent assignment and integrator state write.
     /// Valid inside one trial sequence before any event or history commit.
@@ -405,4 +515,66 @@ impl SolveLayout {
             matches!(binding.source, PreParamSource::P { index } if !targets.contains(&index))
         })
     }
+}
+
+/// One refresh program whose values follow from parameters alone: see
+/// `SolveProblem::static_event_refresh`. The scan is syntactic over every
+/// operation of the executed program, nested regions included.
+fn parameter_function(
+    program: &[LinearOp],
+    assigned: &BTreeSet<usize>,
+    written: &BTreeSet<usize>,
+) -> bool {
+    let mut y = BTreeSet::new();
+    crate::linear_op::program_effects::success_can_be_reused(program)
+        && parameter_reads_only(program, &mut y)
+        && y.is_subset(assigned)
+        && crate::program_parameter_indices(program)
+            .iter()
+            .all(|index| !written.contains(index))
+}
+
+/// Whether `program` reads nothing but parameters, registers and the solver
+/// values it adds to `y`: no time, seed, table, random or impure source.
+fn parameter_reads_only(program: &[LinearOp], y: &mut BTreeSet<usize>) -> bool {
+    program.iter().all(|op| match op {
+        LinearOp::LoadTime { .. }
+        | LinearOp::LoadSeed { .. }
+        | LinearOp::LoadIndexedSeed { .. }
+        | LinearOp::TableBounds { .. }
+        | LinearOp::TableLookup { .. }
+        | LinearOp::TableLookupSlope { .. }
+        | LinearOp::TableNextEvent { .. }
+        | LinearOp::RandomInitialState { .. }
+        | LinearOp::RandomResult { .. }
+        | LinearOp::RandomState { .. }
+        | LinearOp::ImpureRandomInit { .. }
+        | LinearOp::ImpureRandom { .. }
+        | LinearOp::ImpureRandomInteger { .. }
+        | LinearOp::PureCallObservation { .. } => false,
+        LinearOp::LoadY { index, .. } => {
+            y.insert(*index);
+            true
+        }
+        LinearOp::TensorLoad {
+            input: crate::TensorInputKind::Y,
+            input_start,
+            count,
+            ..
+        } => {
+            y.extend(*input_start..input_start.saturating_add(*count));
+            true
+        }
+        LinearOp::FunctionFold { program, .. }
+        | LinearOp::GuardedFunctionFold { program, .. }
+        | LinearOp::StoreOutputFunctionFold { program, .. } => program
+            .regions()
+            .all(|region| parameter_reads_only(region, y)),
+        LinearOp::FunctionConditional { program, .. } => {
+            program.arms.iter().all(|arm| {
+                parameter_reads_only(&arm.condition, y) && parameter_reads_only(&arm.result, y)
+            }) && parameter_reads_only(&program.fallback, y)
+        }
+        _ => true,
+    })
 }

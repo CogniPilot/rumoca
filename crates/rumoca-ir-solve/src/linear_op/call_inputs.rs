@@ -119,6 +119,133 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
     passed
 }
 
+/// One input range of a top-level pure call whose registers each hold one
+/// literal: the `Const` that last writes each register before the call, read
+/// by the call alone. A renderer may pass an immutable table of the values
+/// and emit none of the definitions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassedConstantInput {
+    /// Index of the call (`PureCall` or `PureCallDirectional`) in the program.
+    pub call: usize,
+    /// Index of the input in the call's `input_starts`.
+    pub input: usize,
+    /// The value of each register of the range, in order.
+    pub values: Vec<f64>,
+    /// The defining `Const` of each register of the range, in order.
+    pub definitions: Vec<usize>,
+}
+
+/// The inputs of the pure calls of a single scalar program whose every
+/// register is last written by its own `Const` before the call, when no
+/// other operation reads a register of the range from the first of those
+/// definitions until it is written again (nor another input of the same
+/// call). Inputs that [`passed_pure_call_inputs`] already passes are not
+/// repeated. Empty when an operation's reads cannot be validated.
+#[must_use]
+pub fn passed_constant_call_inputs(program: &[LinearOp]) -> Vec<PassedConstantInput> {
+    let Some(reads) = program
+        .iter()
+        .map(op_read_registers)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    let already: Vec<_> = passed_pure_call_inputs(program)
+        .into_iter()
+        .map(|input| (input.call, input.input))
+        .collect();
+    let mut passed = Vec::new();
+    for (call, op) in program.iter().enumerate() {
+        let (starts, types) = match op {
+            LinearOp::PureCall {
+                input_starts, site, ..
+            } => (input_starts, site.inputs()),
+            LinearOp::PureCallDirectional {
+                input_starts, site, ..
+            } => (input_starts, site.inputs()),
+            _ => continue,
+        };
+        let widths: Vec<_> = types.iter().map(|ty| ty.scalar_count() as usize).collect();
+        for (input, (&start, &count)) in starts.iter().zip(&widths).enumerate() {
+            if count == 0
+                || already.contains(&(call, input))
+                || overlaps_other_input(starts, &widths, input)
+            {
+                continue;
+            }
+            let Some((values, definitions)) = constant_definitions(program, call, start, count)
+            else {
+                continue;
+            };
+            if constant_read_elsewhere(program, &reads, call, start, &definitions) {
+                continue;
+            }
+            passed.push(PassedConstantInput {
+                call,
+                input,
+                values,
+                definitions,
+            });
+        }
+    }
+    passed
+}
+
+/// Per register of the range, the value and index of the `Const` that last
+/// writes it before `call`, when every last writer is such a `Const`.
+fn constant_definitions(
+    program: &[LinearOp],
+    call: usize,
+    start: Reg,
+    count: usize,
+) -> Option<(Vec<f64>, Vec<usize>)> {
+    let mut values = Vec::with_capacity(count);
+    let mut definitions = Vec::with_capacity(count);
+    for offset in 0..count {
+        let register = start.checked_add(Reg::try_from(offset).ok()?)?;
+        let last = program[..call]
+            .iter()
+            .rposition(|op| writes(op, register))?;
+        match program[last] {
+            LinearOp::Const { dst, value } if dst == register => {
+                values.push(value);
+                definitions.push(last);
+            }
+            _ => return None,
+        }
+    }
+    Some((values, definitions))
+}
+
+/// Whether any operation other than the call reads a register of the range
+/// while it holds the value of its own defining `Const`: from that definition
+/// until the register is written again.
+fn constant_read_elsewhere(
+    program: &[LinearOp],
+    reads: &[Vec<Reg>],
+    call: usize,
+    start: Reg,
+    definitions: &[usize],
+) -> bool {
+    definitions.iter().enumerate().any(|(offset, &defined_by)| {
+        let Some(register) = Reg::try_from(offset)
+            .ok()
+            .and_then(|offset| start.checked_add(offset))
+        else {
+            return true;
+        };
+        for (index, op) in program.iter().enumerate().skip(defined_by + 1) {
+            if index != call && reads[index].contains(&register) {
+                return true;
+            }
+            if writes(op, register) {
+                return false;
+            }
+        }
+        false
+    })
+}
+
 fn writes(op: &LinearOp, register: Reg) -> bool {
     op.dst_register()
         .is_some_and(|dst| register >= dst && ((register - dst) as usize) < op.dst_register_count())

@@ -69,6 +69,10 @@ the settled event, where event iteration has made `pre(x)` equal `x` (MLS
 after it; one reading the previous value of a variable those definitions
 assign is refused (`pre-of-causal-definition`); the sample period is a
 `constant` (seconds) named by the XSD-strict manifest `<Clock>` (§3.1.2).
+That `<Clock>` has no phase, so a source phase of `d` whole base periods is
+counted inside the block: the domain's protected Integer counter climbs from 0
+to `d + divisor - 1` and wraps to `d`, and the domain ticks when it equals `d`.
+Its range is literal, so GAL-028 proves it.
 
 **GAL-024.** The manifest LogicalData mapping (every interface variable and
 BlockMethod), not C naming, is the conformance surface (ch. 5); PC-only is

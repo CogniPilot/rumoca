@@ -299,70 +299,80 @@ fn builtin_flat_targets_still_render() {
     }
 }
 
-/// The built-in flat templates render neither `when` chains nor algorithm
-/// sections. They declare both unsupported, so a model carrying either is
-/// refused instead of being emitted without it (the emitted model would still
-/// compile, with different dynamics).
+/// A Modelica-source target prints `when` chains and algorithm sections as
+/// the source wrote them (MLS §8.3.5, §11.1), so the printed class keeps its
+/// event semantics and compiles again on its own.
 #[test]
-fn builtin_flat_targets_refuse_when_and_algorithms_they_cannot_render() {
-    let cases = [
-        (
-            "events",
-            "model FlatWhenFixture
+fn builtin_flat_targets_print_when_and_algorithms() {
+    let source = "model FlatEventFixture
   Real x(start = 1, fixed = true);
   Real v(start = 0, fixed = true);
+  Real y;
+  discrete Integer bounces(start = 0, fixed = true);
 equation
   der(x) = v;
   der(v) = -9.81;
   when x < 0 then
     reinit(v, -0.8*pre(v));
+    bounces = pre(bounces) + 1;
+  elsewhen time > 10 then
+    bounces = 0;
   end when;
-end FlatWhenFixture;
-",
-        ),
-        (
-            "algorithms",
-            "model FlatAlgorithmFixture
-  Real x(start = 1, fixed = true);
-  Real y;
-equation
-  der(x) = -x;
 algorithm
   y := 2*x;
-end FlatAlgorithmFixture;
-",
-        ),
-    ];
+end FlatEventFixture;
+";
     let dir = tempdir().expect("tempdir");
-    for (feature, source) in cases {
-        let model_file = dir.path().join(format!("{feature}.mo"));
-        fs::write(&model_file, source).expect("write model fixture");
-        for target in ["flat-modelica", "base-modelica"] {
-            let out_dir = dir.path().join(format!("{feature}-{target}"));
-            let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
-                .arg("compile")
-                .arg(&model_file)
-                .arg("--target")
-                .arg(target)
-                .arg("--output")
-                .arg(&out_dir)
-                .output()
-                .expect("run rumoca compile --target");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+    let model_file = dir.path().join("FlatEventFixture.mo");
+    fs::write(&model_file, source).expect("write model fixture");
+    for (target, file) in [
+        ("flat-modelica", "FlatEventFixture_flat.mo"),
+        ("base-modelica", "FlatEventFixture_base.mo"),
+    ] {
+        let out_dir = dir.path().join(target);
+        let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .arg("compile")
+            .arg(&model_file)
+            .arg("--target")
+            .arg(target)
+            .arg("--output")
+            .arg(&out_dir)
+            .output()
+            .expect("run rumoca compile --target");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "`{target}` must render:\n{stderr}");
+        let printed = fs::read_to_string(out_dir.join(file)).expect("printed model");
+        for expected in [
+            "when ",
+            "reinit(",
+            "elsewhen ",
+            "end when;",
+            "algorithm",
+            ":= ",
+        ] {
             assert!(
-                !output.status.success(),
-                "`{target}` must refuse a model with {feature} it cannot render:\n{stderr}"
-            );
-            assert!(
-                stderr.contains(&format!("unsupported-feature:{feature}")),
-                "`{target}` must refuse with unsupported-feature:{feature}:\n{stderr}"
-            );
-            assert!(
-                !rendered_any_file(&out_dir),
-                "`{target}` must not write a partial model:\n{stderr}"
+                printed.contains(expected),
+                "`{target}` output lacks `{expected}`:\n{printed}"
             );
         }
     }
+    let flat = dir.path().join("flat-modelica/FlatEventFixture_flat.mo");
+    let alone = dir.path().join("alone");
+    fs::create_dir(&alone).expect("alone dir");
+    fs::copy(&flat, alone.join("FlatEventFixture_flat.mo")).expect("copy printed class");
+    let recompiled = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .arg("compile")
+        .arg(alone.join("FlatEventFixture_flat.mo"))
+        .arg("--emit")
+        .arg("dae-json")
+        .output()
+        .expect("recompile the printed class");
+    let stderr = String::from_utf8_lossy(&recompiled.stderr);
+    assert!(
+        recompiled.status.success(),
+        "the printed class must compile on its own:\n{stderr}\n{}",
+        fs::read_to_string(&flat).unwrap_or_default()
+    );
 }
 
 fn rendered_any_file(dir: &Path) -> bool {
@@ -432,6 +442,9 @@ algorithm
     axis := axis + 1;
   end while;
   y := sum(terms);
+  for i in 1:(if x > 0 then 1 else 0) loop
+    y := y + first;
+  end for;
 end Square;
 
 model M
@@ -466,6 +479,7 @@ end M;
             && flat.contains("terms[axis] :=")
             && flat.contains("(first, , last) := Parts(x)")
             && flat.contains("end while;")
+            && flat.contains("then 1 else 0")
             && flat.contains("end Square;"),
         "the class must preserve the called function and its indexed assignment:\n{flat}"
     );

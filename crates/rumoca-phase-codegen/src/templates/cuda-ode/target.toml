@@ -18,9 +18,10 @@ exact_algebraic_assignments = true
 # Lanes print typed owners through the FMI C printers, and a refresh that
 # retains projection stages runs the shared ME projection kernel per lane.
 typed_owners = "c"
-# The operation kinds the C printers print on the device; a function holding
-# any other kind (a runtime tensor, a native body other than a fused
-# multiply-add) is refused at its call.
+# The operation kinds the C printers print on the device (SPEC_0048 TRP-042);
+# a function holding any other kind (a runtime tensor, a native body other
+# than a fused multiply-add or a PTX body) is refused at its call. A PTX body
+# is admitted only under nvptx-f32 device arithmetic with Binary32 calls.
 typed_operations = [
     "assigned_conditional", "assigned_state", "check_assertion", "check_finite",
     "constant", "load", "store", "unary", "binary", "compare", "convert",
@@ -31,7 +32,7 @@ typed_operations = [
     "project_element", "project_element_dynamic", "project_slice",
     "project_view", "select_element", "update_element", "update_slice",
     "update_view", "call", "call.state_arguments", "linear_solve",
-    "native.fused_multiply_add",
+    "native.fused_multiply_add", "native.ptx",
 ]
 # Parameter-only initialization renders as `<model>_init_params_batch`.
 parameter_initialization = true

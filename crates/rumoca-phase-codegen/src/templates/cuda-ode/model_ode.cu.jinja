@@ -265,12 +265,15 @@ typedef unsigned long long uint64_t;
 {%- set lane_functions = solve_blocks.lanes.functions %}
 {%- set has_functions = lane_functions.table.owners | length > 0 %}
 {{ real_extremum_prelude("cuda", has_functions or kernel_unit) }}
+{%- if has_functions and lane_functions.real_bits == 32 %}
+{{ real_extremum_prelude("cuda-f32", true) }}
+{%- endif %}
 {%- if has_functions %}
 // Typed pure functions the lane programs call (bodies with data-dependent
 // loops, which cannot be inlined into the scalar rows).
 // The shared projection kernel below carries its own bit-cast helper.
 #define rumoca_real64 rumoca_lane_real64
-{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_") }}
+{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_", lane_functions.real_bits) }}
 #undef rumoca_real64
 {%- endif %}
 {%- set name = model_name | default("model") | sanitize %}

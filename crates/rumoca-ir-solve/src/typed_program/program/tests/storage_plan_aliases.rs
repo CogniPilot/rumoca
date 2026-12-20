@@ -310,9 +310,10 @@ fn host_frames_isolate_only_edited_transitions_and_their_branch_arms() {
     .unwrap();
     let frames = |program: &TypedProgram| {
         program
-            .prepare_host_workspace(|ranges| {
-                Some(crate::workspace_ranges::fixture_first_fit(ranges))
-            })
+            .prepare_host_workspace(
+                |ranges| Some(crate::workspace_ranges::fixture_first_fit(ranges)),
+                0,
+            )
             .unwrap();
         let mut isolated = Vec::new();
         program
@@ -398,7 +399,10 @@ fn host_frames_visit_every_region_of_an_arm_chain() {
     })
     .unwrap();
     program
-        .prepare_host_workspace(|ranges| Some(crate::workspace_ranges::fixture_first_fit(ranges)))
+        .prepare_host_workspace(
+            |ranges| Some(crate::workspace_ranges::fixture_first_fit(ranges)),
+            0,
+        )
         .unwrap();
     let mut visited = Vec::new();
     program
@@ -411,4 +415,87 @@ fn host_frames_visit_every_region_of_an_arm_chain() {
     // The program, then the true region, two guards and two bodies, and
     // `otherwise`.
     assert_eq!(visited, [false; 7]);
+}
+
+/// `output = -(if flag then other else -input)`: operation 4 is the
+/// conditional, register 2 its consumed capture and register 4 its result.
+/// The true arm returns `other`, after negating it when `reads_capture`
+/// also has it load the capture.
+fn carried_conditional(reads_capture: bool) -> TypedProgram {
+    TypedProgram::construct(profile(), |builder| {
+        let input = slot(
+            builder,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            0,
+        )?;
+        let flag = builder.declare_slot(
+            SolveValueType::scalar(SolveScalarType::Boolean),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let output = slot(
+            builder,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            2,
+        )?;
+        let loaded = builder.load(input, span(3))?;
+        let test = builder.load(flag, span(4))?;
+        let negated = builder.unary(SolveUnaryOperator::Negate, loaded, span(5))?;
+        let other = builder.load(input, span(6))?;
+        let result = builder.conditional(
+            test,
+            &[negated, other],
+            vec![vector(3)],
+            span(7),
+            |arm, inputs, outputs| {
+                let value = if reads_capture {
+                    arm.load(inputs[0], span(8))?
+                } else {
+                    arm.load(inputs[1], span(8))?
+                };
+                let fresh = arm.unary(SolveUnaryOperator::Negate, value, span(9))?;
+                arm.store(outputs[0], fresh, span(10))
+            },
+            |arm, inputs, outputs| {
+                let value = arm.load(inputs[0], span(11))?;
+                arm.store(outputs[0], value, span(12))
+            },
+        )?[0];
+        let back = builder.unary(SolveUnaryOperator::Negate, result, span(13))?;
+        builder.store(output, back, span(14))
+    })
+    .unwrap()
+}
+
+/// SOLVE-C149: a result that one arm returns as its consumed capture, which
+/// no other arm loads, lives in the capture's cells; the returning arm's
+/// publication is marked as an input view.
+#[test]
+fn a_conditional_result_carries_a_capture_only_one_arm_reads() {
+    let program = carried_conditional(false);
+    let homes = program.storage_plan().aliases().registers();
+    assert_resolved(homes);
+    assert_eq!(homes[2], SolveRegisterHome::Own);
+    assert_eq!(homes[4], SolveRegisterHome::Register { register: 2 });
+    let SolveOperation::Conditional { otherwise, .. } = program.operations()[4].operation() else {
+        panic!("operation 4 is the conditional");
+    };
+    let publications = serde_json::to_value(otherwise.body().print_plan()).unwrap();
+    assert_eq!(
+        publications["tensor_publications"][0]["input_view"],
+        serde_json::Value::Bool(true),
+        "{publications}"
+    );
+}
+
+/// An arm that writes the result after loading the capture refuses the alias.
+#[test]
+fn a_conditional_result_keeps_its_cells_when_another_arm_reads_the_capture() {
+    let program = carried_conditional(true);
+    let homes = program.storage_plan().aliases().registers();
+    assert_resolved(homes);
+    assert_eq!(homes[4], SolveRegisterHome::Own);
 }
