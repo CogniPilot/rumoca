@@ -30,7 +30,7 @@ model CartPoleSwingUp "Learn to swing up from hanging down, then balance"
   output Real gate(start=0,fixed=true);
   CartPole plant(initialAngle=initialAngle,x(start=initialPosition),v(start=initialVelocity),
     force=max(-30,min(30,agentForce+appliedBump)));
-  PolicySearch.Learner learner(randomSeeds=randomSeeds,
+  Rumoca.ReinforcementLearning.CrossEntropy.Learner learner(randomSeeds=randomSeeds,
     ended=ended,reached=reached,score=score);
 protected
   Integer consumedRailHits(start=0,fixed=true);

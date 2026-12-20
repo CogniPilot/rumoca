@@ -1,0 +1,86 @@
+{% set factor = cooperative_factor -%}
+#if defined(__CUDACC__)
+namespace {{ name }}_cooperative_tables {
+{% for table in factor.tables -%}
+static __device__ const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
+{% endfor -%}
+}
+{% for phase in factor.phases -%}
+{{ device_qualifier(device) }} RMC_ALWAYS_INLINE bool {{ name }}_phase_{{ loop.index0 }}({{ real_type() }}* matrix, {{ real_type() }}* inverse, {{ real_type() }}* staged) {
+    using namespace {{ name }}_cooperative_tables;
+    (void)matrix;
+    (void)inverse;
+    (void)staged;
+{{ statements([phase.step], true, phase.parallel) }}
+    return true;
+}
+{% endfor -%}
+static __device__ bool {{ name }}_warp_phases({{ real_type() }}* matrix, {{ real_type() }}* inverse, {{ real_type() }}* staged) {
+    const unsigned lane = threadIdx.x;
+    (void)staged;
+    for (size_t k = lane; k < {{ factor.inverse_cells }}u; k += 32) inverse[k] = 0.0;
+{% if factor.staging_cells %}
+    for (size_t k = lane; k < {{ factor.staging_cells }}u; k += 32) staged[k] = 0.0;
+{% endif %}
+    __syncwarp();
+    bool accepted = true;
+{% for phase in factor.phases -%}
+    if (accepted) {
+        const bool holding = {% if not phase.parallel %}(lane != 0) || {% endif %}{{ name }}_phase_{{ loop.index0 }}(matrix, inverse, staged);
+        accepted = __all_sync(0xffffffffu, holding);
+        __syncwarp();
+    }
+{% endfor -%}
+    return accepted;
+}
+#if defined(RMC_CUDA_FACTOR_WORKER)
+static __device__ bool {{ name }}_warp_work(void* scratch) {
+    auto* matrix = static_cast<{{ real_type() }}*>(scratch);
+    auto* inverse = matrix + {{ factor.matrix_cells }}u;
+    return {{ name }}_warp_phases(matrix, inverse, inverse + {{ factor.inverse_cells }}u);
+}
+
+static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const void* const in[], void* const out[]) {
+    auto* matrix = static_cast<{{ real_type() }}*>(worker->scratch);
+    auto* inverse = matrix + {{ factor.matrix_cells }}u;
+    auto* source = static_cast<const {{ real_type() }}*>(in[0]);
+#pragma unroll 1
+    for (size_t k = 0; k < {{ factor.matrix_cells }}u; ++k) matrix[k] = source[k];
+    worker->run = {{ name }}_warp_work;
+    rmc_factor_exchange(worker);
+    if (!worker->accepted) return false;
+    if (out[0]) memcpy(out[0], matrix, {{ factor.matrix_cells }}u * sizeof(*matrix));
+    if (out[1]) memcpy(out[1], inverse, {{ factor.inverse_cells }}u * sizeof(*inverse));
+    if (out[2]) *static_cast<bool*>(out[2]) = true;
+    return true;
+}
+#endif
+// One block of 32 threads per world. All four batch ranges are disjoint.
+extern "C" __global__ void {{ name }}_warp_batch(const {{ real_type() }}* input, {{ real_type() }}* packed, {{ real_type() }}* reciprocal, bool* status, int worlds) {
+    const size_t world = blockIdx.x;
+    const unsigned lane = threadIdx.x;
+    if (blockDim.x != 32 || blockDim.y != 1 || blockDim.z != 1 || gridDim.y != 1 || gridDim.z != 1 || worlds <= 0 || world >= (size_t)worlds) return;
+    const auto* input_world = input + world * {{ factor.matrix_cells }}u;
+    auto* packed_world = packed + world * {{ factor.matrix_cells }}u;
+    auto* reciprocal_world = reciprocal + world * {{ factor.inverse_cells }}u;
+    __shared__ {{ real_type() }} matrix[{{ factor.matrix_cells }}];
+    __shared__ {{ real_type() }} inverse[{{ factor.inverse_cells }}];
+{% if factor.staging_cells %}
+    __shared__ {{ real_type() }} staged[{{ factor.staging_cells }}];
+{% else %}
+    {{ real_type() }}* staged = nullptr;
+{% endif %}
+    for (size_t k = lane; k < {{ factor.matrix_cells }}u; k += 32) matrix[k] = input_world[k];
+    if (!{{ name }}_warp_phases(matrix, inverse, staged)) {
+        if (lane == 0) {
+            const void* in[] = { input_world };
+            void* out[] = { packed_world, reciprocal_world, status + world };
+            {{ name }}(in, out, true);
+        }
+        return;
+    }
+    for (size_t k = lane; k < {{ factor.matrix_cells }}u; k += 32) packed_world[k] = matrix[k];
+    for (size_t k = lane; k < {{ factor.inverse_cells }}u; k += 32) reciprocal_world[k] = inverse[k];
+    if (lane == 0) status[world] = true;
+}
+#endif

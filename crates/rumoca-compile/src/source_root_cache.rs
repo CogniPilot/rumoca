@@ -384,10 +384,11 @@ fn usable_cache_dir(cache_dir: Option<PathBuf>) -> Option<PathBuf> {
 fn load_source_root_documents_from_artifact_cache(
     files: Vec<HashedSourceRootFile<Vec<u8>>>,
     cache_dir: Option<&Path>,
+    write_misses: bool,
 ) -> Result<(Vec<ParsedSourceDocument>, bool)> {
     let docs = files
         .into_par_iter()
-        .map(|file| parse_file_from_hashed_source(file, cache_dir))
+        .map(|file| parse_file_from_hashed_source(file, cache_dir, write_misses))
         .collect::<Result<Vec<_>>>()?;
     let all_hits = docs
         .iter()
@@ -401,6 +402,21 @@ fn load_source_root_documents_from_artifact_cache(
 pub fn parse_source_root_with_cache_in(
     path: &Path,
     cache_dir: Option<&Path>,
+) -> Result<ParsedSourceRoot> {
+    parse_source_root_with_artifacts(path, cache_dir, true)
+}
+
+/// Load the full root for a strict compile whose checked selection will
+/// publish the parsed artifacts it used.
+pub fn parse_source_root_for_selection(path: &Path) -> Result<ParsedSourceRoot> {
+    let cache_dir = resolve_source_root_cache_dir();
+    parse_source_root_with_artifacts(path, cache_dir.as_deref(), false)
+}
+
+fn parse_source_root_with_artifacts(
+    path: &Path,
+    cache_dir: Option<&Path>,
+    write_misses: bool,
 ) -> Result<ParsedSourceRoot> {
     let total_started = Instant::now();
     let mut timing = SourceRootCacheTiming::default();
@@ -420,6 +436,7 @@ pub fn parse_source_root_with_cache_in(
     let (docs, all_hits) = load_source_root_documents_from_artifact_cache(
         input_hash.files,
         parsed_artifact_cache_dir.as_deref(),
+        write_misses,
     )
     .with_context(|| format!("parse source-root files under {}", path.display()))?;
     let load_ms = elapsed_ms(load_started);
@@ -448,7 +465,7 @@ pub fn parse_source_root_with_cache_in(
             files.len()
         },
     );
-    if cache_status == SourceRootCacheStatus::Miss {
+    if cache_status == SourceRootCacheStatus::Miss && write_misses {
         let prune_root = cache_dir.map(cache_prune_root_for_source_root_cache);
         crate::cache::maybe_prune_cache_after_write(prune_root.as_deref());
     }
@@ -573,7 +590,7 @@ mod tests {
         fs::write(&path, "model Probe Real after; end Probe;").unwrap();
         assert!(inventory.files[0].read_verified().is_err());
         let (parsed, _) =
-            load_source_root_documents_from_artifact_cache(snapshot.files, None).unwrap();
+            load_source_root_documents_from_artifact_cache(snapshot.files, None, false).unwrap();
         assert_eq!(parsed[0].source(), "model Probe Real before; end Probe;");
         let class = &parsed[0].definition().classes["Probe"];
         assert!(class.components.contains_key("before"));

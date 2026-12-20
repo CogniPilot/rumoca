@@ -25,6 +25,33 @@ pub enum Value {
 }
 
 impl Value {
+    /// The literal expression of this value at `span`; `None` for an
+    /// enumeration or record value, which has no literal form.
+    pub fn to_expression(&self, span: rumoca_core::Span) -> Option<rumoca_core::Expression> {
+        use rumoca_core::{ArrayConstructor, Expression, Literal};
+        let literal = match self {
+            Self::Real(value) => Literal::Real(*value),
+            Self::Integer(value) => Literal::Integer(*value),
+            Self::Bool(value) => Literal::Boolean(*value),
+            Self::String(value) => Literal::String(value.clone()),
+            Self::Array(elements) => {
+                return Some(Expression::Array {
+                    elements: elements
+                        .iter()
+                        .map(|element| element.to_expression(span))
+                        .collect::<Option<_>>()?,
+                    kind: ArrayConstructor::Array,
+                    span,
+                });
+            }
+            Self::Enum(..) | Self::Record(_) => return None,
+        };
+        Some(Expression::Literal {
+            value: literal,
+            span,
+        })
+    }
+
     /// Try to get this value as a Real.
     pub fn as_real(&self) -> Option<f64> {
         match self {

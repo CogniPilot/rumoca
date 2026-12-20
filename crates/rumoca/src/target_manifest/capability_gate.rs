@@ -95,10 +95,11 @@ fn validate_requirements(
             let initializes_lanes = lane_validation::initializes_lanes(manifest);
             let casadi = manifest.ir == TargetTemplateIr::Solve
                 && manifest.name.as_deref() == Some("casadi-ode");
+            let call_arithmetic = manifest.call_arithmetic();
             // Only the lane kernels print typed calls in the selected call
             // arithmetic; another Solve export would silently drop it.
             if !initializes_lanes
-                && manifest.call_arithmetic() != rumoca_ir_solve::SolveArithmeticProfile::BINARY64
+                && call_arithmetic != rumoca_ir_solve::SolveArithmeticProfile::BINARY64
             {
                 anyhow::bail!(
                     "unsupported-feature:call_precision: this Solve target renders typed calls in Binary64 only"
@@ -117,7 +118,7 @@ fn validate_requirements(
                     rumoca_sim::lower_correlated_for_simulation_with_call_arithmetic(
                         &result.dae,
                         &options,
-                        manifest.call_arithmetic(),
+                        call_arithmetic,
                     )
                 } else {
                     rumoca_sim::lower_correlated_for_lanes(&result.dae, &options, lanes)
@@ -136,12 +137,26 @@ fn validate_requirements(
                         builtin_name == Some("casadi-ode"),
                     )?
                 };
-                let renderer = crate::compiler::solve_model::build_solve_model_template_renderer(
-                    std::sync::Arc::new(model.clone()),
-                    manifest
-                        .reads(TargetStage::Dae)
-                        .then(|| lowered.prepared_dae()),
-                )?;
+                let target = manifest
+                    .specialization
+                    .as_ref()
+                    .filter(|_| manifest.cuda_packed_calls);
+                let renderer = if manifest.reads(TargetStage::Dae) {
+                    crate::compiler::solve_model::build_solve_model_template_renderer(
+                        std::sync::Arc::new(model.clone()),
+                        Some(lowered.prepared_dae()),
+                        initializes_lanes,
+                        target,
+                    )?
+                } else {
+                    crate::compiler::solve_model::build_solve_model_template_renderer(
+                        std::sync::Arc::new(lowered.into_model()),
+                        None,
+                        initializes_lanes,
+                        target,
+                    )?
+                }
+                .with_source_map(result.dae.source_map());
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     require_scalar_derivatives(&renderer)?;
                 }

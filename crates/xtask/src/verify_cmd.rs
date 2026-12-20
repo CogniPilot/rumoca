@@ -596,6 +596,8 @@ pub(crate) enum VerifyCommand {
         config: std::path::PathBuf,
         output: std::path::PathBuf,
     },
+    /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
+    MicroduckCuda(crate::benchmark_cmd::microduck_cuda::MicroduckCudaArgs),
     /// Architecture-hardening gates (env-var registry, file-size, layering)
     Architecture,
     /// Rust formatting, traversal policy, and clippy
@@ -825,6 +827,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
             crate::benchmark_cmd::neural::run(&config, &output)
         }
         VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
+        VerifyCommand::MicroduckCuda(args) => crate::benchmark_cmd::microduck_cuda::run(root, args),
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),

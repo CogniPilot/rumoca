@@ -41,23 +41,55 @@ package Integration "Discrete updates for mechanical systems"
     input Boolean solveAccelerationFirst = false;
     output Real velocityNext[size(velocity,1)];
   protected
-    Real effectiveMass[size(packedMass,1)];
     Real increment[size(velocity,1)];
     Boolean solved;
-    Integer diagonal;
   algorithm
-    assert(step > 0, "dampedTreeVelocity requires a positive step");
-    effectiveMass := packedMass;
-    for i in 1:size(velocity,1) loop
-      assert(damping[i] >= 0, "dampedTreeVelocity requires nonnegative joint damping");
-      diagonal := rowStart[i+1]-1;
-      effectiveMass[diagonal] := effectiveMass[diagonal]+step*damping[i];
-    end for;
-    (increment,solved) := TreeInertia.solve(effectiveMass,
-      if solveAccelerationFirst then force else step*force,rowStart,column);
+    (increment,solved) := packedVelocityIncrement(packedMass,rowStart,column,
+      if solveAccelerationFirst then force else step*force,damping,step);
     velocityNext := if solved then velocity + (if solveAccelerationFirst then step*increment else increment)
       else dampedVelocity(mass,velocity,force,damping,step,solveAccelerationFirst);
   end dampedTreeVelocity;
+
+  function packedDampedVelocity "Advance velocities using only the packed generalized inertia"
+    input Real packedMass[:];
+    input Real velocity[:];
+    input Integer rowStart[size(velocity,1)+1];
+    input Integer column[size(packedMass,1)];
+    input Real force[size(velocity,1)];
+    input Real damping[size(velocity,1)];
+    input Real step(unit="s");
+    output Real velocityNext[size(velocity,1)];
+  protected
+    Real increment[size(velocity,1)];
+    Boolean solved;
+  algorithm
+    (increment,solved) := packedVelocityIncrement(packedMass,rowStart,column,step*force,damping,step);
+    assert(solved, "packedDampedVelocity requires positive-definite effective inertia");
+    velocityNext := velocity+increment;
+  end packedDampedVelocity;
+
+  function packedVelocityIncrement "Solve with the diagonal damping added to the packed inertia"
+    input Real packedMass[:];
+    input Integer rowStart[:];
+    input Integer column[size(packedMass,1)];
+    input Real rightHandSide[size(rowStart,1)-1];
+    input Real damping[size(rightHandSide,1)];
+    input Real step(unit="s");
+    output Real increment[size(rightHandSide,1)];
+    output Boolean solved;
+  protected
+    Real effectiveMass[size(packedMass,1)];
+    Integer diagonal;
+  algorithm
+    assert(step > 0, "Damped integration requires a positive step");
+    effectiveMass := packedMass;
+    for i in 1:size(damping,1) loop
+      assert(damping[i] >= 0, "Damped integration requires nonnegative joint damping");
+      diagonal := rowStart[i+1]-1;
+      effectiveMass[diagonal] := effectiveMass[diagonal]+step*damping[i];
+    end for;
+    (increment,solved) := TreeInertia.solve(effectiveMass,rightHandSide,rowStart,column);
+  end packedVelocityIncrement;
 
   partial function VelocityStep "Advance generalized velocities for a supplied mechanical state"
     input Integer dofs;

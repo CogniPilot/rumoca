@@ -73,15 +73,26 @@ impl ScalarProgramBlock {
     ///
     /// A nonempty load map names rebased scalar reads. Flush before those
     /// reads because their targets are supplied at execution time.
+    ///
+    /// `ops` is the program at `index` as the executor numbers its registers:
+    /// the same operations in the same order, whose held values name those
+    /// registers.
     pub fn deferred_assignment_stores(
         &self,
         index: usize,
+        ops: &[LinearOp],
         load_slots: &[Option<usize>],
         group_width: NonZeroUsize,
         max_range: usize,
     ) -> Option<DeferredStores> {
-        let ops = self.program(index)?;
-        if !load_slots.is_empty() && load_slots.len() != ops.len() {
+        let issued = self.program(index)?;
+        if ops.len() != issued.len()
+            || ops
+                .iter()
+                .zip(issued)
+                .any(|(op, issued)| op.kind_name() != issued.kind_name())
+            || (!load_slots.is_empty() && load_slots.len() != ops.len())
+        {
             return None;
         }
         let mut remaining = self

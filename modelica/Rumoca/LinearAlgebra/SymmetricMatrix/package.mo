@@ -4,6 +4,20 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
   // {a11, a12, ..., a1n, a22, ..., a2n, ..., ann}. Plain arrays and plain size-generic functions (no operator records,
   // no per-size copies), so they work as connector members, including flows (component-wise sums).
 
+  operator record Packed "A symmetric matrix with vector multiplication"
+    parameter Integer n(min=0) "Matrix dimension";
+    Real entries[div(n*(n+1),2)] "Packed upper triangle in row order";
+
+    encapsulated operator function '*'
+      import Rumoca.LinearAlgebra.SymmetricMatrix;
+      input SymmetricMatrix.Packed matrix;
+      input Real vector[matrix.n];
+      output Real result[matrix.n];
+    algorithm
+      result := SymmetricMatrix.mulVec(matrix.entries,vector);
+    end '*';
+  end Packed;
+
   function packedSize "Number of packed entries of a symmetric n x n matrix"
     input Integer n;
     output Integer m;
@@ -58,12 +72,18 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     output Real y[size(x, 1)];
   protected
     Integer n = size(x, 1);
+    Integer k;
   algorithm
     assert(size(p, 1) == div(n * (n + 1), 2), "SymmetricMatrix: packed length does not match n");
     y := zeros(n);
+    k := 0;
     for i in 1:n loop
-      for j in 1:n loop
-        y[i] := y[i] + p[index(i, j, n)] * x[j];
+      for j in i:n loop
+        k := k + 1;
+        y[i] := y[i] + p[k] * x[j];
+        if j > i then
+          y[j] := y[j] + p[k] * x[i];
+        end if;
       end for;
     end for;
   end mulVec;

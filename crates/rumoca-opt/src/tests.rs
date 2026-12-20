@@ -102,6 +102,25 @@ fn forward_and_reverse_rhs_mse_gradients_agree() {
 }
 
 #[test]
+fn reverse_rhs_mse_gradient_matches_the_modelica_ppo_loss() {
+    let source = include_str!("../../../examples/benchmarks/microduck_training/Ppo.mo");
+    let result = Compiler::new()
+        .model("Ppo.LossSlope")
+        .compile_str(source, "Ppo.mo")
+        .expect("the PPO loss should compile");
+    let model = DifferentiableModel::from_dae_default(&result.dae, &SimOptions::default())
+        .expect("the PPO loss should prepare for optimization");
+    let trainables = TrainableSet::by_names(&model, &["logProbability"]).expect("log probability");
+    let objective = RhsMseObjective::new(0.0, vec![0.0]);
+    let reverse =
+        rhs_mse_value_and_gradient(&model, &objective, &trainables, GradientMode::Reverse)
+            .expect("the PPO loss should support reverse AD");
+    assert_eq!(reverse.strategy, GradientStrategy::ReverseVjp);
+    assert!((reverse.loss - 2.42).abs() < 1.0e-12);
+    assert!((reverse.gradients[0] - 4.84).abs() < 1.0e-12);
+}
+
+#[test]
 fn forward_gradient_keeps_artifacts_when_simulation_mode_is_rk_like() {
     let options = SimOptions {
         solver_mode: SimSolverMode::RkLike,

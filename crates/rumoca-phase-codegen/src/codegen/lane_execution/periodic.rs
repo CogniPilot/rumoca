@@ -15,6 +15,7 @@ pub(super) fn value(
         return Ok(Value::from(()));
     }
     let clock = prepare_parameter_clock(problem, true).map_err(|reason| refuse(FEATURE, reason))?;
+    let history_copies = clock.disjoint_history_copies();
     let mut rollback_count = 0;
     let assignments = clock
         .assignments
@@ -41,6 +42,7 @@ pub(super) fn value(
         schedule => super::super::solve_lazy::clock_render_schedule(clock.schedule),
         assignments => assignments,
         rollback_count => rollback_count,
+        history_copies => Value::from_serialize(history_copies),
         pre_bindings => Value::from_serialize(clock.pre_bindings),
     })
 }

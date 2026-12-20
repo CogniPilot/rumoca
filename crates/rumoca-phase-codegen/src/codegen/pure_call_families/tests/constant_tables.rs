@@ -70,12 +70,16 @@ fn render(table: &solve::SolvePureCallTable) -> String {
 
 /// The host frame plan places arrays under the target's budget (SOLVE-C152).
 fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u64) -> String {
-    let families = PureCallFamilies::new_for_forms(table, true, bytes).unwrap();
+    render_for_target(table, bytes, false)
+}
+
+fn render_for_target(table: &solve::SolvePureCallTable, bytes: u64, device: bool) -> String {
+    let families = PureCallFamilies::new_for_forms(table, true, bytes, None).unwrap();
     let mut environment = super::super::super::create_environment();
     environment
         .add_template(
             "constant_tables",
-            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table, workspace=true) }}"#,
+            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table, device=device, workspace=true) }}"#,
         )
         .unwrap();
     environment
@@ -83,8 +87,58 @@ fn render_with_budget(table: &solve::SolvePureCallTable, bytes: u64) -> String {
         .unwrap()
         .render(minijinja::context! {
             table => families.owners_value(),
+            device => device,
         })
         .unwrap()
+}
+
+#[test]
+fn a_device_literal_table_uses_one_shared_read_only_array() {
+    let source = render_for_target(&lookup_table(false, false), 0, true);
+    assert!(
+        source.contains("static __device__ const double"),
+        "{source}"
+    );
+    assert!(source.contains("const auto& r"), "{source}");
+    assert!(source.contains("-0x0.0000000000000p-1022"), "{source}");
+    assert!(!source.contains("rumoca_real64(UINT64_C(9223372036854775808))"));
+    let mutable = render_for_target(&lookup_table(true, false), 0, true);
+    assert!(!mutable.contains("static __device__ const double"));
+}
+
+#[test]
+fn a_literal_aggregate_can_be_returned_from_the_device_table() {
+    let profile = profile();
+    let table = solve::SolvePureCallTable::construct(profile, |table| {
+        let ty = solve::SolveValueType::tensor(solve::SolveScalarType::integer(profile), vec![64])
+            .unwrap();
+        table.add_owner(
+            identity(1908),
+            vec![],
+            vec![solve::SolvePureCallOutput::result(ty)],
+            span(1908),
+            |builder, _, outputs| {
+                let elements = (0..64)
+                    .map(|value| {
+                        builder.constant(
+                            solve::SolveValue::integer(profile, value).unwrap(),
+                            span(1908),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = builder.construct_aggregate(&elements, vec![64], span(1908))?;
+                builder.store(outputs[0], result, span(1908))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let source = render_for_target(&table, 0, true);
+    assert!(
+        source.contains("static __device__ const int64_t"),
+        "{source}"
+    );
+    assert!(source.contains("if (out[0]) rmc_device_copy("), "{source}");
 }
 
 #[test]

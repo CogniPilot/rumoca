@@ -1078,3 +1078,67 @@ fn a_dependent_flag_is_refused_next_to_its_owners_conflicts() {
         }
     }
 }
+
+/// `compile --list-experiments` lists the classes meant to be run, scoped to
+/// `--model`, without compiling anything.
+#[test]
+fn compile_lists_the_experiment_classes_of_a_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("Lib");
+    std::fs::create_dir(&library).unwrap();
+    std::fs::write(
+        library.join("package.mo"),
+        r#"package Lib
+  model Part
+    Real x;
+  equation
+    x = undefinedName;
+  end Part;
+  package Examples
+    model Run
+      Part p;
+      annotation(experiment(StopTime = 1));
+    end Run;
+  end Examples;
+  model Top
+    Real y(start = 1);
+  equation
+    der(y) = -y;
+    annotation(experiment(StopTime = 2));
+  end Top;
+end Lib;
+"#,
+    )
+    .unwrap();
+    let file = library.join("package.mo").to_string_lossy().to_string();
+    let root = dir.path().to_string_lossy().to_string();
+    let list = |model: Option<&str>| {
+        let mut compiler = Compiler::new().source_roots(std::slice::from_ref(&root));
+        if let Some(model) = model {
+            compiler = compiler.model(model);
+        }
+        compiler.experiment_models_file(&file).unwrap()
+    };
+    assert_eq!(list(None), vec!["Lib.Examples.Run", "Lib.Top"]);
+    assert_eq!(list(Some("Lib.Examples")), vec!["Lib.Examples.Run"]);
+    assert!(list(Some("Lib.Exam")).is_empty(), "a scope is a whole name");
+
+    let cli = Cli::try_parse_from([
+        "rumoca",
+        "compile",
+        &file,
+        "--source-root",
+        &root,
+        "--model",
+        "Lib",
+        "--list-experiments",
+    ])
+    .expect("parse compile --list-experiments");
+    match cli.command {
+        Commands::Compile(args) => {
+            assert!(args.list_experiments);
+            run_compile(args).expect("listing compiles nothing, so Part's error is not reached");
+        }
+        other => panic!("expected compile command, got {other:?}"),
+    }
+}

@@ -50,7 +50,6 @@ const roots = JSON.parse(await readFile(path.join(root,
 assert.deepEqual(roots.roots.map(root => root.key).sort(), [
   "examples/reinforcement_learning/NeuralNetwork.mo",
   "examples/reinforcement_learning/cartpole/CartPole.mo",
-  "examples/reinforcement_learning/cartpole/PolicySearch.mo",
   "modelica/Rumoca",
   "target/cmm/CMM-a642c381",
   "target/msl/ModelicaStandardLibrary-4.1.0",

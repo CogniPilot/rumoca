@@ -1,3 +1,5 @@
+{%- from "fmi-c-kernel.jinja" import device_qualifier -%}
+{%- from "cuda-device-support.cu.jinja" import packed_arithmetic as cuda_packed_arithmetic -%}
 {%- macro index(expr) -%}
 {% set value = expr.value -%}
 {% if expr.kind in ["literal", "local"] -%}
@@ -25,6 +27,10 @@ rumoca_real32(UINT32_C({{ value }}))
 {{ value }}
 {%- elif expr.kind == "read" -%}
 {{ value[0] }}[{{ index(value[1]) }}]
+{%- elif expr.kind == "negate" -%}
+(-{{ real(value) }})
+{%- elif device|default(false) -%}
+RMC_PACKED_{{ value[0]|upper }}({{ real(value[1]) }}, {{ real(value[2]) }})
 {%- else -%}
 ({{ real(value[1]) }} {{ {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[value[0]] }} {{ real(value[2]) }})
 {%- endif -%}
@@ -39,11 +45,11 @@ rumoca_real32(UINT32_C({{ value }}))
 {%- endif -%}
 {%- endmacro -%}
 
-{%- macro statements(steps, top=false, lanes=none) -%}
+{%- macro statements(steps, warp_worker=false, distributed=false) -%}
 {% for step in steps -%}
 {% if step.kind == "scope" -%}
 {
-{{ statements(step.body, lanes=lanes) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "let_index" -%}
 size_t {{ step.name }} = {{ index(step.value) }};
@@ -53,30 +59,7 @@ size_t {{ step.name }} = {{ index(step.value) }};
 {{ step.name }} = {{ real(step.value) }};
 {% elif step.kind == "store" -%}
 {{ step.buffer }}[{{ index(step.index) }}] = {{ real(step.value) }};
-{% elif step.kind == "range" and step.independent and top and plan.status_output is not none -%}
-#if defined(RMC_SPMD_LANES)
-/* EXPERIMENT (SPMD tile): the checked independent passes run on the
-   world's lanes; a lane that reaches a rejected path reruns the program in
-   serial order. */
-if (rmc_distribute) {
-bool rmc_lane_rejected = false;
-rmc_lane_sync(rmc_lane_mask());
-for (size_t {{ step.name }} = {{ index(step.first) }} + {{ step.stride }} * rmc_spmd_rank(); {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }} * RMC_SPMD_LANES) {
-{{ statements(step.body, lanes="rmc_lanes_" ~ loop.index) }}
-}
-rmc_lanes_{{ loop.index }}:
-rmc_lane_rejected = rmc_lane_any(rmc_lane_mask(), rmc_lane_rejected);
-rmc_lane_sync(rmc_lane_mask());
-if (rmc_lane_rejected) {
-rmc_distribute = false;
-goto rmc_serial;
-}
-} else
-#endif
-{
-{{ statements([step], lanes=lanes) }}
-}
-{% elif step.kind == "range" and step.staged|default(false) -%}
+{% elif step.kind == "range" and step.staged|default(false) and not warp_worker -%}
 {% set block = "rmc_block_" ~ step.name -%}
 {% set stored = step.body|last -%}
 {
@@ -89,66 +72,67 @@ for (; {{ block }} + 8 * {{ step.stride }} <= {{ index(step.end) }}; {{ block }}
 size_t {{ block }}_cells[8];
 for (size_t rmc_pass = 0; rmc_pass < 8; ++rmc_pass) {
 size_t {{ step.name }} = {{ block }} + rmc_pass * {{ step.stride }};
-{{ statements(step.body[:-1], lanes=lanes) }}
+{{ statements(step.body[:-1]) }}
 {{ block }}_values[rmc_pass] = {{ real(stored.value) }};
 {{ block }}_cells[rmc_pass] = {{ index(stored.index) }};
 }
 for (size_t rmc_pass = 0; rmc_pass < 8; ++rmc_pass) {{ stored.buffer }}[{{ block }}_cells[rmc_pass]] = {{ block }}_values[rmc_pass];
 }
 for (size_t {{ step.name }} = {{ block }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
-{{ statements(step.body, lanes=lanes) }}
+{{ statements(step.body, warp_worker) }}
 }
 }
 {% elif step.kind == "range" -%}
-{% if step.independent -%}
+{% if step.independent and not device|default(false) -%}
 #if defined(__clang__)
 #pragma clang loop vectorize(assume_safety)
 #elif defined(__GNUC__)
 #pragma GCC ivdep
 #endif
 {% endif -%}
-{% if step.reverse -%}
+{% if distributed -%}
+for (size_t {{ step.name }} = {{ index(step.first) }} + threadIdx.x * {{ step.stride }};
+     {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += 32 * {{ step.stride }}) {
+{% elif step.reverse -%}
 for (size_t {{ step.name }} = {{ index(step.end) }}; {{ step.name }} > {{ index(step.first) }};) {
 {{ step.name }} -= {{ step.stride }};
 {% else -%}
 for (size_t {{ step.name }} = {{ index(step.first) }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
 {% endif -%}
-{{ statements(step.body, lanes=lanes) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "if" -%}
 if ({{ predicate(step.test) }}) {
-{{ statements(step.body, lanes=lanes) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "if_index_less" -%}
 if ({{ index(step.left) }} < {{ index(step.right) }}) {
-{{ statements(step.body, lanes=lanes) }}
+{{ statements(step.body, warp_worker) }}
 } else {
-{{ statements(step.otherwise, lanes=lanes) }}
-}
-{% elif step.kind == "require" and lanes is not none -%}
-if (!{{ predicate(step.test) }}) {
-rmc_lane_rejected = true;
-goto {{ lanes }};
+{{ statements(step.otherwise, warp_worker) }}
 }
 {% elif step.kind == "require" -%}
 if (!{{ predicate(step.test) }}) {
+{% if warp_worker -%}
+return false;
+{% else -%}
 {{ statements(step.rejected) }}
 accepted = false;
 goto publish;
+{% endif -%}
 }
 {% endif -%}
 {% endfor -%}
 {%- endmacro %}
-{#- The ordinary storage of a buffer; `initialize` adds its initial
-    contents (a tile-placed buffer is initialized after its declaration). -#}
+{#- The storage of a buffer; `initialize` adds its initial contents. -#}
 {%- macro declaration(buffer, bytes, initialize) -%}
 {% if buffer.output is none and buffer.input is none -%}
 {{ real_type() }} {{ buffer.name }}[{{ buffer.length }}]{% if initialize %} = {0.0}{% endif %};
 {%- elif buffer.output is none -%}
-const {{ real_type() }}* {{ buffer.name }} = in[{{ buffer.input }}];
+const {{ real_type() }}* {{ buffer.name }} = (const {{ real_type() }}*)in[{{ buffer.input }}];
 {%- elif buffer.output == 0 and buffer.input is not none -%}
 {{ real_type() }} {{ buffer.name }}_local[{{ buffer.length }}];
-    {{ real_type() }}* {{ buffer.name }} = private_result && out[0] ? out[0] : {{ buffer.name }}_local;
+    {{ real_type() }}* {{ buffer.name }} = private_result && out[0] ? ({{ real_type() }}*)out[0] : {{ buffer.name }}_local;
 {%- if initialize %}
     memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
 {%- endif %}
@@ -161,56 +145,36 @@ const {{ real_type() }}* {{ buffer.name }} = in[{{ buffer.input }}];
 {%- endif %}
 {%- endif %}
 {%- endmacro %}
+{% if not device|default(false) -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize ("fp-contract=off")
 #endif
-static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out[], bool private_result) {
+{% endif -%}
+{% if device|default(false) -%}
+{{ cuda_packed_arithmetic(plan.real_format) }}
+{% endif -%}
+{{ device_qualifier(device|default(false)) }} RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out[], bool private_result) {
+{% if not device|default(false) -%}
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
+{% endif -%}
+    (void)private_result;
     if (!({% for buffer in plan.buffers if buffer.output is not none %}out[{{ buffer.output }}] || {% endfor %}{% if plan.status_output is not none %}out[{{ plan.status_output }}]{% else %}false{% endif %})) return;
     {% for table in plan.tables -%}
     static const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
     {% endfor -%}
     {% for buffer in plan.buffers -%}
     {% set bytes = buffer.length ~ "*sizeof(" ~ real_type() ~ ")" -%}
-    {% if buffer.name in plan.tile|default([]) -%}
-    {#- SOLVE-C153: a runtime that provides tile storage holds the buffer
-        there; any other keeps the buffer's ordinary declaration. -#}
-#if defined(RMC_TILE_ARRAY)
-    RMC_TILE_ARRAY({{ real_type() }}, {{ buffer.name }}, {{ buffer.length }});
-#else
-    {{ declaration(buffer, bytes, false) }}
-#endif
-    {% if buffer.input is none -%}
-    memset({{ buffer.name }}, 0, {{ bytes }});
-    {% else -%}
-    memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
-    {% endif -%}
-    {% else -%}
     {{ declaration(buffer, bytes, true) }}
-    {% endif -%}
     {% endfor -%}
     {% if plan.status_output is not none -%}
     bool accepted = true;
-#if defined(RMC_SPMD_LANES)
-    bool rmc_distribute = !rmc_spmd_inside[rmc_spmd_group()]{% for buffer in plan.buffers if buffer.output is not none or buffer.input is none %} && rmc_spmd_shared({{ buffer.name }}){% endfor %}{% for buffer in plan.buffers if buffer.output == 0 and buffer.input is not none %} && (const void*){{ buffer.name }} != in[{{ buffer.input }}]{% endfor %};
-    if (false) {
-rmc_serial:
-        {% for buffer in plan.buffers -%}
-        {% set bytes = buffer.length ~ "*sizeof(" ~ real_type() ~ ")" -%}
-        {% if buffer.input is none -%}
-        memset({{ buffer.name }}, 0, {{ bytes }});
-        {% elif buffer.output is not none -%}
-        memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
-        {% endif -%}
-        {% endfor -%}
-        accepted = true;
-    }
-#endif
     {% endif -%}
-    {{ statements(plan.body, top=true) }}
+    {
+    {{ statements(plan.body) }}
+    }
     {% if plan.status_output is not none -%}
     publish:
     {% endif -%}
@@ -227,6 +191,17 @@ rmc_serial:
     if (out[{{ plan.status_output }}]) *(bool*)out[{{ plan.status_output }}] = accepted;
     {% endif -%}
 }
+{% if device and cooperative_factor|default(none) -%}
+{% include "cuda-cooperative-factor.cu.jinja" -%}
+{% endif -%}
+{% if device|default(false) -%}
+#undef RMC_PACKED_ADD
+#undef RMC_PACKED_SUBTRACT
+#undef RMC_PACKED_MULTIPLY
+#undef RMC_PACKED_DIVIDE
+{% endif -%}
+{% if not device|default(false) -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif
+{% endif -%}

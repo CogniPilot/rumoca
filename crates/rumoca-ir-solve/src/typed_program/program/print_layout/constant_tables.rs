@@ -92,6 +92,9 @@ fn reads_without_taking_storage(op: &SolveOperation, register: SolveRegisterId) 
         | SolveOperation::ProjectSlice { aggregate, .. }
         | SolveOperation::ProjectView { aggregate, .. }
         | SolveOperation::SelectElement { aggregate, .. } => *aggregate == register,
+        // Store copies the value into its slot. The literal's storage does
+        // not become the slot, even if the slot is updated later.
+        SolveOperation::Store { source, .. } => *source == register,
         // Typed callees borrow arguments. Only their distinct result registers
         // receive writes, even when a callee updates its own copy of an input.
         SolveOperation::Call { .. } => true,

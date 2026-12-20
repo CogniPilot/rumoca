@@ -128,6 +128,9 @@ model PackedLinearAlgebraTests "Packed symmetric and triangular storage, solves 
   SizeCase three(n=3);
   SizeCase six(n=6);
   SizeCase twenty(n=20);
+  parameter LinearAlgebra.SymmetricMatrix.Packed packed(n=2,entries={4,1,3});
+  Real vector[2] = {time,2};
+  Real product[2] = packed*vector;
   Boolean passed(start=true,fixed=true);
 algorithm
   when sample(0.0,0.01) then
@@ -135,4 +138,5 @@ algorithm
   end when;
 equation
   assert(passed,"Packed compatibility checks did not pass");
+  assert(max(abs(product-{4*time+2,time+6}))<1e-12,"Packed multiplication operator failed");
 end PackedLinearAlgebraTests;

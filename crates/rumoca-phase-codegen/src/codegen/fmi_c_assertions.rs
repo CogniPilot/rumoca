@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 use minijinja::Value;
 use rumoca_ir_solve::{
@@ -44,12 +45,13 @@ pub(super) struct AssertionMessages {
 
 impl AssertionMessages {
     /// The conversion rows as a renderable plan, one output per row.
-    pub(super) fn rows_value(&self) -> Result<Value, CodegenError> {
+    pub(super) fn rows_value(&self, numbering: RegisterNumbering) -> Result<Value, CodegenError> {
         let block = ScalarProgramBlock::with_program_spans(self.rows.clone(), self.spans.clone())
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        Ok(Value::from_object(
-            super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(block))?,
-        ))
+        Ok(Value::from_object(ScalarProgramPlan::new(
+            Arc::new(block),
+            numbering,
+        )?))
     }
 }
 
@@ -223,6 +225,6 @@ mod tests {
             })
         );
         assert_eq!(rendered.rows, vec![row(2.5), row(8.0), row(3.0)]);
-        assert!(rendered.rows_value().is_ok());
+        assert!(rendered.rows_value(RegisterNumbering::Issued).is_ok());
     }
 }

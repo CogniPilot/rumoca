@@ -115,7 +115,9 @@ fn lane_owner(lanes: usize) -> std::sync::Arc<solve::TangentLaneProgram> {
 }
 
 fn emitted_lane_count(family: LaneFamily) -> usize {
-    let plan = family.into_plan().expect("the checked render block");
+    let plan = family
+        .into_plan(crate::codegen::scalar_program_plan::RegisterNumbering::Issued)
+        .expect("the checked render block");
     crate::codegen::create_environment()
         .render_str("{{ plan.programs | length }}", minijinja::context! { plan })
         .expect("render the program inventory")
@@ -215,7 +217,9 @@ fn lane_plan(program: &solve::TangentLaneProgram) -> minijinja::Value {
     let span = solve::source_span_from_offsets(1, 0, 1);
     family.intern(std::sync::Arc::new(program.clone()), span);
     family.intern(std::sync::Arc::new(program.clone()), span);
-    family.into_plan().expect("a checked tangent-lane plan")
+    family
+        .into_plan(crate::codegen::scalar_program_plan::RegisterNumbering::Issued)
+        .expect("a checked tangent-lane plan")
 }
 
 fn render_inputs(plan: minijinja::Value, outputs: usize, y: &[f64], seed: &[f64]) -> String {
@@ -450,7 +454,11 @@ fn generated_matrix_products_start_each_output_from_its_first_term() {
                 .unwrap()
                 .eval_with_context(&y, &y, 0.0, context, &mut linked)
                 .expect("the linked evaluator runs the product");
-            let plan = crate::codegen::scalar_program_plan::ScalarProgramPlan::new(block).unwrap();
+            let plan = crate::codegen::scalar_program_plan::ScalarProgramPlan::new(
+                block,
+                crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+            )
+            .unwrap();
             (minijinja::Value::from_object(plan), linked)
         };
         let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
@@ -530,7 +538,11 @@ fn generated_literal_powers_match_the_linked_evaluator_on_every_lane_width() {
                 .unwrap()
                 .eval_with_context(&y, &y, 0.0, context, &mut linked)
                 .expect("the linked evaluator runs the powers");
-            let plan = crate::codegen::scalar_program_plan::ScalarProgramPlan::new(block).unwrap();
+            let plan = crate::codegen::scalar_program_plan::ScalarProgramPlan::new(
+                block,
+                crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+            )
+            .unwrap();
             (minijinja::Value::from_object(plan), linked)
         };
         let generated = run_c(&render_inputs(plan, linked.len(), &y, &seed));

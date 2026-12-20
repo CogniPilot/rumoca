@@ -222,32 +222,40 @@ servo. The default solver is
 The smooth solve and conjugate-gradient preconditioner share the same
 inertia factor.
 
-Copy the repository's [FMI 3 target directory](../../../../crates/rumoca-phase-codegen/src/templates/fmi3)
-and set these entries in its `target.toml`.
+Copy the repository's [cuda-ode target directory](../../../../crates/rumoca-phase-codegen/src/templates/cuda-ode)
+and set these entries in its `target.toml`. The `[specialization]` table
+also needs the remaining fields of the schema in
+[SPEC_0057](../../../../spec/SPEC_0057_TARGET_BOUND_ARITHMETIC.md).
 
 | Section | Entry |
 | --- | --- |
-| Top level | `fmi_call_precision = "f32"` |
+| Top level | `call_precision = "f32"` |
 | `[specialization]` | `device_arithmetic = "nvptx-f32"` |
 | `[capabilities.tensor]` | `dtypes = ["f64", "f32"]` |
 
-From the repository root, export the fixture and build the CUDA lane with the
-toolchain described in the [FMI 3 CUDA example](../../../../examples/codegen/cuda-fmi3).
-Set `target` to the copied target directory, `out` to the output directory, and
-`MSL_ROOT` to the Modelica Standard Library's `Modelica` directory.
+cuda-ode runs one CUDA thread per world and advances a periodic model one
+clock tick per launch. Wrap the fixture's `evaluateStep` in a model that
+calls it in `when sample(period, period)`, with the state, warm start, and
+simulation time held in `discrete` variables and passed back through
+`pre`. Set `target` to the copied target directory, `out` to the output
+directory, and `MSL_ROOT` to the Modelica Standard Library's `Modelica`
+directory.
 
 ```sh
-benchmark=modelica/Rumoca/Benchmarks/MuJoCo
-fixture=WarpDenseCuda
-model="Rumoca.Benchmarks.MuJoCo.Examples.$fixture"
-rumoca compile "$benchmark/Examples/$fixture.mo" -m "$model" \
+rumoca compile Wrapper.mo -m Wrapper \
   --source-root modelica/Rumoca --source-root "$MSL_ROOT" --target "$target" -o "$out"
-export FMI_INCLUDE="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers"
-node examples/codegen/cuda-fmi3/build.mjs "$out/${model//./_}" "$out/cuda"
+nvcc -cubin -O3 -fmad=false -arch=sm_86 -o "$out/ode.cubin" "$out/Wrapper_ode.cu"
 ```
 
+Launch `Wrapper_load_starts_batch` and `Wrapper_initialize_batch` once,
+then `Wrapper_clock_tick_batch` once per step. Build with `-fmad=false`:
+contraction of the surrounding arithmetic into fused multiply-adds changes
+the last bits. With that flag, the plane and sphere replay matches the
+MuJoCo Warp 4.1.0 capture bit for bit after 24 chained steps with
+recorded actions.
+
 For solver-only comparisons, choose the solver fixture above and supply
-identical prepared inputs to the generated FMI 3 CUDA step and MuJoCo Warp
+identical prepared inputs to the generated cuda-ode step and MuJoCo Warp
 4.1.0. Compare Float32 outputs as bit patterns and the iteration count as
 an integer. To check an intermediate iterate, set the runtime
 `iterationLimit` on a fixture that exposes it and compare with the

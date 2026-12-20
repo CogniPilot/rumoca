@@ -3,13 +3,13 @@
 mod accumulate;
 pub use accumulate::PackedLowerAccumulation;
 mod ancestry_factor;
-pub use ancestry_factor::PackedAncestryFactor;
+pub use ancestry_factor::{CooperativeCudaFactor, PackedAncestryFactor};
 mod ancestry_solve;
 pub use ancestry_solve::PackedAncestrySolve;
 mod call_paths;
 pub use call_paths::{
     PackedCallContext, PackedCallEdge, PackedCallPaths, PackedGatherStage, PackedHostLeaf,
-    prepare_device_packed_gathers, prepare_packed_call_paths,
+    prepare_cuda_packed_calls, prepare_device_packed_gathers, prepare_packed_call_paths,
 };
 mod cholesky;
 mod expression;

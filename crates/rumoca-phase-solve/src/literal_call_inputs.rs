@@ -10,7 +10,7 @@ use rumoca_ir_solve::{
 };
 
 mod scalar;
-pub use scalar::ScalarLiteralInputs;
+pub use scalar::{ScalarLiteralInputs, constant_integer_result};
 mod vectors;
 
 pub(crate) type IntegerVector = Arc<[i64]>;

@@ -427,7 +427,7 @@ fn assert_cuda_keeps_checked_call(compiled: &rumoca::CompilationResult) {
         .expect("cuda-ode renders the checked body as a device function");
     let kernel = &files[0].content;
     assert!(
-        kernel.contains("Probe_pure_scalar_") && kernel.contains("failures += !isfinite("),
+        kernel.contains("rumoca_scalar_pure_") && kernel.contains("failures += !isfinite("),
         "cuda-ode must call the checked device function and report its failure"
     );
 }

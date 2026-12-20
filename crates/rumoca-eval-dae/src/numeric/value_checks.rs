@@ -56,23 +56,25 @@ pub(super) fn require_finite(
     values: &SourceValues,
     span: Span,
 ) -> Result<(), NumericEvaluationError> {
-    if values.runs().any(|run| match run {
-        NumericInitialRun::Repeat { value, .. } => matches!(value, Scalar::Invalid),
-        NumericInitialRun::Literal(values) => {
-            values.iter().any(|value| matches!(value, Scalar::Invalid))
+    finite_value_format(values, span).map(|_| ())
+}
+
+fn finite_value_format(values: &SourceValues, span: Span) -> Result<bool, NumericEvaluationError> {
+    let mut finite = true;
+    let mut already_real = true;
+    for value in values.stored_values() {
+        if matches!(value, Scalar::Invalid) {
+            return Err(failure(
+                NumericEvaluationErrorKind::Overflow,
+                "exact Integer operation has no supported checked result",
+                span,
+            ));
         }
-    }) {
-        return Err(failure(
-            NumericEvaluationErrorKind::Overflow,
-            "exact Integer operation has no supported checked result",
-            span,
-        ));
+        finite &= value.is_finite();
+        already_real &= matches!(value, Scalar::Real(_));
     }
-    if values.runs().all(|run| match run {
-        NumericInitialRun::Repeat { value, .. } => value.is_finite(),
-        NumericInitialRun::Literal(values) => values.iter().all(|value| value.is_finite()),
-    }) {
-        Ok(())
+    if finite {
+        Ok(already_real)
     } else {
         Err(failure(
             NumericEvaluationErrorKind::InvalidValue,
@@ -129,8 +131,8 @@ where
         &mut self,
         values: &SourceValues,
         span: Span,
-    ) -> Result<(), NumericEvaluationError> {
+    ) -> Result<bool, NumericEvaluationError> {
         self.work.cells_checked += stored_cells(values);
-        require_finite(values, span)
+        finite_value_format(values, span)
     }
 }

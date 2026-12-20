@@ -15,6 +15,23 @@ pub fn pack_registers(
     request.check(&offsets, extent)
 }
 
+/// A scalar program as a renderer emits it that passes `passed`
+/// (`rumoca_ir_solve::passed_pure_call_inputs`) where the values already are,
+/// and the width of the register file its emitted operations name: packed by
+/// lifetime when that narrows it, else as issued. `None` when its registers
+/// are not enumerable; the issued register count then bounds it.
+pub fn pack_emitted_registers(
+    program: &[rumoca_ir_solve::LinearOp],
+    passed: &[rumoca_ir_solve::PassedCallInput],
+) -> Option<(Option<Vec<rumoca_ir_solve::LinearOp>>, usize)> {
+    let request = rumoca_ir_solve::RegisterPackingRequest::passing(program, passed)?;
+    let (offsets, extent) = place_workspace_ranges(request.lifetimes())?;
+    Some(match request.check(&offsets, extent) {
+        Some(packed) => (Some(packed), extent),
+        None => (None, request.issued_extent()),
+    })
+}
+
 /// Prepare checked frame cells used by the native and C targets.
 pub fn frame_cells(request: &SolveFrameCellsRequest) -> Option<SolveFrameCells> {
     let (offsets, extent) = place_workspace_ranges(request.lifetimes())?;

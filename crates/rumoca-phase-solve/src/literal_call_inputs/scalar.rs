@@ -1,9 +1,11 @@
 //! Bridge model row literals to the compact typed invocation.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use rumoca_ir_solve::{
-    LinearOp, Reg, RegisterVersionProgram, SolvePureCallSite, SolveScalarType, SolveValueType,
+    LinearOp, Reg, RegisterVersionProgram, SolveOperation, SolvePureCallOutputKind,
+    SolvePureCallOwner, SolvePureCallSite, SolveScalarType, SolveStorageClass, SolveValueType,
 };
 
 use super::{IntegerVector, LiteralCallInputs, SolvePureCallTable};
@@ -14,7 +16,13 @@ use super::{IntegerVector, LiteralCallInputs, SolvePureCallTable};
 pub struct ScalarLiteralInputs {
     owner: u32,
     outputs: usize,
-    values: Vec<(usize, IntegerVector)>,
+    values: Vec<(usize, IntegerInput)>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum IntegerInput {
+    Literal(IntegerVector),
+    NullaryResult(u32),
 }
 
 impl ScalarLiteralInputs {
@@ -60,7 +68,9 @@ impl ScalarLiteralInputs {
                 .zip(site.inputs())
                 .enumerate()
                 .filter_map(|(index, (&start, ty))| {
-                    let literal = literal_vector(row, versions, operation, start, ty)?;
+                    let literal = literal_vector(row, versions, operation, start, ty)
+                        .map(IntegerInput::Literal)
+                        .or_else(|| nullary_result(row, versions, operation, start, ty))?;
                     Some((index, literal))
                 })
                 .collect()
@@ -81,11 +91,88 @@ impl ScalarLiteralInputs {
             return None;
         }
         let mut scope = LiteralCallInputs::entry(table, site.owner())?;
-        for (index, table) in &self.values {
-            scope.inputs[*index] = Some(table.clone());
+        for (index, input) in &self.values {
+            scope.inputs[*index] = match input {
+                IntegerInput::Literal(values) => Some(values.clone()),
+                IntegerInput::NullaryResult(owner) => table
+                    .owners()
+                    .get(*owner as usize)
+                    .and_then(constant_integer_result),
+            };
         }
         Some(scope)
     }
+}
+
+/// Recognize a complete integer tensor returned by a nullary call. The
+/// reaching-write proof fixes the owner before its body is checked.
+fn nullary_result(
+    row: &[LinearOp],
+    versions: &RegisterVersionProgram,
+    operation: usize,
+    start: Reg,
+    ty: &SolveValueType,
+) -> Option<IntegerInput> {
+    if !super::is_integer_vector(ty) {
+        return None;
+    }
+    let first = start as usize;
+    let end = first.checked_add(ty.scalar_count() as usize)?;
+    let operand = versions
+        .operations()
+        .get(operation)?
+        .operands()
+        .iter()
+        .find(|operand| operand.selection() == (first, 1) && operand.registers() == (first..end))?;
+    let LinearOp::PureCall {
+        dst_start, site, ..
+    } = &row[operand.producer()]
+    else {
+        return None;
+    };
+    let [output] = site.outputs() else {
+        return None;
+    };
+    (*dst_start == start && site.inputs().is_empty() && output.value_type() == ty)
+        .then(|| IntegerInput::NullaryResult(site.owner().index()))
+}
+
+/// Prove that a nullary scalar-ABI call can publish one immutable Integer
+/// vector without evaluating the body. Only literal construction and a
+/// single result store are admitted, and each cell must fit the ABI.
+pub fn constant_integer_result(owner: &SolvePureCallOwner) -> Option<Arc<[i64]>> {
+    let [output] = owner.outputs() else {
+        return None;
+    };
+    if !owner.inputs().is_empty()
+        || output.kind() != SolvePureCallOutputKind::Result
+        || !super::is_integer_vector(output.value_type())
+    {
+        return None;
+    }
+    let body = owner.body();
+    let (last, constructors) = body.operations().split_last()?;
+    let SolveOperation::Store { slot, source } = *last.operation() else {
+        return None;
+    };
+    if body.slots().get(slot.index())?.storage() != SolveStorageClass::Output
+        || constructors.iter().any(|issued| {
+            !matches!(
+                issued.operation(),
+                SolveOperation::Constant { .. } | SolveOperation::ConstructAggregate { .. }
+            )
+        })
+    {
+        return None;
+    }
+    let values = super::vectors::prove(body, &[])
+        .get_mut(source.index())?
+        .take()?;
+    // The scalar call ABI transports these cells as Binary64 words.
+    values
+        .iter()
+        .all(|&value| value as f64 as i128 == i128::from(value))
+        .then_some(values)
 }
 
 impl<'table> LiteralCallInputs<'table> {

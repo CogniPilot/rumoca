@@ -18,9 +18,10 @@ use crate::literal_call_inputs::{
 use super::cholesky::prove_blocked_solve;
 use super::loop_program::LoopProgram;
 use super::{
-    GuardedUnilateralPrefix, LiteralGather, PackedAncestryFactor, PackedAncestrySolve,
-    PackedFmaGather, PackedLowerAccumulation, PackedSubstitution, PackedSymmetricHostPlan,
-    PackedSymmetricProduct, PanelCholeskyFactor, PassSchedule, RankOneUpdate,
+    CooperativeCudaFactor, GuardedUnilateralPrefix, LiteralGather, PackedAncestryFactor,
+    PackedAncestrySolve, PackedFmaGather, PackedLowerAccumulation, PackedSubstitution,
+    PackedSymmetricHostPlan, PackedSymmetricProduct, PanelCholeskyFactor, PassSchedule,
+    RankOneUpdate,
 };
 
 #[derive(Debug, Serialize)]
@@ -69,6 +70,7 @@ pub struct PackedCallContext {
     pub edges: Vec<PackedCallEdge>,
     pub leaf: Option<PackedHostLeaf>,
     device_gather: Option<PackedFmaGather>,
+    cooperative_factor: Option<CooperativeCudaFactor>,
     pub accumulations: BTreeMap<usize, PackedLowerAccumulation>,
     /// Pass schedules of the owner's top-level folds (SOLVE-C140), by
     /// operation ordinal.
@@ -77,6 +79,16 @@ pub struct PackedCallContext {
 }
 
 impl PackedCallContext {
+    /// The Binary32 gather proved for this exact literal invocation.
+    pub const fn device_gather(&self) -> Option<&PackedFmaGather> {
+        self.device_gather.as_ref()
+    }
+
+    /// A cooperative factor stage and its scalar fallback use this same context.
+    pub const fn cooperative_factor(&self) -> Option<&CooperativeCudaFactor> {
+        self.cooperative_factor.as_ref()
+    }
+
     pub fn literal_inputs(&self) -> impl Iterator<Item = Option<&[i64]>> {
         self.literals.iter().map(Option::as_deref)
     }
@@ -142,6 +154,26 @@ pub fn prepare_packed_call_paths(
     artifacts: &SolveArtifacts,
     target: Option<&SolveTargetProfile>,
 ) -> PackedCallPaths {
+    prepare_call_paths(table, problem, artifacts, target, true)
+}
+
+/// The packed leaves a CUDA thread can execute with its private frame.
+pub fn prepare_cuda_packed_calls(
+    table: &SolvePureCallTable,
+    problem: &SolveProblem,
+    artifacts: &SolveArtifacts,
+    target: Option<&SolveTargetProfile>,
+) -> PackedCallPaths {
+    prepare_call_paths(table, problem, artifacts, target, false)
+}
+
+fn prepare_call_paths(
+    table: &SolvePureCallTable,
+    problem: &SolveProblem,
+    artifacts: &SolveArtifacts,
+    target: Option<&SolveTargetProfile>,
+    collect_pass_schedules: bool,
+) -> PackedCallPaths {
     let Some(target) = target else {
         return PackedCallPaths::default();
     };
@@ -151,7 +183,12 @@ pub fn prepare_packed_call_paths(
     let mut collector = Collector {
         table,
         target,
-        paths: prepare_packed_body_proofs(table),
+        collect_pass_schedules,
+        paths: if collect_pass_schedules {
+            prepare_packed_body_proofs(table)
+        } else {
+            PackedCallPaths::default()
+        },
         contexts: BTreeMap::new(),
         attempted: BTreeSet::new(),
         active: BTreeSet::new(),
@@ -237,6 +274,7 @@ pub fn prepare_device_packed_gathers(
     let mut collector = Collector {
         table,
         target,
+        collect_pass_schedules: true,
         paths: PackedCallPaths::default(),
         contexts: BTreeMap::new(),
         attempted: BTreeSet::new(),
@@ -269,6 +307,7 @@ type ContextKey = (u32, Vec<Option<IntegerVector>>, Vec<Option<bool>>);
 struct Collector<'source> {
     table: &'source SolvePureCallTable,
     target: &'source SolveTargetProfile,
+    collect_pass_schedules: bool,
     paths: PackedCallPaths,
     contexts: BTreeMap<ContextKey, Option<usize>>,
     attempted: BTreeSet<ScalarLiteralInputs>,
@@ -337,7 +376,18 @@ impl<'source> Collector<'source> {
         let portable = self.target.device_arithmetic() == SolveDeviceArithmetic::Portable;
         let leaf = admits_host_leaves(self.target, self.table)
             .then(|| self.packed_leaf(entered))
-            .flatten();
+            .flatten()
+            .filter(|leaf| {
+                self.collect_pass_schedules || matches!(leaf, PackedHostLeaf::LoopProgram(_))
+            });
+        let cooperative_factor = if self.target.tile_bytes() > 0
+            && (!portable || !self.collect_pass_schedules)
+            && matches!(&leaf, Some(PackedHostLeaf::LoopProgram(program)) if program.symbol_hint == "ancestry_factor")
+        {
+            CooperativeCudaFactor::prove(entered, self.target.tile_bytes())
+        } else {
+            None
+        };
         let device_gather = (!portable)
             .then(|| PackedFmaGather::prove(entered).ok())
             .flatten();
@@ -346,22 +396,33 @@ impl<'source> Collector<'source> {
         let mut pass_schedules = BTreeMap::new();
         if leaf.is_none() && device_gather.is_none() {
             self.region(entered, &mut Vec::new(), &mut edges);
-            if portable {
+            if portable && self.collect_pass_schedules {
                 accumulations = packed_accumulations(entered);
-            } else {
+            } else if self.collect_pass_schedules {
                 pass_schedules = super::prove_pass_schedules(entered);
             }
         }
+        // The scalar bridge would validate and then convert every Integer
+        // cell. Keep a literal-only entry when those passes exceed the
+        // target's operation budget.
+        let literal_checks = entered
+            .input_tables()
+            .iter()
+            .flatten()
+            .map(|cells| cells.len().saturating_mul(2))
+            .fold(0usize, usize::saturating_add);
         (leaf.is_some()
             || device_gather.is_some()
             || !edges.is_empty()
             || !accumulations.is_empty()
-            || !pass_schedules.is_empty())
+            || !pass_schedules.is_empty()
+            || literal_checks > self.target.max_unrolled_operations())
         .then(|| PackedCallContext {
             owner,
             edges,
             leaf,
             device_gather,
+            cooperative_factor,
             accumulations,
             pass_schedules,
             literals: entered.input_tables().to_vec(),
@@ -492,6 +553,7 @@ mod tests {
             let mut collector = Collector {
                 table: &table,
                 target: &target,
+                collect_pass_schedules: true,
                 paths: PackedCallPaths::default(),
                 contexts: BTreeMap::new(),
                 attempted: BTreeSet::new(),

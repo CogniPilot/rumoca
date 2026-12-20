@@ -23,6 +23,8 @@
 - [Getting Started](./contributing/setup.md)
 - [Where the Rules Live: Specs](./contributing/specs-process.md)
 - [Testing and Quality Gates](./contributing/testing.md)
+- [Modelica Library Conventions](./contributing/modelica-library.md)
+- [Estimator Licensing](./contributing/estimator-licensing.md)
 - [Pull Requests](./contributing/prs.md)
 
 # Architecture Reference
@@ -38,6 +40,9 @@
 - [Scenario Config and VS Code](./tooling/scenario-config.md)
 - [MSL Quality Gate](./tooling/msl-quality-gate.md)
 - [MultiBody Coverage Work](./tooling/multibody-coverage.md)
+- [MultiBodyLie Dynamics and Benchmarks](./tooling/multibodylie-dynamics.md)
+- [Validate the Modelica Library](./tooling/modelica-validation.md)
+- [Legacy SLAM Browser Snapshots](./tooling/slam-export.md)
 - [Electrical Coverage Work](./tooling/electrical-coverage.md)
 - [MSL Baseline Promotion Analysis, 2026-06-05](./tooling/msl-baseline-promotion-analysis-2026-06-05.md)
 

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
+use rumoca_phase_solve::scalar_boolean_calls::ScalarBooleanCall;
 
 /// The arms of one function-conditional program.
 #[derive(Debug)]
@@ -152,7 +153,7 @@ impl PlanRegionValue {
     fn with_targets(self, targets: Vec<Option<Box<[usize]>>>) -> PlanRegionWithTargets {
         let demands = rumoca_phase_solve::status_call_demands::scalar_demands(self.ops());
         PlanRegionWithTargets {
-            boolean_calls: solve::ScalarBooleanCall::with_demands(self.ops(), &demands),
+            boolean_calls: ScalarBooleanCall::with_demands(self.ops(), &demands),
             call_demands: super::scalar_program_plan::scalar_call_symbols(demands),
             packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
                 self.ops(),
@@ -169,7 +170,7 @@ impl PlanRegionValue {
 struct PlanRegionWithTargets {
     region: PlanRegionValue,
     targets: Arc<Vec<Option<Box<[usize]>>>>,
-    boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    boolean_calls: std::collections::BTreeMap<usize, ScalarBooleanCall>,
     call_demands: std::collections::BTreeMap<usize, String>,
     packed_calls: std::collections::BTreeMap<
         usize,

@@ -8,16 +8,10 @@ function predictCovariance "Propagate covariance in its selected representation"
   input Real dt;
   output State predicted;
 protected
-  Estimation.StrapdownINS.ProcessNoiseCovariance noise;
-  Estimation.StrapdownINS.ProcessNoiseCovariance noiseRoot;
   Real drivenRoot[TangentLength, ProcessNoiseLength];
-  Boolean factorized;
 algorithm
-  noise := processNoiseMatrix(processNoise);
   if previous.useSquareRootCovariance then
-    (noiseRoot, factorized) := LinearAlgebra.factorPSD(noise);
-    assert(factorized, "Process covariance is not positive semidefinite");
-    drivenRoot := noiseInputMatrix() * noiseRoot;
+    drivenRoot := noiseInputMatrix() * processNoiseRoot(processNoise);
     predicted := withCovarianceRoot(previous, LinearAlgebra.covarianceRoot(cat(2,
       transition * previous.covarianceRoot,
       sqrt(dt / 6.0) * drivenRoot,
@@ -27,7 +21,8 @@ algorithm
   else
     predicted := withDenseCovariance(previous, LinearAlgebra.symmetrize(
       LinearAlgebra.transformCovariance(transition, previous.covariance)
-        + discreteProcessCovariance(dynamics, noiseInputMatrix(), noise, dt)),
+        + discreteProcessCovariance(dynamics, noiseInputMatrix(),
+          processNoiseMatrix(processNoise), dt)),
       transition * previous.barometerBiasCrossCovariance);
   end if;
 end predictCovariance;

@@ -41,7 +41,8 @@ use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
 use facts::{CallFacts, FactsRef, SharedFacts};
 pub use lane_printing::{
-    SOLVE_OPERATION_KINDS, SolveLaneStaging, SolveLaneWorkspace, solve_operation_kind,
+    SOLVE_OPERATION_KINDS, SolveLaneFaultSite, SolveLaneStaging, SolveLaneWorkspace,
+    solve_operation_kind,
 };
 pub(super) use recursion::visit_calls;
 pub use recursion::{

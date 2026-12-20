@@ -9,6 +9,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::render_solve;
+use super::scalar_program_plan::RegisterNumbering;
 use super::{
     CodegenError, LazyDerivativeNodesValue, LazyScalarRowsValue, create_environment,
     dae_template_json_for_solve_context, solve_template_blocks_value,
@@ -18,6 +19,41 @@ use crate::views::solve_variables::solve_variables;
 // Shared partials and filters belong to the compiler build. Each export still
 // supplies its own checked context and compiles only its requested root text.
 static SOLVE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(create_environment);
+
+fn typed_call_context(
+    model: &solve::SolveModel,
+    emit_directional: bool,
+    host_forks: Option<&solve::SolveHostForks>,
+    target: Option<&solve::SolveTargetProfile>,
+) -> Result<Value, CodegenError> {
+    let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
+        &model.pure_calls,
+        &model.problem,
+        &model.artifacts,
+        emit_directional,
+        host_forks,
+        target,
+    )?;
+    let assertions = super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
+    let extrema = super::real_extremum::used_by(
+        &model.problem,
+        &model.artifacts,
+        Some(&model.pure_calls),
+        None,
+    );
+    Ok(minijinja::context! {
+        uses_real_extremum => extrema,
+        typed_pure_calls => pure_calls.owners_value(),
+        typed_directional_calls => pure_calls.directional_value(),
+        pure_call_symbols => pure_calls.symbols_value(),
+        pure_call_variants => pure_calls.variants_value(),
+        lane_call_entry => pure_calls.lane_call_entries(),
+        fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(Default::default()),
+        typed_literal_owners => pure_calls.typed_literal_owners_value(),
+        fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(Default::default()),
+        fmi_assertion_observations => assertions,
+    })
+}
 
 #[derive(Debug)]
 pub struct SolveTemplateRenderer {
@@ -71,46 +107,51 @@ impl SolveTemplateRenderer {
         dae_model: Option<&dae::Dae>,
         host_forks: Option<&solve::SolveHostForks>,
     ) -> Result<Self, CodegenError> {
+        Self::new_owned_model_with_target_projection(model, dae_model, host_forks, None)
+    }
+
+    /// Prepare the shared projection with the target's checked call layout.
+    pub fn new_owned_model_with_target_projection(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        host_forks: Option<&solve::SolveHostForks>,
+        target: Option<&solve::SolveTargetProfile>,
+    ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
         let refresh = super::me_projection::me_refresh_view(&admitted)?;
         let me_refresh = refresh.value;
         let me_bindings = Value::from_serialize(admitted.bindings());
-        let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
-            &model.pure_calls,
-            &model.problem,
-            &model.artifacts,
-            refresh.emits_directional,
-            host_forks,
-        )?;
-        let assertion_observations =
-            super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
-        // The unit renders every owner as a typed body and inlines none.
-        let uses_real_extremum = super::real_extremum::used_by(
-            &model.problem,
-            &model.artifacts,
-            Some(&model.pure_calls),
-            None,
-        );
+        let calls = typed_call_context(&model, refresh.emits_directional, host_forks, target)?;
         let renderer = Self::new_owned_model(model.clone(), dae_model)?;
         let host = super::explicit_host::HostSources {
             model,
             refresh: Some(std::sync::Arc::new(refresh.admission)),
         };
         let host_shared_refresh = super::explicit_host::shared_refresh(&host)?;
+        let context = minijinja::context! {
+            host_shared_refresh => host_shared_refresh,
+            me_refresh => me_refresh,
+            me_bindings => me_bindings,
+            ..renderer.context
+        };
         Ok(Self {
-            context: minijinja::context! {
-                uses_real_extremum => uses_real_extremum,
-                host_shared_refresh => host_shared_refresh,
-                me_refresh => me_refresh,
-                me_bindings => me_bindings,
-                typed_pure_calls => pure_calls.owners_value(),
-                typed_directional_calls => pure_calls.directional_value(),
-                pure_call_symbols => pure_calls.symbols_value(), pure_call_variants => pure_calls.variants_value(),
-                fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(Default::default()),
-                fmi_assertion_observations => assertion_observations,
-                ..renderer.context
-            },
+            context: minijinja::value::merge_maps([calls, context]),
             host: Some(host),
+            ..renderer
+        })
+    }
+
+    /// A CUDA lane whose initialization and refresh require no projection
+    /// kernel still executes checked typed bodies through the same emitter.
+    pub fn new_owned_model_with_lane_calls(
+        model: std::sync::Arc<solve::SolveModel>,
+        dae_model: Option<&dae::Dae>,
+        target: Option<&solve::SolveTargetProfile>,
+    ) -> Result<Self, CodegenError> {
+        let calls = typed_call_context(&model, false, None, target)?;
+        let renderer = Self::new_owned_model(model, dae_model)?;
+        Ok(Self {
+            context: minijinja::value::merge_maps([calls, renderer.context]),
             ..renderer
         })
     }
@@ -218,7 +259,9 @@ impl SolveTemplateRenderer {
         let component = component
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        let device_arithmetic = component
+        // An FMU's C sources carry no device instruction sequence: a table
+        // that holds one is refused here (SPEC_0057).
+        component
             .admit_device_arithmetic()
             .map_err(|error| CodegenError::template(error.to_string()))?;
         require_builtin_fmi_template_domain(component.problem())?;
@@ -237,12 +280,10 @@ impl SolveTemplateRenderer {
         let me_refresh = refresh.value;
         let fmi_tangents = tangents.value;
         let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
-        let ordered_lane_stages = pure_calls
-            .ordered_lane_stages_value(component.pure_calls(), component.device_arithmetic())?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
-        let assertion_message_rows = assertion_messages.rows_value()?;
+        let assertion_message_rows = assertion_messages.rows_value(RegisterNumbering::CKernel)?;
         let assertion_messages = Value::from_serialize(&assertion_messages.parts);
         let uses_real_extremum = super::real_extremum::used_by_with_blocks(
             component.problem(),
@@ -255,8 +296,6 @@ impl SolveTemplateRenderer {
             solve::SolveRealFormat::Binary32 => 32,
             solve::SolveRealFormat::Binary64 => 64,
         };
-        let (constant_parameters, constant_parameter_index) =
-            super::fmi_constant_parameters::view(&component);
         let workspace = component
             .workspace(
                 refresh.assignment_registers,
@@ -268,14 +307,10 @@ impl SolveTemplateRenderer {
         let fmi_workspace = Value::from_serialize(&workspace);
         let assignment_registers_local =
             component.keeps_scalar_registers_local(refresh.assignment_registers);
-        let lane_frame_bytes = pure_calls
-            .lane_frame_bytes(component.pure_calls(), &specialized_frames)
-            .ok_or(CodegenError::UnboundedFmiWorkspace { span: None })?;
         let (event_regions, event_workspace) =
             super::event_conditional_regions::event_values(workspace);
         let reusable_pure_calls = Value::from_serialize(component.reusable_pure_calls());
         let typed_literal_owners = pure_calls.typed_literal_owners_value();
-        let packed_gather_stages = super::packed_substitution::device_gather_stages(&component);
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
@@ -286,12 +321,7 @@ impl SolveTemplateRenderer {
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
-            fmi_device_arithmetic_ptx => device_arithmetic == solve::SolveDeviceArithmetic::NvptxF32,
-            fmi_constant_parameters => constant_parameters,
-            fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
-            typed_ordered_lane_stages => ordered_lane_stages,
-            typed_packed_gather_stages => packed_gather_stages,
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),
@@ -299,7 +329,6 @@ impl SolveTemplateRenderer {
             typed_literal_owners => typed_literal_owners,
             fmi_workspace => fmi_workspace,
             fmi_assignment_registers_local => assignment_registers_local,
-            typed_lane_frame_bytes => lane_frame_bytes,
             fmi_event_regions => event_regions,
             fmi_event_workspace => event_workspace,
             fmi_packed_scalar_callee => pure_calls.packed_scalar_callees(fixed_booleans.clone()),
@@ -315,6 +344,22 @@ impl SolveTemplateRenderer {
             ..renderer.context
         };
         Ok(renderer)
+    }
+
+    /// This renderer with `source_location(span)`, which names a span of the
+    /// compiled sources `sources` as `file:line:column`. A template without
+    /// it keeps the span's byte range.
+    #[must_use]
+    pub fn with_source_map(self, sources: &rumoca_core::SourceMap) -> Self {
+        let locations =
+            super::source_locations::SourceLocations(std::sync::Arc::new(sources.clone()));
+        Self {
+            context: minijinja::context! {
+                source_location => Value::from_object(locations),
+                ..self.context
+            },
+            ..self
+        }
     }
 
     pub fn render(&self, template: &str) -> Result<String, CodegenError> {

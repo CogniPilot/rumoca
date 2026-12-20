@@ -1,0 +1,61 @@
+{% extends "cuda-model-ode.cu.jinja" %}
+{% block cuda_periodic_execution %}
+{%- set selected = namespace(factor=none, substitute=none) %}
+{%- for owner in typed_pure_calls.owners if owner.packed_leaf is defined %}
+  {%- if owner.cooperative_factor is defined %}
+    {%- if selected.factor is not none %}{{ fail("Expected one checked cooperative factor") }}{% endif %}
+    {%- set selected.factor = owner %}
+  {%- elif owner.packed_leaf.kernel.plan.symbol_hint|default("") == "ancestry_solve" %}
+    {%- if selected.substitute is not none %}{{ fail("Expected one checked ancestry substitution") }}{% endif %}
+    {%- set selected.substitute = owner %}
+  {%- endif %}
+{%- endfor %}
+{%- if selected.factor is none or selected.substitute is none %}
+{{ fail("The implicit integration solve requires a cooperative factor and a checked packed substitution") }}
+{%- endif %}
+{%- set factor = selected.factor.cooperative_factor %}
+{%- set tree = factor.ancestry %}
+{%- if tree.row_offsets|length != factor.inverse_cells + 1 or tree.columns|length != factor.matrix_cells %}
+{{ fail("The checked ancestry layout must match the factor extents") }}
+{%- endif %}
+{%- set fact_symbol = selected.factor.symbol|default(selected.factor.id) %}
+{%- set sub_symbol = selected.substitute.symbol|default(selected.substitute.id) %}
+{%- set factor_kernel = "rmc_packed_" ~ selected.factor.packed_leaf.kernel.plan.symbol_hint ~ "_" ~ fact_symbol %}
+static constexpr unsigned pollen_worlds_per_block = 32;
+extern "C" {
+__device__ __constant__ unsigned pollen_layout_rows[] = {
+{% for row in range(factor.inverse_cells) %}
+    {% for k in range(tree.row_offsets[row], tree.row_offsets[row + 1]) %}{{ row }}, {% endfor %}
+{% endfor %}};
+__device__ __constant__ unsigned pollen_layout_columns[] = { {{ tree.columns|join(", ") }} };
+__device__ __constant__ unsigned pollen_layout_worlds_per_block[] = { pollen_worlds_per_block };
+}
+static constexpr int pollen_dofs = {{ factor.inverse_cells }};
+static constexpr int pollen_cells = {{ factor.matrix_cells }};
+
+// Each lane runs the checked packed calls for one independent world.
+extern "C" __global__ __launch_bounds__(pollen_worlds_per_block) void pollen_implicit_solve(
+    const float* derivative, const float* effort, float* acceleration, int worlds, int pitch)
+{
+    const unsigned world = blockIdx.x * pollen_worlds_per_block + threadIdx.x;
+    if (world >= (unsigned)worlds || blockDim.x != pollen_worlds_per_block || pitch < pollen_dofs) return;
+    derivative += (size_t)world * pitch * pitch;
+    effort += (size_t)world * pollen_dofs;
+    acceleration += (size_t)world * pollen_dofs;
+    float matrix[pollen_cells], packed[pollen_cells], inverse[pollen_dofs];
+#pragma unroll
+    for (unsigned i = 0; i < pollen_cells; ++i)
+        matrix[i] = derivative[pollen_layout_rows[i] * pitch + pollen_layout_columns[i]];
+    bool accepted = false;
+    const void* factor_in[] = {matrix, nullptr, nullptr};
+    void* factor_out[] = {packed, inverse, &accepted};
+    {{ factor_kernel }}(factor_in, factor_out, true);
+    if (!accepted) {
+        __trap();
+        return;
+    }
+    const void* solve_in[] = {packed, effort, inverse};
+    void* solve_out[] = {acceleration};
+    rmc_packed_ancestry_solve_{{ sub_symbol }}(solve_in, solve_out, false);
+}
+{% endblock %}

@@ -96,7 +96,7 @@ algorithm
         or alignmentSource == AlignmentAccelerometerMagnetometer) then
     alignmentNoiseWeight := (1.0 - quietFilterGain)
       ^ (2.0 * max(alignmentWaitNext_s / dt - 1.0, 0.0));
-    alignmentSpecificForceCovariance := tuning.processNoise.accelerometer_m2_s3
+    alignmentSpecificForceCovariance := processNoiseDensity(tuning.processNoise.accelerometerRoot_m_s1p5)
       / dt * (alignmentNoiseWeight + (1.0 - alignmentNoiseWeight)
         * quietFilterGain / (2.0 - quietFilterGain));
     working := conditionAlignment(working, alignmentSpecificForce_m_s2,

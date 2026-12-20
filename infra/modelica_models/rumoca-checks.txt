@@ -5,8 +5,14 @@ dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.AC33Wake -
 sim Rumoca.Tests.MicroduckTests.InitialPose 0.0
 sim Rumoca.Tests.MicroduckTests.ArticulatedBeak 0.0
 sim Rumoca.Tests.MicroduckTests.PositionActuator 0.0
+sim Rumoca.Tests.MultiBodyLieTests.NumericalSuite 0.01
+sim Rumoca.Tests.FloatingGeometryTests.PositionSensitivity 0.05
+sim Rumoca.Tests.FloatingGeometryTests.TorqueFree 0.01
 sim Rumoca.Tests.MathUtilitiesTests 0.0
 sim Rumoca.Tests.DifferentialEquationTests 0.0
+sim Rumoca.Tests.ReinforcementLearningTests.Smoke 0.01
+sim Rumoca.Tests.ReinforcementLearningTests.TrainPoint 0.0
+sim Rumoca.Tests.ReinforcementLearningTests.GradientSmoke 0.01
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
 sim Rumoca.Tests.LieGroupTests.SE2 0.0
 sim Rumoca.Tests.CovarianceRootTests 0.0

@@ -5,6 +5,7 @@ use super::{
     docs_wasm_package_is_up_to_date, is_line_count_excluded_rust_file, rust_target_is_installed,
     uncovered_functions,
 };
+use crate::compile_ceilings;
 use crate::docs_cmd::{DocsBook, DocsCommand};
 use crate::modelica_dependency_cache::{CmmCommand, ModelicaDepsCommand};
 use crate::repo_cli_cmd::{
@@ -493,6 +494,44 @@ fn cli_parses_repo_review_packet() {
         },
         other => panic!("expected repo command, got {other:?}"),
     }
+}
+
+#[test]
+fn cli_parses_repo_compile_ceilings() {
+    let parse = |args: &[&str]| {
+        let cli = Cli::try_parse_from(["xtask", "repo", "compile-ceilings"].iter().chain(args))
+            .expect("parse repo compile-ceilings");
+        match cli.command {
+            Commands::Repo(args) => match args.command {
+                RepoCommand::CompileCeilings(args) => args.command,
+                other => panic!("expected repo compile-ceilings, got {other:?}"),
+            },
+            other => panic!("expected repo command, got {other:?}"),
+        }
+    };
+    assert!(matches!(
+        parse(&[
+            "library",
+            "--rumoca",
+            "target/release/rumoca",
+            "--msl",
+            "target/msl/ModelicaStandardLibrary-4.1.0",
+            "--report-only",
+        ]),
+        compile_ceilings::CompileCeilingsCommand::Library(_)
+    ));
+    assert!(matches!(
+        parse(&[
+            "record-msl",
+            "--results",
+            "msl_results.json",
+            "--reference",
+            "omc_simulation_reference.json",
+            "--baseline",
+            "baseline.json",
+        ]),
+        compile_ceilings::CompileCeilingsCommand::RecordMsl(_)
+    ));
 }
 
 #[test]

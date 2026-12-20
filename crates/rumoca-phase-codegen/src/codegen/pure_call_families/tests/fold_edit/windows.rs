@@ -85,9 +85,8 @@ int main(void) {
 }
 "#,
     );
-    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
-        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
-        flags.extend(lane);
-        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
-    }
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"],
+    );
 }

@@ -130,6 +130,11 @@ import that path.
 | package-membership / namespace state | DAE-IR artifacts |
 | model names, class dependency graphs, dependency fingerprints | solve-IR artifacts |
 
+A native strict compile that publishes a source selection may read existing
+parsed artifacts during the initial library load and defer its parsed writes
+to publication. It persists only the selected library documents, checked
+against the same source content hashes that bind the selection.
+
 Explicit application deployment products may transport current-version DAE wire outside session persistence. `rumoca-bind-wasm` adapts this transport: export compiles an explicit complete source set in isolation; load binds its exact sources, model, schema and known clean compiler identity, then consumes DAE-owned checked replay and the existing simulation owner. This grants no typed/DAE/Solve session cache, incremental invalidation policy or fallback reader.
 
 Persisted cache types (parsed `rumoca-ir-ast` artifacts, `rumoca-compile`

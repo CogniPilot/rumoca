@@ -246,14 +246,31 @@ fn assignment_plan_uses_this_programs_checked_output_placements() {
     )
     .unwrap();
     let width = NonZeroUsize::new(FLUSH_AT).unwrap();
+    let ops = block.program(1).unwrap();
     let plan = block
-        .deferred_assignment_stores(1, &[], width, HELD_RANGE_MAX)
+        .deferred_assignment_stores(1, ops, &[], width, HELD_RANGE_MAX)
         .unwrap();
     assert_eq!(plan.flush_before(2).unwrap(), [held(8, 0)]);
     assert_eq!(plan.end(), [held(11, 1)]);
     assert!(
         block
-            .deferred_assignment_stores(1, &[None], width, HELD_RANGE_MAX)
+            .deferred_assignment_stores(1, ops, &[None], width, HELD_RANGE_MAX)
+            .is_none()
+    );
+    // Renumbered registers name the held values; another program does not.
+    let renumbered = [
+        constant(5, 2.0),
+        store(5),
+        LinearOp::LoadY { dst: 6, index: 8 },
+        store(6),
+    ];
+    let plan = block
+        .deferred_assignment_stores(1, &renumbered, &[], width, HELD_RANGE_MAX)
+        .unwrap();
+    assert!(plan.held_at(1).unwrap().contains(&hold(0, 5)));
+    assert!(
+        block
+            .deferred_assignment_stores(1, &renumbered[..2], &[], width, HELD_RANGE_MAX)
             .is_none()
     );
 }

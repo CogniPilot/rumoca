@@ -1080,6 +1080,7 @@ impl TypeChecker {
         ctx: &mut rumoca_eval_ast::eval::TypeCheckEvalContext,
     ) {
         ctx.functions = build_function_defs_for_eval(tree);
+        ctx.function_names = std::sync::Arc::new(function_names_by_declaration(tree));
     }
 
     /// Collect the enclosing class and all its ancestors via extends chains.
@@ -1200,6 +1201,23 @@ fn build_function_defs_for_eval(
     }
     insert_import_function_aliases(tree, &mut functions);
     std::sync::Arc::new(functions)
+}
+
+/// The qualified name of every function with a body, by its declaration.
+fn function_names_by_declaration(
+    tree: &ClassTree,
+) -> rustc_hash::FxHashMap<rumoca_core::DefId, String> {
+    tree.name_map
+        .iter()
+        .filter(|(_, declaration)| {
+            tree.get_class_by_def_id(**declaration)
+                .is_some_and(|class| {
+                    class.class_type == rumoca_core::ClassType::Function
+                        && !class.algorithms.is_empty()
+                })
+        })
+        .map(|(name, declaration)| (*declaration, name.clone()))
+        .collect()
 }
 
 fn insert_import_function_aliases(

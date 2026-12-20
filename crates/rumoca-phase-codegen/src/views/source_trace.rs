@@ -146,6 +146,20 @@ pub(crate) struct SourceTraceResolver<'a> {
     lines: RefCell<BTreeMap<u64, Option<SourceLines<'a>>>>,
 }
 
+impl SourceTrace {
+    /// `file:line:column`, with an absolute path cut to its file name, or
+    /// `None` when the source is not resolvable.
+    pub(crate) fn display_location(&self) -> Option<String> {
+        let path = self.path.as_deref()?;
+        let file = if std::path::Path::new(path).is_absolute() {
+            std::path::Path::new(path).file_name()?.to_str()?
+        } else {
+            path
+        };
+        Some(format!("{file}:{}:{}", self.line?, self.column?))
+    }
+}
+
 impl<'a> SourceTraceResolver<'a> {
     pub(crate) fn new(sources: &'a SourceMap) -> Self {
         Self {

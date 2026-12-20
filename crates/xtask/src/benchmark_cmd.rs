@@ -3,6 +3,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 pub(crate) mod manifest;
+pub(crate) mod microduck_cuda;
 pub(crate) mod neural;
 
 #[derive(Deserialize)]

@@ -15,6 +15,7 @@ pub(super) enum Update {
     DirectNonLiteral,
     DirectConditional,
     DynamicSelfRead,
+    DirectRow,
     DirectAliasIndex,
     DirectOtherCarry,
     OtherCarry,
@@ -124,6 +125,14 @@ fn guard<'dae>(
     })
 }
 
+fn matrix_rows(case: &Case) -> u32 {
+    if matches!(case.update, Update::DynamicSelfRead | Update::DirectRow) {
+        2
+    } else {
+        1
+    }
+}
+
 fn body<'dae>(
     model: &mut dae::DaeConstruction<'dae>,
     inputs: &Inputs<'dae>,
@@ -131,6 +140,24 @@ fn body<'dae>(
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let condition = guard(model, inputs, case)?;
     model.expressions(|e| {
+        if matches!(case.update, Update::DirectRow) {
+            let value = e
+                .at(inputs.at)
+                .array(vec![condition; case.width as usize])?;
+            return e.at(inputs.at).array_update(
+                inputs.old,
+                value,
+                [
+                    dae::Subscript::Index {
+                        expression: inputs.index,
+                        provenance: inputs.at,
+                    },
+                    dae::Subscript::Whole {
+                        provenance: inputs.at,
+                    },
+                ],
+            );
+        }
         if matches!(case.update, Update::DynamicSelfRead) {
             let first = e.at(inputs.at).literal(dae::DaeLiteral::Integer(1))?;
             let index = e
@@ -140,8 +167,14 @@ fn body<'dae>(
                 expression: index,
                 provenance: inputs.at,
             };
-            let value = e.at(inputs.at).index(inputs.old, [address])?;
-            return e.at(inputs.at).array_update(inputs.old, value, [address]);
+            let mut subscripts = vec![address];
+            if case.matrix {
+                subscripts.push(dae::Subscript::Whole {
+                    provenance: inputs.at,
+                });
+            }
+            let value = e.at(inputs.at).index(inputs.old, subscripts.clone())?;
+            return e.at(inputs.at).array_update(inputs.old, value, subscripts);
         }
         let value = match case.update {
             Update::NonLiteral | Update::DirectNonLiteral => condition,
@@ -223,7 +256,7 @@ fn function<'dae>(
                     let zero = e.at(at).literal(dae::DaeLiteral::Boolean(false))?;
                     let row = e.at(at).array(vec![zero; case.width as usize])?;
                     if case.matrix {
-                        e.at(at).array([row])
+                        e.at(at).array(vec![row; matrix_rows(case) as usize])
                     } else {
                         Ok(row)
                     }
@@ -353,7 +386,7 @@ pub(super) fn model(case: &Case) -> Result<dae::Dae, dae::DaeConstructionError> 
                 dae::ValueType::array(
                     dae::ScalarType::Boolean,
                     if case.matrix {
-                        vec![1, case.width]
+                        vec![matrix_rows(case), case.width]
                     } else {
                         vec![case.width]
                     },

@@ -1,6 +1,8 @@
 InitialVariances
 ProcessNoise
 ProcessNoiseCovariance
+processNoiseLower
+processNoiseDensity
 CorrectionNotAttempted
 CorrectionAccepted
 CorrectionRejectedNotFinite

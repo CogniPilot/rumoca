@@ -297,6 +297,55 @@ fn a_vector_operand_function_sizes_one_input_by_another() {
 }
 
 #[test]
+fn record_multiplication_selects_numeric_vector_and_scalar_overloads() {
+    let source = r#"
+package ArrayOps
+  operator record Packed
+    parameter Integer n;
+    Real diagonal[n];
+    encapsulated operator '*'
+      function vectorProduct
+        import ArrayOps.Packed;
+        input Packed matrix;
+        input Real vector[matrix.n];
+        output Real product[matrix.n];
+      algorithm
+        product := matrix.diagonal .* vector;
+      end vectorProduct;
+      function scalarProduct
+        import ArrayOps.Packed;
+        input Packed matrix;
+        input Real scale;
+        output Real product[matrix.n];
+      algorithm
+        product := matrix.diagonal * scale;
+      end scalarProduct;
+    end '*';
+  end Packed;
+  model Use
+    parameter Packed matrix(n=2,diagonal={3,4});
+    Real vector[2] = {time,2};
+    Real multiplied[2] = matrix * vector;
+    Real literal[2] = matrix * {2,3};
+    Real scaled[2] = matrix * (1 + time);
+  end Use;
+end ArrayOps;
+"#;
+    let result = simulate_source(source, "ArrayOps.Use");
+    for (name, expected) in [
+        ("multiplied", [3.0, 8.0]),
+        ("literal", [6.0, 12.0]),
+        ("scaled", [6.0, 8.0]),
+    ] {
+        for (index, value) in expected.into_iter().enumerate() {
+            assert!(
+                (final_value(&result, &format!("{name}[{}]", index + 1)) - value).abs() < 1e-12
+            );
+        }
+    }
+}
+
+#[test]
 fn record_vectors_read_through_component_arrays_and_fill_one_value() {
     // `plug_p.pin.v` of `Pin pin[m]` is the vector of the elements' `v`, and
     // `fill(C(0), m)` pairs `C(0)` with every element. The source drives

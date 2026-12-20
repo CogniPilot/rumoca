@@ -31,11 +31,6 @@ const DOCS_SOURCE_ROOTS: &[DocsSourceRoot] = &[
         matches: &["examples/reinforcement_learning/NeuralNetwork.mo"],
     },
     DocsSourceRoot {
-        key: "examples/reinforcement_learning/cartpole/PolicySearch.mo",
-        source: "examples/reinforcement_learning/cartpole/PolicySearch.mo",
-        matches: &["examples/reinforcement_learning/cartpole/PolicySearch.mo"],
-    },
-    DocsSourceRoot {
         key: "examples/reinforcement_learning/cartpole/CartPole.mo",
         source: "examples/reinforcement_learning/cartpole/CartPole.mo",
         matches: &["examples/reinforcement_learning/cartpole/CartPole.mo"],

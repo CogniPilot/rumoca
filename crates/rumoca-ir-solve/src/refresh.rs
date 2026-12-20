@@ -878,8 +878,8 @@ impl ContinuousRefreshOwners {
         )?;
         owners.rederive_execution_orders(implicit_rhs)?;
         owners.validate_sources_against(implicit_rhs)?;
-        owners.rebuild_exact_assignment_programs(implicit_rhs)?;
-        owners.validate_against(implicit_rhs)?;
+        owners.issue_exact_assignment_programs(implicit_rhs)?;
+        owners.validate_assignment_inventory()?;
         Ok(owners)
     }
 
@@ -923,6 +923,10 @@ impl ContinuousRefreshOwners {
                     .to_string(),
             );
         }
+        self.validate_assignment_inventory()
+    }
+
+    fn validate_assignment_inventory(&self) -> Result<(), ContinuousRefreshConstructionError> {
         // The first exact program owning each row, with the row's position in
         // it: one pass over the inventory instead of one search per row.
         let mut owned = BTreeMap::new();
@@ -1020,6 +1024,16 @@ impl ContinuousRefreshOwners {
         implicit_rhs: &ComputeBlock,
     ) -> Result<(), ContinuousRefreshConstructionError> {
         self.rederive_execution_orders(implicit_rhs)?;
+        self.issue_exact_assignment_programs(implicit_rhs)
+    }
+
+    /// Issue the private inventories from the checked execution order. Each
+    /// leaf footprint is computed here, with replay validation available
+    /// through `validate_against` when checking existing owners.
+    fn issue_exact_assignment_programs(
+        &mut self,
+        implicit_rhs: &ComputeBlock,
+    ) -> Result<(), ContinuousRefreshConstructionError> {
         self.validate_canonical_row_owners()?;
         self.projection_affinities =
             crate::affinity::projection_affinities(implicit_rhs, &self.algebraic);

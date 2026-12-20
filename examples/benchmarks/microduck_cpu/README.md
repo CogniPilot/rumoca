@@ -8,17 +8,20 @@ happen outside the timed intervals.
 
 ## Run
 
-Prepare a clean Rumoca checkout and build the compiler with Cargo. For the
+Prepare a clean Rumoca checkout and build the compiler in Nix. For the
 published compiler changes, use the revision named on the pull request.
 Install the MuJoCo 4.1.0 Linux package, which supplies the C headers and
 shared library. The runner uses Clang, LLD, Python 3.10 or later, Linux CPU affinity and
 `perf` with access to the user-space cycles and instructions counters.
 
 ```sh
-cargo build --locked -p rumoca --bin rumoca
-python3 -m pip install --target target/mujoco-wheel 'mujoco==4.1.0'
-CORES="9 13" examples/benchmarks/microduck_cpu/run.sh \
-  target/debug/rumoca target/mujoco-wheel/mujoco target/microduck-cpu 11
+nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
+python3 -m venv target/mujoco-python
+target/mujoco-python/bin/python -m pip install --target target/mujoco-wheel 'mujoco==4.1.0'
+nix develop .#benchmarks --command env CC=clang LLD=ld.lld CORES="9 13" \
+  PYTHON="$PWD/target/mujoco-python/bin/python" \
+  bash examples/benchmarks/microduck_cpu/run.sh \
+  target/msl-fast/rumoca target/mujoco-wheel/mujoco target/microduck-cpu 11
 ```
 
 Choose cores available on the machine. The last required argument is the
@@ -34,6 +37,10 @@ builds the generated Rumoca C and both C drivers with `-O3 -mavx`, ThinLTO,
 and floating-point contraction disabled. It links the prebuilt
 `libmujoco.so.4.1.0` from the wheel, which has its own build flags. It records
 executable and library hashes, tool versions and CPU details with the raw repeats.
+
+The same-process benchmark also runs the replay with each initial state raised
+2 m. That run checks for zero contacts and compares positions and velocities
+with MuJoCo after every step before measuring free motion.
 
 The report compares paired elapsed times and checks the contact-count
 histogram, convergence and final positions and velocities. The separate

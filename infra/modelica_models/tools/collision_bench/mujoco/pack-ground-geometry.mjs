@@ -44,7 +44,8 @@ export function wallTopologyBindings(model, meshes) {
       polygonNormal.push(...model.mesh_polynormal.slice(3 * face, 3 * face + 3));
       const offset = model.mesh_polyvertadr[face];
       const size = model.mesh_polyvertnum[face];
-      for (let vertex = offset + size - 1; vertex >= offset; vertex--) {
+      // MuJoCo's order: counterclockwise about the outward normal.
+      for (let vertex = offset; vertex < offset + size; vertex++) {
         const index = localIndex.get(model.mesh_polyvert[vertex]);
         assert(index, `Geometry ${geom} polygon references a vertex outside its convex hull`);
         polygonVertex.push(index);

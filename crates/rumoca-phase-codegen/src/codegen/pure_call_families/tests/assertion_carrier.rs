@@ -352,6 +352,7 @@ fn formatted_control(level: solve::SolveAssertionLevel) {
         &solve::SolveArtifacts::default(),
         true,
         None,
+        None,
     )
     .unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();
@@ -590,7 +591,6 @@ int main(void) {
 "#;
     let source = render_unit(&forwarding_table(), driver);
     compile_and_execute(&source);
-    compile_and_execute_with_flags(&source, &["-DRMC_CUDA_NUMERIC_LANE"]);
 }
 
 /// A fold whose continuation region reads the pass binder, so the emitted

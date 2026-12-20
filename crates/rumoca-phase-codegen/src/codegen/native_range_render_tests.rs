@@ -15,7 +15,6 @@ const HARNESS: &str = r#"
 typedef struct { double y[{{ y_count }}]; double p[{{ count }}]; double time; } ModelInstance;
 #define RMC_FATAL (-2)
 #define RMC_NOINLINE
-{% if calls >= 32 %}#define RMC_CUDA_NUMERIC_LANE 1{% endif %}
 static int rmc_bad_program(ModelInstance* m, size_t program) { (void)m; (void)program; return RMC_FATAL; }
 {{ assignment_functions(me) }}
 int main(void) {
@@ -90,7 +89,11 @@ fn render(count: usize, targets: &[usize], with_harness: bool, calls: usize) -> 
     };
     let spans = vec![span; programs.len()];
     let block = solve::ScalarProgramBlock::with_output_indices(programs, spans, indices).unwrap();
-    let plan = ScalarProgramPlan::new(Arc::new(block)).unwrap();
+    let plan = ScalarProgramPlan::new(
+        Arc::new(block),
+        crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+    )
+    .unwrap();
     let mut environment = super::create_environment();
     environment
         .add_template(
@@ -159,7 +162,6 @@ fn direct_algebraic_schedules_preserve_the_first_fault() {
     assert_eq!(source.matches("result = rmc_asg_p0(m);").count(), 1);
     assert_eq!(source.matches("result = rmc_asg_p1(m);").count(), 32);
     run_c(&source);
-    run_c(&source.replace("#define RMC_CUDA_NUMERIC_LANE 1", "#define __wasm__ 1"));
 }
 
 fn run_c(source: &str) {

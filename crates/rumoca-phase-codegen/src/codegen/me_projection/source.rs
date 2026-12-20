@@ -7,6 +7,7 @@
 
 use rumoca_ir_solve as solve;
 
+use super::super::scalar_program_plan::RegisterNumbering;
 use crate::errors::CodegenError;
 
 /// What the ME refresh view reads of one checked model.
@@ -28,12 +29,19 @@ pub(crate) trait RefreshSource {
     /// the retained state manifold (`manifold_kernel`), so the refresh admits
     /// a model that retains one and its arena also holds that projection.
     fn projects_state_manifold(&self) -> bool;
+    /// The register numbering of the kernel's scalar plans: the FMI
+    /// component prints them through the C kernel alone, while a model's
+    /// target may also print them through its own operation renderer.
+    fn register_numbering(&self) -> RegisterNumbering;
     fn uses_endpoint_derivative(&self) -> bool {
         false
     }
 }
 
 impl RefreshSource for solve::fmi::FmiCCodegenView {
+    fn register_numbering(&self) -> RegisterNumbering {
+        RegisterNumbering::CKernel
+    }
     fn uses_endpoint_derivative(&self) -> bool {
         self.has_endpoint_derivative()
     }
@@ -96,6 +104,9 @@ impl<'a> AdmittedSolveModel<'a> {
 }
 
 impl RefreshSource for AdmittedSolveModel<'_> {
+    fn register_numbering(&self) -> RegisterNumbering {
+        RegisterNumbering::Issued
+    }
     fn problem(&self) -> &solve::SolveProblem {
         &self.model.problem
     }
