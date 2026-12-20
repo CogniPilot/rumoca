@@ -76,3 +76,47 @@ fn fmi3_shortens_only_proven_held_root_intervals() {
         }
     }
 }
+
+/// ME-CLOCK-001: a state-free component whose only time events are its
+/// clock's ticks and whose algebraic refresh reads parameters alone steps
+/// tick to tick; a continuous state keeps the general step.
+#[test]
+fn fmi3_steps_only_a_state_free_parameter_refresh_tick_to_tick() {
+    const CLOCKED: &str = r#"
+package ClockedTick
+  model HeldRefresh
+    parameter Real k = 2;
+    discrete Real x(start = 1, fixed = true);
+    Real y = k * x;
+    Real z = y + 1;
+  equation
+    when sample(0.1, 0.1) then
+      x = pre(x) + 1;
+    end when;
+  end HeldRefresh;
+
+  model WithState
+    parameter Real k = 2;
+    discrete Real x(start = 1, fixed = true);
+    Real s(start = 0, fixed = true);
+  equation
+    der(s) = k * x;
+    when sample(0.1, 0.1) then
+      x = pre(x) + 1;
+    end when;
+  end WithState;
+end ClockedTick;
+"#;
+    for (name, tick) in [("HeldRefresh", true), ("WithState", false)] {
+        let model = format!("ClockedTick.{name}");
+        let compiled = rumoca::Compiler::new()
+            .model(&model)
+            .compile_str(CLOCKED, "ClockedTick.mo")
+            .unwrap_or_else(|error| panic!("compile {model}: {error:#}"));
+        let files = rumoca::render_target_files(&compiled, &model, "fmi3", None).unwrap();
+        let printed = files
+            .iter()
+            .any(|file| file.content.contains("rmc_clocked_tick(ModelInstance* m"));
+        assert_eq!(printed, tick, "{model}");
+    }
+}
