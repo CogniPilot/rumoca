@@ -1,4 +1,4 @@
-import {setMicroduckPose} from './microduck-skates.mjs';
+import {visitModelContacts} from './model-contacts.mjs';
 
 const boxEdges=[[0,1],[0,2],[0,4],[1,3],[1,5],[2,3],[2,6],[3,7],[4,5],[4,6],[5,7],[6,7]];
 const ringSteps=24;
@@ -134,7 +134,27 @@ export function collisionOverlay(T,name='Collision shapes',segmentCapacity=32768
   }
   return {
     swimmerSkin,rigCapsules,box,
-    begin(){segments.clear();samples.clear();},
+    begin(world){
+      segments.clear();samples.clear();
+      if(world)visitModelContacts(world,source=>{
+        for(const {kind,frame,center,radius,row,points,coords,half,color='#69e2bb'} of source.geometry?.()??[]){
+          frame?.updateWorldMatrix(true,false);
+          if(kind==='Sphere')ellipsoid(frame,center,[radius,radius,radius],color);
+          else if(kind==='Capsule')rigCapsules(frame,row,color);
+          else if(kind==='Box'){
+            const tintValue=tint(color);
+            for(const edge of boxEdges)for(const i of edge)segments.add(frame,...points[i],tintValue);
+          }else if(kind==='Cylinder'){
+            const radii=[radius,radius,radius],c=tint(color);
+            ellipse(frame,[0,0,-half],radii,2,c);
+            ellipse(frame,[0,0,half],radii,2,c);
+            for(const [x,y] of [[radius,0],[0,radius],[-radius,0],[0,-radius]]){
+              segments.add(frame,x,y,-half,c);segments.add(frame,x,y,half,c);
+            }
+          }else if(kind==='Wire')vertices(segments,frame,coords,color);
+        }
+      });
+    },
     staticIslandObstacles({boxes,caps}){
       const frame=new T.Object3D(),center=[0,0,0];
       for(const [x,y,z,hx,hy,hz,yaw] of boxes){
@@ -163,34 +183,6 @@ export function collisionOverlay(T,name='Collision shapes',segmentCapacity=32768
       try{renderer.render(scene,camera);}
       finally{renderer.autoClear=autoClear;}
     }
-  };
-}
-
-export function microduckCollisionOverlay(T){
-  const painter=collisionOverlay(T,'MicroDuck collision shapes',0),frame=new T.Object3D(),wheel=new T.Object3D();
-  const wheelRotation=new T.Matrix4();
-  frame.add(wheel);
-  return (renderer,camera,{origin,groundShapes,drawGroundHulls,headGroundWire,selfShapes,wheelPose,wheelDimensions})=>{
-    painter.begin();
-    frame.position.copy(origin);
-    frame.updateMatrixWorld();
-    if(drawGroundHulls)drawGroundHulls(painter);
-    else if(groundShapes)for(let i=0;i<groundShapes.length;i+=4){
-      const radius=groundShapes[i+3];
-      if(radius>0)painter.sphere(frame,groundShapes.subarray(i,i+3),radius,'#69e2bb');
-    }
-    if(headGroundWire)painter.lines(frame,headGroundWire,'#69e2bb');
-    if(selfShapes)painter.rigCapsules(frame,selfShapes,'#ffc067');
-    if(wheelPose&&wheelDimensions)for(let i=0;i<wheelDimensions.length/2;i++){
-      const radius=wheelDimensions[2*i],half=wheelDimensions[2*i+1],color='#69e2bb';
-      setMicroduckPose(wheel,wheelRotation,wheelPose,i);
-      wheel.updateMatrixWorld();
-      painter.circle(wheel,[0,0,-half],2,radius,color);
-      painter.circle(wheel,[0,0,half],2,radius,color);
-      painter.lines(wheel,[radius,0,-half,radius,0,half,0,radius,-half,0,radius,half,
-        -radius,0,-half,-radius,0,half,0,-radius,-half,0,-radius,half],color);
-    }
-    painter.render(renderer,camera);
   };
 }
 

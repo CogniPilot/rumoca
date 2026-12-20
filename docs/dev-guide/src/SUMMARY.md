@@ -16,6 +16,7 @@
 - [Simulation Runtime](./runtime/simulation-runtime.md)
 - [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)
+- [Rendering and Differentiable Vision](./runtime/rendering.md)
 - [WASM, LSP, and Editors](./runtime/wasm-lsp.md)
 
 # Contributing

@@ -3,6 +3,7 @@ import {towelOrigin} from './boardwalk-towel.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 import {loadMicroduckModel} from './microduck-model.mjs';
+import {setMicroduckPose} from './microduck-skates.mjs';
 import {localMicroduckPresentation} from './microduck-presentation.mjs';
 import {openPolicyActor} from './live-policy-actor.mjs';
 import {getAppliedPolicy} from './live-training-tasks.mjs';
@@ -54,10 +55,28 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
   const presentation=localMicroduckPresentation(T,robot,sample);
   let musicMouth=0,singingMouth=0,singingPart,choraleTarget,choraleSlot,choraleRank,seatedNear;
   let unregisterContacts;
+  const wheelRotation=new T.Matrix4(),wheelFrames=[];
+  function contactGeometry(){
+    const {groundShapes,headGroundWire,selfShapes,wheelPose,wheelDimensions,fittedGround}=state??{};
+    const frame=robot.group,geometry=[];
+    if(fittedGround)geometry.push(...(robot.groundHullGeometry()??[]));
+    else for(let i=0;i+3<groundShapes?.length;i+=4){
+      const radius=groundShapes[i+3];
+      if(radius>0)geometry.push({kind:'Sphere',frame,center:groundShapes.subarray(i,i+3),radius});
+    }
+    if(headGroundWire)geometry.push({kind:'Wire',frame,coords:headGroundWire});
+    if(selfShapes)geometry.push({kind:'Capsule',frame,row:selfShapes,color:'#ffc067'});
+    if(wheelPose&&wheelDimensions)for(let i=0;i<wheelDimensions.length/2;i++){
+      if(!wheelFrames[i]){wheelFrames[i]=new T.Object3D();frame.add(wheelFrames[i]);}
+      setMicroduckPose(wheelFrames[i],wheelRotation,wheelPose,i);
+      geometry.push({kind:'Cylinder',frame:wheelFrames[i],radius:wheelDimensions[2*i],half:wheelDimensions[2*i+1]});
+    }
+    return geometry;
+  }
   function joinContacts(){
     unregisterContacts?.();
     unregisterContacts=registerModelContacts(scene,subject,{frame:robot.group,center:subject.position,radius:.34,capsules:()=>state?.selfShapes,
-      spheres:()=>state?.groundShapes,time:()=>state?.time});
+      spheres:()=>state?.groundShapes,time:()=>state?.time,geometry:contactGeometry});
   }
   joinContacts();
   let mouth=0,mouthTime,touchForward=0,touchTurn=0;
@@ -144,7 +163,7 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
       reportStep?.({time:data.time,dt,wallMs,serviceMs:data.serviceMs,rollers:!!data.rollers,motion:data.motion});
       if(data.groundShapes||data.selfShapes)subject.userData.microduckCollision={
         time:data.time,origin:robot.group.position,groundShapes:data.groundShapes,
-        drawGroundHulls:data.fittedGround?robot.drawGroundHulls:undefined,
+        fittedGround:data.fittedGround,
         headGroundWire:data.headGroundWire,selfShapes:data.selfShapes,status:data.selfContactStatus,
         wheelPose:data.wheelPose,wheelDimensions:data.wheelDimensions
       };

@@ -388,6 +388,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       }
     }
     for(const {frame,center:com} of bodies){
+      if(picker.active?.kind!=='body'||picker.active.frame!==frame)continue;
       a.setFromMatrixPosition(frame.matrixWorld);b.fromArray(com).applyMatrix4(frame.matrixWorld);segment(a,b);
     }
     strokePath(bodyColor,1.8);
@@ -751,11 +752,11 @@ export function physicsView(T,canvas,status,viewport,select,signal){
     if(body.kind==='microduck'){
       picker.reset();
       const shapes=group.userData.microduckCollision;
-      if(shapes?.drawGroundHulls)captions.push('Green · Pollen ground collision hulls');
+      if(shapes?.fittedGround)captions.push('Green · Pollen ground collision hulls');
       else if(shapes?.groundShapes)captions.push('Green · '+shapes.groundShapes.length/4+' ground-contact spheres'+
         (shapes.headGroundWire?' and fitted head hull':''));
       if(shapes?.selfShapes)captions.push('Amber · '+shapes.selfShapes.length/7+
-        (shapes.drawGroundHulls?' capsules for self-contact and island obstacles':' self-contact capsules'));
+        (shapes.fittedGround?' capsules for self-contact and island obstacles':' self-contact capsules'));
       if(shapes?.status?.[0]>0)captions.push('Self-contact · '+shapes.status[0]+' pairs · '+(1000*shapes.status[1]).toFixed(1)+' mm compression');
       const caption=captions.join(' | ');
       if(status.textContent!==caption)status.textContent=caption;

@@ -251,7 +251,7 @@ protected
 
   function shapeSupport "Extreme point of a vertex hull, or of a sphere, box or cylinder placed in the query frame"
     input Real vertices[:, 3];
-    input Real shape[7] "Collision.axialSolidSupport descriptor, or kind -2 for the hull of the vertices";
+    input Real shape[7] "Collision.axialSolidSupport descriptor, or kind -2 for a vertex hull swept by radius shape[4]";
     input Real rotation[3, 3] "Rotation from the solid's frame to the query frame";
     input Real origin[3] "Origin of the solid's frame in the query frame";
     input Real direction[3];
@@ -266,7 +266,8 @@ protected
     kind := integer(shape[7]);
     if kind == -2 then
       index := supportVertex(vertices, direction, previous);
-      point := vertices[index,:];
+      length := sqrt(direction*direction);
+      point := vertices[index,:] + (if shape[4] > 0 and length > 0 then (shape[4]/length)*direction else zeros(3));
     else
       assert(shape[7] == kind and kind >= -1 and kind <= 3,
         "Unknown convex shape kind " + String(shape[7]) + ": expected -2 (vertex hull), -1 (sphere), 0 (box) or 1, 2, 3 (cylinder axis)");

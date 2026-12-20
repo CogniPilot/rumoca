@@ -24,6 +24,11 @@ record Geometry "Imported rigid tree and its independent-coordinate projection"
     annotation(Evaluate=true);
   parameter Real multiplicity[physicalEntries] "Two for an off-diagonal physical entry condensed to a diagonal";
   parameter Real initialPosition[joints+7] "Floating pose and independent angles";
+  parameter Real jointRange[joints,2](each unit="rad") = zeros(joints,2)
+    "Independent hinge limits after intersecting the affine mimic constraints. Equal bounds indicate no limit.";
+  parameter Rumoca.MultiBodyLie.Geometry.ConvexColliders selfColliders(
+    body=fill(1,0),pair=fill(1,0,2),center=zeros(0,3),bound=zeros(0),sweep=zeros(0),vertices=zeros(0,1,3))
+    "Imported vendor self-collision geometry and filtering";
   parameter Integer sphereBody[spheres] annotation(Evaluate=true);
   parameter Real sphereCentre[spheres,3](each unit="m");
   parameter Real sphereRadius[spheres](each min=0, each unit="m");

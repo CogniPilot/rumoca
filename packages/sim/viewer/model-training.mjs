@@ -30,7 +30,7 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal});
   const option=(select,value)=>select.querySelector('[value="'+value+'"]');
   const agibot=vehicleCatalog.agibot;
-  const agibotVisible=document.body.dataset.agibotWalking==='true';
+  const agibotVisible=document.body.dataset.agibotPreview==='true'||document.body.dataset.agibotWalking==='true';
   const agibotSelected=()=>agibotVisible&&model.value===agibot.id;
   const selected=()=>getTrainingTask(model.value==='drone'?flight.value:model.value);
   const entries=trainingTasks;

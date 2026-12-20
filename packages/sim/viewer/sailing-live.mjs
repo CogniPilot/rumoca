@@ -26,7 +26,7 @@ import {chartNavigation} from './harbor-map-input.mjs';
 import {loadHarborCurrent,loadVehicleCurrent} from './harbor-current.mjs';
 import {physicsView,sampleAirflow,sampleCurrent,currentVelocities,hullInspectionFields,refinedHullInspectionFields,cruiserInspectionFields,battenInspectionFields} from './physics-view.mjs';
 import {duckSlots,microduckChorale} from './microduck-chorale.mjs';
-import {collisionOverlay,microduckCollisionOverlay,drawAnimalCollision,drawVesselContacts,hullWires,pontoonWires,compoundHullWires} from './collision-view.mjs';
+import {collisionOverlay,drawAnimalCollision,drawVesselContacts,hullWires,pontoonWires,compoundHullWires} from './collision-view.mjs';
 import {readSailContact,drawSailContact,rigCapsuleValues} from './sail-contact-data.mjs';
 import {cruiserInertia,inertiaOverlay,sailingInertia,subInertia} from './inertia-view.mjs';
 import {surfaceCollisionShapes} from './surface-collision-view.mjs';
@@ -82,7 +82,7 @@ import {mpDebug} from "./fleet-debug.mjs";
 const $=id=>document.getElementById(id);
 const renderInterval=1000/30,knotsPerMetrePerSecond=3600/1852;
 const objectDrawRange=5500,longSwell='1.5';
-const agibotAvailable=document.body.dataset.agibotWalking==='true';
+const agibotAvailable=document.body.dataset.agibotPreview==='true'||document.body.dataset.agibotWalking==='true';
 const selectableVehicles=oceanVehicles.filter(vehicle=>!vehicle.previewOnly||agibotAvailable);
 const directControls=selectableVehicles.filter(vehicle=>vehicle.role!=='boat').map(vehicle=>vehicle.id);
 const profiles={
@@ -285,7 +285,8 @@ async function run(saved=readReset(),carried){
     if(!starting||startupScreen.contains(event.target))return;
     event.stopImmediatePropagation();
   },{capture:true});
-  const agibotWalking=agibotAvailable&&url.searchParams.get('control')==='agibot';
+  const agibotSelected=agibotAvailable&&url.searchParams.get('control')==='agibot';
+  const agibotWalking=agibotSelected&&document.body.dataset.agibotWalking==='true';
   let agibotPreview;
   if(agibotWalking){
     const agibotKeys=new Map([['KeyW','forward'],['KeyS','backward'],['KeyA','left'],['KeyD','right'],
@@ -400,13 +401,13 @@ async function run(saved=readReset(),carried){
         start,weatherBearing,wind:initialWind,motorStart:launchPosition,subStart,droneStart,
         raceCourse:raceCourseRuntime,airborneState:saved?.courseFlightStart,
         islandSolids:mode==='flight'||mode==='world'?flightIslandSolids():undefined,
-        warmSolver:!agibotWalking,onProgress:reportModelProgress,background:backgroundFlight,
+        warmSolver:!agibotSelected,onProgress:reportModelProgress,background:backgroundFlight,
         signal:mode==='motorboat'?cruiserRuntime.lifetime.signal:signal
       })):loadInstance(vessel,inputs)),
     hasBoat?loadVehicleShell(cat?'hobie-hulls':'sloop-hull'):null,
     hasSub?Promise.all([import('./submarine.mjs?hud=2'),loadVehicleShell('survey-pressure-housing')]):null,
     loadInstance('CompassTelemetry',{}),loadVehicleShell('boston-whaler-190'),
-    agibotWalking?null:preloadCruiserWindshield().catch(error=>console.warn('Cruiser windshield asset',error))
+    agibotSelected?null:preloadCruiserWindshield().catch(error=>console.warn('Cruiser windshield asset',error))
   ]);
   const island=await islandReady;
   cleanup(()=>{island.userData.terrainTextures.dispose();island.userData.disposeRockMaps();island.userData.bed.texture.dispose();island.userData.sand.geometry.dispose();});
@@ -594,7 +595,7 @@ async function run(saved=readReset(),carried){
     physicsEnabled=physicsToggle.checked;
     syncCurrentLines();
     physicsCanvas.hidden=physicsLayers.hidden=!physicsEnabled;
-    world?.setPhysicsRequested(selectedRole!=='microduck'&&!agibotWalking&&physicsEnabled);
+    world?.setPhysicsRequested(selectedRole!=='microduck'&&!agibotSelected&&physicsEnabled);
     if(physicsEnabled)inspector??=physicsView(T,physicsCanvas,$('physicsStatus'),$('view'),$('inspectPart'),signal);
     else inspector?.reset();
   }
@@ -689,7 +690,7 @@ async function run(saved=readReset(),carried){
     }
     return shell;
   });
-  const localDucks=(agibotWalking?undefined:carried?.localDucks)??new Map();
+  const localDucks=(agibotSelected?undefined:carried?.localDucks)??new Map();
   const localDuckLifetimes=carried?.localDuckLifetimes??new Map();
   const duckLifetime=carried?.duckLifetime??new AbortController();
   let preserveDucks=false;
@@ -858,7 +859,7 @@ async function run(saved=readReset(),carried){
   duckActuator.onchange=()=>{
     microduck?.setPositionServo(duckActuator.value==='position');
   };
-  const previewAgibot=url.searchParams.get('agibot')==='1'||agibotWalking;
+  const previewAgibot=url.searchParams.get('agibot')==='1'||agibotSelected;
   const previewRollers=previewAgibot&&url.searchParams.get('microduck')!=='walk';
   for(const duck of localDucks.values())attachLocalDuck(duck);
   if(selectedRole==='microduck'){
@@ -877,8 +878,8 @@ async function run(saved=readReset(),carried){
   }else if(localDucks.size)await openMicroduckWalk();
   else void boardwalk.catch(error=>console.warn('Island boardwalk unavailable',error));
   if(previewAgibot){
-    const status=agibotWalking?$('readout'):document.createElement('output');
-    if(agibotWalking)$('hudRaceStatus').hidden=true;
+    const status=agibotSelected?$('readout'):document.createElement('output');
+    if(agibotSelected)$('hudRaceStatus').hidden=true;
     else{
       status.id='agibotPreviewStatus';
       status.style.cssText='position:fixed;left:12px;bottom:58px;z-index:10;padding:6px 10px;background:#062332e8;color:white;border-radius:5px;pointer-events:none';
@@ -886,12 +887,12 @@ async function run(saved=readReset(),carried){
       cleanup(()=>status.remove());
     }
     status.textContent='Loading the AgiBot preview';
-    const surface=agibotWalking?boardwalkAsset.then(({layout})=>boardwalkSurfaceFromLayout(layout)):openMicroduckWalk();
+    const surface=agibotSelected?boardwalkAsset.then(({layout})=>boardwalkSurfaceFromLayout(layout)):openMicroduckWalk();
     void Promise.all([import('./agibot-preview.mjs'),surface]).then(async ([{openAgibotPreview},walk])=>{
-      const [x,y]=agibotWalking?walk.centerline[0]:[islandWalk.x+.7,islandWalk.y+.25];
+      const [x,y]=agibotSelected?walk.centerline[0]:[islandWalk.x+.7,islandWalk.y+.25];
       const [nextX,nextY]=walk.centerline[1];
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
-        heading:agibotWalking?Math.atan2(nextY-y,nextX-x):0,
+        heading:agibotSelected?Math.atan2(nextY-y,nextX-x):0,
         heightAt:(east,north,up,slope)=>{
           const deck=walk.heightAt(east,north,slope);
           return deck!==null&&up>=deck-.1?deck:harborBed.surfaceHeight(east,north,slope);
@@ -906,7 +907,7 @@ async function run(saved=readReset(),carried){
       const requestedCamera=url.searchParams.get('view');
       cameraOptions.value=agibotPreview.eye&&['fpv','agibot-fpv'].includes(requestedCamera)?'agibot-fpv':'agibot';
       cleanup(()=>options.forEach(view=>view.remove()));
-      status.textContent=agibotPreview.source;
+      status.textContent=agibotWalking?agibotPreview.source:'AgiBot · Modelica pose preview';
     }).catch(error=>{
       if(!signal.aborted)status.textContent=error.message;
     });
@@ -1939,27 +1940,14 @@ async function run(saved=readReset(),carried){
     const [vertices,faces,fittings,fittingFaces]=plant.getMany(committeeFields);
     committeeWire=[...hullWires(vertices,faces),...compoundHullWires(fittings,fittingFaces)];
   }
-  let poweredHullWire,drawMicroduckCollisions;
+  let poweredHullWire;
   function drawCollisions(){
-    for(const duck of localDucks.values()){
-      const collision=duck?.subject.userData.microduckCollision;
-      if(collision){
-        drawMicroduckCollisions??=microduckCollisionOverlay(T);
-        drawMicroduckCollisions(renderer,camera,collision);
-      }
-    }
     if(!collisionPainter){
       collisionPainter=collisionOverlay(T);
       shoreContacts=surfaceCollisionShapes(T,island,course.committee,course.marks);
       structureContacts=subCollisionShapes();
     }
-    collisionPainter.begin();
-    for(const rig of scene.userData.multibodyCollisionRigs??[]){
-      if(!rig.visible)continue;
-      rig.updateWorldMatrix(true,true);
-      for(const {frame,center,radius} of rig.userData.multibodySpheres)
-        collisionPainter.sphere(frame,center,radius,'#69e2bb');
-    }
+    collisionPainter.begin(scene);
     if(!boardwalkCollisionDrawn){
       if(flightShoreGeometry){
         collisionPainter.staticLines(null,islandSolidWire(flightShoreGeometry.islandStructures),'#a4e5ff');
@@ -2078,7 +2066,7 @@ async function run(saved=readReset(),carried){
   let inertiaPainter;
   function drawInertia(){
     inertiaPainter??=inertiaOverlay(T,group=>inspector?.selection(group));
-    inertiaPainter.begin();
+    inertiaPainter.begin(scene);
     if(boat?.group.visible)inertiaPainter.draw(boat.group,sailingInertia(model,cat));
     if(poweredHull?.group.visible){
       const info=world.get('inertiaState');
@@ -2145,7 +2133,7 @@ async function run(saved=readReset(),carried){
   let running=true,manual=true;
   microduck?.startClock();
   const defaultDistance=motor?11.5:cat?14:5.7;
-  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
+  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86,minDistance:.29},agibot:{angle:-.9,tilt:.38,distance:4.15,minDistance:.52},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
   const cameraOrbits=new Map(),cameraZoom=new Map(),cameraPan=new Map();
   const vehicleViews=new Set(['deck','line','keel']);
   function orbitKey(view){
@@ -2229,7 +2217,7 @@ async function run(saved=readReset(),carried){
       cameraZoom.set(view,T.MathUtils.clamp((cameraZoom.get(view)??1)*scale,.32,2.5));
     }else{
       const orbit=orbitFor(view),maxDistance=wildlifeDefaults[view.split('-')[0]]?45:22;
-      orbit.distance=T.MathUtils.clamp(orbit.distance*scale,view.startsWith('microduck')?.29:2,maxDistance);
+      orbit.distance=T.MathUtils.clamp(orbit.distance*scale,orbit.minDistance??2,maxDistance);
     }
   }
   const viewport=$('view'),pointers=new Map();
@@ -3860,7 +3848,7 @@ async function run(saved=readReset(),carried){
     $('easeTraveler').hidden=!cat||!boatActive||!manual;
     hud.setSailing(boatActive);
     // The regatta (its countdown, course and lap boards) is for boats and drones; a MicroDuck visitor has no part in it.
-    racePanel.hidden=selectedRole==='microduck'||agibotWalking;
+    racePanel.hidden=selectedRole==='microduck'||agibotSelected;
     const sensorPanel=[animalSensors,motorSensors,subSensors].find(panel=>!panel.hidden);
     const rosterPanel=sensorPanel??raceSidebar;
     if(racePanel.parentElement!==rosterPanel)rosterPanel.prepend(racePanel);
@@ -4420,7 +4408,7 @@ async function run(saved=readReset(),carried){
     scoreEpoch++;
     if(['hobie','sloop'].includes(targetSelect.value)){changeVehicle(targetSelect.value);return;}
     if(targetSelect.value==='agibot'){
-      if(!agibotWalking)changeVehicle('agibot');
+      if(!agibotSelected)changeVehicle('agibot');
       return;
     }
     if(targetSelect.value==='microduck'){
@@ -4549,7 +4537,7 @@ async function run(saved=readReset(),carried){
     touchControls();refreshTakeover();
   }
   targetSelect.value=selectedRole;targetSelect.disabled=false;targetSelect.onchange=()=>selectTarget();
-  if(!joinRoomOnLoad&&!agibotWalking)restoreNpcRoster();
+  if(!joinRoomOnLoad&&!agibotSelected)restoreNpcRoster();
   if(fullWorld||(!packaged&&wreckSurvey))loadDrone().catch(error=>{targetSelect.title=error.message;});
   if(directControls.includes(initialTarget)){
     targetSelect.value=initialTarget;
@@ -4846,7 +4834,7 @@ async function run(saved=readReset(),carried){
     event.stopPropagation();
   });
   function cycleCamera(){
-    const views=agibotWalking?['agibot','agibot-fpv']:microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
+    const views=agibotSelected?['agibot','agibot-fpv']:microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
       motor?['deck',...Object.keys(cruiserViews)]:['deck','ballast','line','keel'];
     const candidates=views.filter(view=>[...cameraMenu.options].some(option=>option.value===view&&!option.hidden&&!option.disabled));
     if(candidates.length<2)return false;
@@ -6536,7 +6524,7 @@ async function run(saved=readReset(),carried){
       if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
       camera.up.set(0,0,1);
       agibotPreview?.draw?.(running?frameSeconds:0);
-      if((viewMode==='agibot'||agibotWalking&&viewMode==='deck')&&agibotPreview){
+      if((viewMode==='agibot'||agibotSelected&&viewMode==='deck')&&agibotPreview){
         orbitCenter.copy(agibotPreview.group.position);
         if(agibotPreview.root){
           agibotPreview.root.getWorldPosition(orbitCenter);
@@ -6708,7 +6696,7 @@ async function run(saved=readReset(),carried){
       }
       if(!fixedView(view)){
         const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
-        panDistance=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
+        panDistance=Math.max(closeDuck?.29:orbitFor(view).minDistance??2,camera.position.distanceTo(pivot));
         const offset=cameraPan.get(orbitKey(view));
         if(offset)camera.position.add(offset);
         const {x,y}=camera.position;
@@ -6882,7 +6870,7 @@ async function run(saved=readReset(),carried){
       }
       if(drawOcean&&inertiaToggle.checked)drawInertia();
       if(drawOcean&&physicsEnabled){
-        const inspected=(agibotWalking?agibotPreview?.group:subject)??(sub?.active?sub.mesh:drone?.active?drone.group:
+        const inspected=(agibotSelected?agibotPreview?.group:subject)??(sub?.active?sub.mesh:drone?.active?drone.group:
           animalId?visitors.cameraSubject(animalId):poweredHull?.group??boat?.group);
         const swimmer=inspected?.userData.swimmer;
         const sailing=inspected&&inspected===boat?.group;

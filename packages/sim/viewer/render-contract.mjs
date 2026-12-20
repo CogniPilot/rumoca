@@ -5,6 +5,22 @@ export const linkPoseColumns = 7;
 
 const finiteVector = (values, count) => Array.isArray(values) && values.length === count && values.every(Number.isFinite);
 
+export function validateCollisionPrimitives(shapes, bodyCount) {
+  const expected = {Sphere:1,Capsule:2,Box:8};
+  if (!Array.isArray(shapes) || shapes.some(shape => {
+    if (!Number.isInteger(shape?.body) || shape.body < 1 || shape.body > bodyCount || !finiteVector(shape.center,3) ||
+        !Number.isFinite(shape.radius) || shape.radius < 0 || !Array.isArray(shape.points) ||
+        shape.points.some(point=>!finiteVector(point,3))) return true;
+    const kind = shape.kind ?? (shape.radius > 0 ? 'Capsule' : 'Box');
+    if (kind !== 'TriangleMesh') return shape.points.length !== expected[kind];
+    return shape.points.length<3 || !Array.isArray(shape.faces) || !shape.faces.length || shape.faces.some(face =>
+      !Array.isArray(face) || face.length!==3 || face.some(i=>!Number.isInteger(i)||i<1||i>shape.points.length));
+  })) {
+    throw new Error('Invalid render collision primitives');
+  }
+  return shapes;
+}
+
 export function validateScene(scene) {
   if (scene.format !== sceneFormat || scene.frame !== 'ENU') throw new Error('Unsupported render scene format');
   const {bodyNames, visuals} = scene;
@@ -22,7 +38,7 @@ export function validateScene(scene) {
     }
   }
   if (scene.physics !== undefined) {
-    const {links, spheres} = scene.physics ?? {};
+    const {links, spheres, colliders, spatialInertia} = scene.physics ?? {};
     if (!Array.isArray(links) || links.length !== bodyNames.length || links.some((link, i) =>
       !Number.isInteger(link?.parent) || link.parent < 0 || link.parent > i || !finiteVector(link.center, 3) ||
       (link.joint !== null && (!link.parent || typeof link.joint?.name !== 'string' ||
@@ -34,6 +50,8 @@ export function validateScene(scene) {
       !Number.isFinite(shape.radius) || shape.radius <= 0)) {
       throw new Error('Invalid render scene collision spheres');
     }
+    if (colliders) validateCollisionPrimitives(colliders,bodyNames.length);
+    if (spatialInertia && !finiteVector(spatialInertia,36*bodyNames.length)) throw new Error('Invalid spatial inertia rows');
   }
   return scene;
 }

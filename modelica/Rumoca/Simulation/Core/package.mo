@@ -78,7 +78,7 @@ where they need them.</p></html>"));
 
   package Systems "Domain-neutral Systems"
     extends Modelica.Icons.Package;
-    model Render "The rendering stub: collects every Rendered entity for a viewer; computes nothing"
+    model Render "Collect renderer-independent transforms from entities with a RenderedPort"
       parameter Integer nEntities(min=0) = 0 "Slots";
       parameter Integer maxLinks(min=0) = 0 "Link-pose capacity per slot";
       parameter Real scale[nEntities] = fill(1, nEntities) "Uniform display scale per slot";
@@ -98,6 +98,7 @@ where they need them.</p></html>"));
         nLinks[i] = entities[i].nLinks;
         linkPose[i,:,:] = entities[i].linkPose;
       end for;
+      annotation(Documentation(info="<html><p>The ECS render system publishes a snapshot of the active scene. The renderer uses stable entity and asset ids to resolve geometry and applies the ordered body poses. Interactive views and simulated cameras can consume the same snapshot with their own camera parameters, outputs, and update rates.</p></html>"));
     end Render;
   end Systems;
 end Core;

@@ -9,11 +9,17 @@ export function registerModelContacts(scene,body,source){
   return ()=>{if(bodies.get(body)===source)bodies.delete(body);};
 }
 
+export function visitModelContacts(scene,visit){
+  for(const [body,source] of registrations.get(scene)??[]){
+    if(body.parent&&body.visible)visit(source,body);
+  }
+}
+
 export function visitNearbyModelContacts(scene,body,position,radius,visit){
   const sources=registrations.get(scene);
   if(!sources)return;
   for(const [other,source] of sources){
-    if(other===body||!source.frame.parent||position.distanceToSquared(source.center)>(radius+source.radius)**2)continue;
+    if(other===body||!source.center||!source.frame.parent||position.distanceToSquared(source.center)>(radius+source.radius)**2)continue;
     source.frame.updateWorldMatrix(true,false);
     visit(other,source);
   }

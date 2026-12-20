@@ -8,6 +8,118 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
     Boolean closedConvex=false "True for a closed convex solid with all faces wound outward";
   end TriangleMesh;
 
+  record ConvexColliders "Body-local vertex hulls with a sphere sweep and explicit collision pairs"
+    parameter Integer shapes(min=0)=0 annotation(Evaluate=true);
+    parameter Integer maxVertices(min=1)=1 annotation(Evaluate=true);
+    parameter Integer pairs(min=0)=0 annotation(Evaluate=true);
+    parameter Integer body[shapes] "One-based body for each collider";
+    parameter Integer pair[pairs,2] "Allowed pairs of one-based collider indices";
+    parameter Real center[shapes,3](each unit="m");
+    parameter Real bound[shapes](each unit="m",each min=0) "Bounding radius about the collider center";
+    parameter Real sweep[shapes](each unit="m",each min=0) "Positive for a sphere or a capsule with its endpoints in the first two vertex rows";
+    parameter Real vertices[shapes,maxVertices,3](each unit="m") "Repeat the last vertex to pad smaller hulls";
+  end ConvexColliders;
+
+  function appendSelfContacts "Fill unused contact slots with Modelica convex self-collision witnesses"
+    input ConvexColliders geometry;
+    input Real position[:,3];
+    input Real rotation[size(position,1),3,3];
+    input Integer externalCount;
+    input Real externalPoint[:,3];
+    input Real externalNormal[size(externalPoint,1),3];
+    input Real externalGap[size(externalPoint,1)];
+    input Integer externalBody[size(externalPoint,1)];
+    input Integer externalOther[size(externalPoint,1)];
+    output Real point[size(externalPoint,1),3];
+    output Real normal[size(externalPoint,1),3];
+    output Real gap[size(externalPoint,1)];
+    output Integer body[size(externalPoint,1)];
+    output Integer other[size(externalPoint,1)];
+    output Integer count;
+  protected
+    Real center[geometry.shapes,3];
+    Real verticesA[geometry.maxVertices,3];
+    Real verticesB[geometry.maxVertices,3];
+    Real shapeA[7];
+    Real shapeB[7];
+    Real faceA[3,3];
+    Real faceB[3,3];
+    Real hitA[3];
+    Real hitB[3];
+    Real n[3];
+    Real delta[3];
+    Real distance;
+    Rumoca.Collision.ContactPoint primitive;
+    Integer a;
+    Integer b;
+    Integer linkA;
+    Integer linkB;
+    Integer slot;
+    Boolean converged;
+  algorithm
+    point:=externalPoint;
+    normal:=externalNormal;
+    gap:=externalGap;
+    body:=externalBody;
+    other:=externalOther;
+    count:=externalCount;
+    for i in 1:geometry.shapes loop
+      center[i,:]:=position[geometry.body[i],:]+rotation[geometry.body[i],:,:]*geometry.center[i,:];
+    end for;
+    for k in 1:geometry.pairs loop
+      a:=geometry.pair[k,1];
+      b:=geometry.pair[k,2];
+      delta:=center[a,:]-center[b,:];
+      if delta*delta < (geometry.bound[a]+geometry.bound[b])^2 then
+        linkA:=geometry.body[a];
+        linkB:=geometry.body[b];
+        for v in 1:geometry.maxVertices loop
+          verticesA[v,:]:=position[linkA,:]+rotation[linkA,:,:]*geometry.vertices[a,v,:];
+          verticesB[v,:]:=position[linkB,:]+rotation[linkB,:,:]*geometry.vertices[b,v,:];
+        end for;
+        if geometry.sweep[a] > 0 and geometry.sweep[b] > 0 then
+          primitive:=Rumoca.Collision.capsuleEndpoints(
+            cat(1,verticesA[1,:],verticesA[min(2,geometry.maxVertices),:],{geometry.sweep[a]}),
+            cat(1,verticesB[1,:],verticesB[min(2,geometry.maxVertices),:],{geometry.sweep[b]}));
+          distance:=primitive.gap;
+          hitA:=primitive.armA;
+          hitB:=primitive.armB;
+          n:=primitive.n;
+          converged:=true;
+        else
+          shapeA:={0,0,0,geometry.sweep[a],0,0,-2};
+          shapeB:={0,0,0,geometry.sweep[b],0,0,-2};
+          (distance,hitA,hitB,n,converged,faceA,faceB):=Rumoca.Collision.ConvexPolytope.signedDistanceWithFeatures(
+            verticesA,verticesB,delta,1e-5,40,false,shapeA=shapeA,shapeB=shapeB);
+        end if;
+        if converged and distance < 0 and n*n > 0.5 then
+          slot:=0;
+          if count < size(point,1) then
+            count:=count+1;
+            slot:=count;
+          else
+            for i in 1:size(point,1) loop
+              if i > externalCount and gap[i] > distance then
+                if slot == 0 then
+                  slot:=i;
+                elseif gap[i] > gap[slot] then
+                  slot:=i;
+                end if;
+              end if;
+            end for;
+          end if;
+          if slot > 0 then
+            point[slot,:]:=(hitA+hitB)/2;
+            normal[slot,:]:=n;
+            gap[slot]:=distance;
+            body[slot]:=linkA;
+            other[slot]:=linkB;
+          end if;
+        end if;
+      end if;
+    end for;
+  end appendSelfContacts;
+
   function closestTriangle "Nearest point on a nondegenerate triangle in the same frame as p"
     input Real p[3],a[3],b[3],c[3];
     output Real q[3];

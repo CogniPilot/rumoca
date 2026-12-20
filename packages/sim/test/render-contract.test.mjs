@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {sceneFormat, traceFormat, validateScene, validateTrace} from '../viewer/render-contract.mjs';
+import {sceneFormat, traceFormat, validateScene, validateTrace, validateCollisionPrimitives} from '../viewer/render-contract.mjs';
 
 const scene = {format:sceneFormat, frame:'ENU', bodyNames:['root', 'arm'], visuals:[{
   body:2, mesh:'meshes/arm.STL', position:[0, 0, 0], quaternion:[1, 0, 0, 0],
@@ -30,4 +30,16 @@ test('physics links and sphere owners follow the render body order', () => {
   assert.equal(validateScene({...scene, physics}).physics, physics);
   assert.throws(() => validateScene({...scene, physics: {...physics, links: physics.links.toReversed()}}), /physics links/);
   assert.throws(() => validateScene({...scene, physics: {...physics, spheres: [{...physics.spheres[0], body: 3}]}}), /spheres/);
+});
+
+test('capsules, boxes, and indexed meshes belong to the declared links', () => {
+  const capsule = {body: 2, center: [0, 0, 0], radius: .015, points: [[-.03, 0, 0], [.03, 0, 0]]};
+  const box = {body: 2, center: [0, 0, 0], radius: 0, points: Array.from({length: 8}, (_, i) =>
+    [0, 1, 2].map(axis => (i & (1 << axis)) ? .04 : -.04))};
+  const mesh={body:2,kind:'TriangleMesh',center:[0,0,0],radius:0,
+    points:[[0,0,0],[0,1,0],[0,0,1]],faces:[[1,2,3]]};
+  assert.deepEqual(validateCollisionPrimitives([capsule, box, mesh], 2), [capsule, box, mesh]);
+  assert.throws(() => validateCollisionPrimitives([{...capsule, body: 3}], 2), /collision primitives/);
+  assert.throws(() => validateCollisionPrimitives([{...box, points: capsule.points}], 2), /collision primitives/);
+  assert.throws(() => validateCollisionPrimitives([{...mesh, faces:[[0,1,2]]}], 2), /collision primitives/);
 });

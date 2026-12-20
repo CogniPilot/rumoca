@@ -108,7 +108,7 @@ export async function cityPage(viewer) {
 // worker, which imports modules of the page. A browser then never mixes
 // modules of two deployments, however long it caches a file.
 const runtimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
-export const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
+export const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds|threejs_renderer)\/.+\.(html|m?js)$/.test(path)
   || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || runtimeWorker(path);
 
 export function withVersion(path, text, version) {

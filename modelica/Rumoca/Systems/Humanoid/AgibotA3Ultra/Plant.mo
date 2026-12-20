@@ -18,6 +18,8 @@ partial model Plant "Continuous floating-base dynamics with coupled finger joint
   parameter Real slipSpeed(min=1e-6,unit="m/s") = 0.02;
 
   extends Rumoca.Simulation.Robotics.SurfaceContactInputs;
+  input Integer contactOtherBody[contactCapacity] = fill(0,contactCapacity)
+    "Zero for a static surface, or the opposing body of a self-contact";
   replaceable function solveInertia = Tree.solveChecked constrainedby Tree.SolveChecked
     "Selected sparse inertia solver";
 
@@ -161,6 +163,12 @@ protected
   Real reducedEffort[dofs];
   Real packed[rig.entries];
   Real freeAcceleration[dofs];
+  Real solvedPoint[contactCapacity,3];
+  Real solvedNormal[contactCapacity,3];
+  Real solvedGap[contactCapacity];
+  Integer solvedBody[contactCapacity];
+  Integer solvedOther[contactCapacity];
+  Integer solvedContactCount;
 initial equation
   assert(validProjection(row,column,rig.coordinate,rig.rowStart,rig.column,rig.targetSlot,rig.multiplicity),
     "Reduced inertia mapping does not preserve the physical ancestry pattern");
@@ -186,10 +194,23 @@ equation
     mass, fullEffort, row, column, rig.coordinate, rig.multiplier, rig.targetSlot, rig.multiplicity,
     dofs, rig.entries);
   freeAcceleration = solveInertia(packed,effort+reducedEffort,rig.rowStart,rig.column);
+  if useCoupledContact and rig.selfColliders.pairs > 0 then
+    (solvedPoint,solvedNormal,solvedGap,solvedBody,solvedOther,solvedContactCount) =
+      Rumoca.MultiBodyLie.Geometry.appendSelfContacts(rig.selfColliders,bodyPosition,bodyRotation,
+        activeContacts,contactPoint,contactNormal,contactGap,contactBody,contactOtherBody);
+  else
+    solvedPoint = contactPoint;
+    solvedNormal = contactNormal;
+    solvedGap = contactGap;
+    solvedBody = contactBody;
+    solvedOther = contactOtherBody;
+    solvedContactCount = activeContacts;
+  end if;
   acceleration = if useCoupledContact then ContactDynamics.acceleration(
     packed,freeAcceleration,rig.rowStart,rig.column,Tree.rowIndices(rig.rowStart,rig.entries),
     rig.coordinate,rig.multiplier,rig.parent,firstDof,dofCount,hinge,bodyPosition,bodyRotation,
-    jointAxis,velocity,contactPoint,contactNormal,contactGap,contactBody,activeContacts,friction,contactMargin)
+    jointAxis,velocity,solvedPoint,solvedNormal,solvedGap,solvedBody,solvedOther,solvedContactCount,
+    friction,contactMargin,position[8:dofs+1],rig.jointRange)
     else freeAcceleration;
 
   annotation(Documentation(info="<html><p>The root and independent joint coordinates

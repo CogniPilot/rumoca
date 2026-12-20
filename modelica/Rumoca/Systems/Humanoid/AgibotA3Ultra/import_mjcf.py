@@ -171,6 +171,20 @@ def geometry(model):
     full_start, full_column = reduced_pattern(parents, list(range(1,full_dofs+1)), full_dofs)
     targets, multiplicity = inertia_projection(full_start,full_column,start,column,coord)
     spheres = sole_spheres(bodies)
+    joint_range = [[-np.inf, np.inf] for _ in independent]
+    for i, joint in enumerate(hinges):
+        if "range" not in joint.attrib or joint.get("limited") == "false":
+            continue
+        low, high = vector(joint, "range", 2)
+        if scale[i+6] == 0:
+            if not low <= angle_offset[i] <= high:
+                raise ValueError(f"Fixed mimic angle violates range on {joint.get('name')}")
+            continue
+        low, high = sorted((value-angle_offset[i])/scale[i+6] for value in (low, high))
+        bound = joint_range[coord[i+6]-7]
+        bound[0], bound[1] = max(bound[0], low), min(bound[1], high)
+        if bound[0] >= bound[1]:
+            raise ValueError(f"Incompatible hinge ranges on {joint.get('name')}")
     return dict(
         bodies=len(bodies), joints=len(independent), physicalEntries=len(full_column),
         entries=len(column), spheres=len(spheres),
@@ -183,6 +197,7 @@ def geometry(model):
         coordinate=coord, multiplier=scale, angleOffset=angle_offset,
         rowStart=start, column=column, targetSlot=targets, multiplicity=multiplicity,
         initialPosition=[*initial[:7], *(initial[7+names.index(name)] for name in independent)],
+        jointRange=[bounds if np.isfinite(bounds).all() else [0, 0] for bounds in joint_range],
         sphereBody=[i for i, _, _ in spheres], sphereCentre=[c for _, c, _ in spheres],
         sphereRadius=[r for _, _, r in spheres],
     )
@@ -225,6 +240,7 @@ def visual_manifest(model, digest):
         bodyNames=[body.attrib["name"] for body in bodies],
         visuals=visuals,
         physics=dict(
+            spatialInertia=np.array([spatial_inertia(body) for body in bodies]).ravel().tolist(),
             links=[dict(parent=parent, center=vector(body.find("inertial"), "pos", 3, [0, 0, 0]).tolist(),
                         joint=None if parent == 0 else dict(
                             name=hinges[i-1].attrib["name"],

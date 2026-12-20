@@ -21,7 +21,7 @@ const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audi
 const input = resolve(inputPath), preview = resolve(previewPath);
 const generated = join(input, 'generated'), ocean = join(input, 'ocean_web/viewer');
 const version = Date.now().toString(16);
-const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
+const previewAddress = '/sim/?control=agibot';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
   '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
   '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.wav':'audio/wav'};
@@ -122,7 +122,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store'};
     if (path === '/sim/' || path === '/sim/index.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}>`);
+      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world" data-agibot-preview="true"${walking}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
     }
     response.writeHead(200, {...headers, 'Content-Length': asset.size});

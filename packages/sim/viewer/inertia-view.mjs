@@ -1,4 +1,5 @@
 import {collisionOverlay} from './collision-view.mjs';
+import {visitModelContacts} from './model-contacts.mjs';
 import {loadInstance} from './fmi3/instance.mjs?api=2';
 
 export const boatInertiaFields=['mass','rollInertia','pitchInertia','yawInertia','centerMassX',
@@ -81,6 +82,7 @@ export function inertiaOverlay(T,selection){
   const cyan='#8df2ff',massMarker='#f4ffff',principal={matrixWorld:new T.Matrix4()},tailFrame={matrixWorld:new T.Matrix4()};
   const basis=new T.Matrix4(),axes=Array.from({length:3},()=>new T.Vector3()),pos=new T.Vector3(),euler=new T.Euler();
   const wildlife={},requested=new Set();
+  const principalByBody=new WeakMap();
   let standaloneSub,subRequested=false;
 
   function draw(group,properties){
@@ -110,11 +112,13 @@ export function inertiaOverlay(T,selection){
     }
     if(float)painter.points(frame,float,'#ffc98c');
   }
-  function shape(frame,{mass,center=zero,moments,tensor,ringCenters,catamaran}){
+  function shape(frame,properties){
+    let {mass,center=zero,moments,tensor,ringCenters,catamaran}=properties;
     if(catamaran){drawCatamaran(frame,catamaran);painter.points(frame,center,massMarker);return;}
     let aligned=frame,origin=center;
     if(tensor){
-      const principalData=principalAxes(tensor);
+      const principalData=principalByBody.get(properties)??principalAxes(tensor);
+      principalByBody.set(properties,principalData);
       moments=principalData.moments;
       basis.makeBasis(...principalData.axes.map((axis,i)=>axes[i].fromArray(axis)));
       basis.setPosition(...center);
@@ -168,5 +172,14 @@ export function inertiaOverlay(T,selection){
     }
     draw(group,standaloneSub);
   }
-  return {begin:painter.begin,draw,drawWildlife,drawStandaloneSub,render:painter.render};
+  return {begin(world){
+    painter.begin();
+    visitModelContacts(world,(source,body)=>{
+      const selected=selection?.(body);
+      for(const item of source.bodyInertia?.()??[]){
+        if(selected?.kind==='body'&&selected.frame!==item.frame)continue;
+        draw(item.frame,item);
+      }
+    });
+  },draw,drawWildlife,drawStandaloneSub,render:painter.render};
 }

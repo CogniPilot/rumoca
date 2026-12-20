@@ -1,6 +1,6 @@
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 import {attachSkates,setMicroduckPose} from './microduck-skates.mjs';
-import {attachLinkVisual,createMultibodyRig} from './multibody-visuals.mjs';
+import {attachLinkVisual,createMultibodyRig} from './threejs_renderer/multibody.mjs';
 
 const assets=new URL('./microduck/',import.meta.url);
 const names=['trunk_base','yaw2roll','hip_l','upper_leg_left','leg','ankle_left','neck','neck_pitch',
@@ -102,7 +102,7 @@ export async function loadMicroduckModel(T){
   bodies[names.indexOf(tofSite.closest('body').getAttribute('name'))].add(tofMount);
   let skates;
   let wires,preparingWires;
-  function drawGroundHulls(painter){
+  function groundHullGeometry(){
     if(!wires){
       preparingWires??=loadGroundHulls().then(shapes=>{
         wires=shapes.map(({body,site,vertices,faces})=>{
@@ -124,17 +124,14 @@ export async function loadMicroduckModel(T){
           const lines=edges.getAttribute('position').array;
           edges.dispose();
           hull.dispose();
-          return {part,lines};
+          return {kind:'Wire',frame:part,coords:lines};
         });
       }).catch(error=>console.warn('MicroDuck ground collision overlay:',error));
       return;
     }
-    for(const {part,lines} of wires){
-      part.updateWorldMatrix(true,false);
-      painter.lines(part,lines,'#69e2bb');
-    }
+    return wires;
   }
-  return {group,tofMount,setSingingHead,drawGroundHulls,pose(values,x=0,y=0,z=0){
+  return {group,tofMount,setSingingHead,groundHullGeometry,pose(values,x=0,y=0,z=0){
     bodies.forEach((body,i)=>setMicroduckPose(body,matrix,values,i,x,y,z));
     if(jawPivot&&jawSign===undefined){
       const worldAxis=jawAxis.clone().applyQuaternion(jawPivot.parent.quaternion);
