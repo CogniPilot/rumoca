@@ -43,13 +43,17 @@ equation
   when tick then
     step = previous(step) + 1;
     measured = mod(step, predictsPerMeasurement) == 0;
-    // Deterministic stand-in for sensor noise, about 0.4 m in size.
-    z = sample(position, tick) + 0.4 * sin(2.3 * step) * cos(0.7 * step);
+    // Deterministic stand-in for sensor noise: 0.5 m RMS, the standard
+    // deviation the filter assumes (measurementVariance = 0.25 m2).
+    z = sample(position, tick) + sin(2.3 * step) * cos(0.7 * step);
     (xPredicted, PPredicted) = LinearKalman.predict(F, Q, previous(x), previous(P));
+    // The update is evaluated every step and used only on measurement steps:
+    // equations in a clocked partition define every variable at every tick.
     (xUpdated, PUpdated, accepted) = LinearKalman.update(H, R, {z}, xPredicted, PPredicted);
+    assert(not measured or accepted, "innovation covariance H*P*H' + R is not positive definite");
     lastMeasurement = if measured then z else previous(lastMeasurement);
-    x = if measured and accepted then xUpdated else xPredicted;
-    P = if measured and accepted then PUpdated else PPredicted;
+    x = if measured then xUpdated else xPredicted;
+    P = if measured then PUpdated else PPredicted;
     positionEstimate = x[1];
     velocityEstimate = x[2];
     traceP = P[1, 1] + P[2, 2];
