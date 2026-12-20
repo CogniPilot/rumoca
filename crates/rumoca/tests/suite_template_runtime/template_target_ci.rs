@@ -272,6 +272,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:unilateral_prefix.c.jinja".to_string(),
             "rust-fixed-ode:events.rs".to_string(),
             "rust-ode:typed_owners.rs.jinja".to_string(),
+            "wgsl-ode:typed_functions.jinja".to_string(),
         ],
         "the declared support partials changed"
     );
