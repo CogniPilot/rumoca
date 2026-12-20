@@ -96,27 +96,26 @@ impl HostMemory {
             return Self::parse_meminfo(&meminfo);
         }
         if cfg!(windows) {
-            return Self::detect_windows();
+            return Self::detect_windows(command_stdout);
         }
         None
     }
 
     /// `Win32_OperatingSystem`'s total and free physical memory, which Windows
-    /// reports in kB, read through PowerShell (no unsafe FFI in xtask).
-    fn detect_windows() -> Option<Self> {
-        let output = std::process::Command::new("powershell")
-            .args([
+    /// reports in kB, read through PowerShell (no unsafe FFI in xtask). `run`
+    /// returns a program's standard output when it succeeds: `command_stdout`
+    /// in production.
+    fn detect_windows(run: impl FnOnce(&str, &[&str]) -> Option<String>) -> Option<Self> {
+        let stdout = run(
+            "powershell",
+            &[
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
                 "$os = Get-CimInstance Win32_OperatingSystem; \"$($os.TotalVisibleMemorySize) $($os.FreePhysicalMemory)\"",
-            ])
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Self::parse_windows_memory(std::str::from_utf8(&output.stdout).ok()?)
+            ],
+        )?;
+        Self::parse_windows_memory(&stdout)
     }
 
     /// Parse `TOTAL_KB FREE_KB` into MiB.
@@ -427,6 +426,19 @@ pub(crate) fn apply_to_child(command: &mut Command) {
     }
 }
 
+/// A program's standard output, when it starts, exits successfully and
+/// prints UTF-8; `None` otherwise.
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,6 +475,41 @@ mod tests {
             HostMemory::parse_windows_memory("16776696 8388608 4096"),
             None
         );
+    }
+
+    #[test]
+    fn windows_memory_is_read_through_powershell() {
+        let read = HostMemory::detect_windows(|program, args| {
+            assert_eq!(program, "powershell");
+            assert!(args.last().unwrap().contains("Win32_OperatingSystem"));
+            Some("16776696 12582912\r\n".to_string())
+        });
+        assert_eq!(
+            read,
+            Some(HostMemory {
+                total_mib: 16_383,
+                available_mib: 12_288,
+            })
+        );
+        // Output that is not two kB counts, and a PowerShell that failed.
+        assert_eq!(
+            HostMemory::detect_windows(|_, _| Some("Get-CimInstance: access denied".into())),
+            None
+        );
+        assert_eq!(HostMemory::detect_windows(|_, _| None), None);
+    }
+
+    #[test]
+    fn command_stdout_is_the_output_of_a_successful_run() {
+        assert_eq!(command_stdout("a-program-that-does-not-exist", &[]), None);
+        if cfg!(unix) {
+            assert_eq!(
+                command_stdout("sh", &["-c", "printf '1 2'"]),
+                Some("1 2".to_string())
+            );
+            assert_eq!(command_stdout("sh", &["-c", "printf '1 2'; exit 3"]), None);
+            assert_eq!(command_stdout("sh", &["-c", "printf '\\377'"]), None);
+        }
     }
 
     #[test]
