@@ -210,6 +210,22 @@ pub struct TargetCapabilities {
     /// Model-Exchange projection kernel, so a staged refresh plan with coupled
     /// blocks renders without residual export.
     pub algebraic_projection: Option<bool>,
+    /// The language in which the target prints Solve's typed pure-call
+    /// owners per lane (loops, arrays, the issued storage plan), so a
+    /// `PureCall` in a refresh row stays a call instead of being inlined to
+    /// scalars. Its owners are constructed under
+    /// [`TargetManifest::solve_call_arithmetic`].
+    pub typed_owners: Option<TypedOwnerLanguage>,
+    /// The operation kinds the typed-owner printer prints
+    /// (`rumoca_ir_solve::solve_operation_kind`). A call whose owner holds
+    /// another kind is refused at its source before anything is printed.
+    pub typed_operations: Option<Vec<String>>,
+    /// `false` when the typed-owner language cannot recurse (WGSL): an owner
+    /// in a recursive group is refused at its source.
+    pub typed_recursion: Option<bool>,
+    /// The most host-frame cells one lane's typed workspace may hold (the
+    /// storage-buffer binding limit over the cell size).
+    pub max_lane_workspace_cells: Option<u64>,
     /// The target consumes compact DAE `structured_equations` as the
     /// authoritative body instead of blindly iterating placeholder scalar rows.
     pub structured_equation_families: Option<bool>,
@@ -238,6 +254,16 @@ pub struct TargetCapabilities {
     pub dynamic_ranges: Option<bool>,
     pub dynamic_derivative_subscripts: Option<bool>,
     pub tensor: Option<TensorCapabilities>,
+}
+
+/// The printer a lane target's typed owners go through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypedOwnerLanguage {
+    /// The FMI C typed printers (`fmi-typed-functions.jinja`).
+    C,
+    /// The WGSL typed printers of `wgsl-ode`.
+    Wgsl,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -792,17 +818,44 @@ impl TargetManifest {
     /// package under: binary32 Real (the embedded C ABI) and the Integer
     /// domain the manifest declares, which it must.
     pub fn algorithm_block_profile(&self) -> Result<rumoca_ir_solve::SolveArithmeticProfile> {
+        self.binary32_profile("algorithm-block-integer-domain")
+    }
+
+    /// The language a lane target prints Solve's typed pure-call owners in.
+    pub fn typed_owner_language(&self) -> Option<TypedOwnerLanguage> {
+        self.capabilities
+            .as_ref()
+            .and_then(|caps| caps.typed_owners)
+    }
+
+    /// The arithmetic a Solve target's typed owners are constructed under: a
+    /// typed-owner target whose only tensor dtype is f32 computes in binary32
+    /// Real and the Integer domain it declares, which it must; any other
+    /// Solve target keeps binary64 and the full Integer domain.
+    pub fn solve_call_arithmetic(&self) -> Result<SolveArithmeticProfile> {
+        let tensor = self
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.tensor.as_ref());
+        if self.typed_owner_language().is_some() && tensor_dtypes(tensor) == ["f32"] {
+            return self.binary32_profile("typed-owner-integer-domain");
+        }
+        Ok(SolveArithmeticProfile::BINARY64)
+    }
+
+    /// Binary32 Real with the declared `[integer]` domain; `feature` names
+    /// the refusal when the manifest declares none.
+    fn binary32_profile(&self, feature: &str) -> Result<SolveArithmeticProfile> {
         let target = self.name.as_deref().unwrap_or("custom");
         let integer = self.integer.as_ref().with_context(|| {
             format!(
-                "unsupported-feature:algorithm-block-integer-domain: target '{target}' must \
-                 declare its [integer] domain"
+                "unsupported-feature:{feature}: target '{target}' must declare its [integer] domain"
             )
         })?;
         let domain =
             rumoca_ir_solve::SolveIntegerDomain::construct(integer.minimum, integer.maximum)
                 .map_err(|error| anyhow::anyhow!("target '{target}' [integer] domain: {error}"))?;
-        Ok(rumoca_ir_solve::SolveArithmeticProfile::construct(
+        Ok(SolveArithmeticProfile::construct(
             rumoca_ir_solve::SolveRealFormat::Binary32,
             domain,
         ))
@@ -1663,6 +1716,27 @@ fn validate_target_capabilities(
     }
     if capabilities.algebraic_projection.is_some() && manifest.ir != TargetTemplateIr::Fmi {
         bail!("algebraic_projection capability is only valid for FMI targets");
+    }
+    if capabilities.typed_owners.is_none()
+        && (capabilities.typed_operations.is_some()
+            || capabilities.typed_recursion.is_some()
+            || capabilities.max_lane_workspace_cells.is_some())
+    {
+        bail!(
+            "typed_operations, typed_recursion and max_lane_workspace_cells describe a typed_owners printer"
+        );
+    }
+    // A printer admits only the kinds it declares, each one Solve names.
+    if capabilities.typed_owners.is_some() && capabilities.typed_operations.is_none() {
+        bail!("a typed_owners printer must declare typed_operations");
+    }
+    if let Some(unknown) = capabilities
+        .typed_operations
+        .iter()
+        .flatten()
+        .find(|kind| !rumoca_ir_solve::SOLVE_OPERATION_KINDS.contains(&kind.as_str()))
+    {
+        bail!("typed_operations names '{unknown}', which is not a Solve operation kind");
     }
     if capabilities.tensor.is_some()
         && !matches!(manifest.ir, TargetTemplateIr::Solve | TargetTemplateIr::Fmi)

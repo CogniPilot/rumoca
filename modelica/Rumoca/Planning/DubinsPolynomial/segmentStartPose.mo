@@ -16,7 +16,7 @@ algorithm
     nextPose := Planning.Dubins.advance(
       pose.position,
       pose.heading,
-      Planning.Dubins.segmentType(pathType, precedingSegment),
+      Planning.Dubins.segmentKind(pathType, precedingSegment),
       normalizedSegmentLength[precedingSegment],
       turnRadius);
     pose := nextPose;

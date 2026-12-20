@@ -10,7 +10,7 @@ function planType "Construct a path for a requested Dubins family"
 protected
   Planning.Dubins.Candidate selected;
 algorithm
-  selected := Planning.Dubins.candidate(
+  selected := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, pathType);
   path.startPosition := startPosition;

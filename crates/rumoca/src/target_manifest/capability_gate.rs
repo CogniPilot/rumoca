@@ -96,14 +96,18 @@ fn validate_requirements(
             let casadi = manifest.ir == TargetTemplateIr::Solve
                 && manifest.name.as_deref() == Some("casadi-ode");
             if initializes_lanes || casadi {
-                let lower = if casadi {
-                    rumoca_sim::lower_correlated_for_host_export
+                let options = rumoca_sim::SimOptions::default();
+                let lowered = if casadi {
+                    rumoca_sim::lower_correlated_for_host_export(&result.dae, &options)
                 } else {
-                    rumoca_sim::lower_correlated_for_simulation_with_overrides
-                };
-                let lowered = lower(&result.dae, &rumoca_sim::SimOptions::default())
-                    .map_err(|error| anyhow::anyhow!(error.to_string()))
-                    .context("Lower complete Solve model for target capability validation")?;
+                    rumoca_sim::lower_correlated_for_lanes(
+                        &result.dae,
+                        &options,
+                        manifest.solve_call_arithmetic()?,
+                    )
+                }
+                .map_err(|error| anyhow::anyhow!(error.to_string()))
+                .context("Lower complete Solve model for target capability validation")?;
                 let model = lowered.model();
                 let affine = if initializes_lanes {
                     lane_validation::validate(result, model, manifest, capabilities)?;

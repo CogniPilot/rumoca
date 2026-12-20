@@ -159,3 +159,117 @@ fn target_family_replacement_keeps_its_source_and_provenance() {
         1.0
     );
 }
+
+fn plan_of(operations: Vec<LinearOp>, label: &str) -> PreparedTargetValuePlan {
+    let span =
+        rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name(label), 1, 9);
+    PreparedTargetValuePlan {
+        program: ScalarProgramBlock::with_program_spans(vec![operations], vec![span]).unwrap(),
+        row: 0,
+        output: 0,
+        target: 0,
+        canonical_prefix_len: 0,
+        private_result_offset: 0,
+        coefficient_outputs: Arc::from([]),
+    }
+}
+
+fn constant_plan(value: f64, label: &str) -> PreparedTargetValuePlan {
+    plan_of(
+        vec![
+            LinearOp::Const { dst: 0, value },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        label,
+    )
+}
+
+fn owned_conditional_plan(label: &str) -> PreparedTargetValuePlan {
+    let region = |value| {
+        vec![
+            LinearOp::Const { dst: 0, value },
+            LinearOp::StoreOutput { src: 0 },
+        ]
+    };
+    let program = Arc::new(
+        rumoca_ir_solve::FunctionConditionalProgram::checked_owned(
+            rumoca_ir_solve::FunctionConditionalOwnerId::checked(1).unwrap(),
+            0,
+            [1],
+            [(region(1.0), region(2.0))],
+            region(0.0),
+        )
+        .unwrap(),
+    );
+    plan_of(
+        vec![
+            LinearOp::FunctionConditional {
+                dst_start: 0,
+                capture_start: 0,
+                program,
+            },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        label,
+    )
+}
+
+/// The shared block holds every plan's own program, in order, except a plan
+/// whose program shares a conditional owner: that one is left to compile
+/// alone, so the block has a selected entry for each program it holds.
+#[test]
+fn a_shared_block_leaves_out_a_plan_with_a_shared_conditional_owner() {
+    let plans = [
+        constant_plan(2.0, "first.mo"),
+        owned_conditional_plan("owned.mo"),
+        constant_plan(5.0, "third.mo"),
+    ];
+    assert!(
+        plans[1].program().programs()[0]
+            .iter()
+            .any(LinearOp::shares_conditional_owner)
+    );
+    let shared = SharedTargetValueBlock::issue(&plans)
+        .unwrap()
+        .expect("two plans share a block");
+    assert_eq!(
+        [shared.program(0), shared.program(1), shared.program(2)],
+        [Some(0), None, Some(1)]
+    );
+    assert_eq!(shared.program(3), None);
+    assert_eq!(shared.block().programs().len(), 2);
+    for (plan, program) in [(0, 0), (2, 1)] {
+        assert_eq!(
+            shared.block().programs()[program],
+            plans[plan].program().programs()[0]
+        );
+        assert_eq!(
+            shared.block().program_span(program),
+            plans[plan].program().program_span(0)
+        );
+    }
+    assert!(
+        !shared
+            .block()
+            .programs()
+            .iter()
+            .flatten()
+            .any(LinearOp::shares_conditional_owner)
+    );
+}
+
+/// Fewer than two plans that can share leave no block to issue.
+#[test]
+fn fewer_than_two_shareable_plans_issue_no_block() {
+    let plans = [
+        constant_plan(2.0, "only.mo"),
+        owned_conditional_plan("owned.mo"),
+    ];
+    assert!(SharedTargetValueBlock::issue(&plans).unwrap().is_none());
+    assert!(
+        SharedTargetValueBlock::issue(&plans[..1])
+            .unwrap()
+            .is_none()
+    );
+    assert!(SharedTargetValueBlock::issue(&[]).unwrap().is_none());
+}

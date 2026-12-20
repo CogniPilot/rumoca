@@ -7,6 +7,7 @@ mod bound_body;
 pub(super) mod dependency;
 pub(in crate::typed_program) mod execution_reads;
 mod facts;
+mod lane_printing;
 mod quaternion;
 mod recursion;
 pub use quaternion::BodyQuaternionKinematics;
@@ -39,6 +40,9 @@ use dependency::SolveCallDependency;
 use dependency::affinity::{self, Affinity};
 use dependency::value_projection::{self, ValueProjections};
 use facts::{CallFacts, FactsRef, SharedFacts};
+pub use lane_printing::{
+    SOLVE_OPERATION_KINDS, SolveLaneStaging, SolveLaneWorkspace, solve_operation_kind,
+};
 pub(super) use recursion::visit_calls;
 pub use recursion::{
     SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SpecializedFrames,
@@ -1581,6 +1585,7 @@ fn derive_reverse_form(
             inputs,
             outputs,
             SolvePureCallTableView::directional(prior),
+            prior,
             provenance,
         ),
     }
@@ -1624,6 +1629,7 @@ mod tests {
     mod discrete_broadcast;
     mod execution_reads;
     mod integer_tensors;
+    mod lane_printing;
     mod observation_aliases;
     mod observation_records;
     mod recursion;

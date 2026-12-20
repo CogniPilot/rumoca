@@ -143,18 +143,19 @@ pub(super) fn lower<'dae>(
         .map(Some)
 }
 
-pub(super) fn scoped_shapes(
-    values: &ShapeEnvironment,
+/// Bind `domain`'s binders in `scope`: each a scalar, and each with a point
+/// the exact bounds of its values.
+pub(super) fn bind_domain(
+    scope: &mut BinderScope<'_>,
     domain: &StructuredIndexDomain,
     span: Span,
-) -> Result<ShapeEnvironment, ToDaeError> {
+) -> Result<(), ToDaeError> {
     let extents = domain.extents().map_err(|error| {
         ToDaeError::unsupported_flat("structured equation domain", error.to_string(), span)
     })?;
-    let mut values = values.clone();
     for (binder, extent) in domain.binders.iter().zip(extents) {
         let name = VarName::new(&binder.display_name);
-        values.insert(name.clone(), Vec::new());
+        scope.bind_scalar(name.clone());
         if extent == 0 {
             continue;
         }
@@ -169,9 +170,9 @@ pub(super) fn scoped_shapes(
                     span,
                 )
             })?;
-        values.bind_slice_binder(name, binder.lower, last);
+        scope.bind_slice_binder(name, binder.lower, last);
     }
-    Ok(values)
+    Ok(())
 }
 
 impl SlicePlan<'_> {

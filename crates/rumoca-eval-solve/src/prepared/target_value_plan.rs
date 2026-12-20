@@ -58,6 +58,62 @@ impl PreparedTargetValuePlan {
     }
 }
 
+/// The programs of several target-value plans issued as one block, each
+/// runnable alone through the block's selected-program entry.
+///
+/// A plan whose program shares a conditional owner is left out: a block
+/// holding one has no selected entries, so that plan is compiled alone. Every
+/// program in the block therefore has an entry of its own by construction.
+pub struct SharedTargetValueBlock {
+    block: ScalarProgramBlock,
+    programs: Box<[Option<usize>]>,
+}
+
+impl SharedTargetValueBlock {
+    /// The shared block of `plans`, or `None` when fewer than two of them can
+    /// share one.
+    pub fn issue(plans: &[PreparedTargetValuePlan]) -> Result<Option<Self>, EvalSolveError> {
+        let mut operations = Vec::new();
+        let mut spans = Vec::new();
+        let mut programs = Vec::with_capacity(plans.len());
+        for plan in plans {
+            let ([program], Some(span)) = (plan.program.programs(), plan.program.program_span(0))
+            else {
+                return Err(invalid_prepared_row(
+                    "issued target-value plan does not hold one spanned program",
+                ));
+            };
+            if program.iter().any(LinearOp::shares_conditional_owner) {
+                programs.push(None);
+                continue;
+            }
+            programs.push(Some(operations.len()));
+            operations.push(program.clone());
+            spans.push(span);
+        }
+        if operations.len() < 2 {
+            return Ok(None);
+        }
+        let first = spans.first().copied();
+        let block = ScalarProgramBlock::with_program_spans(operations, spans)
+            .map_err(|error| invalid_prepared_row_with_span(error.to_string(), first))?;
+        Ok(Some(Self {
+            block,
+            programs: programs.into(),
+        }))
+    }
+
+    pub fn block(&self) -> &ScalarProgramBlock {
+        &self.block
+    }
+
+    /// The block program that is plan `plan`'s own, or `None` when that plan
+    /// is compiled alone.
+    pub fn program(&self, plan: usize) -> Option<usize> {
+        self.programs.get(plan).copied().flatten()
+    }
+}
+
 impl PreparedScalarProgramBlock {
     /// Materialize the existing checked exact isolator family without committing Y.
     pub fn portable_target_value_plan(

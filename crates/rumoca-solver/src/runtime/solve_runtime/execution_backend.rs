@@ -175,6 +175,15 @@ pub trait SolveExecutionBackend {
         false
     }
 
+    /// Whether a block from `compile_selectable_expression` runs any one of its
+    /// programs alone through `call_program_outputs`, provided no program
+    /// shares a conditional owner. The target values of one construction are
+    /// then compiled as one such block instead of one block per plan, and a
+    /// decline from it is an error.
+    fn selects_programs(&self) -> bool {
+        false
+    }
+
     /// Only an original correlated component can issue the complete operation.
     /// Unsupported capability is distinct from preparation failure.
     fn compile_fmi_derivative_operation(

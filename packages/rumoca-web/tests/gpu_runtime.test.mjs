@@ -5,6 +5,7 @@ import {
   gpuPIndexForName,
   gpuPeriodicClock,
   gpuRk4StepPlan,
+  gpuTypedWorkspace,
 } from "../runtime/rumoca_gpu.js";
 
 test("GPU RK4 plan separates output interval from internal fixed step", () => {
@@ -53,4 +54,20 @@ test("periodic GPU events keep absolute phase across partial RK4 steps", () => {
   assert.equal(relative.consume(5), true);
   assert.equal(relative.consume(5), false);
   assert.throws(() => gpuPeriodicClock({period: [0, 1], phase: [1, 1], anchor: "absolute"}, 0));
+});
+
+test("GPU typed workspace reads its binding and cell count from the layout", () => {
+  assert.equal(gpuTypedWorkspace({algebraic_refresh: "refresh_algebraics"}), null);
+  assert.deepEqual(
+    gpuTypedWorkspace({
+      algebraic_refresh: "refresh_algebraics",
+      typed_workspace: {binding: 6, cells_per_lane: 101726},
+    }),
+    {binding: 6, words: 101726},
+  );
+  assert.throws(() => gpuTypedWorkspace({typed_workspace: {binding: 6, cells_per_lane: 8}}));
+  assert.throws(() => gpuTypedWorkspace({
+    algebraic_refresh: "refresh_algebraics",
+    typed_workspace: {binding: 6, cells_per_lane: 0},
+  }));
 });

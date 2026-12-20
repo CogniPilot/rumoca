@@ -1,5 +1,5 @@
 within Rumoca.RigidBody;
-function stateDerivative
+function vectorField
   "Pure rigid-body vector field shared by simulation and formal analysis"
   input RigidBody.State state;
   input RigidBody.Wrench wrench;
@@ -23,4 +23,4 @@ algorithm
       gravity=parameters.gravity,
       inertia=parameters.inertia,
       quaternionNormGain=parameters.quaternionNormGain));
-end stateDerivative;
+end vectorField;

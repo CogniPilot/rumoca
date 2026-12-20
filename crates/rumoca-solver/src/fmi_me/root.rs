@@ -812,7 +812,8 @@ fn window_application<T: RootScanTarget>(
 /// end moves whenever any of them has already entered its new domain, so with
 /// one crossing per indicator the located bracket holds the earliest one. The
 /// trial point is the least Illinois secant crossing over the indicators that
-/// have entered at the high end, which only affects how fast the bracket
+/// have entered at the high end and followed their chords at the last trial
+/// (`RootBracket::least_crossing`), which only affects how fast the bracket
 /// narrows, never which side of a crossing an end lies on.
 ///
 /// Exhausting the host-owned iteration budget without attaining the checked
@@ -837,16 +838,26 @@ fn refine_earliest<T: RootScanTarget>(
     let entered = |values: &[f64], index: usize| {
         IndicatorDomain::of(values[index]) != IndicatorDomain::of(lower.indicators[index])
     };
+    let mut follows = Vec::new();
+    follows
+        .try_reserve_exact(changed.len())
+        .map_err(|_| MeSessionError::Allocation {
+            context: "refinement chord flags",
+            entries: changed.len(),
+        })?;
+    follows.resize(changed.len(), true);
     for _ in 0..policy.root_location.refinement_iteration_cap() {
         target.check_budget()?;
         if bracket.is_located() {
             return Ok(bracket);
         }
-        let least = changed
-            .iter()
-            .filter(|&&index| entered(&at_high, index))
-            .map(|&index| bracket.crossing_fraction(at_low[index], at_high[index]))
-            .fold(1.0, f64::min);
+        let least = bracket.least_crossing(
+            changed
+                .iter()
+                .zip(&follows)
+                .filter(|&(&index, _)| entered(&at_high, index))
+                .map(|(&index, &follows)| (at_low[index], at_high[index], follows)),
+        );
         // No representable coordinate strictly inside: the location tolerance
         // is attained as far as f64 allows.
         let Some(trial) = bracket.trial(least) else {
@@ -856,6 +867,10 @@ fn refine_earliest<T: RootScanTarget>(
         target.indicators_at(trial, &states, &mut indicators)?;
         require_indicator_width(lower.indicators.len(), &indicators)?;
         let any_entered = changed.iter().any(|&index| entered(&indicators, index));
+        for (follows, &index) in follows.iter_mut().zip(changed) {
+            *follows =
+                bracket.follows_chord(trial, at_low[index], at_high[index], indicators[index]);
+        }
         bracket.narrow(trial, any_entered);
         if any_entered {
             at_high.copy_from_slice(&indicators);

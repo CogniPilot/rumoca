@@ -59,6 +59,11 @@ jobs:
     timeout-minutes: 60
     env:
       POLLEN_REVISION: efedf47f4d4ae52d17ad2e108a5b8795d41537a3
+      # The MuJoCo release every comparison runs against. Pollen's simulator is
+      # built on it too, so its captures, traces and model binary come from
+      # the same runtime as the paired engine (a model binary loads only in
+      # the release that wrote it).
+      MUJOCO_VERSION: 4.1.0
     steps:
       - uses: actions/checkout@v7
         with:
@@ -122,9 +127,10 @@ jobs:
           GIT_LFS_SKIP_SMUDGE=1 git -C "$pollen" checkout --detach FETCH_HEAD
           git -C "$pollen" lfs pull
           npm ci --prefix "$pollen/app"
+          npm install --prefix "$pollen/app" --no-save "@mujoco/mujoco@$MUJOCO_VERSION"
           npm run build --prefix "$pollen/app"
           npm install --prefix "$deps" --no-save \
-            @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+            "@mujoco/mujoco@$MUJOCO_VERSION" @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
           reference=http://127.0.0.1:4873/
           node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" \
             --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &

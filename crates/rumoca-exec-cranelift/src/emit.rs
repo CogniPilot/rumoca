@@ -843,9 +843,7 @@ type PendingResidual = (ResidualFuncIds, usize, usize, usize, u64);
 /// The issued call-table reservation every entry compiled against
 /// `pure_calls` adds to its own frame bound.
 fn calls_reservation(pure_calls: Option<&typed_program::CompiledPureCallTable>) -> u64 {
-    pure_calls.map_or(0, |calls| {
-        calls.expansion_source().largest_frame_reservation()
-    })
+    pure_calls.map_or(0, typed_program::CompiledPureCallTable::frame_reservation)
 }
 
 /// The Solve IR frame form a row kind compiles its programs in.

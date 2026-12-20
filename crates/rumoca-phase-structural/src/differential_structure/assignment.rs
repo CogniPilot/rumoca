@@ -23,6 +23,17 @@ struct Assignment {
     potentials: Vec<i64>,
     source: usize,
     sink: usize,
+    search: Search,
+}
+
+/// One shortest-path search's working state, kept across searches. Between
+/// searches every distance is `i64::MAX` and every predecessor `None`: a
+/// search resets only the nodes it reached.
+struct Search {
+    distance: Vec<i64>,
+    previous: Vec<Option<(usize, usize)>>,
+    reached: Vec<usize>,
+    queue: BinaryHeap<Reverse<(i64, usize)>>,
 }
 
 pub(super) fn maximum_weight_matching(
@@ -40,6 +51,12 @@ pub(super) fn maximum_weight_matching(
         potentials: vec![0; nodes],
         source,
         sink,
+        search: Search {
+            distance: vec![i64::MAX; nodes],
+            previous: vec![None; nodes],
+            reached: Vec::new(),
+            queue: BinaryHeap::new(),
+        },
     };
     let maximum = rows
         .iter()
@@ -80,6 +97,18 @@ pub(super) fn maximum_weight_matching(
             })
         })
         .collect())
+}
+
+impl Search {
+    /// Record a shorter distance to `node`, reached over edge `from`.
+    fn lower(&mut self, node: usize, distance: i64, from: (usize, usize)) {
+        if self.distance[node] == i64::MAX {
+            self.reached.push(node);
+        }
+        self.distance[node] = distance;
+        self.previous[node] = Some(from);
+        self.queue.push(Reverse((distance, node)));
+    }
 }
 
 impl Assignment {
@@ -153,33 +182,61 @@ impl Assignment {
             .ok_or("invalid reduced assignment cost")
     }
 
+    /// One augmentation along a shortest source-to-sink path in reduced
+    /// costs. The search stops when the sink's distance is final: the sink
+    /// has the largest node index, so it leaves the queue after every node
+    /// at its distance, and the path to it is settled. Each node's potential
+    /// then rises by its distance, or by the sink's where the node was not
+    /// settled below it, which keeps every available edge's reduced cost
+    /// non-negative.
     fn augment(&mut self) -> Result<bool, &'static str> {
         #[cfg(test)]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let mut distance = vec![i64::MAX; self.edges.len()];
-        let mut previous = vec![None; self.edges.len()];
-        let mut queue = BinaryHeap::new();
-        distance[self.source] = 0;
-        queue.push(Reverse((0, self.source)));
-        while let Some(Reverse((cost, node))) = queue.pop() {
-            if cost != distance[node] {
+        let mut search = std::mem::replace(
+            &mut self.search,
+            Search {
+                distance: Vec::new(),
+                previous: Vec::new(),
+                reached: Vec::new(),
+                queue: BinaryHeap::new(),
+            },
+        );
+        let augmented = self.augment_within(&mut search);
+        for node in search.reached.drain(..) {
+            search.distance[node] = i64::MAX;
+            search.previous[node] = None;
+        }
+        search.queue.clear();
+        self.search = search;
+        augmented
+    }
+
+    fn augment_within(&mut self, search: &mut Search) -> Result<bool, &'static str> {
+        search.distance[self.source] = 0;
+        search.reached.push(self.source);
+        search.queue.push(Reverse((0, self.source)));
+        while let Some(Reverse((cost, node))) = search.queue.pop() {
+            if cost != search.distance[node] {
                 continue;
             }
-            self.relax_neighbors(node, cost, &mut distance, &mut previous, &mut queue)?;
+            if node == self.sink {
+                break;
+            }
+            self.relax_neighbors(node, cost, search)?;
         }
-        if previous[self.sink].is_none() {
+        let reach = search.distance[self.sink];
+        if reach == i64::MAX {
             return Ok(false);
         }
-        for (potential, distance) in self.potentials.iter_mut().zip(distance) {
-            if distance != i64::MAX {
-                *potential = potential
-                    .checked_add(distance)
-                    .ok_or("assignment potential overflow")?;
-            }
+        for (potential, distance) in self.potentials.iter_mut().zip(&search.distance) {
+            *potential = potential
+                .checked_add(reach.min(*distance))
+                .ok_or("assignment potential overflow")?;
         }
         let mut node = self.sink;
         while node != self.source {
-            let (parent, index) = previous[node].ok_or("broken assignment augmenting path")?;
+            let (parent, index) =
+                search.previous[node].ok_or("broken assignment augmenting path")?;
             self.reverse_edge(parent, index);
             node = parent;
         }
@@ -190,9 +247,7 @@ impl Assignment {
         &self,
         node: usize,
         cost: i64,
-        distance: &mut [i64],
-        previous: &mut [Option<(usize, usize)>],
-        queue: &mut BinaryHeap<Reverse<(i64, usize)>>,
+        search: &mut Search,
     ) -> Result<(), &'static str> {
         for (index, edge) in self.edges[node]
             .iter()
@@ -203,10 +258,8 @@ impl Assignment {
             let candidate = cost
                 .checked_add(reduced)
                 .ok_or("assignment distance overflow")?;
-            if candidate < distance[edge.target] {
-                distance[edge.target] = candidate;
-                previous[edge.target] = Some((node, index));
-                queue.push(Reverse((candidate, edge.target)));
+            if candidate < search.distance[edge.target] {
+                search.lower(edge.target, candidate, (node, index));
             }
         }
         Ok(())

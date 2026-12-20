@@ -1,5 +1,5 @@
 within Rumoca.Planning.Dubins;
-function candidate "Evaluate one classical Dubins path family"
+function evaluateFamily "Evaluate one classical Dubins path family"
   input Real startPosition[2];
   input Real startHeading;
   input Real goalPosition[2];
@@ -115,4 +115,4 @@ algorithm
     then {t, p, q} else zeros(3);
   result.length := if result.feasible
     then turnRadius * (t + p + q) else infeasibleLength;
-end candidate;
+end evaluateFamily;

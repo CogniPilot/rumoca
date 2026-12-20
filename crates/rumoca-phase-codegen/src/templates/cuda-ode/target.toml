@@ -15,6 +15,24 @@ residual_equations = false
 # Algebraic slots are filled in-kernel from the issued exact assignments
 # (`solve_blocks.continuous.algebraic_assignments`) before the derivative rows.
 exact_algebraic_assignments = true
+# Lanes print typed owners through the FMI C printers, and a refresh that
+# retains projection stages runs the shared ME projection kernel per lane.
+typed_owners = "c"
+# The operation kinds the C printers print on the device; a function holding
+# any other kind (a runtime tensor, a native body other than a fused
+# multiply-add) is refused at its call.
+typed_operations = [
+    "assigned_conditional", "assigned_state", "check_assertion", "check_finite",
+    "constant", "load", "store", "unary", "binary", "compare", "convert",
+    "select", "conditional", "conditional.else_if", "map", "fold",
+    "fold.state_captures", "scale", "broadcast_binary", "transpose",
+    "matrix_multiply", "matrix_multiply.non_real", "cross", "reduce",
+    "identity", "diagonal", "concatenate", "fill", "construct_aggregate",
+    "project_element", "project_element_dynamic", "project_slice",
+    "project_view", "select_element", "update_element", "update_slice",
+    "update_view", "call", "call.state_arguments", "linear_solve",
+    "native.fused_multiply_add",
+]
 # Parameter-only initialization renders as `<model>_init_params_batch`.
 parameter_initialization = true
 scalar_fallback = true

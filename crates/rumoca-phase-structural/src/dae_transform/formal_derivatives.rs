@@ -6,7 +6,7 @@ use rumoca_ir_dae as dae;
 
 use super::variables::ReservedVariable;
 use crate::StructuralError;
-use crate::differential_structure::analyze_differential_structure_with_order_bounds;
+use crate::differential_structure::DifferentialSignature;
 
 mod slope_invariance;
 mod stage_reads;
@@ -181,7 +181,9 @@ impl<'source, 'target> FormalDerivativeView<'_, 'source, 'target> {
 /// determines. Each round strictly raises a bound and the shared
 /// differentiation profile caps orders, so the refinement terminates; a read
 /// no raise can place is refused. Withholding a preference changes only tensor
-/// admission, so the source analysis is reused until an order bound rises.
+/// admission, so the source analysis is reused until an order bound rises. A
+/// raised bound changes only the offsets: the source signature and its
+/// assignment are read once.
 pub fn construct_formal_derivatives(
     model: &dae::Dae,
 ) -> Result<FormalDerivativeSystem<'_>, StructuralError> {
@@ -190,7 +192,8 @@ pub fn construct_formal_derivatives(
         let mut order_bounds = vec![0_u32; source.variables().count()];
         let mut withheld = BTreeSet::new();
         let mut refusals = Vec::new();
-        let mut analysis = analyze_differential_structure_with_order_bounds(source, &order_bounds)?;
+        let signature = DifferentialSignature::of(source)?;
+        let mut analysis = signature.structure(&order_bounds)?;
         loop {
             let offsets = analysis
                 .tensor_offsets_withholding(source, &withheld)?
@@ -246,7 +249,7 @@ pub fn construct_formal_derivatives(
                         .into(),
                 });
             }
-            analysis = analyze_differential_structure_with_order_bounds(source, &order_bounds)?;
+            analysis = signature.structure(&order_bounds)?;
         }
     })
 }

@@ -7,10 +7,32 @@ execution_mode = "jit"
 deployment_class = "gpu"
 readiness_level = 0
 
+# WGSL has 32-bit signed integers only.
+[integer]
+minimum = -2147483648
+maximum = 2147483647
+
 [capabilities]
 continuous_states = true
 residual_equations = false
 exact_algebraic_assignments = true
+# Lanes print Solve's typed owners as WGSL functions over one storage-buffer
+# workspace, in binary32 Real and the 32-bit [integer] domain below.
+typed_owners = "wgsl"
+# The operation kinds `typed_functions.jinja` prints; a function holding any
+# other kind is refused at its call.
+typed_operations = [
+    "constant", "load", "store", "unary", "binary", "compare", "convert",
+    "select", "conditional", "map", "fold", "scale", "broadcast_binary",
+    "matrix_multiply", "cross", "reduce", "fill", "construct_aggregate",
+    "project_element_dynamic", "project_view", "update_element", "update_view",
+    "call",
+]
+# WGSL functions cannot recurse.
+typed_recursion = false
+# One lane's workspace is one u32 word per cell within WebGPU's default
+# 128 MiB storage-buffer binding.
+max_lane_workspace_cells = 33554432
 scalar_fallback = true
 # General event iteration and root finding remain unsupported.
 events = false
@@ -47,3 +69,7 @@ template = "model_ode.wgsl.jinja"
 [[files]]
 path = "{{ model_name }}_layout.json"
 template = "model_layout.json.jinja"
+
+[[partials]]
+template = "typed_functions.jinja"
+name = "wgsl-typed-functions.jinja"

@@ -42,7 +42,7 @@ algorithm
   nominalPose := Planning.Dubins.advance(
     segmentStart.position,
     segmentStart.heading,
-    Planning.Dubins.segmentType(pathType, segmentIndex),
+    Planning.Dubins.segmentKind(pathType, segmentIndex),
     distance / turnRadius,
     turnRadius);
   nominalKappa := Planning.DubinsPolynomial.nominalCurvature(

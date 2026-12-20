@@ -18,8 +18,7 @@ mod checked_dae_tests;
 mod checked_function_region_tests;
 #[cfg(test)]
 mod codegen_test_support;
-mod cuda_operations;
-pub use cuda_operations::first_unprintable_cuda_operation;
+pub use lane_execution::lane_workspace;
 mod dae_backend;
 mod dae_diagnostics;
 #[cfg(test)]

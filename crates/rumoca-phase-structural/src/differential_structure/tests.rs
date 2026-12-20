@@ -247,3 +247,53 @@ fn rectangular_and_empty_graphs_preserve_maximum_cardinality() {
         assert_eq!(matching, maximum_weight_matching(&rows, columns).unwrap());
     }
 }
+
+/// A row holding each column with probability 3/5, at an order below 4.
+fn generated_row(columns: usize, next: &mut impl FnMut(u64) -> u64) -> Vec<SignatureEntry> {
+    let mut row = Vec::new();
+    for column in 0..columns {
+        if next(5) < 3 {
+            let order = next(4) as u32;
+            row.push(SignatureEntry { column, order });
+        }
+    }
+    row
+}
+
+#[test]
+fn generated_signatures_needing_repeated_searches_agree_with_enumeration() {
+    // Each search stops once the sink is settled and leaves the potentials of
+    // the nodes it did not settle raised by the sink's distance; later
+    // searches must still find the optimum from those potentials.
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    super::assignment::SEARCHES.with(|count| count.set(0));
+    for case in 0..400 {
+        let (row_count, columns) = (3 + next(5) as usize, 3 + next(5) as usize);
+        let rows = (0..row_count)
+            .map(|_| generated_row(columns, &mut next))
+            .collect::<Vec<_>>();
+        let matching = maximum_weight_matching(&rows, columns).unwrap();
+        let mut used = vec![false; columns];
+        let mut actual = (0, 0_u64);
+        for (row, column) in matching.iter().enumerate() {
+            let Some(column) = *column else { continue };
+            assert!(!std::mem::replace(&mut used[column], true), "case {case}");
+            let entry = rows[row].iter().find(|entry| entry.column == column);
+            actual = (actual.0 + 1, actual.1 + u64::from(entry.unwrap().order));
+        }
+        assert_eq!(actual, oracle(&rows, 0, 0), "case {case}: {rows:?}");
+    }
+    super::assignment::SEARCHES.with(|count| {
+        assert!(
+            count.get() > 400,
+            "the cases exercise {} searches",
+            count.get()
+        );
+    });
+}
