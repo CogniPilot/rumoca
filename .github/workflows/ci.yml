@@ -503,12 +503,20 @@ jobs:
 
   test:
     if: github.event.action != 'closed'
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        # macOS and Windows build the workspace three ways: clippy, the test
+        # build and the binaries. Clippy and the binaries run beside the tests
+        # in their own job, so the test job holds only the test build. Linux
+        # runs clippy in Lint and keeps its short binary build here.
+        part: [test, lint]
+        exclude:
+          - os: ubuntu-24.04
+            part: lint
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -704,7 +712,7 @@ jobs:
       # the Python binding, so PyO3 gets this job's interpreter, not the Linux
       # default in .cargo/config.toml.
       - name: Clippy with warnings denied (macOS and Windows)
-        if: runner.os != 'Linux'
+        if: matrix.part == 'lint'
         shell: bash
         env:
           PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
@@ -794,12 +802,12 @@ jobs:
           retention-days: 7
 
       - name: Run workspace tests
-        if: runner.os == 'macOS' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'macOS' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
       - name: Run workspace tests (Windows unlocked launcher)
-        if: runner.os == 'Windows' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'Windows' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -816,6 +824,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
 
       - name: Build all binaries
+        if: runner.os == 'Linux' || matrix.part == 'lint'
         run: cargo xtask verify binaries
 
       # The embedded comparison pin: one small fixture, the same equations as

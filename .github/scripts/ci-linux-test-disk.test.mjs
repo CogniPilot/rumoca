@@ -109,7 +109,10 @@ test('predecessor omission and unsafe/target-path mutants fail the same closed-l
 test('the one Linux test build keeps its advisory build-size observation', () => {
   // The example smoke tests are part of the workspace test build, so the Test
   // job has one monitored invocation, not two.
-  const native = workflow.slice(workflow.indexOf('    name: Test (${{ matrix.os }})'), workflow.indexOf('\n  template-runtime-tests:'));
+  // Anchored on the job key, which a display-name change cannot move.
+  const start = workflow.indexOf('\n  test:\n');
+  assert.ok(start >= 0, 'ci.yml has a test job');
+  const native = workflow.slice(start, workflow.indexOf('\n  template-runtime-tests:'));
   assert.equal((native.match(/du -sh -- "\$path" 2>\/dev\/null \|\| true/g) || []).length, 1);
   assert.equal((native.match(/target\/debug\/deps target\/debug\/build target\/debug\/incremental/g) || []).length, 1);
 });
