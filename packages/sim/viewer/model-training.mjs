@@ -29,9 +29,13 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   const choices=new Map(),controls=[model,flight,init,physics,backend,lanes,cpuWorkers,load,refresh,saved];
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal});
   const option=(select,value)=>select.querySelector('[value="'+value+'"]');
+  const agibot=vehicleCatalog.agibot;
+  const agibotVisible=document.body.dataset.agibotWalking==='true';
+  const agibotSelected=()=>agibotVisible&&model.value===agibot.id;
   const selected=()=>getTrainingTask(model.value==='drone'?flight.value:model.value);
   const entries=trainingTasks;
   model.replaceChildren(...entries.filter(task=>!task.viewId).map(task=>new Option(task.label,task.id)));
+  if(agibotVisible)model.add(new Option(agibot.label,agibot.id));
   function chooseTask(id){
     const task=getTrainingTask(id);
     model.value=task.viewId??task.id;
@@ -84,6 +88,7 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   on(wave,'change',()=>fleet?.waveView?.(wave.checked));
 
   function limits(){
+    if(agibotSelected())return;
     const task=selected(),device=task.cpuOnly?undefined:trainingDeviceFor(devices,task.plant);
     if(!worker){
       option(physics,'cuda').disabled=!device;
@@ -117,6 +122,7 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   }
   async function checkPlant(){
     const ticket=++probe;
+    if(agibotSelected())return;
     devicesPending=true;limits();
     const result=await trainingDevices(selected().plant);
     if(ticket!==probe||!dialog.open||signal.aborted)return;
@@ -124,6 +130,7 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   }
   async function checkAdapter(){
     const ticket=++adapterProbe;
+    if(agibotSelected())return;
     gpuPending=true;limits();
     const adapter=await requestTrainingAdapter();
     if(ticket!==adapterProbe||!dialog.open||signal.aborted)return;
@@ -155,6 +162,20 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
     element('ErrorChart').hidden=true;closeView();step.textContent=metrics.textContent='';paths.clear();reward.clear();speedError.clear();
   }
   function selectTask(){
+    if(agibotSelected()){
+      probe++;adapterProbe++;
+      clearPlots();
+      for(const control of controls)if(control!==model)control.disabled=true;
+      for(const control of [count,run,save,apply])control.disabled=true;
+      restore.hidden=true;
+      for(const name of ['FlightLabel','CountLabel','LocalLinks','Applied'])element(name).hidden=true;
+      element('Availability').textContent='';
+      element('Objective').textContent='Walks in the simulator with AgiBot’s released SONIC policy.';
+      status.textContent='Training requires an AgiBot environment for Rumoca’s PPO trainer.';
+      saved.replaceChildren(new Option('No training checkpoints',''));
+      return;
+    }
+    for(const control of controls)control.disabled=false;
     const task=selected();
     element('FlightLabel').hidden=task.flightMode===undefined;
     swimmer=task===diverTask?controlledSwimmer?.():null;clearPlots();showCheckpoint();
@@ -246,11 +267,14 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
   }
   on(element('Form'),'submit',event=>{
     event.preventDefault();
-    if(stopping)return;
+    if(stopping||agibotSelected())return;
     if(worker){stop();return;}
     try{start();}catch(error){finish(error.message);}
   });
-  on(model,'change',selectTask);
+  on(model,'change',()=>{
+    selectTask();
+    if(!agibotSelected()&&gpuPending)void checkAdapter();
+  });
   on(flight,'change',selectTask);
   on(physics,'change',()=>{preferredPhysics=physics.value;limits();});
   on(backend,'change',()=>{preferredBackend=backend.value;limits();});
@@ -315,10 +339,11 @@ export function modelTraining(signal,controlledSwimmer,updateDronePolicy){
     dialog.showModal();
     if(worker||stopping)return;
     const suggested=vehicleCatalog[vehicle]?.trainingTask??vehicle;
-    if(entries.some(task=>task.id===suggested))chooseTask(suggested==='drone'?getAppliedDronePolicy()?.task??suggested:suggested);
+    if(agibotVisible&&suggested===agibot.id)model.value=agibot.id;
+    else if(entries.some(task=>task.id===suggested))chooseTask(suggested==='drone'?getAppliedDronePolicy()?.task??suggested:suggested);
     gpuPending=true;selectTask();void checkAdapter();
   }
-  if(entries.some(task=>task.id===linkedTask))queueMicrotask(()=>{
+  if((agibotVisible&&linkedTask===agibot.id)||entries.some(task=>task.id===linkedTask))queueMicrotask(()=>{
     if(signal.aborted||openedLinkedTask)return;
     openedLinkedTask=true;open(linkedTask);
   });

@@ -1,5 +1,5 @@
 // A body-ordered mesh rig shared by different Modelica link-pose sources.
-export function createMultibodyRig(THREE, name, bodyNames) {
+export function createMultibodyRig(THREE, name, bodyNames, physics) {
   const group = new THREE.Group();
   group.name = name;
   const bodies = bodyNames.map(bodyName => {
@@ -8,7 +8,24 @@ export function createMultibodyRig(THREE, name, bodyNames) {
     group.add(body);
     return body;
   });
+  if (physics) {
+    group.userData.physicsBodies = physics.links.map(({parent, center, joint}, index) => {
+      const frame = bodies[index];
+      if (joint) frame.userData.physicsJoint = {axis: joint.axis, label: joint.name, parent: bodies[parent - 1]};
+      return {frame, center, label: frame.name};
+    });
+    group.userData.physicsJointLength = .07;
+    group.userData.multibodySpheres = physics.spheres.map(({body, center, radius}) => ({frame: bodies[body - 1], center, radius}));
+  }
   return {group, bodies};
+}
+
+export function addMultibodyToScene(scene, group) {
+  scene.add(group);
+  if (!group.userData.multibodySpheres?.length) return;
+  const rigs = scene.userData.multibodyCollisionRigs ??= new Set();
+  rigs.add(group);
+  group.addEventListener('removed', () => rigs.delete(group));
 }
 
 export function attachLinkVisual(THREE, body, geometry, material, visual) {

@@ -197,7 +197,7 @@ def literal(value):
 
 
 def visual_manifest(model, digest):
-    bodies, _, _ = read_tree(model.find("worldbody/body"))
+    bodies, parents, hinges = read_tree(model.find("worldbody/body"))
     meshes = {mesh.attrib["name"]: mesh for mesh in model.findall("asset/mesh")}
     visuals = []
     for i, body in enumerate(bodies, 1):
@@ -224,6 +224,15 @@ def visual_manifest(model, digest):
         license="MulanPSL-2.0",
         bodyNames=[body.attrib["name"] for body in bodies],
         visuals=visuals,
+        physics=dict(
+            links=[dict(parent=parent, center=vector(body.find("inertial"), "pos", 3, [0, 0, 0]).tolist(),
+                        joint=None if parent == 0 else dict(
+                            name=hinges[i-1].attrib["name"],
+                            axis=vector(hinges[i-1], "axis", 3, [0, 0, 1]).tolist()))
+                   for i, (body, parent) in enumerate(zip(bodies, parents))],
+            spheres=[dict(body=i, center=center.tolist(), radius=radius)
+                     for i, center, radius in sole_spheres(bodies)],
+        ),
     )
 
 
