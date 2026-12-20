@@ -862,3 +862,58 @@ end Foil;
         assert_eq!(values["lift"].to_bits(), orb.to_bits(), "t={time}");
     }
 }
+
+const BOUND_INPUT_GUARD: &str = r#"
+  model BoundInputGuard
+    input Boolean enabled = true;
+    discrete Real q(start=0, fixed=true);
+    discrete Real other(start=0, fixed=true);
+  equation
+    when sample(0.02, 0.02) then
+      other = pre(other) + 1;
+      if enabled then
+        q = pre(q) + 1;
+      else
+        q = pre(q);
+      end if;
+    end when;
+  end BoundInputGuard;
+"#;
+
+/// MLS §4.4.2.2: a top-level input's declaration binding is the default the
+/// importer overrides, so an `if` on it in a when body stays dynamic.
+#[test]
+fn a_bound_top_level_input_guard_reads_the_set_value() {
+    let compiled = Compiler::new()
+        .model("BoundInputGuard")
+        .compile_str(BOUND_INPUT_GUARD, "bound_input_guard.mo")
+        .unwrap();
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.12,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Unset, the binding holds; set before a tick, that tick reads the value.
+    for (input, time, q) in [
+        (None, 0.02, 1.0),
+        (Some(0.0), 0.04, 1.0),
+        (None, 0.06, 1.0),
+        (Some(1.0), 0.08, 2.0),
+        (None, 0.1, 3.0),
+    ] {
+        if let Some(input) = input {
+            session.set_input("enabled", input).unwrap();
+        }
+        session.advance_to(time).unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(
+            (state.values["q"], state.values["other"]),
+            (q, (time / 0.02_f64).round()),
+            "at {time}"
+        );
+    }
+}
