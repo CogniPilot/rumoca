@@ -4,6 +4,7 @@ import {validateInteraction} from './model-interaction.mjs';
 export const sceneFormat = 'rumoca.render.scene.v1';
 export const traceFormat = 'rumoca.render.trace.v1';
 export const linkPoseColumns = 7;
+export const terrainProbeLimit = 96;
 
 const finiteVector = (values, count) => Array.isArray(values) && values.length === count && values.every(Number.isFinite);
 

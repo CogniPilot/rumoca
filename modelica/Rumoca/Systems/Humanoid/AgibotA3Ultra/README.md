@@ -75,7 +75,10 @@ The model importer maps the vendor hinge ranges into independent joint
 coordinates, including the coupled finger ranges. The default terrain model
 uses the vendor P1 sole spheres and a regularized unilateral solver shared
 with MicroDuck. The 089 training description supplies a separate set of
-colliders and includes 11 capsules and six boxes per sole.
+65 colliders, including 11 capsules and six boxes per sole. The Ocean walking
+runner samples terrain under each collider and resolves the selected witnesses
+through the plant's unilateral solver. The same collider table supplies the
+collision-shape overlay.
 [089 training URDF](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/urdf/a3/a3_089_rigid_foot.urdf)
 
 With the pinned URDF, collision meshes, and deployment pair manifest on disk,
@@ -85,7 +88,9 @@ generate the body-local collider table and the matching Modelica record.
 node packages/sim/import-sonic-collision-geometry.mjs URDF SCENE_JSON PAIRS_JSON COLLIDERS_JSON Sonic089CollisionGeometry.mo
 ```
 
-`COLLIDERS_JSON.shapes` can populate `scene.physics.colliders` for inspection.
+`COLLIDERS_JSON.shapes` can populate `scene.physics.colliders` for terrain
+contact and inspection. Preserve its order when supplying terrain samples for
+the corresponding world-space probe centers.
 The Modelica record can bind `rig.selfColliders` in a coupled-contact plant.
 Use the released closed-loop MuJoCo simulation as a policy-transfer reference.
 [089 MuJoCo model](https://github.com/AgibotTech/sonic_for_a3/blob/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1/gear_sonic/data/assets/robot_description/mjcf/a3_089_rigid_foot_loop.xml)

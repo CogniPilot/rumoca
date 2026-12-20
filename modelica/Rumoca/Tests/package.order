@@ -109,6 +109,7 @@ CityWall
 CityCurbTurn
 BodyContactTests
 MeshContactTests
+MeshPlaneWitnessTests
 MarinePhysicsTests
 SailingTacticsTests
 SailVortexLatticeTests

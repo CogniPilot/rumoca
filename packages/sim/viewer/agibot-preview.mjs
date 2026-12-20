@@ -1,5 +1,5 @@
 import {addMultibodyToScene, attachInteractionViews, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses, setMultibodyCollisionPrimitives, setMultibodySpatialInertia} from './threejs_renderer/multibody.mjs';
-import {validateScene, validateTrace, validateCollisionPrimitives} from './render-contract.mjs';
+import {terrainProbeLimit, validateScene, validateTrace, validateCollisionPrimitives} from './render-contract.mjs';
 import {agibotServoMotion} from './agibot-audio.mjs';
 
 // Load the vendor assets and pose trace for this preview.
@@ -33,12 +33,12 @@ function stlGeometry(THREE, bytes) {
 function supportPlanes(site, heading, heightAt) {
   const c = Math.cos(heading), s = Math.sin(heading);
   const slope = [0, 0], planes = [];
-  return (centers, positions, bodyCenters) => {
-    const soleCount = centers.length / 3;
-    const count = soleCount + 1 + bodyCenters.length / 3;
+  return (centers, positions, bodyCenters = []) => {
+    const colliderCount = centers.length / 3;
+    const count = colliderCount + 1 + bodyCenters.length / 3;
     for (let index = 0; index < count; index++) {
-      const point = index < soleCount ? centers : index === soleCount ? positions : bodyCenters;
-      const k = index < soleCount ? 3 * index : 3 * Math.max(0, index - soleCount - 1);
+      const point = index < colliderCount ? centers : index === colliderCount ? positions : bodyCenters;
+      const k = index < colliderCount ? 3 * index : 3 * Math.max(0, index - colliderCount - 1);
       const x = point[k], y = point[k + 1], z = point[k + 2];
       const surface = heightAt(site[0] + c*x - s*y, site[1] + s*x + c*y, site[2] + z, slope) - site[2];
       const nx = -(c*slope[0] + s*slope[1]), ny = s*slope[0] - c*slope[1];
@@ -53,7 +53,7 @@ function supportPlanes(site, heading, heightAt) {
   };
 }
 
-function startWalking(THREE, group, bodies, signal, report, sampleSupport, servoMotion) {
+function startWalking(THREE, group, bodies, signal, report, sampleSupport, servoMotion, colliderCount) {
   let command = 'reset';
   let support;
   let simulationTime, paused = false;
@@ -83,7 +83,8 @@ function startWalking(THREE, group, bodies, signal, report, sampleSupport, servo
         return;
       }
       if (!response.ok) throw new Error(await response.text());
-      const {positions, rotations, motion, fallen, soleCenters, bodyContactCenters, footCollisionGeometry, spatialInertia, time} = await response.json();
+      const {positions, rotations, motion, fallen, contactCenters, soleCenters, bodyContactCenters,
+        footCollisionGeometry, spatialInertia, time} = await response.json();
       if (positions?.length !== bodies.length * 3 || rotations?.length !== bodies.length * 9 ||
           !positions.every(Number.isFinite) || !rotations.every(Number.isFinite)) {
         throw new Error('Invalid AgiBot pose from the walking runtime');
@@ -92,9 +93,15 @@ function startWalking(THREE, group, bodies, signal, report, sampleSupport, servo
       if (spatialInertia?.length === 36 * bodies.length && spatialInertia.every(Number.isFinite)) {
         setMultibodySpatialInertia(group, bodies, spatialInertia);
       }
-      if (Array.isArray(soleCenters) && soleCenters.length > 0 && soleCenters.length % 3 === 0 &&
-          soleCenters.length < 64 * 3 && soleCenters.every(Number.isFinite)) {
-        const bodyCenters = Array.isArray(bodyContactCenters) && soleCenters.length + bodyContactCenters.length <= 63 * 3 &&
+      if (contactCenters !== undefined) {
+        if (!Array.isArray(contactCenters) || contactCenters.length === 0 ||
+            contactCenters.length !== 3 * colliderCount || colliderCount >= terrainProbeLimit ||
+            !contactCenters.every(Number.isFinite)) throw new Error('Invalid AgiBot terrain probe centers');
+        support = sampleSupport(contactCenters, positions);
+      } else if (Array.isArray(soleCenters) && soleCenters.length > 0 && soleCenters.length % 3 === 0 &&
+          soleCenters.length < terrainProbeLimit * 3 && soleCenters.every(Number.isFinite)) {
+        const bodyCenters = Array.isArray(bodyContactCenters) &&
+          soleCenters.length + bodyContactCenters.length < terrainProbeLimit * 3 &&
           bodyContactCenters.length % 3 === 0 && bodyContactCenters.every(Number.isFinite) ? bodyContactCenters : [];
         support = sampleSupport(soleCenters, positions, bodyCenters);
       }
@@ -176,7 +183,8 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
       if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
     });
     const servoMotion = agibotServoMotion(THREE, bodies);
-    const controller = startWalking(THREE, group, bodies, signal, report, supportPlanes(site, heading, heightAt), servoMotion);
+    const controller = startWalking(THREE, group, bodies, signal, report, supportPlanes(site, heading, heightAt),
+      servoMotion, manifest.physics?.colliders?.length);
     return {...controller, group, views, commands, servoMotion, source: 'Starting AgiBot SONIC walking policy'};
   }
   const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);

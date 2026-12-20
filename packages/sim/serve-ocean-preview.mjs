@@ -7,6 +7,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {published, withVersion} from './site.mjs';
+import {terrainProbeLimit} from './viewer/render-contract.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner}} = parseArgs({
   allowPositionals: true,
@@ -89,14 +90,14 @@ async function walkAgibot(request, response, command) {
   let length = 0;
   for await (const chunk of request) {
     length += chunk.length;
-    if (length > 8192) return response.writeHead(413).end('AgiBot contact sample is too large');
+    if (length > 12288) return response.writeHead(413).end('AgiBot contact sample is too large');
     chunks.push(chunk);
   }
   let support = [];
   if (length) {
     try { support = JSON.parse(Buffer.concat(chunks).toString()); }
     catch { return response.writeHead(400).end('Invalid AgiBot contact sample'); }
-    if (!Array.isArray(support) || support.length < 27 * 4 || support.length > 64 * 4 ||
+    if (!Array.isArray(support) || support.length < 27 * 4 || support.length > terrainProbeLimit * 4 ||
         support.length % 4 !== 0 || !support.every(Number.isFinite)) {
       return response.writeHead(400).end('Invalid AgiBot contact sample');
     }

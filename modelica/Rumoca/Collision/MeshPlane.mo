@@ -20,6 +20,36 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     frame[3,:] := cross(n, frame[2,:]);
   end contactFrame;
 
+  function roundedHullWitness "Support point of a sphere-swept vertex hull against a plane"
+    input Real vertices[:,3] "Vertices in the collider's body frame";
+    input Real origin[3] "World position of the body frame";
+    input Real rotation[3,3] "Body-to-world rotation";
+    input Real normal[3] "Unit normal pointing out of the terrain";
+    input Real offset "Plane equation normal*p + offset = 0";
+    input Real radius(min=0) "Sweep radius, zero for a polytope";
+    output Real point[3] "Hull-side witness in world coordinates";
+    output Real gap "Signed distance to the plane";
+  protected
+    Real bodyNormal[3];
+    Real projection;
+    Real minimum;
+    Integer support;
+  algorithm
+    assert(size(vertices,1)>0,"A collision hull needs a support vertex");
+    bodyNormal := transpose(rotation)*normal;
+    support := 1;
+    minimum := bodyNormal*vertices[1,:];
+    for i in 2:size(vertices,1) loop
+      projection := bodyNormal*vertices[i,:];
+      if projection < minimum then
+        support := i;
+        minimum := projection;
+      end if;
+    end for;
+    point := origin+rotation*vertices[support,:]-radius*normal;
+    gap := offset+normal*origin+minimum-radius;
+  end roundedHullWitness;
+
   function supportVertex "Maximize projection along a direction by climbing a convex hull's adjacency graph"
     input Real vertices[:, 3];
     input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based adjacency offsets";
