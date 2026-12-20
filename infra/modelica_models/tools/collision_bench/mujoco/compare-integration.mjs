@@ -122,7 +122,7 @@ function extendedFeedbackAccuracy(reference, candidate, nq) {
 
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
-assert.equal(spec.version, '3.11.0');
+assert.equal(spec.version, '4.1.0');
 
 const { default: loadMujoco } = await import(pathToFileURL(resolve(mujocoDirectory, 'mujoco.js')));
 const { buildFmu, writeBuildFiles } = await import(pathToFileURL(resolve(microduckWeb, 'scripts/build-fmu.mjs')));

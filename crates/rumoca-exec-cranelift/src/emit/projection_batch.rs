@@ -169,9 +169,7 @@ impl ProjectionBatch {
         shared: &SharedProjectionModule,
     ) -> Result<Vec<Self>, CompileError> {
         let module = shared.module(pure_calls)?;
-        let reservation = pure_calls.map_or(0, |calls| {
-            calls.expansion_source().largest_frame_reservation()
-        });
+        let reservation = pure_calls.map_or(0, |calls| calls.frame_reservation());
         match module.compile_all(applications) {
             Ok(functions) => Ok(functions
                 .into_iter()

@@ -4316,6 +4316,7 @@ dependencies = [
  "crossterm",
  "miette",
  "minijinja",
+ "naga",
  "proc-macro2",
  "quick-xml",
  "rumoca-allocator",

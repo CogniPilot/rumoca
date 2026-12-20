@@ -24,18 +24,23 @@ fn locate(
     let mut bracket = RootLocationPlan::STANDARD.open_bracket(low, high, tolerance);
     let mut at_low = shape(low);
     let mut at_high = shape(high);
+    let mut follows = vec![true; at_high.len()];
     let mut evaluations = 0;
     while !bracket.is_located() {
-        let least = (0..at_high.len())
-            .filter(|&index| entered_at(&at_high, index))
-            .map(|index| bracket.crossing_fraction(at_low[index], at_high[index]))
-            .fold(1.0, f64::min);
+        let least = bracket.least_crossing(
+            (0..at_high.len())
+                .filter(|&index| entered_at(&at_high, index))
+                .map(|index| (at_low[index], at_high[index], follows[index])),
+        );
         let Some(trial) = bracket.trial(least) else {
             break;
         };
         let values = shape(trial);
         evaluations += 1;
         let entered = (0..values.len()).any(|index| entered_at(&values, index));
+        for (index, follows) in follows.iter_mut().enumerate() {
+            *follows = bracket.follows_chord(trial, at_low[index], at_high[index], values[index]);
+        }
         bracket.narrow(trial, entered);
         if entered {
             at_high = values;
@@ -178,6 +183,71 @@ fn a_smooth_indicator_is_located_in_far_fewer_evaluations_than_bisection() {
             "{name}: {evaluations} evaluations, bisection {bisections}"
         );
     }
+}
+
+/// A smooth indicator beside indicators that step when it crosses, as
+/// relations guarded by it do, is located nearly as fast as it is alone, and
+/// at the same place. The steps hold `1.0` or a level near it on each side, so
+/// their secants sit near the middle of every bracket, or near its low end.
+#[test]
+fn stepping_indicators_do_not_slow_a_smooth_crossing() {
+    let unit = |t: f64| (t - LOW) / WIDTH;
+    let smooth = move |t: f64| unit(t) * unit(t) - 0.4;
+    let alone = move |t: f64| vec![smooth(t)];
+    let guarded = move |t: f64| {
+        let before = smooth(t) <= 0.0;
+        vec![
+            smooth(t),
+            if before { 1.0 } else { -0.986 },
+            -3.0 * smooth(t),
+            if before { -0.078 } else { 1.0 },
+        ]
+    };
+    let (single, alone_evaluations) = locate(&alone, LOW, LOW + WIDTH, TOLERANCE);
+    let (joint, evaluations) = locate(&guarded, LOW, LOW + WIDTH, TOLERANCE);
+    let (_, bisections) = bisect(&smooth, LOW, LOW + WIDTH, TOLERANCE);
+    assert!(bisections >= 30, "{bisections}");
+    assert!(alone_evaluations <= 12, "{alone_evaluations}");
+    assert!(
+        evaluations <= alone_evaluations + 3,
+        "{evaluations} evaluations beside steps, {alone_evaluations} alone"
+    );
+    let crossing = LOW + WIDTH * 0.4_f64.sqrt();
+    assert!(joint.low() <= crossing && crossing <= joint.high() + TOLERANCE);
+    assert!((joint.high() - single.high()).abs() <= TOLERANCE);
+}
+
+/// A step that changes before the smooth indicator crosses is still the
+/// change that is located: the trial only sets the pace.
+#[test]
+fn an_earlier_step_is_located_before_a_later_smooth_crossing() {
+    let unit = |t: f64| (t - LOW) / WIDTH;
+    let shape = move |t: f64| vec![unit(t) - 0.8, if unit(t) < 0.3 { -1.0 } else { 1.0 }];
+    let (bracket, evaluations) = locate(&shape, LOW, LOW + WIDTH, TOLERANCE);
+    let step = LOW + WIDTH * 0.3;
+    assert!(bracket.low() < step && step <= bracket.high() + TOLERANCE);
+    assert!(evaluations <= bracket.evaluation_bound());
+}
+
+/// An indicator follows its chord when it moved from each end by at least a
+/// quarter of the chord's change; one holding an end value does not.
+#[test]
+fn a_held_end_value_does_not_follow_its_chord() {
+    let bracket = RootLocationPlan::STANDARD.open_bracket(0.0, 1.0, 1.0e-12);
+    assert!(bracket.follows_chord(0.25, -1.0, 3.0, 0.0));
+    assert!(bracket.follows_chord(0.25, -1.0, 3.0, -0.6));
+    assert!(!bracket.follows_chord(0.25, -1.0, 3.0, -1.0));
+    assert!(!bracket.follows_chord(0.25, -1.0, 3.0, 3.0));
+    assert!(!bracket.follows_chord(0.072, -0.078, 1.0, -0.0775));
+    assert_eq!(
+        bracket.least_crossing([(1.0, -1.0, false), (0.25, -0.75, true)]),
+        0.25
+    );
+    assert_eq!(
+        bracket.least_crossing([(1.0, -1.0, false), (0.75, -0.25, false)]),
+        0.5
+    );
+    assert_eq!(bracket.least_crossing([]), 1.0);
 }
 
 /// An indicator that reaches zero exactly at the high end is applied at that

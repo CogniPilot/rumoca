@@ -272,6 +272,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:unilateral_prefix.c.jinja".to_string(),
             "rust-fixed-ode:events.rs".to_string(),
             "rust-ode:typed_owners.rs.jinja".to_string(),
+            "wgsl-ode:typed_functions.jinja".to_string(),
         ],
         "the declared support partials changed"
     );
@@ -967,6 +968,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "modelica-flat-functions.jinja <- base-modelica/functions.jinja".to_string(),
             "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
             "rust-typed-owners.jinja <- rust-ode/typed_owners.rs.jinja".to_string(),
+            "wgsl-typed-functions.jinja <- wgsl-ode/typed_functions.jinja".to_string(),
         ],
         "the shared render-environment inventory changed"
     );

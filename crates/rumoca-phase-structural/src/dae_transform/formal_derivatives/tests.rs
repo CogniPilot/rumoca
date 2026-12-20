@@ -103,3 +103,56 @@ fn withholding_a_nondifferentiable_preference_reuses_source_analysis() {
         );
     });
 }
+
+/// One signature issues, for each set of order bounds, the structure a fresh
+/// analysis of the same source gives, and reads the source once. A raised
+/// bound lifts the bounded variable's order and the equation that defines it.
+#[test]
+fn a_signature_issues_every_order_bound_from_one_source_analysis() {
+    use crate::differential_structure::{ANALYSES, DifferentialSignature};
+    let source = integer_preference();
+    source.inspect(|view| {
+        let count = view.variables().count();
+        let bounds = (0..=count)
+            .map(|raised| {
+                let mut bounds = vec![0_u32; count];
+                if let Some(bound) = bounds.get_mut(raised) {
+                    *bound = 2;
+                }
+                bounds
+            })
+            .collect::<Vec<_>>();
+        ANALYSES.with(|analyses| analyses.set(0));
+        let signature = DifferentialSignature::of(view).unwrap();
+        let issued = bounds
+            .iter()
+            .map(|bounds| signature.structure(bounds).unwrap())
+            .collect::<Vec<_>>();
+        ANALYSES.with(|analyses| assert_eq!(analyses.get(), 1));
+        let mut raised_some_order = false;
+        for (bounds, issued) in bounds.iter().zip(&issued) {
+            let fresh = DifferentialSignature::of(view)
+                .unwrap()
+                .structure(bounds)
+                .unwrap();
+            assert_eq!(issued.variable_orders(), fresh.variable_orders());
+            assert_eq!(issued.equation_orders(), fresh.equation_orders());
+            assert_eq!(issued.formal_dimension(), fresh.formal_dimension());
+            for (coordinate, &order) in issued.variables().iter().zip(issued.variable_orders()) {
+                let bound = bounds[coordinate.variable().index() as usize];
+                raised_some_order |= bound > 0 && order >= bound;
+            }
+        }
+        assert!(
+            raised_some_order,
+            "no bound in this fixture raised an order"
+        );
+        let unbounded = issued.last().unwrap();
+        let raised = &issued[0];
+        assert_ne!(
+            (unbounded.variable_orders(), unbounded.equation_orders()),
+            (raised.variable_orders(), raised.equation_orders()),
+            "the same signature gives different offsets under different bounds"
+        );
+    });
+}

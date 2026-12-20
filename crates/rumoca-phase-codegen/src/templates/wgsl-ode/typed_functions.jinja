@@ -1,0 +1,445 @@
+{#- Typed pure-function bodies as WGSL functions over one per-lane workspace.
+
+    Solve decides the storage: every array (more than one scalar) slot and
+    register lives in `rmc_work` at its host-frame cell (`storage.host_workspace`,
+    one 32-bit word per cell), a view register reads its argument's cells in
+    place, and every scalar is a function-local value. A function receives its
+    frame base `fb`; every callee and nested region runs at the frame's child
+    offset. A function returns 0, or a nonzero status for a checked fault,
+    which the calling row turns into NaN results for the lane.
+
+    Arrays pass as their cell index (u32), scalar inputs by value and scalar
+    outputs through a function-local pointer. Output slots are written in the
+    callee's own frame and copied to the caller's cells on return, so an
+    output may share cells with an input (a fold carry).
+
+    Only binary32 Real and 32-bit Integer values print; the gate lowers the
+    owners in exactly that profile. -#}
+
+{%- macro wtype(ty) -%}
+{%- if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" -%}f32
+{%- elif ty.scalar.kind == "integer" and ty.scalar.profile.minimum >= -2147483648 and ty.scalar.profile.maximum <= 2147483647 -%}i32
+{%- elif ty.scalar.kind == "boolean" -%}bool
+{%- else -%}{{ fail("unsupported-feature:wgsl.typed-owner: only binary32 Real, 32-bit Integer and Boolean values print") }}{% endif -%}
+{%- endmacro %}
+
+{%- macro tag(ty) -%}{{ {"f32": "f", "i32": "i", "bool": "b"}[wtype(ty)] }}{%- endmacro %}
+
+{#- An array is a value of more than one scalar; Solve gives it frame cells. -#}
+{%- macro is_array(ty) -%}{% if ty.scalar_count > 1 %}1{% elif ty.scalar_count == 0 %}{{ fail("unsupported-feature:wgsl.typed-owner: empty typed array") }}{% endif %}{%- endmacro %}
+
+{#- Element `k` of value `name`: a scalar is its own element. -#}
+{%- macro get(name, ty, k="k") -%}
+{%- if is_array(ty) -%}rmc_ld{{ tag(ty) }}({{ name }} + {{ k }})
+{%- else -%}{{ name }}{% endif -%}
+{%- endmacro %}
+
+{%- macro put(name, ty, k, value) -%}
+{%- if is_array(ty) -%}rmc_st{{ tag(ty) }}({{ name }} + {{ k }}, {{ value }});
+{%- else -%}{{ name }} = {{ value }};{% endif -%}
+{%- endmacro %}
+
+{#- Every element of `src` into `dst` (same type). -#}
+{%- macro copy(dst, src, ty) -%}
+{% if is_array(ty) -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) { rmc_work[{{ dst }} + k] = rmc_work[{{ src }} + k]; }
+{% else -%}
+{{ dst }} = {{ src }};
+{% endif -%}
+{%- endmacro %}
+
+{#- A binder's trip count, as the FMI C printer counts it. -#}
+{%- macro trip_count(binder) -%}
+{% set directed = (binder.upper - binder.lower) * binder.step -%}
+{{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
+{%- endmacro %}
+
+{%- macro integer(value) -%}i32({{ value }}){%- endmacro %}
+
+{#- A narrower Integer domain than i32 is checked on every result. -#}
+{%- macro domain_check(value, ty) -%}
+{% if ty.scalar.kind == "integer" and (ty.scalar.profile.minimum > -2147483648 or ty.scalar.profile.maximum < 2147483647) -%}
+if ({{ value }} < {{ integer(ty.scalar.profile.minimum) }} || {{ value }} > {{ integer(ty.scalar.profile.maximum) }}) { return 1; }
+{% endif -%}
+{%- endmacro %}
+
+{%- macro unary(operator, a, ty) -%}
+{%- if operator == "negate" -%}(-{{ a }})
+{%- elif operator == "not" -%}(!{{ a }})
+{%- elif operator == "sign" -%}sign({{ a }})
+{%- elif operator == "ceiling" -%}ceil({{ a }})
+{%- elif operator == "truncate" -%}trunc({{ a }})
+{%- elif operator in ["abs", "sqrt", "floor", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log"] -%}{{ operator }}({{ a }})
+{%- elif operator == "log10" -%}(log2({{ a }}) * 0.30102999566398120)
+{%- else -%}{{ fail("unsupported-feature:wgsl.typed-owner: unary " ~ operator) }}{% endif -%}
+{%- endmacro %}
+
+{%- macro binary(operator, a, b, ty) -%}
+{%- if operator in ["min", "max"] and ty.scalar.kind == "boolean" -%}({{ a }} {{ "&&" if operator == "min" else "||" }} {{ b }})
+{%- elif operator in ["min", "max"] -%}rumoca_real_{{ operator }}({{ a }}, {{ b }})
+{%- elif operator == "power" -%}rumoca_real_pow({{ a }}, {{ b }})
+{%- elif operator == "atan2" -%}atan2({{ a }}, {{ b }})
+{%- elif operator in ["add", "subtract", "multiply", "divide", "and", "or"] -%}({{ a }} {{ {"add": "+", "subtract": "-", "multiply": "*", "divide": "/", "and": "&&", "or": "||"}[operator] }} {{ b }})
+{%- else -%}{{ fail("unsupported-feature:wgsl.typed-owner: binary " ~ operator) }}{% endif -%}
+{%- endmacro %}
+
+{#- Checked 32-bit Integer arithmetic into `dst`: overflow and division
+    faults return status 1, as the FMI C printer's 64-bit checks do. -#}
+{%- macro integer_binary(operator, dst, a, b) -%}
+{% if operator == "add" -%}
+if (({{ b }} > 0 && {{ a }} > RMC_I32_MAX - {{ b }}) || ({{ b }} < 0 && {{ a }} < RMC_I32_MIN - {{ b }})) { return 1; }
+{{ dst }} = {{ a }} + {{ b }};
+{% elif operator == "subtract" -%}
+if (({{ b }} < 0 && {{ a }} > RMC_I32_MAX + {{ b }}) || ({{ b }} > 0 && {{ a }} < RMC_I32_MIN + {{ b }})) { return 1; }
+{{ dst }} = {{ a }} - {{ b }};
+{% elif operator == "multiply" -%}
+if ({{ a }} > 0) { if ({{ b }} > 0) { if ({{ a }} > RMC_I32_MAX / {{ b }}) { return 1; } } else if ({{ b }} < RMC_I32_MIN / {{ a }}) { return 1; } }
+else if ({{ a }} < 0) { if ({{ b }} > 0) { if ({{ a }} < RMC_I32_MIN / {{ b }}) { return 1; } } else if ({{ b }} < 0 && {{ a }} < RMC_I32_MAX / {{ b }}) { return 1; } }
+{{ dst }} = {{ a }} * {{ b }};
+{% elif operator in ["integer_quotient", "integer_modulo", "integer_remainder"] -%}
+if ({{ b }} == 0) { return 1; }
+{% if operator == "integer_quotient" -%}
+if ({{ a }} == RMC_I32_MIN && {{ b }} == -1) { return 1; }
+{{ dst }} = {{ a }} / {{ b }};
+{% else -%}
+{{ dst }} = select({{ a }} % {{ b }}, 0, {{ b }} == -1);
+{% if operator == "integer_modulo" -%}
+if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) { {{ dst }} = {{ dst }} + {{ b }}; }
+{% endif -%}
+{% endif -%}
+{% elif operator in ["min", "max"] -%}
+{{ dst }} = {{ operator }}({{ a }}, {{ b }});
+{% else %}{{ fail("unsupported-feature:wgsl.typed-owner: integer binary " ~ operator) }}{% endif -%}
+{%- endmacro %}
+
+{#- A checked one-based subscript register within `extent`. -#}
+{%- macro bounds(index, extent) -%}
+if (r{{ index }} < 1 || r{{ index }} > {{ extent }}) { return 1; }
+{%- endmacro %}
+
+{#- A call's statement: a nonzero status returns from the caller. -#}
+{%- macro status(call) -%}
+{ let status = {{ call }}; if (status != 0) { return status; } }
+{%- endmacro %}
+
+{#- Arguments of a call into a typed program: input registers (then the
+    named binders) by value or cell index, outputs by cell index or pointer. -#}
+{%- macro arguments(program, inputs, outputs, binders=[]) -%}
+{% for value in inputs %}, r{{ value }}{% endfor %}
+{%- for name in binders %}, {{ name }}{% endfor %}
+{%- for value in outputs %}, {% if is_array(program.register_types[value]) %}r{{ value }}{% else %}&r{{ value }}{% endif %}{% endfor %}
+{%- endmacro %}
+
+{%- macro operation(op, program, region_name, prefix) -%}
+{% set ty = program.register_types[op.destination] if op.destination is defined else none -%}
+{% set dst = "r" ~ op.destination if op.destination is defined else none -%}
+{% if op.operation == "load" -%}
+{% if not (is_array(ty) and program.storage.registers[op.destination].placement == "view") -%}
+{{ copy(dst, "s" ~ op.slot, ty) -}}
+{% endif -%}
+{% elif op.operation == "store" -%}
+{{ copy("s" ~ op.slot, "r" ~ op.source, program.register_types[op.source]) -}}
+{% elif op.operation == "constant" -%}
+{% set value = op.value.kind -%}
+{% if value.kind == "real32" -%}
+{{ dst }} = bitcast<f32>({{ value.bits }}u);
+{% elif value.kind == "integer" -%}
+{{ dst }} = {{ integer(value.bits) }};
+{% elif value.kind == "boolean" -%}
+{{ dst }} = {{ "true" if value.bits else "false" }};
+{% else %}{{ fail("unsupported-feature:wgsl.typed-owner: constant " ~ value.kind) }}{% endif -%}
+{% elif op.operation == "fill" -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) { {{ put(dst, ty, "k", "r" ~ op.value) }} }
+{% elif op.operation == "convert" -%}
+{% set source = program.register_types[op.operand] -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
+{% if op.operator == "integer_to_real" -%}
+{{ put(dst, ty, "k", "f32(" ~ get("r" ~ op.operand, source) ~ ")") }}
+{% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] -%}
+let v = {{ "trunc" if op.operator == "real_to_integer_toward_zero" else "floor" }}({{ get("r" ~ op.operand, source) }});
+if (!(v >= -2147483648.0 && v < 2147483648.0)) { return 1; }
+{{ domain_check("i32(v)", ty) -}}
+{{ put(dst, ty, "k", "i32(v)") }}
+{% else %}{{ fail("unsupported-feature:wgsl.typed-owner: conversion " ~ op.operator) }}{% endif -%}
+}
+{% elif op.operation == "unary" -%}
+{% set a = get("r" ~ op.operand, program.register_types[op.operand]) -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
+{% if ty.scalar.kind == "integer" and op.operator in ["negate", "abs"] -%}
+if ({{ a }} == RMC_I32_MIN) { return 1; }
+{% endif -%}
+{{ put(dst, ty, "k", unary(op.operator, a, ty)) }}
+}
+{% elif op.operation in ["binary", "broadcast_binary", "compare"] -%}
+{% if op.operation == "broadcast_binary" -%}
+{% set element = get("r" ~ op.aggregate, program.register_types[op.aggregate]) -%}
+{% set broadcast = "r" ~ op.scalar -%}
+{% set a = broadcast if op.scalar_on_lhs else element -%}
+{% set b = element if op.scalar_on_lhs else broadcast -%}
+{% else -%}
+{% set a = get("r" ~ op.lhs, program.register_types[op.lhs]) -%}
+{% set b = get("r" ~ op.rhs, program.register_types[op.rhs]) -%}
+{% endif -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
+let a = {{ a }};
+let b = {{ b }};
+{% if op.operation == "compare" -%}
+{{ put(dst, ty, "k", "(a " ~ {"equal": "==", "not_equal": "!=", "less": "<", "less_equal": "<=", "greater": ">", "greater_equal": ">="}[op.operator] ~ " b)") }}
+{% elif ty.scalar.kind == "integer" -%}
+var v: i32;
+{{ integer_binary(op.operator, "v", "a", "b") -}}
+{{ domain_check("v", ty) -}}
+{{ put(dst, ty, "k", "v") }}
+{% else -%}
+{{ put(dst, ty, "k", binary(op.operator, "a", "b", ty)) }}
+{% endif -%}
+}
+{% elif op.operation == "select" -%}
+{% if is_array(ty) -%}
+if (r{{ op.condition }}) { {{ copy(dst, "r" ~ op.if_true, ty)|trim }} } else { {{ copy(dst, "r" ~ op.if_false, ty)|trim }} }
+{% else -%}
+{{ dst }} = select(r{{ op.if_false }}, r{{ op.if_true }}, r{{ op.condition }});
+{% endif -%}
+{% elif op.operation == "construct_aggregate" -%}
+{% for element in op.elements -%}
+{% set part = program.register_types[element] -%}
+for (var k = 0u; k < {{ part.scalar_count }}u; k++) { {{ put(dst, ty, (loop.index0 * part.scalar_count) ~ "u + k", get("r" ~ element, part)) }} }
+{% endfor -%}
+{% elif op.operation == "scale" -%}
+for (var k = 0u; k < {{ ty.scalar_count }}u; k++) { {{ put(dst, ty, "k", get("r" ~ op.aggregate, program.register_types[op.aggregate]) ~ " * r" ~ op.scalar) }} }
+{% elif op.operation == "matrix_multiply" -%}
+{% set a = program.register_types[op.lhs] -%}
+{% set b = program.register_types[op.rhs] -%}
+{% set rows = 1 if a.dimensions|length == 1 else a.dimensions[0] -%}
+{% set inner = a.dimensions[0] if a.dimensions|length == 1 else a.dimensions[1] -%}
+{% set columns = 1 if b.dimensions|length == 1 else b.dimensions[1] -%}
+{% if ty.scalar.kind != "real" %}{{ fail("unsupported-feature:wgsl.typed-owner: non-Real matrix product") }}{% endif -%}
+for (var i = 0u; i < {{ rows }}u; i++) { for (var j = 0u; j < {{ columns }}u; j++) {
+var sum = 0.0f;
+for (var k = 0u; k < {{ inner }}u; k++) { sum += {{ get("r" ~ op.lhs, a, "i * " ~ inner ~ "u + k") }} * {{ get("r" ~ op.rhs, b, "k * " ~ columns ~ "u + j") }}; }
+{{ put(dst, ty, "i * " ~ columns ~ "u + j", "sum") }}
+} }
+{% elif op.operation == "cross" -%}
+{% set a = program.register_types[op.lhs] -%}
+{% set b = program.register_types[op.rhs] -%}
+{% for i in range(3) -%}
+{{ put(dst, ty, i ~ "u", get("r" ~ op.lhs, a, ((i + 1) % 3) ~ "u") ~ " * " ~ get("r" ~ op.rhs, b, ((i + 2) % 3) ~ "u") ~ " - " ~ get("r" ~ op.lhs, a, ((i + 2) % 3) ~ "u") ~ " * " ~ get("r" ~ op.rhs, b, ((i + 1) % 3) ~ "u")) }}
+{% endfor -%}
+{% elif op.operation == "reduce" -%}
+{% set operand = program.register_types[op.operand] -%}
+{% set operators = {"sum": "add", "product": "multiply", "minimum": "min", "maximum": "max", "all": "and"} -%}
+{% if op.operator not in operators %}{{ fail("unsupported-feature:wgsl.typed-owner: reduction " ~ op.operator) }}{% endif -%}
+{{ dst }} = {{ get("r" ~ op.operand, operand, "0u") }};
+for (var k = 1u; k < {{ operand.scalar_count }}u; k++) {
+let b = {{ get("r" ~ op.operand, operand) }};
+{% if ty.scalar.kind == "integer" -%}
+var v: i32;
+{{ integer_binary(operators[op.operator], "v", dst, "b") -}}
+{{ domain_check("v", ty) -}}
+{{ dst }} = v;
+{% else -%}
+{{ dst }} = {{ binary(operators[op.operator], dst, "b", ty) }};
+{% endif -%}
+}
+{% elif op.operation in ["project_element_dynamic", "update_element"] -%}
+{% set aggregate = program.register_types[op.aggregate] -%}
+{% set shape = aggregate.dimensions -%}
+{% set proven = op.proven_subscript_axes|default([]) -%}
+{
+var at = 0u;
+{% for index in op.indices -%}
+{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}
+{% endif -%}
+at = at * {{ shape[loop.index0] }}u + u32(r{{ index }} - 1);
+{% endfor -%}
+{% if op.operation == "update_element" -%}
+{{ copy(dst, "r" ~ op.aggregate, ty) -}}
+{{ put(dst, ty, "at", "r" ~ op.value) }}
+{% else -%}
+{{ dst }} = {{ get("r" ~ op.aggregate, aggregate, "at") }};
+{% endif -%}
+}
+{% elif op.operation in ["project_view", "update_view"] -%}
+{% set aggregate = program.register_types[op.aggregate] -%}
+{% set shape = aggregate.dimensions -%}
+{% set view = program.register_types[op.value] if op.operation == "update_view" else ty -%}
+{% for axis in op.axes -%}
+{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}
+{% elif axis.window is defined %}{{ bounds(axis.window.start, shape[loop.index0] - axis.window.extent + 1) }}
+{% endif -%}
+{% endfor -%}
+{% if op.operation == "update_view" -%}
+{{ copy(dst, "r" ~ op.aggregate, ty) -}}
+{% endif -%}
+for (var k = 0u; k < {{ view.scalar_count }}u; k++) {
+var rest = k; var at = 0u;
+{% for i in range(op.axes|length)|reverse -%}
+{% set axis = op.axes[i] -%}
+{% set stride = shape[i + 1:]|product -%}
+{% if axis.index is defined -%}
+at += u32(r{{ axis.index }} - 1) * {{ stride }}u;
+{% elif axis.window is defined -%}
+at += (u32(r{{ axis.window.start }} - 1) + rest % {{ axis.window.extent }}u) * {{ stride }}u; rest /= {{ axis.window.extent }}u;
+{% else -%}
+at += ({{ axis.span.origin }}u + rest % {{ axis.span.extent }}u) * {{ stride }}u; rest /= {{ axis.span.extent }}u;
+{% endif -%}
+{% endfor -%}
+{% if op.operation == "update_view" -%}
+{{ put(dst, ty, "at", get("r" ~ op.value, view)) }}
+{% else -%}
+{{ put(dst, ty, "k", get("r" ~ op.aggregate, aggregate, "at")) }}
+{% endif -%}
+}
+{% elif op.operation == "conditional" -%}
+{% if op.else_ifs|length > 0 %}{{ fail("unsupported-feature:wgsl.typed-owner: elseif chain") }}{% endif -%}
+if (r{{ op.condition }}) { {{ status(region_name ~ "_true(cf" ~ arguments(program, op.captures, op.destinations) ~ ")") }} }
+else { {{ status(region_name ~ "_false(cf" ~ arguments(program, op.captures, op.destinations) ~ ")") }} }
+{% elif op.operation == "call" -%}
+{% if op.state_arguments or op.state_destinations or op.runtime_arguments %}{{ fail("unsupported-feature:wgsl.typed-owner: assigned-state or runtime call arguments") }}{% endif -%}
+{{ status(prefix ~ op.owner ~ "(cf" ~ arguments(program, op.arguments, op.destinations) ~ ")") }}
+{% elif op.operation == "fold" -%}
+{% if op.state_captures %}{{ fail("unsupported-feature:wgsl.typed-owner: fold state captures") }}{% endif -%}
+{
+{% for destination in op.destinations -%}
+{{ copy("r" ~ destination, "r" ~ op.initial[loop.index0], program.register_types[destination]) -}}
+{% endfor -%}
+var done = false;
+{% set binders = namespace(names=[]) -%}
+{% for binder in op.domain.binders %}{% set binders.names = binders.names + ["b" ~ loop.index0] %}{% endfor -%}
+{% for binder in op.domain.binders -%}
+var b{{ loop.index0 }} = {{ integer(binder.lower) }};
+for (var i{{ loop.index0 }} = 0u; i{{ loop.index0 }} < {{ trip_count(binder) }}u && !done; i{{ loop.index0 }}++) {
+if (i{{ loop.index0 }} > 0u) { b{{ loop.index0 }} += {{ integer(binder.step) }}; }
+{% endfor -%}
+{% if op.continuation -%}
+var go = false;
+{{ status(region_name ~ "_continue(cf" ~ arguments(program, op.destinations + op.captures, [], binders.names) ~ ", &go)") }}
+done = !go;
+if (!done) {
+{% endif -%}
+{{ status(region_name ~ "_fold(cf" ~ arguments(program, op.destinations + op.captures, op.destinations, binders.names) ~ ")") }}
+{% if op.continuation %}}
+{% endif -%}
+{% for binder in op.domain.binders %}}
+{% endfor -%}
+}
+{% elif op.operation == "map" -%}
+{#- One body call per domain point in row-major order, writing its element
+    (serially here; the body calls are independent). -#}
+{% set element = op.body.outputs[0] -%}
+{
+var point = 0u;
+{% for binder in op.domain.binders -%}
+for (var i{{ loop.index0 }} = 0u; i{{ loop.index0 }} < {{ trip_count(binder) }}u; i{{ loop.index0 }}++) {
+let b{{ loop.index0 }} = {{ integer(binder.lower) }} + i32(i{{ loop.index0 }}) * {{ integer(binder.step) }};
+{% endfor -%}
+{% set binders = namespace(names=[]) -%}
+{% for binder in op.domain.binders %}{% set binders.names = binders.names + ["b" ~ loop.index0] %}{% endfor -%}
+{% if is_array(element) -%}
+{{ status(region_name ~ "_map(cf" ~ arguments(program, op.captures, [], binders.names) ~ ", " ~ dst ~ " + point * " ~ element.scalar_count ~ "u)") }}
+{% else -%}
+var e: {{ wtype(element) }};
+{{ status(region_name ~ "_map(cf" ~ arguments(program, op.captures, [], binders.names) ~ ", &e)") }}
+{{ put(dst, ty, "point", "e") }}
+{% endif -%}
+point++;
+{% for binder in op.domain.binders %}}
+{% endfor -%}
+}
+{% else %}{{ fail("unsupported-feature:wgsl.typed-owner: " ~ op.operation) }}{% endif -%}
+{%- endmacro %}
+
+{#- Index of `cell` in the frame: Solve issues byte offsets of whole cells. -#}
+{%- macro cell(entry, cell_bytes) -%}{{ entry.offset // cell_bytes }}{%- endmacro %}
+
+{%- macro definition(program, name, prefix, cell_bytes) -%}
+{% for issued in program.operations -%}
+{% set op = issued.operation -%}
+{% set child = name ~ "_region_" ~ loop.index0 -%}
+{% if op.operation == "conditional" -%}
+{{ definition(op.if_true.body, child ~ "_true", prefix, cell_bytes) -}}
+{{ definition(op.otherwise.body, child ~ "_false", prefix, cell_bytes) -}}
+{% elif op.operation == "map" -%}
+{{ definition(op.body.body, child ~ "_map", prefix, cell_bytes) -}}
+{% elif op.operation == "fold" -%}
+{{ definition(op.transition.body, child ~ "_fold", prefix, cell_bytes) -}}
+{% if op.continuation -%}
+{{ definition(op.continuation.body, child ~ "_continue", prefix, cell_bytes) -}}
+{% endif -%}
+{% endif -%}
+{% endfor -%}
+{% set frame = program.storage.host_workspace -%}
+{% if frame is none %}{{ fail("unsupported-feature:wgsl.typed-owner: a typed program has no host frame") }}{% endif -%}
+fn {{ name }}(fb: u32
+{%- for slot in program.slots if slot.storage == "input" %}, {% if is_array(slot.value_type) %}s{{ slot.id }}: u32{% else %}p{{ slot.id }}: {{ wtype(slot.value_type) }}{% endif %}{% endfor %}
+{%- for slot in program.slots if slot.storage == "output" %}, {% if is_array(slot.value_type) %}o{{ slot.id }}: u32{% else %}o{{ slot.id }}: ptr<function, {{ wtype(slot.value_type) }}>{% endif %}{% endfor %}) -> i32 {
+let cf = fb + {{ frame.child_offset // cell_bytes }}u;
+{% for slot in program.slots -%}
+{% set placement = program.storage.slots[loop.index0] -%}
+{% if slot.storage == "input" -%}
+{% if program.storage.stored_slots[loop.index0] %}{{ fail("unsupported-feature:wgsl.typed-owner: a stored input slot") }}{% endif -%}
+{% if not is_array(slot.value_type) %}var s{{ slot.id }} = p{{ slot.id }};
+{% endif -%}
+{% elif is_array(slot.value_type) -%}
+{% if frame.slots[loop.index0] is none %}{{ fail("unsupported-feature:wgsl.typed-owner: an array slot has no frame cells") }}{% endif -%}
+let s{{ slot.id }} = fb + {{ cell(frame.slots[loop.index0], cell_bytes) }}u;
+{% else -%}
+var s{{ slot.id }}: {{ wtype(slot.value_type) }};
+{% endif -%}
+{% endfor -%}
+{#- A register Solve issues no frame cell is a function local; one with a
+    cell is an array there, or reads its argument's cells in place. -#}
+{% for ty in program.register_types -%}
+{% set placement = program.storage.registers[loop.index0] -%}
+{% set cells = frame.registers[loop.index0] -%}
+{% if (cells is none) == (is_array(ty) == "1") %}{{ fail("unsupported-feature:wgsl.typed-owner: a register's issued storage class does not match its type") }}{% endif -%}
+{% if cells is none -%}
+var r{{ loop.index0 }}: {{ wtype(ty) }};
+{% elif placement.placement == "view" -%}
+let r{{ loop.index0 }} = s{{ placement.slot }};
+{% else -%}
+let r{{ loop.index0 }} = fb + {{ cell(cells, cell_bytes) }}u;
+{% endif -%}
+{% endfor -%}
+{% for issued in program.operations -%}
+{{ operation(issued.operation, program, name ~ "_region_" ~ loop.index0, prefix) -}}
+{% endfor -%}
+{% for slot in program.slots if slot.storage == "output" -%}
+{% if is_array(slot.value_type) -%}
+{{ copy("o" ~ slot.id, "s" ~ slot.id, slot.value_type) -}}
+{% else -%}
+*o{{ slot.id }} = s{{ slot.id }};
+{% endif -%}
+{% endfor -%}
+return 0;
+}
+{% endmacro %}
+
+{#- The workspace accessors and every owner of `table` under `prefix`. -#}
+{#- The binding of `rmc_work`, which the shader declares and the layout
+    reports to the host. -#}
+{%- macro workspace_binding() -%}6{%- endmacro %}
+
+{%- macro functions(table, prefix, cell_bytes) -%}
+{% if table.owners|length > 0 -%}
+const RMC_I32_MIN: i32 = -2147483648;
+const RMC_I32_MAX: i32 = 2147483647;
+fn rmc_ldf(i: u32) -> f32 { return bitcast<f32>(rmc_work[i]); }
+fn rmc_stf(i: u32, v: f32) { rmc_work[i] = bitcast<u32>(v); }
+fn rmc_ldi(i: u32) -> i32 { return bitcast<i32>(rmc_work[i]); }
+fn rmc_sti(i: u32, v: i32) { rmc_work[i] = bitcast<u32>(v); }
+fn rmc_ldb(i: u32) -> bool { return rmc_work[i] != 0u; }
+fn rmc_stb(i: u32, v: bool) { rmc_work[i] = select(0u, 1u, v); }
+fn rmc_import_integer(v: f32, ok: ptr<function, bool>) -> i32 {
+    if (!(trunc(v) == v && v >= -2147483648.0 && v < 2147483648.0)) { *ok = false; return 0; }
+    return i32(v);
+}
+fn rmc_import_boolean(v: f32, ok: ptr<function, bool>) -> bool {
+    if (v != 0.0 && v != 1.0) { *ok = false; }
+    return v != 0.0;
+}
+{% for owner in table.owners -%}
+{{ definition(owner.body, prefix ~ owner.id, prefix, cell_bytes) -}}
+{% endfor -%}
+{% endif -%}
+{%- endmacro %}

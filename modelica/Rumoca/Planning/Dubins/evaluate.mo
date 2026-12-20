@@ -22,7 +22,7 @@ algorithm
     nextPose := Planning.Dubins.advance(
       current.position,
       current.heading,
-      Planning.Dubins.segmentType(path.pathType, segmentIndex),
+      Planning.Dubins.segmentKind(path.pathType, segmentIndex),
       used,
       path.turnRadius);
     current := nextPose;

@@ -138,75 +138,111 @@ impl<'dae> DifferentialStructure<'dae> {
 pub fn analyze_differential_structure<'dae>(
     view: dae::DaeView<'dae>,
 ) -> Result<DifferentialStructure<'dae>, StructuralError> {
-    analyze_differential_structure_with_order_bounds(view, &[])
+    DifferentialSignature::of(view)?.structure(&[])
 }
 
-/// [`analyze_differential_structure`] with a lower bound on the offset of
-/// every scalar of a source variable, indexed by source variable ordinal
-/// (missing entries are zero). Formal construction raises these bounds for
-/// coordinates a prolonged equation reads beyond its source signature.
-pub(crate) fn analyze_differential_structure_with_order_bounds<'dae>(
-    view: dae::DaeView<'dae>,
-    order_bounds: &[u32],
-) -> Result<DifferentialStructure<'dae>, StructuralError> {
-    #[cfg(test)]
-    ANALYSES.with(|count| count.set(count.get() + 1));
-    let (variables, bases) = variable_columns(view)?;
-    let mut rows = Vec::new();
-    let mut spans = Vec::new();
-    let mut cache = ScalarCoordinateProjectionCache::default();
-    for owner in view.continuous_owners() {
-        visit_owner_rows(view, owner, |row| {
-            spans.push(row.provenance.span());
-            rows.push(project_signature(view, row, &bases, &mut cache)?);
-            Ok(())
-        })?;
-    }
-    if rows.is_empty() && variables.is_empty() {
-        return Err(StructuralError::EmptySystem);
-    }
-    let matching = assignment::maximum_weight_matching(&rows, variables.len())
-        .map_err(|reason| contract(&spans, reason))?;
-    let matching = require_square_matching(view, &variables, &rows, matching)?;
-    let mut variable_lower_bounds = state_derivative_lower_bounds(view, variables.len(), &bases)?;
-    let invariant_columns = invariant_columns(view, &variables);
-    for ((bound, coordinate), &invariant) in variable_lower_bounds
-        .iter_mut()
-        .zip(&variables)
-        .zip(&invariant_columns)
-    {
-        let requested = order_bounds
-            .get(coordinate.variable.index() as usize)
-            .copied()
-            .unwrap_or(0);
-        if !invariant {
-            *bound = (*bound).max(requested);
+/// The part of a differential structure analysis that a source system fixes
+/// alone: its scalar coordinates, signature rows, highest-value assignment and
+/// the offset bounds its own declarations set. Order bounds raised by formal
+/// construction change none of it, so one signature issues the structure for
+/// every set of bounds.
+#[derive(Debug)]
+pub(crate) struct DifferentialSignature<'dae> {
+    variables: Vec<DifferentialCoordinate<'dae>>,
+    rows: Vec<Vec<SignatureEntry>>,
+    spans: Vec<Span>,
+    matching: Vec<usize>,
+    /// The state-derivative lower bound of each column
+    /// ([`state_derivative_lower_bounds`]).
+    variable_lower_bounds: Vec<u32>,
+    invariant_columns: Vec<bool>,
+}
+
+impl<'dae> DifferentialSignature<'dae> {
+    pub(crate) fn of(view: dae::DaeView<'dae>) -> Result<Self, StructuralError> {
+        #[cfg(test)]
+        ANALYSES.with(|count| count.set(count.get() + 1));
+        let (variables, bases) = variable_columns(view)?;
+        let mut rows = Vec::new();
+        let mut spans = Vec::new();
+        let mut cache = ScalarCoordinateProjectionCache::default();
+        for owner in view.continuous_owners() {
+            visit_owner_rows(view, owner, |row| {
+                spans.push(row.provenance.span());
+                rows.push(project_signature(view, row, &bases, &mut cache)?);
+                Ok(())
+            })?;
         }
+        if rows.is_empty() && variables.is_empty() {
+            return Err(StructuralError::EmptySystem);
+        }
+        let matching = assignment::maximum_weight_matching(&rows, variables.len())
+            .map_err(|reason| contract(&spans, reason))?;
+        let matching = require_square_matching(view, &variables, &rows, matching)?;
+        let variable_lower_bounds = state_derivative_lower_bounds(view, variables.len(), &bases)?;
+        let invariant_columns = invariant_columns(view, &variables);
+        Ok(Self {
+            variables,
+            rows,
+            spans,
+            matching,
+            variable_lower_bounds,
+            invariant_columns,
+        })
     }
-    let (equation_orders, variable_orders) = offsets::least_offsets_with_lower_bounds(
-        &rows,
-        &matching,
-        &variable_lower_bounds,
-        &invariant_columns,
-    )
-    .map_err(|reason| contract(&spans, reason))?;
-    let formal_dimension = offsets::certify(
-        &rows,
-        &matching,
-        &equation_orders,
-        &variable_orders,
-        &invariant_columns,
-    )
-    .ok_or_else(|| contract(&spans, "differential assignment certificate is invalid"))?;
-    Ok(DifferentialStructure {
-        variables,
-        rows,
-        matching,
-        equation_orders,
-        variable_orders,
-        formal_dimension,
-        invariant_columns,
-    })
+
+    /// The certified structure under a lower bound on the offset of every
+    /// scalar of a source variable, indexed by source variable ordinal
+    /// (missing entries are zero). Formal construction raises these bounds for
+    /// coordinates a prolonged equation reads beyond its source signature.
+    pub(crate) fn structure(
+        &self,
+        order_bounds: &[u32],
+    ) -> Result<DifferentialStructure<'dae>, StructuralError> {
+        let mut variable_lower_bounds = self.variable_lower_bounds.clone();
+        for ((bound, coordinate), &invariant) in variable_lower_bounds
+            .iter_mut()
+            .zip(&self.variables)
+            .zip(&self.invariant_columns)
+        {
+            let requested = order_bounds
+                .get(coordinate.variable.index() as usize)
+                .copied()
+                .unwrap_or(0);
+            if !invariant {
+                *bound = (*bound).max(requested);
+            }
+        }
+        let (equation_orders, variable_orders) = offsets::least_offsets_with_lower_bounds(
+            &self.rows,
+            &self.matching,
+            &variable_lower_bounds,
+            &self.invariant_columns,
+        )
+        .map_err(|reason| contract(&self.spans, reason))?;
+        let formal_dimension = offsets::certify(
+            &self.rows,
+            &self.matching,
+            &equation_orders,
+            &variable_orders,
+            &self.invariant_columns,
+        )
+        .ok_or_else(|| {
+            contract(
+                &self.spans,
+                "differential assignment certificate is invalid",
+            )
+        })?;
+        Ok(DifferentialStructure {
+            variables: self.variables.clone(),
+            rows: self.rows.clone(),
+            matching: self.matching.clone(),
+            equation_orders,
+            variable_orders,
+            formal_dimension,
+            invariant_columns: self.invariant_columns.clone(),
+        })
+    }
 }
 
 /// A per-column lower bound on each variable offset: one for a scalar coordinate

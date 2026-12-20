@@ -722,11 +722,18 @@ impl TypeChecker {
         overlay: &InstanceOverlay,
         type_table: &TypeTable,
     ) {
-        let class_instances_by_path = overlay
-            .classes
-            .iter()
-            .map(|(&id, class_data)| (class_data.qualified_name.to_component_path(), id))
-            .collect::<HashMap<_, _>>();
+        // Each class instance's path, derived once. Two instances of one path
+        // keep the answers they had: the instance id is the last one's, the
+        // call type overrides come from the first one's class.
+        let mut class_instances_by_path = HashMap::with_capacity(overlay.classes.len());
+        let mut first_class_by_path = HashMap::with_capacity(overlay.classes.len());
+        for (&id, class_data) in &overlay.classes {
+            let path = class_data.qualified_name.to_component_path();
+            first_class_by_path
+                .entry(path.clone())
+                .or_insert(class_data);
+            class_instances_by_path.insert(path, id);
+        }
         for data in overlay.components.values() {
             let Some(binding) = data.binding.as_ref() else {
                 continue;
@@ -776,8 +783,11 @@ impl TypeChecker {
             );
             let previous_call_type_overrides =
                 std::mem::take(&mut self.current_call_type_overrides);
-            self.current_call_type_overrides =
-                call_type_overrides_for_instance_scope(tree, overlay, &self.current_instance_scope);
+            self.current_call_type_overrides = call_type_overrides_for_instance_scope(
+                tree,
+                &first_class_by_path,
+                &self.current_instance_scope,
+            );
             self.check_binding_expression(
                 data.type_id,
                 binding_to_check,
@@ -851,9 +861,12 @@ pub(super) fn specialized_instance_type_def_id(
     None
 }
 
+/// The call type overrides of the nearest enclosing scope of `scope` that is
+/// a class instance's path, from the first class instance of that path; none
+/// when that instance has no class definition.
 fn call_type_overrides_for_instance_scope(
     tree: &ClassTree,
-    overlay: &InstanceOverlay,
+    first_class_by_path: &HashMap<ComponentPath, &rumoca_ir_ast::ClassInstanceData>,
     scope: &Option<ComponentPath>,
 ) -> function_signatures::CallTypeOverrides {
     let Some(scope) = scope else {
@@ -861,10 +874,7 @@ fn call_type_overrides_for_instance_scope(
     };
     let mut candidate = Some(scope.clone());
     while let Some(path) = candidate {
-        if let Some(class_data) = overlay
-            .classes
-            .values()
-            .find(|data| data.qualified_name.to_component_path() == path)
+        if let Some(class_data) = first_class_by_path.get(&path)
             && let Some(class_def_id) = class_data.class_def_id
         {
             return function_signatures::build_call_type_overrides(

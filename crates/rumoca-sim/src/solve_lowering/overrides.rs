@@ -32,7 +32,19 @@ pub fn lower_correlated_for_simulation_with_overrides<'source>(
     model: &'source dae::Dae,
     opts: &SimOptions,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
-    lower_correlated_for_profile(model, opts, RefreshProfile::Scalar)
+    lower_correlated_for_lanes(model, opts, solve::SolveArithmeticProfile::BINARY64)
+}
+
+/// [`lower_correlated_for_simulation_with_overrides`] with the rows and the
+/// typed call owners issued in `arithmetic`, the profile a lane target prints
+/// (WGSL: binary32 Real, 32-bit Integer). A constant or an owner the profile
+/// cannot represent is refused at its source.
+pub fn lower_correlated_for_lanes<'source>(
+    model: &'source dae::Dae,
+    opts: &SimOptions,
+    arithmetic: solve::SolveArithmeticProfile,
+) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
+    lower_correlated_for_profile(model, opts, RefreshProfile::Scalar, arithmetic.into())
 }
 
 /// [`lower_correlated_for_simulation_with_overrides`] whose retained typed
@@ -42,17 +54,15 @@ pub fn lower_correlated_for_simulation_with_call_arithmetic<'source>(
     opts: &SimOptions,
     call_arithmetic: rumoca_ir_solve::SolveArithmeticProfile,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
-    let overrides = tunable_param_overrides(model, opts)?;
-    let (mut lowered, _) = super::entry::lower_correlated_for_simulation_with_call_arithmetic(
+    lower_correlated_for_profile(
         model,
         opts,
-        &overrides,
         RefreshProfile::Scalar,
-        call_arithmetic,
-        |_| {},
-    )?;
-    apply_correlated_simulation_overrides(&mut lowered, model, opts)?;
-    Ok(lowered)
+        rumoca_phase_solve::SolveModelArithmetic {
+            rows: solve::SolveArithmeticProfile::BINARY64,
+            calls: call_arithmetic,
+        },
+    )
 }
 
 /// Lower one model for the retained native owner, whose refresh owners may be
@@ -61,13 +71,19 @@ pub fn lower_correlated_for_native_execution_with_overrides<'source>(
     model: &'source dae::Dae,
     opts: &SimOptions,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
-    lower_correlated_for_profile(model, opts, RefreshProfile::NativeCompact)
+    lower_correlated_for_profile(
+        model,
+        opts,
+        RefreshProfile::NativeCompact,
+        solve::SolveArithmeticProfile::BINARY64.into(),
+    )
 }
 
 fn lower_correlated_for_profile<'source>(
     model: &'source dae::Dae,
     opts: &SimOptions,
     profile: RefreshProfile,
+    arithmetic: rumoca_phase_solve::SolveModelArithmetic,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
     let overrides = tunable_param_overrides(model, opts)?;
     let (mut lowered, _) = super::entry::lower_correlated_for_simulation_with_profile(
@@ -75,6 +91,7 @@ fn lower_correlated_for_profile<'source>(
         opts,
         &overrides,
         profile,
+        arithmetic,
         |_| {},
     )?;
     apply_correlated_simulation_overrides(&mut lowered, model, opts)?;

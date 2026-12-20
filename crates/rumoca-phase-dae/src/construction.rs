@@ -125,9 +125,10 @@ use function_seeds::{
     lower_function_sequence_seeds, lower_named_function_seeds,
 };
 use function_shapes::{
-    FunctionShapeAnalysis, FunctionShapeCertificate, FunctionSpecializationKey, ProvenValue,
-    ShapeEnvironment, ValueShape, call_free_expression_shape, call_free_target_shape,
-    evaluate_shape_integer, infer_function_integer_bounds, proven_conditional_branch,
+    BinderScope, BinderScopes, FunctionShapeAnalysis, FunctionShapeCertificate,
+    FunctionSpecializationKey, ProvenValue, ShapeEnvironment, ValueShape,
+    call_free_expression_shape, call_free_target_shape, evaluate_shape_integer,
+    infer_function_integer_bounds, proven_conditional_branch,
 };
 use function_statements::*;
 use model_algorithm::{
@@ -908,6 +909,7 @@ fn lower_structured_equations<'dae>(
     functions: &FunctionRegistry<'_, 'dae>,
     rows: StructuredEquationRows<'_, 'dae>,
 ) -> Result<(), dae::DaeConstructionError> {
+    let mut scopes = BinderScopes::over(functions.shapes.model_values());
     for (family_index, family) in rows.families.iter().enumerate() {
         if rows.excluded_families.contains(&family_index)
             || rows.environment.is_some_and(|environment| {
@@ -926,8 +928,9 @@ fn lower_structured_equations<'dae>(
         // never become continuous residual rows.
         let mut compact = None;
         if let Some(template) = family.source_template() {
-            let (binders, scoped_shapes) =
-                structured_template_scope(construction, functions, &family, domain, owner)?;
+            let mut scope = scopes.scope();
+            let binders =
+                structured_template_scope(construction, &mut scope, &family, domain, owner)?;
             if lower_partitioned_structured_template(
                 construction,
                 discrete_values,
@@ -939,14 +942,14 @@ fn lower_structured_equations<'dae>(
                     domain,
                     scalar_view: template.scalar_view,
                     binders: &binders,
-                    shapes: &scoped_shapes,
+                    shapes: scope.shapes(),
                     environment: rows.environment,
                     owner,
                 },
             )? {
                 continue;
             }
-            compact = Some((binders, scoped_shapes));
+            compact = Some((binders, scope));
         }
         if let (Some(template), Some(_)) = (family.template, &compact) {
             // MLS §8.5: only a continuous family whose own scalar views were
@@ -956,7 +959,7 @@ fn lower_structured_equations<'dae>(
             }
         }
         let bodies = match (family.template, compact) {
-            (Some(template), Some((binders, scoped_shapes))) => template
+            (Some(template), Some((binders, scope))) => template
                 .body
                 .iter()
                 .map(|body| {
@@ -964,7 +967,7 @@ fn lower_structured_equations<'dae>(
                         source_comprehension_binders: None,
                         coordinates,
                         functions,
-                        shapes: &scoped_shapes,
+                        shapes: scope.shapes(),
                         function_body: None,
                         values: None,
                         owner_clock: None,
@@ -1467,30 +1470,24 @@ fn equation_owner_provenance(
 
 /// The domain binders of a structured family and the model shapes that carry
 /// each binder's proven bounds into function-call shape selection.
+/// The binder ids of `family`'s domain, each bound in `scope` with its bounds.
 fn structured_template_scope<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    functions: &FunctionRegistry<'_, 'dae>,
+    scope: &mut BinderScope<'_>,
     family: &flat::StructuredEquationFamily,
     domain: dae::DomainId<'dae>,
     owner: dae::DaeProvenance,
-) -> Result<
-    (
-        HashMap<VarName, dae::DomainBinderId<'dae>>,
-        ShapeEnvironment,
-    ),
-    dae::DaeConstructionError,
-> {
+) -> Result<HashMap<VarName, dae::DomainBinderId<'dae>>, dae::DaeConstructionError> {
     let mut binders = HashMap::with_capacity(family.domain.binders.len());
     for (ordinal, binder) in family.domain.binders.iter().enumerate() {
         let id = construction.domains(|domains| domains.binder(domain, ordinal, owner))?;
         binders.insert(VarName::new(&binder.display_name), id);
     }
-    let mut scoped_shapes = functions.shapes.model_values().clone();
     for (name, binder) in &binders {
         // A StructuredIndexDomain binder is a scalar Integer by construction.
         let (lower, upper) =
             construction.domains(|domains| domains.binder_bounds(*binder, owner))?;
-        scoped_shapes.bind_slice_binder(name.clone(), lower, upper);
+        scope.bind_slice_binder(name.clone(), lower, upper);
     }
-    Ok((binders, scoped_shapes))
+    Ok(binders)
 }

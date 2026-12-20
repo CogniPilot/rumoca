@@ -135,6 +135,21 @@ impl EvalContext {
         self.parameters.shift_remove(name);
     }
 
+    /// Remove the value bound to `name` and return it with its position among
+    /// the parameters, so [`Self::restore_parameter`] can put it back where it
+    /// was.
+    pub fn take_parameter(&mut self, name: &str) -> Option<(usize, Value)> {
+        self.parameters
+            .shift_remove_full(name)
+            .map(|(position, _, value)| (position, value))
+    }
+
+    /// Put back a value [`Self::take_parameter`] removed from `position`. The
+    /// parameters must be those it left, so every position is as it was.
+    pub fn restore_parameter(&mut self, position: usize, name: String, value: Value) {
+        self.parameters.shift_insert(position, name, value);
+    }
+
     /// Record that `name` is a declared parameter the initialization system
     /// determines, so a failed value lookup can name that construct.
     pub fn add_deferred_parameter(

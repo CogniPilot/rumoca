@@ -217,7 +217,10 @@ fn refresh_value(
             }
         }
     }
-    Ok(minijinja::context! { steps => rendered })
+    Ok(minijinja::context! {
+        steps => rendered,
+        real_format => problem.row_arithmetic.real_format(),
+    })
 }
 
 fn zero_domain(domain: solve::RootZeroDomain) -> i8 {
@@ -796,7 +799,31 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
         symbols => families.symbols_value(),
         shapes => shapes,
         real_bits => real_bits,
+        workspace => lane_workspace_value(table)?,
     })
+}
+
+/// One lane's typed workspace as Solve issues it
+/// ([`solve::SolvePureCallTable::lane_workspace`]), after placing every
+/// owner's host frame; `None` when a frame has no bound.
+/// Placed with no local array budget, as the lane families are
+/// (`PureCallFamilies::new`): every array sits in the workspace.
+pub fn lane_workspace(table: &solve::SolvePureCallTable) -> Option<solve::SolveLaneWorkspace> {
+    for owner in table.owners() {
+        rumoca_pass_workspace::prepare_host_program(owner.body(), 0)?;
+    }
+    table.lane_workspace()
+}
+
+fn lane_workspace_value(table: &solve::SolvePureCallTable) -> Result<Value, CodegenError> {
+    lane_workspace(table)
+        .map(|workspace| Value::from_serialize(&workspace))
+        .ok_or_else(|| {
+            refuse(
+                "typed_owner_workspace",
+                "an owner's host workspace has no bound",
+            )
+        })
 }
 
 fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenError> {

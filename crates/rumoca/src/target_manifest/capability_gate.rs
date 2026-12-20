@@ -106,14 +106,21 @@ fn validate_requirements(
             }
             if initializes_lanes || casadi {
                 let options = rumoca_sim::SimOptions::default();
+                // An f32-only typed-owner target issues rows and calls in its
+                // binary32 profile (its `call_precision` can only be f32);
+                // otherwise rows stay Binary64 and typed calls take the selected
+                // `call_precision`.
+                let lanes = manifest.solve_call_arithmetic()?;
                 let lowered = if casadi {
                     rumoca_sim::lower_correlated_for_host_export(&result.dae, &options)
-                } else {
+                } else if lanes == rumoca_ir_solve::SolveArithmeticProfile::BINARY64 {
                     rumoca_sim::lower_correlated_for_simulation_with_call_arithmetic(
                         &result.dae,
                         &options,
                         manifest.call_arithmetic(),
                     )
+                } else {
+                    rumoca_sim::lower_correlated_for_lanes(&result.dae, &options, lanes)
                 }
                 .map_err(|error| anyhow::anyhow!(error.to_string()))
                 .context("Lower complete Solve model for target capability validation")?;

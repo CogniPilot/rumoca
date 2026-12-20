@@ -9,7 +9,7 @@ bodyVelocityRate
 attitudeRate
 bodyAngularVelocityRate
 stateDerivativeComponents
-stateDerivative
+vectorField
 kineticEnergy
 potentialEnergy
 mechanicalEnergy

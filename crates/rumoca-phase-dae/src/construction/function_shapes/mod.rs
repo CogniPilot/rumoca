@@ -1,3 +1,4 @@
+mod binder_scopes;
 mod call_projection;
 mod certificate;
 mod constructor;
@@ -19,6 +20,7 @@ mod value_relevance;
 
 use super::expression::conditional_guards::retains_flat_guard;
 use super::*;
+pub(in crate::construction) use binder_scopes::{BinderScope, BinderScopes};
 use call_projection::project_regular_call;
 use certificate::resolve_certificate;
 use constructor::ConstructorShapeKey;

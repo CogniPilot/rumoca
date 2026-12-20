@@ -856,6 +856,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
             "fmi3/unilateral_prefix.c.jinja".to_string(),
             "rust-fixed-ode/events.rs".to_string(),
             "rust-ode/typed_owners.rs.jinja".to_string(),
+            "wgsl-ode/typed_functions.jinja".to_string(),
         ],
         "the built-in support partials changed; keep the declaration and its \
          render-coverage exemption in step"

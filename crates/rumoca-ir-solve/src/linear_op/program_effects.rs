@@ -1,5 +1,15 @@
 use super::LinearOp;
 
+impl LinearOp {
+    /// Whether this is a function conditional whose regions belong to an
+    /// owner shared with other programs. A program holding one has no entry
+    /// of its own in a block compiled for selected-program calls.
+    #[must_use]
+    pub fn shares_conditional_owner(&self) -> bool {
+        matches!(self, Self::FunctionConditional { program, .. } if program.owner.is_some())
+    }
+}
+
 pub(crate) fn program_is_repeatable(program: &[LinearOp]) -> bool {
     // Inspect executed operations, including discarded values. Output-only
     // dependence cannot certify that an unused random draw has no effect.

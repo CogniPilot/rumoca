@@ -108,20 +108,7 @@ fn store_iteration_results<'program>(
         .iter()
         .map(|binder| builder.load(*binder, provenance))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut axes = coordinates
-        .iter()
-        .copied()
-        .map(ProgramTensorViewAxis::Index)
-        .collect::<Vec<_>>();
-    axes.extend(
-        body_type
-            .dimensions()
-            .iter()
-            .map(|extent| ProgramTensorViewAxis::Span {
-                origin: 0,
-                extent: *extent,
-            }),
-    );
+    let axes = iteration_axes(&coordinates, body_type);
     for ((carried, value), output) in carried.iter().zip(values).zip(outputs) {
         let carried = builder.load(*carried, provenance)?;
         let updated = if body_type.dimensions().is_empty() {
@@ -149,7 +136,7 @@ fn empty_map_value<'program>(
     builder.fill(value, value_type.dimensions().to_vec(), provenance)
 }
 
-fn ordinal_domain(
+pub(super) fn ordinal_domain(
     domain: &StructuredIndexDomain,
     provenance: Span,
 ) -> Result<StructuredIndexDomain, SolveProgramConstructionError> {
@@ -166,7 +153,7 @@ fn ordinal_domain(
     Ok(ordinal)
 }
 
-fn source_binders<'program>(
+pub(super) fn source_binders<'program>(
     builder: &mut TypedProgramBuilder<'program>,
     domain: &StructuredIndexDomain,
     binders: &[ProgramSlot<'program>],
@@ -271,4 +258,27 @@ fn iteration_slots<'program>(
         return Err(SolveProgramConstructionError::InvalidMap { provenance });
     }
     Ok(slots)
+}
+
+/// The view of one iteration's value in a map's result: the iteration's
+/// coordinates, then the whole extent of each axis of the body's value.
+pub(super) fn iteration_axes<'program>(
+    coordinates: &[ProgramRegister<'program>],
+    body_type: &SolveValueType,
+) -> Vec<ProgramTensorViewAxis<'program>> {
+    let mut axes = coordinates
+        .iter()
+        .copied()
+        .map(ProgramTensorViewAxis::Index)
+        .collect::<Vec<_>>();
+    axes.extend(
+        body_type
+            .dimensions()
+            .iter()
+            .map(|extent| ProgramTensorViewAxis::Span {
+                origin: 0,
+                extent: *extent,
+            }),
+    );
+    axes
 }

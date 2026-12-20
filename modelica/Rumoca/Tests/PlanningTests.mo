@@ -81,7 +81,7 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
     goalHeading := 1.2;
     radius := 1.0;
     for familyIndex in 1:6 loop
-      candidateResult := Planning.Dubins.candidate(
+      candidateResult := Planning.Dubins.evaluateFamily(
         startPosition, startHeading, goalPosition, goalHeading,
         radius, types[familyIndex]);
       assert(candidateResult.feasible,
@@ -105,7 +105,7 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
     plannedPath := Planning.Dubins.plan(
       {0.0, 0.0}, -0.4, {10.0, 7.0}, 1.3, 1.7);
     for familyIndex in 1:6 loop
-      candidates[familyIndex] := Planning.Dubins.candidate(
+      candidates[familyIndex] := Planning.Dubins.evaluateFamily(
         {0.0, 0.0}, -0.4, {10.0, 7.0}, 1.3, 1.7,
         types[familyIndex]);
     end for;

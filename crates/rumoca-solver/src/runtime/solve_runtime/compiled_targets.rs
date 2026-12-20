@@ -133,7 +133,14 @@ impl TargetQueries {
             table_free: context.external_tables.is_none_or(<[_]>::is_empty),
             ..Self::default()
         };
+        // Collect the plans that need new code, one per family, then compile
+        // them together: a backend that selects programs builds one block.
         let mut families = FxHashMap::default();
+        let mut plans = Vec::new();
+        let mut family_programs = Vec::new();
+        let mut pending = Vec::new();
+        // Keys that already have a binding or are waiting for their code.
+        let mut issued = rustc_hash::FxHashSet::default();
         for (row, target) in candidates {
             let (program, output) =
                 source
@@ -143,7 +150,7 @@ impl TargetQueries {
                         span: None,
                     })?;
             let key = (program, output, target);
-            if result.bindings.contains_key(&key) {
+            if issued.contains(&key) {
                 continue;
             }
             let Some(plan) = source.portable_target_value_plan(program, output, target)? else {
@@ -156,32 +163,33 @@ impl TargetQueries {
                 && binding.matches(&plan)
             {
                 result.bindings.insert(key, binding.clone());
+                issued.insert(key);
                 continue;
             }
-            let family = (program, plan.canonical_prefix_len());
             let selected = plan.private_result_offset();
-            let (code, family) = match families.get(&family) {
-                Some((code, plan)) => (Rc::clone(code), Rc::clone(plan)),
-                None => {
-                    let code =
-                        backend
-                            .compile_target_values(&plan, context)
-                            .map_err(|message| EvalSolveError::CompiledExecution {
-                                message: format!(
-                                    "required private target tuple could not be lowered: {message}"
-                                ),
-                                span: source.canonical().program_span(program),
-                            })?;
-                    let plan = Rc::new(plan);
-                    families.insert(family, (Rc::clone(&code), Rc::clone(&plan)));
-                    (code, plan)
-                }
-            };
+            let family = *families
+                .entry((program, plan.canonical_prefix_len()))
+                .or_insert_with(|| {
+                    plans.push(plan);
+                    family_programs.push(program);
+                    plans.len() - 1
+                });
+            pending.push((key, family, selected));
+            issued.insert(key);
+        }
+        let codes = compile_all(backend, &plans, context).map_err(|(plan, message)| {
+            EvalSolveError::CompiledExecution {
+                message: format!("required private target tuple could not be lowered: {message}"),
+                span: source.canonical().program_span(family_programs[plan]),
+            }
+        })?;
+        let plans = plans.into_iter().map(Rc::new).collect::<Vec<_>>();
+        for (key, family, selected) in pending {
             result.bindings.insert(
                 key,
                 TargetBinding {
-                    code,
-                    family,
+                    code: Rc::clone(&codes[family]),
+                    family: Rc::clone(&plans[family]),
                     selected,
                 },
             );
@@ -234,6 +242,9 @@ impl TargetBinding {
 
 struct TargetValues {
     code: Rc<dyn CompiledSolveExpression>,
+    /// This plan's program in a block shared with other plans; `None` when
+    /// `code` holds this plan's program alone.
+    program: Option<usize>,
     output_count: usize,
     spans: Box<[rumoca_core::Span]>,
     scratch: RefCell<Vec<f64>>,
@@ -246,23 +257,88 @@ pub(super) fn compile(
     plan: &solve_eval::PreparedTargetValuePlan,
     context: RowEvalContext<'_>,
 ) -> Result<Rc<dyn CompiledSolveTargetValues>, String> {
+    admit(plan, context)?;
+    let code = backend
+        .compile_expression(plan.program())
+        .map_err(|refusal| refusal.to_string())?;
+    Ok(TargetValues::issue(code, None, plan))
+}
+
+fn admit(
+    plan: &solve_eval::PreparedTargetValuePlan,
+    context: RowEvalContext<'_>,
+) -> Result<(), String> {
     if context.seed.is_some() {
         return Err("a primal target tuple cannot capture a directional seed".into());
     }
-    let source = plan.program();
-    if plan.private_result_offset() >= source.output_count() {
+    if plan.private_result_offset() >= plan.program().output_count() {
         return Err("private target tuple projection exceeds its source outputs".into());
     }
-    Ok(Rc::new(TargetValues {
-        code: backend
-            .compile_expression(source)
-            .map_err(|refusal| refusal.to_string())?,
-        output_count: source.output_count(),
-        spans: source.program_spans().into(),
-        scratch: RefCell::default(),
-        row: plan.row(),
-        coefficient_outputs: plan.coefficient_outputs().into(),
-    }))
+    Ok(())
+}
+
+/// The target values of `plans`, in order. A backend that selects programs
+/// compiles the plans that can share a block as one block, each plan running
+/// its own program of it; every other plan is compiled alone. An error names
+/// the plan it belongs to.
+fn compile_all(
+    backend: &dyn SolveExecutionBackend,
+    plans: &[solve_eval::PreparedTargetValuePlan],
+    context: RowEvalContext<'_>,
+) -> Result<Vec<Rc<dyn CompiledSolveTargetValues>>, (usize, String)> {
+    let alone = |index: usize| {
+        backend
+            .compile_target_values(&plans[index], context)
+            .map_err(|message| (index, message))
+    };
+    let shared = if backend.selects_programs() {
+        solve_eval::SharedTargetValueBlock::issue(plans).map_err(|error| (0, error.to_string()))?
+    } else {
+        None
+    };
+    let Some(shared) = shared else {
+        return (0..plans.len()).map(alone).collect();
+    };
+    let mut code = None;
+    let mut values = Vec::with_capacity(plans.len());
+    for (index, plan) in plans.iter().enumerate() {
+        let Some(program) = shared.program(index) else {
+            values.push(alone(index)?);
+            continue;
+        };
+        admit(plan, context).map_err(|message| (index, message))?;
+        let code = match &code {
+            Some(code) => Rc::clone(code),
+            None => Rc::clone(
+                code.insert(
+                    backend
+                        .compile_selectable_expression(shared.block())
+                        .map_err(|refusal| (index, refusal.to_string()))?,
+                ),
+            ),
+        };
+        values.push(TargetValues::issue(code, Some(program), plan));
+    }
+    Ok(values)
+}
+
+impl TargetValues {
+    fn issue(
+        code: Rc<dyn CompiledSolveExpression>,
+        program: Option<usize>,
+        plan: &solve_eval::PreparedTargetValuePlan,
+    ) -> Rc<dyn CompiledSolveTargetValues> {
+        let source = plan.program();
+        Rc::new(Self {
+            code,
+            program,
+            output_count: source.output_count(),
+            spans: source.program_spans().into(),
+            scratch: RefCell::default(),
+            row: plan.row(),
+            coefficient_outputs: plan.coefficient_outputs().into(),
+        })
+    }
 }
 
 impl CompiledSolveTargetValues for TargetValues {
@@ -286,9 +362,19 @@ impl CompiledSolveTargetValues for TargetValues {
             0.0,
             "private target tuple outputs",
         )?;
-        self.code
-            .call(y, p, t, context.external_tables.unwrap_or(&[]), &mut values)
-            .map_err(|error| admitted_compiled_error("private target tuple", &self.spans, error))?;
+        let tables = context.external_tables.unwrap_or(&[]);
+        let admitted = match self.program {
+            None => self.code.call(y, p, t, tables, &mut values).map(|()| true),
+            Some(program) => self
+                .code
+                .call_program_outputs(program, y, p, t, tables, &mut values),
+        }
+        .map_err(|error| admitted_compiled_error("private target tuple", &self.spans, error))?;
+        if !admitted || values.len() != self.output_count {
+            return Err(RuntimeSolveError::solve_ir(
+                "shared target tuple block did not run its selected program",
+            ));
+        }
         if let Ok(index) = self
             .coefficient_outputs
             .binary_search_by_key(&selected, |&(value_offset, _, _)| value_offset)

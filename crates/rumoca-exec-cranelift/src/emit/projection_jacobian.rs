@@ -14,14 +14,36 @@ pub struct CompiledProjectionJacobian {
     required_y_len: usize,
     #[cfg(test)]
     validate: bool,
+    /// The seed vector, shared by the applications prepared together: it is
+    /// all zero between calls, so one serves each of them in turn.
+    seed: Rc<RefCell<Vec<f64>>>,
     scratch: RefCell<ProjectionScratch>,
 }
 
 struct ProjectionScratch {
-    seed: Vec<f64>,
     #[cfg(test)]
     program_output: Vec<f64>,
     matrix: Vec<f64>,
+}
+
+/// One past the largest Y index `application` seeds.
+fn required_y_len(application: &ProjectionJacobianApplication) -> Result<usize, CompileError> {
+    application
+        .y_indices()
+        .iter()
+        .copied()
+        .max()
+        .map_or(Some(0), |index| index.checked_add(1))
+        .ok_or_else(|| CompileError::Input("projection seed extent overflows".into()))
+}
+
+/// The seed length `application` needs: its own Y extent or its rows' seed
+/// reads, whichever is longer.
+fn seed_extent(
+    application: &ProjectionJacobianApplication,
+    inputs: InputRequirements,
+) -> Result<usize, CompileError> {
+    Ok(required_y_len(application)?.max(inputs.seed_len))
 }
 
 impl CompiledProjectionJacobian {
@@ -34,6 +56,7 @@ impl CompiledProjectionJacobian {
         shared: &super::SharedProjectionModule,
     ) -> Result<Vec<Self>, CompileError> {
         let mut prepared = Vec::with_capacity(applications.len());
+        let mut seed_len = 0;
         for application in &applications {
             let same_source = source.shares_program_owner(application.source());
             let inputs = if same_source {
@@ -44,8 +67,10 @@ impl CompiledProjectionJacobian {
                     .try_for_each(|row| validate_row_supported_by_jit(row, RowKind::JacobianV))?;
                 input_requirements_for_plans(&plan_rows(rows)?)
             };
+            seed_len = seed_len.max(seed_extent(application, inputs)?);
             prepared.push((inputs, program_output_capacity(application)?));
         }
+        let seed = Rc::new(RefCell::new(vec![0.0; seed_len]));
         let refs = applications.iter().collect::<Vec<_>>();
         let batches = super::projection_batch::ProjectionBatch::compile_all(
             &refs,
@@ -71,7 +96,7 @@ impl CompiledProjectionJacobian {
                     application,
                     batch,
                     inputs,
-                    capacity,
+                    (capacity, Rc::clone(&seed)),
                     #[cfg(test)]
                     reference,
                 )
@@ -89,17 +114,10 @@ impl CompiledProjectionJacobian {
         application: ProjectionJacobianApplication,
         batch: super::projection_batch::ProjectionBatch,
         inputs: InputRequirements,
-        _output_count: usize,
+        (_output_count, seed): (usize, Rc<RefCell<Vec<f64>>>),
         #[cfg(test)] jit: Rc<CompiledJacobianRows>,
     ) -> Result<Self, CompileError> {
-        let required_y_len = application
-            .y_indices()
-            .iter()
-            .copied()
-            .max()
-            .map_or(Some(0), |index| index.checked_add(1))
-            .ok_or_else(|| CompileError::Input("projection seed extent overflows".into()))?;
-        let seed_len = required_y_len.max(inputs.seed_len);
+        let required_y_len = required_y_len(&application)?;
         #[cfg(test)]
         let validate = application.colors().iter().any(|color| {
             color.outputs().programs().iter().any(|program| {
@@ -108,7 +126,6 @@ impl CompiledProjectionJacobian {
             })
         });
         let scratch = RefCell::new(ProjectionScratch {
-            seed: vec![0.0; seed_len],
             #[cfg(test)]
             program_output: vec![0.0; _output_count],
             matrix: vec![0.0; application.compact_layout().len()],
@@ -122,6 +139,7 @@ impl CompiledProjectionJacobian {
             required_y_len,
             #[cfg(test)]
             validate,
+            seed,
             scratch,
         })
     }
@@ -144,7 +162,10 @@ impl CompiledProjectionJacobian {
         let mut scratch = self.scratch.try_borrow_mut().map_err(|_| {
             CompileError::Input("projection Jacobian workspace is already in use".into())
         })?;
-        validate_input_requirements(self.inputs, y, p, Some(&scratch.seed))?;
+        let mut seed = self.seed.try_borrow_mut().map_err(|_| {
+            CompileError::Input("projection Jacobian seed is already in use".into())
+        })?;
+        validate_input_requirements(self.inputs, y, p, Some(&seed))?;
         #[cfg(test)]
         let mut registers = self.jit.regs_scratch.try_borrow_mut().map_err(|_| {
             CompileError::Input("Jacobian register workspace is already in use".into())
@@ -152,21 +173,25 @@ impl CompiledProjectionJacobian {
         // The seed is all zero between calls: every color sets and clears its
         // own seed entries, and a failed call clears the whole seed below.
         let called = with_active_external_tables(external_tables, || {
-            let ProjectionScratch { seed, matrix, .. } = &mut *scratch;
-            self.batch.call(y, p, t, seed, matrix)?;
+            self.batch.call(y, p, t, &mut seed, &mut scratch.matrix)?;
             #[cfg(test)]
             self.jit.record_jit_call();
             #[cfg(test)]
             if self.validate {
                 let actual = scratch.matrix.clone();
-                self.evaluate(&mut scratch, &mut registers, y, p, t, external_tables)?;
+                self.evaluate(
+                    &mut scratch,
+                    (&mut seed, &mut registers),
+                    (y, p, t),
+                    external_tables,
+                )?;
                 validate_matrix(&actual, &scratch.matrix)?;
                 scratch.matrix.copy_from_slice(&actual);
             }
             Ok::<_, CompileError>(())
         });
         if let Err(error) = called {
-            scratch.seed.fill(0.0);
+            seed.fill(0.0);
             return Err(error);
         }
         out.copy_from_slice(&scratch.matrix);
@@ -177,21 +202,19 @@ impl CompiledProjectionJacobian {
     fn evaluate(
         &self,
         scratch: &mut ProjectionScratch,
-        registers: &mut Vec<f64>,
-        y: &[f64],
-        p: &[f64],
-        t: f64,
+        (seed, registers): (&mut [f64], &mut Vec<f64>),
+        (y, p, t): (&[f64], &[f64], f64),
         external_tables: &[ExternalTableData],
     ) -> Result<(), CompileError> {
         for color in self.application.colors() {
             for &index in color.seed_indices() {
-                scratch.seed[index] = 1.0;
+                seed[index] = 1.0;
             }
             let context = JacobianCallContext {
                 y,
                 p,
                 t,
-                v: &scratch.seed,
+                v: seed,
                 external_tables,
             };
             self.evaluate_color(
@@ -202,7 +225,7 @@ impl CompiledProjectionJacobian {
                 &context,
             )?;
             for &index in color.seed_indices() {
-                scratch.seed[index] = 0.0;
+                seed[index] = 0.0;
             }
         }
         Ok(())

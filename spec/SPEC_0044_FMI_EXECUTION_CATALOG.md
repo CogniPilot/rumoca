@@ -408,7 +408,9 @@ host-issued tolerance: one refinement of the bracket by the plan's method
 bracket's high end moving once any of them has entered its new domain, so with
 one crossing per indicator the located bracket holds the earliest crossing. The
 trial point, the least Illinois secant crossing over the indicators entered at
-the high end, sets only how fast the bracket narrows. It derives the complete
+the high end whose values followed their chords at the last trial (all of them
+when none did, so an indicator that steps with another's crossing does not turn
+the refinement into bisection), sets only how fast the bracket narrows. It derives the complete
 simultaneous set at the tolerance window's application coordinate. It then constructs a private `MeRootApplication` from
 the checked left/application points and full vectors. Before destroying the
 retained interval, the host samples and materializes every pending nominal and

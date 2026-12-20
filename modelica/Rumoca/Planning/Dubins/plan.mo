@@ -13,22 +13,22 @@ protected
   Integer bestIndex;
 algorithm
   assert(turnRadius > 0.0, "Dubins turn radius must be positive");
-  candidates[1] := Planning.Dubins.candidate(
+  candidates[1] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LSL);
-  candidates[2] := Planning.Dubins.candidate(
+  candidates[2] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RSR);
-  candidates[3] := Planning.Dubins.candidate(
+  candidates[3] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LSR);
-  candidates[4] := Planning.Dubins.candidate(
+  candidates[4] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RSL);
-  candidates[5] := Planning.Dubins.candidate(
+  candidates[5] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RLR);
-  candidates[6] := Planning.Dubins.candidate(
+  candidates[6] := Planning.Dubins.evaluateFamily(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LRL);
 

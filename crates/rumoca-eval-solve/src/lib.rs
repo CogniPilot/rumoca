@@ -100,7 +100,7 @@ pub use native_tensors::integer_power_element;
 pub use ops::{eval_binary, eval_compare, eval_unary};
 pub use prepared::{
     ComputeNodeOutputRangeRequest, PreparedComputeBlock, PreparedEvaluationBlock,
-    PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep,
+    PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep, SharedTargetValueBlock,
     TargetAssignmentOutputRequest, TargetIsolationProgram, TornSweepComposite, TornSweepRun,
     TornSweepStatus, YGradientColumn, parameter_static_y_gradient_params, replaced_programs,
     stored, target_assignment_shape, target_assignment_shapes, y_gradient_inputs,

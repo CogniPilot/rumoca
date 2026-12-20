@@ -8,8 +8,9 @@ function solve "Dense linear solve: blocked LU with partial pivoting"
 protected
   constant Integer maximumBlock = 32 "Block size for large systems";
   parameter Integer n = size(A, 1);
-  parameter Integer width = min(size(A, 1), maximumBlock) "Tile size";
-  parameter Integer tiles = div(n + width - 1, width);
+  parameter Integer tiles = div(n + maximumBlock - 1, maximumBlock);
+  parameter Integer width = div(n + tiles - 1, tiles)
+    "Tile size: the fewest tiles of at most maximumBlock, as even as they divide, so padding stays below one row per tile";
   parameter Integer padded = width * tiles;
   Real M[padded, padded]
     "A bordered by an identity block to whole tiles; L and U in place";

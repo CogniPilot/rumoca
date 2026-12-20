@@ -51,7 +51,7 @@ fn count_down<'program>(
 }
 
 /// Two mutually recursive count-down members after one ordinary owner.
-fn mutual_table() -> SolvePureCallTable {
+pub(super) fn mutual_table() -> SolvePureCallTable {
     SolvePureCallTable::construct(profile(), |table| {
         add_passthrough_owner(table, identity(9), &vector_type(), span(9))?;
         table.add_recursive_group(

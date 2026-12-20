@@ -172,6 +172,10 @@ impl SolveExecutionBackend for RecordingBackend {
         self.inner.finish_preparation();
     }
 
+    fn selects_programs(&self) -> bool {
+        self.inner.selects_programs()
+    }
+
     fn compile_target_values(
         &self,
         plan: &solve_eval::PreparedTargetValuePlan,

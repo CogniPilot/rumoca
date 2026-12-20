@@ -164,7 +164,7 @@ pub mod codegen {
             TargetCompatibilityEntry, TargetCompiledInput, TargetFeatureSupport, TargetFile,
             TargetFileEach, TargetIntegerDomain, TargetManifest, TargetPackage, TargetPartial,
             TargetStage, TargetTemplateIr, TargetTemplateSource, TensorCapabilities,
-            TensorCapability, TensorLayoutCapability, bind_template,
+            TensorCapability, TensorLayoutCapability, TypedOwnerLanguage, bind_template,
             builtin_target_compatibility_matrix, builtin_target_descriptors_for_ir,
             ensure_target_has_rendered_files, parse_target_manifest, render_dae_target_files,
             safe_target_join, target_file_bindings, target_ir_is_dae_renderable,
