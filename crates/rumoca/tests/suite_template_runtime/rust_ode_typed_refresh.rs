@@ -542,3 +542,53 @@ fn rust_ode_matrix_products_are_bit_identical_to_c_ode() {
         "both window updates are kernels:\n{module}"
     );
 }
+
+/// Static slices with a nonzero origin on every axis, the shape of
+/// `LinearAlgebra.factor`'s `LU := M[1:n, 1:n]` from a padded matrix, and a
+/// rank-3 slice so each axis's stride counts. Every entry differs, so a wrong
+/// offset shows in the bits.
+const SLICES_SOURCE: &str = r#"
+package Slices
+  function slices
+    input Real x;
+    input Integer n;
+    output Real r[5];
+  protected
+    Real M[7, 9];
+    Real T[4, 5, 6];
+    Real L[4, 4];
+    Real W[3, 5];
+    Real S[2, 3, 4];
+  algorithm
+    M := identity(9)[1:7, :];
+    M[1:4, 1:4] := {{x * i + j * j for j in 1:4} for i in 1:4};
+    T := {{{x * i + 10 * j + 100 * k for k in 1:6} for j in 1:5} for i in 1:4};
+    for t in 0:min(n, 1) loop
+      M[5 + t, 6 + t] := M[5 + t, 6 + t] + x;
+    end for;
+    L := M[1:4, 1:4];
+    W := M[4:6, 3:7];
+    S := T[2:3, 2:4, 3:6];
+    r := {sum(L), L[4, 1], sum(W) + W[3, 5], sum(S), S[2, 3, 4]};
+  end slices;
+  model Model
+    parameter Real gain = 1e-9;
+    parameter Integer n = 1;
+    Real x(start = 1, fixed = true);
+    Real r[5] = slices(x, n);
+  equation
+    der(x) = -x + gain * r[1];
+  end Model;
+end Slices;
+"#;
+
+#[test]
+fn rust_ode_static_slices_are_bit_identical_to_c_ode() {
+    let module = rust_ode_gives_c_ode_bits(SLICES_SOURCE, "Slices.mo", "Slices.Model");
+    assert!(
+        // `identity(9)[1:7, :]` and the three named slices; a typed owner may
+        // also be printed in more than one copy.
+        module.matches("[offset]; }").count() >= 4,
+        "each slice prints as a copy from its origin:\n{module}"
+    );
+}

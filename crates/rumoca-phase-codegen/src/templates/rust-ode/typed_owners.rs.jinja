@@ -227,6 +227,14 @@ let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggrega
 for k in 0..{{ slice.scalar_count }}usize { let mut rest = k; let mut offset = 0usize; let _ = rest;
 {% for i in range(slice.dimensions|length)|reverse %}offset += ({{ op.origin[i] }} + rest % {{ slice.dimensions[i] }}) * {{ shape[i+1:]|product }}; rest /= {{ slice.dimensions[i] }};
 {% endfor %}{{ pn }}r{{ op.destination }}[offset] = {{ el(pn ~ "r" ~ op.value, slice) }}; }
+{% elif kind == "project_slice" -%}
+{#- Solve checked the zero-based origin against the aggregate's shape. -#}
+{% set shape = types[op.aggregate].dimensions %}{% set ty = types[op.destination] -%}
+{% if ty.dimensions|length == 0 or op.aggregate in p.cells %}{{ fail("unsupported-feature:rust-ode.typed.project_slice") }}{% endif -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+for k in 0..{{ ty.scalar_count }}usize { let mut rest = k; let mut offset = 0usize; let _ = rest;
+{% for i in range(ty.dimensions|length)|reverse %}offset += ({{ op.origin[i] }} + rest % {{ ty.dimensions[i] }}) * {{ shape[i+1:]|product }}; rest /= {{ ty.dimensions[i] }};
+{% endfor %}{{ pn }}r{{ op.destination }}[k] = {{ pn }}r{{ op.aggregate }}[offset]; }
 {% elif kind == "map" -%}
 {{ map(op, at, program, p, ns) }}
 {% elif kind == "cross" -%}
