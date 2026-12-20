@@ -253,23 +253,36 @@ impl Simulator {
         if !self.initialized {
             return Err(SimError::NotInitialized);
         }
-        let (mut time, mut y, mut p, mut events) = (self.time, self.y, self.p, self.events);
+        // The event memory advances in place; an error restores it.
+        let saved = self.events;
+        let status = self.advance(end);
+        if status.is_err() {
+            self.events = saved;
+        }
+        status
+    }
+
+    /// `do_step_to`, with the event memory advanced in place.
+    fn advance(&mut self, end: Scalar) -> Result<u32, SimError> {
+        let (mut time, mut y, mut p) = (self.time, self.y, self.p);
         let mut sliding = self.sliding;
+        let Self { method, location, settings, p_written, events, .. } = self;
         let (mut count, mut state_events) = (0, 0);
-        let budget = match self.location {
+        let budget = match *location {
             EventLocation::StepEnd => 0,
-            EventLocation::Secant => self.settings.secant_trials,
+            EventLocation::Secant => settings.secant_trials,
             EventLocation::Bracketed => REFINEMENT_CAP,
         };
         // A host write to `p` may have moved a relation across its surface.
-        if self.p_written {
+        if *p_written {
             for &(slot, literal) in SEEDED_CLOCK_LITERALS {
                 p[slot] = literal;
             }
-            let crossed = ev_completed(&mut events, time, &mut y, &p)?;
-            if crossed || ev_inputs_changed(&events, &p) {
-                count_event(self.settings.max_events_per_step, &mut count, &mut state_events, true)?;
-                apply_event(&mut events, time, &mut y, &mut p)?;
+            // A step overwrites the algebraic slots before they are committed.
+            let crossed = ev_completed(events, time, &mut y, &p, time < end)?;
+            if crossed || ev_inputs_changed(events, &p) {
+                count_event(settings.max_events_per_step, &mut count, &mut state_events, true)?;
+                apply_event(events, time, &mut y, &mut p)?;
             }
         }
         while time < end {
@@ -280,16 +293,19 @@ impl Simulator {
                 Some(instant) => (instant.min(end), true),
                 None => (end, false),
             };
-            let step = take_step(self.method, time, target, time_event, &y, &p)?;
+            let step = take_step(*method, time, target, time_event, &y, &p)?;
             sliding.begin_interval();
+            // With location on, the indicators at the step end, and the step
+            // end as `ev_indicators` left it.
+            let searched = budget > 0 && INDICATORS > 0;
             let mut z1 = [0.0; INDICATOR_SLOTS];
-            if budget > 0 && INDICATORS > 0 {
-                let mut y1 = step.y1;
-                ev_indicators(&events, target, &mut y1, &p, &mut z1)?;
+            let mut y1 = step.y1;
+            if searched {
+                ev_indicators(events, target, &mut y1, &p, &mut z1)?;
             }
             // A change made only by sliding indicators applies at the step end.
-            if budget > 0 && domain_changed(&events, &z1) && !sliding.only_sliding(&events, &z1) {
-                let mut at = locate(&events, &step, &p, &z1, budget)?;
+            if budget > 0 && domain_changed(events, &z1) && !sliding.only_sliding(events, &z1) {
+                let mut at = locate(events, &step, &p, &z1, budget)?;
                 // A located event that matches the step's time event
                 // applies with it, at the instant.
                 if time_event && ev_time_match(at, target) {
@@ -300,30 +316,40 @@ impl Simulator {
                     // integrate the rest of the step from it.
                     time = at;
                     y = step.interpolate(at);
-                    if !ev_completed(&mut events, time, &mut y, &p)? {
+                    if !ev_completed(events, time, &mut y, &p, false)? {
                         return Err(SimError::Model);
                     }
                     sliding.record_event(time, &events.changed);
-                    count_event(self.settings.max_events_per_step, &mut count, &mut state_events, true)?;
-                    apply_event(&mut events, time, &mut y, &mut p)?;
+                    count_event(settings.max_events_per_step, &mut count, &mut state_events, true)?;
+                    apply_event(events, time, &mut y, &mut p)?;
                     ev_check_assertions(ev_now(time), &y, &p)?;
                     continue;
                 }
             }
             time = target;
-            y = step.y1;
-            let state_event = ev_completed(&mut events, time, &mut y, &p)?;
+            let state_event = if searched {
+                y = y1;
+                if !INDICATORS_READ_ALGEBRAICS {
+                    refresh_algebraics(time, &mut y, &p)?;
+                }
+                ev_record_domains(events, &y, &p, &z1)
+            } else {
+                y = step.y1;
+                ev_completed(events, time, &mut y, &p, false)?
+            };
             if state_event {
                 sliding.record_event(time, &events.changed);
             }
             if state_event || time_event {
-                count_event(self.settings.max_events_per_step, &mut count, &mut state_events, state_event)?;
-                apply_event(&mut events, time, &mut y, &mut p)?;
+                count_event(settings.max_events_per_step, &mut count, &mut state_events, state_event)?;
+                apply_event(events, time, &mut y, &mut p)?;
             }
             ev_check_assertions(ev_now(time), &y, &p)?;
         }
         ev_observe(ev_now(end), &mut y, &mut p)?;
-        self.commit(end, y, p, events);
+        self.time = end;
+        self.y = y;
+        self.p = p;
         self.sliding = sliding;
         self.p_written = false;
         Ok(count)
@@ -758,8 +784,19 @@ fn ev_roots(time: Scalar, y: &State, p: &Parameters) -> Result<[f64; ROOT_SLOTS]
     Ok(roots)
 }
 
-/// The searched roots at the refreshed coordinate, an exact zero reported on
-/// its domain's side.
+/// Whether a searched root reads the algebraic coordinate (`ROOT_ALGEBRAIC`).
+const INDICATORS_READ_ALGEBRAICS: bool = {
+    let mut reads = false;
+    let mut k = 0;
+    while k < INDICATORS {
+        reads |= ROOT_ALGEBRAIC[INDICATOR_ROOT[k]];
+        k += 1;
+    }
+    reads
+};
+
+/// The searched roots, an exact zero reported on its domain's side. `y` is
+/// refreshed first when they read its algebraic slots.
 fn ev_indicators(
     events: &EventMemory,
     time: Scalar,
@@ -770,7 +807,9 @@ fn ev_indicators(
     if INDICATORS == 0 {
         return Ok(());
     }
-    refresh_algebraics(time, y, p)?;
+    if INDICATORS_READ_ALGEBRAICS {
+        refresh_algebraics(time, y, p)?;
+    }
     let roots = ev_roots(time, y, p)?;
     for k in 0..INDICATORS {
         let root = INDICATOR_ROOT[k];
@@ -789,23 +828,33 @@ fn ev_indicators(
 
 /// Compare the indicators at `time` with the stored domains. A change
 /// captures the event entry and arms each crossed root's new side; returns
-/// whether there was one.
-fn ev_completed(events: &mut EventMemory, time: Scalar, y: &mut State, p: &Parameters) -> Result<bool, SimError> {
+/// whether there was one. `y` is left refreshed, unless `transient` and
+/// nothing changed.
+fn ev_completed(events: &mut EventMemory, time: Scalar, y: &mut State, p: &Parameters, transient: bool) -> Result<bool, SimError> {
     if INDICATORS == 0 {
         return Ok(false);
     }
     let mut z = [0.0; INDICATOR_SLOTS];
     ev_indicators(events, time, y, p, &mut z)?;
+    if !INDICATORS_READ_ALGEBRAICS && (!transient || domain_changed(events, &z)) {
+        refresh_algebraics(time, y, p)?;
+    }
+    Ok(ev_record_domains(events, y, p, &z))
+}
+
+/// `ev_completed` with the indicators `z` already evaluated on the refreshed
+/// coordinate `y`.
+fn ev_record_domains(events: &mut EventMemory, y: &State, p: &Parameters, z: &[f64; INDICATOR_SLOTS]) -> bool {
     if !events.domain_valid {
         for k in 0..INDICATORS {
             events.domain[k] = z[k] > 0.0;
         }
         events.domain_valid = true;
-        return Ok(false);
+        return false;
     }
-    let changed = domain_changes(events, &z);
+    let changed = domain_changes(events, z);
     if !changed.contains(&true) {
-        return Ok(false);
+        return false;
     }
     events.capture_entry(y, p);
     events.changed = changed;
@@ -816,7 +865,7 @@ fn ev_completed(events: &mut EventMemory, time: Scalar, y: &mut State, p: &Param
         }
         events.domain[k] = now;
     }
-    Ok(true)
+    true
 }
 
 fn ev_apply_overrides(events: &EventMemory, p: &mut Parameters) -> bool {
@@ -1543,7 +1592,7 @@ fn ev_update(events: &mut EventMemory, time: Scalar, y: &mut State, p: &mut Para
 /// Refresh the settled coordinate's algebraics and store its indicator
 /// domains.
 fn ev_continuous(events: &mut EventMemory, time: Scalar, y: &mut State, p: &Parameters) -> Result<(), SimError> {
-    if INDICATORS == 0 {
+    if !INDICATORS_READ_ALGEBRAICS {
         refresh_algebraics(time, y, p)?;
     }
     let mut z = [0.0; INDICATOR_SLOTS];
