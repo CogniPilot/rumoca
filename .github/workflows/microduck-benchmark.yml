@@ -56,7 +56,9 @@ jobs:
     # Arm the check only after a reviewed commit passes boardwalk-faster.
     if: github.event_name == 'workflow_dispatch' || vars.MICRODUCK_SPEED_BASELINE_SHA != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Building Rumoca uncached takes 23 to 26 minutes, and the arena replay
+    # alone ran past 36 minutes without finishing; 60 cut it off.
+    timeout-minutes: 120
     env:
       POLLEN_REVISION: efedf47f4d4ae52d17ad2e108a5b8795d41537a3
       # The MuJoCo release every comparison runs against. Pollen's simulator is
