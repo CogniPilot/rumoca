@@ -1472,11 +1472,7 @@ where
         for run in values.runs() {
             match run {
                 NumericInitialRun::Repeat { value, count } => append(value, count)?,
-                NumericInitialRun::Literal(values) => {
-                    for value in values {
-                        append(*value, 1)?;
-                    }
-                }
+                NumericInitialRun::Literal(run) => run.iter().try_for_each(|v| append(*v, 1))?,
             }
         }
         Ok(indices)

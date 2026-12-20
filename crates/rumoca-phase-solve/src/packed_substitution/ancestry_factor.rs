@@ -149,20 +149,21 @@ impl CooperativeCudaFactor {
         let separated = PackedAncestryFactor::prove_programs(invocation, layout, true, |layout| {
             loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT).into_iter()
         });
-        separated
+        if let Some(factor) = separated
             .ok()
             .and_then(|plan| Self::issue(&ancestry, plan.into_program(), tile_bytes))
-            .or_else(|| {
-                // This plan keeps incomplete state private. The checked serial
-                // entry owns every observable result of a failed pivot.
-                let plan = PackedAncestryFactor::prove_programs(invocation, layout, false, |_| {
-                    [false, true].into_iter().map(|signed| {
-                        loop_program::factor_levels(&ancestry, LOWER_PIVOT, UPPER_PIVOT, signed)
-                    })
-                })
-                .ok()?;
-                Self::issue(&ancestry, plan.into_program(), tile_bytes)
+        {
+            return Some(factor);
+        }
+        // This plan keeps incomplete state private. The checked serial
+        // entry owns every observable result of a failed pivot.
+        let plan = PackedAncestryFactor::prove_programs(invocation, layout, false, |_| {
+            [false, true].into_iter().map(|signed| {
+                loop_program::factor_levels(&ancestry, LOWER_PIVOT, UPPER_PIVOT, signed)
             })
+        })
+        .ok()?;
+        Self::issue(&ancestry, plan.into_program(), tile_bytes)
     }
 
     fn issue(
