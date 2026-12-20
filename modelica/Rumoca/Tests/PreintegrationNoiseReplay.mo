@@ -16,10 +16,10 @@ algorithm
       Estimation.StrapdownINS.ESKF.noiseInputMatrix(),
       Estimation.StrapdownINS.ESKF.processNoiseMatrix(
         Estimation.StrapdownINS.ProcessNoise(
-          gyroscope_rad2_s=gyroscopeDensity * identity(3),
-          accelerometer_m2_s3=accelerometerDensity * identity(3),
-          gyroscopeBias_rad2_s3=zeros(3, 3),
-          accelerometerBias_m2_s5=zeros(3, 3))),
+          gyroscopeRoot_rad_s0p5=sqrt(gyroscopeDensity) * identity(3),
+          accelerometerRoot_m_s1p5=sqrt(accelerometerDensity) * identity(3),
+          gyroscopeBiasRoot_rad_s1p5=zeros(3, 3),
+          accelerometerBiasRoot_m_s2p5=zeros(3, 3))),
       interval_s);
   end when;
 end PreintegrationNoiseReplay;

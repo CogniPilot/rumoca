@@ -181,8 +181,10 @@ fn assignment_step(
         outputs.extend(program.target_indices().iter().copied());
     }
     let count = outputs.len();
+    // Each row's source, which a lane reports with the row's first fault.
+    let sources = Value::from_serialize(&spans);
     let rows = scalar_block_value(programs, spans, outputs, pure_calls, FEATURE)?;
-    Ok(minijinja::context! { rows => rows, output_count => count })
+    Ok(minijinja::context! { rows => rows, output_count => count, spans => sources })
 }
 
 /// The ordered algebraic refresh of every continuous evaluation: its exact
@@ -819,12 +821,16 @@ const KEYS: [&str; 7] = [
 ];
 
 /// The scalar boundary of the checked typed-call table: input widths,
-/// complete output width and the Real format shared by the typed bodies.
+/// complete output width, the Real format shared by the typed bodies, and
+/// the sites at which a lane can report a fault.
 fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Value {
     let Some(table) = table else {
         return minijinja::context! {
             shapes => Vec::<Value>::new(),
             real_bits => 64,
+            fault_sites => Vec::<Value>::new(),
+            argument_fault => solve::SolveLaneWorkspace::ARGUMENT_FAULT,
+            site_ids => std::collections::BTreeMap::<String, usize>::new(),
         };
     };
     let shapes = table
@@ -863,9 +869,20 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Value {
         solve::SolveRealFormat::Binary32 => 32,
         solve::SolveRealFormat::Binary64 => 64,
     };
+    // A lane reports its first fault as the 1-based position of the site;
+    // the printer finds each checked operation's site by its key.
+    let fault_sites = table.lane_fault_sites();
+    let site_ids = fault_sites
+        .iter()
+        .enumerate()
+        .map(|(index, site)| (site.key.clone(), index + 1))
+        .collect::<std::collections::BTreeMap<_, _>>();
     minijinja::context! {
         shapes => shapes,
         real_bits => real_bits,
+        fault_sites => Value::from_serialize(&fault_sites),
+        argument_fault => solve::SolveLaneWorkspace::ARGUMENT_FAULT,
+        site_ids => site_ids,
     }
 }
 

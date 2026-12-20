@@ -9,6 +9,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::render_solve;
+use super::scalar_program_plan::RegisterNumbering;
 use super::{
     CodegenError, LazyDerivativeNodesValue, LazyScalarRowsValue, create_environment,
     dae_template_json_for_solve_context, solve_template_blocks_value,
@@ -282,7 +283,7 @@ impl SolveTemplateRenderer {
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
-        let assertion_message_rows = assertion_messages.rows_value()?;
+        let assertion_message_rows = assertion_messages.rows_value(RegisterNumbering::CKernel)?;
         let assertion_messages = Value::from_serialize(&assertion_messages.parts);
         let uses_real_extremum = super::real_extremum::used_by_with_blocks(
             component.problem(),
@@ -343,6 +344,22 @@ impl SolveTemplateRenderer {
             ..renderer.context
         };
         Ok(renderer)
+    }
+
+    /// This renderer with `source_location(span)`, which names a span of the
+    /// compiled sources `sources` as `file:line:column`. A template without
+    /// it keeps the span's byte range.
+    #[must_use]
+    pub fn with_source_map(self, sources: &rumoca_core::SourceMap) -> Self {
+        let locations =
+            super::source_locations::SourceLocations(std::sync::Arc::new(sources.clone()));
+        Self {
+            context: minijinja::context! {
+                source_location => Value::from_object(locations),
+                ..self.context
+            },
+            ..self
+        }
     }
 
     pub fn render(&self, template: &str) -> Result<String, CodegenError> {

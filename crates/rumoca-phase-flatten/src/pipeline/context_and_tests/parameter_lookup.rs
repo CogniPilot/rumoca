@@ -15,6 +15,15 @@ fn insert_record_alias(
         .or_insert_with(|| rumoca_core::ComponentPath::from_flat_path(alias_target.as_str()));
 }
 
+/// An input of a public top-level component or connector: the model's
+/// interface, set by the importer whatever its declaration binding says.
+fn is_public_input(flat: &Model, name: &str, var: &rumoca_ir_flat::Variable) -> bool {
+    let root = name.split(['.', '[']).next().unwrap_or(name);
+    matches!(var.causality, rumoca_core::Causality::Input(_))
+        && (flat.top_level_input_components.contains(root)
+            || flat.top_level_connectors.contains(root))
+}
+
 impl Context {
     /// Create a new flatten context.
     pub(crate) fn new() -> Self {
@@ -174,7 +183,7 @@ impl Context {
     fn collect_parameters<'a>(&mut self, flat: &'a Model) -> Vec<ParamBinding<'a>> {
         flat.variables
             .iter()
-            .filter(|(_, var)| {
+            .filter(|(name, var)| {
                 // Include parameters and constants
                 matches!(
                     var.variability,
@@ -182,8 +191,11 @@ impl Context {
                 )
                 // Also include non-parameter Integer/Boolean variables with bindings.
                 // These may define compile-time values like `Integer nX = size(arr, 1)`
-                // needed for for-equation range evaluation.
-                || var.is_discrete_type
+                // needed for for-equation range evaluation. A public top-level
+                // input is excluded: its binding is the default an importer
+                // overrides at run time, not a known value, so an
+                // `if` on it must stay dynamic.
+                || (var.is_discrete_type && !is_public_input(flat, name.as_str(), var))
             })
             .filter_map(|(name, var)| {
                 // Parameter `fixed` is uniform (flatten refuses non-uniform

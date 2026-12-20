@@ -236,7 +236,11 @@ fn block() -> Arc<solve::ScalarProgramBlock> {
 }
 
 fn render(block: Arc<solve::ScalarProgramBlock>, outputs: usize) -> String {
-    let plan = super::scalar_program_plan::ScalarProgramPlan::new(block).expect("a scalar plan");
+    let plan = super::scalar_program_plan::ScalarProgramPlan::new(
+        block,
+        crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+    )
+    .expect("a scalar plan");
     let mut environment = crate::codegen::create_environment();
     environment
         .add_template(

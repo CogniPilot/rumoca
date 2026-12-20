@@ -359,6 +359,20 @@ model WaypointVehicleSystem
   output Real imuAccelerometerBiasIncrementVariance_m2_s4[3];
 
 protected
+  // The estimator's process noise as spectral densities Q = R R', which the
+  // simulated IMU draws its noise from.
+  final parameter Real gyroscopeDensity_rad2_s[3, 3] =
+    Estimation.StrapdownINS.processNoiseDensity(
+      estimator.processNoise.gyroscopeRoot_rad_s0p5);
+  final parameter Real accelerometerDensity_m2_s3[3, 3] =
+    Estimation.StrapdownINS.processNoiseDensity(
+      estimator.processNoise.accelerometerRoot_m_s1p5);
+  final parameter Real gyroscopeBiasDensity_rad2_s3[3, 3] =
+    Estimation.StrapdownINS.processNoiseDensity(
+      estimator.processNoise.gyroscopeBiasRoot_rad_s1p5);
+  final parameter Real accelerometerBiasDensity_m2_s5[3, 3] =
+    Estimation.StrapdownINS.processNoiseDensity(
+      estimator.processNoise.accelerometerBiasRoot_m_s2p5);
   Real opticalFlowSurfaceVisibility;
   Real imuGyroscopeBiasDrivingNoise[3]
     "Independent unit-normal samples driving gyro-bias random walks";
@@ -831,22 +845,22 @@ equation
       - estimator.estimate.positionWorldEnu_m);
   for i in 1:3 loop
     imuAngularVelocityNoiseVariance_rad2_s2[i] =
-      estimator.processNoise.gyroscope_rad2_s[i, i] / imuSamplePeriod;
+      gyroscopeDensity_rad2_s[i, i] / imuSamplePeriod;
     imuSpecificForceNoiseVariance_m2_s4[i] =
-      estimator.processNoise.accelerometer_m2_s3[i, i] / imuSamplePeriod;
+      accelerometerDensity_m2_s3[i, i] / imuSamplePeriod;
     imuGyroscopeBiasIncrementVariance_rad2_s2[i] =
-      estimator.processNoise.gyroscopeBias_rad2_s3[i, i]
+      gyroscopeBiasDensity_rad2_s3[i, i]
         * imuSamplePeriod;
     imuAccelerometerBiasIncrementVariance_m2_s4[i] =
-      estimator.processNoise.accelerometerBias_m2_s5[i, i]
+      accelerometerBiasDensity_m2_s5[i, i]
         * imuSamplePeriod;
     imuAngularVelocityNoise_rad_s[i] = if enableSensorNoise then
-      sqrt(estimator.processNoise.gyroscope_rad2_s[i, i]
+      sqrt(gyroscopeDensity_rad2_s[i, i]
         / imuSamplePeriod)
         * Systems.Multirotor.Rdd2.standardNormalNoise(
           time / imuSamplePeriod, i + 8.0, sensorNoiseSeed) else 0.0;
     imuSpecificForceNoise_m_s2[i] = if enableSensorNoise then
-      sqrt(estimator.processNoise.accelerometer_m2_s3[i, i]
+      sqrt(accelerometerDensity_m2_s3[i, i]
         / imuSamplePeriod)
         * Systems.Multirotor.Rdd2.standardNormalNoise(
           time / imuSamplePeriod, i + 11.0, sensorNoiseSeed) else 0.0;
@@ -1178,11 +1192,11 @@ algorithm
     for i in 1:3 loop
       imuGyroscopeBias_rad_s[i] := if enableSensorNoise then
         pre(imuGyroscopeBias_rad_s[i])
-          + sqrt(estimator.processNoise.gyroscopeBias_rad2_s3[i, i]
+          + sqrt(gyroscopeBiasDensity_rad2_s3[i, i]
             * imuSamplePeriod) * imuGyroscopeBiasDrivingNoise[i] else 0.0;
       imuAccelerometerBias_m_s2[i] := if enableSensorNoise then
         pre(imuAccelerometerBias_m_s2[i])
-          + sqrt(estimator.processNoise.accelerometerBias_m2_s5[i, i]
+          + sqrt(accelerometerBiasDensity_m2_s5[i, i]
             * imuSamplePeriod) * imuAccelerometerBiasDrivingNoise[i] else 0.0;
     end for;
   end when;

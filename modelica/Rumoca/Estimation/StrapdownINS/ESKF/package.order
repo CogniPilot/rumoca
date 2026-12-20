@@ -15,6 +15,7 @@ conditionAlignment
 seedPositionVariances
 continuousTransition
 noiseInputMatrix
+processNoiseRoot
 processNoiseMatrix
 discreteTransition
 heldInputJacobian

@@ -82,6 +82,9 @@ and integration (including event location and stopping at time events).
   `__device__` functions. A failed error-level assertion inside one fails
   the call, which makes that lane's results NaN as a domain error does; the
   lane does not locate it as an event.
+- Floating-point contraction: nvcc fuses a multiply and an add into one FMA
+  by default, which rounds once where the C printers round twice. Build with
+  `--fmad=false` for results bit-identical to `c-ode`.
 - Code size: the device build of the shared kernel keeps every function
   that many entries reach out of line (`__noinline__`): its program
   dispatchers, split into groups of consecutive programs; its runs of whole

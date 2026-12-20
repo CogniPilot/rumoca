@@ -482,3 +482,114 @@ fn an_unlowerable_mlir_row_is_refused_at_its_equation() {
         "{message}"
     );
 }
+
+/// A pure call of two parameter tables of `WIDTH` reals, returning the first.
+fn table_call_site() -> solve::SolvePureCallSite {
+    const WIDTH: usize = 500;
+    let arithmetic = solve::SolvePureCallTable::default().arithmetic();
+    let real = solve::SolveScalarType::real(arithmetic);
+    let table = solve::SolveValueType::tensor(real, vec![WIDTH as u32]).expect("a real table");
+    let span = fixture_provenance().span();
+    solve::SolvePureCallTable::construct(arithmetic, |calls| {
+        calls.add_owner(
+            solve::SolvePureCallIdentity::issued(std::num::NonZeroU64::new(1).unwrap()),
+            vec![table.clone(), table.clone()],
+            vec![solve::SolvePureCallOutput::result(table)],
+            span,
+            |builder, inputs, outputs| {
+                let value = builder.load(inputs[0], span)?;
+                builder.store(outputs[0], value, span)
+            },
+        )?;
+        Ok(())
+    })
+    .expect("a passthrough owner constructs")
+    .owners()[0]
+        .call_site()
+}
+
+/// Every register the program's emitted operations name, with the width of
+/// its register file: `temps;dst,...;inputs,...`.
+fn emitted_registers(numbering: scalar_program_plan::RegisterNumbering) -> (usize, Vec<usize>) {
+    let program = vec![
+        solve::LinearOp::TensorLoad {
+            dst_start: 0,
+            input: solve::TensorInputKind::P,
+            input_start: 10,
+            count: 500,
+            seed_start: None,
+            lanes: 1,
+        },
+        solve::LinearOp::TensorLoad {
+            dst_start: 500,
+            input: solve::TensorInputKind::P,
+            input_start: 600,
+            count: 500,
+            seed_start: None,
+            lanes: 1,
+        },
+        solve::LinearOp::LoadY {
+            dst: 1000,
+            index: 0,
+        },
+        solve::LinearOp::PureCall {
+            dst_start: 1001,
+            input_starts: vec![0, 500].into(),
+            site: table_call_site(),
+        },
+        solve::LinearOp::Binary {
+            dst: 1501,
+            op: solve::BinaryOp::Add,
+            lhs: 1001,
+            rhs: 1000,
+        },
+        solve::LinearOp::StoreOutput { src: 1501 },
+    ];
+    let block = solve::ScalarProgramBlock::with_source_span(vec![program], fixture_provenance())
+        .expect("fixture scalar program is checked");
+    let plan = scalar_program_plan::ScalarProgramPlan::new(std::sync::Arc::new(block), numbering)
+        .expect("a scalar plan");
+    let mut env = minijinja::Environment::new();
+    env.add_template(
+        "registers",
+        "{% for program in plan.programs %}{{ program.temporary_count }};\
+         {% for op in program.ops %}{% if not op.passed_away %}\
+         {% if op.dst is not none %}{{ op.dst }},{% endif %}\
+         {% if op.kind == 'PureCall' %}{% for start in op.input_starts %}\
+         {% if op.passed_inputs[loop.index0] is none %}{{ start }},{% endif %}\
+         {% endfor %}{% endif %}{% if op.kind == 'Binary' %}{{ op.lhs }},{{ op.rhs }},{% endif %}\
+         {% if op.kind == 'StoreOutput' %}{{ op.src }},{% endif %}\
+         {% endif %}{% endfor %}{% endfor %}",
+    )
+    .unwrap();
+    let rendered = env
+        .get_template("registers")
+        .unwrap()
+        .render(minijinja::context! { plan => minijinja::Value::from_object(plan) })
+        .expect("the plan renders");
+    let (temps, registers) = rendered.split_once(';').expect("a register file");
+    (
+        temps.parse().expect("a width"),
+        registers
+            .split(',')
+            .filter(|register| !register.is_empty())
+            .map(|register| register.parse().expect("a register"))
+            .collect(),
+    )
+}
+
+#[test]
+fn the_c_kernel_register_file_excludes_the_tables_a_pure_call_reads_in_place() {
+    // Issued: every load owns its registers, so the file spans all of them.
+    let (issued, _) = emitted_registers(scalar_program_plan::RegisterNumbering::Issued);
+    assert_eq!(issued, 1502);
+    // The C kernel passes both tables where they are and emits neither
+    // load: only the call result, the coordinate and the sum own registers.
+    let (temps, registers) = emitted_registers(scalar_program_plan::RegisterNumbering::CKernel);
+    assert!(temps <= 502, "{temps} registers");
+    assert!(!registers.is_empty());
+    assert!(
+        registers.iter().all(|&register| register < temps),
+        "{registers:?} outside r[{temps}]"
+    );
+}

@@ -36,9 +36,9 @@ protected
     covarianceRoot=zeros(15, 15), barometerBiasCrossCovariance=zeros(15),
     barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false);
   Estimation.StrapdownINS.ProcessNoise processNoise(
-    gyroscope_rad2_s=imuNoiseDensity[1]^2 * identity(3),
-    accelerometer_m2_s3=imuNoiseDensity[2]^2 * identity(3),
-    gyroscopeBias_rad2_s3=zeros(3, 3), accelerometerBias_m2_s5=zeros(3, 3));
+    gyroscopeRoot_rad_s0p5=imuNoiseDensity[1] * identity(3),
+    accelerometerRoot_m_s1p5=imuNoiseDensity[2] * identity(3),
+    gyroscopeBiasRoot_rad_s1p5=zeros(3, 3), accelerometerBiasRoot_m_s2p5=zeros(3, 3));
   Avionics.GpsSample gps(
     valid=gpsAvailable, fresh=gpsAvailable, positionValid=gpsAvailable,
     velocityValid=gpsAvailable, timestamp_s=0.0, geodetic_deg_m=zeros(3),

@@ -852,6 +852,18 @@ impl TypedProgram {
             .unwrap_or(FaultClass::HasEffect)
     }
 
+    /// Whether operation `operation` can fault by itself: it may fault, and
+    /// the fault is its own rather than one of a region body it runs. A
+    /// printer checks exactly these operations, and a lane reports each at
+    /// its own site.
+    #[must_use]
+    pub fn faults_by_itself(&self, operation: usize) -> bool {
+        matches!(self.fault_class(operation), FaultClass::MayFault(_))
+            && self.operations.get(operation).is_some_and(|spanned| {
+                super::target_admission::regions(spanned.operation()).is_empty()
+            })
+    }
+
     /// Whether operation `operation` is pure and cannot fault, so it may be
     /// dropped when nothing reads its results.
     #[must_use]

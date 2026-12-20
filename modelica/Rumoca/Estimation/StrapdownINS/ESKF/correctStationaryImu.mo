@@ -43,15 +43,15 @@ algorithm
     cat(2, zeros(3, 6), LieGroups.SO3.Quat.wedge(gravityBodyFlu),
       zeros(3, 3), identity(3)));
   covariance := cat(1,
-    cat(2, processNoise.gyroscope_rad2_s / dt
-      + dt / 3.0 * processNoise.gyroscopeBias_rad2_s3, zeros(3, 3)),
-    cat(2, zeros(3, 3), processNoise.accelerometer_m2_s3 / dt
-      + dt / 3.0 * processNoise.accelerometerBias_m2_s5));
+    cat(2, processNoiseDensity(processNoise.gyroscopeRoot_rad_s0p5) / dt
+      + dt / 3.0 * processNoiseDensity(processNoise.gyroscopeBiasRoot_rad_s1p5), zeros(3, 3)),
+    cat(2, zeros(3, 3), processNoiseDensity(processNoise.accelerometerRoot_m_s1p5) / dt
+      + dt / 3.0 * processNoiseDensity(processNoise.accelerometerBiasRoot_m_s2p5)));
   stateNoiseCovariance := zeros(TangentLength, 6);
   stateNoiseCovariance[10:12, 1:3] :=
-    -0.5 * dt * processNoise.gyroscopeBias_rad2_s3;
+    -0.5 * dt * processNoiseDensity(processNoise.gyroscopeBiasRoot_rad_s1p5);
   stateNoiseCovariance[13:15, 4:6] :=
-    -0.5 * dt * processNoise.accelerometerBias_m2_s5;
+    -0.5 * dt * processNoiseDensity(processNoise.accelerometerBiasRoot_m_s2p5);
   (corrected, accepted, rejectionReason, normalizedInnovationSquared) :=
     correctLinear(predicted, residual, H, covariance, innovationGate,
       zeros(3), stateNoiseCovariance, false, useSemiDirectBias);

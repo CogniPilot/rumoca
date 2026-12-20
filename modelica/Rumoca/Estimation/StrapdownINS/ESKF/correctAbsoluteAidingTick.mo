@@ -72,8 +72,8 @@ algorithm
         tuning.maximumAidingDelay_s,
         if predictionAccepted and imu.integrationTime_s > 1.0e-6 then
           cat(1,
-            cat(2, tuning.processNoise.gyroscope_rad2_s, zeros(3, 3)),
-            cat(2, zeros(3, 3), tuning.processNoise.accelerometer_m2_s3))
+            cat(2, processNoiseDensity(tuning.processNoise.gyroscopeRoot_rad_s0p5), zeros(3, 3)),
+            cat(2, zeros(3, 3), processNoiseDensity(tuning.processNoise.accelerometerRoot_m_s1p5)))
             / imu.integrationTime_s
         else zeros(6, 6),
         if predictionAccepted and imu.integrationTime_s > 1.0e-6 then

@@ -155,7 +155,8 @@ fn validate_requirements(
                         initializes_lanes,
                         target,
                     )?
-                };
+                }
+                .with_source_map(result.dae.source_map());
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     require_scalar_derivatives(&renderer)?;
                 }

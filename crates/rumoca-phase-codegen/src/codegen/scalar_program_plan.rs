@@ -32,6 +32,21 @@ pub(super) fn device_scalar_cost(program: &[solve::LinearOp]) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
+/// How a plan numbers the registers of its programs, chosen by the renderer
+/// that prints them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RegisterNumbering {
+    /// As Solve issued them, for a renderer that emits every operation and
+    /// reads every call input from its registers.
+    Issued,
+    /// For the C kernel (`scalar_op` of `fmi-c-kernel.jinja`) alone, which
+    /// passes each proven pure-call input where its values are
+    /// (`passed_inputs`) and does not emit the operation that defines it
+    /// (`passed_away`): only the registers the emitted operations name,
+    /// packed by lifetime (`rumoca_pass_workspace::pack_emitted_registers`).
+    CKernel,
+}
+
 #[derive(Debug)]
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
@@ -44,7 +59,12 @@ struct ProgramMetadata {
     call_inputs: solve::BorrowedCallInputs,
     call_results: OnceLock<CallResultViews>,
     output_count: usize,
+    /// The width of the register file the program's operations name, in the
+    /// plan's numbering.
     temporary_count: usize,
+    /// The operations renumbered for the plan's numbering; `None` serves
+    /// them as issued.
+    renumbered: Option<Vec<solve::LinearOp>>,
     /// Per operation, the argument slot a shared row function's load reads
     /// its index from; empty for a program that is not shared.
     load_slots: Vec<Option<usize>>,
@@ -62,6 +82,17 @@ struct ProgramMetadata {
 }
 
 impl ProgramMetadata {
+    /// The operations of program `index` of `block` in the plan's numbering.
+    fn ops<'a>(
+        &'a self,
+        block: &'a solve::ScalarProgramBlock,
+        index: usize,
+    ) -> &'a [solve::LinearOp] {
+        self.renumbered
+            .as_deref()
+            .unwrap_or(&block.programs()[index])
+    }
+
     fn deferred(
         &self,
         block: &solve::ScalarProgramBlock,
@@ -71,6 +102,7 @@ impl ProgramMetadata {
             .get_or_init(|| {
                 block.deferred_assignment_stores(
                     index,
+                    self.ops(block, index),
                     &self.load_slots,
                     NonZeroUsize::new(ASSIGNMENT_STORE_GROUP)?,
                     ASSIGNMENT_STORE_MAX_RANGE,
@@ -87,13 +119,21 @@ pub(super) struct ScalarProgramPlan {
 }
 
 impl ScalarProgramPlan {
-    pub(super) fn new(block: Arc<solve::ScalarProgramBlock>) -> Result<Self, CodegenError> {
-        let metadata = Arc::new(build_metadata(&block)?);
+    pub(super) fn new(
+        block: Arc<solve::ScalarProgramBlock>,
+        numbering: RegisterNumbering,
+    ) -> Result<Self, CodegenError> {
+        let metadata = Arc::new(build_metadata(&block, numbering)?);
         Ok(Self { block, metadata })
     }
 
+    /// The register file one buffer reused across the plan's programs needs.
     pub(super) fn register_capacity(&self) -> usize {
-        self.block.max_register_count()
+        self.metadata
+            .iter()
+            .map(|program| program.temporary_count)
+            .max()
+            .unwrap_or(0)
     }
 
     /// The plan of shared row functions: per program, the argument slot of
@@ -102,8 +142,9 @@ impl ScalarProgramPlan {
     pub(super) fn with_load_slots(
         block: Arc<solve::ScalarProgramBlock>,
         slots: Vec<Vec<Option<usize>>>,
+        numbering: RegisterNumbering,
     ) -> Result<Self, CodegenError> {
-        let mut metadata = build_metadata(&block)?;
+        let mut metadata = build_metadata(&block, numbering)?;
         if slots.len() != metadata.len() {
             return Err(CodegenError::template(
                 "shared row slots do not match their programs",
@@ -304,7 +345,7 @@ struct PlanOpValue {
 
 impl PlanOpValue {
     fn op(&self) -> &solve::LinearOp {
-        &self.block.programs()[self.program_index][self.op_index]
+        &self.metadata[self.program_index].ops(&self.block, self.program_index)[self.op_index]
     }
 
     fn deferral(&self) -> Option<&solve::DeferredStores> {
@@ -506,7 +547,10 @@ pub(super) fn binary32_literal(
         .collect()
 }
 
-fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetadata>, CodegenError> {
+fn build_metadata(
+    block: &solve::ScalarProgramBlock,
+    numbering: RegisterNumbering,
+) -> Result<Vec<ProgramMetadata>, CodegenError> {
     let mut output_ordinal = 0usize;
     let mut metadata = Vec::new();
     reserve_metadata(&mut metadata, block.programs().len())?;
@@ -518,6 +562,7 @@ fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetada
             block.program_register_count(index).ok_or_else(|| {
                 CodegenError::template("scalar program has no register-capacity certificate")
             })?,
+            numbering,
         )?);
     }
     validate_output_count(output_ordinal, block.output_indices().len())?;
@@ -537,7 +582,8 @@ fn build_program_metadata(
     program: &[solve::LinearOp],
     output_indices: &[usize],
     output_ordinal: &mut usize,
-    temporary_count: usize,
+    issued_count: usize,
+    numbering: RegisterNumbering,
 ) -> Result<ProgramMetadata, CodegenError> {
     let mut output_targets = Vec::new();
     output_targets
@@ -556,10 +602,21 @@ fn build_program_metadata(
     }
     let demands = rumoca_phase_solve::status_call_demands::scalar_demands(program);
     let passed_constants = solve::passed_constant_call_inputs(program);
+    // Every analysis below reads the issued registers; the renumbering keeps
+    // each operation at its index, so its results hold for either numbering.
+    let passed = solve::passed_pure_call_inputs(program);
+    let (renumbered, temporary_count) = match numbering {
+        RegisterNumbering::Issued => (None, issued_count),
+        RegisterNumbering::CKernel => {
+            rumoca_pass_workspace::pack_emitted_registers(program, &passed)
+                .unwrap_or((None, issued_count))
+        }
+    };
     let metadata = ProgramMetadata {
         output_targets,
         output_count,
         temporary_count,
+        renumbered,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
         call_results: OnceLock::new(),
@@ -568,7 +625,7 @@ fn build_program_metadata(
             program,
         ),
         call_demands: scalar_call_symbols(demands),
-        passed: solve::passed_pure_call_inputs(program),
+        passed,
         passed_constant_definitions: passed_constants
             .iter()
             .flat_map(|input| input.definitions.iter().copied())

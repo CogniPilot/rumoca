@@ -3109,6 +3109,22 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
         run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
 
+      - name: Time the Rumoca library models from source to first step
+        # The MSL quality gate holds MSL models to the compile-time line; this
+        # holds every runnable Rumoca library model (a class with an
+        # `experiment` annotation) to the same line and the same exception
+        # table, crates/rumoca-msl-quality/compile_ceilings.json. Report-only
+        # until its first table is reviewed: until then no error of this step
+        # fails the job. Then both the flag and continue-on-error go.
+        continue-on-error: true
+        run: |
+          nix develop .#ci-template-wasm --command bash <<'EOF'
+          set -euo pipefail
+          cargo xtask repo compile-ceilings library --rumoca target/release/rumoca \
+            --msl target/msl/ModelicaStandardLibrary-4.1.0 \
+            --report "${RUNNER_TEMP:?}/library-compile-times.json" --report-only
+          EOF
+
       - name: Build /sim into the Pages tree
         # After the library: the radio plays the library's recordings, and the
         # build refuses when they are not there. The pinned Ocean Web checkout

@@ -1268,6 +1268,82 @@ fn cuda_ode_generated_kernel_compiles_with_required_nvcc() {
     );
 }
 
+/// A typed function's arrays live in the lanes' workspace, not on the thread's
+/// stack: a 200x200 array (320 kB) leaves every device function's stack frame
+/// small enough to launch.
+#[test]
+fn cuda_ode_typed_function_arrays_stay_off_the_stack() {
+    let source = "model Big\n  parameter Real a = 1;\n  output Real y;\nprotected\n  \
+         function total\n    input Real a;\n    output Real y;\n  protected\n    \
+         Real x[200, 200];\n    Real e;\n  algorithm\n    x := fill(a, 200, 200);\n    \
+         e := 1.0;\n    while e > 1e-3 loop\n      e := e / 2.0;\n    end while;\n    \
+         y := sum(x) * e;\n  end total;\nequation\n  y = total(a);\nend Big;\n";
+    let compiled = Compiler::new()
+        .model("Big")
+        .compile_str(source, "Big.mo")
+        .expect("the model compiles");
+    let (directory, files) = rendered_model_target(&compiled, "Big", "cuda-ode");
+    let kernel = files
+        .iter()
+        .find(|file| file.path.ends_with(".cu"))
+        .expect("CUDA ODE target emits CUDA source");
+    assert!(
+        kernel.content.contains("_typed_workspace_attach"),
+        "the typed function uses the workspace"
+    );
+    // The array copies call the word copy by name: no macro renames a
+    // standard function, and the frame's byte sizes print as Solve issues
+    // them (`x` is 40000 cells of 8 bytes).
+    assert!(
+        !kernel.content.contains("#define memcpy"),
+        "a macro renames memcpy"
+    );
+    assert!(
+        kernel
+            .content
+            .contains("void *rumoca_lane_memcpy(void *destination")
+    );
+    let bytes = kernel
+        .content
+        .split("_TYPED_WORKSPACE_BYTES ((size_t)")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|bytes| bytes.parse::<usize>().ok())
+        .expect("the lane's workspace bytes");
+    assert_eq!(bytes % 8, 0, "{bytes}");
+    assert!(bytes >= 40_000 * 8, "{bytes}");
+    assert!(
+        kernel.content.contains(&format!("* {bytes}u + ")),
+        "the lane stride is the issued lane bytes"
+    );
+    let available = Command::new("nvcc").arg("--version").output().is_ok();
+    if !super::template_runtime_policy::prerequisites_are_available(
+        "NVCC stack check",
+        &[("NVCC", available)],
+    ) {
+        return;
+    }
+    let output = Command::new("nvcc")
+        .args(["-std=c++17", "-c", "-Xptxas", "-v"])
+        .arg(directory.path().join(&kernel.path))
+        .arg("-o")
+        .arg(directory.path().join("big.o"))
+        .output()
+        .expect("nvcc runs");
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "nvcc fails:\n{report}");
+    let frames = report
+        .lines()
+        .filter_map(|line| line.trim().split_once(" bytes stack frame"))
+        .map(|(bytes, _)| bytes.parse::<usize>().expect("a stack frame size"))
+        .collect::<Vec<_>>();
+    assert!(!frames.is_empty(), "ptxas reports stack frames:\n{report}");
+    assert!(
+        frames.iter().all(|&bytes| bytes < 16 * 1024),
+        "a device function keeps an array on the stack: {frames:?}\n{report}"
+    );
+}
+
 #[test]
 fn casadi_ode_target_imports_evaluates_and_differentiates() {
     let (directory, files) = rendered_target("casadi-ode");

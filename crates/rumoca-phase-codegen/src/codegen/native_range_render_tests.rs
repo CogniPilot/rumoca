@@ -89,7 +89,11 @@ fn render(count: usize, targets: &[usize], with_harness: bool, calls: usize) -> 
     };
     let spans = vec![span; programs.len()];
     let block = solve::ScalarProgramBlock::with_output_indices(programs, spans, indices).unwrap();
-    let plan = ScalarProgramPlan::new(Arc::new(block)).unwrap();
+    let plan = ScalarProgramPlan::new(
+        Arc::new(block),
+        crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+    )
+    .unwrap();
     let mut environment = super::create_environment();
     environment
         .add_template(

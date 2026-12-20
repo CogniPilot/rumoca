@@ -178,6 +178,17 @@ a user-visible target once FMI 2/3 are exposed.
 Symbolic exports are not FMI profiles; a symbolic engine's FMI ME host role
 is separate.
 
+### Optional GPU Execution
+
+A native FMI 3 export MAY carry a GPU path (`--gpu cuda`, off by default)
+beside its CPU path, which always ships and is the reference. The GPU path
+changes speed, never results: it runs only work Solve IR certifies to compute
+the same bits, links no GPU runtime, and falls back to the CPU when no driver
+is usable. It adds exactly one fixed parameter, `gpu`. FMU state stays in
+host memory. The Wasm FMI-LS export refuses `--gpu`. The obligations are
+[SPEC_0044 §12](SPEC_0044_FMI_EXECUTION_CATALOG.md#12-optional-gpu-execution),
+normative by reference.
+
 ### FMI-LS-DAE Layered Profile
 
 FMI-LS-DAE is a layered profile of one FMI 3 Model Exchange component, not a

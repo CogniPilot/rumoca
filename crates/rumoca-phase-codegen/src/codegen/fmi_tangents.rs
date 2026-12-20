@@ -12,7 +12,7 @@ use rumoca_eval_solve::fmi_tangents::{
 };
 use rumoca_ir_solve::{ScalarProgramBlock, fmi::FmiCCodegenView};
 
-use super::scalar_program_plan::ScalarProgramPlan;
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
 pub(super) struct FmiTangentView {
@@ -75,9 +75,10 @@ struct NumericalProjection {
 }
 
 fn program_value(block: &ScalarProgramBlock) -> Result<Value, CodegenError> {
-    Ok(Value::from_object(ScalarProgramPlan::new(Arc::new(
-        block.clone(),
-    ))?))
+    Ok(Value::from_object(ScalarProgramPlan::new(
+        Arc::new(block.clone()),
+        RegisterNumbering::CKernel,
+    )?))
 }
 
 fn assignment_values(tangent: &FmiTangentPlan<'_>) -> Result<(Vec<Value>, usize), CodegenError> {

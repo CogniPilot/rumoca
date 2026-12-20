@@ -3,7 +3,9 @@ use super::*;
 use crate::projection::fold_graph::FoldNode;
 
 mod dynamic;
+mod selected;
 pub(super) use dynamic::DynamicIndexedWrites;
+pub(super) use selected::SelectedWrites;
 
 /// Positive certificate for one checked, unconditional, scalar indexed write.
 /// Other update families retain the authoritative ordinary point traversal.
