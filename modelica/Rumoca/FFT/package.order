@@ -4,5 +4,7 @@ complexInverse
 realInverse
 amplitudesAndPhases
 transform
+powerOfTwo
+mixedRadix
 twiddles
 factors

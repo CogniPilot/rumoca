@@ -40,10 +40,13 @@ algorithm
     zr[k + 1] := 0.5*(sumr - gi);
     zi[k + 1] := 0.5*(sumi + gr);
   end for;
-  (fr, fi) := complexInverse(zr, zi);
+  // The inverse transform is conj(forward(conj(Z)))/h. Root t of the
+  // half-length transform is entry 2t of the table: the same value
+  // twiddles(h) gives, since 2t/n and t/h round alike.
+  (fr, fi) := transform(zr, -zi, wr, wi, 2);
   for j in 1:h loop
-    u[2*j - 1] := fr[j];
-    u[2*j] := fi[j];
+    u[2*j - 1] := fr[j]/h;
+    u[2*j] := -fi[j]/h;
   end for;
   annotation(Documentation(info = "<html>
 <p>The inverse of <a href=\"modelica://Rumoca.FFT.realForward\">realForward</a>:

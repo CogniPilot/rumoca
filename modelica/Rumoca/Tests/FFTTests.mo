@@ -108,6 +108,35 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     end if;
   end roundTrips;
 
+  function powerOfTwoMatches "powerOfTwo returns what mixedRadix returns, over tables of stride 1 and 2"
+    input Real re[:];
+    input Real im[size(re, 1)];
+    output Boolean matches;
+  protected
+    Integer n = size(re, 1);
+    Real wr[size(re, 1)];
+    Real wi[size(re, 1)];
+    Real vr[2*size(re, 1)];
+    Real vi[2*size(re, 1)];
+    Real ar[size(re, 1)];
+    Real ai[size(re, 1)];
+    Real br[size(re, 1)];
+    Real bi[size(re, 1)];
+    Real cr[size(re, 1)];
+    Real ci[size(re, 1)];
+    Real dr[size(re, 1)];
+    Real di[size(re, 1)];
+  algorithm
+    (wr, wi) := FFT.twiddles(n);
+    (vr, vi) := FFT.twiddles(2*n);
+    (ar, ai) := FFT.powerOfTwo(re, im, wr, wi, 1);
+    (br, bi) := FFT.mixedRadix(re, im, wr, wi, 1);
+    (cr, ci) := FFT.powerOfTwo(re, im, vr, vi, 2);
+    (dr, di) := FFT.mixedRadix(re, im, vr, vi, 2);
+    // Exactly equal: the same operations on the same values.
+    matches := maxDifference(ar, ai, br, bi) <= 0 and maxDifference(cr, ci, dr, di) <= 0;
+  end powerOfTwoMatches;
+
   function factorsMultiplyBack "The stage radices of n multiply back to n"
     input Integer n;
     output Boolean matches;
@@ -153,6 +182,23 @@ model FFTTests "Fast Fourier transforms against the direct DFT"
     assert(complexMatches(signal(128, 0.0), signal(128, 1.3)), "complexForward differs from the direct DFT at length 128");
     assert(complexMatches(signal(210, 0.0), signal(210, 1.3)), "complexForward differs from the direct DFT at length 210");
     assert(complexMatches(signal(256, 0.0), signal(256, 1.3)), "complexForward differs from the direct DFT at length 256");
+    assert(powerOfTwoMatches(signal(1, 0.0), signal(1, 1.3)), "powerOfTwo differs from mixedRadix at length 1");
+    assert(powerOfTwoMatches(signal(2, 0.0), signal(2, 1.3)), "powerOfTwo differs from mixedRadix at length 2");
+    assert(powerOfTwoMatches(signal(4, 0.0), signal(4, 1.3)), "powerOfTwo differs from mixedRadix at length 4");
+    assert(powerOfTwoMatches(signal(8, 0.0), signal(8, 1.3)), "powerOfTwo differs from mixedRadix at length 8");
+    assert(powerOfTwoMatches(signal(16, 0.0), signal(16, 1.3)), "powerOfTwo differs from mixedRadix at length 16");
+    assert(powerOfTwoMatches(signal(32, 0.0), signal(32, 1.3)), "powerOfTwo differs from mixedRadix at length 32");
+    assert(powerOfTwoMatches(signal(64, 0.0), signal(64, 1.3)), "powerOfTwo differs from mixedRadix at length 64");
+    assert(powerOfTwoMatches(signal(128, 0.0), signal(128, 1.3)), "powerOfTwo differs from mixedRadix at length 128");
+    assert(powerOfTwoMatches(signal(256, 0.0), signal(256, 1.3)), "powerOfTwo differs from mixedRadix at length 256");
+    assert(powerOfTwoMatches(signal(512, 0.0), signal(512, 1.3)), "powerOfTwo differs from mixedRadix at length 512");
+    assert(powerOfTwoMatches(signal(1024, 0.0), signal(1024, 1.3)), "powerOfTwo differs from mixedRadix at length 1024");
+    assert(powerOfTwoMatches(signal(2048, 0.0), signal(2048, 1.3)), "powerOfTwo differs from mixedRadix at length 2048");
+    assert(powerOfTwoMatches(signal(4096, 0.0), signal(4096, 1.3)), "powerOfTwo differs from mixedRadix at length 4096");
+    assert(powerOfTwoMatches(signal(8192, 0.0), signal(8192, 1.3)), "powerOfTwo differs from mixedRadix at length 8192");
+    assert(powerOfTwoMatches(signal(16384, 0.0), signal(16384, 1.3)), "powerOfTwo differs from mixedRadix at length 16384");
+    assert(powerOfTwoMatches(signal(32768, 0.0), signal(32768, 1.3)), "powerOfTwo differs from mixedRadix at length 32768");
+    assert(powerOfTwoMatches(signal(65536, 0.0), signal(65536, 1.3)), "powerOfTwo differs from mixedRadix at length 65536");
     assert(realMatches(signal(2, 0.4)), "realForward differs from the direct DFT at length 2");
     assert(realMatches(signal(4, 0.4)), "realForward differs from the direct DFT at length 4");
     assert(realMatches(signal(6, 0.4)), "realForward differs from the direct DFT at length 6");
