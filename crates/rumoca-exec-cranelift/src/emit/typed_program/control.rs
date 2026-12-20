@@ -386,7 +386,10 @@ impl ProgramLowerer<'_, '_> {
     /// reads its captures where they live, so an iteration copies neither a
     /// value it leaves unchanged nor a capture. Returns false, having emitted
     /// nothing that runs, when [`placement::placement_is_safe`] refuses the
-    /// transition on that storage.
+    /// transition on that storage, or when an observation form's fold can
+    /// record an assertion. A fold that cannot record lowers in an
+    /// observation form exactly as in the primal form: it announces no loop
+    /// and stores no predicate.
     fn lower_fold_in_place(
         &mut self,
         domain: &StructuredIndexDomain,
@@ -396,7 +399,7 @@ impl ProgramLowerer<'_, '_> {
         destinations: &[solve::SolveRegisterId],
         (transition, continuation, issued): FoldRegions<'_>,
     ) -> Result<bool, CompileError> {
-        if self.observation.is_some()
+        if self.observes_fold(transition, continuation)
             || !state_captures.is_empty()
             || !placement::placeable(transition)
             || continuation.is_some_and(|continuation| !placement::placeable(continuation))
@@ -518,6 +521,8 @@ impl ProgramLowerer<'_, '_> {
         ),
         (inputs, outputs): (Vec<PlacedSlot>, Vec<PlacedSlot>),
     ) -> Result<(), CompileError> {
+        #[cfg(test)]
+        super::count_fold_lowering(true);
         let predicate = continuation
             .map(|_| create_tape(self.builder, self.pointer_type, 1))
             .transpose()?;
@@ -673,6 +678,8 @@ impl ProgramLowerer<'_, '_> {
             Option<&solve::SolveProgramRegion>,
         ),
     ) -> Result<FoldFrames, CompileError> {
+        #[cfg(test)]
+        super::count_fold_lowering(false);
         let carried_cells = self.register_cell_count(initial, "typed fold carried tuple")?;
         let capture_cells = self.register_cell_count(captures, "typed fold captures")?;
         let binder_cells = u32::try_from(domain.binders.len())

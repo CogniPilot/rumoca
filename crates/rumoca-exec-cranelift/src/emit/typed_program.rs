@@ -172,6 +172,45 @@ pub(super) fn take_import_declarations() -> usize {
     IMPORT_DECLARATIONS.with(|count| count.replace(0))
 }
 
+#[cfg(test)]
+thread_local! {
+    static FOLD_LOWERINGS: std::cell::Cell<FoldLowerings> =
+        const { std::cell::Cell::new(FoldLowerings { in_place: 0, copying: 0 }) };
+}
+
+/// How the folds lowered on this thread since the last call were emitted.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FoldLowerings {
+    pub(crate) in_place: usize,
+    pub(crate) copying: usize,
+}
+
+/// The folds lowered on this thread since the last call.
+#[cfg(test)]
+pub(crate) fn take_fold_lowerings() -> FoldLowerings {
+    FOLD_LOWERINGS.with(|count| {
+        count.replace(FoldLowerings {
+            in_place: 0,
+            copying: 0,
+        })
+    })
+}
+
+/// Count one lowered fold.
+#[cfg(test)]
+fn count_fold_lowering(in_place: bool) {
+    FOLD_LOWERINGS.with(|count| {
+        let mut lowerings = count.get();
+        if in_place {
+            lowerings.in_place += 1;
+        } else {
+            lowerings.copying += 1;
+        }
+        count.set(lowerings);
+    });
+}
+
 impl CompiledPureCallTable {
     pub(super) fn expansion_source(&self) -> &solve::SolvePureCallTable {
         &self._source
