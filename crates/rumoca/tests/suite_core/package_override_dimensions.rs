@@ -748,3 +748,201 @@ end Target;
         "local package Medium=MediumOne must shadow import Medium=MediumTwo for nX"
     );
 }
+
+/// MLS §5.3 + §7.3: an import alias to a concrete package is an effective
+/// package binding for function calls in model-level bindings.
+#[test]
+fn test_import_package_alias_rewrites_nested_function_calls_in_binding() {
+    let source = r#"
+package Interfaces
+  partial package PartialMedium
+    replaceable record State
+      Real x;
+    end State;
+
+    replaceable partial function setState_pTX
+      input Real p;
+      input Real T;
+      input Real X[:]={};
+      output State state;
+    end setState_pTX;
+
+    replaceable partial function property
+      input State state;
+      output Real y;
+    end property;
+  end PartialMedium;
+end Interfaces;
+
+package Concrete
+  extends BaseMedium;
+
+end Concrete;
+
+package BaseMedium
+  extends Interfaces.PartialMedium;
+
+  redeclare record extends State
+    Real p;
+  end State;
+
+  redeclare function setState_pTX
+    input Real p;
+    input Real T;
+    input Real X[:]={};
+    output State state;
+  algorithm
+    state := State(x=T, p=p);
+  end setState_pTX;
+
+  redeclare function extends property
+  algorithm
+    y := state.x;
+  end property;
+end BaseMedium;
+
+model Probe
+  import Medium = Concrete;
+  Real y = Medium.property(Medium.setState_pTX(1, 2, {}));
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+    let flat_debug = format!("{:?}", result.flat);
+    assert!(
+        flat_debug.contains("Concrete.setState_pTX"),
+        "import alias should rewrite nested call to concrete function; flat={flat_debug}"
+    );
+    assert!(
+        !flat_debug.contains("Interfaces.PartialMedium.setState_pTX"),
+        "partial package function must not remain in flat IR; flat={flat_debug}"
+    );
+}
+
+/// MLS §5.3 + §7.3 + §12.4.3: member model equations inherited through a
+/// package alias must use the concrete package context for inherited package
+/// functions.
+#[test]
+fn test_package_alias_member_model_equation_uses_concrete_function_context() {
+    let source = r#"
+package Interfaces
+  partial package PartialMedium
+    replaceable record State
+      Real x;
+    end State;
+
+    replaceable partial function setState_pTX
+      input Real p;
+      input Real T;
+      input Real X[:]={};
+      output State state;
+    end setState_pTX;
+
+    replaceable partial function property
+      input State state;
+      output Real y;
+    end property;
+
+    function property_pTX
+      input Real p;
+      input Real T;
+      input Real X[:]={};
+      output Real y;
+    algorithm
+      y := property(setState_pTX(p, T, X));
+    end property_pTX;
+
+    replaceable model BaseProperties
+      Real h;
+    equation
+      h = property_pTX(1, 2, {});
+    end BaseProperties;
+  end PartialMedium;
+end Interfaces;
+
+package Concrete
+  extends Interfaces.PartialMedium;
+
+  redeclare record extends State
+    Real p;
+  end State;
+
+  redeclare function setState_pTX
+    input Real p;
+    input Real T;
+    input Real X[:]={};
+    output State state;
+  algorithm
+    state := State(x=T, p=p);
+  end setState_pTX;
+
+  redeclare function extends property
+  algorithm
+    y := state.x;
+  end property;
+end Concrete;
+
+model Probe
+  package Medium = Concrete;
+  Medium.BaseProperties medium;
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let phase_result = session
+        .compile_model_phases("Probe")
+        .expect("phase compilation should succeed");
+    let result = match phase_result {
+        rumoca_compile::compile::PhaseResult::Success(result) => result,
+        other => panic!("expected successful phase result, got {other:?}"),
+    };
+    let flat_debug = format!("{:?}", result.flat);
+    assert!(
+        flat_debug.contains("Concrete.setState_pTX"),
+        "member model equation should rewrite inherited call to concrete function; flat={flat_debug}"
+    );
+    assert!(
+        !flat_debug.contains("Interfaces.PartialMedium.setState_pTX"),
+        "partial package function must not remain in flat IR; flat={flat_debug}"
+    );
+}
+
+/// MLS §12.4.1: a call that omits an array input takes its empty array default,
+/// typed by the formal it defaults.
+#[test]
+fn an_omitted_array_input_takes_its_empty_array_default() {
+    let source = r#"
+function total
+  input Real a;
+  input Real X[:] = {};
+  output Real y;
+algorithm
+  y := a + sum(X);
+end total;
+
+model Probe
+  Real y = total(3);
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+    let flat_debug = format!("{:?}", result.flat);
+    assert!(
+        flat_debug.contains("total"),
+        "the call must survive into Flat; flat={flat_debug}"
+    );
+}
