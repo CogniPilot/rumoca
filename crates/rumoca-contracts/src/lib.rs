@@ -41,7 +41,7 @@ pub use runner::{ContractResult, TestRunner};
 /// Contract IDs currently backed by explicit workspace tests.
 ///
 /// This list is intentionally strict and is validated by
-/// `tests/contract_coverage.rs` so registry status and test coverage stay aligned.
+/// `tests/integration/contract_coverage.rs` so registry status and test coverage stay aligned.
 pub const IMPLEMENTED_CONTRACT_IDS: &[&str] = &[
     "ALG-001",
     "ALG-002",

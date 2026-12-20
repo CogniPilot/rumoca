@@ -1046,6 +1046,8 @@ struct OrphanPackageDefMapQueryCache {
 
 #[derive(Debug, Clone)]
 struct SessionPackageDefMapQueryCache {
+    /// Session revision at which `signature` last matched the inputs.
+    revision: RevisionId,
     signature: SessionQuerySignature,
     def_map: PackageDefMap,
 }
