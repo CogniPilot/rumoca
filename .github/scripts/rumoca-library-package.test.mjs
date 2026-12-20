@@ -43,7 +43,7 @@ test('the release attaches the zip, and the library checks run on its contents',
 test('the model browser links the release zip of the workspace version and holds no copy of it', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-'));
   try {
-    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out]);
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
     const files = readdirSync(out, { recursive: true });
     assert.deepEqual(files.filter(file => file.endsWith('.zip')), []);
     const version = /^\[workspace\.package\]\nversion = "([^"]+)"/m.exec(readFileSync(join(repo, 'Cargo.toml'), 'utf8'))[1];

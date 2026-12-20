@@ -291,3 +291,31 @@ fn assert_predator_parameter_cardinality(source: &str) {
     })
     .unwrap();
 }
+
+#[test]
+fn user_guide_meshing_fragments_match_the_native_preprocessing_context() {
+    let case = fragment("mesh-case");
+    let script = fragment("mesh-script");
+    let cache = fragment("mesh-cache");
+    let library = repository_root().join("modelica/Rumoca/Meshing");
+    assert!(library.join("ExternalFlowMesh.mo").is_file());
+    assert!(library.join("buildSTL.mo").is_file());
+    assert!(
+        case.source
+            .contains("extends Rumoca.Meshing.ExternalFlowMesh(")
+    );
+    assert!(parse_source_to_ast_with_errors(&case.source, "MeshCase.mo").is_ok());
+    let model = case.model_name().unwrap();
+    assert_excerpt_in_order(
+        &format!(
+            "loadModel(Rumoca);\nloadFile(\"{model}.mo\");\nresult := simulate({model}, stopTime=0);"
+        ),
+        &script.source,
+    );
+    assert!(cache.source.contains("Rumoca.Meshing.buildSTL("));
+    let source = format!(
+        "function MeshCall\nalgorithm\n{}end MeshCall;",
+        cache.source
+    );
+    assert!(parse_source_to_ast_with_errors(&source, "MeshCall.mo").is_ok());
+}

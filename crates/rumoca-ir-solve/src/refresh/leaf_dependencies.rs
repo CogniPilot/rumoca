@@ -87,29 +87,43 @@ impl Assigners {
         };
         let mut gaps = Vec::new();
         for interval in reads.intervals() {
-            let (start, end) = (*interval.start(), *interval.end());
-            let first = self
-                .by_target
-                .partition_point(|(target, _)| *target < start);
-            let last = self.by_target.partition_point(|(target, _)| *target <= end);
-            let mut cursor = Some(start);
-            for (target, children) in &self.by_target[first..last] {
-                if let Some(cursor) = cursor
-                    && cursor < *target
-                {
-                    gaps.push(cursor..=target - 1);
-                }
-                frame.children.extend_from_slice(children);
-                cursor = target.checked_add(1);
-            }
-            if let Some(cursor) = cursor
-                && cursor <= end
-            {
-                gaps.push(cursor..=end);
-            }
+            self.resolve_interval(
+                *interval.start(),
+                *interval.end(),
+                &mut frame.children,
+                &mut gaps,
+            );
         }
         frame.leaves = IndexIntervals::of_intervals(gaps);
         frame
+    }
+
+    fn resolve_interval(
+        &self,
+        start: usize,
+        end: usize,
+        children: &mut Vec<Node>,
+        gaps: &mut Vec<std::ops::RangeInclusive<usize>>,
+    ) {
+        let first = self
+            .by_target
+            .partition_point(|(target, _)| *target < start);
+        let last = self.by_target.partition_point(|(target, _)| *target <= end);
+        let mut cursor = Some(start);
+        for (target, assigned) in &self.by_target[first..last] {
+            if let Some(cursor) = cursor
+                && cursor < *target
+            {
+                gaps.push(cursor..=target - 1);
+            }
+            children.extend_from_slice(assigned);
+            cursor = target.checked_add(1);
+        }
+        if let Some(cursor) = cursor
+            && cursor <= end
+        {
+            gaps.push(cursor..=end);
+        }
     }
 }
 

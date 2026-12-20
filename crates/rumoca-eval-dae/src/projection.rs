@@ -551,30 +551,12 @@ impl<'dae> Projection<'_, 'dae> {
             | dae::ExpressionOperation::FunctionFoldOutput { fold, carried, .. } => {
                 self.function_fold_dependency(fold, carried, None, scalar_index)
             }
-            dae::ExpressionOperation::Index { base, subscripts } => {
-                match self.indexed_base_scalar(
-                    base,
-                    subscripts,
-                    node.value_type().dimensions(),
-                    scalar_index,
-                ) {
-                    Ok(base_index) => self.expression(base, base_index),
-                    Err(ProjectionError::DynamicSubscript { .. }) => {
-                        self.project_partial_index(
-                            base,
-                            subscripts,
-                            node.value_type().dimensions(),
-                            scalar_index,
-                        )?;
-                        self.subscripts(subscripts)
-                    }
-                    Err(error) if self.conservative_subscript(&error) => {
-                        self.all_scalars(base)?;
-                        self.subscripts(subscripts)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+            dae::ExpressionOperation::Index { base, subscripts } => self.index_dependencies(
+                base,
+                subscripts,
+                node.value_type().dimensions(),
+                scalar_index,
+            ),
             dae::ExpressionOperation::ArrayUpdate {
                 base,
                 value,
@@ -1790,6 +1772,27 @@ impl<'dae> Projection<'_, 'dae> {
             self.finish_whole_visit(visit);
         }
         Ok(())
+    }
+
+    fn index_dependencies(
+        &mut self,
+        base: dae::ExprId<'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        dimensions: &[u32],
+        scalar_index: usize,
+    ) -> Result<(), ProjectionError> {
+        match self.indexed_base_scalar(base, subscripts, dimensions, scalar_index) {
+            Ok(base_index) => self.expression(base, base_index),
+            Err(ProjectionError::DynamicSubscript { .. }) => {
+                self.project_partial_index(base, subscripts, dimensions, scalar_index)?;
+                self.subscripts(subscripts)
+            }
+            Err(error) if self.conservative_subscript(&error) => {
+                self.all_scalars(base)?;
+                self.subscripts(subscripts)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn indexed_base_scalar(

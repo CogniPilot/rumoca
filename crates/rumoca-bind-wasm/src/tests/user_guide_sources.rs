@@ -247,9 +247,9 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
     );
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
-        20
+        21
     );
-    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 8);
+    assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 11);
     let contexts: std::collections::BTreeSet<_> = fences
         .iter()
         .filter(|fence| fence.has_flag("fragment"))
@@ -257,7 +257,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
         .collect();
     assert_eq!(
         contexts.len(),
-        8,
+        11,
         "each exact fragment needs its own context"
     );
     let scenarios: Vec<_> = fences
@@ -316,6 +316,9 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
                         | "state"
                         | "experiment"
                         | "tanks"
+                        | "mesh-case"
+                        | "mesh-script"
+                        | "mesh-cache"
                 )
             )
         } else {

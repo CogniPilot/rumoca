@@ -287,20 +287,15 @@ where
     ) -> Result<SourceValues, NumericEvaluationError> {
         let value = match operation {
             dae::ExpressionOperation::Literal(literal) => {
-                return Ok(NumericInitialValues::repeat(
-                    literal_value(literal, span)?,
-                    1,
-                ));
+                let scalar = literal_value(literal, span)?;
+                return Ok(NumericInitialValues::repeat(scalar, 1));
             }
             dae::ExpressionOperation::Coordinate(coordinate) => {
                 return self.coordinate_value(coordinate, span);
             }
             dae::ExpressionOperation::Unary { operator, operand } => {
-                return Ok(self.source_values(operand)?.map(|value| match operator {
-                    dae::UnaryOperator::Plus => value,
-                    dae::UnaryOperator::Negate => -value,
-                    dae::UnaryOperator::Not => bool_value(value == 0.0),
-                }));
+                let values = self.source_values(operand)?;
+                return Ok(values.map(|value| unary_value(operator, value)));
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
                 return self.binary_expression(operator, lhs, rhs, span);
@@ -1457,24 +1452,24 @@ where
     ) -> Result<ScalarSlots, NumericEvaluationError> {
         let values = self.source_values(expression)?;
         let mut indices = SmallVec::with_capacity(values.len());
-        for run in values.runs() {
-            let mut append = |index: Scalar, count| {
-                let exact = index
-                    .integer()
-                    .and_then(|value| usize::try_from(value).ok());
-                if !exact.is_some_and(|value| value >= 1 && value <= extent as usize) {
-                    return Err(failure(
-                        NumericEvaluationErrorKind::OutOfBounds,
-                        format!("array index {index} is outside 1..={extent}"),
-                        span,
-                    ));
-                }
-                indices.extend(std::iter::repeat_n(
-                    exact.expect("checked source index") - 1,
-                    count,
+        let mut append = |index: Scalar, count| {
+            let exact = index
+                .integer()
+                .and_then(|value| usize::try_from(value).ok());
+            if !exact.is_some_and(|value| value >= 1 && value <= extent as usize) {
+                return Err(failure(
+                    NumericEvaluationErrorKind::OutOfBounds,
+                    format!("array index {index} is outside 1..={extent}"),
+                    span,
                 ));
-                Ok(())
-            };
+            }
+            indices.extend(std::iter::repeat_n(
+                exact.expect("checked source index") - 1,
+                count,
+            ));
+            Ok(())
+        };
+        for run in values.runs() {
             match run {
                 NumericInitialRun::Repeat { value, count } => append(value, count)?,
                 NumericInitialRun::Literal(values) => {
@@ -1966,6 +1961,14 @@ fn coordinate_variable(coordinate: dae::CoordinateView<'_>) -> Option<dae::Varia
     match coordinate {
         dae::CoordinateView::Parameter(id) => Some(id.into()),
         _ => None,
+    }
+}
+
+fn unary_value(operator: dae::UnaryOperator, value: Scalar) -> Scalar {
+    match operator {
+        dae::UnaryOperator::Plus => value,
+        dae::UnaryOperator::Negate => -value,
+        dae::UnaryOperator::Not => bool_value(value == 0.0),
     }
 }
 
