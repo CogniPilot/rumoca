@@ -209,7 +209,7 @@ package UnsteadyVortexLattice "Ring lattice with a finite, prescribed-convection
     input Real previousCirculation[size(corners,1)];
     input Real previousWake[size(trailingPanels,1),:,4,3] "Ordered by strip and wake age, youngest first";
     input Real previousWakeStrength[size(previousWake,1),size(previousWake,2)];
-    input Integer previousRows;
+    input Integer previousRows(min=0) "Stored age rows of previousWake";
     input Real dt "Positive time since the preceding step, s";
     input Real vortexCore=.004 "Uniform desingularization radius, m";
     input Boolean activePanels[size(corners,1)]=fill(true,size(corners,1)) "Panels eligible for attached flow";
@@ -273,15 +273,16 @@ package UnsteadyVortexLattice "Ring lattice with a finite, prescribed-convection
       newWake[4,:]:=corners[source,3,:];
       newWake[2,:]:=(if previousRows>0 then previousWake[strip,1,1,:] else corners[source,2,:])+wakeOffset;
       newWake[3,:]:=(if previousRows>0 then previousWake[strip,1,4,:] else corners[source,3,:])+wakeOffset;
-      for age in 1:size(previousWake,2) loop
-        if age==1 and age<=wakeRows then
-          wake[strip,age,:,:]:=newWake;
-        elseif age>1 and age<=wakeRows then
-          for vertex in 1:4 loop
-            wake[strip,age,vertex,:]:=previousWake[strip,age-1,vertex,:]+wakeOffset;
-          end for;
-          wakeStrength[strip,age]:=previousWakeStrength[strip,age-1];
-        end if;
+      // A value choice rather than a branch per age row, so each row is written in place.
+      // The youngest row is the new ring unless a negative previousRows left no row stored.
+      for age in 1:min(1,size(previousWake,2)) loop
+        wake[strip,age,:,:]:=if wakeRows>=1 then newWake else previousWake[strip,age,:,:];
+      end for;
+      for age in 2:size(previousWake,2) loop
+        for vertex in 1:4 loop
+          wake[strip,age,vertex,:]:=if age<=wakeRows then previousWake[strip,age-1,vertex,:]+wakeOffset else previousWake[strip,age,vertex,:];
+        end for;
+        wakeStrength[strip,age]:=if age<=wakeRows then previousWakeStrength[strip,age-1] else previousWakeStrength[strip,age];
       end for;
     end for;
 
