@@ -15,8 +15,8 @@ mod program;
 
 #[derive(Default)]
 struct PreparedCalls<'a, 'table> {
-    /// The selected target's declared specialization, when it has one.
-    target: Option<&'a solve::SolveTargetProfile>,
+    /// The folds the selected host target forks onto threads, if any.
+    host_forks: Option<&'a solve::SolveHostForks>,
     deferred: Option<&'a PreparedDeferredCarries<'table>>,
     grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     portable: bool,
@@ -24,16 +24,16 @@ struct PreparedCalls<'a, 'table> {
 }
 
 /// The work estimate of every fold of `table` that Solve forks onto host
-/// threads for `target` (`host_forks`), keyed by the address of its enclosing
-/// program and its operation index. None without a target specialization.
+/// threads (`host_forks`), keyed by the address of its enclosing program and
+/// its operation index. None for a target that declares no host forks.
 fn parallel_folds(
     table: &solve::SolvePureCallTable,
-    target: Option<&solve::SolveTargetProfile>,
+    forks: Option<&solve::SolveHostForks>,
 ) -> BTreeMap<(usize, usize), u64> {
-    let Some(target) = target else {
+    let Some(forks) = forks else {
         return BTreeMap::new();
     };
-    rumoca_phase_solve::map_workers::host_forks(table, target)
+    rumoca_phase_solve::map_workers::host_forks(table, forks)
         .into_iter()
         .map(|proof| {
             let (_, program, index) = proof.site();
@@ -206,6 +206,7 @@ impl PureCallFamilies {
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
         emit_directional: bool,
+        host_forks: Option<&solve::SolveHostForks>,
     ) -> Result<Self, CodegenError> {
         Self::new_for_forms(table, emit_directional, 0)?
             .link_model_calls(
@@ -214,7 +215,10 @@ impl PureCallFamilies {
                 artifacts,
                 &BTreeMap::new(),
                 Default::default(),
-                PreparedCalls::default(),
+                PreparedCalls {
+                    host_forks,
+                    ..PreparedCalls::default()
+                },
             )
             .map(|(families, _)| families)
     }
@@ -261,7 +265,7 @@ impl PureCallFamilies {
             fixed,
             component.integer_deployment(),
             PreparedCalls {
-                target: component.target_profile(),
+                host_forks: component.host_forks(),
                 deferred: Some(&deferred),
                 grouped_prefix: grouped_prefix.as_ref(),
                 portable,
@@ -344,7 +348,7 @@ impl PureCallFamilies {
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
-            parallel_folds: parallel_folds(table, prepared.target),
+            parallel_folds: parallel_folds(table, prepared.host_forks),
             private_outputs: Some(
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table),
             ),

@@ -34,8 +34,6 @@ pub struct SolveTargetProfile {
     tile_register_bytes: u32,
     integer_deployment: SolveIntegerDeployment,
     device_arithmetic: SolveDeviceArithmetic,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min_fork_work: Option<u64>,
 }
 
 /// The only target specialization schema this implementation accepts.
@@ -92,11 +90,6 @@ struct Declaration {
     integer_deployment: SolveIntegerDeployment,
     #[serde(default)]
     device_arithmetic: SolveDeviceArithmetic,
-    /// The least work estimate for which a host target forks the passes of a
-    /// fold proven independent onto threads: below it a fork and join cost
-    /// more than the passes. Absent, the target forks no fold.
-    #[serde(default)]
-    min_fork_work: Option<u64>,
 }
 
 /// The declaration cannot be honored by this specialization implementation.
@@ -145,11 +138,6 @@ impl TryFrom<Declaration> for SolveTargetProfile {
         if local_budget_bytes == 0 {
             return Err(SolveTargetProfileError("local budget must be positive"));
         }
-        if value.min_fork_work == Some(0) {
-            return Err(SolveTargetProfileError(
-                "fork work threshold must be positive",
-            ));
-        }
         // SOLVE-C150. A profile may raise the straight-line operation budget;
         // consumers that do not read it keep the smaller portable bound.
         if value.max_unrolled_passes as usize != MAX_UNROLLED_PASSES
@@ -172,7 +160,6 @@ impl TryFrom<Declaration> for SolveTargetProfile {
             tile_register_bytes: value.tile_register_bytes,
             integer_deployment: value.integer_deployment,
             device_arithmetic: value.device_arithmetic,
-            min_fork_work: value.min_fork_work,
         })
     }
 }
@@ -210,7 +197,6 @@ impl SolveTargetProfile {
             tile_register_bytes: 0,
             integer_deployment: SolveIntegerDeployment::Wide,
             device_arithmetic: SolveDeviceArithmetic::Portable,
-            min_fork_work: None,
         }
     }
 
@@ -227,13 +213,6 @@ impl SolveTargetProfile {
     #[must_use]
     pub const fn device_arithmetic(&self) -> SolveDeviceArithmetic {
         self.device_arithmetic
-    }
-
-    /// The least work estimate for which this host target forks a fold's
-    /// independent passes onto threads; `None` when it forks none.
-    #[must_use]
-    pub const fn min_fork_work(&self) -> Option<u64> {
-        self.min_fork_work
     }
 
     /// The declared straight-line operation budget, never below the portable

@@ -182,11 +182,15 @@ fn validate_standard_solve_export(
 ) -> Result<Option<rumoca_phase_codegen::SolveTemplateRenderer>> {
     let solve = rumoca_sim::lower_solve_package(&result.dae)
         .context("Lower Solve IR for target capability validation")?;
+    let refreshes = has_host_c_refresh(&solve.problem, &solve.pure_calls);
     if builtin_name == Some("c-ode")
-        && (has_host_c_refresh(&solve.problem, &solve.pure_calls)
-            || !solve.problem.initialization.residual().is_empty())
+        && (refreshes || !solve.problem.initialization.residual().is_empty())
     {
-        return validate_host_c_projection(result, manifest, capabilities).map(Some);
+        return validate_host_c_projection(result, manifest, capabilities, HostTarget::C).map(Some);
+    }
+    if builtin_name == Some("rust-ode") && refreshes {
+        return validate_host_c_projection(result, manifest, capabilities, HostTarget::Rust)
+            .map(Some);
     }
     validate_solve_target_capabilities_with_calls(
         &solve.problem,
@@ -278,10 +282,22 @@ fn has_host_c_refresh(
         )
 }
 
+/// The built-in explicit-RHS host target a shared projection is printed
+/// for: each admits the view with its own gate before any file is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostTarget {
+    /// `c-ode`: the shared refresh kernel and the initialization projection.
+    C,
+    /// `rust-ode`: the assignment steps of the shared refresh, with typed
+    /// pure-call owners; no initialization projection.
+    Rust,
+}
+
 fn validate_host_c_projection(
     result: &CompilationResult,
     manifest: &TargetManifest,
     capabilities: &TargetCapabilities,
+    target: HostTarget,
 ) -> Result<rumoca_phase_codegen::SolveTemplateRenderer> {
     let lowered = rumoca_sim::lower_correlated_for_host_export(&result.dae, &Default::default())
         .map_err(|error| anyhow::anyhow!(error.to_string()))
@@ -296,12 +312,14 @@ fn validate_host_c_projection(
             "unsupported-feature:projection-kernel: complete lowering did not retain the required C ODE projection"
         );
     }
-    if initializes {
+    // The Rust target prints no initialization projection, so its own
+    // capability refuses a model that has one.
+    if initializes && target == HostTarget::C {
         capabilities.initialization = Some(true);
     }
     if refreshes && rumoca_phase_codegen::me_refresh_admissible(problem) {
-        // Admitted only with the affine and exact-singleton scope
-        // admit_c_ode_host checks below, before any file is written.
+        // Admitted only with the scope the target's gate checks below
+        // (admit_c_ode_host, admit_rust_ode_host), before any file is written.
         capabilities.residual_equations = Some(true);
     }
     validate_solve_target_capabilities_with_calls(
@@ -315,9 +333,13 @@ fn validate_host_c_projection(
         manifest
             .reads(TargetStage::Dae)
             .then(|| lowered.prepared_dae()),
+        manifest.host_forks.as_ref(),
     )?;
     require_scalar_derivatives(&renderer)?;
-    renderer.admit_c_ode_host()?;
+    match target {
+        HostTarget::C => renderer.admit_c_ode_host()?,
+        HostTarget::Rust => renderer.admit_rust_ode_host()?,
+    }
     Ok(renderer)
 }
 

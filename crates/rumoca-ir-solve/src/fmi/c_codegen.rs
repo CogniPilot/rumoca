@@ -37,6 +37,8 @@ pub struct FmiCCodegenView {
     integer_deployment: crate::SolveIntegerDeployment,
     device_arithmetic: crate::SolveDeviceArithmetic,
     target_profile: Option<crate::SolveTargetProfile>,
+    /// The folds the selected host target forks onto threads, if it declares any.
+    host_forks: Option<crate::SolveHostForks>,
     fixed_step: Option<super::FixedCoSimulationStep>,
     co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
@@ -215,6 +217,7 @@ impl FmiCCodegenView {
             integer_deployment: Default::default(),
             device_arithmetic: Default::default(),
             target_profile: None,
+            host_forks: None,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -254,6 +257,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             integer_deployment: Default::default(),
             device_arithmetic: Default::default(),
             target_profile: None,
+            host_forks: None,
             fixed_step: None,
             co_simulation_accuracy: Default::default(),
             update_order,
@@ -438,6 +442,19 @@ impl FmiCCodegenView {
     /// without a target profile.
     pub const fn local_tensor_bytes(&self) -> u32 {
         self.local_tensor_bytes
+    }
+
+    /// Select the folds this host target forks onto threads (`[host_forks]`).
+    #[must_use]
+    pub const fn with_host_forks(mut self, forks: Option<crate::SolveHostForks>) -> Self {
+        self.host_forks = forks;
+        self
+    }
+
+    /// The folds the selected host target forks onto threads, if any.
+    #[must_use]
+    pub const fn host_forks(&self) -> Option<&crate::SolveHostForks> {
+        self.host_forks.as_ref()
     }
 
     /// Deployment choice declared by the selected target.

@@ -346,9 +346,14 @@ fn compiled_c_warning_reports_only_successful_observations_once() {
 fn formatted_control(level: solve::SolveAssertionLevel) {
     let table = fault_table_at_level(level);
     let problem = observation_problem(&table);
-    let families =
-        PureCallFamilies::for_model(&table, &problem, &solve::SolveArtifacts::default(), true)
-            .unwrap();
+    let families = PureCallFamilies::for_model(
+        &table,
+        &problem,
+        &solve::SolveArtifacts::default(),
+        true,
+        None,
+    )
+    .unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();
     let observations =
         super::super::super::fmi_c_assertions::observations(&problem, &table).unwrap();

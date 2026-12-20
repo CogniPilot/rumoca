@@ -1,5 +1,5 @@
-//! Admission of the explicit-RHS host targets, the built-in C and CasADi ODE
-//! targets.
+//! Admission of the explicit-RHS host targets, the built-in C, Rust and
+//! CasADi ODE targets.
 //!
 //! Every fact compared here is typed and issued where the view is built: the
 //! refresh view's facts (`me_projection::RefreshAdmission`) and the Solve IR
@@ -163,6 +163,74 @@ pub(super) fn c_ode(host: Option<&HostSources>) -> Result<(), CodegenError> {
     Ok(())
 }
 
+/// The built-in Rust ODE target on the shared refresh: one chart without a
+/// state manifold, no initialization projection, no runtime binding update,
+/// and plans of assignment steps only. Its template prints those steps with
+/// the typed pure-call owners; it prints no refresh block, so a block is
+/// refused at its source.
+pub(super) fn rust_ode(host: Option<&HostSources>) -> Result<(), CodegenError> {
+    let host = host.ok_or_else(without_model)?;
+    let Some(refresh) = host.refresh.as_deref() else {
+        return Err(refuse(
+            "unsupported-feature:projection-kernel: the Rust ODE target is admitted only on its \
+             ME refresh view",
+            None,
+        ));
+    };
+    if exact_assignments(&host.model)?.is_none() && !refresh_has_work(refresh) {
+        unprinted_refresh(&host.model)?;
+    }
+    if refresh.init.is_some() {
+        return Err(refuse(
+            "unsupported-feature:initialization: the Rust ODE target prints no initialization \
+             projection",
+            refresh.first_span(),
+        ));
+    }
+    if refresh.state_manifold || refresh.switching {
+        return Err(refuse(
+            "unsupported-feature:projection-kernel: the Rust ODE refresh requires a single chart \
+             without a state manifold",
+            refresh.first_span(),
+        ));
+    }
+    if !refresh.blocks.is_empty() {
+        return Err(refuse(
+            "unsupported-feature:residual_equations: the Rust ODE refresh prints assignment steps \
+             only, not an algebraic block",
+            refresh.block_span(0),
+        ));
+    }
+    let only_assignments = |plan: &super::me_projection::PlanAdmission| {
+        plan.complete.is_none()
+            && plan
+                .steps
+                .iter()
+                .all(|step| matches!(step, StepAdmission::Assignments))
+    };
+    if !refresh.plans.iter().all(only_assignments) {
+        return Err(refuse(
+            "unsupported-feature:residual_equations: the Rust ODE refresh prints assignment steps \
+             only, not a projection step",
+            refresh.first_span(),
+        ));
+    }
+    if !host
+        .model
+        .problem
+        .initialization
+        .update_targets()
+        .is_empty()
+    {
+        return Err(refuse(
+            "unsupported-feature:projection-kernel: the Rust ODE refresh applies no runtime \
+             parameter binding update",
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// The built-in CasADi ODE target: a settled initialization it can replay,
 /// and, for the numeric affine refresh, a single-chart view whose every
 /// projected block, plan step and scalar program it prints.
@@ -319,9 +387,10 @@ mod tests {
     use rumoca_ir_solve as solve;
 
     use super::super::me_projection::{
-        BlockAdmission, CompleteEntry, PlanAdmission, RefreshAdmission, StepAdmission,
+        BlockAdmission, CompleteEntry, InitAdmission, PlanAdmission, RefreshAdmission,
+        StepAdmission,
     };
-    use super::{HostSources, c_ode, casadi, shape, shared_refresh};
+    use super::{HostSources, c_ode, casadi, rust_ode, shape, shared_refresh};
     use crate::errors::CodegenError;
 
     /// A renderer without a complete model issues no facts, and an absent
@@ -329,6 +398,7 @@ mod tests {
     #[test]
     fn hosts_without_typed_sources_refuse() {
         assert!(c_ode(None).is_err());
+        assert!(rust_ode(None).is_err());
         assert!(casadi(None, false).is_err());
         assert!(casadi(None, true).is_err());
     }
@@ -398,6 +468,83 @@ mod tests {
         }
     }
 
+    /// A refresh whose plans are assignment steps only, with no block.
+    fn assigning() -> RefreshAdmission {
+        let assignments = || PlanAdmission {
+            complete: None,
+            steps: vec![StepAdmission::Assignments],
+        };
+        RefreshAdmission {
+            plans: [assignments(), assignments()],
+            ..view(Vec::new())
+        }
+    }
+
+    /// The Rust ODE refresh prints assignment steps only: a view of them is
+    /// admitted, and a block (at its source), a projection step, a second
+    /// chart, a state manifold or an initialization projection is refused.
+    #[test]
+    fn rust_ode_admits_assignment_steps_and_refuses_each_other_fact() {
+        rust_ode(Some(&host(assigning()))).expect("assignment steps are admitted");
+
+        let error = rust_ode(Some(&host(view(vec![affine_block(0)])))).unwrap_err();
+        assert!(
+            error.to_string().contains("not an algebraic block"),
+            "{error}"
+        );
+        assert_eq!(refusal_span(error), Some(block_span(0)));
+
+        let mut projecting = assigning();
+        projecting.plans[0]
+            .steps
+            .push(StepAdmission::ProjectComplete);
+        let error = rust_ode(Some(&host(projecting))).unwrap_err();
+        assert!(
+            error.to_string().contains("not a projection step"),
+            "{error}"
+        );
+
+        let mut staged = assigning();
+        staged.plans[1].complete = Some(Vec::new());
+        let error = rust_ode(Some(&host(staged))).unwrap_err();
+        assert!(
+            error.to_string().contains("not a projection step"),
+            "{error}"
+        );
+
+        for view in [
+            RefreshAdmission {
+                switching: true,
+                ..assigning()
+            },
+            RefreshAdmission {
+                state_manifold: true,
+                ..assigning()
+            },
+        ] {
+            let error = rust_ode(Some(&host(view))).unwrap_err();
+            assert!(error.to_string().contains("single chart"), "{error}");
+        }
+
+        let initializing = RefreshAdmission {
+            init: Some(InitAdmission {
+                settled: false,
+                publishes_parameter: false,
+                publishes_non_state: false,
+                refreshes_delays: false,
+                binding_tangents: false,
+                tangent_blocks: Vec::new(),
+            }),
+            ..assigning()
+        };
+        let error = rust_ode(Some(&host(initializing))).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported-feature:initialization"),
+            "{error}"
+        );
+    }
     /// The numeric CasADi refresh admits a single-chart view whose every
     /// projected block settles explicitly (affine, or an exact singleton with a
     /// checked isolator), and refuses each other fact at its own block.

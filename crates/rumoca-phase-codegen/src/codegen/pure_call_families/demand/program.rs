@@ -636,7 +636,12 @@ impl<'table> Entry<'_, 'table> {
         let Some(work) = self.parallel_fold(body, index, op) else {
             return;
         };
-        view["parallel"] = serde_json::json!({ "work": work });
+        // Where the passes leave their carries, for a target whose registers
+        // are values; a target that forks through frames reads only `work`.
+        view["parallel"] = match body.fork_carries(index) {
+            Ok(carries) => serde_json::json!({ "work": work, "carries": carries }),
+            Err(serial) => serde_json::json!({ "work": work, "serial": serial.to_string() }),
+        };
         if matches!(
             op,
             Op::Fold {
