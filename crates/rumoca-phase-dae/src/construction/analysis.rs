@@ -738,10 +738,80 @@ pub(super) fn analyze_prepared_model(
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Analysis), ToDaeError> {
     let (prepared, bindings) = algorithm_coordinates::prepared_flat(flat, options)?;
+    // `prepared_flat` folds structural call bindings where it evaluates the
+    // bindings itself, before its own shape analysis.
+    let (prepared, bindings) = match bindings {
+        Some(bindings) => (prepared, bindings),
+        None => {
+            let mut bindings = ParameterBindings::evaluate(prepared.as_ref())?;
+            let prepared = fold_structural_call_bindings(prepared, &mut bindings);
+            (prepared, bindings)
+        }
+    };
     let (prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
-    let mut analysis = analyze_with_bindings(prepared.as_ref(), bindings, options)?;
+    let mut analysis = analyze_with_bindings(prepared.as_ref(), Some(bindings), options)?;
     analysis.unevaluated_calls = unevaluated_calls;
     Ok((prepared, analysis))
+}
+
+/// Replace the binding of a structural parameter that calls a function by the
+/// value it has at translation.
+///
+/// A structural parameter (evaluable, or read by a dimension, a for-equation
+/// range or a selection guard; MLS 3.7 §10.1, §18.3) is fixed at its
+/// translation-time value, so its binding is never evaluated at run time.
+/// Keeping a call there would still give the function a run-time call site,
+/// which shape analysis certifies and the function lowering must accept,
+/// though nothing would run it. A size computed by a function whose `while`
+/// loop leaves through `break` (`realFFTsamplePoints`) has no lowering. With
+/// its value as the binding, the call has no site. The parameters the folded
+/// binding read stay structural (they fixed its value), so they are recorded
+/// evaluable here, where the binding that shows it is replaced. A `start` that restates the
+/// binding (flatten writes one for an Integer parameter) is the same value. A
+/// binding whose value is not known here, or has no literal form, stays as
+/// written.
+fn fold_structural_call_bindings<'flat>(
+    mut flat: Cow<'flat, flat::Model>,
+    bindings: &mut ParameterBindings,
+) -> Cow<'flat, flat::Model> {
+    let mut structural =
+        folded_guards::recorded_structural_parameters(flat.as_ref(), &bindings.evaluable);
+    structural.extend(bindings.evaluable.iter().cloned());
+    let folded = flat
+        .variables
+        .iter()
+        .filter(|(name, _)| structural.contains(*name))
+        .filter(|(_, variable)| matches!(variable.variability, Variability::Parameter(_)))
+        .filter_map(|(name, variable)| {
+            let binding = variable.binding.as_ref()?;
+            if !structured_templates::contains_call(binding) {
+                return None;
+            }
+            let span = binding.span().unwrap_or(variable.source_span);
+            let value = bindings.constants.instance_value(variable.instance_id)?;
+            Some((name.clone(), value.to_expression(span)?))
+        })
+        .collect::<Vec<_>>();
+    let read = folded_guards::binding_closure(
+        flat.as_ref(),
+        &bindings.evaluable,
+        folded.iter().map(|(name, _)| name.clone()),
+    );
+    bindings.evaluable.extend(read);
+    for (name, value) in folded {
+        if let Some(variable) = flat.to_mut().variables.get_mut(&name) {
+            if variable.start.as_ref().is_some_and(|start| {
+                variable
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| start.semantically_eq_ignoring_spans(binding))
+            }) {
+                variable.start = Some(value.clone());
+            }
+            variable.binding = Some(value);
+        }
+    }
+    flat
 }
 
 #[cfg(test)]

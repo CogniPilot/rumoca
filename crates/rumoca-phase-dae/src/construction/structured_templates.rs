@@ -162,7 +162,7 @@ fn checked_calls(
         .all(|child| checked_calls(child, flat, shapes, values, effects))
 }
 
-fn contains_call(expression: &Expression) -> bool {
+pub(super) fn contains_call(expression: &Expression) -> bool {
     matches!(expression, Expression::FunctionCall { .. })
         || expression_children(expression)
             .into_iter()

@@ -7,6 +7,10 @@
 //!   spelling of the call.
 //! - The function body begins with an `assert` on its inputs. An assertion
 //!   that holds lets the evaluation continue; one that fails declines it.
+//! - The size parameter is structural (MLS 3.7 §10.1, §18.3), so its binding
+//!   is its translation-time value and the function gets no run-time call
+//!   site. Its `while` loop, left by `break`, has no translation-time bound
+//!   and could not be lowered for one.
 
 use rumoca::Compiler;
 
@@ -22,6 +26,19 @@ package Sized
       assert(f_resolution > 0, "f_resolution > 0 required");
       ns := 2*integer(ceil(f_max*factor/f_resolution));
     end samples;
+    function evenRound "As realFFTsamplePoints: search up to the next multiple of 4"
+      input Real f_max;
+      input Real f_resolution;
+      output Integer ns;
+    algorithm
+      ns := 2*integer(ceil(f_max/f_resolution));
+      while true loop
+        if mod(ns, 4) == 0 then
+          break;
+        end if;
+        ns := ns + 2;
+      end while;
+    end evenRound;
   end Functions;
   package Examples
     model RelativeName
@@ -36,6 +53,14 @@ package Sized
     equation
       x = fill(1.0, ns);
     end FailedAssertion;
+    model TunableArguments
+      parameter Real f_max = 4.2;
+      parameter Integer ns = Functions.evenRound(f_max, 0.2);
+      final parameter Integer half = div(ns, 2);
+      Real x[half];
+    equation
+      x = fill(f_max, half);
+    end TunableArguments;
   end Examples;
 end Sized;
 "#;
@@ -63,4 +88,20 @@ fn a_size_whose_function_assertion_fails_is_not_evaluated() {
     let error = compile("Sized.Examples.FailedAssertion")
         .expect_err("a failed assertion leaves the size unevaluated");
     assert!(error.contains("ET004"), "unexpected error: {error}");
+}
+
+#[test]
+fn a_size_from_a_function_with_an_unbounded_loop_needs_no_run_time_call() {
+    let compiled = compile("Sized.Examples.TunableArguments").expect("TunableArguments compiles");
+    let (half_size, structural) = compiled.dae.inspect(|view| {
+        let scalars = |name: &str| {
+            view.variables()
+                .find(|(_, variable)| variable.name().as_str() == name)
+                .map(|(_, variable)| (variable.scalar_count(), variable.is_evaluable()))
+        };
+        (scalars("x"), scalars("ns"))
+    });
+    // 2*ceil(4.2/0.2) = 44 is a multiple of 4; half of it sizes x.
+    assert_eq!(half_size.map(|(count, _)| count), Some(22));
+    assert_eq!(structural.map(|(_, evaluable)| evaluable), Some(true));
 }

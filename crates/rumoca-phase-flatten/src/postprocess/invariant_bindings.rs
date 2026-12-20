@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
-    ArrayConstructor, BuiltinFunction, Expression, ExpressionVisitor, FallibleExpressionRewriter,
-    Function, InstanceId, Literal, Reference, Span, Subscript, Variability,
+    BuiltinFunction, Expression, ExpressionVisitor, FallibleExpressionRewriter, Function,
+    InstanceId, Literal, Reference, Span, Subscript, Variability,
 };
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
 use rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals;
@@ -46,7 +46,7 @@ pub(crate) fn fold_invariant_bindings(
         let Some(span) = binding.span() else {
             continue;
         };
-        let folded = value_expression(value, span);
+        let folded = value.to_expression(span);
         // A start value that restates the binding is the same value.
         if variable
             .start
@@ -217,30 +217,6 @@ fn is_foldable(value: &Value, scalar: bool) -> bool {
     }
 }
 
-fn value_expression(value: &Value, span: Span) -> Option<Expression> {
-    let literal = match value {
-        Value::Real(value) => Literal::Real(*value),
-        Value::Integer(value) => Literal::Integer(*value),
-        Value::Bool(value) => Literal::Boolean(*value),
-        Value::String(value) => Literal::String(value.clone()),
-        Value::Array(elements) => {
-            return Some(Expression::Array {
-                elements: elements
-                    .iter()
-                    .map(|element| value_expression(element, span))
-                    .collect::<Option<_>>()?,
-                kind: ArrayConstructor::Array,
-                span,
-            });
-        }
-        Value::Enum(..) | Value::Record(_) => return None,
-    };
-    Some(Expression::Literal {
-        value: literal,
-        span,
-    })
-}
-
 /// Whether an expression reads a String literal or a String variable.
 struct StringReads<'e, 'a> {
     evaluator: &'e BindingEvaluator<'a>,
@@ -298,7 +274,7 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
             return Err(());
         }
         let value = self.reference_value(id, subscripts).ok_or(())?;
-        value_expression(&value, span).ok_or(())
+        value.to_expression(span).ok_or(())
     }
 }
 
