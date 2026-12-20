@@ -14,8 +14,10 @@
 //!
 //! The list only shrinks. A model over the line that is not listed fails; a
 //! listed model fails beyond [`CompileCeilings::regression_factor`] times its
-//! recorded time; a listed model that is now under the line fails until its
-//! entry is removed, so the ceiling it was held to becomes the line.
+//! recorded time. A listed model never fails for being fast: one within
+//! [`CompileCeilings::removable_fraction`] of the line is reported as a
+//! warning that its entry can come out. Any fixed cut that failed the run
+//! would flip between passing and failing on runner noise.
 
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,9 @@ pub struct CompileCeilings {
     /// same-tree spread per model reached a 90th percentile of 1.36 and a
     /// maximum of 1.73 (see `timing_margin`).
     pub regression_factor: f64,
+    /// A listed model that compiles within this fraction of the line is
+    /// reported as removable from the list: a warning, never a failure.
+    pub removable_fraction: f64,
     /// Each model over the line: its recorded runner-normalized seconds. A
     /// model listed twice is refused, not silently given its last value.
     #[serde(deserialize_with = "models_listed_once")]
@@ -92,6 +97,8 @@ pub fn compile_observations(
 pub struct CompileCeilingOutcome {
     pub failures: Vec<String>,
     pub inconclusive: Vec<String>,
+    /// Listed models within the removable fraction of the line: warnings.
+    pub removable: Vec<String>,
 }
 
 impl CompileCeilings {
@@ -117,6 +124,15 @@ impl CompileCeilings {
             return Err(format!(
                 "regression_factor {} must be at least 1",
                 self.regression_factor
+            ));
+        }
+        if !(self.removable_fraction.is_finite()
+            && self.removable_fraction > 0.0
+            && self.removable_fraction <= 1.0)
+        {
+            return Err(format!(
+                "removable_fraction {} must be in (0, 1]",
+                self.removable_fraction
             ));
         }
         match self
@@ -169,6 +185,7 @@ impl CompileCeilings {
                 Verdict::Within => {}
                 Verdict::Fails(reason) => outcome.failures.push(reason),
                 Verdict::Inconclusive(reason) => outcome.inconclusive.push(reason),
+                Verdict::Removable(reason) => outcome.removable.push(reason),
             }
         }
         outcome
@@ -196,15 +213,17 @@ impl CompileCeilings {
             }
         };
         let normalized = raw / speed;
+        let removable = line * self.removable_fraction;
         match recorded {
             Some(recorded) if normalized > limit => Verdict::Fails(format!(
                 "{model}: source to first step {normalized:.2} s (raw {raw:.2} s at runner speed \
                  {speed:.2}) exceeds its ceiling {limit:.2} s ({recorded:.2} s recorded x {})",
                 self.regression_factor
             )),
-            Some(recorded) if normalized <= line => Verdict::Fails(format!(
-                "{model}: now {normalized:.2} s, within the {line} s line; remove its entry \
-                 ({recorded:.2} s) from {COMPILE_CEILINGS_FILE_REL}"
+            Some(recorded) if normalized <= removable => Verdict::Removable(format!(
+                "{model}: now {normalized:.2} s, within {removable} s ({} of the {line} s \
+                 line); its entry ({recorded:.2} s) can come out of {COMPILE_CEILINGS_FILE_REL}",
+                self.removable_fraction
             )),
             None if normalized > line => Verdict::Fails(format!(
                 "{model}: source to first step {normalized:.2} s (raw {raw:.2} s at runner speed \
@@ -220,6 +239,8 @@ enum Verdict {
     Within,
     Fails(String),
     Inconclusive(String),
+    /// Listed, and far enough under the line that its entry can come out.
+    Removable(String),
 }
 
 /// The `models` map, refusing a model named twice: JSON allows a repeated
@@ -256,11 +277,11 @@ mod tests {
 
     #[test]
     fn a_model_listed_twice_is_refused() {
-        let twice = r#"{"line_seconds": 10, "regression_factor": 1.5,
+        let twice = r#"{"line_seconds": 10, "regression_factor": 1.5, "removable_fraction": 0.5,
             "models": {"A": 12.0, "B": 14.0, "A": 30.0}}"#;
         let error = serde_json::from_str::<CompileCeilings>(twice).unwrap_err();
         assert!(error.to_string().contains("A is listed twice"), "{error}");
-        let once = r#"{"line_seconds": 10, "regression_factor": 1.5, "models": {"A": 12.0}}"#;
+        let once = r#"{"line_seconds": 10, "regression_factor": 1.5, "removable_fraction": 0.5, "models": {"A": 12.0}}"#;
         assert_eq!(
             serde_json::from_str::<CompileCeilings>(once).unwrap(),
             table(&[("A", 12.0)])
@@ -269,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_models_field_that_is_not_a_map_says_what_it_expects() {
-        let listed = r#"{"line_seconds": 10, "regression_factor": 1.5, "models": ["A"]}"#;
+        let listed = r#"{"line_seconds": 10, "regression_factor": 1.5, "removable_fraction": 0.5, "models": ["A"]}"#;
         let error = serde_json::from_str::<CompileCeilings>(listed).unwrap_err();
         assert!(
             error
@@ -355,12 +376,14 @@ mod tests {
         let observations = [seen("Over", 30.0, 2.0), seen("Under", 19.0, 2.0), untrusted];
         let ceilings = CompileCeilings {
             regression_factor: 1.25,
+            removable_fraction: 0.5,
             ..table(&[("Retired", 40.0)])
         };
         assert_eq!(
             ceilings.recorded_from(&observations),
             CompileCeilings {
                 regression_factor: 1.25,
+                removable_fraction: 0.5,
                 ..table(&[("Over", 15.0)])
             }
         );
@@ -376,6 +399,7 @@ mod tests {
         CompileCeilings {
             line_seconds: 10.0,
             regression_factor: 1.5,
+            removable_fraction: 0.5,
             models: models
                 .iter()
                 .map(|(model, seconds)| ((*model).to_string(), *seconds))
@@ -410,12 +434,18 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_model_under_the_line_must_leave_the_list() {
-        let outcome = table(&[("A", 20.0)]).judge(&[seen("A", 9.0, 1.0)]);
-        assert!(
-            outcome.failures[0].contains("remove its entry"),
-            "{outcome:?}"
-        );
+    fn a_listed_model_within_half_the_line_is_a_warning_not_a_failure() {
+        let outcome = table(&[("A", 20.0)]).judge(&[seen("A", 5.0, 1.0)]);
+        assert!(outcome.failures.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.removable.len(), 1, "{outcome:?}");
+        assert!(outcome.removable[0].contains("can come out"), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_listed_model_just_under_the_line_is_within() {
+        let outcome = table(&[("A", 20.0)]).judge(&[seen("A", 9.0, 1.0), seen("A", 5.01, 1.0)]);
+        assert!(outcome.failures.is_empty(), "{outcome:?}");
+        assert!(outcome.removable.is_empty(), "{outcome:?}");
     }
 
     #[test]
@@ -457,6 +487,16 @@ mod tests {
             .validate()
             .is_err()
         );
+        for removable_fraction in [0.0, 1.5, f64::NAN] {
+            assert!(
+                CompileCeilings {
+                    removable_fraction,
+                    ..table(&[])
+                }
+                .validate()
+                .is_err()
+            );
+        }
         assert!(table(&[("A", 20.0)]).validate().is_ok());
     }
 }

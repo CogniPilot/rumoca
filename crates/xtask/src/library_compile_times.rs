@@ -139,6 +139,9 @@ pub(crate) fn run(args: LibraryCompileTimesArgs, root: &Path) -> Result<()> {
     let observations = observations(&rows);
     let mut outcome = table.judge(&observations);
     outcome.failures.extend(stale);
+    for removable in &outcome.removable {
+        println!("warning: {removable}");
+    }
     let failed: Vec<&Row> = rows
         .iter()
         .filter(|row| matches!(row.timing, Timing::Failed { .. }))
@@ -386,6 +389,7 @@ mod tests {
         CompileCeilings {
             line_seconds: 10.0,
             regression_factor: 1.5,
+            removable_fraction: 0.5,
             models: [("Rumoca.Listed".to_string(), 20.0)].into_iter().collect(),
         }
     }
@@ -503,7 +507,7 @@ esac
         std::fs::create_dir_all(table.parent().unwrap()).unwrap();
         std::fs::write(
             &table,
-            r#"{"line_seconds": 0.5, "regression_factor": 1.5, "models": {"Rumoca.Gone": 0.6}}"#,
+            r#"{"line_seconds": 0.5, "regression_factor": 1.5, "removable_fraction": 0.5, "models": {"Rumoca.Gone": 0.6}}"#,
         )
         .unwrap();
         let report = dir.path().join("report.json");

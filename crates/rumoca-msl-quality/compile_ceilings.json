@@ -1,6 +1,7 @@
 {
   "line_seconds": 10.0,
   "regression_factor": 1.5,
+  "removable_fraction": 0.5,
   "models": {
     "Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine": 15.6,
     "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkFourBitBinaryAdder": 17.2,

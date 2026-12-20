@@ -48,5 +48,8 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
     for line in &outcome.inconclusive {
         println!("MSL compile ceiling inconclusive: {line}");
     }
+    for line in &outcome.removable {
+        println!("MSL compile ceiling warning: {line}");
+    }
     Ok(outcome.failures)
 }

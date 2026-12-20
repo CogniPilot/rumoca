@@ -136,7 +136,7 @@ mod tests {
         );
         write(
             &dir.join(COMPILE_CEILINGS_FILE_REL),
-            &json!({ "line_seconds": 10.0, "regression_factor": 1.5,
+            &json!({ "line_seconds": 10.0, "regression_factor": 1.5, "removable_fraction": 0.5,
                      "models": { "Retired": 40.0 } }),
         );
         args
@@ -150,6 +150,7 @@ mod tests {
         let expected = CompileCeilings {
             line_seconds: 10.0,
             regression_factor: 1.5,
+            removable_fraction: 0.5,
             models: [("Slow".to_string(), 18.0)].into_iter().collect(),
         };
         assert_eq!(recorded, expected);
