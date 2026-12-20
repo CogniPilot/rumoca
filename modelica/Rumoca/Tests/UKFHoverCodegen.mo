@@ -47,15 +47,15 @@ algorithm
         Estimation.StrapdownINS.UKF.State(positionWorldEnu_m=previous.positionWorldEnu_m,velocityWorldEnu_m_s=previous.velocityWorldEnu_m_s,
           quaternionWorldBody=previous.quaternionWorldBody,gyroscopeBiasBodyFlu_rad_s=previous.gyroscopeBiasBodyFlu_rad_s,
           accelerometerBiasBodyFlu_m_s2=previous.accelerometerBiasBodyFlu_m_s2,covariance=previous.covariance),
-        imu,{0.0,0.0,-9.81},Estimation.StrapdownINS.ProcessNoise(gyroscope_rad2_s=identity(3)*1e-4,
-          accelerometer_m2_s3=identity(3)*0.03,gyroscopeBias_rad2_s3=identity(3)*1e-10,
-          accelerometerBias_m2_s5=identity(3)*1e-6));
+        imu,{0.0,0.0,-9.81},Estimation.StrapdownINS.ProcessNoise(gyroscopeRoot_rad_s0p5=identity(3) * sqrt(1e-4),
+          accelerometerRoot_m_s1p5=identity(3) * sqrt(0.03),gyroscopeBiasRoot_rad_s1p5=identity(3) * sqrt(1e-10),
+          accelerometerBiasRoot_m_s2p5=identity(3) * sqrt(1e-6)));
     else
       (state,success) := Estimation.StrapdownINS.UKF.predict(
         previous, zeros(3), {0.0,0.0,9.81}, {0.0,0.0,-9.81}, 0.01,
-        Estimation.StrapdownINS.ProcessNoise(gyroscope_rad2_s=identity(3)*1e-4,
-          accelerometer_m2_s3=identity(3)*0.03,gyroscopeBias_rad2_s3=identity(3)*1e-10,
-          accelerometerBias_m2_s5=identity(3)*1e-6));
+        Estimation.StrapdownINS.ProcessNoise(gyroscopeRoot_rad_s0p5=identity(3) * sqrt(1e-4),
+          accelerometerRoot_m_s1p5=identity(3) * sqrt(0.03),gyroscopeBiasRoot_rad_s1p5=identity(3) * sqrt(1e-10),
+          accelerometerBiasRoot_m_s2p5=identity(3) * sqrt(1e-6)));
     end if;
     position := state.positionWorldEnu_m;
     velocity := state.velocityWorldEnu_m_s;
