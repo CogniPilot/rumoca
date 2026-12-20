@@ -127,6 +127,47 @@ end Delayed;";
     }
 }
 
+/// When every clock starts after the first `DoStep`, the block counts the
+/// start delay itself only if no work runs outside a `when`: such work runs
+/// on every `DoStep`, the delayed ones included.
+#[test]
+fn a_fully_delayed_block_without_unclocked_work_counts_its_start() {
+    let source = "model Delayed
+  discrete Real y(start=0);
+equation
+  when sample(0.1, 0.1) then y = pre(y) + 1; end when;
+end Delayed;";
+    let compiled = rumoca::Compiler::new()
+        .model("Delayed")
+        .compile_str(source, "Delayed.mo")
+        .expect("delayed periodic model compiles");
+    let package = lower_to_algorithm_code(
+        &GalecInput::new(&compiled.dae, "Delayed"),
+        &GalecOptions::default(),
+    )
+    .expect("a delayed block with no unclocked work is admitted");
+    let mut evaluator = Evaluator::new(package.checked_block(), IntegerDomain::signed_32())
+        .expect("checked GALEC evaluator");
+    evaluator.startup().expect("Startup");
+    evaluator.recalibrate().expect("Recalibrate");
+    for call in 1..=4_i64 {
+        evaluator.do_step().expect("DoStep");
+        assert_eq!(
+            evaluator.state("y").unwrap(),
+            &Value::Real((call - 1) as f64),
+            "`y` after DoStep call {call}"
+        );
+    }
+}
+
+#[test]
+fn a_fully_delayed_block_with_unclocked_work_stays_refused() {
+    rejected_periodic_real(
+        "model Refused discrete Real y(start=0); output Integer k; equation k = integer(y) + 1; when sample(0.1,0.1) then y=pre(y)+1; end when; end Refused;",
+        "clock-phase",
+    );
+}
+
 #[test]
 fn periodic_real_shifted_event_stays_refused() {
     rejected_periodic_real(

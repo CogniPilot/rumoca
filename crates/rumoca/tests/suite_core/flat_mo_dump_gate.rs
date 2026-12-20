@@ -38,6 +38,36 @@ algorithm
 end Counter;
 ";
 
+/// `Counter` whose `when` clause also assigns array elements, asserts, and
+/// branches into a multi-output call.
+const SAMPLED_FORMS: &str = "model Counter
+  function split
+    input Real u;
+    output Real a;
+    output Real b;
+  algorithm
+    a := u;
+    b := 2 * u;
+  end split;
+  Integer n(start = 0);
+  Real v[2](each start = 0);
+  Real a(start = 0);
+  Real b(start = 0);
+equation
+  when sample(0, 0.1) then
+    n = pre(n) + 1;
+    v[1] = pre(v[1]) + 1;
+    v[2] = pre(v[2]) + pre(n);
+    assert(pre(n) < 100, \"the counter stays small\");
+    if pre(n) > 3 then
+      (a, b) = split(pre(n));
+    else
+      (a, b) = split(-pre(n));
+    end if;
+  end when;
+end Counter;
+";
+
 /// `rumoca compile Counter.mo --model Counter --emit <emit>` on `source`.
 fn dump(source: &str, emit: &str) -> std::process::Output {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -105,6 +135,30 @@ fn a_flat_modelica_dump_prints_a_when_clause_that_round_trips() {
         "the counter advances past the algorithm's branch: {:?}",
         data[n]
     );
+}
+
+/// Every source form a `when` clause holds prints as written: an element
+/// assignment, an assertion, an if-equation and a multi-output call. The
+/// printed model simulates bit for bit like its source.
+#[test]
+fn a_flat_modelica_dump_prints_every_when_equation_form() {
+    let output = dump(SAMPLED_FORMS, "flat-mo");
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    for form in ["assert(", "end if;", "(a, b) = "] {
+        assert!(
+            printed.contains(form),
+            "the dump prints `{form}`:\n{printed}"
+        );
+    }
+    let (names, times, data) = simulate(SAMPLED_FORMS, "the source");
+    let (printed_names, printed_times, printed_data) = simulate(&printed, "the printed model");
+    assert_eq!(printed_names, names);
+    assert_eq!(bits(&printed_times), bits(&times), "event and output times");
+    for ((name, trace), printed_trace) in names.iter().zip(&data).zip(&printed_data) {
+        assert_eq!(bits(printed_trace), bits(trace), "trace of {name}");
+    }
 }
 
 /// The DAE dump is held to the dae-modelica target's gate: its template does
