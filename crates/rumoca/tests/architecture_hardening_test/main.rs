@@ -22,6 +22,7 @@ mod solve_plan_port;
 mod solver_backend_boundary;
 mod source_comment_hygiene;
 mod string_hashing;
+mod test_target_reachability;
 mod totality_debt;
 mod xtask_leaf_dependencies;
 
