@@ -19,13 +19,16 @@
 //! an overlap between the loop and those accesses, and reloads and stores
 //! values it would keep in machine registers.
 
+use std::collections::BTreeSet;
+
 use super::*;
-use crate::tangent_lanes::operands::{destination, visit_operands};
+use crate::tangent_lanes::operands::{Operand, destination, visit_operands};
 use crate::workspace_ranges::{WorkspaceLifetime, check_ranges};
 
 /// The checked lifetimes of contiguous scalar-program register chunks.
 pub struct RegisterPackingRequest<'a> {
     program: &'a [LinearOp],
+    omitted: Omitted,
     chunks: Chunks,
     lifetimes: Vec<WorkspaceLifetime>,
 }
@@ -34,14 +37,44 @@ impl<'a> RegisterPackingRequest<'a> {
     /// A stream with nested programs, folds or random streams is outside the
     /// register operand inventory this request can relocate.
     pub fn new(program: &'a [LinearOp]) -> Option<Self> {
+        Self::owning(program, Omitted::default())
+    }
+
+    /// The registers of `program` as a renderer emits it that passes each
+    /// of `passed` (`passed_pure_call_inputs`) where its values already are
+    /// and does not emit the operation that defines it. Neither that
+    /// operation nor that call operand owns a register: both keep the
+    /// registers they were issued, which such a renderer never names.
+    /// `None` also when an entry names no input of a pure call.
+    pub fn passing(program: &'a [LinearOp], passed: &[PassedCallInput]) -> Option<Self> {
+        let mut omitted = Omitted::default();
+        for input in passed {
+            let inputs = match program.get(input.call)? {
+                LinearOp::PureCall { input_starts, .. }
+                | LinearOp::PureCallDirectional { input_starts, .. }
+                | LinearOp::PureCallObservation { input_starts, .. } => input_starts.len(),
+                _ => return None,
+            };
+            if input.input >= inputs || input.defined_by >= input.call {
+                return None;
+            }
+            omitted.operations.insert(input.defined_by);
+            omitted.operands.insert((input.call, input.input));
+        }
+        Self::owning(program, omitted)
+    }
+
+    fn owning(program: &'a [LinearOp], omitted: Omitted) -> Option<Self> {
         let touches = program
             .iter()
-            .map(register_spans)
+            .enumerate()
+            .map(|(index, op)| register_spans(&omitted, index, op))
             .collect::<Option<Vec<_>>>()?;
         let chunks = Chunks::merge(touches.iter().flatten().copied());
         let lifetimes = chunks.lifetimes(&touches)?;
         Some(Self {
             program,
+            omitted,
             chunks,
             lifetimes,
         })
@@ -51,11 +84,17 @@ impl<'a> RegisterPackingRequest<'a> {
         &self.lifetimes
     }
 
+    /// One past the highest register an owned operand names as issued: the
+    /// register file the program needs unpacked.
+    pub fn issued_extent(&self) -> usize {
+        self.chunks.ends.last().copied().unwrap_or(0)
+    }
+
     /// Relocate only a complete placement which fits and narrows the program.
     /// Every other operation field and the execution order stay the same.
     pub fn check(&self, bases: &[usize], extent: usize) -> Option<Vec<LinearOp>> {
         check_ranges(&self.lifetimes, bases, extent)?;
-        if extent >= *self.chunks.ends.last()? {
+        if extent >= self.issued_extent() {
             return None;
         }
         let relocate = |register: &mut Reg| {
@@ -66,37 +105,92 @@ impl<'a> RegisterPackingRequest<'a> {
             }
         };
         let mut packed = self.program.to_vec();
-        for op in &mut packed {
-            visit_operands(op, &mut |register, _| relocate(register));
-            if let Some(register) = destination(op) {
-                relocate(register);
-            }
+        for (index, op) in packed.iter_mut().enumerate() {
+            visit_owned(&self.omitted, index, op, &mut |register, _| {
+                relocate(register)
+            });
         }
         Some(packed)
     }
 }
 
-/// The register ranges `[start, end)` `op` reads and writes, or `None` when
-/// they are not enumerable, overflow, or are empty: an empty range covers no
-/// register, so its start belongs to no chunk.
-fn register_spans(op: &LinearOp) -> Option<Vec<(usize, usize)>> {
+/// The operations a renderer does not emit and the call operands, as
+/// (call, input), it does not read from registers.
+#[derive(Default)]
+struct Omitted {
+    operations: BTreeSet<usize>,
+    operands: BTreeSet<(usize, usize)>,
+}
+
+/// Visit every register range `op`, at `index`, owns: its operands, then
+/// its destination with the registers it writes. `false` when they are not
+/// enumerable.
+fn visit_owned(
+    omitted: &Omitted,
+    index: usize,
+    op: &mut LinearOp,
+    visit: &mut impl FnMut(&mut Reg, Operand),
+) -> bool {
+    if omitted.operations.contains(&index) {
+        return true;
+    }
+    let count = op.dst_register_count();
+    let mut ordinal = 0;
+    let mut operand = |register: &mut Reg, shape: Operand| {
+        if !omitted.operands.contains(&(index, ordinal)) {
+            visit(register, shape);
+        }
+        ordinal += 1;
+    };
+    let (enumerated, dst) = match op {
+        // An observation reads its inputs as a pure call does and writes
+        // one register per assertion predicate.
+        LinearOp::PureCallObservation {
+            dst_start,
+            input_starts,
+            site,
+        } => {
+            for (start, ty) in input_starts.iter_mut().zip(site.value_site().inputs()) {
+                operand(start, range(ty.scalar_count() as usize));
+            }
+            (true, Some(dst_start))
+        }
+        _ => {
+            let enumerated = visit_operands(op, &mut operand);
+            (enumerated, destination(op))
+        }
+    };
+    if let Some(dst) = dst {
+        visit(dst, range(count));
+    }
+    enumerated
+}
+
+const fn range(count: usize) -> Operand {
+    Operand::Strided {
+        count,
+        stride: 1,
+        lanes: 1,
+    }
+}
+
+/// The register ranges `[start, end)` `op` owns, or `None` when they are not
+/// enumerable, overflow, or are empty: an empty range covers no register,
+/// so its start belongs to no chunk.
+fn register_spans(omitted: &Omitted, index: usize, op: &LinearOp) -> Option<Vec<(usize, usize)>> {
     let mut op = op.clone();
     let mut spans = Vec::new();
     let mut valid = true;
-    let enumerated = visit_operands(&mut op, &mut |register, operand| match operand
-        .span()
-        .and_then(|len| span(*register, len))
-    {
-        Some(Some(range)) => spans.push(range),
-        Some(None) | None => valid = false,
-    });
-    if !enumerated || !valid {
-        return None;
-    }
-    if let Some(&mut start) = destination(&mut op) {
-        spans.push(span(start, op.dst_register_count())??);
-    }
-    Some(spans)
+    let enumerated = visit_owned(
+        omitted,
+        index,
+        &mut op,
+        &mut |register, operand| match operand.span().and_then(|len| span(*register, len)) {
+            Some(Some(range)) => spans.push(range),
+            Some(None) | None => valid = false,
+        },
+    );
+    (enumerated && valid).then_some(spans)
 }
 
 /// `[start, start + len)`, `None` inside when empty, or `None` on overflow.

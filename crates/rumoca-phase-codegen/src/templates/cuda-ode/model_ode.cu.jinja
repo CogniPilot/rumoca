@@ -268,13 +268,25 @@ typedef unsigned long long uint64_t;
 {%- if has_functions and lane_functions.real_bits == 32 %}
 {{ real_extremum_prelude("cuda-f32", true) }}
 {%- endif %}
+// The lane of the calling thread. Override with -D for another launch shape.
+#ifndef RUMOCA_LANE_INDEX
+#define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
+#endif
 {%- if has_functions %}
 // Typed pure functions the lane programs call (bodies with data-dependent
-// loops, which cannot be inlined into the scalar rows).
+// loops, which cannot be inlined into the scalar rows). Their arrays live in
+// the lanes' typed workspace: allocate {{ (model_name | default("model") | sanitize) | upper }}_TYPED_WORKSPACE_BYTES bytes per
+// lane in device memory and pass the base to
+// `{{ model_name | default("model") | sanitize }}_typed_workspace_attach` once, before any other kernel.
 // The shared projection kernel below carries its own bit-cast helper.
 #define rumoca_real64 rumoca_lane_real64
-{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_", lane_functions.real_bits) }}
+{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_", lane_functions.workspace, lane_functions.real_bits) }}
 #undef rumoca_real64
+#define {{ (model_name | default("model") | sanitize) | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_functions.workspace.lane_bytes }})
+extern "C" __global__ void {{ model_name | default("model") | sanitize }}_typed_workspace_attach(void *base)
+{
+    {{ model_name | default("model") | sanitize }}_pure_typed_workspace = (unsigned char *)base;
+}
 {%- endif %}
 {%- set name = model_name | default("model") | sanitize %}
 {%- set NAME = name | upper %}
@@ -382,10 +394,6 @@ extern "C" size_t {{ name }}_lane_report(const void *status, void (*sink)(void *
 }
 #endif
 {%- endif %}
-// The lane of the calling thread. Override with -D for another launch shape.
-#ifndef RUMOCA_LANE_INDEX
-#define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
-#endif
 __device__ ModelInstance *{{ name }}_lane_instances;
 
 // Attach the lane instances (host-allocated device memory) and start each

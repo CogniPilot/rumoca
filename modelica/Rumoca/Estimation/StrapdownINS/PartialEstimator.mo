@@ -19,10 +19,10 @@ partial block PartialEstimator
       accelerometerBias_m2_s4=fill(1.0e-2, 3));
   parameter Estimation.StrapdownINS.ProcessNoise processNoise =
     Estimation.StrapdownINS.ProcessNoise(
-      gyroscope_rad2_s=identity(3) * 1.0e-5,
-      accelerometer_m2_s3=identity(3) * 1.0e-3,
-      gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
-      accelerometerBias_m2_s5=identity(3) * 1.0e-6);
+      gyroscopeRoot_rad_s0p5=identity(3) * sqrt(1.0e-5),
+      accelerometerRoot_m_s1p5=identity(3) * sqrt(1.0e-3),
+      gyroscopeBiasRoot_rad_s1p5=identity(3) * sqrt(1.0e-8),
+      accelerometerBiasRoot_m_s2p5=identity(3) * sqrt(1.0e-6));
   parameter Real opticalFlowGroundNormalWorldEnu[3] = {0.0, 0.0, 1.0}
     "Unit normal of the locally planar surface observed by the nadir camera";
   parameter Real opticalFlowGroundPlaneOffset_m = 0.0

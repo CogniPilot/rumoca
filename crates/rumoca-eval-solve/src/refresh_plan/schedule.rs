@@ -171,13 +171,16 @@ fn exact_fused_rows(
     if block.rows.len() < 2 || block.rows.len() != block.y_indices.len() {
         return None;
     }
-    let selected = block
+    let mut selected = block
         .rows
         .iter()
         .copied()
         .zip(block.y_indices.iter().copied())
         .map(|pair| exact_rows.get(&pair).copied())
         .collect::<Option<Vec<_>>>()?;
+    // Block order is the BLT matching's, not the program's: put the rows in
+    // output order; the strict check below still refuses a repeated output.
+    selected.sort_unstable_by_key(|&index| rows[index].output_offset());
     let first = &rows[selected[0]];
     let is_static = static_targets.contains(&first.target_index());
     let is_direct_source_order = selected.iter().map(|&index| &rows[index]).all(|row| {
@@ -287,6 +290,41 @@ mod tests {
             })
         })
         .unwrap();
+        assert!(matches!(
+            project.as_slice(),
+            [RefreshStage::ProjectionBlock { .. }]
+        ));
+    }
+
+    #[test]
+    fn fused_block_listed_out_of_output_order_assigns_in_output_order() {
+        let block = |rows: Vec<usize>, y_indices: Vec<usize>| solve::AlgebraicProjectionPlan {
+            blocks: vec![solve::AlgebraicProjectionBlock {
+                rows,
+                y_indices,
+                tearing: None,
+                alternate_charts: Vec::new(),
+            }]
+            .into(),
+        };
+        let static_rows = RefreshRowSelection::default();
+        let no_inputs = |_: &AlgebraicRefreshRow, _: &BTreeMap<usize, usize>| Some(Vec::new());
+        // The matching lists the call's second output first.
+        let rows = [exact_row_at(0, 0, 0, 0), exact_row_at(1, 1, 0, 1)];
+        let permuted = block(vec![1, 0], vec![1, 0]);
+        let assign =
+            build_refresh_stages(&permuted, &[0], &rows, &static_rows, false, no_inputs).unwrap();
+        assert!(matches!(
+            assign.as_slice(),
+            [RefreshStage::ExactAssignments { dynamic_rows, .. }]
+                if dynamic_rows.indices() == [0, 1]
+        ));
+
+        // Two rows claiming one output are not a call's distinct outputs.
+        let repeated = [exact_row_at(0, 0, 0, 0), exact_row_at(1, 1, 0, 0)];
+        let project =
+            build_refresh_stages(&permuted, &[0], &repeated, &static_rows, false, no_inputs)
+                .unwrap();
         assert!(matches!(
             project.as_slice(),
             [RefreshStage::ProjectionBlock { .. }]

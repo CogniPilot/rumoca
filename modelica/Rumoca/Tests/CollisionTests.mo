@@ -94,20 +94,35 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       constant Real square[4, 3] = [-1, -1, 0; 1, -1, 0; 1, 1, 0; -1, 1, 0];
       Real a[4, 3];
       Real b[4, 3];
+      Real gaps[4];
       Integer count;
     algorithm
-      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
-        square, 4, [-2, 0.2, -0.25; 2, 0.2, -0.25], 2, {0, 0, 1}, 0.25);
+      (a, b, gaps, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [-2, 0.2, -0.25; 2, 0.2, -0.25], 2, {0, 0, 1});
       assert(count == 2 and abs(min(b[1:2,1]) + 1) < 1e-12 and abs(max(b[1:2,1]) - 1) < 1e-12,
         "Clip the segment to the two finite-face intersections");
       assert(max(abs(a[1:2,3])) < 1e-12 and max(abs(b[1:2,3] .+ 0.25)) < 1e-12,
         "Pair each incident vertex with its reference witness");
-      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
+      assert(max(abs(gaps[1:2] .+ 0.25)) < 1e-12, "Each pair carries its own penetration gap");
+      (a, b, gaps, count) := Rumoca.Collision.ConvexManifold.clip(
         square, 4, [0, -0.4, -0.25; 2, -0.4, -0.25; 2, 0.4, -0.25; 0, 0.4, -0.25],
-        4, {0, 0, 1}, 0.25);
+        4, {0, 0, 1});
       assert(count == 4 and abs(min(b[:,1])) < 1e-12 and abs(max(b[:,1]) - 1) < 1e-12 and
         abs(min(b[:,2]) + 0.4) < 1e-12 and abs(max(b[:,2]) - 0.4) < 1e-12,
         "Clip the incident polygon to the finite overlap");
+      // A tilted hexagon inside the face: keep MuJoCo's searched quadrilateral, each corner with its own gap.
+      (a, b, gaps, count) := Rumoca.Collision.ConvexManifold.clip(
+        2 * square, 4, [0.5, 0, -0.3; 0.25, 0.4, -0.275; -0.25, 0.45, -0.225;
+        -0.5, 0, -0.2; -0.2, -0.4, -0.23; 0.3, -0.35, -0.28], 6, {0, 0, 1});
+      // Each clipping plane rotates the polygon by one vertex, as in MuJoCo, so the search starts at the fifth.
+      assert(count == 4 and max(abs(b[:,1:2] - [-0.2, -0.4; 0.5, 0; 0.25, 0.4; -0.25, 0.45])) < 1e-12,
+        "Keep the quadrilateral MuJoCo's corner search grows");
+      assert(max(abs(gaps - {-0.23, -0.3, -0.275, -0.225})) < 1e-12 and max(abs(a[:,3])) < 1e-12,
+        "Each corner keeps its own gap to the reference plane");
+      (a, b, gaps, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [0, -0.4, -0.25; 2, -0.4, 0.1; 2, 0.4, 0.1; 0, 0.4, -0.25], 4, {0, 0, 1});
+      assert(count == 4 and max(gaps) <= 1e-12 and max(abs(b[:,1])) <= 1 + 1e-12,
+        "Drop the part of the incident face above the reference plane");
       passed := true;
     end check;
   initial algorithm
@@ -129,15 +144,16 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       Real points[4,3];
       Real normal[3];
       Real gap;
+      Real gaps[4];
       Integer count;
       Boolean converged;
     algorithm
-      (points, normal, gap, count, converged) := Rumoca.Collision.ConvexManifold.boxHull(
+      (points, normal, gap, count, converged, gaps) := Rumoca.Collision.ConvexManifold.boxHull(
         zeros(3), identity(3), fill(0.5,3), center,
         Rumoca.Collision.ConvexPolytope.boxVertices(center,identity(3),fill(0.5,3)), faces, fill(4,6), normals);
       assert(converged and count == expectedCount, "Finite box and hull manifold has the expected contact count");
       if count > 0 then
-        assert(abs(gap + 0.25) < 1e-10 and max(abs(normal - {1,0,0})) < 1e-10 and
+        assert(abs(gap + 0.25) < 1e-10 and max(abs(gaps .+ 0.25)) < 1e-10 and max(abs(normal - {1,0,0})) < 1e-10 and
           max(abs(points[:,1] - fill(0.375,4))) < 1e-10 and min(points[:,2]) < -0.499 and max(points[:,2]) > 0.499 and
           min(points[:,3]) < -0.499 and max(points[:,3]) > 0.499, "Manifold spans the overlap of the two faces");
       else

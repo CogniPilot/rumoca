@@ -13,13 +13,26 @@
 {%- from "fmi-typed-tensors.jinja" import tensor %}
 
 {%- macro call(name, inputs, outputs, obs="obs") -%}
-{ const void* ci[]={ {% for input in inputs %}r{{ input }},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in outputs %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ name }}(ci, co, {{ obs }}); if (status) return status; }
+{ const void* ci[]={ {% for input in inputs %}r{{ input }},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in outputs %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ name }}(cf, ci, co, {{ obs }}); if (status) return status; }
 {% endmacro %}
 
 {#- `call` on named storage: the pointers are the names themselves. -#}
 {%- macro named_call(name, inputs, outputs, obs="obs") -%}
-{ const void* ci[]={ {% for n in inputs %}{{ n }},{% else %}NULL{% endfor %} }; void* co[]={ {% for n in outputs %}{{ n }},{% else %}NULL{% endfor %} }; int status={{ name }}(ci, co, {{ obs }}); if (status) return status; }
+{ const void* ci[]={ {% for n in inputs %}{{ n }},{% else %}NULL{% endfor %} }; void* co[]={ {% for n in outputs %}{{ n }},{% else %}NULL{% endfor %} }; int status={{ name }}(cf, ci, co, {{ obs }}); if (status) return status; }
 {% endmacro %}
+
+{#- A local of one typed function. An array the issued host frame places
+    (`storage.host_workspace`) lives at its cells of the lane's workspace,
+    from the function's frame base `fb`, as a reference to an array type, so
+    every `sizeof` keeps its extent; a value without issued cells (a scalar
+    or a view) is an automatic local.
+    A lane thread's stack holds only scalars and small temporaries, however
+    large the arrays it computes. -#}
+{%- macro framed(name, ty, cells) -%}
+{% if cells is none %}{{ declaration(name, ty) }}
+{% else %}{{ ctype(ty) }} (&{{ name }})[{{ ty.scalar_count }}] = *reinterpret_cast<{{ ctype(ty) }}(*)[{{ ty.scalar_count }}]>(fb + {{ cells.offset }}); (void){{ name }};
+{% endif %}
+{%- endmacro %}
 
 {%- macro operation(op, program, region_name, prefix, assertion_outputs, ordinal, state_borrows) -%}
 {% if op.operation == "assigned_conditional" -%}
@@ -27,7 +40,7 @@
 {
 const void* const ci[]={ {{ region_pointers(dispatch.inputs) }} };
 void* const co[]={ {{ region_pointers(dispatch.outputs) }} };
-int status = r{{ dispatch.condition }}[0] ? {{ region_name }}_true(ci, co, obs) : {{ region_name }}_false(ci, co, obs);
+int status = r{{ dispatch.condition }}[0] ? {{ region_name }}_true(cf, ci, co, obs) : {{ region_name }}_false(cf, ci, co, obs);
 if (status) return status;
 }
 {% elif op.operation == "assigned_state" -%}
@@ -82,7 +95,7 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations)|trim }} }
 {% set observed = (op.assertion_forwarding|map(attribute="child_predicate")|max) + 1 -%}
 { double child_obs[{{ observed }}]; for (size_t k=0; k<{{ observed }}; ++k) child_obs[k]=1.0;
 const void* ci[]={ {% for input in op.arguments %}r{{ input }},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} };
-int status={{ prefix }}{{ op.owner }}(ci, co, obs ? child_obs : NULL);
+int status={{ prefix }}{{ op.owner }}(cf, ci, co, obs ? child_obs : NULL);
 if (obs) { {% for binding in op.assertion_forwarding %}if (child_obs[{{ binding.child_predicate }}]==0.0) obs[{{ binding.parent_predicate }}]=0.0; {% endfor %}}
 if (status) return status; }
 {% else -%}
@@ -99,10 +112,10 @@ for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}<{{ count }} && !fold_done; 
 if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endfor -%}
 {% if op.continuation -%}
-{ bool fold_continue[1]; const void* ci[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.destinations and not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ fold_continue }; int status={{ region_name }}_continue(ci, co, obs); if (status) return status; fold_done = !fold_continue[0]; }
+{ bool fold_continue[1]; const void* ci[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.destinations and not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ fold_continue }; int status={{ region_name }}_continue(cf, ci, co, obs); if (status) return status; fold_done = !fold_continue[0]; }
 if (!fold_done)
 {% endif -%}
-{ const void* ci[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.destinations and not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(ci, co, obs); if (status) return status; }
+{ const void* ci[]={ {% for input in op.destinations + op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.destinations and not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ {% for output in op.destinations %}r{{ output }},{% else %}NULL{% endfor %} }; int status={{ region_name }}_fold(cf, ci, co, obs); if (status) return status; }
 {% for binder in op.domain.binders %} } {% endfor %}
 }
 {% elif op.operation == "map" -%}
@@ -114,7 +127,7 @@ int64_t b{{ loop.index0 }}[1]={ {{ integer(binder.lower) }} };
 for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}<{{ count }}; ++i{{ loop.index0 }}) {
 if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endfor -%}
-{ const void* ci[]={ {% for input in op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ r{{ op.destination }} + map_point*{{ op.body.outputs[0].scalar_count }} }; int status={{ region_name }}_map(ci, co, obs); if (status) return status; }
+{ const void* ci[]={ {% for input in op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %}{% if not op.captures and not op.domain.binders %}NULL{% endif %} }; void* co[]={ r{{ op.destination }} + map_point*{{ op.body.outputs[0].scalar_count }} }; int status={{ region_name }}_map(cf, ci, co, obs); if (status) return status; }
 ++map_point;
 {% for binder in op.domain.binders %} } {% endfor %}
 }
@@ -146,8 +159,10 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-RUMOCA_CUDA_PURE int {{ name }}(const void* const in[], void* const out[], double* obs) {
-(void)in; (void)out; (void)obs;
+{% set frame = program.storage.host_workspace -%}
+RUMOCA_CUDA_PURE int {{ name }}(unsigned char* fb, const void* const in[], void* const out[], double* obs) {
+(void)fb; (void)in; (void)out; (void)obs;
+unsigned char* cf = fb{% if frame %} + {{ frame.child_offset }}{% endif %}; (void)cf;
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
 {% set stored = namespace(value=false) -%}
@@ -157,9 +172,9 @@ const {{ ctype(slot.value_type) }}* s{{ slot.id }} = (const {{ ctype(slot.value_
 {% set input.index = input.index + 1 -%}
 {% set input.pointers = input.pointers + [slot.id] -%}
 {% else -%}
-{{ declaration("s" ~ slot.id, slot.value_type) }}
+{{ framed("s" ~ slot.id, slot.value_type, frame.slots[loop.index0] if frame else none) }}
 {% if slot.storage == "input" -%}
-memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
+rumoca_lane_memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% set input.index = input.index + 1 -%}
 {% endif -%}
 {% endif -%}
@@ -181,13 +196,13 @@ bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
 {% set op = issued.operation -%}
 {% if op.operation == "load" and op.slot in input.pointers and written.ids|select("equalto", op.destination)|list|length == 1 %}{% set alias.ids = alias.ids + [op.destination] %}{% endif -%}
 {% endfor -%}
-{% for ty in program.register_types %}{% if loop.index0 not in alias.ids %}{{ declaration("r" ~ loop.index0, ty) }}{% endif %}{% endfor %}
+{% for ty in program.register_types %}{% if loop.index0 not in alias.ids %}{{ framed("r" ~ loop.index0, ty, frame.registers[loop.index0] if frame and program.storage.registers[loop.index0].placement != "view" else none) }}{% endif %}{% endfor %}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% else %}{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, loop.index0, state_borrows) }}{% endif %}{% endfor -%}
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-if (out[{{ output.index }}]) memcpy(out[{{ output.index }}], s{{ slot.id }}, sizeof(s{{ slot.id }}));
+if (out[{{ output.index }}]) rumoca_lane_memcpy(out[{{ output.index }}], s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% set output.index = output.index + 1 -%}
 {% endif -%}
 {% endfor -%}
@@ -202,6 +217,7 @@ return 0;
 {%- macro wrapper(owner, prefix) -%}
 RUMOCA_CUDA_PURE int {{ prefix }}scalar_{{ owner.id }}(const double* const in[], double* out) {
 (void)in;
+unsigned char* cf = {{ prefix }}lane_frame();
 {% for ty in owner.inputs -%}
 {% if not direct(ty) -%}
 {{ declaration("a" ~ loop.index0, ty) }}
@@ -214,7 +230,7 @@ RUMOCA_CUDA_PURE int {{ prefix }}scalar_{{ owner.id }}(const double* const in[],
 {% else %}{{ declaration("b" ~ loop.index0, output.value_type) }}{% set offset.args = offset.args ~ "b" ~ loop.index0 ~ "," %}{% set offset.conversions = offset.conversions ~ "for (size_t k=0; k<" ~ output.value_type.scalar_count ~ "; ++k) out[" ~ offset.value ~ "+k]=(double)b" ~ loop.index0 ~ "[k];\n" %}{% endif -%}
 {% set offset.value = offset.value + output.value_type.scalar_count -%}
 {% endfor %}
-{ const void* ci[]={ {% for ty in owner.inputs %}{% if direct(ty) %}in[{{ loop.index0 }}]{% else %}a{{ loop.index0 }}{% endif %},{% else %}NULL{% endfor %} }; void* co[]={ {{ offset.args if offset.args else "NULL" }} }; int status={{ prefix }}{{ owner.id }}(ci, co, NULL); if (status) return status; }
+{ const void* ci[]={ {% for ty in owner.inputs %}{% if direct(ty) %}in[{{ loop.index0 }}]{% else %}a{{ loop.index0 }}{% endif %},{% else %}NULL{% endfor %} }; void* co[]={ {{ offset.args if offset.args else "NULL" }} }; int status={{ prefix }}{{ owner.id }}(cf, ci, co, NULL); if (status) return status; }
 {{ offset.conversions }}return 0;
 }
 {% endmacro %}
@@ -228,6 +244,7 @@ RUMOCA_CUDA_PURE int {{ prefix }}scalar_{{ owner.id }}(const double* const in[],
 {% if predicates.indices|length > 0 -%}
 RUMOCA_CUDA_PURE int {{ prefix }}observe_{{ owner.id }}(const double* const in[], double* out) {
 (void)in;
+unsigned char* cf = {{ prefix }}lane_frame();
 {% for ty in owner.inputs -%}
 {% if not direct(ty) -%}
 {{ declaration("a" ~ loop.index0, ty) }}
@@ -235,7 +252,7 @@ RUMOCA_CUDA_PURE int {{ prefix }}observe_{{ owner.id }}(const double* const in[]
 {% endif -%}
 {% endfor -%}
 double obs[{{ owner.outputs|length }}]; for (size_t k=0; k<{{ owner.outputs|length }}; ++k) obs[k]=1.0;
-{ const void* ci[]={ {% for ty in owner.inputs %}{% if direct(ty) %}in[{{ loop.index0 }}]{% else %}a{{ loop.index0 }}{% endif %},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in owner.outputs %}NULL,{% endfor %} }; int status={{ prefix }}{{ owner.id }}(ci, co, obs); if (status && status!=2) return status; }
+{ const void* ci[]={ {% for ty in owner.inputs %}{% if direct(ty) %}in[{{ loop.index0 }}]{% else %}a{{ loop.index0 }}{% endif %},{% else %}NULL{% endfor %} }; void* co[]={ {% for output in owner.outputs %}NULL,{% endfor %} }; int status={{ prefix }}{{ owner.id }}(cf, ci, co, obs); if (status && status!=2) return status; }
 {% for index in predicates.indices %}out[{{ loop.index0 }}]=obs[{{ index }}]; {% endfor %}
 return 0;
 }
@@ -243,8 +260,9 @@ return 0;
 {% endmacro %}
 
 {#- Every emitted function family under `prefix`, then its scalar wrapper. -#}
-{%- macro functions(table, prefix, real_bits=64) -%}
+{%- macro functions(table, prefix, workspace, real_bits=64) -%}
 {% if table.owners|length > 0 -%}
+{% if workspace is none %}{{ fail("unsupported-feature:cuda.typed-owner: a typed owner's host frame has no bound, so a lane has no workspace size") }}{% endif -%}
 #if defined(__GNUC__) || defined(__clang__)
 #define RUMOCA_CUDA_PURE __device__ static __attribute__((unused))
 #else
@@ -263,6 +281,36 @@ return 0;
 #ifndef INT64_MIN
 #define INT64_MIN (-INT64_MAX - 1)
 #endif
+// A device `memcpy` of unknown length copies byte by byte; the typed
+// functions copy whole arrays of 8-byte cells, so within them a copy moves
+// the widest word both pointers and the length are aligned to. The words may
+// alias the cells' own types (`may_alias`), so an optimizer keeps the copy
+// ordered before the typed reads that follow it.
+#if defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__)
+typedef unsigned long long __attribute__((__may_alias__)) rumoca_lane_word8;
+typedef unsigned int __attribute__((__may_alias__)) rumoca_lane_word4;
+#else
+typedef unsigned char rumoca_lane_word8;
+typedef unsigned char rumoca_lane_word4;
+#endif
+RUMOCA_CUDA_PURE void *rumoca_lane_memcpy(void *destination, const void *source, size_t bytes)
+{
+    const uintptr_t aligned = (uintptr_t)destination | (uintptr_t)source | (uintptr_t)bytes;
+    if (sizeof(rumoca_lane_word8) == 8 && (aligned & 7u) == 0) {
+        rumoca_lane_word8 *d = (rumoca_lane_word8 *)destination;
+        const rumoca_lane_word8 *s = (const rumoca_lane_word8 *)source;
+        for (size_t k = 0; k < bytes / 8; ++k) d[k] = s[k];
+    } else if (sizeof(rumoca_lane_word4) == 4 && (aligned & 3u) == 0) {
+        rumoca_lane_word4 *d = (rumoca_lane_word4 *)destination;
+        const rumoca_lane_word4 *s = (const rumoca_lane_word4 *)source;
+        for (size_t k = 0; k < bytes / 4; ++k) d[k] = s[k];
+    } else {
+        unsigned char *d = (unsigned char *)destination;
+        const unsigned char *s = (const unsigned char *)source;
+        for (size_t k = 0; k < bytes; ++k) d[k] = s[k];
+    }
+    return destination;
+}
 RUMOCA_CUDA_PURE double rumoca_real64(uint64_t bits) { double value; memcpy(&value, &bits, sizeof(value)); return value; }
 {% if real_bits == 32 -%}
 {#- Binary32 calls (the target's call arithmetic): typed constants and the
@@ -271,7 +319,12 @@ RUMOCA_CUDA_PURE float rumoca_real32(uint32_t bits) { float value; memcpy(&value
 RUMOCA_CUDA_PURE void rmc_narrow_reals(float* dst, const double* src, size_t count) { for (size_t k = 0; k < count; ++k) dst[k] = (float)src[k]; }
 RUMOCA_CUDA_PURE void rmc_widen_reals(double* dst, const float* src, size_t count) { for (size_t k = 0; k < count; ++k) dst[k] = (double)src[k]; }
 {% endif -%}
-{% for owner in table.owners %}RUMOCA_CUDA_PURE int {{ prefix }}{{ owner.id }}(const void* const in[], void* const out[], double* obs);
+// The lanes' typed workspace: {{ workspace.lane_bytes }} bytes per lane from
+// the attached base; a scalar wrapper runs its owner at the calling lane's
+// frame.
+__device__ unsigned char* {{ prefix }}typed_workspace;
+RUMOCA_CUDA_PURE unsigned char* {{ prefix }}lane_frame(void) { return {{ prefix }}typed_workspace + (size_t)(RUMOCA_LANE_INDEX) * {{ workspace.lane_bytes }}u + {{ workspace.frame_bytes }}u; }
+{% for owner in table.owners %}RUMOCA_CUDA_PURE int {{ prefix }}{{ owner.id }}(unsigned char* fb, const void* const in[], void* const out[], double* obs);
 {% endfor -%}
 {% for owner in table.owners -%}
 {{ definition(owner.body, prefix ~ owner.id, prefix, owner.outputs) -}}

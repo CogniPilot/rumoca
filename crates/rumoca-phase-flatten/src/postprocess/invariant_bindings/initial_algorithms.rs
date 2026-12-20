@@ -31,7 +31,7 @@ use rumoca_eval_flat::constant::{
 };
 use rumoca_ir_flat as flat;
 
-use super::{FunctionInventory, value_expression};
+use super::FunctionInventory;
 use crate::FlattenError;
 
 /// One initial algorithm decided at translation: its index, its target, the
@@ -77,7 +77,7 @@ pub(super) fn apply(flat: &mut flat::Model, decided: Vec<Decided>) {
         let Some(variable) = flat.variables.get_mut(&target) else {
             continue;
         };
-        variable.binding = value_expression(&value, algorithm.span);
+        variable.binding = value.to_expression(algorithm.span);
         variable.fixed = Some(vec![true]);
         variable.evaluate = true;
     }

@@ -80,14 +80,15 @@ substeps and policy updates, with pose and contact differences reported alongsid
 wall-clock time.
 
 The Rumoca Modelica code is distributed under Apache-2.0. The papers below
-describe the mathematical methods. Several routines also adapt MuJoCo 3.11.0
-source, including its contact manifold recovery and primal line search.
+describe the mathematical methods. Several routines also adapt MuJoCo source:
+the contact manifold recovery follows MuJoCo 4.1.0, and the primal line search
+follows MuJoCo 3.11.0.
 The affected files retain their attribution. [Rumoca library notices](../../../../../NOTICE)
 
 The primitive fixtures construct their own shapes. The MicroDuck comparisons
 load the Pollen model assets and policy from the external inputs documented
 below. The reference engine and Web tooling are also installed separately.
-[MuJoCo license](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/LICENSE)
+[MuJoCo license](https://github.com/google-deepmind/mujoco/blob/4.1.0/LICENSE)
 · [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916)
 
 - Todorov, Erez, and Tassa (IROS 2012) present the original MuJoCo engine,
@@ -888,15 +889,26 @@ node check-ocean-joint-limits.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE MUJOCO_DIR 
 
 `MicroDuckSolidPlankManifoldProbe.mo` checks the finite hull–hull geometry in
 isolation. Compile it as an FMI 3 LS Wasm component. Use the paired boardwalk
-benchmark's 15-hinge deck-only `boardwalk.mjb` and pinned MuJoCo 4.1 WASM.
-The check replays both feet against two adjacent planks over 101 consecutive
-states and six additional placements, including the seam, edge, and air.
-It requires matching contact counts, ordered witness positions, signed gaps,
-and normals, covering zero through four points per pair.
+benchmark's 15-hinge deck-only `boardwalk.mjb` and pinned MuJoCo 4.1.0 WASM.
+Every contact must match in order: its point, its own signed gap, and the
+normal. The check first compares the probe with
+`ocean-solid-plank-contacts.json`, MuJoCo 4.1.0's contacts at the five
+touchdown probes of the boardwalk comparison (23 contacts on seven sole–plank
+pairs). It refuses a MuJoCo release other than the fixture's. It then replays
+both feet against two adjacent planks over 101 consecutive states and six
+additional placements, including the seam, edge, and air, covering zero through
+four points per pair. `--fixture-only` skips that replay, which needs the
+Ocean reference itself; any model then provides the meshes if its planks and
+Pollen feet match the hull digests the fixture records.
 
 ```sh
-node check-ocean-solid-plank-manifold.mjs REFERENCE.mjb MUJOCO.js PROBE.fmu MICRODUCK_WEB JCO_MODULE
+node check-ocean-solid-plank-manifold.mjs REFERENCE.mjb MUJOCO.js PROBE.fmu MICRODUCK_WEB JCO_MODULE [--fixture-only]
 ```
+
+Record the fixture again from a model and its poses with
+`node capture-solid-plank-contacts.mjs MUJOCO_DIR MODEL.mjb STATES.json OUTPUT.json SOURCE`.
+`STATES.json` lists `{label, qpos}` entries for that model, and `SOURCE`
+describes where those poses come from.
 
 For the full solid deck path, export `Rumoca.Worlds.Ocean.MicroDuckSolidBoardwalkSystem`
 and `MicroDuckSolidBoardwalkOneStep` instead of the two triangulated-deck

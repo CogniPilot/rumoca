@@ -32,6 +32,7 @@ use rumoca_eval_solve::{
 };
 use rumoca_ir_solve as solve;
 
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 #[cfg(test)]
 pub(super) use admission::BlockAdmission;
@@ -472,12 +473,16 @@ fn prepared_implicit(
 
 /// The derivative kernel of an alternate chart, which the component evaluates
 /// in place of the primary's while that chart is active.
-fn alternate_derivative(problem: &solve::SolveProblem) -> Result<Value, CodegenError> {
+fn alternate_derivative(
+    problem: &solve::SolveProblem,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
     super::solve_renderer::require_builtin_fmi_template_domain(problem)?;
     let scalar = rumoca_eval_solve::to_scalar_program_block(&problem.continuous.derivative_rhs)?;
-    Ok(Value::from_object(
-        super::scalar_program_plan::ScalarProgramPlan::new(std::sync::Arc::new(scalar))?,
-    ))
+    Ok(Value::from_object(ScalarProgramPlan::new(
+        std::sync::Arc::new(scalar),
+        numbering,
+    )?))
 }
 
 /// Shared tables every chart's view is interned into.
@@ -497,7 +502,7 @@ fn chart_value(
     (chart, implicit, seed_len): (usize, &PreparedScalarProgramBlock, usize),
     tables: &mut ComponentTables,
     seed_blocks: Option<&mut Vec<(usize, usize)>>,
-    endpoint_derivative: bool,
+    (endpoint_derivative, numbering): (bool, RegisterNumbering),
 ) -> Result<(Value, [PlanAdmission; 2]), CodegenError> {
     let plans = chart_plans(&system.problem, &system.artifacts)?;
     let tangent_jvp = rumoca_eval_solve::to_scalar_program_block(
@@ -542,7 +547,7 @@ fn chart_value(
     let rhs = if chart == 0 {
         None
     } else {
-        Some(alternate_derivative(&system.problem)?)
+        Some(alternate_derivative(&system.problem, numbering)?)
     };
     let value = minijinja::context! {
         derivative => derivative,
@@ -614,10 +619,41 @@ fn require_runtime_shape(component: &impl RefreshSource) -> Result<(), CodegenEr
     }
 }
 
+/// The view and plan admissions of every chart, in chart order. A settled
+/// initialization linearizes the primary chart's complete algebraic plan,
+/// whose blocks are recorded in `seed_blocks`.
+fn chart_values(
+    component: &impl RefreshSource,
+    (systems, implicits, seed_len): (
+        &[chart::ChartSystem<'_>],
+        &[PreparedScalarProgramBlock],
+        usize,
+    ),
+    tables: &mut ComponentTables,
+    seed_blocks: &mut Vec<(usize, usize)>,
+) -> Result<(Vec<Value>, Vec<[PlanAdmission; 2]>), CodegenError> {
+    let settled_init = has_initialization_residual(component.problem());
+    let flags = (
+        systems.len() <= 1 && component.uses_endpoint_derivative(),
+        component.register_numbering(),
+    );
+    let mut charts = Vec::with_capacity(systems.len());
+    let mut admissions = Vec::with_capacity(systems.len());
+    for (chart, (system, implicit)) in systems.iter().zip(implicits).enumerate() {
+        let seeds = (chart == 0 && settled_init).then_some(&mut *seed_blocks);
+        let (value, admission) =
+            chart_value(system, (chart, implicit, seed_len), tables, seeds, flags)?;
+        charts.push(value);
+        admissions.push(admission);
+    }
+    Ok((charts, admissions))
+}
+
 pub(super) fn me_refresh_view(
     component: &impl RefreshSource,
 ) -> Result<MeRefreshView, CodegenError> {
     let (problem, artifacts) = (component.problem(), component.artifacts());
+    let numbering = component.register_numbering();
     require_runtime_shape(component)?;
     let systems = chart::chart_systems(problem, artifacts);
     let switching = systems.len() > 1;
@@ -631,27 +667,13 @@ pub(super) fn me_refresh_view(
     if switching {
         tables.table.share_contents();
     }
-    // A settled initialization linearizes the primary chart's complete
-    // algebraic plan.
-    let settled_init = has_initialization_residual(problem);
     let mut seed_blocks = Vec::new();
-    let (charts, mut plan_admissions): (Vec<_>, Vec<_>) = systems
-        .iter()
-        .zip(&implicits)
-        .enumerate()
-        .map(|(chart, (system, implicit))| {
-            let seeds = (chart == 0 && settled_init).then_some(&mut seed_blocks);
-            chart_value(
-                system,
-                (chart, implicit, seed_len),
-                &mut tables,
-                seeds,
-                !switching && component.uses_endpoint_derivative(),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .unzip();
+    let (charts, mut plan_admissions) = chart_values(
+        component,
+        (&systems, &implicits, seed_len),
+        &mut tables,
+        &mut seed_blocks,
+    )?;
     let table = &mut tables.table;
     let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
     let variable_scales = scale_literals(component, y_len);
@@ -664,13 +686,15 @@ pub(super) fn me_refresh_view(
     let keep = place_retained(&mut records, &table);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
     let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
-    let (init, init_doubles, init_admission) =
-        initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
+    let (init, init_doubles, init_admission) = initial::initialization_value(
+        (problem, artifacts, numbering),
+        (&mut table, &seed_blocks, seed_len),
+    )?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
     let kernel = !records.is_empty() || init_doubles > 0;
     let emits_directional = !records.is_empty() || !table.jvp.is_empty();
     let lane_seed = table.lane_seed_storage(seed_len, lane_max)?;
-    let (table, table_single_lane) = table.into_value(&implicits)?;
+    let (table, table_single_lane) = table.into_value(&implicits, numbering)?;
     let iso_doubles = table.get_attr("iso_max_outputs")?.as_usize().unwrap_or(1);
     let doubles = arena_doubles(
         problem.layout.y_scalars(),
@@ -687,7 +711,7 @@ pub(super) fn me_refresh_view(
         plans: plan_admissions.swap_remove(0),
         single_lane_loads: table_single_lane && assignments.tensor_loads_are_single_lane(),
     };
-    let (assign, assignment_registers) = assignments.into_value()?;
+    let (assign, assignment_registers) = assignments.into_value(numbering)?;
     let retains_affine_factors = !keep.1.is_empty();
     let value = minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
@@ -915,6 +939,7 @@ fn seed_rule(source: &impl RefreshSource) -> String {
 /// No residual inspection or assignment-shape derivation happens in codegen.
 pub(super) fn exact_algebraic_assignments_value(
     problem: &solve::SolveProblem,
+    numbering: RegisterNumbering,
 ) -> Result<minijinja::Value, crate::errors::CodegenError> {
     if !super::solve_lazy::explicit_algebraic_assignment_complete(problem)
         || unsupported_runtime_shape(problem, false).is_some()
@@ -939,5 +964,5 @@ pub(super) fn exact_algebraic_assignments_value(
             catalog.schedule((0, problem), schedule)?;
         }
     }
-    catalog.into_value().map(|(value, _)| value)
+    catalog.into_value(numbering).map(|(value, _)| value)
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 
 export function meshPose(data, geom) {
   return {
@@ -39,4 +40,12 @@ export function convexMesh(model, geom) {
       'Convex vertex incidence is inconsistent with native face cycles');
   }
   return {vertices, faces, vertexFaces};
+}
+
+// SHA-256 of a geom's convex hull as a contact query sees it: its vertices,
+// placed by pose when one is given, and its polygons.
+export function hullSha256(model, geom, pose) {
+  const {vertices, faces} = convexMesh(model, geom);
+  const placed = pose ? vertices.map(p => transform(p, pose)) : vertices;
+  return createHash('sha256').update(JSON.stringify([placed, faces])).digest('hex');
 }

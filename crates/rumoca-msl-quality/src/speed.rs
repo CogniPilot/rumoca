@@ -83,7 +83,8 @@ pub const CARRY_GATE_VERSION: u64 = 16;
 /// calibration models, seven failed calibration timings on one shard make its
 /// gauge inconclusive (fail closed, re-run the shard job).
 pub const MIN_FRESH_TIMINGS: usize = 30;
-/// The slowest and fastest runner a gauge is trusted for, relative to the frame.
+/// The fastest and slowest runner a gauge is trusted for, as slowdowns
+/// relative to the frame: a speed of 3 is a runner three times slower.
 pub const SPEED_BOUNDS: (f64, f64) = (1.0 / 3.0, 3.0);
 /// The widest p90/p10 spread of a shard's OMC ratios a gauge is trusted for.
 pub const MAX_RATIO_SPREAD: f64 = 1.5;
@@ -345,10 +346,10 @@ fn judged_speed(ratios: &mut [f64], shard: u32) -> Result<f64, String> {
              {MAX_RATIO_SPREAD}x: the runner's speed changed"
         ));
     }
-    let (slowest, fastest) = SPEED_BOUNDS;
-    if !(slowest..=fastest).contains(&speed) {
+    let (fastest, slowest) = SPEED_BOUNDS;
+    if !(fastest..=slowest).contains(&speed) {
         return Err(format!(
-            "shard {shard}'s speed {speed:.2} is outside {slowest:.2}..{fastest:.2}"
+            "shard {shard}'s speed {speed:.2} is outside {fastest:.2}..{slowest:.2}"
         ));
     }
     Ok(speed)
@@ -368,6 +369,57 @@ fn median(values: &mut [f64]) -> f64 {
 fn percentile(values: &[f64], fraction: f64) -> f64 {
     let rank = (fraction * values.len() as f64).ceil() as usize;
     values[rank.clamp(1, values.len()) - 1]
+}
+
+/// Each OMC model's shard in a (merged) reference file (0 when unsharded).
+pub fn model_shards(reference: &Value) -> BTreeMap<String, u32> {
+    reference
+        .get("models")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(model, entry)| {
+            let shard = entry
+                .get("shard")
+                .and_then(Value::as_u64)
+                .and_then(|shard| u32::try_from(shard).ok())
+                .unwrap_or(0);
+            (model.clone(), shard)
+        })
+        .collect()
+}
+
+/// A frame's calibration references (model -> reference wall) and the gauge
+/// of this run against them.
+pub type SpeedFrame = (BTreeMap<String, f64>, SpeedGauge);
+
+/// Rule B's frame: its calibration references and the gauge of this run's OMC
+/// calibration timings against them, or why the frame cannot be set (every
+/// judgement on it is then inconclusive).
+pub fn shard_speed_frame(
+    reference: &Value,
+    own: &Value,
+    promoted: Option<&Value>,
+) -> Result<Result<SpeedFrame, String>, String> {
+    let timings = calibration_timings(reference);
+    let references = frame_references(frame_baseline(promoted, own), &timings)?;
+    Ok(references.map(|references| {
+        let gauge = SpeedGauge::new(&timings, &references);
+        (references, gauge)
+    }))
+}
+
+/// The baseline whose stored calibration references fix rule B's frame: the raw
+/// promoted asset, unless it predates the frame (carries no references) while
+/// the gate's own baseline, the checked-in one a migration selects, carries
+/// them. A frame once set is never re-set from the runners one run happened to
+/// draw; only when neither baseline carries references does this run set it.
+pub fn frame_baseline<'a>(promoted: Option<&'a Value>, own: &'a Value) -> &'a Value {
+    let carries_frame = |baseline: &Value| baseline.get("omc_calibration_references").is_some();
+    match promoted {
+        Some(promoted) if carries_frame(promoted) || !carries_frame(own) => promoted,
+        _ => own,
+    }
 }
 
 #[cfg(test)]

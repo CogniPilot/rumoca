@@ -141,7 +141,8 @@ fn validate_requirements(
                     manifest
                         .reads(TargetStage::Dae)
                         .then(|| lowered.prepared_dae()),
-                )?;
+                )?
+                .with_source_map(result.dae.source_map());
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     require_scalar_derivatives(&renderer)?;
                 }

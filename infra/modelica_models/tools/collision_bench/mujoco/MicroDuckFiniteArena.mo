@@ -53,6 +53,7 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
     Real meshFeature[3, 3];
     Real wallPoints[4, 3];
     Real wallNormal[3];
+    Real wallGaps[4];
     Integer wallCount;
     Real fieldPoint[capacity, 3];
     Real fieldNormal[capacity, 3];
@@ -123,10 +124,12 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
                 wallPoints := zeros(4, 3);
                 wallPoints[1,:] := 0.5 * (witnessA + witnessB);
                 wallNormal := -axis;
+                wallGaps := zeros(4);
+                wallGaps[1] := distance;
                 wallCount := 1;
                 if wallManifolds then
-                  (wallPoints, wallNormal, wallCount) := clipWall(topology, mesh, meshRotation, wallVertices,
-                    hull, boxFeature, meshFeature, wallPoints[1,:], wallNormal, distance);
+                  (wallPoints, wallNormal, wallGaps, wallCount) := clipWall(topology, mesh, meshRotation, wallVertices,
+                    hull, boxFeature, meshFeature, witnessA, witnessB, wallNormal, distance);
                 end if;
                 assert(count + wallCount <= capacity, "Finite wall contact query exceeded its capacity");
                 for i in 1:4 loop
@@ -136,7 +139,7 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
                   count := count + 1;
                   point[count,:] := origin[geom,:] + wallPoints[i,:];
                   normal[count,:] := wallNormal;
-                  gap[count] := distance;
+                  gap[count] := wallGaps[i];
                   contactBody[count] := body;
                 end for;
               end if;
@@ -156,11 +159,13 @@ protected
     input Real hull[:, 3];
     input Real wallFeature[3, 3];
     input Real hullFeature[3, 3];
-    input Real midpoint[3];
+    input Real witnessA[3];
+    input Real witnessB[3];
     input Real penetrationNormal[3];
     input Real gap;
     output Real points[4, 3];
     output Real normal[3];
+    output Real gaps[4];
     output Integer count;
   protected
     constant Integer maxFaces = 2432;
@@ -196,8 +201,8 @@ protected
         faceVertices[i,j] := integer(topology.polygonVertex[beginVertex + j - 1]);
       end for;
     end for;
-    (points, normal, count) := Rumoca.Collision.ConvexManifold.boxHullFromFeatures(
+    (points, normal, gaps, count) := Rumoca.Collision.ConvexManifold.boxHullFromFeatures(
       wallVertices, identity(3), hull, faceVertices, faceSize, faceNormals,
-      wallFeature, hullFeature, midpoint, penetrationNormal, gap);
+      wallFeature, hullFeature, witnessA, witnessB, penetrationNormal, gap);
   end clipWall;
 end MicroDuckFiniteArena;

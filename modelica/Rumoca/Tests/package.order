@@ -109,6 +109,7 @@ MeshContactTests
 MarinePhysicsTests
 SailingTacticsTests
 SailVortexLatticeTests
+UnsteadyVortexLatticeTests
 MeshingTests
 PolyhedralFlowTests
 MeshingCacheTests

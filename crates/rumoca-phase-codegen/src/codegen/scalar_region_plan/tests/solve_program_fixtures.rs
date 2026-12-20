@@ -281,7 +281,11 @@ fn fixture(
     if let Some(expected) = expected {
         assert_eq!(output, expected, "{name}");
     }
-    let plan = super::super::super::scalar_program_plan::ScalarProgramPlan::new(block).unwrap();
+    let plan = super::super::super::scalar_program_plan::ScalarProgramPlan::new(
+        block,
+        crate::codegen::scalar_program_plan::RegisterNumbering::Issued,
+    )
+    .unwrap();
     minijinja::context! {name=>name,expected=>output,external_tables=>tables,plan=>Value::from_object(plan)}
 }
 

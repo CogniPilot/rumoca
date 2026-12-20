@@ -56,10 +56,16 @@ for (var k = 0u; k < {{ ty.scalar_count }}u; k++) { rmc_work[{{ dst }} + k] = rm
 
 {%- macro integer(value) -%}i32({{ value }}){%- endmacro %}
 
+{#- The return of a checked fault at `site`, the 1-based position Solve
+    issues it among the lane's fault sites. Every check prints only for an
+    operation with a site: one Solve proved cannot fault prints no check,
+    and one that can fault without a site is refused where it is defined. -#}
+{%- macro fault(site) -%}return {{ site }};{%- endmacro %}
+
 {#- A narrower Integer domain than i32 is checked on every result. -#}
-{%- macro domain_check(value, ty) -%}
+{%- macro domain_check(value, ty, site) -%}
 {% if ty.scalar.kind == "integer" and (ty.scalar.profile.minimum > -2147483648 or ty.scalar.profile.maximum < 2147483647) -%}
-if ({{ value }} < {{ integer(ty.scalar.profile.minimum) }} || {{ value }} > {{ integer(ty.scalar.profile.maximum) }}) { return 1; }
+{% if site %}if ({{ value }} < {{ integer(ty.scalar.profile.minimum) }} || {{ value }} > {{ integer(ty.scalar.profile.maximum) }}) { {{ fault(site) }} }{% endif %}
 {% endif -%}
 {%- endmacro %}
 
@@ -83,23 +89,23 @@ if ({{ value }} < {{ integer(ty.scalar.profile.minimum) }} || {{ value }} > {{ i
 {%- else -%}{{ fail("unsupported-feature:wgsl.typed-owner: binary " ~ operator) }}{% endif -%}
 {%- endmacro %}
 
-{#- Checked 32-bit Integer arithmetic into `dst`: overflow and division
-    faults return status 1, as the FMI C printer's 64-bit checks do. -#}
-{%- macro integer_binary(operator, dst, a, b) -%}
+{#- Checked 32-bit Integer arithmetic into `dst`: an overflow or division
+    fault returns its site, and a proven operation prints no check. -#}
+{%- macro integer_binary(operator, dst, a, b, site) -%}
 {% if operator == "add" -%}
-if (({{ b }} > 0 && {{ a }} > RMC_I32_MAX - {{ b }}) || ({{ b }} < 0 && {{ a }} < RMC_I32_MIN - {{ b }})) { return 1; }
+{% if site %}if (({{ b }} > 0 && {{ a }} > RMC_I32_MAX - {{ b }}) || ({{ b }} < 0 && {{ a }} < RMC_I32_MIN - {{ b }})) { {{ fault(site) }} }{% endif %}
 {{ dst }} = {{ a }} + {{ b }};
 {% elif operator == "subtract" -%}
-if (({{ b }} < 0 && {{ a }} > RMC_I32_MAX + {{ b }}) || ({{ b }} > 0 && {{ a }} < RMC_I32_MIN + {{ b }})) { return 1; }
+{% if site %}if (({{ b }} < 0 && {{ a }} > RMC_I32_MAX + {{ b }}) || ({{ b }} > 0 && {{ a }} < RMC_I32_MIN + {{ b }})) { {{ fault(site) }} }{% endif %}
 {{ dst }} = {{ a }} - {{ b }};
 {% elif operator == "multiply" -%}
-if ({{ a }} > 0) { if ({{ b }} > 0) { if ({{ a }} > RMC_I32_MAX / {{ b }}) { return 1; } } else if ({{ b }} < RMC_I32_MIN / {{ a }}) { return 1; } }
-else if ({{ a }} < 0) { if ({{ b }} > 0) { if ({{ a }} < RMC_I32_MIN / {{ b }}) { return 1; } } else if ({{ b }} < 0 && {{ a }} < RMC_I32_MAX / {{ b }}) { return 1; } }
+{% if site %}if ({{ a }} > 0) { if ({{ b }} > 0) { if ({{ a }} > RMC_I32_MAX / {{ b }}) { {{ fault(site) }} } } else if ({{ b }} < RMC_I32_MIN / {{ a }}) { {{ fault(site) }} } }{% endif %}
+{% if site %}else if ({{ a }} < 0) { if ({{ b }} > 0) { if ({{ a }} < RMC_I32_MIN / {{ b }}) { {{ fault(site) }} } } else if ({{ b }} < 0 && {{ a }} < RMC_I32_MAX / {{ b }}) { {{ fault(site) }} } }{% endif %}
 {{ dst }} = {{ a }} * {{ b }};
 {% elif operator in ["integer_quotient", "integer_modulo", "integer_remainder"] -%}
-if ({{ b }} == 0) { return 1; }
+{% if site %}if ({{ b }} == 0) { {{ fault(site) }} }{% endif %}
 {% if operator == "integer_quotient" -%}
-if ({{ a }} == RMC_I32_MIN && {{ b }} == -1) { return 1; }
+{% if site %}if ({{ a }} == RMC_I32_MIN && {{ b }} == -1) { {{ fault(site) }} }{% endif %}
 {{ dst }} = {{ a }} / {{ b }};
 {% else -%}
 {{ dst }} = select({{ a }} % {{ b }}, 0, {{ b }} == -1);
@@ -113,8 +119,8 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) { {{ dst }} = {{ dst }
 {%- endmacro %}
 
 {#- A checked one-based subscript register within `extent`. -#}
-{%- macro bounds(index, extent) -%}
-if (r{{ index }} < 1 || r{{ index }} > {{ extent }}) { return 1; }
+{%- macro bounds(index, extent, site) -%}
+{% if site %}if (r{{ index }} < 1 || r{{ index }} > {{ extent }}) { {{ fault(site) }} }{% endif %}
 {%- endmacro %}
 
 {#- A call's statement: a nonzero status returns from the caller. -#}
@@ -130,7 +136,7 @@ if (r{{ index }} < 1 || r{{ index }} > {{ extent }}) { return 1; }
 {%- for value in outputs %}, {% if is_array(program.register_types[value]) %}r{{ value }}{% else %}&r{{ value }}{% endif %}{% endfor %}
 {%- endmacro %}
 
-{%- macro operation(op, program, region_name, prefix) -%}
+{%- macro operation(op, program, region_name, prefix, site) -%}
 {% set ty = program.register_types[op.destination] if op.destination is defined else none -%}
 {% set dst = "r" ~ op.destination if op.destination is defined else none -%}
 {% if op.operation == "load" -%}
@@ -157,8 +163,8 @@ for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
 {{ put(dst, ty, "k", "f32(" ~ get("r" ~ op.operand, source) ~ ")") }}
 {% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] -%}
 let v = {{ "trunc" if op.operator == "real_to_integer_toward_zero" else "floor" }}({{ get("r" ~ op.operand, source) }});
-if (!(v >= -2147483648.0 && v < 2147483648.0)) { return 1; }
-{{ domain_check("i32(v)", ty) -}}
+{% if site %}if (!(v >= -2147483648.0 && v < 2147483648.0)) { {{ fault(site) }} }{% endif %}
+{{ domain_check("i32(v)", ty, site) -}}
 {{ put(dst, ty, "k", "i32(v)") }}
 {% else %}{{ fail("unsupported-feature:wgsl.typed-owner: conversion " ~ op.operator) }}{% endif -%}
 }
@@ -166,7 +172,7 @@ if (!(v >= -2147483648.0 && v < 2147483648.0)) { return 1; }
 {% set a = get("r" ~ op.operand, program.register_types[op.operand]) -%}
 for (var k = 0u; k < {{ ty.scalar_count }}u; k++) {
 {% if ty.scalar.kind == "integer" and op.operator in ["negate", "abs"] -%}
-if ({{ a }} == RMC_I32_MIN) { return 1; }
+{% if site %}if ({{ a }} == RMC_I32_MIN) { {{ fault(site) }} }{% endif %}
 {% endif -%}
 {{ put(dst, ty, "k", unary(op.operator, a, ty)) }}
 }
@@ -187,8 +193,8 @@ let b = {{ b }};
 {{ put(dst, ty, "k", "(a " ~ {"equal": "==", "not_equal": "!=", "less": "<", "less_equal": "<=", "greater": ">", "greater_equal": ">="}[op.operator] ~ " b)") }}
 {% elif ty.scalar.kind == "integer" -%}
 var v: i32;
-{{ integer_binary(op.operator, "v", "a", "b") -}}
-{{ domain_check("v", ty) -}}
+{{ integer_binary(op.operator, "v", "a", "b", site) -}}
+{{ domain_check("v", ty, site) -}}
 {{ put(dst, ty, "k", "v") }}
 {% else -%}
 {{ put(dst, ty, "k", binary(op.operator, "a", "b", ty)) }}
@@ -234,8 +240,8 @@ for (var k = 1u; k < {{ operand.scalar_count }}u; k++) {
 let b = {{ get("r" ~ op.operand, operand) }};
 {% if ty.scalar.kind == "integer" -%}
 var v: i32;
-{{ integer_binary(operators[op.operator], "v", dst, "b") -}}
-{{ domain_check("v", ty) -}}
+{{ integer_binary(operators[op.operator], "v", dst, "b", site) -}}
+{{ domain_check("v", ty, site) -}}
 {{ dst }} = v;
 {% else -%}
 {{ dst }} = {{ binary(operators[op.operator], dst, "b", ty) }};
@@ -248,7 +254,7 @@ var v: i32;
 {
 var at = 0u;
 {% for index in op.indices -%}
-{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}
+{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0], site) }}
 {% endif -%}
 at = at * {{ shape[loop.index0] }}u + u32(r{{ index }} - 1);
 {% endfor -%}
@@ -264,8 +270,8 @@ at = at * {{ shape[loop.index0] }}u + u32(r{{ index }} - 1);
 {% set shape = aggregate.dimensions -%}
 {% set view = program.register_types[op.value] if op.operation == "update_view" else ty -%}
 {% for axis in op.axes -%}
-{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}
-{% elif axis.window is defined %}{{ bounds(axis.window.start, shape[loop.index0] - axis.window.extent + 1) }}
+{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0], site) }}
+{% elif axis.window is defined %}{{ bounds(axis.window.start, shape[loop.index0] - axis.window.extent + 1, site) }}
 {% endif -%}
 {% endfor -%}
 {% if op.operation == "update_view" -%}
@@ -352,19 +358,19 @@ point++;
 {#- Index of `cell` in the frame: Solve issues byte offsets of whole cells. -#}
 {%- macro cell(entry, cell_bytes) -%}{{ entry.offset // cell_bytes }}{%- endmacro %}
 
-{%- macro definition(program, name, prefix, cell_bytes) -%}
+{%- macro definition(program, name, prefix, cell_bytes, sites) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
 {% set child = name ~ "_region_" ~ loop.index0 -%}
 {% if op.operation == "conditional" -%}
-{{ definition(op.if_true.body, child ~ "_true", prefix, cell_bytes) -}}
-{{ definition(op.otherwise.body, child ~ "_false", prefix, cell_bytes) -}}
+{{ definition(op.if_true.body, child ~ "_true", prefix, cell_bytes, sites) -}}
+{{ definition(op.otherwise.body, child ~ "_false", prefix, cell_bytes, sites) -}}
 {% elif op.operation == "map" -%}
-{{ definition(op.body.body, child ~ "_map", prefix, cell_bytes) -}}
+{{ definition(op.body.body, child ~ "_map", prefix, cell_bytes, sites) -}}
 {% elif op.operation == "fold" -%}
-{{ definition(op.transition.body, child ~ "_fold", prefix, cell_bytes) -}}
+{{ definition(op.transition.body, child ~ "_fold", prefix, cell_bytes, sites) -}}
 {% if op.continuation -%}
-{{ definition(op.continuation.body, child ~ "_continue", prefix, cell_bytes) -}}
+{{ definition(op.continuation.body, child ~ "_continue", prefix, cell_bytes, sites) -}}
 {% endif -%}
 {% endif -%}
 {% endfor -%}
@@ -402,7 +408,10 @@ let r{{ loop.index0 }} = fb + {{ cell(cells, cell_bytes) }}u;
 {% endif -%}
 {% endfor -%}
 {% for issued in program.operations -%}
-{{ operation(issued.operation, program, name ~ "_region_" ~ loop.index0, prefix) -}}
+{% set region_name = name ~ "_region_" ~ loop.index0 -%}
+{% set site = sites[region_name[prefix|length:]] | default(none) if program.may_fault[loop.index0] else none -%}
+{% if program.may_fault[loop.index0] and site is none %}{{ fail("unsupported-feature:wgsl.typed-owner: an operation that can fault has no issued fault site") }}{% endif -%}
+{{ operation(issued.operation, program, region_name, prefix, site) -}}
 {% endfor -%}
 {% for slot in program.slots if slot.storage == "output" -%}
 {% if is_array(slot.value_type) -%}
@@ -420,7 +429,7 @@ return 0;
     reports to the host. -#}
 {%- macro workspace_binding() -%}6{%- endmacro %}
 
-{%- macro functions(table, prefix, cell_bytes) -%}
+{%- macro functions(table, prefix, cell_bytes, sites) -%}
 {% if table.owners|length > 0 -%}
 const RMC_I32_MIN: i32 = -2147483648;
 const RMC_I32_MAX: i32 = 2147483647;
@@ -439,7 +448,7 @@ fn rmc_import_boolean(v: f32, ok: ptr<function, bool>) -> bool {
     return v != 0.0;
 }
 {% for owner in table.owners -%}
-{{ definition(owner.body, prefix ~ owner.id, prefix, cell_bytes) -}}
+{{ definition(owner.body, prefix ~ owner.id, prefix, cell_bytes, sites) -}}
 {% endfor -%}
 {% endif -%}
 {%- endmacro %}

@@ -59,6 +59,7 @@ use rumoca_sim::{lower_solve_package, lower_solve_problem};
 
 use crate::error::CompilerError;
 
+mod experiment_models;
 mod libraries;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;

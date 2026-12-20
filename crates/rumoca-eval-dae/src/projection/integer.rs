@@ -113,7 +113,66 @@ impl<'dae> Projection<'_, 'dae> {
             dae::ExpressionOperation::FunctionValue { definition, .. } => {
                 self.integer(definition.rhs(), scalar_index)
             }
+            dae::ExpressionOperation::Builtin { builtin, arguments }
+                if node.value_type().scalar_type() == dae::ScalarType::Integer =>
+            {
+                self.integer_builtin(builtin, arguments, scalar_index, span)
+            }
             _ => Err(ProjectionError::DynamicSubscript { span }),
+        }
+    }
+
+    /// MLS §3.7.1 and §3.7.2: the Integer value of `div`, `mod`, `rem`,
+    /// `abs`, `sign`, and two-argument `min` and `max`, so a subscript such
+    /// as `x[1 + div(q, l)]` selects one scalar at each point instead of
+    /// reading every scalar of `x`. A zero divisor, an overflow, or any other
+    /// builtin keeps the subscript dynamic.
+    fn integer_builtin(
+        &mut self,
+        builtin: dae::PureBuiltin,
+        arguments: dae::ExpressionOperands<'dae>,
+        scalar_index: usize,
+        span: Span,
+    ) -> Result<i64, ProjectionError> {
+        let dynamic = || ProjectionError::DynamicSubscript { span };
+        let arity = match builtin {
+            dae::PureBuiltin::Abs | dae::PureBuiltin::Sign => 1,
+            dae::PureBuiltin::Div
+            | dae::PureBuiltin::Mod
+            | dae::PureBuiltin::Rem
+            | dae::PureBuiltin::Min
+            | dae::PureBuiltin::Max => 2,
+            _ => return Err(dynamic()),
+        };
+        if arguments.len() != arity {
+            return Err(dynamic());
+        }
+        let mut operands = Vec::with_capacity(arity);
+        for argument in arguments.iter() {
+            let scalar = if self.node(argument).value_type().is_scalar() {
+                0
+            } else {
+                scalar_index
+            };
+            operands.push(self.integer(argument, scalar)?);
+        }
+        match (builtin, operands.as_slice()) {
+            (dae::PureBuiltin::Div, &[lhs, rhs]) => {
+                rumoca_core::eval_integer_div_builtin(lhs, rhs).ok_or_else(dynamic)
+            }
+            (dae::PureBuiltin::Mod, &[lhs, rhs]) => {
+                rumoca_core::eval_integer_mod_builtin(lhs, rhs).ok_or_else(dynamic)
+            }
+            (dae::PureBuiltin::Rem, &[lhs, rhs]) => {
+                rumoca_core::eval_integer_rem_builtin(lhs, rhs).ok_or_else(dynamic)
+            }
+            (dae::PureBuiltin::Abs, &[value]) => value
+                .checked_abs()
+                .ok_or(ProjectionError::IntegerOverflow { span }),
+            (dae::PureBuiltin::Sign, &[value]) => Ok(value.signum()),
+            (dae::PureBuiltin::Min, &[lhs, rhs]) => Ok(lhs.min(rhs)),
+            (dae::PureBuiltin::Max, &[lhs, rhs]) => Ok(lhs.max(rhs)),
+            _ => Err(dynamic()),
         }
     }
 

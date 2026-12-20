@@ -25,7 +25,7 @@ use rumoca_eval_solve::{projection_policy as policy, to_scalar_program_projectio
 use rumoca_ir_solve as solve;
 use serde::Serialize;
 
-use super::super::scalar_program_plan::ScalarProgramPlan;
+use super::super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use super::super::solve_lazy::SolveRenderHandle;
 use crate::errors::CodegenError;
 
@@ -88,6 +88,7 @@ fn program_reach(
 fn scalar_plan(
     block: &solve::ComputeBlock,
     state_count: usize,
+    numbering: RegisterNumbering,
 ) -> Result<(Value, usize), CodegenError> {
     let projection = to_scalar_program_projection(block)?.into_block();
     if let Some(reason) = program_reach(projection.programs(), state_count, state_count) {
@@ -95,7 +96,7 @@ fn scalar_plan(
     }
     let outputs = projection.output_indices().len();
     Ok((
-        Value::from_object(ScalarProgramPlan::new(Arc::new(projection))?),
+        Value::from_object(ScalarProgramPlan::new(Arc::new(projection), numbering)?),
         outputs,
     ))
 }
@@ -156,6 +157,7 @@ pub(in crate::codegen) fn manifold_value(
     problem: &solve::SolveProblem,
     artifacts: &solve::SolveArtifacts,
     scale: &dyn Fn(usize) -> f64,
+    numbering: RegisterNumbering,
 ) -> Result<Value, CodegenError> {
     let plan = &problem.continuous.manifold_projection_plan;
     if plan.is_empty() {
@@ -167,9 +169,16 @@ pub(in crate::codegen) fn manifold_value(
         .manifold_residual
         .len()
         .map_err(|error| refuse(&error.to_string()))?;
-    let (residual, residual_outputs) =
-        scalar_plan(&problem.continuous.manifold_residual, state_count)?;
-    let (jvp, jvp_outputs) = scalar_plan(&artifacts.continuous.manifold_jacobian_v, state_count)?;
+    let (residual, residual_outputs) = scalar_plan(
+        &problem.continuous.manifold_residual,
+        state_count,
+        numbering,
+    )?;
+    let (jvp, jvp_outputs) = scalar_plan(
+        &artifacts.continuous.manifold_jacobian_v,
+        state_count,
+        numbering,
+    )?;
     if residual_outputs != rows || jvp_outputs != rows {
         return Err(refuse(
             "the constraint residual and its direction differ in row count",
@@ -264,15 +273,19 @@ impl StateManifoldBlocks {
     fn build(&self) -> Result<Value, CodegenError> {
         let problem = self.handle.problem();
         let artifacts = self.handle.artifacts();
+        let numbering = self.handle.register_numbering();
         if problem.continuous.manifold_projection_plan.is_empty() {
-            return manifold_value(problem, artifacts, &|_| 1.0);
+            return manifold_value(problem, artifacts, &|_| 1.0, numbering);
         }
         let scales = self.handle.solver_variable_scales().ok_or_else(|| {
             refuse("the solver variable scales need the retained model or FMI component")
         })?;
-        manifold_value(problem, artifacts, &|index| {
-            scales.get(index).copied().unwrap_or(1.0)
-        })
+        manifold_value(
+            problem,
+            artifacts,
+            &|index| scales.get(index).copied().unwrap_or(1.0),
+            numbering,
+        )
     }
 }
 

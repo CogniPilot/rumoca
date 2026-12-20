@@ -1268,15 +1268,33 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
         if !insert_projection_block(&mut needed_blocks, block_index, span)? {
             continue;
         }
-        if let Some(row) = exact_rows.get(&index) {
-            enqueue_exact_assignment_dependencies(
-                implicit_block,
-                row,
-                state_count,
+        // A block the full plan assigns exactly (a singleton or a fused call
+        // group) is staged whole, as a projected block is: every unknown and the
+        // inputs of every row belong to this owner, not only the one reached.
+        let block = &plan.simultaneous_plan.blocks.scalar_blocks()[block_index];
+        let exact_block = block
+            .y_indices
+            .iter()
+            .map(|target| exact_rows.get(target).copied())
+            .collect::<Option<Vec<_>>>();
+        if let Some(exact_block) = exact_block {
+            reserve_refresh_vec_capacity(
                 &mut stack,
-                &mut execution,
+                block.y_indices.len(),
+                "dependency stack",
                 span,
             )?;
+            stack.extend(block.y_indices.iter().copied());
+            for row in exact_block {
+                enqueue_exact_assignment_dependencies(
+                    implicit_block,
+                    row,
+                    state_count,
+                    &mut stack,
+                    &mut execution,
+                    span,
+                )?;
+            }
         } else {
             enqueue_projection_block_dependencies(
                 plan,

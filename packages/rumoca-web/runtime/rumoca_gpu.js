@@ -637,6 +637,45 @@ export function gpuTypedWorkspace(layout) {
     return {binding, words};
 }
 
+// The lane status the refresh keeps in its typed workspace: the cell of its
+// three words (faulted calls, first fault site, its refresh row), and where
+// each fault site and each refresh row is in the model's source. The lane
+// steps at a fixed size, so every evaluation is an accepted one and the first
+// fault since the run began is the one to report. Null when the shader keeps
+// none.
+export function gpuLaneStatus(layout) {
+    const status = layout?.lane_status;
+    if (status == null) return null;
+    const workspace = gpuTypedWorkspace(layout);
+    if (workspace == null) {
+        throw new Error('GPU lane status declared without a typed workspace.');
+    }
+    const cell = status.cell;
+    if (!Number.isSafeInteger(cell) || cell < 0 || cell + 3 > workspace.words) {
+        throw new Error(`GPU lane status cell ${cell} is outside the typed workspace.`);
+    }
+    if (!Array.isArray(status.fault_sites) || !Array.isArray(status.rows)) {
+        throw new Error('GPU lane status needs its fault sites and refresh rows.');
+    }
+    if (!Number.isSafeInteger(status.argument_fault)) {
+        throw new Error('GPU lane status needs its argument-fault site.');
+    }
+    return {cell, sites: status.fault_sites, rows: status.rows, argumentFault: status.argument_fault};
+}
+
+// The message for the status words `[faults, site, row]`, or null when no
+// call faulted.
+export function gpuLaneFaultMessage(status, words) {
+    const [faults, site, row] = words;
+    if (faults === 0) return null;
+    const what = site === status.argumentFault
+        ? 'a call argument is not an Integer or Boolean value'
+        : `a checked operation faulted at ${status.sites[site - 1] ?? 'an unknown site'}`;
+    const calls = faults === 1 ? '1 call' : `${faults} calls`;
+    return `GPU refresh: ${what}, evaluating the equation at ${status.rows[row] ?? 'an unknown row'} `
+        + `(${calls} faulted).`;
+}
+
 // Normalize and validate the derivative kernel schedule in the wgsl-ode
 // layout. Native kernels write through generated WGSL output maps, so the host
 // only dispatches them; it still validates the maps before building pipelines
@@ -848,10 +887,13 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
     // Each stage refreshes its own trial state at its own stage time.
     // The refresh dispatches run in queue order, so they share one workspace.
     const typedWorkspace = gpuTypedWorkspace(layout);
+    const workspaceBuffer = typedWorkspace
+        ? storage(typedWorkspace.words, 'typed workspace') : null;
     const workspaceEntries = typedWorkspace ? [{
         binding: typedWorkspace.binding,
-        resource: {buffer: storage(typedWorkspace.words, 'typed workspace')},
+        resource: {buffer: workspaceBuffer},
     }] : [];
+    const laneStatus = gpuLaneStatus(layout);
     const refreshBind = (state, time) => refreshPipeline && device.createBindGroup({
         layout: refreshPipeline.getBindGroupLayout(0),
         entries: [
@@ -947,8 +989,10 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
     };
 
     const yReadBytes = checkedMetadataMul(yLen, 4, 'y readback byte size');
+    // The lane status follows the sample in the readback.
+    const statusBytes = laneStatus ? 12 : 0;
     const readback = device.createBuffer({
-        size: Math.max(16, yReadBytes),
+        size: Math.max(16, yReadBytes + statusBytes),
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     const writeTime = (buffer, t) => device.queue.writeBuffer(
@@ -989,6 +1033,10 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
         const enc = device.createCommandEncoder();
         refresh(enc, refreshBinds[0]);
         enc.copyBufferToBuffer(yBuf, 0, readback, 0, yReadBytes);
+        if (laneStatus) {
+            enc.copyBufferToBuffer(
+                workspaceBuffer, 4 * laneStatus.cell, readback, yReadBytes, statusBytes);
+        }
         device.queue.submit([enc.finish()]);
     };
     let lastStepDt = NaN;
@@ -1040,6 +1088,9 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
         device.queue.writeBuffer(yBuf, 0, y0);
         device.queue.writeBuffer(yStage, 0, y0);
         device.queue.writeBuffer(pBuf, 0, pValues);
+        if (laneStatus) {
+            device.queue.writeBuffer(workspaceBuffer, 4 * laneStatus.cell, new Uint32Array(3));
+        }
         profile.uploadMs += now() - tMeasure;
 
         const liveInputSource = options?.liveInputs;
@@ -1085,6 +1136,12 @@ export async function buildGpuProgram(adapter, prep, onPhase = () => {}) {
                 const copyStart = now();
                 const sample = Array.from(new Float32Array(readback.getMappedRange(0, yReadBytes)));
                 profile.sampleCopyMs += now() - copyStart;
+                if (laneStatus) {
+                    const words = Array.from(
+                        new Uint32Array(readback.getMappedRange(yReadBytes, statusBytes)));
+                    const fault = gpuLaneFaultMessage(laneStatus, words);
+                    if (fault) throw new Error(fault);
+                }
                 return sample;
             } finally {
                 readback.unmap();

@@ -25,7 +25,7 @@ use rumoca_eval_solve::{
 use rumoca_ir_solve as solve;
 use serde::Serialize;
 
-use super::super::scalar_program_plan::ScalarProgramPlan;
+use super::super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use super::admission::InitAdmission;
 use super::block::check_seed_loads;
 use super::table::{FunctionFamily, ProgramTable};
@@ -138,8 +138,11 @@ fn refuse(reason: &str) -> CodegenError {
 /// The initialization kernel's view, or `rows = 0` when the initialization
 /// system is parameter bindings alone.
 pub(super) fn initialization_value(
-    problem: &solve::SolveProblem,
-    artifacts: &solve::SolveArtifacts,
+    (problem, artifacts, numbering): (
+        &solve::SolveProblem,
+        &solve::SolveArtifacts,
+        RegisterNumbering,
+    ),
     tangent: (&mut ProgramTable, &[(usize, usize)], usize),
 ) -> Result<(Value, usize, Option<InitAdmission>), CodegenError> {
     let init = &problem.initialization;
@@ -158,7 +161,7 @@ pub(super) fn initialization_value(
     let projection = to_scalar_program_projection(init.residual())?.into_block();
     let settled = solve::fmi::initial_rows_read_settled_view(problem);
     let mut singletons = Singletons::new(&projection, settled)?;
-    let residual = Value::from_object(ScalarProgramPlan::new(Arc::new(projection))?);
+    let residual = Value::from_object(ScalarProgramPlan::new(Arc::new(projection), numbering)?);
     let combined = |slot: solve::ScalarSlot| match slot {
         solve::ScalarSlot::Y { index, .. } if index < y_len => Ok(index),
         solve::ScalarSlot::P { index, .. } if index < problem.layout.p_scalars() => {
@@ -214,7 +217,7 @@ pub(super) fn initialization_value(
     let (nominal_indices, nominal_values) = parameter_nominals(init.projection_plan());
     let ((tangent, tangent_doubles, binding_updates), (delays, delay_doubles)) = (
         tangent_value(problem, artifacts, tangent, settled, &mut pool)?,
-        delay_value(problem)?,
+        delay_value(problem, numbering)?,
     );
     // The deepest initialization frame chain: the plan's parameter scales and
     // residual rows, one block's scaled Newton system with its dense factor
@@ -236,8 +239,8 @@ pub(super) fn initialization_value(
             sizes => 2 * max_n + 8,
             tangent => tangent,
             settled => settled,
-            single_rows => singletons.rows.into_plan()?,
-            single_isolators => singletons.isolators.into_plan()?,
+            single_rows => singletons.rows.into_plan(numbering)?,
+            single_isolators => singletons.isolators.into_plan(numbering)?,
             nominal_indices => nominal_indices,
             nominal_values => nominal_values,
             delays => delays,
@@ -277,7 +280,10 @@ fn init_admission(
 /// whether a row reads an algebraic, which it then reads on the algebraic
 /// refresh (`refresh_initial_delay_values`); with the doubles one refresh
 /// takes: the sources, delay times and maxima, and the saved coordinate.
-fn delay_value(problem: &solve::SolveProblem) -> Result<(Value, usize), CodegenError> {
+fn delay_value(
+    problem: &solve::SolveProblem,
+    numbering: RegisterNumbering,
+) -> Result<(Value, usize), CodegenError> {
     let delays = &problem.events.delays;
     let count = delays.value_parameter_indices.len();
     if count == 0 {
@@ -289,9 +295,10 @@ fn delay_value(problem: &solve::SolveProblem) -> Result<(Value, usize), CodegenE
         {
             return Err(refuse("delay rows are not aligned with their slots"));
         }
-        Ok(Value::from_object(ScalarProgramPlan::new(Arc::new(
-            block.clone(),
-        ))?))
+        Ok(Value::from_object(ScalarProgramPlan::new(
+            Arc::new(block.clone()),
+            numbering,
+        )?))
     };
     Ok((
         minijinja::context! {
