@@ -22,7 +22,7 @@ use rumoca_phase_codegen::{
     render_checked_algorithm_block_template_with_artifact, templates,
 };
 
-mod support;
+use crate::support;
 
 const MODEL: &str = "RoutingFixture";
 

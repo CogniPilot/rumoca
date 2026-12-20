@@ -1,7 +1,7 @@
 //! Execute scalar and full-frame Map extrema against the canonical evaluator.
+use crate::support;
 use rumoca_exec_wasm::compile_expression_compute_block_wasm_bytes;
 use rumoca_ir_solve as solve;
-mod support;
 use support::{assert_bits, execute, scalar_reference};
 
 fn inputs() -> Vec<f64> {

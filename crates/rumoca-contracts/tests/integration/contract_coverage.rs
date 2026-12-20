@@ -1,6 +1,6 @@
 //! Contract coverage guards: keep registry status aligned with explicit test-case mapping.
 
-mod support;
+use crate::support;
 
 use rumoca_contracts::{ContractStatus, IMPLEMENTED_CONTRACT_IDS, create_registry};
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,7 +231,7 @@ fn parse_only_coverage_is_limited_to_lex_contracts() {
 
 #[test]
 fn contract_tests_do_not_use_generic_failure_helper() {
-    let tests_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/integration");
     let entries = fs::read_dir(&tests_root).unwrap_or_else(|e| {
         panic!(
             "failed to read tests directory {}: {e}",
@@ -263,7 +263,7 @@ fn contract_tests_do_not_use_generic_failure_helper() {
 
 #[test]
 fn contract_tests_use_all_test_support_helpers() {
-    let tests_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/integration");
     let entries = fs::read_dir(&tests_root).unwrap_or_else(|e| {
         panic!(
             "failed to read tests directory {}: {e}",

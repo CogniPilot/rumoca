@@ -14,7 +14,7 @@ use std::path::PathBuf;
 const FUZZ_FILE_NAME: &str = "property.mo";
 
 fn corpus_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/broken_modelica")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/integration/broken_modelica")
 }
 
 fn corpus_sources() -> Vec<String> {

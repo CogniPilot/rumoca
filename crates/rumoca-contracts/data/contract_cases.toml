@@ -4,1050 +4,1050 @@
 [[cases]]
 contract_id = 'ALG-001'
 case_id = 'alg_001_assignment_in_algorithm'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-001'
 case_id = 'alg_basic_algorithm_section'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-001'
 case_id = 'alg_001_no_equality_in_algorithm'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-005'
 case_id = 'alg_005_while_boolean'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-007'
 case_id = 'alg_007_no_when_in_function'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-008'
 case_id = 'alg_008_when_in_initial_algorithm_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-009'
 case_id = 'alg_009_no_nested_when_statements'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-010'
 case_id = 'alg_010_when_in_for_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-012'
 case_id = 'alg_012_break_in_for'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-013'
 case_id = 'alg_013_return_in_function'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-016'
 case_id = 'alg_016_for_range'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-016'
 case_id = 'alg_for_loop_algorithm'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-001'
 case_id = 'ann_001_component_annotation_each_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-001'
 case_id = 'ann_001_class_annotation_redeclare_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-001'
 case_id = 'ann_001_extends_annotation_replaceable_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-008'
 case_id = 'ann_008_parameter_evaluate_ok'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-008'
 case_id = 'ann_008_variable_evaluate_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-008'
 case_id = 'ann_008_class_annotation_evaluate_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-008'
 case_id = 'ann_008_extends_annotation_evaluate_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-001'
 case_id = 'arr_001_fixed_dimensionality'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-001'
 case_id = 'arr_array_of_parameters'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-002'
 case_id = 'arr_002_rectangular_2d'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-003'
 case_id = 'arr_003_matching_sizes'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-005'
 case_id = 'arr_005_valid_index'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-006'
 case_id = 'arr_006_empty_array_constructor_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-017'
 case_id = 'arr_017_zeros_or_ones_empty_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-018'
 case_id = 'arr_018_fill_too_few_args_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-023'
 case_id = 'arr_023_cat_requires_arguments_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-009'
 case_id = 'arr_009_int_to_real_coercion'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-019'
 case_id = 'arr_019_linspace_valid'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-027'
 case_id = 'arr_027_same_dim_assignment'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-029'
 case_id = 'arr_029_add_same_size'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-029'
 case_id = 'arr_scalar_broadcast'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-030'
 case_id = 'arr_030_divide_by_scalar'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-001'
 case_id = 'conn_001_flow_connects_ok'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-001'
 case_id = 'conn_series_resistors'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-002'
 case_id = 'conn_002_same_type_connectors'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-002'
 case_id = 'conn_002_type_mismatch_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-003'
 case_id = 'conn_003_flow_to_flow_mismatch_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-007'
 case_id = 'conn_007_no_parameter_connector'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-008'
 case_id = 'conn_008_same_dimensions'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-008'
 case_id = 'conn_008_dimension_mismatch_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-009'
 case_id = 'conn_009_expandable_connector_rejects_flow_member'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-010'
 case_id = 'conn_010_expandable_connector_requires_expandable_peer'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-017'
 case_id = 'conn_017_balanced_connector'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-017'
 case_id = 'conn_017_unbalanced_connector_fails'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-026'
 case_id = 'conn_026_flow_sign_basic'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-030'
 case_id = 'conn_030_stream_member_matched_with_non_stream_member_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-030'
 case_id = 'conn_030_stream_member_matched_with_stream_member_accepted'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CONN-029'
 case_id = 'conn_029_connect_requires_connectors'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-001'
 case_id = 'clk_001_clock_constructor_forbidden_in_function'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-002'
 case_id = 'clk_002_parameter_clock_prefix_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-002'
 case_id = 'clk_002_discrete_clock_prefix_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-013'
 case_id = 'clk_013_derivative_on_clock_operator_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-013'
 case_id = 'clk_013_derivative_on_clock_operator_in_binding_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-020'
 case_id = 'clk_020_flow_clock_prefix_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-020'
 case_id = 'clk_020_stream_clock_prefix_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-001'
 case_id = 'decl_001_distinct_names_ok'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-001'
 case_id = 'decl_001_rejects_duplicate_names'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-002'
 case_id = 'decl_002_block_connector_needs_io_prefix'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-003'
 case_id = 'decl_003_record_no_protected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-003'
 case_id = 'decl_003_record_public_ok'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-004'
 case_id = 'decl_004_record_no_flow'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-005'
 case_id = 'decl_005_record_no_model_component'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-006'
 case_id = 'decl_006_connector_no_protected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-007'
 case_id = 'decl_007_connector_no_inner_outer'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-009'
 case_id = 'decl_009_no_protected_dot_access'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-012'
 case_id = 'decl_012_input_not_parameter'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-014'
 case_id = 'decl_014_partial_class_error'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-015'
 case_id = 'decl_015_component_not_same_name_as_class'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-018'
 case_id = 'decl_018_array_dim_constant'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-019'
 case_id = 'decl_019_constant_with_value'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-020'
 case_id = 'decl_020_no_der_on_discrete'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-022'
 case_id = 'decl_022_integer_discrete'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-024'
 case_id = 'decl_024_package_no_variables'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-024'
 case_id = 'decl_024_package_with_constant'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-032'
 case_id = 'decl_032_balanced_model'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-032'
 case_id = 'decl_032_balanced_ode'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-032'
 case_id = 'decl_032_unbalanced_model'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-036'
 case_id = 'decl_036_type_alias'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-037'
 case_id = 'decl_037_structural_parameters'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-001'
 case_id = 'eqn_001_ode_balanced'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-001'
 case_id = 'eqn_001_simple_balanced'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-001'
 case_id = 'eqn_001_underspecified'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-001'
 case_id = 'eqn_multiple_equations'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-002'
 case_id = 'eqn_002_input_with_binding'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-003'
 case_id = 'eqn_003_algorithm_section'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-004'
 case_id = 'eqn_004_if_equation_balanced'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-005'
 case_id = 'eqn_005_no_nested_when'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-006'
 case_id = 'eqn_006_no_when_in_initial'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-008'
 case_id = 'eqn_008_for_equation_vector'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-008'
 case_id = 'eqn_for_loop_equations'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-010'
 case_id = 'eqn_010_for_variable_readonly'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-011'
 case_id = 'eqn_011_if_boolean_ok'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-013'
 case_id = 'eqn_013_when_elsewhen_same_lhs_set_ok'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-013'
 case_id = 'eqn_013_when_elsewhen_different_lhs_set_fails'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-015'
 case_id = 'eqn_015_reinit_in_when'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-015'
 case_id = 'eqn_015_reinit_outside_when_fails'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-016'
 case_id = 'eqn_016_reinit_state_variable_ok'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-016'
 case_id = 'eqn_016_reinit_non_state_fails'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-021'
 case_id = 'eqn_021_constants_by_declaration'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-024'
 case_id = 'eqn_024_no_assignment_in_equations'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-025'
 case_id = 'eqn_025_type_compatible'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-025'
 case_id = 'eqn_025_record_wrapper_constructor_compatible'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-025'
 case_id = 'eqn_025_user_defined_record_type_mismatch_fails'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-025'
 case_id = 'eqn_025_record_constructor_type_mismatch_fails'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-029'
 case_id = 'eqn_029_when_boolean_condition'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-029'
 case_id = 'eqn_when_clause_basic'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-033'
 case_id = 'eqn_033_perfect_matching'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-037'
 case_id = 'eqn_037_no_when_in_initial'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-001'
 case_id = 'expr_001_relational_scalar_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-002'
 case_id = 'expr_002_no_real_equality'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-003'
 case_id = 'expr_003_der_of_continuous'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-004'
 case_id = 'expr_004_no_der_in_functions'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-005'
 case_id = 'expr_005_normal_arithmetic'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-006'
 case_id = 'expr_006_delaymax_parameter_expression_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-006'
 case_id = 'expr_006_delaymax_parameter_expression_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-008'
 case_id = 'expr_008_delay_not_in_function'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-009'
 case_id = 'expr_009_cardinality_rejects_connector_arrays'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-009'
 case_id = 'expr_009_cardinality_rejects_expandable_connectors'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-012'
 case_id = 'expr_012_constant_to_parameter_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-012'
 case_id = 'expr_012_variable_to_parameter_fails'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-012'
 case_id = 'expr_012_continuous_definition_of_boolean_fails'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-012'
 case_id = 'expr_012_event_generating_boolean_definition_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-012'
 case_id = 'expr_012_unread_continuous_definition_of_integer_is_observed'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-013'
 case_id = 'expr_013_end_in_subscript'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-013'
 case_id = 'expr_013_end_outside_subscript_fails'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-014'
 case_id = 'expr_014_no_chained_relationals'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-015'
 case_id = 'expr_015_unary_minus_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-016'
 case_id = 'expr_016_if_expr_boolean'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-016'
 case_id = 'expr_016_if_expr_non_boolean_fails'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-017'
 case_id = 'expr_017_if_expr_same_type'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-018'
 case_id = 'expr_018_abs_real'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-019'
 case_id = 'expr_019_sign_real'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-024'
 case_id = 'expr_024_div_integer'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-024'
 case_id = 'expr_024_mod_integer'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-025'
 case_id = 'expr_025_ceil_real'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-025'
 case_id = 'expr_025_floor_real'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-026'
 case_id = 'expr_026_integer_accepts_real_argument'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-026'
 case_id = 'expr_026_integer_rejects_boolean_argument'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-027'
 case_id = 'expr_027_delay_rejects_string_value_argument'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-028'
 case_id = 'expr_028_delay_rejects_non_real_time_argument'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-029'
 case_id = 'expr_029_delaytime_parameter_expression_ok'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-029'
 case_id = 'expr_029_delaytime_non_parameter_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-033'
 case_id = 'expr_033_cardinality_not_in_function'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-035'
 case_id = 'expr_035_instream_not_in_function'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-036'
 case_id = 'expr_036_actualstream_not_in_function'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-037'
 case_id = 'expr_037_pre_not_in_function'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-039'
 case_id = 'expr_039_noevent_usage'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-041'
 case_id = 'expr_041_smooth_relation_over_a_state'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
@@ -1112,3121 +1112,3121 @@ outcome = 'Accept'
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_001_input_output_ok'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_001_public_no_prefix_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-002'
 case_id = 'func_002_input_readonly'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-006'
 case_id = 'func_006_no_equations_in_function'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-007'
 case_id = 'func_007_no_when_in_function'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-010'
 case_id = 'func_010_builtin_math_call_ok'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-010'
 case_id = 'func_010_initial_forbidden_in_function'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-010'
 case_id = 'func_010_sample_forbidden_in_function'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-011'
 case_id = 'func_011_non_clock_component_ok'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-011'
 case_id = 'func_011_clock_component_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-012'
 case_id = 'func_012_local_component_without_inner_outer_ok'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-012'
 case_id = 'func_012_inner_prefix_in_function_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-012'
 case_id = 'func_012_outer_prefix_in_function_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-014'
 case_id = 'func_014_single_algorithm'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-014'
 case_id = 'func_014_extended_function_with_second_algorithm_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-017'
 case_id = 'func_017_return_in_function'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-017'
 case_id = 'func_017_return_outside_function_algorithm_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-015'
 case_id = 'func_015_record_component_ok'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-015'
 case_id = 'func_015_connector_component_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_basic_call'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_with_protected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_multiple_outputs'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-001'
 case_id = 'func_default_input'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-001'
 case_id = 'inst_001_modification_context'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-002'
 case_id = 'inst_002_outer_overrides_inner'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-003'
 case_id = 'inst_003_no_duplicate_modifications'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-006'
 case_id = 'inst_006_identical_inherited_components_are_kept_once'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-006'
 case_id = 'inst_006_conflicting_inherited_components_fail'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-007'
 case_id = 'inst_007_parameter_evaluable'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-008'
 case_id = 'inst_008_no_cyclic_binding'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-010'
 case_id = 'inst_010_final_cannot_modify'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-010'
 case_id = 'inst_010_declaration_cannot_modify_final_type_attribute'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-011'
 case_id = 'inst_011_inner_can_be_subtype_of_outer'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-011'
 case_id = 'inst_011_inner_must_match_outer_constraint'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-012'
 case_id = 'inst_012_outer_binding_is_rejected'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-012'
 case_id = 'inst_012_outer_modification_is_rejected'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-014'
 case_id = 'inst_014_replaceable_component_can_be_redeclared'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-014'
 case_id = 'inst_014_non_replaceable_component_cannot_be_redeclared'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-014'
 case_id = 'inst_014_replaceable_nested_class_can_be_redeclared'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-014'
 case_id = 'inst_014_non_replaceable_nested_class_cannot_be_redeclared'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-016'
 case_id = 'inst_016_conditional_parameter'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-022'
 case_id = 'inst_022_constant_component_cannot_be_redeclared'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-027'
 case_id = 'inst_027_constraining_clause_modifications_apply_after_redeclare'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-029'
 case_id = 'inst_029_break_existing_element_is_allowed'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-029'
 case_id = 'inst_029_break_missing_element_fails'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-034'
 case_id = 'inst_034_encapsulated_basic'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-034'
 case_id = 'inst_034_encapsulated_self_lookup_ok'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-037'
 case_id = 'inst_037_identical_inherited_child_class_is_kept_once'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-037'
 case_id = 'inst_037_conflicting_inherited_child_class_fails'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-039'
 case_id = 'inst_039_protected_extends_marks_inherited_components_protected'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-043'
 case_id = 'inst_043_original_type_is_used_as_implicit_constraint'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-043'
 case_id = 'inst_043_redeclare_must_still_be_subtype_without_explicit_constrainedby'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-053'
 case_id = 'inst_053_conditional_false_removed'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-053'
 case_id = 'inst_053_conditional_true_kept'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-054'
 case_id = 'inst_054_outer_without_inner_synthesizes_default'
-test_file = 'tests/inst_contracts.rs'
+test_file = 'tests/integration/inst_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-055'
 case_id = 'inst_055_extends_modifier_redeclared_record_is_the_derived_packages_record'
-test_file = 'tests/inst_extends_contracts.rs'
+test_file = 'tests/integration/inst_extends_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-056'
 case_id = 'inst_056_sibling_binding_selects_from_modified_constant'
-test_file = 'tests/inst_extends_contracts.rs'
+test_file = 'tests/integration/inst_extends_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-001'
 case_id = 'lex_001_ascii_identifiers_non_ascii'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-001'
 case_id = 'lex_001_ascii_identifiers_valid'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-002'
 case_id = 'lex_002_no_token_whitespace'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-003'
 case_id = 'lex_003_no_nested_comments'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-004'
 case_id = 'lex_004_case_sensitivity'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-005'
 case_id = 'lex_005_reserved_keywords'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-006'
 case_id = 'lex_006_reserved_type_names'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-007'
 case_id = 'lex_007_quoted_distinct'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-007'
 case_id = 'lex_007_quoted_with_spaces'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-008'
 case_id = 'lex_008_string_concat_explicit'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-009'
 case_id = 'lex_009_semantic_parser_check'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'LEX-010'
 case_id = 'lex_010_float_range'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-011'
 case_id = 'lex_011_integer_range'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-012'
 case_id = 'lex_012_boolean_literals'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'LEX-013'
 case_id = 'lex_013_string_escapes'
-test_file = 'tests/lex_contracts.rs'
+test_file = 'tests/integration/lex_contracts.rs'
 kind = 'Parse'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-001'
 case_id = 'oprec_001_encapsulated_operator_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-001'
 case_id = 'oprec_001_unencapsulated_operator_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-002'
 case_id = 'oprec_002_single_output_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-002'
 case_id = 'oprec_002_multiple_outputs_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-003'
 case_id = 'oprec_003_record_input_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-003'
 case_id = 'oprec_003_missing_record_input_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-004'
 case_id = 'oprec_004_constructor_output_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-004'
 case_id = 'oprec_004_constructor_output_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-008'
 case_id = 'oprec_008_zero_operator_single_zero_input_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-008'
 case_id = 'oprec_008_zero_operator_multiple_functions_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-008'
 case_id = 'oprec_008_zero_operator_with_input_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-010'
 case_id = 'oprec_010_string_output_ok'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-010'
 case_id = 'oprec_010_non_string_output_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-001'
 case_id = 'pkg_001_no_duplicate_imports'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-002'
 case_id = 'pkg_002_import_basic'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-002'
 case_id = 'pkg_002_import_not_inherited_fails'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-003'
 case_id = 'pkg_003_import_from_package'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-003'
 case_id = 'pkg_nested_package'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-003'
 case_id = 'pkg_package_with_class'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-003'
 case_id = 'pkg_003_import_from_non_package_rejected'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-005'
 case_id = 'pkg_005_import_element_of_package'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-005'
 case_id = 'pkg_005_import_cannot_traverse_model_members'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-006'
 case_id = 'pkg_006_directory_requires_package_mo'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-007'
 case_id = 'pkg_007_duplicate_child_class_names_rejected'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-008'
 case_id = 'pkg_008_dir_and_file_conflict_rejected'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-009'
 case_id = 'pkg_009_non_top_level_file_requires_within'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-010'
 case_id = 'pkg_010_within_must_match_enclosing_package'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-011'
 case_id = 'pkg_011_qualified_import'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-012'
 case_id = 'pkg_012_import_clause_not_modifiable'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-013'
 case_id = 'pkg_013_record_constant_member_through_package'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'PKG-002'
 case_id = 'pkg_wildcard_import'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-002'
 case_id = 'sim_002_initialization_fixed'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-003'
 case_id = 'sim_003_parameter_fixed_default'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-003'
 case_id = 'sim_003_parameter_missing_binding_not_standalone_simulatable'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-003'
 case_id = 'sim_003_parameter_with_binding_is_standalone_simulatable'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-003'
 case_id = 'sim_with_parameters'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-004'
 case_id = 'sim_004_non_parameter_variable_defaults_fixed_false'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-005'
 case_id = 'sim_005_discrete_solved_form_acyclic_dependency'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-005'
 case_id = 'sim_005_conditional_when_missing_branch_uses_pre_fallback'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-005'
 case_id = 'sim_005_discrete_solved_form_rejects_cycle'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_dae_has_algebraic_equations'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_dae_has_ode_equations'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_dae_structure_ode_and_algebraic'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_basic_integrator'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_spring_mass'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_with_when_clause'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_fc_relation_covers_if_and_when_conditions'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_fc_relation_ignores_noevent_conditions'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_sample_allowed_in_discrete_when_condition'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_runtime_metadata_consistent_for_hybrid_model'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_sample_in_fx_lowers_to_ordinary_dae_and_schedule_metadata'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_dynamic_clock_constructor_without_static_schedule_fails'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_unresolved_function_rejected_in_resolve'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_unresolved_reference_rejected_in_resolve'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-009'
 case_id = 'sim_009_unresolved_reference_rejected_in_multi_document_resolve'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-001'
 case_id = 'strm_001_stream_prefix_inside_connector_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-001'
 case_id = 'strm_001_stream_prefix_outside_connector_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-002'
 case_id = 'strm_002_stream_connector_with_single_flow_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-002'
 case_id = 'strm_002_stream_connector_without_flow_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-002'
 case_id = 'strm_002_stream_connector_with_multiple_flows_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_stream_connector_flow_is_scalar_real_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_replaceable_medium_interface_real_alias_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_replaceable_interface_member_constraint_real_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_replaceable_medium_interface_integer_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_replaceable_medium_missing_interface_member_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_replaceable_medium_ambiguous_interface_member_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_explicit_medium_constraint_controls_interface_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_stream_connector_flow_must_be_real_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-003'
 case_id = 'strm_003_stream_connector_flow_must_be_scalar_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-006'
 case_id = 'strm_006_instream_requires_stream_variable'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-006'
 case_id = 'strm_006_instream_accepts_stream_variable'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-010'
 case_id = 'strm_010_actualstream_requires_stream_variable'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-010'
 case_id = 'strm_010_actualstream_accepts_stream_variable'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-011'
 case_id = 'strm_011_nested_connector_same_level_flow_ok'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-011'
 case_id = 'strm_011_nested_connector_missing_same_level_flow_rejected'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-012'
 case_id = 'strm_012_flow_weighted_actual_stream_owns_no_event'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-013'
 case_id = 'strm_013_receive_only_connector_drops_out_of_in_stream'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-005'
 case_id = 'type_005_class_component_mismatch'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-009'
 case_id = 'type_009_variability_compatible'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-011'
 case_id = 'type_011_dimension_match'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-013'
 case_id = 'type_013_enumeration_basic'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-013'
 case_id = 'type_013_enumeration_mismatch_fails'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-013'
 case_id = 'type_enumeration_usage'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-014'
 case_id = 'type_014_builtin_type_match'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-028'
 case_id = 'type_028_record_mismatch_fails'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-030'
 case_id = 'type_030_existing_modifier_target_is_allowed'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-030'
 case_id = 'type_030_missing_modifier_target_fails'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-033'
 case_id = 'type_033_integer_to_real_coercion'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Balance'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-034'
 case_id = 'type_034_integer_division_real'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-036'
 case_id = 'type_036_type_chain_attributes_reach_simulation'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-036'
 case_id = 'type_036_derived_type_cannot_modify_final_base_attribute'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-009'
 case_id = 'eqn_009_evaluable_for_range_accepted'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-009'
 case_id = 'eqn_009_unevaluable_for_range_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-017'
 case_id = 'eqn_017_single_reinit_accepted'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-017'
 case_id = 'eqn_017_reinit_in_two_when_equations_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-018'
 case_id = 'eqn_018_multiple_reinit_same_branch_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-020'
 case_id = 'eqn_020_distinct_when_targets_accepted'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-020'
 case_id = 'eqn_020_same_variable_in_two_when_equations_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-022'
 case_id = 'eqn_022_constant_fixed_false_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-025'
 case_id = 'decl_025_top_level_operator_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-027'
 case_id = 'decl_027_record_component_in_connector_accepted'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-027'
 case_id = 'decl_027_model_component_in_connector_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-028'
 case_id = 'decl_028_operator_record_extending_plain_record_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-030'
 case_id = 'decl_030_stream_prefix_in_record_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-031'
 case_id = 'decl_031_external_object_as_model_input_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-013'
 case_id = 'inst_013_enclosing_package_constant_accessible'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-013'
 case_id = 'inst_013_enclosing_non_constant_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-013'
 case_id = 'inst_013_enclosing_parameter_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-018'
 case_id = 'inst_018_outer_type_mismatch_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-019'
 case_id = 'inst_019_inner_of_partial_class_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-019'
 case_id = 'inst_019_matched_partial_outer_accepted'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-019'
 case_id = 'inst_019_unmatched_partial_outer_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-021'
 case_id = 'inst_021_partial_component_instantiation_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-023'
 case_id = 'inst_023_redeclare_to_public_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-033'
 case_id = 'inst_033_unknown_global_class_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-027'
 case_id = 'conn_027_negative_potential_root_priority_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-028'
 case_id = 'conn_028_parameter_connector_component_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-028'
 case_id = 'conn_028_parameter_member_connected_to_variable_member_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-028'
 case_id = 'conn_028_parameter_member_connected_to_parameter_member_accepted'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CLK-014'
 case_id = 'clk_014_nested_clocked_when_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'PKG-004'
 case_id = 'pkg_004_unknown_top_level_package_rejected'
-test_file = 'tests/pkg_contracts.rs'
+test_file = 'tests/integration/pkg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-026'
 case_id = 'arr_026_subscript_within_dimensions_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-026'
 case_id = 'arr_026_excess_subscripts_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-028'
 case_id = 'arr_028_boolean_in_real_equation_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-028'
 case_id = 'arr_028_array_size_mismatch_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-001'
 case_id = 'unit_001_grammar_conformant_unit_accepted'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-001'
 case_id = 'unit_001_caret_exponent_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-002'
 case_id = 'unit_002_whitespace_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-003'
 case_id = 'unit_003_parenthesized_denominator_accepted'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-003'
 case_id = 'unit_003_double_division_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-004'
 case_id = 'unit_004_spaced_exponent_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-005'
 case_id = 'unit_005_spaced_prefix_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'UNIT-006'
 case_id = 'unit_006_min_is_a_symbol_not_milli_in'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-007'
 case_id = 'unit_007_si_units_accepted'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-008'
 case_id = 'unit_008_non_si_units_accepted'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-009'
 case_id = 'unit_009_dot_multiplication_accepted'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'UNIT-009'
 case_id = 'unit_009_star_multiplication_rejected'
-test_file = 'tests/unit_contracts.rs'
+test_file = 'tests/integration/unit_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-007'
 case_id = 'arr_007_cat_dimension_count_mismatch_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-008'
 case_id = 'arr_008_cat_size_mismatch_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-012'
 case_id = 'arr_012_size_index_in_range_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-012'
 case_id = 'arr_012_size_index_out_of_range_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-014'
 case_id = 'arr_014_scalar_of_non_unit_array_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-015'
 case_id = 'arr_015_vector_of_full_matrix_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-016'
 case_id = 'arr_016_matrix_of_wide_3d_array_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-021'
 case_id = 'arr_021_cat_beyond_ndims_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-037'
 case_id = 'arr_037_cross_of_3_vectors_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-037'
 case_id = 'arr_037_cross_of_2_vectors_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-038'
 case_id = 'arr_038_transpose_of_vector_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-040'
 case_id = 'arr_040_min_of_strings_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-040'
 case_id = 'arr_040_boolean_min_max_order_false_before_true'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-041'
 case_id = 'arr_041_diagonal_of_vector_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-041'
 case_id = 'arr_041_diagonal_of_matrix_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-042'
 case_id = 'arr_042_outer_product_of_vectors_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-042'
 case_id = 'arr_042_outer_product_of_matrix_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-043'
 case_id = 'arr_043_record_array_equality_is_element_wise'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-044'
 case_id = 'arr_044_zero_sized_der_equation_has_no_scalars'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-045'
 case_id = 'arr_045_zeros_and_ones_are_integer_arrays'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-046'
 case_id = 'arr_046_size_of_a_call_result'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-047'
 case_id = 'arr_047_min_max_array_scalar_pair_and_reduction_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-047'
 case_id = 'arr_047_min_max_three_arguments_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-047'
 case_id = 'arr_047_min_max_scalar_single_argument_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-047'
 case_id = 'arr_047_min_max_vectorized_arrays_and_scalar_broadcast_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-047'
 case_id = 'arr_047_min_max_mismatched_vector_shapes_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-048'
 case_id = 'arr_048_fill_of_an_array_repeats_the_whole_value'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-048'
 case_id = 'arr_048_fill_of_an_array_with_a_zero_extent_is_empty'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-011'
 case_id = 'alg_011_non_boolean_when_condition_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-014'
 case_id = 'alg_014_terminate_in_function_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-023'
 case_id = 'conn_023_connections_root_in_function_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-031'
 case_id = 'eqn_031_boolean_reinit_value_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-022'
 case_id = 'expr_022_string_of_string_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-023'
 case_id = 'expr_023_significant_digits_for_real_accepted'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-023'
 case_id = 'expr_023_significant_digits_for_integer_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-034'
 case_id = 'expr_034_homotopy_of_real_accepted'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-034'
 case_id = 'expr_034_homotopy_of_boolean_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-019'
 case_id = 'func_019_named_slot_after_positional_accepted'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-019'
 case_id = 'func_019_named_arg_for_filled_slot_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-020'
 case_id = 'func_020_unfilled_mandatory_input_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-001'
 case_id = 'type_001_subtype_redeclare_accepted'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-001'
 case_id = 'type_001_unrelated_redeclare_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-031'
 case_id = 'type_031_inherited_redeclare_must_match_constraint'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-010'
 case_id = 'decl_010_flow_in_model_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-011'
 case_id = 'decl_011_boolean_stream_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-016'
 case_id = 'decl_016_boolean_flow_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-003'
 case_id = 'ann_003_invalid_unit_expression_rejected'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-020'
 case_id = 'arr_020_array_constructor_mixed_types_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-022'
 case_id = 'arr_022_cat_real_dimension_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-031'
 case_id = 'arr_031_elementwise_power_on_boolean_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-033'
 case_id = 'arr_033_matrix_power_non_square_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-015'
 case_id = 'clk_015_clocked_when_in_algorithm_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-018'
 case_id = 'clk_018_zero_interval_clock_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-019'
 case_id = 'clk_019_negative_interval_counter_clock_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-011'
 case_id = 'conn_011_expandable_connect_neither_declared_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-019'
 case_id = 'conn_019_connect_subscript_not_evaluable_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-013'
 case_id = 'decl_013_declaration_equation_on_model_component_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-017'
 case_id = 'decl_017_record_element_with_input_prefix_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-026'
 case_id = 'decl_026_operator_function_outside_operator_record_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-029'
 case_id = 'decl_029_operator_record_extends_enclosing_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-034'
 case_id = 'decl_034_extends_builtin_with_components_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-007'
 case_id = 'eqn_007_discrete_equation_not_solved_form_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-014'
 case_id = 'eqn_014_for_equation_lhs_index_not_evaluable_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-019'
 case_id = 'eqn_019_connect_in_noneval_if_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-023'
 case_id = 'eqn_023_when_initial_accepted'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-026'
 case_id = 'eqn_026_connect_in_noneval_else_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-027'
 case_id = 'eqn_027_nonreal_equation_without_compref_lhs_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-030'
 case_id = 'eqn_030_when_inside_noneval_if_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-032'
 case_id = 'eqn_032_reinit_on_non_state_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-036'
 case_id = 'eqn_036_assert_level_not_evaluable_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-036'
 case_id = 'eqn_036_violated_warning_level_assertion_never_aborts'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-038'
 case_id = 'eqn_038_connections_root_in_noneval_if_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-007'
 case_id = 'expr_007_delay_time_exceeds_delay_max_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-003'
 case_id = 'func_003_unassigned_output_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-013'
 case_id = 'func_013_partial_function_call_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-016'
 case_id = 'func_016_function_call_in_connect_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-021'
 case_id = 'func_021_pure_function_extends_impure_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-022'
 case_id = 'func_022_impure_call_in_continuous_equation_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-034'
 case_id = 'func_034_input_default_depends_on_output_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-036'
 case_id = 'func_036_external_object_without_destructor_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-036'
 case_id = 'func_036_external_object_replaceable_constructor_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-037'
 case_id = 'func_037_external_object_destructor_with_output_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-039'
 case_id = 'func_039_protected_binding_reads_record_input_fields'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-009'
 case_id = 'inst_009_member_of_final_component_modification_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-017'
 case_id = 'inst_017_redeclare_with_condition_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-020'
 case_id = 'inst_020_inner_connector_with_input_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-024'
 case_id = 'inst_024_function_extends_connector_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-030'
 case_id = 'inst_030_final_parameter_modification_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-010'
 case_id = 'type_010_redeclared_class_flipped_causality_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-012'
 case_id = 'type_012_redeclared_class_conditional_member_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-024'
 case_id = 'type_024_redeclared_connector_flow_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-002'
 case_id = 'alg_002_assign_to_model_instance_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-010'
 case_id = 'ann_010_experiment_stop_time_carried_to_simulation_model'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-013'
 case_id = 'arr_013_size_of_undeclared_expandable_member_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-034'
 case_id = 'arr_034_matrix_iterator_range_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-008'
 case_id = 'clk_008_hold_with_general_expression_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-009'
 case_id = 'clk_009_previous_with_general_expression_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-004'
 case_id = 'conn_004_two_inside_outputs_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-006'
 case_id = 'conn_006_outer_outer_connect_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-013'
 case_id = 'conn_013_branch_without_root_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-018'
 case_id = 'conn_018_block_simple_connector_without_prefix_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-020'
 case_id = 'conn_020_sizeless_array_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-008'
 case_id = 'decl_008_long_form_extends_operator_record_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-008'
 case_id = 'decl_008_short_form_extends_operator_record_accepted'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'DECL-023'
 case_id = 'decl_023_short_class_of_partial_instantiation_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'DECL-033'
 case_id = 'decl_033_when_assigns_subcomponent_rejected'
-test_file = 'tests/decl_contracts.rs'
+test_file = 'tests/integration/decl_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-012'
 case_id = 'eqn_012_branch_variable_sets_differ_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-034'
 case_id = 'eqn_034_discrete_variable_hold_semantics_accepted'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EXPR-021'
 case_id = 'expr_021_enum_conversion_out_of_range_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-032'
 case_id = 'expr_032_cardinality_in_plain_equation_rejected'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-038'
 case_id = 'expr_038_smooth_expression_accepted'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-004'
 case_id = 'func_004_impure_call_in_equation_system_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-008'
 case_id = 'func_008_assign_to_parameter_in_algorithm_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-018'
 case_id = 'func_018_named_arguments_reordered_accepted'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-023'
 case_id = 'func_023_cyclic_function_bindings_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-040'
 case_id = 'inst_040_each_on_scalar_component_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-041'
 case_id = 'inst_041_modification_size_mismatch_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-047'
 case_id = 'inst_047_break_on_parameter_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-049'
 case_id = 'inst_049_break_partial_component_accepted'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-006'
 case_id = 'oprec_006_operator_input_default_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-006'
 case_id = 'sim_006_nonlinear_discrete_when_equation_rejected'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-007'
 case_id = 'sim_007_when_equation_not_in_assignment_form_rejected'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-004'
 case_id = 'type_004_redeclared_function_input_type_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-008'
 case_id = 'type_008_redeclared_class_dropped_replaceable_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-017'
 case_id = 'type_017_redeclared_class_unbound_parameter_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-021'
 case_id = 'type_021_redeclared_function_impure_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-025'
 case_id = 'type_025_redeclared_class_inner_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-027'
 case_id = 'type_027_redeclared_class_condition_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-029'
 case_id = 'type_029_redeclared_class_enum_order_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-006'
 case_id = 'type_006_operator_record_base_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-016'
 case_id = 'type_016_redeclared_to_expandable_connector_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-018'
 case_id = 'type_018_sibling_function_missing_named_input_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-019'
 case_id = 'type_019_sibling_function_trailing_output_accepted'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-019'
 case_id = 'type_019_sibling_function_interleaved_output_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-020'
 case_id = 'type_020_sibling_function_extra_input_without_default_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-020'
 case_id = 'type_020_sibling_function_extra_input_with_default_accepted'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-025'
 case_id = 'inst_025_diamond_inherited_equations_deduplicated'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-050'
 case_id = 'inst_050_ambiguous_unqualified_import_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-014'
 case_id = 'conn_014_branch_cycle_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-015'
 case_id = 'conn_015_two_connected_definite_roots_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-005'
 case_id = 'conn_005_quantity_mismatch_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-016'
 case_id = 'conn_016_connect_to_protected_connector_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'SIM-001'
 case_id = 'sim_001_event_iteration_reaches_fixpoint'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'SIM-008'
 case_id = 'sim_008_discrete_values_constant_between_events'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-035'
 case_id = 'eqn_035_initialization_pre_consistency'
-test_file = 'tests/sim_contracts.rs'
+test_file = 'tests/integration/sim_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-008'
 case_id = 'strm_008_instream_continuous_across_flow_reversal'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-009'
 case_id = 'strm_009_instream_finite_through_zero_flow'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-036'
 case_id = 'arr_036_zero_sized_array_operations_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-036'
 case_id = 'arr_036_zero_sized_generator_argument_simulates'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-039'
 case_id = 'arr_039_empty_array_reduction_identities'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-026'
 case_id = 'type_026_final_constraint_requires_final_replacement_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-004'
 case_id = 'inst_004_inherited_declaration_order_preserved'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-035'
 case_id = 'inst_035_record_constructor_and_type_lookup_coexist'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-036'
 case_id = 'inst_036_enum_conversion_and_type_lookup_coexist'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-003'
 case_id = 'alg_003_event_generating_for_with_noneval_range_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-006'
 case_id = 'alg_006_event_generating_while_rejected'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-035'
 case_id = 'arr_035_event_generating_iterator_noneval_range_rejected'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-024'
 case_id = 'conn_024_equality_constraint_bad_prototype_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-025'
 case_id = 'conn_025_equality_constraint_noneval_dimension_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CONN-022'
 case_id = 'conn_022_overdetermined_type_with_flow_member_rejected'
-test_file = 'tests/conn_contracts.rs'
+test_file = 'tests/integration/conn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-010'
 case_id = 'expr_010_spatial_distribution_rejected_as_unsupported'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-011'
 case_id = 'expr_011_spatial_distribution_unsorted_points_rejected_as_unsupported'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-030'
 case_id = 'expr_030_spatial_distribution_size_mismatch_rejected_as_unsupported'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EXPR-031'
 case_id = 'expr_031_spatial_distribution_vectorized_rejected_as_unsupported'
-test_file = 'tests/expr_contracts.rs'
+test_file = 'tests/integration/expr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-010'
 case_id = 'arr_010_promote_below_ndims_rejected_as_unsupported'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ARR-011'
 case_id = 'arr_011_promote_nonconstant_n_rejected_as_unsupported'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-033'
 case_id = 'func_033_function_alias_of_record_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-048'
 case_id = 'inst_048_break_matches_conditional_component'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CLK-007'
 case_id = 'clk_007_sample_of_parameter_accepted'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CLK-010'
 case_id = 'clk_010_supersample_on_event_clock_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-011'
 case_id = 'clk_011_shiftsample_on_event_clock_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-011'
 case_id = 'clk_011_shiftsample_on_event_clock_by_whole_ticks_accepted'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CLK-012'
 case_id = 'clk_012_backsample_on_event_clock_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-030'
 case_id = 'func_030_derivative_function_without_outputs_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-031'
 case_id = 'func_031_zero_derivative_names_non_input_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-004'
 case_id = 'alg_004_implicit_range_for_is_refused_before_the_rule_applies'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Parse'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-004'
 case_id = 'alg_004_whole_array_assignment_in_explicit_range_for_allowed'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-017'
 case_id = 'alg_017_function_locals_initialized_per_invocation'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-018'
 case_id = 'alg_018_bounded_while_loop_runs_until_its_condition_fails'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-019'
 case_id = 'alg_019_if_statement_selects_its_branch_once_in_order'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-020'
 case_id = 'alg_020_runtime_range_iterates_exactly_its_source_elements'
-test_file = 'tests/alg_contracts.rs'
+test_file = 'tests/integration/alg_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-032'
 case_id = 'func_032_external_function_without_purity_warns'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-013'
 case_id = 'ann_013_experiment_on_function_warns'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-014'
 case_id = 'ann_014_testcase_class_reuse_warns'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-040'
 case_id = 'func_040_function_name_and_partial_application_arguments'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-041'
 case_id = 'func_041_comprehension_reads_of_defined_columns_accepted'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-042'
 case_id = 'func_042_record_with_text_field_passed_to_calls'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-043'
 case_id = 'func_043_recursive_and_mutually_recursive_calls'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-043'
 case_id = 'func_043_recursion_beyond_the_profile_depth_limit_fails'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-045'
 case_id = 'func_045_nested_record_field_paths_assemble'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-026'
 case_id = 'func_026_vectorized_call_through_selected_replaceable_package_accepted'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'FUNC-026'
 case_id = 'func_026_vectorized_call_of_unselected_callee_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-027'
 case_id = 'func_027_vectorized_args_size_mismatch_rejected'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'FUNC-027'
 case_id = 'func_027_vectorized_call_evaluates_at_translation'
-test_file = 'tests/func_contracts.rs'
+test_file = 'tests/integration/func_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-032'
 case_id = 'type_032_if_expression_mixing_record_types_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'TYPE-035'
 case_id = 'type_035_if_expression_mixing_operator_records_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'STRM-005'
 case_id = 'strm_005_inside_connector_instream_is_peer_value'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-005'
 case_id = 'oprec_005_identical_overload_signatures_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-007'
 case_id = 'oprec_007_ambiguous_binary_operator_match_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'INST-026'
 case_id = 'inst_026_class_extends_of_non_replaceable_rejected'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ANN-009'
 case_id = 'ann_009_evaluate_on_unbound_parameter_warns'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-004'
 case_id = 'strm_004_outside_singleton_instream_is_own_value'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'STRM-007'
 case_id = 'strm_007_array_instream_elementwise_peer_values'
-test_file = 'tests/strm_contracts.rs'
+test_file = 'tests/integration/strm_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'CLK-016'
 case_id = 'clk_016_der_in_clocked_partition_conservatively_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-017'
 case_id = 'clk_017_large_resampling_factor_chain_accepted'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-028'
 case_id = 'inst_028_break_composes_with_sibling_modifications'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-042'
 case_id = 'inst_042_break_modification_removes_binding'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-031'
 case_id = 'inst_031_outer_class_short_definition_accepted'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-032'
 case_id = 'inst_032_disabled_conditional_outer_needs_no_inner'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'TYPE-007'
 case_id = 'type_007_external_object_mismatch_rejected'
-test_file = 'tests/type_contracts.rs'
+test_file = 'tests/integration/type_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-009'
 case_id = 'oprec_009_cross_constructor_pair_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-028'
 case_id = 'eqn_028_noneval_nested_for_range_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-003'
 case_id = 'clk_003_noneval_clock_subscript_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-005'
 case_id = 'clk_005_variable_assigned_in_two_partitions_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-004'
 case_id = 'clk_004_direct_cross_partition_read_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-006'
 case_id = 'clk_006_clocked_variable_continuous_access_rejected'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'CLK-006'
 case_id = 'clk_006_hold_wrapped_access_accepted'
-test_file = 'tests/clk_contracts.rs'
+test_file = 'tests/integration/clk_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-038'
 case_id = 'inst_038_inner_outer_modification_accepted'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ARR-025'
 case_id = 'arr_025_enum_dimension_with_enum_index_accepted'
-test_file = 'tests/arr_contracts.rs'
+test_file = 'tests/integration/arr_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-011'
 case_id = 'oprec_011_zero_inner_dimension_product_rejected'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'OPREC-011'
 case_id = 'oprec_011_unused_zero_sized_array_is_legal'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'OPREC-012'
 case_id = 'oprec_012_operators_resolve_to_operator_functions'
-test_file = 'tests/oprec_contracts.rs'
+test_file = 'tests/integration/oprec_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-017'
 case_id = 'ann_017_evaluate_and_final_parameters_are_marked_evaluable'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ANN-017'
 case_id = 'ann_017_folded_parameters_keep_their_values_in_simulation'
-test_file = 'tests/ann_contracts.rs'
+test_file = 'tests/integration/ann_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-039'
 case_id = 'eqn_039_parameter_guard_over_equal_branches_stays_run_time'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-039'
 case_id = 'eqn_039_mismatched_branch_counts_fix_the_parameter'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-039'
 case_id = 'eqn_039_differentiated_branches_fix_the_parameter'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-009'
 case_id = 'eqn_009_binder_derivative_subscripts_are_static'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-009'
 case_id = 'eqn_009_variable_derivative_subscripts_stay_dynamic'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-039'
 case_id = 'eqn_039_evaluate_false_guard_with_unequal_counts_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-039'
 case_id = 'eqn_039_fixed_false_guard_with_unequal_counts_rejected'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
 contract_id = 'EQN-040'
 case_id = 'eqn_040_initial_pre_reads_a_bound_continuous_variable'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-040'
 case_id = 'eqn_040_initial_pre_reads_the_initialized_state'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'EQN-041'
 case_id = 'eqn_041_initial_row_reads_a_relation_defined_discrete'
-test_file = 'tests/eqn_contracts.rs'
+test_file = 'tests/integration/eqn_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-057'
 case_id = 'inst_057_member_tail_follows_each_occurrence'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-058'
 case_id = 'inst_058_redeclare_value_alias_selects_the_outer_redeclaration'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
 
 [[cases]]
 contract_id = 'INST-059'
 case_id = 'inst_059_imported_function_shadows_a_predefined_name_and_dot_reaches_global'
-test_file = 'tests/inst_lookup_contracts.rs'
+test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'

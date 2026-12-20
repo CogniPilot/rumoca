@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+autotests = false
 
 [dependencies]
 indexmap = { workspace = true }
@@ -37,3 +38,7 @@ tempfile = { workspace = true }
 # the feature here and nowhere else keeps it out of every production build of
 # this crate.
 rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

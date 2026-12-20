@@ -1,12 +1,12 @@
 //! Actual CPU/WASM dense numerical products against the shared scalar oracle.
+use crate::support;
 use rumoca_eval_solve::{PreparedScalarProgramBlock, RowEvalContext};
 use rumoca_exec_wasm::{
     compile_expression_compute_block_wasm, compile_expression_compute_block_wasm_bytes,
 };
 use rumoca_ir_solve::*;
-use wasmi::{Engine, Linker, Memory, MemoryType, Module, Store};
-mod support;
 use support::{assert_bits, execute, scalar_reference};
+use wasmi::{Engine, Linker, Memory, MemoryType, Module, Store};
 
 fn matrix_block(m: usize, k: usize, n: usize) -> (ComputeBlock, VarLayout, Vec<f64>, Vec<f64>) {
     let span = source_span_from_offsets(1, 0, 1);

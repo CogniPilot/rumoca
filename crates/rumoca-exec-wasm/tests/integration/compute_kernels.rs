@@ -1,8 +1,8 @@
 //! Execute emitted binaries and compare to the shared scalar projection.
+use crate::support;
 use rumoca_core::{StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_exec_wasm::compile_expression_compute_block_wasm;
 use rumoca_ir_solve::*;
-mod support;
 use support::{assert_bits, execute, scalar_reference};
 
 fn domain(width: usize, height: usize) -> StructuredIndexDomain {

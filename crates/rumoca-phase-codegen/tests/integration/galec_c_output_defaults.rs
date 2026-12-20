@@ -22,7 +22,7 @@ use rumoca_ir_galec::ast as galec;
 use rumoca_ir_galec::package::CheckedAlgorithmBlock;
 use rumoca_phase_codegen::{render_checked_algorithm_block_template_with_artifact, templates};
 
-mod support;
+use crate::support;
 use serde_json::json;
 
 const MODEL: &str = "DefaultedOutput";
@@ -186,7 +186,7 @@ fn render(block: &CheckedAlgorithmBlock, target: &str, path: &str) -> String {
 // TWIN: everything between this banner and the closing one is duplicated
 // verbatim across two files, which live in different crates:
 //
-//   * crates/rumoca-phase-codegen/tests/galec_c_output_defaults.rs
+//   * crates/rumoca-phase-codegen/tests/integration/galec_c_output_defaults.rs
 //   * crates/rumoca/tests/suite_galec_fmu/cli_target_embedded_c_galec.rs
 //
 // A test-only reader has no home either crate can import without adding it to

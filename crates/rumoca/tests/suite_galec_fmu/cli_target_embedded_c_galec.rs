@@ -536,7 +536,7 @@ end EmbeddedGalecDefaultedOutput;
 /// shipped CLI writes must initialize a defaulted function output with its
 /// declaration binding, and must not follow that with a zero store.
 ///
-/// `crates/rumoca-phase-codegen/tests/galec_c_output_defaults.rs` pins the same
+/// `crates/rumoca-phase-codegen/tests/integration/galec_c_output_defaults.rs` pins the same
 /// property over a hand-built GALEC block, which is blind to the lowering; the
 /// `function_return_checked` regressions pin the lowering and the simulated
 /// values, which are blind to the C. This test is the one that sees the whole
@@ -666,7 +666,7 @@ fn the_body_reader_selects_the_definition_not_a_neighbour() {
 // TWIN: everything between this banner and the closing one is duplicated
 // verbatim across two files, which live in different crates:
 //
-//   * crates/rumoca-phase-codegen/tests/galec_c_output_defaults.rs
+//   * crates/rumoca-phase-codegen/tests/integration/galec_c_output_defaults.rs
 //   * crates/rumoca/tests/suite_galec_fmu/cli_target_embedded_c_galec.rs
 //
 // A test-only reader has no home either crate can import without adding it to

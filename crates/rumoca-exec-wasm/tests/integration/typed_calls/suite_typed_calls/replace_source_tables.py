@@ -55,7 +55,7 @@ def confined(directory, relative):
 
 
 def roster(repository):
-    directory = repository / "crates/rumoca-exec-wasm/tests/suite_typed_calls"
+    directory = repository / "crates/rumoca-exec-wasm/tests/integration/typed_calls/suite_typed_calls"
     result = {}
     for filename, model, destination, variants in [
         ("OrderedFrameFold.mo", "NativeOrderedFrameFold", "fixed_tables", ["baseline", "gain-two", "subtract"]),
@@ -192,7 +192,7 @@ def main():
     executable = Path(sys.argv[4]).resolve() if len(sys.argv) == 5 else Path(receipt["executable"])
     versions = verify_snapshot(repository, evidence, receipt, executable)
     plans = replacement_plans(repository, evidence, receipt, versions)
-    reader = repository / "crates/rumoca-exec-wasm/tests/suite_typed_calls/source_tables.rs"
+    reader = repository / "crates/rumoca-exec-wasm/tests/integration/typed_calls/suite_typed_calls/source_tables.rs"
     old_reader = reader.read_bytes()
     new_reader, old_pins = pin_update(reader, receipt)
     for _, _, old, _ in plans:
@@ -216,7 +216,7 @@ def main():
     report = {"status": "STAGED_UNQUALIFIED", "issuerRevision": receipt["compilerRevision"],
               "historicalPins": old_pins, "issuedPins": {key: receipt[key] for key in old_pins},
               "historicalReaderSha256": digest(old_reader), "stagedReaderSha256": digest(new_reader),
-              "fixtures": records, "requiredGate": "cargo test --locked --offline -p rumoca-exec-wasm --test typed_calls"}
+              "fixtures": records, "requiredGate": "cargo test --locked --offline -p rumoca-exec-wasm --test integration typed_calls::"}
     (archive / "replacement.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Six fixtures and three strict pins staged; checked replay/executor qualification remains UNRUN")
 
