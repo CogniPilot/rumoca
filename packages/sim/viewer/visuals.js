@@ -522,6 +522,34 @@ function islandPalms(T,land,terrain,center,textures){
  };
 }
 
+function coastalRockMaps(T,land){
+ const loader=new T.TextureLoader(),materials=new Set();
+ land.traverse(object=>{if(object.isMesh&&object.userData.shoreRock)materials.add(object.material);});
+ let disposed=false;
+ const textures=['albedo','normal','roughness'].map((channel,index)=>{
+   const texture=loader.load('assets/island/coastal-rock-'+channel+'.webp',value=>{
+     if(disposed)value.dispose();
+   },undefined,error=>console.warn('Coastal rock texture unavailable',channel,error));
+   texture.wrapS=texture.wrapT=T.RepeatWrapping;
+   texture.repeat.set(2,1);
+   texture.flipY=false;
+   if(index===0)texture.colorSpace=T.SRGBColorSpace;
+   return texture;
+ });
+ for(const material of materials){
+   [material.map,material.normalMap,material.roughnessMap]=textures;
+   material.normalScale.set(.66,.66);
+   material.roughness=1;
+   material.metalness=0;
+   material.needsUpdate=true;
+ }
+ return ()=>{
+   disposed=true;
+   for(const material of materials)material.dispose();
+   textures.forEach(texture=>texture.dispose());
+ };
+}
+
 function coast(T,scene,shell,instanceRocks=true){
  const land=new T.Group();scene.add(land);
  const {shelf}=harborBed,asset=shell.children.find(node=>node.userData.shelf);
@@ -550,17 +578,20 @@ function coast(T,scene,shell,instanceRocks=true){
  const origin=new T.Matrix4().makeTranslation(-center[0],-center[1],0);
  if(instanceRocks&&boulders.length){
    const rocks=new T.InstancedMesh(boulders[0].geometry,new T.MeshStandardMaterial({roughness:.93}),boulders.length);
-   const pose=new T.Matrix4();
+   const pose=new T.Matrix4(),tint=new T.Color(),neutral=new T.Color(1,1,1);
    boulders.forEach((rock,i)=>{
-     rocks.setColorAt(i,rock.material.color);
+     rocks.setColorAt(i,tint.copy(rock.material.color).lerp(neutral,.69));
      rocks.setMatrixAt(i,pose.multiplyMatrices(origin,rock.matrixWorld));
    });
    rocks.userData.shoreRock=true;rocks.computeBoundingSphere();land.add(rocks);
  }else for(const source of boulders){
-   const rock=new T.Mesh(source.geometry,source.material);
+   const material=source.material.clone();
+   material.color.lerp(new T.Color(1,1,1),.69);
+   const rock=new T.Mesh(source.geometry,material);
    rock.matrix.multiplyMatrices(origin,source.matrixWorld);
    rock.matrixAutoUpdate=false;rock.userData.shoreRock=true;land.add(rock);
  }
+ land.userData.disposeRockMaps=coastalRockMaps(T,land);
  const textures=islandTextures(T);
  land.userData.terrainTextures=textures;
  land.userData.updatePalms=islandPalms(T,land,terrain,center,textures);

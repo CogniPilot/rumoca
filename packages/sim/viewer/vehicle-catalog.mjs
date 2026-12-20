@@ -32,6 +32,7 @@ const definitions=[
   {id:'gull',label:'Herring gull',runtime:'habitat',category:'animal',
     capabilities:{npc:'gull',peerPose:'hosted'}},
   {id:'microduck',presentation:microduckPresentation,label:'MicroDuck',runtime:'habitat',category:'robot',capabilities:{npc:'local'}},
+  {id:'agibot',label:'AgiBot A3 Ultra',runtime:'habitat',category:'robot',trainingTask:null,previewOnly:true,capabilities:{}},
   {id:'onrt',label:'ONR Tumblehome',runtime:'onrt',world:'basin',category:'ship',capabilities:{}},
 ];
 

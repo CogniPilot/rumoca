@@ -29,15 +29,108 @@ function stlGeometry(THREE, bytes) {
     .setAttribute('normal', new THREE.BufferAttribute(normals, 3));
 }
 
-export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false} = {}) {
+function supportPlanes(site, heading, heightAt) {
+  const c = Math.cos(heading), s = Math.sin(heading);
+  const slope = [0, 0], planes = Array(27 * 4);
+  return (centers, positions) => {
+    for (let index = 0; index < 27; index++) {
+      const point = index === 26 ? positions : centers;
+      const k = index === 26 ? 0 : 3 * index;
+      const x = point[k], y = point[k + 1], z = point[k + 2];
+      const surface = heightAt(site[0] + c*x - s*y, site[1] + s*x + c*y, site[2] + z, slope) - site[2];
+      const nx = -(c*slope[0] + s*slope[1]), ny = s*slope[0] - c*slope[1];
+      const normalLength = Math.hypot(nx, ny, 1), out = 4 * index;
+      planes[out] = nx / normalLength;
+      planes[out + 1] = ny / normalLength;
+      planes[out + 2] = 1 / normalLength;
+      planes[out + 3] = -(nx*x + ny*y + surface) / normalLength;
+    }
+    return JSON.stringify(planes);
+  };
+}
+
+function startWalking(THREE, bodies, signal, report, sampleSupport) {
+  let command = 'reset';
+  let support;
+
+  const controls = 'W/S walk · A/D turn · V camera · Home reset';
+  const matrix = new THREE.Matrix4();
+  const frame = new Float32Array(bodies.length * 7);
+  const quaternion = new THREE.Quaternion();
+  let timer;
+  signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
+  async function step() {
+    if (signal.aborted) return;
+    if (document.hidden) {
+      timer = setTimeout(step, 250);
+      return;
+    }
+    const started = performance.now();
+    let interval = 20;
+    const action = command;
+    command = 'idle';
+    try {
+      const url = new URL('./agibot-preview/walk', import.meta.url);
+      url.searchParams.set('command', action);
+      const response = await fetch(url, {method: 'POST', signal, body: action === 'reset' ? undefined : support});
+      if (response.status === 503) {
+        if (command === 'idle') command = action;
+        return;
+      }
+      if (!response.ok) throw new Error(await response.text());
+      const {positions, rotations, motion, fallen, soleCenters} = await response.json();
+      if (positions?.length !== bodies.length * 3 || rotations?.length !== bodies.length * 9 ||
+          !positions.every(Number.isFinite) || !rotations.every(Number.isFinite)) {
+        throw new Error('Invalid AgiBot pose from the walking runtime');
+      }
+      if (soleCenters?.length === 26 * 3 && soleCenters.every(Number.isFinite)) {
+        support = sampleSupport(soleCenters, positions);
+      }
+      for (let index = 0; index < bodies.length; index++) {
+        const r = index * 9, p = index * 3, out = index * 7;
+        matrix.set(rotations[r], rotations[r + 1], rotations[r + 2], 0,
+          rotations[r + 3], rotations[r + 4], rotations[r + 5], 0,
+          rotations[r + 6], rotations[r + 7], rotations[r + 8], 0, 0, 0, 0, 1);
+        quaternion.setFromRotationMatrix(matrix).normalize();
+        frame[out] = positions[p];
+        frame[out + 1] = positions[p + 1];
+        frame[out + 2] = positions[p + 2];
+        frame[out + 3] = quaternion.w;
+        frame[out + 4] = quaternion.x;
+        frame[out + 5] = quaternion.y;
+        frame[out + 6] = quaternion.z;
+      }
+      drawEnuLinkPoses(bodies, frame, frame, 0);
+      report(fallen ? 'AgiBot fell · Home to reset' : `AgiBot SONIC · ${motion} · ${controls}`);
+    } catch (error) {
+      if (!signal.aborted) report(error.message);
+      interval = 1000;
+    } finally {
+      if (!signal.aborted) timer = setTimeout(step, Math.max(0, interval - (performance.now() - started)));
+    }
+  }
+  void step();
+  return action => { command = action; };
+}
+
+export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, report} = {}) {
   const [manifest, trajectory] = await Promise.all([
     readAsset('./agibot-preview/scene.json', signal).then(response => response.json()).then(validateScene),
-    readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
+    walking ? null : readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
   ]);
-  const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);
-  const frames = poses.map(frame => Float32Array.from(frame));
   const {group, bodies} = createMultibodyRig(THREE, 'AGIBOT A3 Ultra', manifest.bodyNames);
   group.position.set(site[0], site[1], site[2]);
+  group.rotation.z = heading;
+  let eye;
+  const stereo = manifest.visuals.find(({mesh}) => /\/ultra_head_stereo_camera_Link\.STL$/i.test(mesh));
+  if (stereo) {
+    eye = new THREE.Object3D();
+    eye.position.fromArray(stereo.position);
+    const [w, x, y, z] = stereo.quaternion;
+    eye.quaternion.set(x, y, z, w).normalize();
+    eye.translateX(.045);
+    bodies[stereo.body - 1].add(eye);
+  }
   const geometry = new Map();
   const materials = new Map();
   const getMesh = path => {
@@ -48,7 +141,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     return geometry.get(path);
   };
   const visuals = manifest.visuals.filter(({mesh}) => wristCameras || !/\/(left|right)_hand_camera_Link\.STL$/i.test(mesh));
-  await Promise.all(visuals.map(async visual => {
+  const buildVisual = async visual => {
     const key = visual.color.join(',');
     if (!materials.has(key)) {
       const [r, g, b, opacity] = visual.color;
@@ -58,13 +151,28 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     const object = attachLinkVisual(THREE, bodies[visual.body - 1], await getMesh(visual.mesh), materials.get(key), visual);
     object.updateMatrix();
     object.matrixAutoUpdate = false;
-  }));
-  scene.add(group);
+  };
   signal.addEventListener('abort', () => {
     group.removeFromParent();
     for (const material of materials.values()) material.dispose();
-    for (const pending of geometry.values()) void pending.then(value => value.dispose());
+    for (const pending of geometry.values()) void pending.then(value => value.dispose(), () => {});
   }, {once:true});
+  if (walking) {
+    const handParts = new Set(visuals.filter(({body}) => /^(L|R)_/.test(manifest.bodyNames[body - 1])));
+    await Promise.all(visuals.filter(visual => !handParts.has(visual)).map(buildVisual));
+    signal.throwIfAborted();
+    scene.add(group);
+    void Promise.all([...handParts].map(buildVisual)).catch(error => {
+      if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
+    });
+    return {command: startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt)), group, eye,
+      source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
+  }
+  const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);
+  const frames = poses.map(frame => Float32Array.from(frame));
+  await Promise.all(visuals.map(buildVisual));
+  signal.throwIfAborted();
+  scene.add(group);
   let time = times[0];
   let shown;
   let next = 1;
@@ -85,5 +193,5 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     drawEnuLinkPoses(bodies, prior, following, blend, target);
   }
   draw(0);
-  return {draw, group, source};
+  return {draw, group, source, eye};
 }

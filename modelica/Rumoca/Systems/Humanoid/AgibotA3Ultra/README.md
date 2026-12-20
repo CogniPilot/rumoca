@@ -48,6 +48,22 @@ With the pinned Ocean inputs on disk, run
 the URL printed by the server. Place the vendor checkout at `PREVIEW_DATA/vendor`.
 Add `agibotWristCameras=1` to the URL to show the vendor's optional hand-camera meshes.
 
+Pass `--agibot-runner EXECUTABLE` to enable **AgiBot A3 Ultra** in the local
+spawn picker. Select **Island boardwalk**, then press W or S to play a forward
+or backward walking command and A or D to turn. V switches between the body
+orbit and stereo-camera FPV. Home respawns the robot. Walking uses the
+optional local runtime in solo play.
+
+The preview server passes `PREVIEW_DATA/sonic-policy` as the executable's
+only argument. Each input line contains one of `idle`, `forward`, `backward`,
+`left`, `right`, or `reset`, followed when available by 27 world-support
+planes expressed in the plant frame. Each plane contains its unit normal
+and signed offset in meters. The first 26 planes correspond to sole sphere
+centers. The last plane is sampled under the pelvis. The executable writes
+one `@`-prefixed JSON line per input. It reports the time, motion and fall
+state, the 64 ordered link positions and row-major rotations, and the
+26 sole sphere centers that the browser uses to sample the next surface.
+
 ## Assets
 
 The Rumoca code is Apache-2.0. AGIBOT's official URDF, MJCF, meshes and USD
