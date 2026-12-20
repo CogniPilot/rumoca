@@ -446,6 +446,26 @@ fn a_shared_block_that_declines_its_selected_program_is_an_error() {
     );
 }
 
+/// The selected programs refuse a whole-block call, so the selecting tests
+/// above pass only if preparation and queries run each program alone.
+#[test]
+fn selected_programs_refuse_a_whole_block_call() {
+    let programs = SelectedPrograms {
+        programs: Vec::new(),
+        declines: false,
+    };
+    let mut out = [0.0; 1];
+    let refused = programs
+        .call(&[], &[], 0.0, &[], &mut out)
+        .expect_err("a whole shared block never runs");
+    assert!(
+        refused
+            .to_string()
+            .contains("never runs its whole shared block"),
+        "{refused}"
+    );
+}
+
 /// One plan has nothing to share a block with and is compiled alone.
 #[test]
 fn a_single_plan_is_compiled_alone_by_a_selecting_backend() {
