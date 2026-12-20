@@ -1291,24 +1291,40 @@ impl Session {
     }
 
     fn session_package_def_map_query(&mut self) -> Option<&PackageDefMap> {
-        let signature = self.session_query_signature();
-        if self
-            .query_state
+        if !self.session_package_def_map_is_current() {
+            self.rebuild_session_package_def_map();
+        }
+        self.query_state
             .ast
             .package_def_map
             .session_cache
             .as_ref()
-            .is_some_and(|entry| entry.signature == signature)
-        {
-            return self
-                .query_state
-                .ast
-                .package_def_map
-                .session_cache
-                .as_ref()
-                .map(|entry| &entry.def_map);
-        }
+            .map(|entry| &entry.def_map)
+    }
 
+    /// Whether the cached session map describes the current inputs.
+    ///
+    /// Every input change advances the session revision, so the signature over
+    /// all files is compared once per revision instead of once per lookup.
+    fn session_package_def_map_is_current(&mut self) -> bool {
+        let revision = self.current_revision;
+        let Some(entry) = self.query_state.ast.package_def_map.session_cache.as_ref() else {
+            return false;
+        };
+        if entry.revision == revision {
+            return true;
+        }
+        if entry.signature != self.session_query_signature() {
+            return false;
+        }
+        if let Some(entry) = self.query_state.ast.package_def_map.session_cache.as_mut() {
+            entry.revision = revision;
+        }
+        true
+    }
+
+    fn rebuild_session_package_def_map(&mut self) {
+        let signature = self.session_query_signature();
         let mut def_map = PackageDefMap::default();
         let source_set_ids = self
             .source_sets
@@ -1330,14 +1346,11 @@ impl Session {
             def_map.extend_from_package_def_map(orphan_def_map);
         }
 
-        self.query_state.ast.package_def_map.session_cache =
-            Some(SessionPackageDefMapQueryCache { signature, def_map });
-        self.query_state
-            .ast
-            .package_def_map
-            .session_cache
-            .as_ref()
-            .map(|entry| &entry.def_map)
+        self.query_state.ast.package_def_map.session_cache = Some(SessionPackageDefMapQueryCache {
+            revision: self.current_revision,
+            signature,
+            def_map,
+        });
     }
 
     fn navigation_class_references_query(

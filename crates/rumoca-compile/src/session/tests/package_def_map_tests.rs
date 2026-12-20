@@ -164,3 +164,82 @@ fn source_set_package_def_map_cache_is_scoped_by_source_set_revision() {
         "the changed source-set should rebuild on demand after keeping its membership cache resident"
     );
 }
+
+fn session_map_signature_revision(session: &Session) -> RevisionId {
+    session
+        .query_state
+        .ast
+        .package_def_map
+        .session_cache
+        .as_ref()
+        .expect("a class lookup should leave the session map cached")
+        .revision
+}
+
+#[test]
+fn class_lookup_follows_every_input_change() {
+    let mut session = Session::default();
+    session.replace_parsed_source_set(
+        "external::Lib",
+        SourceRootKind::External,
+        single_source_root_definition("Lib/package.mo", "package Lib model A end A; end Lib;"),
+        None,
+    );
+    assert_eq!(
+        session.class_lookup_query("Lib.A").as_deref(),
+        Some("Lib.A")
+    );
+    assert_eq!(session.class_lookup_query("Lib.B"), None);
+
+    session.replace_parsed_source_set(
+        "external::Lib",
+        SourceRootKind::External,
+        single_source_root_definition("Lib/package.mo", "package Lib model B end B; end Lib;"),
+        None,
+    );
+    assert_eq!(session.class_lookup_query("Lib.A"), None);
+    assert_eq!(
+        session.class_lookup_query("Lib.B").as_deref(),
+        Some("Lib.B")
+    );
+
+    assert_eq!(
+        session.update_document("local.mo", "package Local model C end C; end Local;"),
+        None
+    );
+    assert_eq!(
+        session.class_lookup_query("Local.C").as_deref(),
+        Some("Local.C")
+    );
+
+    session.remove_document("local.mo");
+    assert_eq!(session.class_lookup_query("Local.C"), None);
+
+    session.remove_source_set("external::Lib");
+    assert_eq!(session.class_lookup_query("Lib.B"), None);
+}
+
+#[test]
+fn class_lookup_revalidates_the_session_map_once_per_revision() {
+    let mut session = Session::default();
+    assert_eq!(
+        session.update_document("m.mo", "package P model M Real x; end M; end P;"),
+        None
+    );
+    assert!(session.class_lookup_query("P.M").is_some());
+    let first = session_map_signature_revision(&session);
+    assert_eq!(first, session.current_revision);
+
+    // A body edit keeps the class map and only advances its validated revision.
+    assert_eq!(
+        session.update_document(
+            "m.mo",
+            "package P model M Real x; equation x = 1; end M; end P;"
+        ),
+        None
+    );
+    assert!(session.class_lookup_query("P.M").is_some());
+    let second = session_map_signature_revision(&session);
+    assert!(second > first);
+    assert_eq!(second, session.current_revision);
+}
