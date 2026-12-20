@@ -946,3 +946,150 @@ end Probe;
         "the call must survive into Flat; flat={flat_debug}"
     );
 }
+
+/// MLS §7.3: local package aliases with class modifications (e.g.
+/// `package Medium = PureMedium(AbsolutePressure(max=...))`) must preserve the
+/// aliased package constants for member model dimensions (`Medium.nX/nXi`).
+#[test]
+fn test_local_package_alias_with_class_modification_preserves_member_model_dims() {
+    let source = r#"
+package PartialMedium
+  type AbsolutePressure = Real;
+  constant Integer nS = 2;
+  final constant Integer nX = nS;
+  final constant Integer nXi = 0;
+
+  replaceable model BaseProperties
+    AbsolutePressure p;
+    Real h;
+    Real d;
+    Real X[nX];
+    input Real Xi[nXi];
+  equation
+    d = p + h;
+    X = fill(1.0, nX);
+    Xi = fill(0.0, nXi);
+  end BaseProperties;
+end PartialMedium;
+
+package PureMedium
+  extends PartialMedium(nS = 1);
+end PureMedium;
+
+model UsesAliasWithModification
+  package Medium = PureMedium(AbsolutePressure(max = 1e6));
+  Medium.BaseProperties medium;
+  Medium.BaseProperties medium2;
+equation
+  medium.p = 1;
+  medium.h = 2;
+  medium2.p = 3;
+  medium2.h = 4;
+end UsesAliasWithModification;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session
+        .compile_model("UsesAliasWithModification")
+        .expect("compile failed");
+
+    let medium_x_dims = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "medium.X")
+        .map(|(_, var)| var.dims.clone())
+        .expect("medium.X should exist");
+    assert_eq!(
+        medium_x_dims,
+        vec![1],
+        "medium.X should use Medium.nX=1 from the aliased PureMedium package"
+    );
+
+    let medium2_x_dims = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "medium2.X")
+        .map(|(_, var)| var.dims.clone())
+        .expect("medium2.X should exist");
+    assert_eq!(
+        medium2_x_dims,
+        vec![1],
+        "medium2.X should use Medium.nX=1 from the aliased PureMedium package"
+    );
+
+    let medium_xi_dims = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "medium.Xi")
+        .map(|(_, var)| var.dims.clone())
+        .expect("medium.Xi should exist");
+    assert_eq!(
+        medium_xi_dims,
+        vec![0],
+        "medium.Xi should use Medium.nXi=0 from the aliased PureMedium package"
+    );
+}
+
+/// MLS 3.7 sections 7.1, 7.3: a package constant a member model reads by its
+/// short name (`nX` in `BaseProperties`) takes the value the package its type
+/// is spelled through gives it, with that package's extends modifier applied
+/// (`PureMedium extends PartialMedium(nS = 1)`), whether the type is named
+/// through an alias of that package or through the package itself.
+#[test]
+fn test_member_model_reads_the_extending_package_constants_it_is_spelled_through() {
+    for declarations in [
+        "  package Medium = PureMedium;\n  Medium.BaseProperties medium;",
+        "  PureMedium.BaseProperties medium;",
+    ] {
+        let source = format!(
+            r#"
+package PartialMedium
+  constant Integer nS = 2;
+  final constant Integer nX = nS;
+  model BaseProperties
+    Real p;
+    Real X[nX];
+  equation
+    X = fill(p, nX);
+  end BaseProperties;
+end PartialMedium;
+
+package PureMedium
+  extends PartialMedium(nS = 1);
+end PureMedium;
+
+model UsesExtendingPackage
+{declarations}
+equation
+  medium.p = 1;
+end UsesExtendingPackage;
+"#
+        );
+        let mut session = Session::new(SessionConfig::default());
+        session
+            .add_document("test.mo", &source)
+            .expect("parse failed");
+        let result = session
+            .compile_model("UsesExtendingPackage")
+            .unwrap_or_else(|error| panic!("compile failed for `{declarations}`: {error}"));
+        let x_dims = result
+            .flat
+            .variables
+            .iter()
+            .find(|(name, _)| name.as_str() == "medium.X")
+            .map(|(_, var)| var.dims.clone())
+            .expect("medium.X should exist");
+        assert_eq!(
+            x_dims,
+            vec![1],
+            "medium.X should use PureMedium's nX = nS = 1 for `{declarations}`"
+        );
+    }
+}

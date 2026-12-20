@@ -4,6 +4,10 @@ use crate::path_utils::{root_split, segments as path_segments_of};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct ComponentStaticConstantKey {
     class_def_id: rumoca_core::DefId,
+    /// The package the component's type is spelled through, which gives the
+    /// class's package constants their values (see
+    /// [`spelled_package_class_context`]).
+    constant_package: Option<rumoca_core::DefId>,
 }
 
 enum ComponentStaticConstantCacheEntry {
@@ -450,7 +454,14 @@ struct StaticInjectResult {
 fn inject_cached_component_static_constants(
     mut request: ComponentStaticInjectCtx<'_, '_>,
 ) -> StaticInjectResult {
-    let Some(cache_key) = component_static_cache_key(request.comp, request.class_def) else {
+    let constant_package = request
+        .ctx
+        .component_type_alias_packages
+        .get(&request.comp.instance_id)
+        .copied();
+    let Some(cache_key) =
+        component_static_cache_key(request.comp, request.class_def, constant_package)
+    else {
         return StaticInjectResult {
             injected: false,
             cache_rejected: 0,
@@ -475,11 +486,15 @@ fn inject_cached_component_static_constants(
 fn component_static_cache_key(
     comp: &rumoca_ir_ast::InstanceData,
     class_def: &ClassDef,
+    constant_package: Option<rumoca_core::DefId>,
 ) -> Option<ComponentStaticConstantKey> {
     if comp.class_overrides.is_empty() && !component_scope_has_array_index(comp) {
         class_def
             .def_id
-            .map(|class_def_id| ComponentStaticConstantKey { class_def_id })
+            .map(|class_def_id| ComponentStaticConstantKey {
+                class_def_id,
+                constant_package,
+            })
     } else {
         None
     }
@@ -561,7 +576,14 @@ fn inject_component_static_constants(
         class_context,
         ctx,
     );
-    inject_component_enclosing_class_constants(tree, class_index, comp_scope, class_context, ctx);
+    let enclosing_context = spelled_package_class_context(comp, class_context, ctx);
+    inject_component_enclosing_class_constants(
+        tree,
+        class_index,
+        comp_scope,
+        enclosing_context.as_deref().unwrap_or(class_context),
+        ctx,
+    );
 
     // MLS 3.7 §7.3: a redeclared element replaces its declaration in this
     // instance, so the declaration's default package never holds values here.
@@ -596,6 +618,28 @@ fn inject_component_static_constants(
         class_context,
         ctx,
     );
+}
+
+/// The class context whose enclosing package gives a component's class its
+/// package constants, when the component's type is spelled through a package
+/// that inherits the class rather than the one declaring it
+/// (`PureMedium.BaseProperties` with `package PureMedium extends
+/// PartialMedium(nS = 1)`): that package's extends modifiers apply (MLS 3.7
+/// sections 7.1, 7.3).
+fn spelled_package_class_context(
+    comp: &rumoca_ir_ast::InstanceData,
+    class_context: &str,
+    ctx: &Context,
+) -> Option<String> {
+    let package = ctx.component_type_alias_packages.get(&comp.instance_id)?;
+    let package_name = ctx.target_def_names.get(package)?;
+    let declaring_package = crate::path_utils::enclosing_scope(class_context)?;
+    (package_name != declaring_package).then(|| {
+        format!(
+            "{package_name}.{}",
+            crate::path_utils::leaf_segment(class_context)
+        )
+    })
 }
 
 /// The constants a component's class (`scan_class`, one of its ancestors)
