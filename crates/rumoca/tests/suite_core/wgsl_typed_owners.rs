@@ -204,9 +204,9 @@ fn lane_status(files: &[RenderedTargetFile]) -> (Vec<String>, Vec<String>) {
     (strings("fault_sites"), strings("rows"))
 }
 
-/// Every check the shader prints returns an issued fault site: no check has
-/// an empty body, and each literal return other than success names a site
-/// the layout lists.
+/// Every check a typed owner prints returns an issued fault site: no check
+/// has an empty body, and an owner returns only success (0), a callee's
+/// status, or a site the layout lists.
 fn assert_checks_return_sites(shader: &str, sites: &[String]) {
     for empty in [") { }", ") {  }"] {
         assert!(
@@ -214,18 +214,28 @@ fn assert_checks_return_sites(shader: &str, sites: &[String]) {
             "an empty check `{empty}`\n{shader}"
         );
     }
-    for returned in shader.split("return ").skip(1) {
-        let Some(id) = returned.split_once(';').map(|(id, _)| id) else {
-            continue;
-        };
-        let Ok(id) = id.parse::<usize>() else {
-            continue;
-        };
-        assert!(
-            id == 0 || (1..=sites.len()).contains(&id),
-            "return {id} names no issued site of {}",
-            sites.len()
-        );
+    let owners = shader
+        .split("\nfn ")
+        .filter(|function| function.starts_with("rmc_pure_"))
+        .collect::<Vec<_>>();
+    assert!(!owners.is_empty(), "a typed owner is printed\n{shader}");
+    for owner in owners {
+        for returned in owner.split("return ").skip(1) {
+            let (value, _) = returned
+                .split_once(';')
+                .unwrap_or_else(|| panic!("a return statement `return {returned}`"));
+            if value == "0" || value == "status" {
+                continue;
+            }
+            let id = value
+                .parse::<usize>()
+                .unwrap_or_else(|_| panic!("an owner returns `{value}`, not a site"));
+            assert!(
+                (1..=sites.len()).contains(&id),
+                "return {id} names no issued site of {}",
+                sites.len()
+            );
+        }
     }
 }
 
@@ -353,6 +363,37 @@ fn fault_site_ids_run_past_a_byte() {
             "site {id} returns its id"
         );
     }
+    assert_checks_return_sites(shader, &sites);
+}
+
+/// An operation Solve proves cannot fault prints no check: `j + 1` and the
+/// subscript `x[j]` hold constants Solve bounds, so only the loop counter's
+/// `k + 1` is checked.
+#[test]
+fn a_proven_operation_prints_no_check() {
+    let source = "model Proven\n  parameter Integer n = 2;\n  output Real y;\nprotected\n  \
+         function total\n    input Integer n;\n    output Real y;\n  protected\n    \
+         Real x[3];\n    Real e;\n    Integer k;\n    Integer j;\n  algorithm\n    \
+         x := {1.0, 2.0, 3.0};\n    e := 1.0;\n    k := 0;\n    \
+         while e > 1e-3 and k < 40 loop\n      e := e / 2.0;\n      k := k + 1;\n    \
+         end while;\n    j := 1;\n    j := j + 1;\n    \
+         y := e + x[j];\n  end total;\nequation\n  y = total(n);\nend Proven;\n";
+    let files = render_source(source, "Proven").unwrap_or_else(|error| panic!("{error:?}"));
+    let shader = file(&files, "_ode.wgsl");
+    let (sites, _) = lane_status(&files);
+    assert_eq!(
+        sites,
+        [location(source, "k + 1")],
+        "only the counter can fault"
+    );
+    let checks = shader
+        .lines()
+        .filter(|line| {
+            line.trim_start().starts_with("if")
+                && (line.contains("RMC_I32_MAX") || line.contains(" < 1 || "))
+        })
+        .count();
+    assert_eq!(checks, 1, "only `k + 1` is checked\n{shader}");
     assert_checks_return_sites(shader, &sites);
 }
 
