@@ -10,7 +10,8 @@
 //! - The size parameter is structural (MLS 3.7 §10.1, §18.3), so its binding
 //!   is its translation-time value and the function gets no run-time call
 //!   site. Its `while` loop, left by `break`, has no translation-time bound
-//!   and could not be lowered for one.
+//!   and could not be lowered for one. A parameter that is only evaluable
+//!   keeps its call: a backend that freezes it owns that fold.
 
 use rumoca::Compiler;
 
@@ -61,6 +62,13 @@ package Sized
     equation
       x = fill(f_max, half);
     end TunableArguments;
+    model EvaluableOnly
+      parameter Real f_max = 4 annotation(Evaluate = true);
+      parameter Integer ns = Functions.samples(f_max, 0.2, factor = 1);
+      Real y;
+    equation
+      y = ns*time;
+    end EvaluableOnly;
   end Examples;
 end Sized;
 "#;
@@ -104,4 +112,29 @@ fn a_size_from_a_function_with_an_unbounded_loop_needs_no_run_time_call() {
     // 2*ceil(4.2/0.2) = 44 is a multiple of 4; half of it sizes x.
     assert_eq!(half_size.map(|(count, _)| count), Some(22));
     assert_eq!(structural.map(|(_, evaluable)| evaluable), Some(true));
+}
+
+#[test]
+fn an_evaluable_parameter_without_a_structural_use_keeps_its_call() {
+    let compiled = compile("Sized.Examples.EvaluableOnly").expect("EvaluableOnly compiles");
+    let calls = compiled.dae.inspect(|view| {
+        let (_, ns) = view
+            .variables()
+            .find(|(_, variable)| variable.name().as_str() == "ns")
+            .expect("ns is declared");
+        let binding = ns.binding().expect("ns keeps its binding");
+        let mut calls = 0;
+        rumoca_eval_dae::for_each_selected_value_expression(view, binding, |_, node| {
+            if matches!(
+                node.operation(),
+                rumoca_ir_dae::ExpressionOperation::Call { .. }
+            ) {
+                calls += 1;
+            }
+        });
+        calls
+    });
+    // ns sizes nothing, so DAE construction leaves its binding as written; a
+    // backend that freezes it records the fold and bounds its size.
+    assert_eq!(calls, 1);
 }

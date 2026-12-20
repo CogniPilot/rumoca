@@ -757,9 +757,12 @@ pub(super) fn analyze_prepared_model(
 /// Replace the binding of a structural parameter that calls a function by the
 /// value it has at translation.
 ///
-/// A structural parameter (evaluable, or read by a dimension, a for-equation
-/// range or a selection guard; MLS 3.7 §10.1, §18.3) is fixed at its
-/// translation-time value, so its binding is never evaluated at run time.
+/// A structural parameter (read by a dimension, a for-equation range or a
+/// selection guard, directly or through bindings; MLS 3.7 §10.1, §18.3) is
+/// fixed at its translation-time value, so its binding is never evaluated at
+/// run time. A parameter that is only evaluable keeps its call: the backend
+/// that freezes it owns that fold, records where the value came from and
+/// bounds its size (embedded-c-galec's EGT023).
 /// Keeping a call there would still give the function a run-time call site,
 /// which shape analysis certifies and the function lowering must accept,
 /// though nothing would run it. A size computed by a function whose `while`
@@ -774,9 +777,8 @@ fn fold_structural_call_bindings<'flat>(
     mut flat: Cow<'flat, flat::Model>,
     bindings: &mut ParameterBindings,
 ) -> Cow<'flat, flat::Model> {
-    let mut structural =
+    let structural =
         folded_guards::recorded_structural_parameters(flat.as_ref(), &bindings.evaluable);
-    structural.extend(bindings.evaluable.iter().cloned());
     let folded = flat
         .variables
         .iter()
