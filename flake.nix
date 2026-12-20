@@ -568,13 +568,7 @@
         # through named shells, and the packaged compiler remains an explicit
         # `nix build .#rumoca` operation.
         devShells.default = mkDevShell [ ];
-        devShells.benchmarks = templateRuntimeShell (
-          [ pkgs.git ]
-          ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
-            pkgs.llvmPackages_18.clang
-            pkgs.llvmPackages_18.lld
-          ]
-        );
+        devShells.benchmarks = mkDevShell [ pkgs.git ];
         devShells.full = fullShell;
         devShells.wasm = wasmShell;
         devShells.python = pythonShell;
