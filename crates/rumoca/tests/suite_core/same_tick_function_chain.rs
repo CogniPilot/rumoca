@@ -917,3 +917,40 @@ fn a_bound_top_level_input_guard_reads_the_set_value() {
         );
     }
 }
+
+/// A top-level input with a binding is not a structural value: its binding is
+/// the importer's default, so it can size neither an array nor a for-equation
+/// range, and the refusal points at the use.
+const STRUCTURAL_INPUT: &str = r#"
+model SizedByInput
+  input Integer n = 3;
+  Real x[n](each start = 1, each fixed = true);
+equation
+  der(x) = -x;
+end SizedByInput;
+model RangedByInput
+  input Integer n = 3;
+  Real x[3](each start = 1, each fixed = true);
+equation
+  for i in 1:n loop
+    der(x[i]) = -x[i];
+  end for;
+end RangedByInput;
+"#;
+
+#[test]
+fn a_bound_top_level_input_is_refused_where_a_structural_value_is_needed() {
+    for (model, code) in [("SizedByInput", "EF010"), ("RangedByInput", "EF004")] {
+        let error = Compiler::new()
+            .model(model)
+            .compile_str(STRUCTURAL_INPUT, "StructuralInput.mo")
+            .err()
+            .map(|error| format!("{error:?}"))
+            .unwrap_or_else(|| panic!("{model} compiled with its input folded"));
+        assert!(error.contains(code), "{model}: {error}");
+        assert!(
+            error.contains("anchor: At("),
+            "{model} is not located: {error}"
+        );
+    }
+}
