@@ -22,8 +22,8 @@ import sys
 from fmpy import simulate_fmu
 archive = sys.argv[1]
 r = simulate_fmu(archive, fmi_type="CoSimulation", stop_time=2.0, output_interval=0.01, output=["i"])
-assert r[-1][0] == 2.0, r[-1]
-worst = max(abs(i + 1.0) for t, i in r if t > 0.2)
+assert r["time"][-1] == 2.0, r[-1]
+worst = max(abs(i + 1.0) for t, i in zip(r["time"], r["i"]) if t > 0.2)
 assert worst < 0.05, worst
 "#;
 

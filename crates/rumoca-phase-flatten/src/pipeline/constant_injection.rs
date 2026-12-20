@@ -67,19 +67,6 @@ pub(crate) fn apply_extends_constants_for_scope(
     ctx: &mut Context,
 ) {
     extract_extends_modification_constants(tree, class_index, scope, ext, resolve_context, ctx);
-    if let Some(base_qname) =
-        resolve_extends_base_qname(class_index, &ext.base_name.to_string(), resolve_context)
-        && base_qname != scope
-    {
-        extract_extends_modification_constants(
-            tree,
-            class_index,
-            &base_qname,
-            ext,
-            &base_qname,
-            ctx,
-        );
-    }
     extract_extends_redeclare_package_constants(
         tree,
         class_index,

@@ -376,6 +376,7 @@ mod package_constant_bindings;
 mod package_constant_comprehension;
 mod package_constant_record_per_package;
 mod package_exposed_function_constants;
+mod package_override_dimensions;
 mod packed_substitution_render;
 mod parameter_comprehension_values;
 mod parameter_inventory;

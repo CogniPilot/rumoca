@@ -1,5 +1,6 @@
 mod abs_projection;
 mod array_update;
+mod binder_read_replay;
 mod conditional_activation;
 pub(super) mod domain_context;
 mod floor_projection;

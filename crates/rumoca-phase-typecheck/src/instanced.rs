@@ -34,6 +34,7 @@ impl TypeChecker {
         if !self.collect_instanced_eval_constants(tree, overlay, model_name) {
             return;
         }
+        self.collect_instance_package_constant_imports(overlay);
         let record_aliases = Self::collect_record_aliases(overlay);
 
         // MLS §10.1: array dimensions must be evaluable at translation time.
@@ -248,6 +249,43 @@ impl TypeChecker {
             }
             for nested in class.classes.values() {
                 queue_new_type_root(nested.def_id, roots, &mut pending);
+            }
+        }
+    }
+
+    /// An Integer package constant a component's class reads by its short name
+    /// (`nX` in `Medium.BaseProperties medium`) takes the value of the package that
+    /// instance imports it from (Instantiate's resolved imports: the package
+    /// an alias selects, with its extends modifiers, MLS 3.7 sections 7.1,
+    /// 7.3), recorded under the component's scope. Without it, the read
+    /// falls back to the declaring package's binding (`PartialMedium.nX`).
+    /// A value the scope already holds (a member of the same name) is kept.
+    fn collect_instance_package_constant_imports(&mut self, overlay: &InstanceOverlay) {
+        let imported: Vec<(String, i64)> = overlay
+            .classes
+            .values()
+            .filter(|class_instance| class_instance.owner_component_id.is_some())
+            .map(|class_instance| {
+                let scope = class_instance
+                    .qualified_name
+                    .to_component_path()
+                    .to_flat_string();
+                (scope, &class_instance.resolved_imports)
+            })
+            .filter(|(scope, _)| !scope.is_empty())
+            .flat_map(|(scope, imports)| {
+                imports
+                    .iter()
+                    .filter_map(|(short_name, target)| {
+                        let value = *self.eval_ctx.integers.get(target.as_str())?;
+                        Some((format!("{scope}.{short_name}"), value))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (scoped, value) in imported {
+            if !self.eval_ctx.integers.contains_key(scoped.as_str()) {
+                self.eval_ctx.add_integer(&scoped, value);
             }
         }
     }

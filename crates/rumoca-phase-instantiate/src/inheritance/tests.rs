@@ -1223,3 +1223,39 @@ fn test_is_effectively_primitive_transitive_enumeration_chain() {
     // DigitalInput should be effectively primitive because it chains to Logic (enumeration)
     assert!(is_effectively_primitive_transitive(&tree, &digital_input));
 }
+
+/// MLS 3.7 section 6.4: a record is a subtype of another record by its public
+/// elements, without extending it. Other classes still need inheritance.
+#[test]
+fn test_record_subtype_by_elements() {
+    let mut tree = ast::ClassTree::default();
+    register_predefined_external_object(&mut tree);
+    let record = |name: &str, members: &[&str]| ast::ClassDef {
+        name: make_token(name),
+        class_type: rumoca_core::ClassType::Record,
+        components: members
+            .iter()
+            .map(|member| (member.to_string(), make_component(member, false, false)))
+            .collect(),
+        ..Default::default()
+    };
+    insert_resolved_test_class(&mut tree, "Empty", DefId::new(300), record("Empty", &[]));
+    insert_resolved_test_class(&mut tree, "WithX", DefId::new(301), record("WithX", &["x"]));
+    insert_resolved_test_class(
+        &mut tree,
+        "State",
+        DefId::new(302),
+        record("State", &["p", "T"]),
+    );
+    let model = |name: &str| ast::ClassDef {
+        name: make_token(name),
+        class_type: rumoca_core::ClassType::Model,
+        ..Default::default()
+    };
+    insert_resolved_test_class(&mut tree, "ModelA", DefId::new(303), model("ModelA"));
+    insert_resolved_test_class(&mut tree, "ModelB", DefId::new(304), model("ModelB"));
+
+    assert!(is_type_subtype(&tree, "State", "Empty"));
+    assert!(!is_type_subtype(&tree, "State", "WithX"));
+    assert!(!is_type_subtype(&tree, "ModelB", "ModelA"));
+}

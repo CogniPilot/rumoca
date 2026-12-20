@@ -74,19 +74,6 @@ pub(crate) fn extract_extends_chain_constants_inner(
     );
     for ext in &base_class.extends {
         extract_inner_extends_modification_constants(tree, class_index, alias, ext, &qname, ctx);
-        if let Some(base_qname) =
-            resolve_extends_base_qname(class_index, &ext.base_name.to_string(), &qname)
-            && base_qname != alias
-        {
-            extract_extends_modification_constants(
-                tree,
-                class_index,
-                &base_qname,
-                ext,
-                &base_qname,
-                ctx,
-            );
-        }
         extract_extends_chain_constants_inner(
             tree,
             class_index,

@@ -104,19 +104,40 @@ fn validate_function_declaration(
             function.span,
         ));
     }
-    for parameter in function
-        .inputs
-        .iter()
-        .chain(&function.outputs)
-        .chain(&function.locals)
-    {
+    let inputs = function.inputs.iter().map(|input| (input, true));
+    let others = function.outputs.iter().chain(&function.locals);
+    for (parameter, is_input) in inputs.chain(others.map(|value| (value, false))) {
         require_span(parameter.span, "function parameter declaration")?;
         validate_function_value_type(parameter, function, flat, &mut HashSet::new())?;
-        if let Some(default) = &parameter.default {
+        let Some(default) = &parameter.default else {
+            continue;
+        };
+        let empty_input_default = is_input
+            .then(|| empty_array_formal_default(parameter, default))
+            .flatten();
+        if let Some(span) = empty_input_default {
+            // The array formal it defaults proves the element type, and Flat
+            // supplies the default as the call's argument, where it is checked.
+            require_span(span, "empty array input default")?;
+        } else {
             validate_function_expression(default, function, flat, values)?;
         }
     }
     Ok(())
+}
+
+/// MLS §12.4.1: a call that omits an input takes the input's default as its
+/// argument. An empty array literal there has no element of its own, so its
+/// element type comes from the array formal it defaults, exactly as for an
+/// empty array passed explicitly.
+fn empty_array_formal_default(
+    parameter: &rumoca_core::FunctionParam,
+    default: &Expression,
+) -> Option<Span> {
+    let Expression::Array { elements, span, .. } = default else {
+        return None;
+    };
+    (elements.is_empty() && !parameter.shape_expr.is_empty()).then_some(*span)
 }
 
 fn validate_external_body(

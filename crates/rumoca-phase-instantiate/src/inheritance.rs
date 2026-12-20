@@ -526,7 +526,12 @@ pub fn is_type_subtype_cached(
             // extend BaseCellStack). Siblinghood alone does not make the
             // interfaces compatible, so the plug-compatibility comparator
             // (MLS §6.5) must also pass.
-            types_share_common_base(tree, subtype_class, supertype_class, cache)
+            // A record is a subtype of another record by its elements alone
+            // (MLS 3.7 section 6.4): `record State Real p; Real T; end State;`
+            // replaces an empty `replaceable record ThermodynamicState` without
+            // extending it, as Modelica.Media packages do.
+            (types_share_common_base(tree, subtype_class, supertype_class, cache)
+                || both_records(subtype_class, supertype_class))
                 && crate::plug_compat::members_plug_compatible(tree, subtype_class, supertype_class)
         } else if is_builtin_type(supertype) {
             // Supertype is a built-in type (Real, Integer, Boolean, String) not
@@ -550,6 +555,13 @@ pub fn is_type_subtype_cached(
         cache.insert(key, result);
     }
     result
+}
+
+/// Whether both classes are records, whose subtyping is decided by their
+/// public elements (MLS 3.7 section 6.4).
+fn both_records(type_a: &ast::ClassDef, type_b: &ast::ClassDef) -> bool {
+    type_a.class_type == rumoca_core::ClassType::Record
+        && type_b.class_type == rumoca_core::ClassType::Record
 }
 
 /// Check if two types share a common direct base class.

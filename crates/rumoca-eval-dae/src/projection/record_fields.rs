@@ -58,11 +58,11 @@ impl<'dae> Projection<'_, 'dae> {
         scalar_index: usize,
     ) -> Result<(), ProjectionError> {
         let fragment = self.begin_parameter_fragment(expression, Some(field.clone()), scalar_index);
-        if let parameter_fragments::Start::Cached(dependencies)
-        | parameter_fragments::Start::Imported(dependencies) = &fragment
+        if let parameter_fragments::Start::Cached(cached)
+        | parameter_fragments::Start::Imported(cached) = &fragment
         {
-            self.replay_parameter_fragment(
-                dependencies,
+            self.replay_fragment(
+                cached,
                 matches!(fragment, parameter_fragments::Start::Imported(_)),
             );
             return Ok(());

@@ -32,7 +32,9 @@ impl<'dae> Projection<'_, 'dae> {
             return Start::None;
         };
         let context = key.domain_context;
-        let result = capture.fragments.begin(self.view, expression, key);
+        let result = capture
+            .fragments
+            .begin(self.view, expression, key, self.binder_reads.len());
         if !matches!(result, Start::Checking) {
             return result;
         }
@@ -58,11 +60,24 @@ impl<'dae> Projection<'_, 'dae> {
     }
 
     pub(in crate::projection) fn finish_parameter_fragment(&mut self, success: bool) {
-        self.function_summary_captures
+        let fragments = &mut self
+            .function_summary_captures
             .last_mut()
             .expect("the active summary opened this fragment")
-            .fragments
-            .finish(success);
+            .fragments;
+        let reads = fragments.recording_reads();
+        let binder_reads = self.binder_reads.get(reads..).expect(
+            "fragments and folds nest like a stack, so a fold only forgets binder reads above its own mark and a finishing fragment's mark is within the log",
+        );
+        fragments.finish(success, binder_reads);
+    }
+
+    /// Issue everything a completed fragment's walk issued: its parameter
+    /// dependencies and its binder reads, so an enclosing fold scan walks
+    /// exactly the points a fresh walk of the fragment would make it walk.
+    pub(in crate::projection) fn replay_fragment(&mut self, fragment: &Fragment, imported: bool) {
+        self.replay_parameter_fragment(&fragment.dependencies, imported);
+        self.binder_reads.extend_from_slice(&fragment.reads);
     }
 
     pub(in crate::projection) fn replay_parameter_fragment(
@@ -114,8 +129,8 @@ impl<'dae> Projection<'_, 'dae> {
             return self.expect_scalar_index(node, scalar_index);
         }
         let fragment = self.begin_parameter_fragment(expression, None, scalar_index);
-        if let Start::Cached(dependencies) | Start::Imported(dependencies) = &fragment {
-            self.replay_parameter_fragment(dependencies, matches!(fragment, Start::Imported(_)));
+        if let Start::Cached(cached) | Start::Imported(cached) = &fragment {
+            self.replay_fragment(cached, matches!(fragment, Start::Imported(_)));
             return Ok(());
         }
         let result = self.expression_uncached(expression, node, scalar_index);
