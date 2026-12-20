@@ -21,8 +21,10 @@ use crate::literal_call_inputs::LiteralCallInputs;
 const PROOF_WORK: usize = 4_000_000;
 /// The largest array register the trace holds as separate terms.
 const MAX_CELLS: usize = 4_096;
-/// Probe inputs are numbered above every owner input.
-pub(super) const PROBE_BASE: usize = 1 << 40;
+/// Probe inputs are numbered above every owner input, which counts owner
+/// arguments. A quarter of the index range fits every target, 32-bit wasm
+/// included.
+pub(super) const PROBE_BASE: usize = 1 << (usize::BITS - 2);
 /// Probe inputs reserved for each pass, one per carried value; a fold that
 /// carries more would name another pass's probes, so it is refused.
 const PASS_PROBES: usize = 4_096;
@@ -246,7 +248,12 @@ impl<'source> Trace<'source> {
                 return None;
             }
             binders.push(*binder);
-            let base = PROBE_BASE + pass * PASS_PROBES;
+            // A pass whose probes would leave the index range withholds the
+            // schedule rather than wrap onto another pass's probes.
+            let base = pass
+                .checked_mul(PASS_PROBES)
+                .and_then(|offset| PROBE_BASE.checked_add(offset))
+                .filter(|base| base.checked_add(PASS_PROBES).is_some())?;
             let probed = self.probe_values(&carried, base);
             let mut values = probed.clone();
             values.extend_from_slice(captures);

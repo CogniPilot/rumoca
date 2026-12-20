@@ -14,6 +14,10 @@ use crate::literal_call_inputs::LiteralCallInputs;
 const LOWER_PIVOT: f64 = 1.0e-300;
 const UPPER_PIVOT: f64 = 1.0e300;
 const PROOF_WORK: usize = 12_000_000;
+/// No target selects the separated factorization until a target profile
+/// declares concurrent lanes for a component invocation (SOLVE-C148,
+/// proposed SOLVE-C141); its own tests check it directly.
+const SELECT_SEPARATED: bool = false;
 
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
@@ -47,8 +51,9 @@ impl PackedAncestryFactor {
             let program = loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT);
             loop_program::expand_within(program, budget)
         };
-        let separated = std::env::var_os("RUMOCA_SEPARATED_FACTOR")
-            .and_then(|_| loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT));
+        let separated = SELECT_SEPARATED
+            .then(|| loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT))
+            .flatten();
         let mut refusal = Refusal::Result;
         for program in separated.into_iter().chain([serial()]) {
             let program = program.in_format(format);
