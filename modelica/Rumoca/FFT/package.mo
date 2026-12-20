@@ -1,0 +1,34 @@
+within Rumoca;
+package FFT "Fast Fourier transforms of any length in Modelica"
+  annotation(Documentation(info = "<html>
+<p>Mixed-radix Stockham transforms written in Modelica, so a model that
+needs a spectrum keeps a Modelica body for it instead of an external C
+library.</p>
+<ul>
+<li><a href=\"modelica://Rumoca.FFT.complexForward\">complexForward</a>:
+complex sequence of any length.</li>
+<li><a href=\"modelica://Rumoca.FFT.realForward\">realForward</a>: real
+sequence of even length, bins 0 to n/2.</li>
+<li><a href=\"modelica://Rumoca.FFT.complexInverse\">complexInverse</a> and
+<a href=\"modelica://Rumoca.FFT.realInverse\">realInverse</a>: the inverses,
+scaled by 1/n so that a round trip returns its input.</li>
+<li><a href=\"modelica://Rumoca.FFT.amplitudesAndPhases\">amplitudesAndPhases</a>:
+the outputs of <code>Modelica.Math.FastFourierTransform.rawRealFFT</code>.</li>
+<li><a href=\"modelica://Rumoca.FFT.transform\">transform</a>,
+<a href=\"modelica://Rumoca.FFT.twiddles\">twiddles</a> and
+<a href=\"modelica://Rumoca.FFT.factors\">factors</a>: the parts, for callers
+that reuse one table of roots.</li>
+</ul>
+<h4>Conventions</h4>
+<p>X[k] = sum<sub>j</sub> x[j] exp(-2&pi;i jk/n), unnormalized, with
+<code>x[j + 1]</code> holding x[j]. Lengths whose prime factors are 2, 3 and
+5 cost O(n log n). Any other prime factor p is a direct DFT of length p, so
+a prime length costs O(n<sup>2</sup>).</p>
+<h4>Where to call it</h4>
+<p>Call a transform in a <code>when</code> clause or an algorithm on
+sampled data, as <code>Modelica.Blocks.Math.RealFFT</code> does. In a
+continuous-time equation every output depends on every input, and
+structural analysis of that dense call grows as n<sup>2</sup>: setup passes
+10&nbsp;s above about 512 points.</p>
+</html>"));
+end FFT;

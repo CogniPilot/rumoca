@@ -37,6 +37,7 @@ model All "Complete Modelica assertion suite"
   Tests.VerificationTests verification;
   Tests.PlanningTests planning;
   Tests.BezierTests bezier;
+  Tests.FFTTests fft;
   Tests.OptimizationTests optimization;
   Tests.GeodesyTests geodesy;
   Tests.GNSSTests gnss;
