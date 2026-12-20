@@ -129,7 +129,8 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {% for start in op.input_starts -%}
 {% set input = borrowed[loop.index0]|default(none) -%}
 {% set source = passed[loop.index0]|default(none) -%}
-{% if input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.coordinates is defined %}&m->y[{{ source.coordinates }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% elif source and source.constants is defined and typed and source.real32 %}NULL,{% elif source and source.constants is defined %}{{ source.constants }},{% else %}&r[{{ start }}],{% endif -%}
+{% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.coordinates is defined %}&m->y[{{ source.coordinates }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% elif source and source.constants is defined and typed and source.real32 %}NULL,{% elif source and source.constants is defined %}{{ source.constants }},{% else %}&r[{{ start }}],{% endif -%}
 {% else %}NULL{% endfor -%}
 {%- endmacro %}
 
@@ -263,6 +264,13 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
             m->pure_{{ op.owner }}_ready=true;
         }
     }
+{%- elif op.borrowed_call_inputs is defined %}
+#ifdef RMC_CUDA_NUMERIC_LANE
+    const double* call_in[]={ {{ scalar_call_arguments(op, op.borrowed_call_inputs) }} };
+#else
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
+#endif
+    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer RMC_TYPED_ROOT(m));
 {%- elif device %}
     {#- C++ takes no address of a compound literal: the inputs are a named array. #}
     const double* call_in[]={ {{ scalar_call_arguments(op) }} };
@@ -279,7 +287,13 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {% endif %}
     }
 {%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
+{% if op.borrowed_tensor_load|default(false) -%}
+#ifndef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
     for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
+{% if op.borrowed_tensor_load|default(false) -%}
+#endif
+{% endif -%}
 {%- elif op.kind == "TensorBinary" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = {{ binary(op.operator, op.lhs_start ~ "+k*" ~ op.lhs_stride, op.rhs_start ~ "+k*" ~ op.rhs_stride) }};
 {%- elif op.kind == "TensorIntegerPower" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         /* The plan of x^{{ op.exponent }}: the products of the TensorBinary chain, in order. */
@@ -766,6 +780,11 @@ RMC_API int rmc_model_assertion(void* context, size_t predicate, const void* con
         if (observed->predicates) observed->predicates[{{ observation.predicate_index }}]=0.0;
 {% for action in observation.actions -%}
         if (observed->mode=={{ 1 if action.kind == "error" else 2 }}) {
+{% if action.kind == "error" -%}
+#if defined(RMC_CUDA_NUMERIC_LANE)
+            m->assertion_failed=true;
+#else
+{% endif -%}
 {% if action.kind == "warning" -%}
             bool repeated=m->rmc_warned[{{ action.index }}];
             for (RmcAssertionNotice* old=observed->notices; old; old=old->next) if (old->action=={{ action.index }}) repeated=true;
@@ -781,6 +800,7 @@ RMC_API int rmc_model_assertion(void* context, size_t predicate, const void* con
             log_assertion(m, msg.failed ? "assertion failed (its message could not be formatted)" : (msg.data ? msg.data : ""));
             m->assertion_failed=true;
             rmc_instance_free(msg.owner, msg.data);
+#endif
 {% else -%}
             if (msg.failed) { rmc_instance_free(msg.owner, msg.data); return 1; }
             RmcAssertionNotice* notice=rmc_instance_allocate(m, 1, sizeof *notice);
@@ -1523,7 +1543,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {%- macro assertion_epoch_api(fmi) %}
 {%- set programs = (fmi.parameter_assertion_reuse|default({})).programs|default([]) %}
 {%- if programs | selectattr("owned_epoch") | list %}
-#if !defined(RMC_LANE_STATUS)
+#if !defined(RMC_CUDA_NUMERIC_LANE) && !defined(RMC_LANE_STATUS)
 #define RMC_OWNED_ASSERTION_EPOCHS
 static inline void rmc_restore_assertion_epoch(ModelInstance* m) {
 {%- for receipt in programs %}

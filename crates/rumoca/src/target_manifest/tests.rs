@@ -1,5 +1,5 @@
 #[cfg(feature = "fmi")]
-mod device_arithmetic;
+mod fmi_device_arithmetic;
 #[cfg(feature = "fmi")]
 mod fmi_diagnostics;
 

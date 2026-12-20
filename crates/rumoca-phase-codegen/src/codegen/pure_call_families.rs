@@ -25,6 +25,7 @@ use crate::errors::CodegenError;
 mod canonical;
 mod demand;
 mod json_view;
+mod ordered_lanes;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
 
 /// Project the issued register aliases into the numeric names printed by C.
@@ -188,6 +189,23 @@ impl PureCallFamilies {
     }
 
     /// `{ owners: [...] }`, the table shape `functions(table, ...)` reads.
+    /// Host bytes one lane needs to run any pass of a pass-scheduled fold
+    /// alone: the largest reservation of an owner holding such a fold.
+    pub(super) fn lane_frame_bytes(
+        &self,
+        table: &solve::SolvePureCallTable,
+        specialized: &solve::SpecializedFrames<'_>,
+    ) -> Option<u64> {
+        let scheduled = self.packed.scheduled_owners();
+        table
+            .owners()
+            .iter()
+            .filter(|owner| scheduled.contains(&owner.id().index()))
+            .try_fold(0, |largest, owner| {
+                Some(largest.max(table.host_reservation_bytes(owner.id(), specialized)?))
+            })
+    }
+
     pub(super) fn owners_value(&self) -> Value {
         minijinja::context! {
             owners => json_view::array_value(Arc::clone(&self.owners)),

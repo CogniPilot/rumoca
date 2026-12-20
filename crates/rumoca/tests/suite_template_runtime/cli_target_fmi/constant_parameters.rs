@@ -1,9 +1,9 @@
-//! Calls that read constants and tunable parameters run in the generated FMU.
+//! Use the standard numeric lane code on the host to check the CUDA read path.
 
 use super::*;
 
 #[test]
-fn fmi_calls_read_constants_and_each_instances_parameters() {
+fn cuda_calls_share_constants_and_read_each_instances_parameters() {
     let compiled = rumoca::Compiler::new()
         .model("ConstantCall")
         .compile_str(SOURCE, "ConstantCall.mo")
@@ -11,6 +11,13 @@ fn fmi_calls_read_constants_and_each_instances_parameters() {
     let work = tempdir().unwrap();
     let fmu = build_named_fmu(work.path(), &compiled, "fmi3", "ConstantCall");
     let source = fmu.root.join("sources");
+    let calls = fs::read_to_string(source.join("rmc_assign.c")).unwrap();
+    let cuda_call = calls
+        .lines()
+        .find(|line| line.contains("call_in[]={ &rmc_constant_parameters[0],"))
+        .expect("the call borrows its first argument from shared storage");
+    assert_eq!(cuda_call.matches("&m->p[").count(), 2);
+
     let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
     let token = attribute(&xml, "instantiationToken");
     let driver = work.path().join("driver.c");
@@ -37,25 +44,31 @@ fn run_generated_sources(work: &Path, source: &Path, driver: &Path) {
         .filter(|file| file.extension().is_some_and(|extension| extension == "c"))
         .collect();
     c_units.sort();
-    let binary = work.join("host");
-    checked_output(
-        Command::new("cc")
-            .args(["-std=c11", "-O2", "-ffp-contract=off"])
-            .arg("-I")
-            .arg(&headers)
-            .arg("-I")
-            .arg(source)
-            .arg(driver)
-            .args(&c_units)
-            .arg("-lm")
-            .arg("-o")
-            .arg(&binary),
-        "compile the generated FMI constant input control",
-    );
-    checked_output(
-        &mut Command::new(binary),
-        "run the generated FMI constant input control",
-    );
+    for mode in ["host", "cuda"] {
+        let binary = work.join(mode);
+        let mut command = Command::new("cc");
+        command.args(["-std=c11", "-O2", "-ffp-contract=off"]);
+        if mode == "cuda" {
+            command.arg("-DRMC_CUDA_NUMERIC_LANE");
+        }
+        checked_output(
+            command
+                .arg("-I")
+                .arg(&headers)
+                .arg("-I")
+                .arg(source)
+                .arg(driver)
+                .args(&c_units)
+                .arg("-lm")
+                .arg("-o")
+                .arg(&binary),
+            "compile the generated FMI constant input control",
+        );
+        checked_output(
+            &mut Command::new(binary),
+            "run the generated FMI constant input control",
+        );
+    }
 }
 
 fn reference(xml: &str, name: &str) -> u32 {
@@ -188,6 +201,9 @@ static void run(double gain) {
 }
 
 int main(void) {
+#ifdef RMC_CUDA_NUMERIC_LANE
+    assert(signbit(rmc_constant_parameters[1]));
+#endif
     run(10);
     run(40);
     return 0;

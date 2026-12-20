@@ -114,16 +114,7 @@ fn fused_matrix_rows_preserve_rounded_order_and_checked_reads() {
             .unwrap()
             .render(minijinja::context! { table => families.owners_value() })
             .unwrap();
-        // The completed-row kernel is a device form; the host keeps the
-        // ordinary products, whose rounded results the driver below checks.
-        assert_eq!(source.matches("row_values[4];").count(), 0);
-        let device = env
-            .render_str(
-                &EMIT.replace("functions(table)", "functions(table, device=true)"),
-                minijinja::context! { table => families.owners_value() },
-            )
-            .unwrap();
-        assert_eq!(device.matches("row_values[4];").count(), 4);
+        assert_eq!(source.matches("row_values[4];").count(), 4);
         source.push_str(
             r#"
 int main(void) {
@@ -154,6 +145,10 @@ int main(void) {
         super::super::assertion_carrier::compile_and_execute_with_flags(
             &source,
             &["-O2", "-ffp-contract=off", width],
+        );
+        super::super::assertion_carrier::compile_and_execute_with_flags(
+            &source,
+            &["-O2", "-ffp-contract=off", width, "-DRMC_CUDA_NUMERIC_LANE"],
         );
         // The four-lane tile, where the host can run it.
         #[cfg(target_arch = "x86_64")]
@@ -243,6 +238,10 @@ int main(void) {
         super::super::assertion_carrier::compile_and_execute_with_flags(
             &source,
             &["-O2", "-ffp-contract=off", width],
+        );
+        super::super::assertion_carrier::compile_and_execute_with_flags(
+            &source,
+            &["-O2", "-ffp-contract=off", width, "-DRMC_CUDA_NUMERIC_LANE"],
         );
     }
 }

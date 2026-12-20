@@ -206,6 +206,10 @@ int main(void) {
 "#,
     );
     super::assertion_carrier::compile_and_execute(&source);
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-DRMC_CUDA_NUMERIC_LANE"],
+    );
 }
 
 fn operation<'a>(owner: &'a Json, kind: &str) -> &'a Json {

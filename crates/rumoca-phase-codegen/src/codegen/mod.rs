@@ -29,6 +29,7 @@ mod explicit_host;
 mod expr_config;
 mod flat_family_loops;
 mod fmi_c_assertions;
+mod fmi_constant_parameters;
 mod fmi_dae;
 #[cfg(test)]
 mod fmi_projection_tests;

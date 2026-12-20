@@ -39,11 +39,11 @@ rumoca_real32(UINT32_C({{ value }}))
 {%- endif -%}
 {%- endmacro -%}
 
-{%- macro statements(steps) -%}
+{%- macro statements(steps, top=false, lanes=none) -%}
 {% for step in steps -%}
 {% if step.kind == "scope" -%}
 {
-{{ statements(step.body) }}
+{{ statements(step.body, lanes=lanes) }}
 }
 {% elif step.kind == "let_index" -%}
 size_t {{ step.name }} = {{ index(step.value) }};
@@ -53,6 +53,29 @@ size_t {{ step.name }} = {{ index(step.value) }};
 {{ step.name }} = {{ real(step.value) }};
 {% elif step.kind == "store" -%}
 {{ step.buffer }}[{{ index(step.index) }}] = {{ real(step.value) }};
+{% elif step.kind == "range" and step.independent and top and plan.status_output is not none -%}
+#if defined(RMC_SPMD_LANES)
+/* EXPERIMENT (SPMD tile): the checked independent passes run on the
+   world's lanes; a lane that reaches a rejected path reruns the program in
+   serial order. */
+if (rmc_distribute) {
+bool rmc_lane_rejected = false;
+rmc_lane_sync(rmc_lane_mask());
+for (size_t {{ step.name }} = {{ index(step.first) }} + {{ step.stride }} * rmc_spmd_rank(); {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }} * RMC_SPMD_LANES) {
+{{ statements(step.body, lanes="rmc_lanes_" ~ loop.index) }}
+}
+rmc_lanes_{{ loop.index }}:
+rmc_lane_rejected = rmc_lane_any(rmc_lane_mask(), rmc_lane_rejected);
+rmc_lane_sync(rmc_lane_mask());
+if (rmc_lane_rejected) {
+rmc_distribute = false;
+goto rmc_serial;
+}
+} else
+#endif
+{
+{{ statements([step], lanes=lanes) }}
+}
 {% elif step.kind == "range" and step.staged|default(false) -%}
 {% set block = "rmc_block_" ~ step.name -%}
 {% set stored = step.body|last -%}
@@ -66,14 +89,14 @@ for (; {{ block }} + 8 * {{ step.stride }} <= {{ index(step.end) }}; {{ block }}
 size_t {{ block }}_cells[8];
 for (size_t rmc_pass = 0; rmc_pass < 8; ++rmc_pass) {
 size_t {{ step.name }} = {{ block }} + rmc_pass * {{ step.stride }};
-{{ statements(step.body[:-1]) }}
+{{ statements(step.body[:-1], lanes=lanes) }}
 {{ block }}_values[rmc_pass] = {{ real(stored.value) }};
 {{ block }}_cells[rmc_pass] = {{ index(stored.index) }};
 }
 for (size_t rmc_pass = 0; rmc_pass < 8; ++rmc_pass) {{ stored.buffer }}[{{ block }}_cells[rmc_pass]] = {{ block }}_values[rmc_pass];
 }
 for (size_t {{ step.name }} = {{ block }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, lanes=lanes) }}
 }
 }
 {% elif step.kind == "range" -%}
@@ -90,17 +113,22 @@ for (size_t {{ step.name }} = {{ index(step.end) }}; {{ step.name }} > {{ index(
 {% else -%}
 for (size_t {{ step.name }} = {{ index(step.first) }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
 {% endif -%}
-{{ statements(step.body) }}
+{{ statements(step.body, lanes=lanes) }}
 }
 {% elif step.kind == "if" -%}
 if ({{ predicate(step.test) }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, lanes=lanes) }}
 }
 {% elif step.kind == "if_index_less" -%}
 if ({{ index(step.left) }} < {{ index(step.right) }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, lanes=lanes) }}
 } else {
-{{ statements(step.otherwise) }}
+{{ statements(step.otherwise, lanes=lanes) }}
+}
+{% elif step.kind == "require" and lanes is not none -%}
+if (!{{ predicate(step.test) }}) {
+rmc_lane_rejected = true;
+goto {{ lanes }};
 }
 {% elif step.kind == "require" -%}
 if (!{{ predicate(step.test) }}) {
@@ -111,7 +139,8 @@ goto publish;
 {% endif -%}
 {% endfor -%}
 {%- endmacro %}
-{#- The storage of a buffer; `initialize` adds its initial contents. -#}
+{#- The ordinary storage of a buffer; `initialize` adds its initial
+    contents (a tile-placed buffer is initialized after its declaration). -#}
 {%- macro declaration(buffer, bytes, initialize) -%}
 {% if buffer.output is none and buffer.input is none -%}
 {{ real_type() }} {{ buffer.name }}[{{ buffer.length }}]{% if initialize %} = {0.0}{% endif %};
@@ -146,12 +175,42 @@ static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out
     {% endfor -%}
     {% for buffer in plan.buffers -%}
     {% set bytes = buffer.length ~ "*sizeof(" ~ real_type() ~ ")" -%}
+    {% if buffer.name in plan.tile|default([]) -%}
+    {#- SOLVE-C153: a runtime that provides tile storage holds the buffer
+        there; any other keeps the buffer's ordinary declaration. -#}
+#if defined(RMC_TILE_ARRAY)
+    RMC_TILE_ARRAY({{ real_type() }}, {{ buffer.name }}, {{ buffer.length }});
+#else
+    {{ declaration(buffer, bytes, false) }}
+#endif
+    {% if buffer.input is none -%}
+    memset({{ buffer.name }}, 0, {{ bytes }});
+    {% else -%}
+    memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
+    {% endif -%}
+    {% else -%}
     {{ declaration(buffer, bytes, true) }}
+    {% endif -%}
     {% endfor -%}
     {% if plan.status_output is not none -%}
     bool accepted = true;
+#if defined(RMC_SPMD_LANES)
+    bool rmc_distribute = !rmc_spmd_inside[rmc_spmd_group()]{% for buffer in plan.buffers if buffer.output is not none or buffer.input is none %} && rmc_spmd_shared({{ buffer.name }}){% endfor %}{% for buffer in plan.buffers if buffer.output == 0 and buffer.input is not none %} && (const void*){{ buffer.name }} != in[{{ buffer.input }}]{% endfor %};
+    if (false) {
+rmc_serial:
+        {% for buffer in plan.buffers -%}
+        {% set bytes = buffer.length ~ "*sizeof(" ~ real_type() ~ ")" -%}
+        {% if buffer.input is none -%}
+        memset({{ buffer.name }}, 0, {{ bytes }});
+        {% elif buffer.output is not none -%}
+        memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
+        {% endif -%}
+        {% endfor -%}
+        accepted = true;
+    }
+#endif
     {% endif -%}
-    {{ statements(plan.body) }}
+    {{ statements(plan.body, top=true) }}
     {% if plan.status_output is not none -%}
     publish:
     {% endif -%}

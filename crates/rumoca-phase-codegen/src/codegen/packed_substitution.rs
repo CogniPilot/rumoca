@@ -21,3 +21,16 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
 }
+
+/// Read the phase-issued standalone CUDA gather stages for the selected target.
+pub(super) fn device_gather_stages(
+    component: &rumoca_ir_solve::fmi::FmiCCodegenView,
+) -> minijinja::Value {
+    let stages = rumoca_phase_solve::packed_substitution::prepare_device_packed_gathers(
+        component.pure_calls(),
+        component.problem(),
+        component.artifacts(),
+        component.target_profile(),
+    );
+    minijinja::Value::from_serialize(stages)
+}

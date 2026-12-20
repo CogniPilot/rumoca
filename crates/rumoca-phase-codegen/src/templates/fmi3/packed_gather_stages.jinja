@@ -1,0 +1,36 @@
+{%- macro gather_symbol(stage) -%}rmc_packed_gather_{{ stage.owner }}_{{ stage.context }}{%- endmacro -%}
+
+{%- macro packed_gather_stages(stages) -%}
+{% if stages -%}
+#if defined(__NVPTX__) && defined(RMC_CUDA_NUMERIC_LANE)
+{% for stage in stages -%}
+{% set plan = stage.plan -%}
+__attribute__((nvptx_kernel))
+void {{ gather_symbol(stage) }}(const float* matrix, const float* vector,
+                               const unsigned char* skip, float* out, uint32_t worlds) {
+    static const uint32_t offsets[] = { {{ plan.offsets|join(", ") }} };
+{% if plan.words -%}
+    static const uint64_t words[] = {
+        {% for word in plan.words %}UINT64_C({{ word }}){{ ", " if not loop.last }}{% endfor %}
+    };
+{% endif -%}
+    const uint32_t point = __nvvm_read_ptx_sreg_ctaid_x() * __nvvm_read_ptx_sreg_ntid_x()
+                         + __nvvm_read_ptx_sreg_tid_x();
+    const uint32_t world = point / {{ plan.vector_cells }}u;
+    if (world >= worlds || skip[world]) return;
+    const uint32_t row = point % {{ plan.vector_cells }}u;
+    matrix += (size_t)world * {{ plan.matrix_cells }};
+    vector += (size_t)world * {{ plan.vector_cells }};
+    float value = 0.0f;
+{% if plan.words -%}
+    for (uint32_t term = offsets[row]; term < offsets[row + 1]; ++term) {
+        const uint64_t word = words[term];
+        value = __builtin_fmaf(matrix[word >> 32], vector[(uint32_t)word], value);
+    }
+{% endif -%}
+    out[point] = value;
+}
+{% endfor -%}
+#endif
+{% endif -%}
+{%- endmacro -%}

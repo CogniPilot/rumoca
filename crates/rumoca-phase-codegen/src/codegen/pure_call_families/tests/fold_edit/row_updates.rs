@@ -110,10 +110,11 @@ int main(void) {
 }
 "#,
     );
-    super::super::assertion_carrier::compile_and_execute_with_flags(
-        &source,
-        &["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"],
-    );
+    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
+        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
+        flags.extend(lane);
+        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
+    }
 }
 
 /// One step of a directional elimination: `A[i, :] := A[i, :] - s * A[j, :]`
@@ -228,10 +229,11 @@ int main(void) {
 }
 "#,
     );
-    super::super::assertion_carrier::compile_and_execute_with_flags(
-        &source,
-        &["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"],
-    );
+    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
+        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
+        flags.extend(lane);
+        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
+    }
 }
 
 /// [`paired_row_update`] as the pass of a fold over every row `i`, with `A`
@@ -352,10 +354,11 @@ int main(void) {
 }
 "#,
     );
-    super::super::assertion_carrier::compile_and_execute_with_flags(
-        &source,
-        &["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"],
-    );
+    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
+        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
+        flags.extend(lane);
+        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
+    }
 }
 
 /// A fold whose pass writes `B[i, :] := A[i, :] * A[i, c]`: the carry `B`
@@ -444,8 +447,9 @@ int main(void) {
 }
 "#,
     );
-    super::super::assertion_carrier::compile_and_execute_with_flags(
-        &source,
-        &["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"],
-    );
+    for lane in [None, Some("-DRMC_CUDA_NUMERIC_LANE")] {
+        let mut flags = vec!["-O2", "-ffp-contract=off", "-DRMC_FMI_CALL_REAL_BITS=64"];
+        flags.extend(lane);
+        super::super::assertion_carrier::compile_and_execute_with_flags(&source, &flags);
+    }
 }
