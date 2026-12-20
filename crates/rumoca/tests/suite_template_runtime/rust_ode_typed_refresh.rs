@@ -377,6 +377,67 @@ int main(void) {
 }
 "#;
 
+/// An elseif chain in a loop whose four passes take every arm, and a chain
+/// outside the loop.
+const CHAINS_SOURCE: &str = r#"
+package Chains
+  function chain
+    input Real x;
+    input Integer n;
+    output Real r[5];
+  protected
+    Real v[4], w[4], acc[4];
+    Integer pick;
+  algorithm
+    v := {x, 2 * x, -x, 0.5};
+    acc := zeros(4);
+    for i in 1:min(n, 4) loop
+      if i == 1 then
+        acc := acc + v;
+      elseif i == 2 then
+        acc := acc - 2 * v;
+      elseif sum(acc) < -2 then
+        acc[i] := acc[i] + x;
+      else
+        acc := -acc;
+      end if;
+    end for;
+    if x > 3 then
+      w := v;
+      pick := 1;
+    elseif sum(v) > x then
+      w := 2 * v;
+      pick := 2;
+    else
+      w := -v;
+      pick := 3;
+    end if;
+    r := {sum(acc), acc[1], acc[4], sum(w), pick};
+  end chain;
+  model Model
+    parameter Real gain = 1e-9;
+    parameter Integer n = 4;
+    Real x(start = 1, fixed = true);
+    Real r[5] = chain(x, n);
+  equation
+    der(x) = -x + gain * r[1];
+  end Model;
+end Chains;
+"#;
+
+/// An `elseif` chain prints as nested `else { guard; if .. }` blocks. At the
+/// point the driver evaluates, the loop's chain takes every arm in turn
+/// (`if` at i = 1, each `elseif`, then `else` at i = 4) over an array it
+/// carries, and the top-level chain takes its `elseif`.
+#[test]
+fn rust_ode_elseif_chains_are_bit_identical_to_c_ode() {
+    let module = rust_ode_gives_c_ode_bits(CHAINS_SOURCE, "Chains.mo", "Chains.Model");
+    assert!(
+        module.contains("g0_0 {") && module.contains("g1_0 {"),
+        "each guard decides its arm:\n{module}"
+    );
+}
+
 /// Render `model` of `source` to c-ode and rust-ode and refresh it with the
 /// state at 1: rust-ode, run in order and on Rayon at 1, 8 and 15 threads,
 /// gives c-ode's bits for every entry of `y`. Returns the rust-ode module.
