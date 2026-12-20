@@ -1531,3 +1531,81 @@ fn names_identifier(text: &str, identifiers: &[&str]) -> bool {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .any(|word| identifiers.contains(&word))
 }
+
+/// MLS §7.2: an extends modifier applies in the extending package only. One
+/// member model read through its declaring package, through two packages that
+/// extend it with different modifiers, through a package two extends levels
+/// down and through an alias of that package keeps each package's own
+/// constants, and naming one extending package's constant leaves the
+/// declaring package's values alone. The packages share an enclosing library,
+/// where each extends modifier was also written under the declaring package's
+/// name and the last one written won.
+#[test]
+fn test_extends_modifiers_stay_in_the_extending_package() {
+    let source = r#"
+package Lib
+package PartialMedium
+  constant Integer nS = 2;
+  final constant Integer nX = nS;
+  model BaseProperties
+    Real p;
+    Real X[nX];
+  equation
+    X = fill(p, nX);
+  end BaseProperties;
+end PartialMedium;
+
+package PureMedium
+  extends PartialMedium(nS = 1);
+end PureMedium;
+
+package ThreeMedium
+  extends PartialMedium(nS = 3);
+end ThreeMedium;
+
+package DerivedMedium
+  extends PureMedium;
+end DerivedMedium;
+
+model UsesEveryPackage
+  package Medium = DerivedMedium;
+  constant Integer named = PureMedium.nX;
+  PartialMedium.BaseProperties declared;
+  PureMedium.BaseProperties single;
+  ThreeMedium.BaseProperties three;
+  DerivedMedium.BaseProperties derived;
+  Medium.BaseProperties aliased;
+equation
+  declared.p = 1;
+  single.p = 2;
+  three.p = 3;
+  derived.p = 4;
+  aliased.p = 5;
+end UsesEveryPackage;
+end Lib;
+"#;
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+    let result = session
+        .compile_model("Lib.UsesEveryPackage")
+        .unwrap_or_else(|error| panic!("compile failed: {error}"));
+    for (component, extent) in [
+        ("declared", 2),
+        ("single", 1),
+        ("three", 3),
+        ("derived", 1),
+        ("aliased", 1),
+    ] {
+        let name = format!("{component}.X");
+        let dims = result
+            .flat
+            .variables
+            .iter()
+            .find(|(variable, _)| variable.as_str() == name)
+            .map(|(_, var)| var.dims.clone())
+            .unwrap_or_else(|| panic!("{name} should exist"));
+        assert_eq!(dims, vec![extent], "{name} takes its own package's nX");
+    }
+}

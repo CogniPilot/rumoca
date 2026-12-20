@@ -126,13 +126,15 @@ impl Context {
     }
 
     /// Qualified names of every package a class occurrence selects by
-    /// redeclaration or a component type is spelled through: the packages whose
+    /// redeclaration or a component type is spelled through, by a slot or
+    /// outright (`PureMedium.BaseProperties medium`): the packages whose
     /// constants a selection exposes.
     pub(crate) fn selected_package_names(&self) -> Vec<String> {
         self.class_package_selections
             .values()
             .flat_map(|selections| selections.values().copied())
             .chain(self.component_type_slots.values().map(|&(slot, _)| slot))
+            .chain(self.component_type_alias_packages.values().copied())
             .filter(|package| self.package_def_ids.contains(package))
             .filter_map(|package| self.target_def_names.get(&package).cloned())
             .collect()
