@@ -103,10 +103,11 @@ fn forward_and_reverse_rhs_mse_gradients_agree() {
 
 #[test]
 fn reverse_rhs_mse_gradient_matches_the_modelica_ppo_loss() {
-    let source = include_str!("../../../examples/benchmarks/microduck_training/Ppo.mo");
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../../modelica/Rumoca");
     let result = Compiler::new()
-        .model("Ppo.LossSlope")
-        .compile_str(source, "Ppo.mo")
+        .source_root(library)
+        .model("Rumoca.Tests.ReinforcementLearningTests.LossSlope")
+        .compile_file(&format!("{library}/Tests/ReinforcementLearningTests.mo"))
         .expect("the PPO loss should compile");
     let model = DifferentiableModel::from_dae_default(&result.dae, &SimOptions::default())
         .expect("the PPO loss should prepare for optimization");

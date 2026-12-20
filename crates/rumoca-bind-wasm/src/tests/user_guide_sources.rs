@@ -242,7 +242,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
     assert_eq!(
         fences.len(),
-        53,
+        56,
         "review changes to embedded examples explicitly"
     );
     assert_eq!(

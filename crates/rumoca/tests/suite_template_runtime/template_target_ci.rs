@@ -248,7 +248,8 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
         coverage.support_partials,
         vec![
             "base-modelica:functions.jinja".to_string(),
-            "cuda-ode:typed_functions.jinja".to_string(),
+            "cuda-ode:cooperative_factor.cu.jinja".to_string(),
+            "cuda-ode:device_support.cu.jinja".to_string(),
             "embedded-c-galec:solve_c.jinja".to_string(),
             "embedded-c-galec:symbols.jinja".to_string(),
             "fmi3:dae_mode.jinja".to_string(),
@@ -926,6 +927,9 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
         vec![
             "algorithm-code-manifest.jinja <- galec/manifest.xml.jinja".to_string(),
             "algorithm-code-source.jinja <- galec/model.alg.jinja".to_string(),
+            "cuda-cooperative-factor.cu.jinja <- cuda-ode/cooperative_factor.cu.jinja".to_string(),
+            "cuda-device-support.cu.jinja <- cuda-ode/device_support.cu.jinja".to_string(),
+            "cuda-model-ode.cu.jinja <- cuda-ode/model_ode.cu.jinja".to_string(),
             "fmi-c-kernel.jinja <- fmi3/scalar_kernel.jinja".to_string(),
             "fmi-dae-mode.jinja <- fmi3/dae_mode.jinja".to_string(),
             "fmi-loop-program.c.jinja <- fmi3/loop_program.c.jinja".to_string(),
