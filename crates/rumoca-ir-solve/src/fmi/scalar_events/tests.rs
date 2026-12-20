@@ -253,29 +253,43 @@ fn the_component_replays_exactly_the_issued_clocked_guarded_order() {
         .collect();
     assert_eq!(ordered, [(2, 4, 6), (0, 0, 3)]);
 
-    for refused in [
-        vec![step(2), step(0), step(2)],
-        vec![step(2)],
-        vec![step(2), step(0), step(1)],
-        vec![
-            step(2),
-            step(0),
-            ClockPartitionStep::ScalarRows {
-                start_row: 0,
-                count: 1,
-            },
-        ],
-        vec![step(2), step(0), step(3)],
+    // Each refusal by its own reason, so one cannot stand in for another.
+    let exactly = "the clock partition order must name exactly the clocked guarded assignments";
+    let only_guarded = "the C profile orders a clock partition only through guarded assignments";
+    let rows = ClockPartitionStep::ScalarRows {
+        start_row: 0,
+        count: 1,
+    };
+    let update = ClockPartitionStep::StructuredUpdate { update_index: 0 };
+    let transaction = ClockPartitionStep::EventTransaction { program_index: 0 };
+    for (refused, reason) in [
+        (
+            vec![step(2), step(0), step(2)],
+            "a clock partition step repeats a guarded assignment",
+        ),
+        (vec![step(2)], exactly),
+        (vec![step(2), step(0), step(1)], exactly),
+        (
+            vec![step(2), step(0), step(3)],
+            "a clock partition step names a guarded assignment outside the plan",
+        ),
+        (vec![step(2), step(0), rows], only_guarded),
+        (vec![step(2), update, step(0)], only_guarded),
+        (vec![transaction, step(2), step(0)], only_guarded),
     ] {
         problem.discrete.clock_partition_order = refused;
-        assert!(super::clock_partition::ordered_guarded_programs(&problem).is_err());
+        let found = super::clock_partition::ordered_guarded_programs(&problem).map(|_| ());
+        assert_eq!(found, Err(reason));
     }
 
     // The component seeds and restores overridden relation memories around the
     // ordered steps, so a clocked owner may not write one.
     problem.discrete.clock_partition_order = vec![step(2), step(0)];
     problem.events.root_relation_memory_targets = vec![Some(crate::scalar_slot_p(3))];
-    assert!(super::clock_partition::ordered_guarded_programs(&problem).is_err());
+    assert_eq!(
+        super::clock_partition::ordered_guarded_programs(&problem).map(|_| ()),
+        Err("a clocked guarded assignment writes a root relation memory")
+    );
     problem.events.root_relation_memory_targets = vec![Some(crate::scalar_slot_p(5))];
     assert!(super::clock_partition::ordered_guarded_programs(&problem).is_ok());
 }
