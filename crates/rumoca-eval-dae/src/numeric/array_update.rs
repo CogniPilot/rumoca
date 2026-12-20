@@ -33,20 +33,17 @@ where
                 span,
             ));
         }
-        // The result keeps the base's count of unassigned cells, so whether it
-        // is fully assigned is known without a scan. A write that touches an
-        // unassigned cell, overwritten or written, leaves the count unknown
-        // instead: the next admission scans, and no count is computed here.
+        // Maintain the count with each ordered store, including repeated
+        // target indices. This also covers partial initialization of arrays.
         let mut base_values = self.source_values(base)?;
-        let absent = match base_values.known_absent_cells() {
+        let mut absent = match base_values.known_absent_cells() {
             Some(absent) => absent,
             None => {
                 self.work.cells_scanned_for_absence += base_values.len() as u64;
                 base_values.count_absent_cells()
             }
         };
-        let mut result = base_values.materialize();
-        let mut touches_absent = false;
+        let mut result = base_values.into_materialized();
         for (flat, value) in targets.into_iter().zip(updated) {
             let target = result.get_mut(flat).ok_or_else(|| {
                 failure(
@@ -60,21 +57,16 @@ where
                 _ if real => Scalar::Real(value.real()),
                 _ => value,
             };
-            touches_absent |=
-                matches!(*target, Scalar::Absent) || matches!(written, Scalar::Absent);
+            match (
+                matches!(*target, Scalar::Absent),
+                matches!(written, Scalar::Absent),
+            ) {
+                (true, false) => absent -= 1,
+                (false, true) => absent += 1,
+                _ => {}
+            }
             *target = written;
         }
-        if touches_absent {
-            return Ok(SourceValues::literal(result));
-        }
-        debug_assert_eq!(
-            absent,
-            result
-                .iter()
-                .filter(|value| matches!(value, Scalar::Absent))
-                .count(),
-            "the kept count of unassigned cells matches the cells"
-        );
         Ok(SourceValues::literal_with_absent_cells(result, absent))
     }
 }

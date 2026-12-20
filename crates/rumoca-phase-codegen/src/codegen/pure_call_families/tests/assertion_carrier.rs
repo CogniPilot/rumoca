@@ -352,6 +352,7 @@ fn formatted_control(level: solve::SolveAssertionLevel) {
         &solve::SolveArtifacts::default(),
         true,
         None,
+        None,
     )
     .unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();

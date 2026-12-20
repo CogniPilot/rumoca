@@ -2,10 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildReference } from './reference-build.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
 const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
+const compiler = resolve(process.argv[3] || join(repo, 'target/release/rumoca'));
 const library = join(repo, 'modelica/Rumoca');
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
 const items = [];
@@ -69,3 +71,4 @@ writeFileSync(join(out,'release.json'),JSON.stringify({version,
   archive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-library-'+version+'.zip'}));
 writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
 console.log('Built '+items.length+' catalog entries in '+out);
+buildReference({repo, library, out, revision, compiler, browserSource: here});

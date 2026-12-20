@@ -1,10 +1,15 @@
 //! Link the FMI typed entries for the output sets read by scalar and typed callers.
-use super::{CodegenError, Json, PureCallFamilies, owner_entry_json, route_calls};
+use super::{
+    CodegenError, Json, PureCallFamilies, ReachableCallOwners, owner_entry_json, route_calls,
+};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
 use rumoca_phase_solve::deferred_carries::PreparedDeferredCarries;
 use rumoca_phase_solve::grouped_prefix::GroupedPrefixCalls;
 use rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs;
-use rumoca_phase_solve::packed_substitution::{PackedCallPaths, prepare_packed_call_paths};
+use rumoca_phase_solve::packed_substitution::{
+    PackedCallPaths, prepare_cuda_packed_calls, prepare_packed_call_paths,
+};
+use rumoca_phase_solve::scalar_boolean_calls::ScalarBooleanCall;
 use rumoca_phase_solve::status_call_demands;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -21,6 +26,7 @@ struct PreparedCalls<'a, 'table> {
     grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     portable: bool,
     packed: Arc<PackedCallPaths>,
+    packed_expansion: usize,
 }
 
 /// The work estimate of every fold of `table` that Solve forks onto host
@@ -100,7 +106,7 @@ impl Demand {
     }
 
     fn bound_scalar(
-        call: &solve::ScalarBooleanCall,
+        call: &ScalarBooleanCall,
         family: usize,
         fixed: &BTreeMap<usize, bool>,
     ) -> Option<Self> {
@@ -134,7 +140,7 @@ impl SolveVisitor for ScalarDemands<'_> {
         ops: &[solve::LinearOp],
     ) -> Result<(), Infallible> {
         let demands = status_call_demands::scalar_demands(ops);
-        let booleans = solve::ScalarBooleanCall::with_demands(ops, &demands);
+        let booleans = ScalarBooleanCall::with_demands(ops, &demands);
         let admitted = demands
             .values()
             .filter(|call| self.emit_directional || !call.directional);
@@ -168,7 +174,7 @@ impl ScalarDemands<'_> {
         &mut self,
         ops: &[solve::LinearOp],
         demands: &BTreeMap<usize, solve::ScalarCallDemand>,
-        booleans: &BTreeMap<usize, solve::ScalarBooleanCall>,
+        booleans: &BTreeMap<usize, ScalarBooleanCall>,
     ) {
         for (operation, key) in ScalarLiteralInputs::in_program(ops) {
             let Some(context) = self.packed.root(&key) else {
@@ -207,20 +213,39 @@ impl PureCallFamilies {
         artifacts: &solve::SolveArtifacts,
         emit_directional: bool,
         host_forks: Option<&solve::SolveHostForks>,
+        target: Option<&solve::SolveTargetProfile>,
     ) -> Result<Self, CodegenError> {
-        Self::new_for_forms(table, emit_directional, 0)?
-            .link_model_calls(
-                table,
-                problem,
-                artifacts,
-                &BTreeMap::new(),
-                Default::default(),
-                PreparedCalls {
-                    host_forks,
-                    ..PreparedCalls::default()
-                },
-            )
-            .map(|(families, _)| families)
+        let (families, packed) = rayon::join(
+            || {
+                let reachable =
+                    ReachableCallOwners::for_model(table, problem, artifacts, emit_directional)
+                        .ok_or_else(|| {
+                            CodegenError::template("Solve call closure contains a foreign owner")
+                        })?;
+                Self::new_for_forms(table, emit_directional, 0, Some(&reachable))
+            },
+            || prepare_cuda_packed_calls(table, problem, artifacts, target),
+        );
+        let (mut families, _) = families?.link_model_calls(
+            table,
+            problem,
+            artifacts,
+            &BTreeMap::new(),
+            target
+                .map(|profile| profile.select().integer_deployment())
+                .unwrap_or_default(),
+            PreparedCalls {
+                host_forks,
+                packed: Arc::new(packed),
+                packed_expansion: target
+                    .map_or(0, solve::SolveTargetProfile::max_unrolled_operations),
+                ..PreparedCalls::default()
+            },
+        )?;
+        if target.is_some() {
+            families.mark_typed_literal_entries(problem, artifacts);
+        }
+        Ok(families)
     }
 
     pub(in crate::codegen) fn for_fmi_model<'table>(
@@ -234,10 +259,20 @@ impl PureCallFamilies {
         // table. Link their results only after both are prepared.
         let (families, (grouped_prefix, packed, deferred)) = rayon::join(
             || {
+                let reachable = ReachableCallOwners::for_model(
+                    table,
+                    component.problem(),
+                    component.artifacts(),
+                    emit_directional,
+                )
+                .ok_or_else(|| {
+                    CodegenError::template("FMI call closure contains a foreign owner")
+                })?;
                 Self::new_for_forms(
                     table,
                     emit_directional,
                     u64::from(component.local_tensor_bytes()),
+                    Some(&reachable),
                 )
             },
             || {
@@ -270,6 +305,7 @@ impl PureCallFamilies {
                 grouped_prefix: grouped_prefix.as_ref(),
                 portable,
                 packed: Arc::new(packed),
+                packed_expansion: 0,
             },
         )?;
         if !portable {
@@ -345,6 +381,7 @@ impl PureCallFamilies {
                 .then(|| rumoca_phase_solve::identity_results::PreparedIdentityResults::new(table)),
             packed: &self.packed,
             local_budget: self.local_budget,
+            packed_expansion: prepared.packed_expansion,
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
@@ -411,7 +448,22 @@ impl PureCallFamilies {
             };
             Arc::make_mut(target).push(json);
             if scalar_entry {
-                self.variants.insert(demand.scalar_symbol(false));
+                let symbol = demand.scalar_symbol(false);
+                let owner = &table.owners()[demand.source_owner()];
+                let outputs = if demand.directional {
+                    owner
+                        .directional()
+                        .ok_or_else(|| CodegenError::template("missing linked directional body"))?
+                        .outputs()
+                } else {
+                    owner.outputs()
+                };
+                let ranges = status_call_demands::value_result_ranges(outputs, &demand.reads)
+                    .ok_or_else(|| {
+                        CodegenError::template("invalid checked scalar call result interface")
+                    })?;
+                self.value_entry_ranges.insert(symbol.clone(), ranges);
+                self.variants.insert(symbol);
             }
             if observation {
                 self.variants.insert(demand.scalar_symbol(true));
@@ -425,7 +477,7 @@ impl PureCallFamilies {
         let owner_frames = self
             .symbols
             .iter()
-            .map(|&family| family_frames[family as usize])
+            .map(|&family| family_frames.get(family as usize).copied().unwrap_or(0))
             .collect();
         let forms = if self.directional.is_empty() {
             solve::SolvePureCallForms::Primal
@@ -465,6 +517,46 @@ impl PureCallFamilies {
         )
     }
 
+    /// Select one ABI entry and its exact scalar stores for a lane caller.
+    pub(in crate::codegen) fn lane_call_entries(&self) -> minijinja::Value {
+        let symbols = self.symbols.clone();
+        let variants = self.variants.clone();
+        let ranges = self.value_entry_ranges.clone();
+        minijinja::Value::from_function(
+            move |owner: usize,
+                  observation: bool,
+                  count: usize,
+                  demand: Option<String>,
+                  bindings: minijinja::Value| {
+                let &family = symbols.get(owner).filter(|&&family| family != u32::MAX)?;
+                let symbol = if observation {
+                    format!("rumoca_scalar_observe_{family}")
+                } else {
+                    let base = format!("rumoca_scalar_pure_{family}");
+                    let boolean = bindings.get_attr("boolean").ok()?;
+                    let bound = boolean
+                        .downcast_object_ref::<ScalarBooleanCallView>()
+                        .and_then(|call| {
+                            Demand::bound_scalar(&call.0, family as usize, &BTreeMap::new())
+                        })
+                        .map(|bound| bound.scalar_symbol(false));
+                    let packed = bindings.get_attr("packed").ok()?;
+                    packed
+                        .as_str()
+                        .map(str::to_owned)
+                        .into_iter()
+                        .chain(bound)
+                        .chain(demand.map(|demand| format!("{base}{demand}")))
+                        .find(|symbol| variants.contains(symbol))
+                        .unwrap_or(base)
+                };
+                let full = [[0, count]];
+                let published = ranges.get(&symbol).map_or(full.as_slice(), Vec::as_slice);
+                Some(minijinja::context! { symbol => symbol, published => published })
+            },
+        )
+    }
+
     pub(in crate::codegen) fn bound_scalar_callees(
         &self,
         fixed: BTreeMap<usize, bool>,
@@ -488,13 +580,11 @@ fn append_boolean_bindings(symbol: &mut String, bindings: &[solve::SolveBooleanI
 }
 
 #[derive(Debug)]
-struct ScalarBooleanCallView(solve::ScalarBooleanCall);
+struct ScalarBooleanCallView(ScalarBooleanCall);
 
 impl minijinja::value::Object for ScalarBooleanCallView {}
 
-pub(in crate::codegen) fn scalar_boolean_call_value(
-    call: &solve::ScalarBooleanCall,
-) -> minijinja::Value {
+pub(in crate::codegen) fn scalar_boolean_call_value(call: &ScalarBooleanCall) -> minijinja::Value {
     minijinja::Value::from_object(ScalarBooleanCallView(call.clone()))
 }
 

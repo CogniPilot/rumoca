@@ -54,6 +54,28 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     end for;
   end columnIndices;
 
+  function rowIndices "Row coordinate for each lower-triangle ancestry entry"
+    input Integer start[:];
+    input Integer entries;
+    output Integer row[entries];
+  protected
+    Integer slot;
+  algorithm
+    assert(size(start,1) >= 1, "Tree inertia requires a row offset");
+    assert(start[1] == 1 and start[size(start,1)] == entries+1,
+      "Tree inertia storage must match the row offsets");
+    row := fill(0,entries);
+    for i in 1:(size(start,1)-1) loop
+      assert(start[i] >= 1 and start[i] < start[i+1] and start[i+1] <= entries+1,
+        "Each tree inertia row must contain its diagonal");
+      slot := start[i];
+      while slot < start[i+1] loop
+        row[slot] := i;
+        slot := slot + 1;
+      end while;
+    end for;
+  end rowIndices;
+
   function packLower "Extract a proven tree-pattern mass matrix. All omitted entries must already be zero"
     input Real mass[:,size(mass,1)];
     input Integer start[size(mass,1)+1];
@@ -87,6 +109,78 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     output Real lower[size(packed,1)] "Unit lower factor, with D in its stored diagonal slots";
     output Real inverseDiagonal[size(start,1)-1];
     output Boolean ok "False if an inertia pivot cannot safely be inverted";
+  algorithm
+    (lower,inverseDiagonal,ok) := factorWithPivotWindow(packed,start,column,1.0e-300,1.0e300);
+  end factor;
+
+  function factorScaled "Equilibrate the diagonal and qualify each pivot in the selected precision"
+    input Real packed[:];
+    input Integer start[:];
+    input Integer column[size(packed,1)];
+    input Real epsilon "Machine epsilon of the evaluation format, e.g. 2^(-23) for binary32";
+    output Real lower[size(packed,1)];
+    output Real inverseDiagonal[size(start,1)-1];
+    output Real inverseScale[size(start,1)-1] "Reciprocal square roots of the original diagonal";
+    output Boolean ok;
+  protected
+    Real normalized[size(packed,1)];
+    Real diagonal;
+    Integer j;
+    Integer slot;
+  algorithm
+    assert(epsilon >= 2.220446049250313e-16 and epsilon < 1,
+      "Tree inertia requires an epsilon for binary64 or lower precision");
+    lower := zeros(size(packed,1));
+    inverseDiagonal := zeros(size(start,1)-1);
+    inverseScale := zeros(size(start,1)-1);
+    ok := false;
+    for i in 1:size(inverseScale,1) loop
+      diagonal := packed[start[i+1]-1];
+      if not (diagonal > 0) then
+        return;
+      end if;
+      inverseScale[i] := 1/sqrt(diagonal);
+      if not (inverseScale[i] > 0) then
+        return;
+      end if;
+    end for;
+    normalized := zeros(size(packed,1));
+    for i in 1:size(inverseScale,1) loop
+      slot := start[i];
+      while slot < start[i+1]-1 loop
+        j := column[slot];
+        normalized[slot] := (packed[slot]*min(inverseScale[i],inverseScale[j]))
+          *max(inverseScale[i],inverseScale[j]);
+        slot := slot+1;
+      end while;
+      normalized[start[i+1]-1] := 1;
+    end for;
+    (lower,inverseDiagonal,ok) := factorWithPivotWindow(
+      normalized,start,column,size(inverseScale,1)*epsilon,2);
+  end factorScaled;
+
+  function solveScaled "Solve another right-hand side against an accepted equilibrated factor"
+    input Real lower[:];
+    input Real rhs[:];
+    input Real inverseDiagonal[size(rhs,1)];
+    input Real inverseScale[size(rhs,1)];
+    input Integer start[size(rhs,1)+1];
+    input Integer column[size(lower,1)];
+    output Real solution[size(rhs,1)];
+  algorithm
+    solution := solveFactored(lower,rhs .* inverseScale,inverseDiagonal,start,column) .* inverseScale;
+  end solveScaled;
+
+protected
+  function factorWithPivotWindow
+    input Real packed[:];
+    input Integer start[:];
+    input Integer column[size(packed,1)];
+    input Real minimumPivot;
+    input Real maximumPivot;
+    output Real lower[size(packed,1)];
+    output Real inverseDiagonal[size(start,1)-1];
+    output Boolean ok;
   protected
     Integer first;
     Integer diagonal;
@@ -104,7 +198,7 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     for i in size(start,1)-1:-1:1 loop
       first := start[i];
       diagonal := start[i+1]-1;
-      if not (lower[diagonal] > 1.0e-300 and lower[diagonal] < 1.0e300) then
+      if not (lower[diagonal] > minimumPivot and lower[diagonal] < maximumPivot) then
         return;
       end if;
       inverse := 1/lower[diagonal];
@@ -130,8 +224,9 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
       end while;
     end for;
     ok := true;
-  end factor;
+  end factorWithPivotWindow;
 
+public
   function solveFactored "Reuse the configuration-dependent factor for another generalized effort"
     input Real lower[:];
     input Real rhs[:];

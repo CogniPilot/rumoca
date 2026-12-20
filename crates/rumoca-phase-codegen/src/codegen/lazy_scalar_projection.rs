@@ -87,6 +87,7 @@ impl Object for LazyScalarPlan {
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         Enumerator::Str(&[
             "programs",
+            "device_runs",
             "output_count",
             "stored_output_count",
             "uses_linear_solve_component",
@@ -95,7 +96,11 @@ impl Object for LazyScalarPlan {
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         if !matches!(
             key.as_str()?,
-            "programs" | "output_count" | "stored_output_count" | "uses_linear_solve_component"
+            "programs"
+                | "device_runs"
+                | "output_count"
+                | "stored_output_count"
+                | "uses_linear_solve_component"
         ) {
             return None;
         }

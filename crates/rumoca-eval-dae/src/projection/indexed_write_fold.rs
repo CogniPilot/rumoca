@@ -10,6 +10,7 @@ pub(super) use dynamic::DynamicIndexedWrites;
 struct IndexedWrite<'dae> {
     domain: dae::DomainId<'dae>,
     value: dae::ExprId<'dae>,
+    scalar: usize,
     point: Option<Vec<i64>>,
     ordinal: Option<usize>,
     points: usize,
@@ -40,7 +41,7 @@ impl<'dae> Projection<'_, 'dae> {
         }
         if let Some(point) = checked.point {
             self.domain_contexts.push(checked.domain, point);
-            let projected = self.expression(checked.value, 0);
+            let projected = self.expression(checked.value, checked.scalar);
             self.domain_contexts.pop();
             projected?;
         }
@@ -55,21 +56,64 @@ fn indexed_write<'dae>(
     view: dae::DaeView<'dae>,
     node: &FoldNode<'dae>,
 ) -> Option<IndexedWrite<'dae>> {
-    let write = scalar_write(view, node)?;
-    prove_write_domain(view, node, write.value, write.address, write.extent)
+    prove_write_domain(view, node, SingleIndexWrite::of(view, node)?)
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ScalarWrite<'dae> {
+struct SingleIndexWrite<'dae> {
     value: dae::ExprId<'dae>,
     address: dae::ExprId<'dae>,
-    extent: u32,
+    axis_extent: u32,
+    inner_width: usize,
 }
 
-fn scalar_write<'dae>(
+impl<'dae> SingleIndexWrite<'dae> {
+    fn of(view: dae::DaeView<'dae>, node: &FoldNode<'dae>) -> Option<Self> {
+        let (base, value, subscripts) = owned_array_write(view, node)?;
+        let mut selected = None;
+        let dimensions = view.expression(base)?.value_type().dimensions();
+        for axis in 0..dimensions.len() {
+            match subscripts.get(axis) {
+                Some(dae::SubscriptView::Index { expression, .. }) if selected.is_none() => {
+                    selected = Some((axis, expression));
+                }
+                Some(dae::SubscriptView::Whole { .. }) | None => {}
+                _ => return None,
+            }
+        }
+        let (axis, address) = selected?;
+        let axis_extent = dimensions[axis];
+        let inner_width = dimensions[axis + 1..]
+            .iter()
+            .map(|&extent| extent as usize)
+            .product();
+        (axis_extent > 0 && inner_width > 0).then_some(Self {
+            value,
+            address,
+            axis_extent,
+            inner_width,
+        })
+    }
+
+    fn coordinate(self, scalar: usize) -> i64 {
+        (scalar / self.inner_width % self.axis_extent as usize) as i64 + 1
+    }
+
+    // Whole axes retain their coordinates and the indexed axis is removed.
+    fn replacement(self, scalar: usize) -> usize {
+        let outer = scalar / self.inner_width / self.axis_extent as usize;
+        outer * self.inner_width + scalar % self.inner_width
+    }
+}
+
+fn owned_array_write<'dae>(
     view: dae::DaeView<'dae>,
     node: &FoldNode<'dae>,
-) -> Option<ScalarWrite<'dae>> {
+) -> Option<(
+    dae::ExprId<'dae>,
+    dae::ExprId<'dae>,
+    dae::SubscriptsView<'dae>,
+)> {
     if node.field.is_some() {
         return None;
     }
@@ -82,39 +126,24 @@ fn scalar_write<'dae>(
     else {
         return None;
     };
-    let base = view.expression(transparent(view, base))?;
-    if !matches!(base.operation(), dae::ExpressionOperation::FunctionFoldParameter { fold, carried, .. }
+    let carry = view.expression(transparent(view, base))?;
+    if !matches!(carry.operation(), dae::ExpressionOperation::FunctionFoldParameter { fold, carried, .. }
         if fold == node.fold && carried == node.carried)
     {
         return None;
     }
-    if base.value_type().is_record() || view.expression(value)?.value_type().is_record() {
+    if carry.value_type().is_record() || view.expression(value)?.value_type().is_record() {
         return None;
     }
-    let [extent] = base.value_type().dimensions() else {
-        return None;
-    };
-    if !view.expression(value)?.value_type().dimensions().is_empty() || subscripts.len() != 1 {
-        return None;
-    }
-    let Some(dae::SubscriptView::Index { expression, .. }) = subscripts.get(0) else {
-        return None;
-    };
-    Some(ScalarWrite {
-        value,
-        address: expression,
-        extent: *extent,
-    })
+    Some((base, value, subscripts))
 }
 
 fn prove_write_domain<'dae>(
     view: dae::DaeView<'dae>,
     node: &FoldNode<'dae>,
-    value: dae::ExprId<'dae>,
-    address: dae::ExprId<'dae>,
-    extent: u32,
+    write: SingleIndexWrite<'dae>,
 ) -> Option<IndexedWrite<'dae>> {
-    let address = view.expression(address)?;
+    let address = view.expression(write.address)?;
     // Match the ordinary array-update owner's exact-address eligibility. A
     // nonconstant selector instead walks all replacement scalars and must not
     // silently become an exact-selection shortcut.
@@ -142,20 +171,17 @@ fn prove_write_domain<'dae>(
     if points > 0
         && (axis.lower < 1
             || axis.upper < 1
-            || axis.lower > i64::from(extent)
-            || axis.upper > i64::from(extent))
+            || axis.lower > i64::from(write.axis_extent)
+            || axis.upper > i64::from(write.axis_extent))
     {
         return None;
     }
-    let selected = i64::try_from(node.scalar).ok()?.checked_add(1)?;
-    if selected > i64::from(extent) {
-        return None;
-    }
-    let point = vec![selected];
+    let point = vec![write.coordinate(node.scalar)];
     let ordinal = domain.ordinal_of(&point).ok()?;
     Some(IndexedWrite {
         domain: fold.domain(),
-        value,
+        value: write.value,
+        scalar: write.replacement(node.scalar),
         point: ordinal.map(|_| point),
         ordinal,
         points,

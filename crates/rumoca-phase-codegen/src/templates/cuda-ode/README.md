@@ -89,19 +89,66 @@ and integration (including event location and stopping at time events).
   state-manifold rows), split into runs of a bounded number of operations;
   and its typed pure functions. Past these bounds, only a single program
   grows a function of the shared kernel with the model. The host C
-  components keep their own inlining.
+  components keep their own inlining. The exact-assignment lane refresh
+  also groups whole programs into bounded out-of-line functions. Proven
+  read-only typed literal tables use one device array shared by the lanes.
 - `<model>_EVENT_MAX_PASSES` can be overridden with `-D`.
 - Build option: `-DRUMOCA_OMIT_INITIALIZATION` leaves out what only
   initialization uses (parameter and start initialization, start tables,
   bindings, `<model>_initialize_batch`), for a device build whose host
   initializes the lanes.
 
+## Fixed packed calls
+
+A directory target based on `cuda-ode` can set `cuda_packed_calls = true`
+at the top level of `target.toml`. For Binary64, declare a positive
+`tile_bytes` budget in `[specialization]` and use portable arithmetic. For
+Binary32, select `call_precision = "f32"`, include `"f32"` in
+`capabilities.tensor.dtypes`, and select `device_arithmetic = "nvptx-f32"` in
+`[specialization]`. The existing
+`max_unrolled_operations` setting bounds the expansion of proved ancestry
+factorization and substitution. `integer_deployment` selects the width
+policy for checked integer operations.
+
+The renderer selects a packed loop or fused multiply-add gather only at a
+call with a matching Solve proof for its literal inputs. Other calls use
+their typed bodies. The ordinary batch entries use one thread per instance.
+
+Set `tile_bytes` in `[specialization]` to export cooperative ancestry factor
+stages that fit the declared shared-memory budget. The generated
+`rmc_packed_ancestry_factor_<context>_warp_batch` entry takes separate compact
+per-world ranges for the input, packed result, inverse pivots, and Boolean
+status, followed by the world count. Launch one 32-thread block per world.
+Solve first considers independent chains with a shared separator. For other
+ancestor-closed layouts, it can group independent destination cells by
+ancestry level while retaining each cell's original pivot reduction order.
+A failed phase restarts the checked scalar factor before publishing any
+results. For an explicit RHS the renderer also exports `<model>_rhs_warp_batch`
+with the same arguments as `<model>_rhs_batch`. Launch one 32-thread block per
+world. On compute capability 7.0 or later, lane zero executes the RHS and the
+warp joins it at each checked factor call. Earlier devices use lane zero for
+the whole RHS. The clock kernel invokes its scalar call entries.
+
+A directory target can extend `cuda-model-ode.cu.jinja` and override
+`cuda_periodic_execution` to substitute a checked clock implementation.
+The base template still provides the Solve clock schedule, initialization,
+and history commit used by initialization. The specialized target defines
+its launch geometry and publishes its clock results in the Solve layout.
+
+Unclocked error assertions use their Solve IR action guards after the
+initial event or an event update settles. A failed guard reports a lane
+failure through the initialization status or event pass count. When a model
+has these assertions, launch `<model>_check_assertions_batch` at each
+accepted endpoint without an event. It settles the algebraics and writes
+one status per lane.
+
 ## Unsupported
 
 This is not an NVRTC executor, an FMU, or a full simulator: there is no
 integrator. Initial equations outside the C initialization profile (a row
 reading an algebraic without a settled row role, homotopy), a reduced chart
-set with alternate charts, error-level model assertions, linear-solve tensor
+set with alternate charts, clock-owned error assertions, assertions with
+discrete observation refresh, linear-solve tensor
 ops, clocks outside the single-pass parameter profile, external functions,
 callbacks, and unsupported operations fail
 before source is written. No GPU availability is inferred from successful

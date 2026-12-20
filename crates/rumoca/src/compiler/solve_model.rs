@@ -12,6 +12,8 @@ use crate::error::CompilerError;
 pub(crate) fn build_solve_model_template_renderer(
     model: Arc<rumoca_ir_solve::SolveModel>,
     prepared: Option<&Dae>,
+    initializes_cuda_lanes: bool,
+    target: Option<&rumoca_ir_solve::SolveTargetProfile>,
 ) -> Result<SolveTemplateRenderer, CompilerError> {
     // A refresh made of exact assignments and an initialization made of
     // bindings need no projection kernel; one that retains a projection
@@ -25,10 +27,12 @@ pub(crate) fn build_solve_model_template_renderer(
         .len()
         .is_ok_and(|rows| rows > 0);
     let manifold = !model.problem.continuous.manifold_projection_plan.is_empty();
-    if rumoca_phase_codegen::lane_refresh_admissible(&model.problem) && !initial_rows && !manifold {
-        SolveTemplateRenderer::new_owned_model(model, prepared)
+    if !rumoca_phase_codegen::lane_refresh_admissible(&model.problem) || initial_rows || manifold {
+        SolveTemplateRenderer::new_owned_model_with_target_projection(model, prepared, None, target)
+    } else if initializes_cuda_lanes {
+        SolveTemplateRenderer::new_owned_model_with_lane_calls(model, prepared, target)
     } else {
-        SolveTemplateRenderer::new_owned_model_with_me_projection(model, prepared, None)
+        SolveTemplateRenderer::new_owned_model(model, prepared)
     }
     .map_err(CompilerError::TemplateError)
 }

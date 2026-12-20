@@ -77,7 +77,9 @@
     otherwise fail only at link time. -#}
 {%- macro pure_symbol(owner) -%}
 {%- if pure_call_symbols is not defined %}{{ fail("internal: pure_call_symbols is not in the render context") }}{% endif -%}
-{{ pure_call_symbols[owner] }}
+{%- set symbol = pure_call_symbols[owner] -%}
+{%- if symbol == 4294967295 %}{{ fail("internal: pure-call owner is outside the prepared closure") }}{% endif -%}
+{{ symbol }}
 {%- endmacro %}
 {#- The storage one output is written to: its target slot when a target list
     is given (a state start target in the solver vector, any other in
@@ -228,7 +230,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
 {%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
 {%- endif -%}
-{%- if not device and op.packed_call is defined and fmi_packed_scalar_callee is defined %}
+{%- if op.packed_call is defined and fmi_packed_scalar_callee is defined %}
 {%- set packed_callee = fmi_packed_scalar_callee(op.packed_call, demand, op.boolean_call|default(none)) %}
 {%- if packed_callee %}{% set callee = packed_callee %}{% endif -%}
 {%- endif -%}

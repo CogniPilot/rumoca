@@ -4444,18 +4444,17 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 {{ kernel_declarations(me, device=device) }}{{ linear_solve_kernel(device=device) }}
 {{ typed_function_prototypes(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=device) }}
 {%- endmacro %}
-{%- macro device_kernel(solve, me, prefix, manifold=none, device=true) %}
+{%- macro device_assertions(device=true) %}
 /* A pure call's assertion, as the component's observer answers it
    (scalar_kernel.jinja: observers) without its messages: an observation the
    model does not issue, or one with another capture count, fails the call;
    an error-level action observed for its error marks the lane; a warning
    records no notice. */
 {{ device_qualifier(device) }} int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
-{%- if fmi_assertion_observations %}
     RmcModelAssertionContext* observed = (RmcModelAssertionContext*)context;
-{%- else %}
-    (void)context;
-{%- endif %}
+    // A plain lane call needs the typed body's own error status. Warnings
+    // have no external listener in that call.
+    if (observed && !observed->instance && !observed->predicates) return 0;
     (void)predicate; (void)captures; (void)count;
 {%- for observation in fmi_assertion_observations %}
     if (observed->owner == {{ observation.owner }} && predicate == {{ observation.predicate }}) {
@@ -4470,6 +4469,9 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
     return 1;
 }
 {{ device_qualifier(device) }} void rmc_finish_assertion_observation(RmcModelAssertionContext* context, int status) { (void)context; (void)status; }
+{%- endmacro %}
+{%- macro device_kernel(solve, me, prefix, manifold=none, device=true) %}
+{{ device_assertions(device) }}
 /* A lane as a new instance starts it, but for its time, coordinate,
    parameters and `parameters_dirty`, which the caller sets: no fault or
    failed assertion, and the projection workspace zeroed as the host

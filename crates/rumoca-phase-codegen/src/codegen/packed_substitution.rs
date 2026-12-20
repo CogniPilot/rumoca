@@ -1,4 +1,4 @@
-use rumoca_phase_solve::packed_substitution::PackedHostLeaf;
+use rumoca_phase_solve::packed_substitution::{PackedFmaGather, PackedHostLeaf};
 
 use crate::CodegenError;
 
@@ -20,4 +20,20 @@ pub(super) fn leaf_view(plan: &PackedHostLeaf) -> Result<serde_json::Value, Code
         "rank_private_work": matches!(plan, PackedHostLeaf::RankOneUpdate(_)),
         "rank_result": matches!(plan, PackedHostLeaf::PanelCholesky(_) | PackedHostLeaf::RankOneUpdate(_))
     }))
+}
+
+/// Provide straight-line rows when the complete checked gather fits the budget.
+pub(super) fn device_gather_view(
+    plan: &PackedFmaGather,
+    max_operations: usize,
+) -> Result<serde_json::Value, CodegenError> {
+    let expanded_cost = plan.rows().map(|terms| 1 + terms.count()).sum::<usize>();
+    let mut view =
+        serde_json::to_value(plan).map_err(|error| CodegenError::template(error.to_string()))?;
+    if expanded_cost <= max_operations {
+        let rows: Vec<Vec<_>> = plan.rows().map(|terms| terms.collect()).collect();
+        view["rows"] = serde_json::to_value(rows)
+            .map_err(|error| CodegenError::template(error.to_string()))?;
+    }
+    Ok(view)
 }

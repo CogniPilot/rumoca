@@ -244,11 +244,17 @@ pub(super) fn range_values(
 }
 
 pub(super) fn expand_flat_indices(
-    flats: Vec<usize>,
+    mut flats: super::ScalarSlots,
     selected: &[usize],
     extent: u32,
     span: Span,
-) -> Result<Vec<usize>, NumericEvaluationError> {
+) -> Result<super::ScalarSlots, NumericEvaluationError> {
+    if let [index] = selected {
+        for flat in &mut flats {
+            *flat = checked_expanded_index(*flat, *index, extent, span)?;
+        }
+        return Ok(flats);
+    }
     let capacity = flats.len().checked_mul(selected.len()).ok_or_else(|| {
         failure(
             NumericEvaluationErrorKind::Overflow,
@@ -256,7 +262,7 @@ pub(super) fn expand_flat_indices(
             span,
         )
     })?;
-    let mut expanded = Vec::with_capacity(capacity);
+    let mut expanded = super::ScalarSlots::with_capacity(capacity);
     for flat in flats {
         for index in selected {
             expanded.push(checked_expanded_index(flat, *index, extent, span)?);

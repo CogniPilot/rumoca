@@ -34,11 +34,16 @@
 - [Driving a Session over stdio](./simulation/stdio-session.md)
 - [Reusable Booster Autonomous Landing](./simulation/reusable-booster-landing.md)
 - [Inspecting and Debugging Models](./simulation/inspect.md)
+- [Marine Simulation](./simulation/marine.md)
 
 # Computational Fluid Dynamics
 
 - [Airfoil and Shipwreck Flow](./cfd/flow.md)
 - [Four-Seat Aircraft Cruise Design](./cfd/aircraft-design.md)
+- [Generate an External-Flow Mesh](./cfd/meshing.md)
+  - [Choosing a Meshing Method](./cfd/meshing-algorithms.md)
+  - [Meshing Through Narrow Passages](./cfd/meshing-for-fluid-passages.md)
+  - [Incompressible Flow on a Polyhedral Mesh](./cfd/polyhedral-flow.md)
 
 # Finite Element Analysis
 
@@ -51,6 +56,7 @@
 
 # Reinforcement Learning
 
+- [Train a Policy in Modelica](./simulation/policy-training.md)
 - [CartPole: Swing-Up and Balance](./simulation/cartpole.md)
 - [Canyon Run: Continuous Control](./simulation/canyon-run.md)
 

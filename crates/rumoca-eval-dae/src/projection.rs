@@ -10,6 +10,7 @@ mod indexed_write_fold;
 mod integer;
 mod literal_bindings;
 mod literal_profile;
+mod partial_index;
 mod pruned;
 pub use coordinate_query::CoordinateQuery;
 use coordinate_query::ProjectionQuery;
@@ -554,6 +555,15 @@ impl<'dae> Projection<'_, 'dae> {
                     scalar_index,
                 ) {
                     Ok(base_index) => self.expression(base, base_index),
+                    Err(ProjectionError::DynamicSubscript { .. }) => {
+                        self.project_partial_index(
+                            base,
+                            subscripts,
+                            node.value_type().dimensions(),
+                            scalar_index,
+                        )?;
+                        self.subscripts(subscripts)
+                    }
                     Err(error) if self.conservative_subscript(&error) => {
                         self.all_scalars(base)?;
                         self.subscripts(subscripts)

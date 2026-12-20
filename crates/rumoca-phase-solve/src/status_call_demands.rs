@@ -70,3 +70,30 @@ pub fn supplied_value_pointers(outputs: &[SolvePureCallOutput], reads: &[bool]) 
                 .map_or(0, |last| last + 1)
         })
 }
+
+/// Relative scalar ranges published by a value entry with the checked `reads`
+/// mask. The offsets remain in the original tuple, including omitted leaves.
+pub fn value_result_ranges(
+    outputs: &[SolvePureCallOutput],
+    reads: &[bool],
+) -> Option<Vec<[usize; 2]>> {
+    if outputs.len() != reads.len() {
+        return None;
+    }
+    let mut start = 0usize;
+    let mut ranges: Vec<[usize; 2]> = Vec::new();
+    for (output, &read) in outputs.iter().zip(reads) {
+        let end = start.checked_add(usize::try_from(output.value_type().scalar_count()).ok()?)?;
+        if read && start < end {
+            if let Some(last) = ranges.last_mut()
+                && last[1] == start
+            {
+                last[1] = end;
+            } else {
+                ranges.push([start, end]);
+            }
+        }
+        start = end;
+    }
+    Some(ranges)
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rumoca_ir_solve::{SolveBinaryOperator, SolveRealFormat, SolveScalarType};
+use rumoca_ir_solve::{SolveBinaryOperator, SolveRealFormat, SolveScalarType, SolveUnaryOperator};
 
 use super::super::expression::{Cell, Expressions, Value};
 use super::{Index, LoopProgram, Predicate, Real, Step};
@@ -345,6 +345,13 @@ impl Evaluation<'_> {
                     pass.reads.insert((buffer, offset));
                 }
                 frame.buffers.get(buffer)?.get(offset).copied()
+            }
+            Real::Negate(operand) => {
+                let operand = self.real(frame, operand)?;
+                let ty = SolveScalarType::Real {
+                    format: self.program.real_format,
+                };
+                self.arena.unary(ty, SolveUnaryOperator::Negate, operand)
             }
             Real::Binary(op, lhs, rhs) => {
                 let lhs = self.real(frame, lhs)?;

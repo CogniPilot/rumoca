@@ -1,13 +1,14 @@
 #[cfg(test)]
 mod tests;
 
+use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
 
 /// A source-issued numeric value: fill and scalar broadcast retain repetition;
 /// authored or computed literal data retains its original element cost.
 #[derive(Clone, Debug)]
 pub struct NumericInitialValues<T = f64> {
-    runs: Vec<Run<T>>,
+    runs: SmallVec<[Run<T>; 1]>,
     count: usize,
     /// How many cells hold no value, when known: kept by the operations that
     /// write cells into a counted value, so whether a value is fully assigned
@@ -20,7 +21,7 @@ pub struct NumericInitialValues<T = f64> {
 impl<T> Default for NumericInitialValues<T> {
     fn default() -> Self {
         Self {
-            runs: Vec::new(),
+            runs: SmallVec::new(),
             count: 0,
             absent: Some(0),
         }
@@ -30,7 +31,7 @@ impl<T> Default for NumericInitialValues<T> {
 #[derive(Clone, Debug)]
 enum Run<T> {
     Repeat { value: T, count: usize },
-    Literal(Arc<[T]>),
+    Literal(Arc<Vec<T>>),
 }
 
 /// Read-only source runs consumed by the checked Solve storage construction.
@@ -43,6 +44,14 @@ impl NumericInitialValues<super::Scalar> {
     /// Numerical view of already issued exact source values, never its inverse.
     pub fn numerical_values(&self) -> NumericInitialValues {
         self.map(super::Scalar::real)
+    }
+
+    /// Convert values after finiteness and assignment have been checked.
+    pub(super) fn finite_real_values(&self) -> Self {
+        let mut values = self.map(|value| super::Scalar::Real(value.real()));
+        // Real conversion cannot introduce an unassigned value.
+        values.absent = Some(0);
+        values
     }
     /// Exact Integer attributes share this one checked numerical projection.
     pub fn numerical_attribute_values(
@@ -121,14 +130,9 @@ impl<T: Copy> NumericInitialValues<T> {
                         value: convert(*value),
                         count: *count,
                     },
-                    Run::Literal(values) => Run::Literal(
-                        values
-                            .iter()
-                            .copied()
-                            .map(&mut convert)
-                            .collect::<Vec<_>>()
-                            .into(),
-                    ),
+                    Run::Literal(values) => {
+                        Run::Literal(Arc::new(values.iter().copied().map(&mut convert).collect()))
+                    }
                 })
                 .collect(),
         }
@@ -146,9 +150,12 @@ impl<T: Copy> NumericInitialValues<T> {
         if end > self.count {
             return None;
         }
+        if start == 0 && count == self.count {
+            return Some(self.clone());
+        }
         let mut result = Self {
             count: 0,
-            runs: Vec::new(),
+            runs: SmallVec::new(),
             absent: None,
         };
         let mut base = 0;
@@ -172,9 +179,9 @@ impl<T: Copy> NumericInitialValues<T> {
     pub(super) fn literal(values: Vec<T>) -> Self {
         let count = values.len();
         let runs = if count == 0 {
-            Vec::new()
+            SmallVec::new()
         } else {
-            vec![Run::Literal(values.into())]
+            smallvec![Run::Literal(Arc::new(values))]
         };
         Self {
             runs,
@@ -185,9 +192,9 @@ impl<T: Copy> NumericInitialValues<T> {
 
     pub(super) fn repeat(value: T, count: usize) -> Self {
         let runs = if count == 0 {
-            Vec::new()
+            SmallVec::new()
         } else {
-            vec![Run::Repeat { value, count }]
+            smallvec![Run::Repeat { value, count }]
         };
         Self {
             runs,
@@ -204,6 +211,10 @@ impl<T: Copy> NumericInitialValues<T> {
         self.count == 0
     }
 
+    pub(super) fn run_count(&self) -> usize {
+        self.runs.len()
+    }
+
     pub fn runs(&self) -> impl Iterator<Item = NumericInitialRun<'_, T>> {
         self.runs.iter().map(|run| match run {
             Run::Repeat { value, count } => NumericInitialRun::Repeat {
@@ -212,6 +223,17 @@ impl<T: Copy> NumericInitialValues<T> {
             },
             Run::Literal(values) => NumericInitialRun::Literal(values),
         })
+    }
+
+    /// Visit each physically stored cell, including one per repeated value.
+    pub(super) fn stored_values(&self) -> impl Iterator<Item = T> + '_ {
+        self.runs
+            .iter()
+            .flat_map(|run| match run {
+                Run::Repeat { value, .. } => std::slice::from_ref(value),
+                Run::Literal(values) => values.as_slice(),
+            })
+            .copied()
     }
 
     /// The explicit dense compatibility boundary; it never discovers runs.
@@ -226,6 +248,15 @@ impl<T: Copy> NumericInitialValues<T> {
             }
         }
         values
+    }
+
+    pub(super) fn into_materialized(mut self) -> Vec<T> {
+        if let [Run::Literal(_)] = self.runs.as_slice()
+            && let Some(Run::Literal(values)) = self.runs.pop()
+        {
+            return Arc::unwrap_or_clone(values);
+        }
+        self.materialize()
     }
 
     /// Apply source scalar broadcast; other cardinalities remain unchanged.
@@ -255,7 +286,10 @@ impl<T: Copy> NumericInitialValues<T> {
     }
 
     pub(super) fn apply_source_overrides(&mut self, overrides: &[(usize, T)]) {
-        let mut changed = Vec::new();
+        if overrides.is_empty() {
+            return;
+        }
+        let mut changed = SmallVec::new();
         let mut next = overrides.iter().copied().peekable();
         let mut start = 0usize;
         for run in &self.runs {
@@ -279,10 +313,10 @@ impl<T: Copy> NumericInitialValues<T> {
 }
 
 fn overridden_literal<T: Copy>(
-    values: &Arc<[T]>,
+    values: &Arc<Vec<T>>,
     start: usize,
     next: &mut std::iter::Peekable<impl Iterator<Item = (usize, T)>>,
-) -> Arc<[T]> {
+) -> Arc<Vec<T>> {
     let end = start + values.len();
     let mut values = Arc::clone(values);
     while let Some((index, value)) = next.peek().copied().filter(|(index, _)| *index < end) {
@@ -293,7 +327,7 @@ fn overridden_literal<T: Copy>(
 }
 
 fn append_overridden_repeat<T: Copy>(
-    runs: &mut Vec<Run<T>>,
+    runs: &mut SmallVec<[Run<T>; 1]>,
     value: T,
     start: usize,
     count: usize,
@@ -319,7 +353,7 @@ fn append_overridden_repeat<T: Copy>(
             cursor += 1;
             next.next();
         }
-        runs.push(Run::Literal(literals.into()));
+        runs.push(Run::Literal(Arc::new(literals)));
     }
     if cursor < end {
         runs.push(Run::Repeat {

@@ -439,6 +439,11 @@ fn structural_analysis_capturing(
         .zip(touched)
         .map(|(prev, mask)| crate::incidence::IncidenceReuse::new(prev, mask));
     model.inspect(|view| {
+        if reuse.is_none()
+            && let Some(sorted) = crate::incidence::direct::order(view)
+        {
+            return (Ok(PreparedStructuralAnalysis::issue(sorted)), None);
+        }
         let incidence = match reuse {
             Some(reuse) => crate::incidence::build_incidence_reusing(view, reuse),
             None => crate::incidence::build_incidence(view),

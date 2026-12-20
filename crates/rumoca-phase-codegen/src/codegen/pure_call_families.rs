@@ -17,6 +17,7 @@ use std::sync::Arc;
 use minijinja::Value;
 use rayon::prelude::*;
 use rumoca_ir_solve as solve;
+use rumoca_phase_solve::call_reachability::ReachableCallOwners;
 use rumoca_phase_solve::packed_substitution::PackedCallPaths;
 use serde_json::Value as Json;
 
@@ -75,6 +76,7 @@ struct OwnerView<'a, Body> {
 }
 
 enum PreparedOwner {
+    Unreachable,
     Shared(solve::SolvePureCallOwnerId),
     Body(u32, Json, Option<Json>),
 }
@@ -87,6 +89,10 @@ fn publish_prepared_owner(
     directional: &mut Vec<Json>,
 ) -> Result<(), CodegenError> {
     let (id, mut primal, mut direction) = match view {
+        PreparedOwner::Unreachable => {
+            symbols.push(u32::MAX);
+            return Ok(());
+        }
         PreparedOwner::Shared(source) => {
             symbols.push(symbols[source.index() as usize]);
             return Ok(());
@@ -114,6 +120,8 @@ pub(super) struct PureCallFamilies {
     /// Per owner id, the owner id of its family representative.
     symbols: Vec<u32>,
     variants: std::collections::BTreeSet<String>,
+    /// Relative scalar ranges published by a demand-specialized value entry.
+    value_entry_ranges: BTreeMap<String, Vec<[usize; 2]>>,
     integer_deployment: solve::SolveIntegerDeployment,
     packed: Arc<PackedCallPaths>,
     /// Representative primal owners, in owner order.
@@ -136,14 +144,16 @@ pub(super) struct PureCallFamilies {
 }
 
 impl PureCallFamilies {
+    #[cfg(test)]
     pub(super) fn new(table: &solve::SolvePureCallTable) -> Result<Self, CodegenError> {
-        Self::new_for_forms(table, true, 0)
+        Self::new_for_forms(table, true, 0, None)
     }
 
     fn new_for_forms(
         table: &solve::SolvePureCallTable,
         emit_directional: bool,
         local_budget: u64,
+        reachable: Option<&ReachableCallOwners>,
     ) -> Result<Self, CodegenError> {
         let mut families = BTreeMap::new();
         let mut symbols = Vec::with_capacity(table.owners().len());
@@ -155,9 +165,14 @@ impl PureCallFamilies {
             // every routed call already has its canonical callee.
             let views = batch
                 .par_iter()
-                .map(|owner| match table.shared_body_source(owner.id()) {
-                    Some(source) => Ok(PreparedOwner::Shared(source)),
-                    None => prepare_owner_views(owner, emit_directional, local_budget),
+                .map(|owner| {
+                    if reachable.is_some_and(|selection| !selection.contains(owner.id())) {
+                        return Ok(PreparedOwner::Unreachable);
+                    }
+                    match table.shared_body_source(owner.id()) {
+                        Some(source) => Ok(PreparedOwner::Shared(source)),
+                        None => prepare_owner_views(owner, emit_directional, local_budget),
+                    }
                 })
                 .collect::<Vec<_>>();
             for view in views {
@@ -175,6 +190,7 @@ impl PureCallFamilies {
         Ok(Self {
             symbols,
             variants: Default::default(),
+            value_entry_ranges: BTreeMap::new(),
             integer_deployment: Default::default(),
             packed: Default::default(),
             forwards_assertions,
@@ -193,6 +209,9 @@ impl PureCallFamilies {
             owners => json_view::array_value(Arc::clone(&self.owners)),
             forwards_assertions => self.forwards_assertions,
             observes_assertions => self.observes_assertions,
+            cooperative_scratch_cells => self.owners.iter()
+                .filter_map(|owner| owner["cooperative_factor"]["scratch_cells"].as_u64())
+                .max().unwrap_or(0),
         }
     }
 

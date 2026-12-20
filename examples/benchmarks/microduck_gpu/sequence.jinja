@@ -1,0 +1,96 @@
+#undef RMC_CUDA_NUMERIC_LANE
+
+static __device__ inline bool rmc_replay_world(int stride, int worlds)
+{
+    return worlds > 0 && blockIdx.x < (unsigned)worlds && blockDim.x == 32 &&
+        blockDim.y == 1 && blockDim.z == 1 && gridDim.y == 1 && gridDim.z == 1 &&
+        rmc_trial_pose_tasks && stride >= rmc_state_stride;
+}
+
+static __device__ inline bool rmc_replay_free_tick(double* state, const double* action)
+{
+    const unsigned world = blockIdx.x, worker = threadIdx.x;
+    const bool stepped = state[rmc_history_stepped] != 0.0;
+    rmc_trial_pose_build(world, worker, stepped ? state + rmc_history_q : state + rmc_input_q,
+        stepped ? state + rmc_history_v : state + rmc_input_v, state + rmc_input_gravity,
+        action, state + rmc_input_policy, state + rmc_input_effort, 0.0, 0.0, true);
+    const RmcTrialPose* task = &rmc_trial_pose_tasks[world];
+    if (!task->prepared_free) return false;
+    for (unsigned i = worker; i < 64; i += 32) {
+        const float value = i < 22 ? task->predicted_q[i] :
+                            i < 43 ? task->predicted_v[i-22] : task->predicted_a[i-43];
+        state[rmc_output_q + i] = value;
+        state[rmc_history_q + i] = value;
+    }
+    if (worker < 2) {
+        state[rmc_output_force + worker] = 0.0;
+        state[rmc_history_force + worker] = 0.0;
+    }
+    if (worker == 0) {
+        state[rmc_output_contacts] = 0.0;
+        state[rmc_history_contacts] = 0.0;
+        state[rmc_output_stepped] = 1.0;
+        state[rmc_history_stepped] = 1.0;
+        state[rmc_output_converged] = 1.0;
+        state[rmc_history_converged] = 1.0;
+    }
+    if (worker < rmc_count_actions) state[rmc_input_action + worker] = action[worker];
+    trial_pose_barrier();
+    return true;
+}
+
+static __device__ inline bool rmc_replay_free_inputs(const double* state)
+{
+    return state[rmc_input_contacts] == 0.0 && state[rmc_input_step] == 0.005 &&
+        state[rmc_input_policy_mode] == 0.0;
+}
+
+extern "C" __global__ void {{ model_name }}_set_replay_actions(
+    double* p, int pstride, const double* actions, int worlds)
+{
+    const unsigned world = blockIdx.x * blockDim.x + threadIdx.x;
+    if (worlds <= 0 || world >= (unsigned)worlds) return;
+    double* state = p + (size_t)world * pstride;
+    for (unsigned i = 0; i < rmc_count_actions; ++i)
+        state[rmc_input_action + i] = actions[world * rmc_count_actions + i];
+}
+
+// The specialized clock uses one 32-thread block per world.
+extern "C" __global__ void {{ model_name }}_clock_tick_batch(
+    double time, double* y, double* p, int* passes, int ystride, int pstride, int worlds)
+{
+    (void)time;
+    (void)y;
+    (void)ystride;
+    if (!rmc_replay_world(pstride, worlds)) {
+        if (passes && worlds > 0 && blockIdx.x < (unsigned)worlds && threadIdx.x == 0)
+            passes[blockIdx.x] = -1;
+        return;
+    }
+    double* state = p + (size_t)blockIdx.x * pstride;
+    const bool ok = rmc_replay_free_inputs(state) && rmc_replay_free_tick(state, state + rmc_input_action);
+    if (passes && threadIdx.x == 0) passes[blockIdx.x] = ok ? 1 : -1;
+}
+
+// Fuse any positive number of ticks with a time-major, world-strided action buffer.
+extern "C" __global__ void {{ model_name }}_clock_sequence_batch(
+    double* p, int pstride, const double* actions, int ticks, int worlds, int* status)
+{
+    const unsigned world = blockIdx.x;
+    if (!rmc_replay_world(pstride, worlds) || ticks <= 0) {
+        if (status && worlds > 0 && world < (unsigned)worlds && threadIdx.x == 0) status[world] = -1;
+        return;
+    }
+    double* state = p + (size_t)world * pstride;
+    if (!rmc_replay_free_inputs(state)) {
+        if (status && threadIdx.x == 0) status[world] = -1;
+        return;
+    }
+    bool ok = true;
+    for (int tick_index = 0; tick_index < ticks; ++tick_index) {
+        const double* action = actions + ((size_t)tick_index * worlds + world) * rmc_count_actions;
+        ok = rmc_replay_free_tick(state, action);
+        if (!ok) break;
+    }
+    if (status && threadIdx.x == 0) status[world] = ok ? 0 : -1;
+}

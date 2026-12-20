@@ -1,0 +1,146 @@
+// MicroDuck free-step specialization. Offsets and rig data come from Solve.
+{% set slots = solve.layout.bindings %}
+{% set tick = solve_blocks.lanes.events.periodic %}
+{% set selection = namespace(ancestry=none, count=0) %}
+{% for owner in typed_pure_calls.owners if owner.cooperative_factor is defined %}
+{% set ancestry = owner.cooperative_factor.ancestry %}
+{% if selection.ancestry is not none and selection.ancestry != ancestry %}
+{{ fail("experimental MicroDuck replay requires a shared checked factor layout") }}
+{% endif %}
+{% set selection.ancestry = ancestry %}
+{% set selection.count = selection.count + 1 %}
+{% endfor %}
+{% if model_name != "MicroDuckSparseEuler" or selection.count != 2 or not tick or tick.history_copies is none %}
+{{ fail("experimental MicroDuck replay requires the two proved factors and a disjoint clock history") }}
+{% endif %}
+{% set tree = selection.ancestry %}
+{% set chains = tree.forward_stages %}
+{% if chains|length != 2 or chains[0] != [[0,1,2,3,4,5]] or chains[1] != [[6,7,8,9,10],[11,12,13,14,15],[16,17,18,19,20]] %}
+{{ fail("experimental MicroDuck replay requires the three five-joint branches and six-coordinate separator") }}
+{% endif %}
+{% if tick.schedule.period_num != "1" or tick.schedule.period_den != "200" or tick.schedule.phase_num != "1" or tick.schedule.phase_den != "200" %}
+{{ fail("experimental MicroDuck replay requires the 5 ms clock") }}
+{% endif %}
+{% macro slot(name) -%}
+{{ slots[name].P.index }}
+{%- endmacro %}
+{% macro history(name, width) -%}
+{% set wanted = slots[name].P.index %}
+{% set result = namespace(cell=none) %}
+{% for copy in tick.history_copies if copy.source <= wanted and wanted + width <= copy.source + copy.count %}
+{% set result.cell = copy.destination + wanted - copy.source %}
+{% endfor %}
+{% if result.cell is none %}{{ fail("missing clock history for " ~ name) }}{% endif %}
+{{ result.cell }}
+{%- endmacro %}
+enum {
+    rmc_count_actions = {{ solve.layout.shapes.action[0] }},
+    rmc_state_stride = {{ solve.layout.p_scalars }},
+    rmc_input_q = {{ slot("initialPosition") }},
+    rmc_input_v = {{ slot("initialVelocity") }},
+    rmc_input_gravity = {{ slot("gravity") }},
+    rmc_input_action = {{ slot("action") }},
+    rmc_input_policy = {{ slot("policyPosition") }},
+    rmc_input_policy_mode = {{ slot("usePolicyPosition") }},
+    rmc_input_effort = {{ slot("externalEffort") }},
+    rmc_input_contacts = {{ slot("activeContacts") }},
+    rmc_input_step = {{ slot("step") }},
+    rmc_output_q = {{ slot("q") }},
+    rmc_output_v = {{ slot("v") }},
+    rmc_output_a = {{ slot("a") }},
+    rmc_output_force = {{ slot("soleForce") }},
+    rmc_output_contacts = {{ slot("contactCount") }},
+    rmc_output_converged = {{ slot("solverConverged") }},
+    rmc_output_stepped = {{ slot("stepped") }},
+    rmc_history_q = {{ history("q", 22) }},
+    rmc_history_v = {{ history("v", 21) }},
+    rmc_history_a = {{ history("a", 21) }},
+    rmc_history_force = {{ history("soleForce", 2) }},
+    rmc_history_contacts = {{ history("contactCount", 1) }},
+    rmc_history_converged = {{ history("solverConverged", 1) }},
+    rmc_history_stepped = {{ history("stepped", 1) }},
+};
+{% if solve.layout.shapes.q != [22] or solve.layout.shapes.v != [21] or solve.layout.shapes.a != [21] or solve.layout.shapes.action != [15] %}
+{{ fail("archive accumulator extents disagree with Solve layout") }}
+{% endif %}
+static_assert(rmc_output_v == rmc_output_q + 22 && rmc_output_a == rmc_output_v + 21,
+              "replay uses a contiguous result");
+static_assert(rmc_history_v == rmc_history_q + 22 && rmc_history_a == rmc_history_v + 21,
+              "replay uses a contiguous history");
+extern "C" {
+__device__ const int rmc_replay_abi[] = {
+    {{ [solve.layout.y_scalars, 1] | max }}, rmc_state_stride, rmc_output_q, rmc_input_contacts
+};
+}
+static __constant__ const long long rmc_trial_tree_start[] = {
+    {% for offset in tree.row_offsets %}{{ offset + 1 }}, {% endfor %}
+};
+static __constant__ const unsigned trial_pose_parent[] = {
+    0, {% for parent in tree.parents[6:] %}{{ [parent - 5, 0] | max }}, {% endfor %}
+};
+static __constant__ const unsigned trial_chain_pose_links[3][5] = {
+{% for chain in chains[1] %}
+    { {% for joint in chain %}{{ joint - 5 }}, {% endfor %} },
+{% endfor %}
+};
+{% set starts = solve_blocks.lanes.starts.p %}
+{% for name, count in [("rig.mountPosition",45),("rig.mountRotation",135),("rig.axis",45),("rig.armature",15)] %}
+{% set first = slots[name].P.index %}
+{% set values = starts[first:first+count] %}
+{% if values | length != count or "NAN" in values %}
+{{ fail("experimental MicroDuck replay needs a complete Solve start table for " ~ name) }}
+{% endif %}
+static __constant__ const float trial_rig_{{ loop.index }}[{{ count }}] = {
+    {% for value in values %}(float)({{ value }}), {% endfor %}
+};
+{% endfor %}
+{% set inertia_first = slots["rig.spatialInertia"].P.index %}
+{% set inertia_values = starts[inertia_first:inertia_first+576] %}
+{% if inertia_values|length != 576 or "NAN" in inertia_values %}
+{{ fail("experimental MicroDuck replay needs a complete Solve inertia table") }}
+{% endif %}
+struct RmcBodyMass {
+    float mass, centre[3], central[3][3];
+};
+constexpr RmcBodyMass rmc_centered_inertia(const float (&spatial)[6][6]) {
+    RmcBodyMass body{};
+    const float m = spatial[3][3];
+    body.mass = m;
+    const float x = m > 0.0f ? spatial[2][4]/m : 0.0f;
+    const float y = m > 0.0f ? spatial[0][5]/m : 0.0f;
+    const float z = m > 0.0f ? spatial[1][3]/m : 0.0f;
+    body.centre[0] = x;
+    body.centre[1] = y;
+    body.centre[2] = z;
+    const float skew[3][3] = { {0,-z,y}, {z,0,-x}, {-y,x,0} };
+    for (int i=0; i<3; ++i) {
+        for (int j=0; j<3; ++j) {
+            const float dot = (skew[i][0]*skew[j][0] + skew[i][1]*skew[j][1])
+                + skew[i][2]*skew[j][2];
+            body.central[i][j] = spatial[i][j] - m*dot;
+        }
+    }
+    return body;
+}
+{% for body in range(16) %}
+static constexpr RmcBodyMass rmc_body_{{ body }} = rmc_centered_inertia({
+{% for row in range(6) %}
+    { {% for column in range(6) %}(float)({{ inertia_values[body*36+row*6+column] }}), {% endfor %} },
+{% endfor %}
+});
+{% endfor %}
+static __constant__ const float trial_const_mass[16] = {
+    {% for body in range(16) %}rmc_body_{{ body }}.mass, {% endfor %}
+};
+static __constant__ const float trial_const_centre[48] = {
+    {% for body in range(16) -%}
+    {% for coordinate in range(3) %}rmc_body_{{ body }}.centre[{{ coordinate }}], {% endfor %}
+    {% endfor %}
+};
+static __constant__ const float trial_const_central[144] = {
+    {% for body in range(16) -%}
+    {% for row in range(3) -%}
+    {% for column in range(3) %}rmc_body_{{ body }}.central[{{ row }}][{{ column }}], {% endfor %}
+    {% endfor %}
+    {% endfor %}
+};

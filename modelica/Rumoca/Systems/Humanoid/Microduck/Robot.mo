@@ -102,7 +102,8 @@ model Robot "Named MultiBody assembly with editable component defaults"
   C.JawMount jawMount(jawLength=jawLength);
   C.JawServo jawServo(vSupply=battery.vTerminal,positionActuator=positionActuators);
   C.Jaw jaw(m=jawMass,length=jawLength);
-  C.Battery2S battery;
+  C.Battery2S battery(affineLoad=true,
+    loadConductance=sum(servoLoads.conductance),loadCurrentAtZero=sum(servoLoads.currentAtZero));
   C.TrunkImuMount trunkImu;
   C.HeadImuMount headImu;
   C.CameraMount cameraMount;
@@ -127,6 +128,11 @@ model Robot "Named MultiBody assembly with editable component defaults"
   C.BodyContact rightLowerLegContact(groundHeight=floorElevation,point=rightLowerLeg.r_CM,radiusValue=0.012*rightLowerLeg.lengthScale);
   C.BodyContact rightFootContact(groundHeight=floorElevation,point=rightFoot.r_CM,radiusValue=0.012);
 protected
+  C.ServoSupplyLoad servoLoads[15]={leftHipYaw.supplyLoad,leftHipRoll.supplyLoad,
+    leftHipPitch.supplyLoad,leftKnee.supplyLoad,leftAnkle.supplyLoad,
+    neckPitch.supplyLoad,headPitch.supplyLoad,headYaw.supplyLoad,headRoll.supplyLoad,
+    jawServo.supplyLoad,rightHipYaw.supplyLoad,rightHipRoll.supplyLoad,
+    rightHipPitch.supplyLoad,rightKnee.supplyLoad,rightAnkle.supplyLoad};
   final parameter Real startHeight=Systems.Humanoid.Microduck.Mechanics.initialHeight(
     {0,1,2,3,4,5,1,7,8,9,1,11,12,13,14},
     {zeros(3),leftHipYawMount.r,leftHipRollMount.r,leftHipPitchMount.r,leftKneeMount.r,leftAnkleMount.r,neckPitchMount.r,headPitchMount.r,headYawMount.r,headRollMount.r,rightHipYawMount.r,rightHipRollMount.r,rightHipPitchMount.r,rightKneeMount.r,rightAnkleMount.r},
@@ -286,7 +292,7 @@ equation
   rightFootContact.v0=rightFoot.v_0;
   estimatedCurrent=if positionActuators then zeros(15) else {leftHipYaw.motorCurrent,leftHipRoll.motorCurrent,leftHipPitch.motorCurrent,leftKnee.motorCurrent,leftAnkle.motorCurrent,neckPitch.motorCurrent,headPitch.motorCurrent,headYaw.motorCurrent,headRoll.motorCurrent,jawServo.motorCurrent,rightHipYaw.motorCurrent,rightHipRoll.motorCurrent,rightHipPitch.motorCurrent,rightKnee.motorCurrent,rightAnkle.motorCurrent};
   estimatedTemperature=if positionActuators then zeros(15) else {leftHipYaw.windingTemperature,leftHipRoll.windingTemperature,leftHipPitch.windingTemperature,leftKnee.windingTemperature,leftAnkle.windingTemperature,neckPitch.windingTemperature,headPitch.windingTemperature,headYaw.windingTemperature,headRoll.windingTemperature,jawServo.windingTemperature,rightHipYaw.windingTemperature,rightHipRoll.windingTemperature,rightHipPitch.windingTemperature,rightKnee.windingTemperature,rightAnkle.windingTemperature}-fill(273.15,15);
-  batteryCurrent=leftHipYaw.supplyCurrent+leftHipRoll.supplyCurrent+leftHipPitch.supplyCurrent+leftKnee.supplyCurrent+leftAnkle.supplyCurrent+neckPitch.supplyCurrent+headPitch.supplyCurrent+headYaw.supplyCurrent+headRoll.supplyCurrent+jawServo.supplyCurrent+rightHipYaw.supplyCurrent+rightHipRoll.supplyCurrent+rightHipPitch.supplyCurrent+rightKnee.supplyCurrent+rightAnkle.supplyCurrent;
+  batteryCurrent=sum(servoLoads.current);
   battery.iLoad=batteryCurrent;
   terminalVoltage=if positionActuators then 0 else battery.vTerminal;
   stateOfCharge=if positionActuators then 0 else battery.soc;

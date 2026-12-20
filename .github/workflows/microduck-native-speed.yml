@@ -1,0 +1,101 @@
+name: MicroDuck native speed
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microduck-native-speed-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_BUILD_JOBS: 2
+  RUST_TEST_THREADS: 2
+  RAYON_NUM_THREADS: 2
+
+jobs:
+  cpu:
+    name: Native MicroDuck vs MuJoCo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+      - name: Check performance gate rejection rules
+        run: python3 -m unittest discover -s examples/benchmarks/microduck_gate -p test_gate.py
+      - name: Build compiler
+        run: nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
+      - name: Replay pinned CPU scenes
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/microduck-cpu-python"
+          "$RUNNER_TEMP/microduck-cpu-python/bin/python" -m pip install --target "$RUNNER_TEMP/microduck-wheel" mujoco==4.1.0
+          core=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+          nix develop .#benchmarks --command \
+            env CC=clang LLD=ld.lld PYTHON="$RUNNER_TEMP/microduck-cpu-python/bin/python" \
+            SAME_PROCESS_ONLY=1 SAME_PROCESS_PAIRS=12 CORES="$core" \
+            bash examples/benchmarks/microduck_cpu/run.sh target/msl-fast/rumoca \
+            "$RUNNER_TEMP/microduck-wheel/mujoco" "$RUNNER_TEMP/microduck-cpu" "$core"
+          python3 examples/benchmarks/microduck_gate/gate.py cpu "$RUNNER_TEMP/microduck-cpu"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: microduck-native-cpu
+          path: |
+            ${{ runner.temp }}/microduck-cpu/summary.json
+            ${{ runner.temp }}/microduck-cpu/gate.json
+            ${{ runner.temp }}/microduck-cpu/manifest.txt
+            ${{ runner.temp }}/microduck-cpu/*-same-process.tsv
+            ${{ runner.temp }}/microduck-cpu/same-process.tsv
+            ${{ runner.temp }}/microduck-cpu/rumoca/*.log
+
+  gpu:
+    name: CUDA MicroDuck vs MuJoCo Warp
+    if: >-
+      vars.MICRODUCK_GPU_RUNNER != '' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ${{ vars.MICRODUCK_GPU_RUNNER }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build compiler and install pinned reference
+        run: |
+          set -euo pipefail
+          nix develop .#ci-template-wasm --command cargo build --locked --profile msl-fast -p rumoca --bin rumoca
+          python3 -m venv "$RUNNER_TEMP/microduck-gpu-python"
+          "$RUNNER_TEMP/microduck-gpu-python/bin/python" -m pip install mujoco==4.1.0 mujoco-warp==4.1.0 warp-lang==1.20.1
+          mkdir -p "$RUNNER_TEMP/microduck-msl"
+          curl --fail --location --silent --show-error \
+            https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip \
+            -o "$RUNNER_TEMP/microduck-msl.zip"
+          unzip -q "$RUNNER_TEMP/microduck-msl.zip" -d "$RUNNER_TEMP/microduck-msl"
+      - name: Replay pinned CUDA scenes
+        run: |
+          nix develop .#ci-template-cuda --command cargo xtask verify microduck-cuda \
+            target/msl-fast/rumoca "$RUNNER_TEMP/microduck-msl" "$RUNNER_TEMP/microduck-gpu" \
+            --compare-warp --python "$RUNNER_TEMP/microduck-gpu-python/bin/python"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: microduck-native-gpu
+          path: |
+            ${{ runner.temp }}/microduck-gpu/gate.json
+            ${{ runner.temp }}/microduck-gpu/hardware.txt
+            ${{ runner.temp }}/microduck-gpu/manifest.txt
+            ${{ runner.temp }}/microduck-gpu/*/*.tsv
+            ${{ runner.temp }}/microduck-gpu/*/*.log
+            ${{ runner.temp }}/microduck-gpu/*/*.f32

@@ -1,0 +1,11 @@
+[specialization]
+schema_version = 2
+name = "microduck-performance-gate"
+layout = "dense-host-v1"
+max_unrolled_passes = 32
+max_unrolled_operations = 4096
+admits_nested_map_frames = false
+max_call_partition_operations = 256
+local_budget_bytes = 4096
+integer_deployment = "compact"
+device_arithmetic = "nvptx-f32"

@@ -69,7 +69,7 @@ impl GuideFence {
             .strip_suffix("}}")?;
         let path = path.strip_prefix("../../../../examples/reinforcement_learning/")?;
         match path {
-            "NeuralNetwork.mo" | "cartpole/PolicySearch.mo" => {
+            "NeuralNetwork.mo" => {
                 Some(Path::new("examples/reinforcement_learning").join(path))
             }
             _ => None,
@@ -242,7 +242,7 @@ pub(super) fn guide_fences() -> Vec<GuideFence> {
 #[test]
 fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
-    assert_eq!(fences.len(), 54, "review new embedded examples explicitly");
+    assert_eq!(fences.len(), 53, "review changes to embedded examples explicitly");
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
         20
@@ -378,7 +378,7 @@ fn included_library_sources() -> std::collections::BTreeMap<String, String> {
         );
         assert!(sources.insert(key.to_owned(), source).is_none());
     }
-    assert_eq!(sources.len(), 2, "both exact displayed Modelica libraries");
+    assert_eq!(sources.len(), 1, "exact displayed Modelica library");
     assert_eq!(
         actual,
         sources
@@ -418,7 +418,7 @@ fn user_guide_included_libraries_compile_through_the_actual_loader() {
             .unwrap();
     let loaded: serde_json::Value = serde_json::from_str(&loaded).unwrap();
     assert_eq!(loaded["error_count"], 0);
-    let source = "model GuideIncludedPolicy\n Real y[1];\n Real mean[2];\n Real deviation[2];\n equation\n y=NeuralNetwork.activate(NeuralNetwork.dense({{1,2}},{0},{3,4}));\n (mean,deviation)=PolicySearch.fit({{1,2},{3,4}});\n end GuideIncludedPolicy;\n";
+    let source = "model GuideIncludedPolicy\n Real y[1];\n equation\n y=NeuralNetwork.activate(NeuralNetwork.dense({{1,2}},{0},{3,4}));\n end GuideIncludedPolicy;\n";
     let checked = super::compile(source, "GuideIncludedPolicy").unwrap();
     let checked: serde_json::Value = serde_json::from_str(&checked).unwrap();
     assert_eq!(checked["balance"]["is_balanced"], true);

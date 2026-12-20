@@ -90,8 +90,10 @@ RGBDLoopConsistencyTests
 ObservabilityConstrainedPredictionTests
 MslRotationalSmoke
 OptimizationTests
+ReinforcementLearningTests
 RevoluteArmatureTests
 MultiBodyLieTests
+FloatingGeometryTests
 MicroduckTests
 MicroduckSceneTests
 CollisionTests

@@ -51,8 +51,7 @@ struct Frame {
 
 struct Assigners {
     /// Every exact assignment target, sorted, with the assignments issuing it.
-    by_target: BTreeMap<usize, Vec<Node>>,
-    targets: Vec<usize>,
+    by_target: Vec<(usize, Vec<Node>)>,
 }
 
 impl Assigners {
@@ -66,8 +65,9 @@ impl Assigners {
                     .push((program, position));
             }
         }
-        let targets = by_target.keys().copied().collect();
-        Self { by_target, targets }
+        Self {
+            by_target: by_target.into_iter().collect(),
+        }
     }
 
     fn frame(&self, programs: &[ProgramReads<'_>], node: Node) -> Frame {
@@ -85,22 +85,30 @@ impl Assigners {
             frame.unbounded = true;
             return frame;
         };
+        let mut gaps = Vec::new();
         for interval in reads.intervals() {
             let (start, end) = (*interval.start(), *interval.end());
-            let first = self.targets.partition_point(|&target| target < start);
-            let last = self.targets.partition_point(|&target| target <= end);
-            let mut cursor = start;
-            for &target in self.targets.get(first..last).unwrap_or(&[]) {
-                frame.leaves = frame.leaves.union(&IndexIntervals::range(cursor, target));
-                frame
-                    .children
-                    .extend(self.by_target.get(&target).into_iter().flatten().copied());
-                cursor = target + 1;
+            let first = self
+                .by_target
+                .partition_point(|(target, _)| *target < start);
+            let last = self.by_target.partition_point(|(target, _)| *target <= end);
+            let mut cursor = Some(start);
+            for (target, children) in &self.by_target[first..last] {
+                if let Some(cursor) = cursor
+                    && cursor < *target
+                {
+                    gaps.push(cursor..=target - 1);
+                }
+                frame.children.extend_from_slice(children);
+                cursor = target.checked_add(1);
             }
-            frame.leaves = frame
-                .leaves
-                .union(&IndexIntervals::range(cursor, end.saturating_add(1)));
+            if let Some(cursor) = cursor
+                && cursor <= end
+            {
+                gaps.push(cursor..=end);
+            }
         }
+        frame.leaves = IndexIntervals::of_intervals(gaps);
         frame
     }
 }
@@ -183,25 +191,30 @@ fn resolve(
         let Some(frame) = stack.pop() else {
             break;
         };
-        let leaves = combine(&frame, done);
-        visiting.remove(&frame.node);
+        let node = frame.node;
+        let leaves = combine(frame, done);
+        visiting.remove(&node);
         if let Some(slot) = done
-            .get_mut(frame.node.0)
-            .and_then(|targets| targets.get_mut(frame.node.1))
+            .get_mut(node.0)
+            .and_then(|targets| targets.get_mut(node.1))
         {
             *slot = Some(leaves);
         }
     }
 }
 
-fn combine(frame: &Frame, done: &[Vec<Option<LeafDependencies>>]) -> LeafDependencies {
+fn combine(frame: Frame, done: &[Vec<Option<LeafDependencies>>]) -> LeafDependencies {
     if frame.unbounded {
         return LeafDependencies::Unbounded;
     }
-    let mut leaves = frame.leaves.clone();
+    let mut leaves = frame.leaves;
     for &child in &frame.children {
         match issued(done, child) {
-            Some(LeafDependencies::Bounded(child)) => leaves = leaves.union(child),
+            Some(LeafDependencies::Bounded(child)) => {
+                if !child.is_subset(&leaves) {
+                    leaves = leaves.union(child);
+                }
+            }
             Some(LeafDependencies::Unbounded) | None => return LeafDependencies::Unbounded,
         }
     }

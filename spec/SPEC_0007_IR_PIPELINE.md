@@ -298,7 +298,8 @@ products, not canonical root fields.
 Sparsity follows [SPEC_0039](SPEC_0039_PROOF_CARRYING_SPARSITY.md); compact
 affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 
-The Solve phase's typed-call certificates are catalogued in
+The Solve phase's typed-call certificates, periodic history publication,
+specialized value publication and call reachability (SOLVE-C154–C156) are catalogued in
 [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.

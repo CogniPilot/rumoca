@@ -8,8 +8,8 @@
 //! - the continuous algebraic refresh as the ordered exact-assignment
 //!   schedules of [`solve::ContinuousRefreshOwners::staged_refresh_steps`];
 //! - the event partition: root rows with their relation-memory slots and zero
-//!   domains, the discrete rows with their targets and roles, and the static
-//!   time-event instants;
+//!   domains, the discrete rows with their targets and roles, the model
+//!   assertion guards, and the static time-event instants;
 //! - the delay partition: source, delay-time and delay-max rows and the
 //!   parameter slots that receive delayed values;
 //! - the initialization: the ordered parameter and start bindings;
@@ -123,6 +123,7 @@ fn empty_block() -> Value {
     minijinja::context! {
         scalar_plan => minijinja::context! {
             programs => Vec::<Value>::new(),
+            device_runs => Vec::<Value>::new(),
             output_count => 0,
         },
         output_count => 0,
@@ -203,10 +204,18 @@ fn refresh_value(
         .staged_refresh_steps(plan, schedule)
         .map_err(|error| refuse(FEATURE, format!("{error:?}")))?;
     let mut rendered = Vec::new();
+    let mut device_runs = Vec::new();
     for step in &steps {
         match step {
             solve::StagedRefreshStep::Assignments(schedule) => {
-                rendered.push(assignment_step(problem, schedule, pure_calls)?);
+                let step = assignment_step(problem, schedule, pure_calls)?;
+                device_runs.extend(
+                    step.get_attr("rows")?
+                        .get_attr("scalar_plan")?
+                        .get_attr("device_runs")?
+                        .try_iter()?,
+                );
+                rendered.push(step);
             }
             solve::StagedRefreshStep::Project { .. }
             | solve::StagedRefreshStep::ProjectComplete => {
@@ -220,6 +229,7 @@ fn refresh_value(
     Ok(minijinja::context! {
         steps => rendered,
         real_format => problem.row_arithmetic.real_format(),
+        device_runs => device_runs,
     })
 }
 
@@ -284,15 +294,13 @@ fn require_lane_events(
                 .any(|action| matches!(action.kind, solve::SolveEventActionKind::Terminate)),
             "terminate() actions are present",
         ),
-        // A lane neither checks nor reports a model assertion: an
-        // error-level one would let a violated lane run on. An assertion
-        // inside a called function fails that call instead.
         (
             events.actions.iter().any(|action| {
                 matches!(action.kind, solve::SolveEventActionKind::Assert)
                     && action.assertion_projection.is_none()
+                    && action.clock_owner.is_some()
             }),
-            "error-level assert() actions are present",
+            "clock-owned error-level assert() actions are present",
         ),
         (
             discrete.row_roles.len() != discrete.pre_modes.len(),
@@ -390,6 +398,13 @@ fn events_value(
         .collect::<Vec<_>>();
     instants.sort_by(f64::total_cmp);
     instants.dedup();
+    let assertions = lane_assertions_value(events, pure_calls)?;
+    if !assertions.is_none() && discrete.observation_refresh.iter().any(|refresh| *refresh) {
+        return Err(refuse(
+            "events",
+            "an assert() may read a discrete observation the lane cannot refresh at an accepted step",
+        ));
+    }
     Ok(minijinja::context! {
         roots => roots,
         root_count => root_count,
@@ -400,11 +415,62 @@ fn events_value(
         discrete_targets => targets,
         discrete_memory => memory,
         periodic => periodic,
+        assertions => assertions,
         time_events => instants.iter().map(|time| float_literal(*time)).collect::<Vec<_>>(),
         initial_flag => problem.solve_layout.initial_event_parameter_index,
         terminal_flag => problem.solve_layout.terminal_event_parameter_index,
         homotopy_lambda => problem.solve_layout.initial_homotopy_parameter_index,
     })
+}
+
+/// Unclocked model assertions use the settled event's action guards. The
+/// action slots stay in source order. Called functions check their own
+/// error assertions, so the lane does not evaluate observation-only rows.
+fn lane_assertions_value(
+    events: &solve::SolveEventPartition,
+    pure_calls: Option<&solve::SolvePureCallTable>,
+) -> Result<Value, CodegenError> {
+    let indices = events
+        .actions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, action)| {
+            (action.kind == solve::SolveEventActionKind::Assert
+                && action.assertion_projection.is_none())
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    if indices.is_empty() {
+        return Ok(Value::from(()));
+    }
+    let block = &events.action_conditions;
+    if block.len() != events.actions.len() {
+        return Err(refuse("events", "assert() action guards are not aligned"));
+    }
+    let selected = indices
+        .iter()
+        .map(|&index| {
+            block
+                .program_index_for_output(index)
+                .ok_or_else(|| refuse("events", "an assert() action has no guard"))
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    let mut programs = Vec::new();
+    let mut spans = Vec::new();
+    let mut outputs = Vec::new();
+    for index in selected {
+        let (Some(ordinals), Some(span)) = (
+            block.program_output_ordinals(index),
+            block.program_span(index),
+        ) else {
+            return Err(refuse("events", "an assert() guard has no outputs"));
+        };
+        programs.push(block.programs()[index].clone());
+        spans.push(span);
+        outputs.extend_from_slice(&block.output_indices()[ordinals]);
+    }
+    let rows = scalar_block_value(programs, spans, outputs, pure_calls, "events")?;
+    Ok(minijinja::context! { rows => rows, indices => indices, count => events.actions.len() })
 }
 
 /// The root programs a lane evaluates, and the dense root count: those of
@@ -704,13 +770,7 @@ struct DeviceBindingRun {
 fn device_binding_runs(bindings: Vec<Binding>) -> Vec<DeviceBindingRun> {
     let mut runs: Vec<DeviceBindingRun> = Vec::new();
     for binding in bindings {
-        // CUDA prints a scalar declaration per destination cell in a
-        // linear tensor operation. Count the extent before enumerating it.
-        let cost = binding
-            .program
-            .iter()
-            .map(|op| op.dst_register_count().max(1))
-            .fold(0usize, usize::saturating_add);
+        let cost = super::scalar_program_plan::device_scalar_cost(&binding.program);
         if let Some(run) = runs.last_mut()
             && run.column == binding.column
             && run.scalar_operations.saturating_add(cost)
@@ -748,29 +808,25 @@ fn start_values(values: &solve::SolveInitialValues) -> Vec<String> {
     values.to_vec().into_iter().map(float_literal).collect()
 }
 
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "refresh",
     "events",
     "delays",
     "initialization",
     "starts",
     "functions",
+    "workspace",
 ];
 
-/// The typed pure-call owners a lane program may call natively: the emitted
-/// families (`owners`, the table `functions(table, prefix)` reads), the symbol
-/// of each owner id, and each owner's Real-array call shape (`inputs`: scalar
-/// count per argument; `outputs`: scalar count of the whole result tuple).
-fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, CodegenError> {
+/// The scalar boundary of the checked typed-call table: input widths,
+/// complete output width and the Real format shared by the typed bodies.
+fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Value {
     let Some(table) = table else {
-        return Ok(minijinja::context! {
-            table => minijinja::context! { owners => Vec::<Value>::new() },
-            symbols => Vec::<u32>::new(),
+        return minijinja::context! {
             shapes => Vec::<Value>::new(),
             real_bits => 64,
-        });
+        };
     };
-    let families = super::pure_call_families::PureCallFamilies::new(table)?;
     let shapes = table
         .owners()
         .iter()
@@ -785,7 +841,20 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
                 .iter()
                 .map(|output| output.value_type().scalar_count() as usize)
                 .sum::<usize>();
-            minijinja::context! { inputs => inputs, outputs => outputs }
+            let literal_result =
+                rumoca_phase_solve::literal_call_inputs::constant_integer_result(owner)
+                    .filter(|cells| !cells.is_empty())
+                    .map(|cells| {
+                        let cells = cells
+                            .iter()
+                            .map(|&cell| float_literal(cell as f64))
+                            .collect::<Vec<_>>();
+                        minijinja::context! {
+                            symbol => format!("rmc_lane_literal_result_{}", owner.id().index()),
+                            cells => cells,
+                        }
+                    });
+            minijinja::context! { inputs => inputs, outputs => outputs, literal_result => literal_result }
         })
         .collect::<Vec<_>>();
     // The Real format of every typed call: the target's selected call
@@ -794,13 +863,10 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
         solve::SolveRealFormat::Binary32 => 32,
         solve::SolveRealFormat::Binary64 => 64,
     };
-    Ok(minijinja::context! {
-        table => families.owners_value(),
-        symbols => families.symbols_value(),
+    minijinja::context! {
         shapes => shapes,
         real_bits => real_bits,
-        workspace => lane_workspace_value(table)?,
-    })
+    }
 }
 
 /// One lane's typed workspace as Solve issues it
@@ -834,7 +900,8 @@ fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenErro
         "events" => events_value(problem, pure_calls),
         "delays" => delays_value(problem, pure_calls),
         "initialization" => initialization_value(problem, pure_calls),
-        "functions" => functions_value(pure_calls),
+        "functions" => Ok(functions_value(pure_calls)),
+        "workspace" => pure_calls.map_or(Ok(Value::default()), lane_workspace_value),
         _ => Ok(handle.model().map_or_else(
             || Value::from(()),
             |model| {
@@ -856,7 +923,7 @@ fn lane_part(handle: &SolveRenderHandle, key: &str) -> Result<Value, CodegenErro
 /// it pay nothing and an unsupported part only fails the template reading it.
 pub(super) struct LaneBlocks {
     handle: SolveRenderHandle,
-    parts: [OnceLock<Result<Value, CodegenError>>; 6],
+    parts: [OnceLock<Result<Value, CodegenError>>; KEYS.len()],
 }
 
 impl std::fmt::Debug for LaneBlocks {

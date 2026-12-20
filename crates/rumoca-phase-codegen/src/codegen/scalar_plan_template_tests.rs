@@ -404,6 +404,7 @@ fn scalar_plan_objects_enumerate_only_keys_they_resolve() {
         r#"{% set plan = solve_blocks.continuous.derivative_rhs.scalar_plan -%}
 plan:{{ plan is mapping }}:{{ plan|list|join(",") }}
 programs:{{ plan.programs is sequence }}:{{ plan.programs|length }}
+device runs:{{ plan.device_runs | length }}:{{ plan.device_runs[0] | length }}
 {% for program in plan.programs -%}
 program:{{ program is mapping }}:{{ program|list|join(",") }}
 ops:{{ program.ops is sequence }}:{{ program.ops|length }}
@@ -415,16 +416,17 @@ op:{{ op is mapping }}:{% for key in op %}{{ key }}={{ op[key] is defined }},{% 
     .expect("scalar plan introspection renders");
     let lines = rendered.lines().collect::<Vec<_>>();
     assert_eq!(
-        lines[..4],
+        lines[..5],
         [
-            "plan:true:programs,output_count,stored_output_count,uses_linear_solve_component",
+            "plan:true:programs,device_runs,output_count,stored_output_count,uses_linear_solve_component",
             "programs:true:1",
+            "device runs:1:1",
             "program:true:ops,span,output_count,output_indices,temporary_count,temporary_extent",
             "ops:true:6",
         ],
         "{rendered}"
     );
-    let ops = &lines[4..];
+    let ops = &lines[5..];
     assert_eq!(ops.len(), 6, "{rendered}");
     for (line, kind) in ops.iter().zip([
         "Const",

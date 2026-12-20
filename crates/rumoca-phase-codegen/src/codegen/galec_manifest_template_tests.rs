@@ -832,7 +832,6 @@ fn support_partials_are_shared_and_are_not_artifacts() {
         partials,
         vec![
             "base-modelica/functions.jinja".to_string(),
-            "cuda-ode/typed_functions.jinja".to_string(),
             "embedded-c-galec/solve_c.jinja".to_string(),
             "embedded-c-galec/symbols.jinja".to_string(),
             "fmi3/dae_mode.jinja".to_string(),

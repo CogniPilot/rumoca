@@ -39,7 +39,7 @@ fn lane_events_refuse_misaligned_discrete_row_modes() {
 }
 
 #[test]
-fn lane_events_refuse_an_error_level_assertion() {
+fn lane_events_refuse_an_assertion_without_a_guard() {
     let mut problem = solve::SolveProblem::default();
     problem.events.actions = vec![solve::SolveEventAction {
         kind: solve::SolveEventActionKind::Assert,
@@ -49,7 +49,7 @@ fn lane_events_refuse_an_error_level_assertion() {
         clock_owner: None,
         assertion_projection: None,
     }];
-    let error = require_lane_events(&problem, false).expect_err("a lane does not check assertions");
+    let error = events_value(&problem, None).expect_err("an assertion needs a checked guard");
     assert!(
         error.to_string().contains("assert()"),
         "unexpected refusal: {error}"

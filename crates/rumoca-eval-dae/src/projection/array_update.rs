@@ -15,7 +15,13 @@ impl<'dae> Projection<'_, 'dae> {
             Ok(None) => self.expression(base, scalar)?,
             Err(ProjectionError::DynamicSubscript { .. }) => {
                 self.expression(base, scalar)?;
-                self.all_scalars(value)?;
+                if let Some(selected) =
+                    self.possible_index_update_scalar(base, value, subscripts, scalar)
+                {
+                    self.expression(value, selected)?;
+                } else {
+                    self.all_scalars(value)?;
+                }
             }
             Err(error) => return Err(error),
         }
@@ -38,11 +44,38 @@ impl<'dae> Projection<'_, 'dae> {
             Ok(None) => self.record_field(base, field, scalar)?,
             Err(ProjectionError::DynamicSubscript { .. }) => {
                 self.record_field(base, field, scalar)?;
-                self.all_record_field_scalars(value, field)?;
+                if let Some(selected) =
+                    self.possible_index_update_scalar(base, value, subscripts, scalar / width)
+                {
+                    self.record_field(value, field, selected * width + scalar % width)?;
+                } else {
+                    self.all_record_field_scalars(value, field)?;
+                }
             }
             Err(error) => return Err(error),
         }
         self.subscripts(subscripts)
+    }
+
+    /// An unknown scalar selector decides whether the write reaches this cell.
+    /// It does not change the replacement coordinate on any whole axis.
+    fn possible_index_update_scalar(
+        &self,
+        base: dae::ExprId<'dae>,
+        value: dae::ExprId<'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        scalar: usize,
+    ) -> Option<usize> {
+        let coordinates = row_major_coordinates(self.node(base).value_type().dimensions(), scalar)?;
+        let mut selected = Vec::new();
+        for (axis, coordinate) in coordinates.into_iter().enumerate() {
+            match subscripts.get(axis) {
+                Some(dae::SubscriptView::Index { .. }) => {}
+                Some(dae::SubscriptView::Whole { .. }) | None => selected.push(coordinate),
+                Some(dae::SubscriptView::Slice { .. }) => return None,
+            }
+        }
+        flatten_coordinates(self.node(value).value_type().dimensions(), &selected)
     }
 
     /// Invert the checked selection for one base coordinate. An unselected

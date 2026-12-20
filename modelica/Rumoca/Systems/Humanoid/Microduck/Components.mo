@@ -345,6 +345,12 @@ package Components "Editable component defaults for the Microduck assembly"
       animation=false
     );
   end RightAnkleMount;
+  record ServoSupplyLoad "Supply current as an affine function of voltage at the current servo state"
+    Real current(unit="A");
+    Real conductance(unit="A/V");
+    Real currentAtZero(unit="A");
+  end ServoSupplyLoad;
+
   model RevoluteServo "Dynamixel XL330 position servo with identified DC motor, friction and 2-node thermal network"
     parameter Boolean positionActuator=false
       "Use the position actuator and passive joint coefficients of Pollen's browser MJCF instead of the electrical servo";
@@ -389,6 +395,7 @@ package Components "Editable component defaults for the Microduck assembly"
     output Real windingResistance(unit = "Ohm");
     output Real motorCurrent(unit = "A");
     output Real supplyCurrent(unit = "A");
+    output ServoSupplyLoad supplyLoad;
     output Real frictionTorque(unit = "N.m");
     output Real copperLoss(unit = "W");
     output Real frictionLoss(unit = "W");
@@ -397,6 +404,8 @@ package Components "Editable component defaults for the Microduck assembly"
     Real tauStop(unit = "N.m");
     replaceable MB.Joints.Revolute joint constrainedby MB.Joints.PartialServoJoint(n=n,useAxisFlange=true,armature=armature,phi(start=home,fixed=true),w(start=0,fixed=true));
     Systems.Humanoid.Microduck.Mechanics.Drive rotor;
+  protected
+    final parameter Boolean electricalDrive=armature>0 and not positionActuator;
   equation
     connect(frame_a,joint.frame_a);
     connect(joint.frame_b,frame_b);
@@ -406,10 +415,13 @@ package Components "Editable component defaults for the Microduck assembly"
     target=if usePositionTarget then positionTarget else max(minimum,min(maximum,commandCentre+0.5*(maximum-minimum)*max(-1,min(1,action))));
     windingResistance=resistance*(1+alphaCopper*(windingTemperature-ambientTemperature));
     // The MJCF actuator has no motor: no duty, current or copper loss.
-    drive=if armature>0 and not positionActuator then max(-1,min(1,errorGain*(target-phi))) else 0;
+    drive=if electricalDrive then max(-1,min(1,errorGain*(target-phi))) else 0;
     voltage=vSupply*drive;
-    motorCurrent=if armature>0 and not positionActuator then (voltage-torqueConstant*w)/windingResistance else 0;
+    motorCurrent=if electricalDrive then (voltage-torqueConstant*w)/windingResistance else 0;
     supplyCurrent=drive*motorCurrent;
+    supplyLoad.current=supplyCurrent;
+    supplyLoad.conductance=if electricalDrive then drive^2/windingResistance else 0;
+    supplyLoad.currentAtZero=if electricalDrive then -drive*torqueConstant*w/windingResistance else 0;
     frictionTorque=if armature>0 or positionActuator then friction*tanh(w/frictionSpeed)+damping*w else 0;
     copperLoss=windingResistance*motorCurrent^2;
     frictionLoss=frictionTorque*w;
@@ -450,18 +462,30 @@ package Components "Editable component defaults for the Microduck assembly"
     final parameter Real r2(unit = "Ohm")=Ns*0.1*cellResistance;
     final parameter Real tau1(unit = "s")=60.0;
     final parameter Real tau2(unit = "s")=10.0;
+    parameter Boolean affineLoad=false "The load obeys iLoad = loadConductance*vTerminal + loadCurrentAtZero"
+      annotation(Evaluate=true);
     input Real iLoad(unit = "A");
+    input Real loadConductance(unit = "A/V")=0;
+    input Real loadCurrentAtZero(unit = "A")=0;
     output Real soc(start=soc0,fixed=true);
     output Real vOC(unit = "V");
     output Real vTerminal(unit = "V");
     Real vRC1(start=0,fixed=true,unit = "V");
     Real vRC2(start=0,fixed=true,unit = "V");
+  protected
+    Real voltageBeforeLoad(unit="V");
   equation
     der(soc)=-iLoad/cellCapacity;
     der(vRC1)=(r1*iLoad-vRC1)/tau1;
     der(vRC2)=(r2*iLoad-vRC2)/tau2;
     vOC=Ns*ocvMaxCell*batteryOcvRatio(soc);
-    vTerminal=max(0.0,vOC-r0*iLoad-vRC1-vRC2);
+    voltageBeforeLoad=vOC-vRC1-vRC2;
+    if affineLoad then
+      assert(1+r0*loadConductance>0,"The load and battery must define a unique terminal voltage");
+      vTerminal=max(0.0,(voltageBeforeLoad-r0*loadCurrentAtZero)/(1+r0*loadConductance));
+    else
+      vTerminal=max(0.0,vOC-r0*iLoad-vRC1-vRC2);
+    end if;
   end Battery2S;
   model LeftHipYawServo "Servo of the left hip yaw joint: axis, angle limits and home angle"
     extends RevoluteServo(

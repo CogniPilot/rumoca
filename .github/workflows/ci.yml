@@ -2982,7 +2982,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/Rumoca/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3044,11 +3044,6 @@ jobs:
           node packages/playground/tests/user_guide_browser.mjs
           EOF
 
-      - name: Build Model Browser into the Pages tree
-        # The immutable v0.10.3 recovery checkout predates the model browser.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
-        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library
-
       - name: Cache MSL (City's runtime for /sim)
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
         uses: actions/cache@v5
@@ -3108,6 +3103,11 @@ jobs:
           node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
           EOF
+
+      - name: Build Model Browser and Modelica reference into the Pages tree
+        # The immutable v0.10.3 recovery checkout predates the model browser.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
+        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
 
       - name: Build /sim into the Pages tree
         # After the library: the radio plays the library's recordings, and the

@@ -21,8 +21,21 @@ pub(super) enum OperandType {
     RecordVector(DefId),
     /// A scalar Real or Integer.
     Numeric { integer: bool },
+    /// A numeric array of known rank. Shape constraints are checked at the call.
+    NumericArray { integer: bool, rank: usize },
     /// Anything else, including a type this pass does not need to know.
     Other,
+}
+
+impl OperandType {
+    pub(super) fn with_rank(self, rank: usize) -> Self {
+        match (self, rank) {
+            (Self::Record(owner), 1) => Self::RecordVector(owner),
+            (Self::Numeric { integer }, 1..) => Self::NumericArray { integer, rank },
+            (element, 0) => element,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// One operator function and its call signature.
@@ -177,11 +190,7 @@ impl<'tree> OperatorCatalog<'tree> {
             rank += declared - part.subs.len();
             element = self.element_type(component);
         }
-        match (element, rank) {
-            (OperandType::Record(owner), 1) => OperandType::RecordVector(owner),
-            (element, 0) => element,
-            _ => OperandType::Other,
-        }
+        element.with_rank(rank)
     }
 
     /// The declared record class of the declaration `def_id` names.
@@ -205,11 +214,7 @@ impl<'tree> OperatorCatalog<'tree> {
 
     pub(super) fn component_type(&mut self, component: &ast::Component) -> OperandType {
         let rank = component.shape_expr.len().max(component.shape.len());
-        match (self.element_type(component), rank) {
-            (OperandType::Record(owner), 1) => OperandType::RecordVector(owner),
-            (element, 0) => element,
-            _ => OperandType::Other,
-        }
+        self.element_type(component).with_rank(rank)
     }
 
     /// The scalar type of one element of `component`, ignoring its dimensions.

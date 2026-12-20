@@ -76,13 +76,23 @@ fn table() -> SolvePureCallTable {
                 b.store(outputs[0], values[0], at)
             },
         )?;
-        table.add_owner(identity(3), vec![], vec![result], at, |b, _, outputs| {
+        table.add_owner(
+            identity(3),
+            vec![],
+            vec![result.clone()],
+            at,
+            |b, _, outputs| {
+                let ends = vector(b, &[1, 3], at)?;
+                let valid_columns = vector(b, &[1, 1, 2], at)?;
+                let bad_columns = vector(b, &[1, 2, 2], at)?;
+                let result = b.call(parent, &[ends, valid_columns], at)?;
+                b.call(parent, &[ends, bad_columns], at)?;
+                b.store(outputs[0], result[0], at)
+            },
+        )?;
+        table.add_owner(identity(4), vec![], vec![result], at, |b, _, outputs| {
             let ends = vector(b, &[1, 3], at)?;
-            let valid_columns = vector(b, &[1, 1, 2], at)?;
-            let bad_columns = vector(b, &[1, 2, 2], at)?;
-            let result = b.call(parent, &[ends, valid_columns], at)?;
-            b.call(parent, &[ends, bad_columns], at)?;
-            b.store(outputs[0], result[0], at)
+            b.store(outputs[0], ends, at)
         })?;
         Ok(())
     })
@@ -162,4 +172,33 @@ fn scalar_row_ingress_traces_literals_and_refuses_runtime_storage() {
     };
     let overflow = LiteralCallInputs::scalar_call(&table, &row, 5).unwrap();
     assert!(overflow.input(1).is_none());
+}
+
+#[test]
+fn scalar_row_ingress_proves_a_nullary_literal_result() {
+    use rumoca_ir_solve::LinearOp;
+    let table = table();
+    let mut row = vec![
+        LinearOp::PureCall {
+            dst_start: 0,
+            input_starts: Box::new([]),
+            site: table.owners()[3].call_site(),
+        },
+        LinearOp::Const { dst: 2, value: 1.0 },
+        LinearOp::Const { dst: 3, value: 1.0 },
+        LinearOp::Const { dst: 4, value: 2.0 },
+        LinearOp::PureCall {
+            dst_start: 5,
+            input_starts: Box::new([0, 2]),
+            site: table.owners()[1].call_site(),
+        },
+    ];
+    let valid = LiteralCallInputs::scalar_call(&table, &row, 4).unwrap();
+    assert_eq!(valid.input(0), Some(&[1, 3][..]));
+
+    if let LinearOp::PureCall { site, .. } = &mut row[0] {
+        *site = table.owners()[2].call_site();
+    }
+    let computed = LiteralCallInputs::scalar_call(&table, &row, 4).unwrap();
+    assert!(computed.input(0).is_none());
 }

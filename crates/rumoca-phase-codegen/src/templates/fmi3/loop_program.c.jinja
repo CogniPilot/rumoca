@@ -1,3 +1,5 @@
+{%- from "fmi-c-kernel.jinja" import device_qualifier -%}
+{%- from "cuda-device-support.cu.jinja" import packed_arithmetic as cuda_packed_arithmetic -%}
 {%- macro index(expr) -%}
 {% set value = expr.value -%}
 {% if expr.kind in ["literal", "local"] -%}
@@ -25,6 +27,10 @@ rumoca_real32(UINT32_C({{ value }}))
 {{ value }}
 {%- elif expr.kind == "read" -%}
 {{ value[0] }}[{{ index(value[1]) }}]
+{%- elif expr.kind == "negate" -%}
+(-{{ real(value) }})
+{%- elif device|default(false) -%}
+RMC_PACKED_{{ value[0]|upper }}({{ real(value[1]) }}, {{ real(value[2]) }})
 {%- else -%}
 ({{ real(value[1]) }} {{ {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[value[0]] }} {{ real(value[2]) }})
 {%- endif -%}
@@ -39,11 +45,11 @@ rumoca_real32(UINT32_C({{ value }}))
 {%- endif -%}
 {%- endmacro -%}
 
-{%- macro statements(steps) -%}
+{%- macro statements(steps, warp_worker=false, distributed=false) -%}
 {% for step in steps -%}
 {% if step.kind == "scope" -%}
 {
-{{ statements(step.body) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "let_index" -%}
 size_t {{ step.name }} = {{ index(step.value) }};
@@ -53,7 +59,7 @@ size_t {{ step.name }} = {{ index(step.value) }};
 {{ step.name }} = {{ real(step.value) }};
 {% elif step.kind == "store" -%}
 {{ step.buffer }}[{{ index(step.index) }}] = {{ real(step.value) }};
-{% elif step.kind == "range" and step.staged|default(false) -%}
+{% elif step.kind == "range" and step.staged|default(false) and not warp_worker -%}
 {% set block = "rmc_block_" ~ step.name -%}
 {% set stored = step.body|last -%}
 {
@@ -73,40 +79,47 @@ size_t {{ step.name }} = {{ block }} + rmc_pass * {{ step.stride }};
 for (size_t rmc_pass = 0; rmc_pass < 8; ++rmc_pass) {{ stored.buffer }}[{{ block }}_cells[rmc_pass]] = {{ block }}_values[rmc_pass];
 }
 for (size_t {{ step.name }} = {{ block }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, warp_worker) }}
 }
 }
 {% elif step.kind == "range" -%}
-{% if step.independent -%}
+{% if step.independent and not device|default(false) -%}
 #if defined(__clang__)
 #pragma clang loop vectorize(assume_safety)
 #elif defined(__GNUC__)
 #pragma GCC ivdep
 #endif
 {% endif -%}
-{% if step.reverse -%}
+{% if distributed -%}
+for (size_t {{ step.name }} = {{ index(step.first) }} + threadIdx.x * {{ step.stride }};
+     {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += 32 * {{ step.stride }}) {
+{% elif step.reverse -%}
 for (size_t {{ step.name }} = {{ index(step.end) }}; {{ step.name }} > {{ index(step.first) }};) {
 {{ step.name }} -= {{ step.stride }};
 {% else -%}
 for (size_t {{ step.name }} = {{ index(step.first) }}; {{ step.name }} < {{ index(step.end) }}; {{ step.name }} += {{ step.stride }}) {
 {% endif -%}
-{{ statements(step.body) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "if" -%}
 if ({{ predicate(step.test) }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, warp_worker) }}
 }
 {% elif step.kind == "if_index_less" -%}
 if ({{ index(step.left) }} < {{ index(step.right) }}) {
-{{ statements(step.body) }}
+{{ statements(step.body, warp_worker) }}
 } else {
-{{ statements(step.otherwise) }}
+{{ statements(step.otherwise, warp_worker) }}
 }
 {% elif step.kind == "require" -%}
 if (!{{ predicate(step.test) }}) {
+{% if warp_worker -%}
+return false;
+{% else -%}
 {{ statements(step.rejected) }}
 accepted = false;
 goto publish;
+{% endif -%}
 }
 {% endif -%}
 {% endfor -%}
@@ -116,10 +129,10 @@ goto publish;
 {% if buffer.output is none and buffer.input is none -%}
 {{ real_type() }} {{ buffer.name }}[{{ buffer.length }}]{% if initialize %} = {0.0}{% endif %};
 {%- elif buffer.output is none -%}
-const {{ real_type() }}* {{ buffer.name }} = in[{{ buffer.input }}];
+const {{ real_type() }}* {{ buffer.name }} = (const {{ real_type() }}*)in[{{ buffer.input }}];
 {%- elif buffer.output == 0 and buffer.input is not none -%}
 {{ real_type() }} {{ buffer.name }}_local[{{ buffer.length }}];
-    {{ real_type() }}* {{ buffer.name }} = private_result && out[0] ? out[0] : {{ buffer.name }}_local;
+    {{ real_type() }}* {{ buffer.name }} = private_result && out[0] ? ({{ real_type() }}*)out[0] : {{ buffer.name }}_local;
 {%- if initialize %}
     memcpy({{ buffer.name }}, in[{{ buffer.input }}], {{ bytes }});
 {%- endif %}
@@ -132,14 +145,22 @@ const {{ real_type() }}* {{ buffer.name }} = in[{{ buffer.input }}];
 {%- endif %}
 {%- endif %}
 {%- endmacro %}
+{% if not device|default(false) -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize ("fp-contract=off")
 #endif
-static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out[], bool private_result) {
+{% endif -%}
+{% if device|default(false) -%}
+{{ cuda_packed_arithmetic(plan.real_format) }}
+{% endif -%}
+{{ device_qualifier(device|default(false)) }} RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out[], bool private_result) {
+{% if not device|default(false) -%}
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
+{% endif -%}
+    (void)private_result;
     if (!({% for buffer in plan.buffers if buffer.output is not none %}out[{{ buffer.output }}] || {% endfor %}{% if plan.status_output is not none %}out[{{ plan.status_output }}]{% else %}false{% endif %})) return;
     {% for table in plan.tables -%}
     static const size_t {{ table.name }}[] = { {{ table.values|join(", ") }} };
@@ -151,7 +172,9 @@ static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out
     {% if plan.status_output is not none -%}
     bool accepted = true;
     {% endif -%}
+    {
     {{ statements(plan.body) }}
+    }
     {% if plan.status_output is not none -%}
     publish:
     {% endif -%}
@@ -168,6 +191,17 @@ static RMC_ALWAYS_INLINE void {{ name }}(const void* const in[], void* const out
     if (out[{{ plan.status_output }}]) *(bool*)out[{{ plan.status_output }}] = accepted;
     {% endif -%}
 }
+{% if device and cooperative_factor|default(none) -%}
+{% include "cuda-cooperative-factor.cu.jinja" -%}
+{% endif -%}
+{% if device|default(false) -%}
+#undef RMC_PACKED_ADD
+#undef RMC_PACKED_SUBTRACT
+#undef RMC_PACKED_MULTIPLY
+#undef RMC_PACKED_DIVIDE
+{% endif -%}
+{% if not device|default(false) -%}
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif
+{% endif -%}

@@ -142,7 +142,7 @@
 {#- Typed owner bodies are invisible to the Solve-IR scan, so they take both
     helpers. #}
 // model: {{ name }}
-{{ real_extremum_prelude("wgsl", lane_refresh is not none and solve_blocks.lanes.functions.table.owners | length > 0) }}
+{{ real_extremum_prelude("wgsl", lane_refresh is not none and typed_pure_calls.owners | length > 0) }}
 {{ wgsl_real_power_prelude() }}
 const ROWS: u32 = {{ derivative.output_count }}u;
 const Y_LEN: u32 = {{ solve.layout.y_scalars }}u;
@@ -277,8 +277,8 @@ fn periodic_tick() {
 {%- if lane_refresh.real_format != "binary32" %}
 {{ fail("unsupported-feature:wgsl.lane-refresh: the rows are issued in " ~ lane_refresh.real_format ~ ", and WGSL prints binary32") }}
 {%- endif %}
-{%- set lane_functions = solve_blocks.lanes.functions %}
-{%- set workspace = lane_functions.workspace %}
+{%- set workspace = solve_blocks.lanes.workspace %}
+{%- set lane_functions = dict(table=typed_pure_calls, symbols=pure_call_symbols, workspace=workspace) %}
 {%- set has_functions = lane_functions.table.owners | length > 0 %}
 @group(0) @binding(5) var<storage, read_write> solved_y: array<f32>;
 {%- if has_functions %}

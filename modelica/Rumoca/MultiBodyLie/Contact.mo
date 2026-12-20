@@ -1,18 +1,19 @@
 within Rumoca.MultiBodyLie;
 package Contact "Smooth sphere contact against a horizontal surface (world z up)"
+  import ContactLaw = Rumoca.Collision;
   // Ground contact for MultiBody bodies, written as plain Modelica math.
   //
   // Each body carries a list of contact spheres fixed in its frame_a. Against the ground
-  // plane every common shape reduces exactly to spheres: a sphere is itself, a capsule
-  // is the two spheres at the ends of its segment (the lowest point of a segment is always
-  // an endpoint), and a box is its eight corners with radius zero.
+  // plane a capsule's end spheres and a box's corners preserve the minimum gap.
+  // Forces are evaluated at the supplied samples. A face or edge contact can distribute
+  // forces differently from a sampled contact.
   //
   // One GroundContactBody per body sums the contact force and torque of all its spheres in a
   // function and applies them through a single WorldForceAndTorque. The function first skips
   // spheres that are clear of the ground (the broad phase), then applies a smooth
   // Hunt-Crossley law with regularized Coulomb friction to the rest. Branches inside a
-  // function do not create events, and a skipped sphere would contribute zero force anyway,
-  // so the whole contact model stays one smooth ODE that can be differentiated end to end.
+  // function do not create events. The force law can be differentiated within an active
+  // branch, and the cutoff bounds the discarded tail of the regularization.
 
   model GroundContactBody "Ground contact of one rigid body: all its spheres, one force and torque at frame_a"
     parameter Integer n "Number of contact spheres";
@@ -64,19 +65,22 @@ package Contact "Smooth sphere contact against a horizontal surface (world z up)
     Real arm[3] "Sphere centre relative to r0, world [m]";
     Real lowest[3] "Lowest point of the sphere relative to r0, world [m]";
     Real v[3] "Velocity of the lowest point, world [m/s] (includes spin, so rolling has no slip)";
+    Real heightAboveGround(unit="m");
+    Real gap(unit="m");
     Real fn;
     Real vt;
     Real fi[3];
   algorithm
     f := zeros(3);
     tau := zeros(3);
+    heightAboveGround := r0[3]-groundHeight;
     for i in 1:size(centre, 1) loop
       arm := transpose(T) * centre[i, :];
-      // Broad phase: a sphere more than 50 smoothing lengths above the ground carries no force.
-      if r0[3] + arm[3] - radius[i] - groundHeight < 50 * eps then
-        lowest := arm - {0, 0, radius[i]};
+      lowest := arm - {0, 0, radius[i]};
+      gap := heightAboveGround+lowest[3];
+      if gap < ContactLaw.clearMargin * eps then
         v := v0 + cross(transpose(T) * w, lowest);
-        fn := k * contactSoftplus(groundHeight - (r0[3] + lowest[3]), eps) * contactSoftplus(1 - d * v[3], 0.05);
+        fn := k * contactSoftplus(-gap, eps) * contactSoftplus(1 - d * v[3], ContactLaw.dampingSmoothing);
         vt := sqrt(v[1] ^ 2 + v[2] ^ 2 + v_eps ^ 2);
         fi := {-mu * fn * v[1] / vt, -mu * fn * v[2] / vt, fn};
         f := f + fi;

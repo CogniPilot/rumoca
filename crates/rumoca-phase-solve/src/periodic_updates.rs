@@ -1,5 +1,7 @@
 //! Compact result publication for a periodic parameter update.
 
+use std::collections::BTreeSet;
+
 use rumoca_ir_solve::{
     ClockPartitionStep, DiscreteRowRole, FunctionConditionalProgram, GuardedAssignmentProgram,
     LinearOp, PeriodicEventSchedule, PreParamBinding, PreParamSource, ScalarSlot, SolveProblem,
@@ -30,6 +32,54 @@ pub struct PeriodicParameterClock<'a> {
     pub schedule: &'a PeriodicEventSchedule,
     pub assignments: Vec<PeriodicParameterUpdate<'a>>,
     pub pre_bindings: &'a [PreParamBinding],
+}
+
+/// A contiguous subsequence of the issued history bindings. Its source cells
+/// cannot be overwritten by any copy in the same publication.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ParameterHistoryCopy {
+    source: usize,
+    destination: usize,
+    count: usize,
+}
+
+impl PeriodicParameterClock<'_> {
+    pub fn disjoint_history_copies(&self) -> Option<Vec<ParameterHistoryCopy>> {
+        disjoint_history_copies(self.pre_bindings)
+    }
+}
+
+fn disjoint_history_copies(bindings: &[PreParamBinding]) -> Option<Vec<ParameterHistoryCopy>> {
+    let destinations: BTreeSet<_> = bindings
+        .iter()
+        .map(|binding| binding.dest_p_index)
+        .collect();
+    if destinations.len() != bindings.len() {
+        return None;
+    }
+    let mut copies: Vec<ParameterHistoryCopy> = Vec::new();
+    for binding in bindings {
+        let PreParamSource::P { index: source } = binding.source else {
+            return None;
+        };
+        if destinations.contains(&source) {
+            return None;
+        }
+        let destination = binding.dest_p_index;
+        if let Some(last) = copies.last_mut()
+            && last.source.checked_add(last.count) == Some(source)
+            && last.destination.checked_add(last.count) == Some(destination)
+        {
+            last.count += 1;
+        } else {
+            copies.push(ParameterHistoryCopy {
+                source,
+                destination,
+                count: 1,
+            });
+        }
+    }
+    Some(copies)
 }
 
 /// Whether a root observes call-owned assertions evaluated by the typed call
@@ -230,4 +280,42 @@ pub fn parameter_update_body(update: &GuardedAssignmentProgram) -> Option<Period
         program => PeriodicUpdateBody::Unconditional(program),
     };
     Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding(source: usize, dest_p_index: usize) -> PreParamBinding {
+        PreParamBinding {
+            dest_p_index,
+            source: PreParamSource::P { index: source },
+            clock_schedule: None,
+        }
+    }
+
+    #[test]
+    fn history_copies_cover_exact_consecutive_pairs() {
+        assert_eq!(
+            disjoint_history_copies(&[binding(10, 0), binding(11, 1), binding(20, 2)]),
+            Some(vec![
+                ParameterHistoryCopy {
+                    source: 10,
+                    destination: 0,
+                    count: 2
+                },
+                ParameterHistoryCopy {
+                    source: 20,
+                    destination: 2,
+                    count: 1
+                },
+            ]),
+        );
+    }
+
+    #[test]
+    fn history_copy_requires_simultaneous_snapshot_for_overlaps_or_multiple_writes() {
+        assert!(disjoint_history_copies(&[binding(1, 0), binding(0, 1)]).is_none());
+        assert!(disjoint_history_copies(&[binding(10, 0), binding(11, 0)]).is_none());
+    }
 }

@@ -3,7 +3,9 @@ use rumoca_ir_solve::{CompactPatternLayout, SolveBinaryOperator as B, SolveCompa
 use super::{Buffer, Index, IndexTable, LoopProgram, Real, Step, independent_range, range};
 
 mod factor;
-pub(in crate::packed_substitution) use factor::{factor, factor_separated};
+pub(in crate::packed_substitution) use factor::{
+    factor, factor_levels, factor_separated, factor_signed,
+};
 
 pub(in crate::packed_substitution) fn substitute(layout: &CompactPatternLayout) -> LoopProgram {
     let rows = layout.rows();

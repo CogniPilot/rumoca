@@ -2,3 +2,22 @@
 
 .library-links{display:grid;gap:.55rem;margin-top:auto}.library-links a{color:#d3e1e7;font-size:.9rem}.repo{margin-top:0}@media(max-width:720px){.library-links{display:flex;flex-wrap:wrap;gap:.65rem;padding:0 1rem .5rem;order:3;flex-basis:100%}aside{flex-wrap:wrap;gap:.5rem}}
 .recording{display:grid;grid-template-columns:minmax(10em,1fr) minmax(14em,1fr);gap:.5rem 1rem;align-items:center;padding:1rem 0;border-bottom:1px solid #c6d4d8}.recording h3{margin:0}.recording audio{max-width:100%;grid-column:2;grid-row:1 / span 2}.recording code{grid-column:1/-1;overflow-wrap:anywhere}@media(max-width:720px){.recording{display:flex;align-items:flex-start;flex-direction:column}}
+
+.reference{max-width:74rem;min-width:0}
+.reference-search{display:grid;gap:.4rem;max-width:36rem;margin-bottom:1rem}
+.reference-search label{font-weight:600}
+#class-matches{margin:0;padding:.6rem 1.8rem;max-height:20rem;overflow:auto;background:white;border:1px solid #cbd6da;border-radius:.35rem;overflow-wrap:anywhere}
+#class-path ol{display:flex;flex-wrap:wrap;gap:.45rem;list-style:none;margin:0 0 .75rem;padding:0;font-size:.9rem}
+#class-path li+li:before{content:"/";margin-right:.45rem;color:#657e88}
+.reference header p,.reference header a{display:block;margin-top:.55rem}
+.reference header [hidden]{display:none}
+#class-kind{text-transform:capitalize}
+.reference article{max-width:76ch;overflow-wrap:anywhere}
+.reference article p,.reference article pre,.reference article ul,.reference article ol{margin:1rem 0}
+.reference article pre{background:#eaf0f2;border-radius:.35rem;padding:.9rem;overflow:auto;overflow-wrap:normal}
+.reference article img{max-width:100%}
+.reference section{overflow:auto}
+.reference table{width:100%;border-collapse:collapse;margin-top:.7rem;font-size:.93rem}
+.reference th,.reference td{padding:.55rem .75rem;border-bottom:1px solid #cbd6da;text-align:left;vertical-align:top}
+.reference th{background:#eaf0f2}
+@media(max-width:720px){aside nav{flex-wrap:wrap}.reference th,.reference td{padding:.4rem .5rem}}

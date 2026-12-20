@@ -1,4 +1,4 @@
-//! The layering rules of `docs/modelica/CONTRIBUTING.md`: what `modelica/` holds, and
+//! The layering rules of the Developer Guide's Modelica library conventions: what `modelica/` holds, and
 //! which package may name which. Class references are read from code only:
 //! comments and string literals (documentation, `modelica://` links) are
 //! blanked first.
@@ -188,7 +188,7 @@ fn modelica_holds_only_packages_and_its_readme() {
     assert_eq!(
         files,
         ["README.md", "package.mo", "package.order"],
-        "modelica/ holds packages only (docs/modelica/CONTRIBUTING.md)"
+        "modelica/ holds packages only (Developer Guide, Modelica Library Conventions)"
     );
     for package in packages() {
         assert!(

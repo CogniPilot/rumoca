@@ -1,6 +1,7 @@
 within Rumoca;
 
 package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody)"
+  import Symmetric = Rumoca.LinearAlgebra.SymmetricMatrix;
   // Conventions (see Interfaces.Frame). Spatial motion {w; v} and force {t; f} are resolved in the frame and taken about
   // its origin; gravity acts on each Body as a force at its centre of mass, world.gravityAcceleration(r) as in MSL. In each
   // connection set exactly one component owns the frame's kinematics (World, a joint's child-side frame, a rigid
@@ -265,6 +266,46 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Is[4:6, 1:3] := m * transpose(cx);
       Is[4:6, 4:6] := m * identity(3);
     end spatialInertia;
+
+    function validPrincipalInertia "Whether the mass and principal moments describe a physical rigid body"
+      input Real mass(unit="kg");
+      input Real principal[3](each unit="kg.m2");
+      output Boolean valid;
+    protected
+      Real largest;
+      Real smallest;
+      Real middle;
+    algorithm
+      valid := false;
+      if not (mass >= 0 and 1/(1+mass) > 0) then
+        return;
+      end if;
+      for i in 1:3 loop
+        if not (principal[i] >= 0 and 1/(1+principal[i]) > 0) then
+          return;
+        end if;
+      end for;
+      largest := max(principal);
+      smallest := min(principal);
+      middle := max(min(principal[1],principal[2]),
+        min(max(principal[1],principal[2]),principal[3]));
+      // This form checks the triangle without overflowing the sum of two moments.
+      valid := (mass > 0 or largest == 0) and largest-middle <= smallest;
+    end validPrincipalInertia;
+
+    function principalSpatialInertia "Spatial inertia from the checked mass properties of a principal frame"
+      input Real mass(unit="kg");
+      input Real center[3](each unit="m") "Centre of mass in body coordinates";
+      input Real orientation[4] "Unit principal-to-body quaternion, scalar first";
+      input Real principal[3](each unit="kg.m2") "Principal inertia about the centre of mass";
+      output Real inertia[6,6];
+    protected
+      Real rotation[3,3];
+    algorithm
+      assert(validPrincipalInertia(mass,principal),"Invalid mass or principal inertia moments");
+      rotation := LieGroups.SO3.Quat.to_DCM(orientation);
+      inertia := spatialInertia(mass,center,rotation*diagonal(principal)*transpose(rotation));
+    end principalSpatialInertia;
 
 
     function packSym "Upper triangle of a symmetric 6x6, row-major (21 entries)"
@@ -809,7 +850,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // Pure rotation: X = diag(E, E) (frame_b <- frame_a), applied blockwise; X' S X by Math.rotateInertia.
       Real E[3, 3] = transpose(Math.axisRotation(e, phi)) "frame_b <- frame_a";
       Real S[6] "Motion subspace in child coordinates";
-      Real IAc[6, 6];
+      Real IAc[21];
       Real pAc[6];
       Real Vc[6];
       Real ap[6];
@@ -817,7 +858,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real U[6];
       Real D;
       Real u;
-      Real Ia[6, 6];
+      Real Ia[21];
       Real pa[6];
     initial equation
       assert(armature >= 0, "Revolute armature must be nonnegative");
@@ -835,12 +876,12 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_b.R.w = E * frame_a.R.w + e * w;
         frame_b.v = E * frame_a.v;
         Vc = cat(1, frame_b.R.w, frame_b.v);
-        IAc = -Math.unpackSym(frame_b.IA);
+        IAc = -frame_b.IA;
         pAc = -frame_b.pA;
         ap = cat(1, E * frame_a.a[1:3], E * frame_a.a[4:6]);
         frame_b.a = ap + c + S * a;
         frame_b.dI = zeros(21);
-        frame_a.IA = Math.rotateInertia(Math.packSym(Ia), E);
+        frame_a.IA = Math.rotateInertia(Ia, E);
         frame_a.pA = cat(1, transpose(E) * pa[1:3], transpose(E) * pa[4:6]);
         cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
@@ -851,23 +892,23 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.R.w = transpose(E) * frame_b.R.w - e * w;
         frame_a.v = transpose(E) * frame_b.v;
         Vc = cat(1, frame_a.R.w, frame_a.v);
-        IAc = -Math.unpackSym(frame_a.IA);
+        IAc = -frame_a.IA;
         pAc = -frame_a.pA;
         ap = cat(1, transpose(E) * frame_b.a[1:3], transpose(E) * frame_b.a[4:6]);
         frame_a.a = ap + c + S * a;
         frame_a.dI = zeros(21);
-        frame_b.IA = Math.rotateInertia(Math.packSym(Ia), transpose(E));
+        frame_b.IA = Math.rotateInertia(Ia, transpose(E));
         frame_b.pA = cat(1, E * pa[1:3], E * pa[4:6]);
         cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
       c = cat(1, cross(Vc[1:3], S[1:3] * w), cross(Vc[4:6], S[1:3] * w)) "crm(Vc) (S w) with S = {+-e, 0}";
       // Articulated-body step (package header): solve this joint's acceleration and eliminate it from the parent's view.
-      U = IAc * S;
+      U = Symmetric.mulVec(IAc,S);
       D = S * U + armature;
       u = axis.tau - S * pAc;
-      Ia = IAc - {{U[i] * U[j] for j in 1:6} for i in 1:6} / D;
-      pa = pAc + Ia * c + U * (u / D);
+      Ia = IAc - Symmetric.outerProduct(U) / D;
+      pa = pAc + Symmetric.mulVec(Ia,c) + U * (u / D);
       a = (u - U * (ap + c)) / D;
       annotation(Documentation(info = "<html>
 <p>The axis flange supplies commanded generalized torque. The reported
@@ -912,7 +953,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
     protected
       Real r[3] "Translation from the parent frame's origin to the child's, parent (= child) coordinates";
       Real S[6] "Motion subspace in child coordinates";
-      Real IAc[6, 6];
+      Real IAc[21];
       Real pAc[6];
       Real Vc[6];
       Real ap[6];
@@ -920,7 +961,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
       Real U[6];
       Real D;
       Real u;
-      Real Ia[6, 6];
+      Real Ia[21];
       Real pa[6];
     equation
       Connections.branch(frame_a.R, frame_b.R);
@@ -937,12 +978,12 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
         frame_b.R.w = frame_a.R.w;
         frame_b.v = frame_a.v + cross(frame_a.R.w, r) + e * v;
         Vc = cat(1, frame_b.R.w, frame_b.v);
-        IAc = -Math.unpackSym(frame_b.IA);
+        IAc = -frame_b.IA;
         pAc = -frame_b.pA;
         ap = cat(1, frame_a.a[1:3], frame_a.a[4:6] - cross(r, frame_a.a[1:3]));
         frame_b.a = ap + c + S * a;
         frame_b.dI = zeros(21);
-        frame_a.IA = Math.translateInertia(Math.packSym(Ia), r);
+        frame_a.IA = Math.translateInertia(Ia, r);
         frame_a.pA = cat(1, pa[1:3] + cross(r, pa[4:6]), pa[4:6]);
         cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
@@ -954,22 +995,22 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
         frame_a.R.w = frame_b.R.w;
         frame_a.v = frame_b.v + cross(frame_b.R.w, r) - e * v;
         Vc = cat(1, frame_a.R.w, frame_a.v);
-        IAc = -Math.unpackSym(frame_a.IA);
+        IAc = -frame_a.IA;
         pAc = -frame_a.pA;
         ap = cat(1, frame_b.a[1:3], frame_b.a[4:6] - cross(r, frame_b.a[1:3]));
         frame_a.a = ap + c + S * a;
         frame_a.dI = zeros(21);
-        frame_b.IA = Math.translateInertia(Math.packSym(Ia), r);
+        frame_b.IA = Math.translateInertia(Ia, r);
         frame_b.pA = cat(1, pa[1:3] + cross(r, pa[4:6]), pa[4:6]);
         cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
       c = cat(1, zeros(3), cross(Vc[1:3], S[4:6] * v)) "crm(Vc) (S v) with S = {0, +-e}";
-      U = IAc * S;
+      U = Symmetric.mulVec(IAc,S);
       D = S * U;
       u = f - S * pAc;
-      Ia = IAc - {{U[i] * U[j] for j in 1:6} for i in 1:6} / D;
-      pa = pAc + Ia * c + U * (u / D);
+      Ia = IAc - Symmetric.outerProduct(U) / D;
+      pa = pAc + Symmetric.mulVec(Ia,c) + U * (u / D);
       a = (u - U * (ap + c)) / D;
     end Prismatic;
   end Joints;
@@ -1124,4 +1165,57 @@ for this situation:
       force:=-tension*axis;
     end tensionOnlyLine;
   end Forces;
+
+  annotation(preferredView="info", Documentation(info="<html>
+<p>MultiBodyLie models rigid mechanisms with familiar bodies, joints and
+frames. It makes the mechanical structure explicit in Modelica equations,
+so models can compose mechanical, electrical and control components and
+the compiler can inspect the equations it generates code from.</p>
+
+<h4>Efficient articulated dynamics</h4>
+<p>Each <a href=\"modelica://Rumoca.MultiBodyLie.Interfaces.Frame\">frame</a>
+carries its subtree's articulated inertia and bias wrench. Joints eliminate
+their local accelerations as the contributions travel toward the root, then
+recover those accelerations on the outward pass. This gives an unconstrained
+tree linear work in the number of bodies for bounded joint dimensions.
+<a href=\"modelica://Rumoca.MultiBodyLie.ArticulatedBody\">ArticulatedBody</a>
+provides calls for floating trees with scalar or multi-axis joints and
+externally applied body wrenches. Revolute joints can include reflected
+rotor inertia, and actuator effort can depend on an electrical model.
+<a href=\"modelica://Rumoca.Systems.Humanoid.Microduck.Robot\">MicroDuck</a>
+connects its servos to a shared battery so voltage changes can affect all
+the actuators.</p>
+
+<h4>Reusable and checked inertia solves</h4>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.TreeInertia\">TreeInertia</a>
+stores only the symmetric entries allowed by the tree and factors them
+once per configuration. The same factor serves multiple effort and
+constraint queries. Principal mass properties can be checked during
+model preparation, and scaled factors can reject unreliable pivots at
+the selected arithmetic precision.
+<a href=\"modelica://Rumoca.MultiBodyLie.TreeConstraints\">TreeConstraints</a>
+uses the factored inertia for independent loop-closure rows and elliptic
+frictional impacts. The open-tree sweep and constraint solve are distinct
+operations, so a mechanism can choose the contact or closure law it needs.</p>
+
+<h4>Why use Lie groups for a moving body?</h4>
+<p>Imagine asking a robot to turn one degree around its own up axis.
+The <a href=\"modelica://Rumoca.MultiBodyLie.Integration.bodyAngularStep\">rotation
+update</a> applies that small turn to the orientation the robot already has.
+Composing two rotations gives another valid rotation.</p>
+<p>The same idea makes derivatives simpler. An orientation is stored as a
+four-number quaternion. A small physical turn needs only three numbers,
+one for each body axis. Add three small translations and there are six
+ways to perturb the pose of a floating body.
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity\">FloatingStepSensitivity</a>
+uses those six directions to predict how a change affects the next pose
+and to trace a gradient backward through the step.</p>
+<p>Now imagine a body spinning freely with no external torque. As the
+body turns, the components of its angular momentum in its own axes may
+change. Measured in fixed world axes, its angular momentum should stay
+constant. The <a href=\"modelica://Rumoca.MultiBodyLie.FreeRigidBody.variationalStep\">variational
+step</a> uses the same turn to update the orientation and to express
+momentum in the body's new axes. This preserves world angular momentum
+in exact arithmetic. The step reports when its rotation solve fails.</p>
+</html>"));
 end MultiBodyLie;

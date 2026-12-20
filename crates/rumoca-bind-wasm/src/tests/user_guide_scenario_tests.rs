@@ -36,7 +36,6 @@ fn load_scenario_libraries(configs: &[(PathBuf, serde_json::Value)]) {
     }
     let expected: BTreeSet<_> = [
         "examples/reinforcement_learning/NeuralNetwork.mo",
-        "examples/reinforcement_learning/cartpole/PolicySearch.mo",
         "examples/reinforcement_learning/cartpole/CartPole.mo",
         "modelica/Rumoca",
         "target/msl/ModelicaStandardLibrary-4.1.0",

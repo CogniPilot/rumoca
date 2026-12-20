@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct NumericFunctionFrame<'dae> {
     pub(super) expressions: FxHashMap<u32, SourceValues>,
+    assignments: FxHashMap<dae::FunctionDefinitionId<'dae>, SourceValues>,
     pub(super) scope: Option<dae::FunctionScopeView<'dae>>,
     pub(super) function_entry: bool,
     pub(super) calls: FxHashMap<u32, Vec<SourceValues>>,
@@ -73,12 +74,42 @@ where
         None
     }
 
+    /// Publish the value of an assignment in the frame that executed it.
+    pub(super) fn function_assignment(
+        &mut self,
+        definition: dae::FunctionDefinitionView<'dae>,
+    ) -> Result<(), NumericEvaluationError> {
+        let value = self.source_values(definition.rhs())?;
+        self.scoped_expression_values
+            .last_mut()
+            .expect("numeric source frame exists")
+            .assignments
+            .insert(definition.id(), value);
+        Ok(())
+    }
+
+    /// Read a completed assignment from this invocation's checked lexical scope.
+    pub(super) fn completed_assignment(
+        &self,
+        definition: dae::FunctionDefinitionView<'dae>,
+    ) -> Option<&SourceValues> {
+        let id = definition.id();
+        let current = self.scoped_expression_values.last()?;
+        current.assignments.get(&id).or_else(|| {
+            self.enclosing_definition_frame(definition, |frame| {
+                frame.assignments.contains_key(&id)
+            })?
+            .assignments
+            .get(&id)
+        })
+    }
+
     pub(super) fn function_assignment_group(
         &mut self,
         definitions: dae::FunctionDefinitionValues<'dae>,
     ) -> Result<(), NumericEvaluationError> {
         for definition in definitions.iter() {
-            self.source_values(definition.rhs())?;
+            self.function_assignment(definition)?;
         }
         Ok(())
     }
@@ -175,7 +206,7 @@ where
     /// §12.4.4 requires.
     pub(super) fn admit_absent(
         &mut self,
-        value: &SourceValues,
+        value: &mut SourceValues,
         operation: dae::ExpressionOperation<'dae>,
         forwarded: bool,
         span: Span,
@@ -190,12 +221,7 @@ where
                         NumericInitialRun::Literal(values) => values.len() as u64,
                     })
                     .sum::<u64>();
-                value.runs().any(|run| match run {
-                    NumericInitialRun::Repeat { value, .. } => matches!(value, Scalar::Absent),
-                    NumericInitialRun::Literal(values) => {
-                        values.iter().any(|value| matches!(value, Scalar::Absent))
-                    }
-                })
+                value.count_absent_cells() != 0
             }
         };
         if !absent {

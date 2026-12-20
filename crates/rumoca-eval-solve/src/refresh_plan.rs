@@ -1242,7 +1242,7 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
 ) -> Result<(IndexSet<usize>, IndexSet<usize>), EvalSolveError> {
     let span = implicit_block.first_span();
     let exact_rows = issued_exact_assignment_rows(plan);
-    let mut execution = BTreeMap::new();
+    let mut source_reads = BTreeMap::new();
     let mut stack = initial_deps
         .into_seed_stack(target_to_row.keys().chain(block_by_target.keys()).copied())
         .map_err(|error| compact_dependency_error(error, span))?;
@@ -1274,7 +1274,7 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
                 row,
                 state_count,
                 &mut stack,
-                &mut execution,
+                &mut source_reads,
                 span,
             )?;
         } else {
@@ -1311,18 +1311,19 @@ fn issued_exact_assignment_rows(plan: &RefreshPlan) -> BTreeMap<usize, &Algebrai
         .collect()
 }
 
-/// Enqueue what executing one issued exact assignment reads: the value
-/// footprint of its expression prefix and the execution obligations (guards
-/// without a result included) of that same prefix, proven once per source.
-fn enqueue_exact_assignment_dependencies<A: RefreshProgramAccess + ?Sized>(
-    block: &A,
+struct AssignmentSourceReads<'a> {
+    values: solve::ScalarProgramYDependencyQueries<'a>,
+    execution: solve::ScalarProgramExecutionYDependency,
+}
+
+/// Enqueue the value reads and execution obligations of the exact assignment
+/// prefix. Multiple outputs use the same checked source inventories.
+fn enqueue_exact_assignment_dependencies<'a, A: RefreshProgramAccess + ?Sized>(
+    block: &'a A,
     row: &AlgebraicRefreshRow,
     state_count: usize,
     stack: &mut Vec<usize>,
-    execution: &mut BTreeMap<
-        solve::RefreshScalarProgramSource,
-        solve::ScalarProgramExecutionYDependency,
-    >,
+    source_reads: &mut BTreeMap<solve::RefreshScalarProgramSource, AssignmentSourceReads<'a>>,
     span: Option<rumoca_core::Span>,
 ) -> Result<(), EvalSolveError> {
     let (Some(program), Some(shape)) = (block.source_program(row.source()), row.assignment_shape())
@@ -1335,14 +1336,17 @@ fn enqueue_exact_assignment_dependencies<A: RefreshProgramAccess + ?Sized>(
     // The assignment reads exactly the footprint of its value registers over
     // its expression prefix; a prefix the program does not hold, or an
     // unbounded register, reads every input (fail closed).
-    let footprint = program.get(..shape.expr_eval_len()).and_then(|prefix| {
-        solve::ScalarProgramYDependency::new(prefix).footprint(shape.value_registers())
-    });
-    // A prefix whose execution the walk refuses reads every input as well.
-    let obligations = execution
+    let source = source_reads
         .entry(row.source())
-        .or_insert_with(|| solve::ScalarProgramExecutionYDependency::new(program))
-        .prefix(shape.expr_eval_len());
+        .or_insert_with(|| AssignmentSourceReads {
+            values: solve::ScalarProgramYDependencyQueries::new(program),
+            execution: solve::ScalarProgramExecutionYDependency::new(program),
+        });
+    let footprint = source
+        .values
+        .footprint_ranges(shape.expr_eval_len(), shape.value_register_ranges());
+    // A prefix whose execution the walk refuses reads every input as well.
+    let obligations = source.execution.prefix(shape.expr_eval_len());
     let reads: Box<dyn Iterator<Item = usize>> = match (&footprint, &obligations) {
         (Some(footprint), Some(obligations)) => {
             Box::new(footprint.iter().chain(obligations.iter()))

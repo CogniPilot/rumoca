@@ -77,7 +77,7 @@ memcpy(RMC_TYPED_OUTPUT(delta->values, {{ ctype(program.register_types[op.value]
 }
 {% elif op.operation == "fill" -%}
 {% if op.destination in program.print.converted_fills|default([]) -%}
-const int64_t fill_value{{ op.destination }}=r{{ op.value }}[0];
+const int64_t fill_value{{ op.destination }}=r{{ op.value }}[0]; (void)fill_value{{ op.destination }};
 {% elif packed -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=({{ ctype(ty, packed) }})r{{ op.value }}[0];
 {% else -%}

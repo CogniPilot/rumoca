@@ -97,6 +97,9 @@ pub struct TargetManifest {
     pub fmi_co_simulation_accuracy: Option<rumoca_ir_solve::fmi::CoSimulationAccuracy>,
     /// Final Solve IR construction profile; templates consume its issued plan.
     pub specialization: Option<rumoca_ir_solve::SolveTargetProfile>,
+    /// Enable checked packed literal-call plans in the Binary32 CUDA renderer.
+    #[serde(default)]
+    pub cuda_packed_calls: bool,
     /// The proven folds this host target forks onto threads (`[host_forks]`).
     pub host_forks: Option<rumoca_ir_solve::SolveHostForks>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -1464,6 +1467,15 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
         bail!(
             "device_arithmetic = \"nvptx-f32\" requires ir = \"solve\" and call_precision = \"f32\""
         );
+    }
+    if manifest.cuda_packed_calls
+        && (manifest.name.as_deref() != Some("cuda-ode")
+            || manifest.specialization.as_ref().is_none_or(|profile| {
+                profile.device_arithmetic() != rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
+                    && profile.tile_bytes() == 0
+            }))
+    {
+        bail!("cuda_packed_calls requires cuda-ode with nvptx-f32 arithmetic or a tile budget");
     }
     Ok(())
 }

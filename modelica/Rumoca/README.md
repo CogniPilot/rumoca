@@ -56,6 +56,7 @@ end Example;
 | `Optimization` | Constrained quadratic programs and gradient-based design search |
 | `Planning` | Path and trajectory planning algorithms |
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
+| `ReinforcementLearning` | Environment interfaces and policy training methods |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
 | `Simulation` | Entities, Components, Systems and Resources: a domain-neutral core and a robotics layer |
@@ -70,7 +71,12 @@ Each package documents its own classes.
 
 Apache-2.0; see [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE) at the repository root. The release zip carries both at its root.
 
-Contributing: [docs/modelica/CONTRIBUTING.md](../../docs/modelica/CONTRIBUTING.md).
+See the [Modelica library conventions](../../docs/dev-guide/src/contributing/modelica-library.md) for contributing.
+
+The Modelica tools' documentation browsers display the package and class
+reference from `Documentation(info=...)`. The
+[MultiBodyLie benchmarks](../../docs/dev-guide/src/tooling/multibodylie-dynamics.md)
+are in the Developer Guide.
 Originally developed as CogniPilot/modelica_models.
 
 ## Composing systems and worlds

@@ -5,7 +5,7 @@ use super::super::{
     domain_context::Context,
     fold_graph::{FoldNode, FoldRecipe},
 };
-use super::{ScalarWrite, scalar_write};
+use super::SingleIndexWrite;
 use rumoca_ir_dae as dae;
 use std::sync::Arc;
 
@@ -14,13 +14,14 @@ type WriteOwner<'dae> = (dae::FunctionFoldId<'dae>, u32, dae::ExprId<'dae>);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Invocation<'dae> {
     owner: WriteOwner<'dae>,
+    replacement: usize,
     activation: Activation,
     parent: Arc<Context>,
 }
 
 #[derive(Default, Debug)]
 pub(in crate::projection) struct DynamicIndexedWrites<'dae> {
-    writes: HashMap<WriteOwner<'dae>, Option<ScalarWrite<'dae>>>,
+    writes: HashMap<WriteOwner<'dae>, Option<SingleIndexWrite<'dae>>>,
     fragments: HashMap<Invocation<'dae>, FoldRecipe<'dae>>,
 }
 
@@ -42,7 +43,7 @@ impl<'dae> Projection<'_, 'dae> {
             .writes
             .entry(owner)
             .or_insert_with(|| {
-                let write = scalar_write(view, node)?;
+                let write = SingleIndexWrite::of(view, node)?;
                 let address = view.expression(write.address)?;
                 (address.variability() != dae::ExpressionVariability::Constant).then_some(write)
             });
@@ -54,12 +55,13 @@ impl<'dae> Projection<'_, 'dae> {
         if matches!(points, Ok(0)) {
             return Ok(true);
         }
-        // An unresolved scalar write reads the incoming cell first. Its
-        // replacement and address then read the same coordinates for every
-        // destination cell, in that order.
+        // An unresolved write reads the incoming cell first. Destinations
+        // that differ only on the indexed axis share their remaining reads.
         self.enqueue_fold(node.fold, node.carried, None, node.scalar)?;
+        let replacement = write.replacement(node.scalar);
         let key = Invocation {
             owner,
+            replacement,
             activation: self.activation,
             parent: Arc::clone(&node.parent),
         };
@@ -75,7 +77,7 @@ impl<'dae> Projection<'_, 'dae> {
         }
         let previous = capture.folds.begin_fragment();
         self.project_fold_points(domain, |projection| {
-            projection.expression(write.value, 0)?;
+            projection.expression(write.value, replacement)?;
             projection.expression(write.address, 0)
         })?;
         let capture = self.fold_summary_capture(function).unwrap();
