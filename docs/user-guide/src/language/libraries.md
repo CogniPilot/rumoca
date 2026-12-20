@@ -51,14 +51,20 @@ for every contributor without machine-specific configuration.
 
 ## Library-Backed Scenarios
 
-The MSL and CMM-backed scenarios live with the other batch runs under
+The library-backed scenarios live with the other batch runs under
 `examples/simulation/`, but they belong conceptually here because the main
 thing they demonstrate is package/source-root resolution.
 
-### KalmanFilterStepTest
+### KalmanFilter
+
+A constant-velocity target tracked from position measurements by a linear
+Kalman filter from `Rumoca.Estimation.LinearKalman`. The filter runs in a
+clocked partition: it predicts every 0.1 s and takes a position measurement
+every tenth step. The covariance trace grows with each predict and drops at
+each measurement, settling into a repeating sawtooth.
 
 ```modelica,interactive
-// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.kalman_filter_step_test.toml
+// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.kalman_filter.toml
 ```
 
 ### PIDMSL

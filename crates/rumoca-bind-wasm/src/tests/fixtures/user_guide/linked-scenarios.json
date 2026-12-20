@@ -8,7 +8,7 @@
   "examples/reinforcement_learning/cartpole/rumoca-scenario.toml",
   "examples/simulation/rumoca-scenario.aca01-guide.toml",
   "examples/simulation/rumoca-scenario.ball.toml",
-  "examples/simulation/rumoca-scenario.kalman_filter_step_test.toml",
+  "examples/simulation/rumoca-scenario.kalman_filter.toml",
   "examples/simulation/rumoca-scenario.neural_latent_oscillator.toml",
   "examples/simulation/rumoca-scenario.neural_ode_backprop.toml",
   "examples/simulation/rumoca-scenario.neural_ode_tensor.toml",

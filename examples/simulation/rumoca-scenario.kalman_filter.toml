@@ -1,0 +1,31 @@
+source_roots = ["../../modelica/Rumoca"]
+
+[rumoca]
+version = "1"
+task = "simulate"
+
+[model]
+file = "../models/KalmanFilter.mo"
+name = "KalmanFilter"
+
+[viewer]
+mode = "results_panel"
+
+[sim]
+solver = "auto"
+t_end = 10.0
+dt = 0.01
+
+[[plot.views]]
+id = "tracking"
+title = "Position: truth, measurements, estimate"
+type = "timeseries"
+x = "time"
+y = ["position", "measuredPosition", "estimatedPosition"]
+
+[[plot.views]]
+id = "covariance"
+title = "Covariance trace: grows between measurements, drops at each one"
+type = "timeseries"
+x = "time"
+y = ["covarianceTrace"]

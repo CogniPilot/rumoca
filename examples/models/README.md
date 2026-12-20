@@ -9,7 +9,7 @@ at the model it needs.
 - `Circuit.mo`: small package-style circuit model.
 - `GalecCounter.mo`: fixed-sample discrete model used by the GALEC/eFMI
   codegen example.
-- `KalmanFilterStepTest.mo`: MSL-backed Kalman filter step test.
+- `KalmanFilter.mo`: a constant-velocity target tracked by a linear Kalman filter (`Rumoca.Estimation.LinearKalman`) in a clocked partition.
 - `NeuralLatentOscillator.mo`: larger latent Neural ODE with learned decoder.
 - `NeuralODEBackprop.mo`: native backpropagation training demonstration.
 - `NeuralODETensor.mo`: tensor-shaped spiral Neural ODE with matrix-vector layers.

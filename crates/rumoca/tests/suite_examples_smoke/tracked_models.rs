@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use rumoca::{CompilationResult, Compiler};
-use rumoca_sim::{SimOptions, SimResult, SimSolverMode, SimulationSession, simulate_dae};
+use rumoca_sim::{SimOptions, SimResult, SimSolverMode, simulate_dae};
 use rumoca_solver::SimExecutionPolicy;
 
 #[derive(Copy, Clone)]
@@ -24,11 +24,7 @@ const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("Circuit.mo", "Circuit.Test", None),
     ("FmiTensorDecay.mo", "FmiTensorDecay", None),
     ("GalecCounter.mo", "GalecCounter", None),
-    (
-        "KalmanFilterStepTest.mo",
-        "KalmanFilterStepTest",
-        Some(DemoLibrary::Msl),
-    ),
+    ("KalmanFilter.mo", "KalmanFilter", Some(DemoLibrary::Rumoca)),
     ("NeuralLatentOscillator.mo", "NeuralLatentOscillator", None),
     ("NeuralODEBackprop.mo", "NeuralODEBackprop", None),
     ("NeuralODEBackprop.mo", "NeuralODEBackprop1k", None),
@@ -221,40 +217,107 @@ fn actual_local_switched_rlc_follows_the_independent_voltage_step_response() {
     });
 }
 
+/// The value a held output shows just after `time`.
+fn value_after(result: &SimResult, name: &str, time: f64) -> f64 {
+    let column = result
+        .names
+        .iter()
+        .position(|column| column == name)
+        .unwrap_or_else(|| panic!("actual trace must contain {name}: {:?}", result.names));
+    let row = result
+        .times
+        .iter()
+        .position(|&sample| sample >= time)
+        .unwrap_or_else(|| panic!("{name} has no sample at or after {time}"));
+    result.data[column][row]
+}
+
+/// One step of the example's filter covariance, computed independently: the
+/// constant-velocity predict, then, on a measurement step, the position update.
+fn kalman_covariance_step(p: [[f64; 2]; 2], measured: bool) -> [[f64; 2]; 2] {
+    let (dt, q, r) = (0.1, 0.05, 0.25);
+    let fp = [
+        [p[0][0] + dt * p[1][0], p[0][1] + dt * p[1][1]],
+        [p[1][0], p[1][1]],
+    ];
+    let mut predicted = [
+        [fp[0][0] + dt * fp[0][1], fp[0][1]],
+        [fp[1][0] + dt * fp[1][1], fp[1][1]],
+    ];
+    predicted[0][0] += q * dt.powi(3) / 3.0;
+    predicted[0][1] += q * dt.powi(2) / 2.0;
+    predicted[1][0] += q * dt.powi(2) / 2.0;
+    predicted[1][1] += q * dt;
+    if !measured {
+        return predicted;
+    }
+    let s = predicted[0][0] + r;
+    let gain = [predicted[0][0] / s, predicted[1][0] / s];
+    [
+        [
+            predicted[0][0] - gain[0] * s * gain[0],
+            predicted[0][1] - gain[0] * s * gain[1],
+        ],
+        [
+            predicted[1][0] - gain[1] * s * gain[0],
+            predicted[1][1] - gain[1] * s * gain[1],
+        ],
+    ]
+}
+
 #[test]
-fn actual_kalman_example_executes_its_authored_numeric_initialization_assertions() {
-    // The unchanged source asserts estimate/covariance against its independent
-    // 1x1 reference numbers at tolerance 1e-10 before the ODE starts.
-    let compiled = compile("KalmanFilterStepTest").unwrap_or_else(|error| panic!("{error}"));
-    for policy in [SimExecutionPolicy::Interpreter, SimExecutionPolicy::Auto] {
-        let options = SimOptions {
-            execution_policy: policy,
-            solver_mode: SimSolverMode::RkLike,
-            t_end: 0.1,
-            dt: Some(0.01),
-            rtol: 1e-9,
-            atol: 1e-9,
-            ..SimOptions::default()
-        };
-        let mut session = SimulationSession::new(&compiled.dae, options.clone())
-            .unwrap_or_else(|error| panic!("actual Kalman {policy:?} initializes: {error}"));
-        for sample in 0..=10 {
-            let time = f64::from(sample) / 100.0;
-            if sample != 0 {
-                session.advance_to(time).expect("actual Kalman advances");
-            }
-            let state = session.state().expect("actual Kalman exposes its state");
-            assert_eq!(state.time, time);
-            let actual = state.values["x"];
-            let bound = 20.0 * (options.atol + options.rtol * time.abs());
+fn actual_kalman_filter_covariance_grows_between_and_shrinks_at_measurements() {
+    // Step k (1-based) runs at tick time (k - 1) * 0.1 and measures when k is a
+    // multiple of 10. Each held value is read just after its tick.
+    let (result, _) = simulate("KalmanFilter", 30.05);
+    let trace_at = |step: u32| {
+        value_after(
+            &result,
+            "covarianceTrace",
+            f64::from(step - 1) / 10.0 + 0.05,
+        )
+    };
+    for step in 2..=100 {
+        let (before, after) = (trace_at(step - 1), trace_at(step));
+        if step % 10 == 0 {
             assert!(
-                actual.is_finite() && (actual - time).abs() <= bound,
-                "{policy:?} x({time})={actual}"
+                after < before,
+                "trace(P) must drop at measurement step {step}: {before} -> {after}"
             );
-            eprintln!(
-                "[tracked-example] Kalman policy={policy:?} sample={sample} receipt={:?}",
-                session.execution_receipt()
+        } else {
+            assert!(
+                after > before,
+                "trace(P) must grow at predict step {step}: {before} -> {after}"
             );
         }
+    }
+    // Every step matches the covariance recursion run independently from the
+    // model's initial covariance.
+    let mut covariance = [[4.0, 0.0], [0.0, 1.0]];
+    for step in 1..=300 {
+        covariance = kalman_covariance_step(covariance, step % 10 == 0);
+        let expected = covariance[0][0] + covariance[1][1];
+        let actual = trace_at(step);
+        assert!(
+            (actual - expected).abs() <= 1e-9 * expected,
+            "trace(P) at step {step}: {actual}, recursion {expected}"
+        );
+    }
+    // After 30 measurements it sits on the discrete Riccati recursion's
+    // periodic fixed point, at a measurement step.
+    for step in 301..=100_000 {
+        covariance = kalman_covariance_step(covariance, step % 10 == 0);
+    }
+    let steady = covariance[0][0] + covariance[1][1];
+    let actual = trace_at(300);
+    assert!(
+        (actual - steady).abs() <= 1e-6 * steady,
+        "steady trace(P) {actual}, Riccati {steady}"
+    );
+    for step in [280, 290, 300] {
+        let time = f64::from(step - 1) / 10.0 + 0.05;
+        let error = value_after(&result, "estimatedPosition", time)
+            - value_after(&result, "position", time);
+        assert!(error.abs() < 0.5, "estimate error {error} at step {step}");
     }
 }
