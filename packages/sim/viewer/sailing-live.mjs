@@ -833,6 +833,8 @@ async function run(saved=readReset(),carried){
   duckActuator.onchange=()=>{
     microduck?.setPositionServo(duckActuator.value==='position');
   };
+  const previewAgibot=url.searchParams.get('agibot')==='1';
+  const previewRollers=previewAgibot&&url.searchParams.get('microduck')!=='walk';
   for(const duck of localDucks.values())attachLocalDuck(duck);
   if(selectedRole==='microduck'){
     const [{playMicroduck},walk]=await Promise.all([import('./microduck-play.mjs'),openMicroduckWalk()]);
@@ -841,13 +843,37 @@ async function run(saved=readReset(),carried){
     if(!microduck){
       const duckInstanceLifetime=new AbortController();
       const duckSignal=AbortSignal.any([duckLifetime.signal,duckInstanceLifetime.signal]);
-      microduck=await playMicroduck(T,scene,islandWalk,walk,microduckGround,microduckFootstep,canStepMicroduck,duckSignal,null,false,duckActuator.value==='position');
+      microduck=await playMicroduck(T,scene,islandWalk,walk,microduckGround,microduckFootstep,canStepMicroduck,
+        duckSignal,null,previewRollers,!previewRollers&&duckActuator.value==='position');
       attachLocalDuck(microduck);
       localDucks.set(microduckId,microduck);
       localDuckLifetimes.set(microduckId,duckInstanceLifetime);
     }else {microduck.setController(null);duckActuator.value=microduck.positionServo?'position':'electrical';}
   }else if(localDucks.size)await openMicroduckWalk();
   else void boardwalk.catch(error=>console.warn('Island boardwalk unavailable',error));
+  let agibotPreview;
+  if(previewAgibot){
+    const status=document.createElement('output');
+    status.id='agibotPreviewStatus';
+    status.style.cssText='position:fixed;left:12px;bottom:12px;z-index:10;padding:6px 10px;background:#062332e8;color:white;border-radius:5px;pointer-events:none';
+    status.textContent='Loading the AgiBot preview';
+    document.body.append(status);
+    cleanup(()=>status.remove());
+    void Promise.all([import('./agibot-preview.mjs'),openMicroduckWalk()]).then(async ([{openAgibotPreview},walk])=>{
+      const x=islandWalk.x+.7,y=islandWalk.y+.25;
+      agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
+        wristCameras:url.searchParams.get('agibotWristCameras')==='1',
+      });
+      const cameraOptions=$('cameraDepth');
+      const option=new Option('AgiBot and MicroDuck','agibot');
+      cameraOptions.add(option);
+      cameraOptions.value='agibot';
+      cleanup(()=>option.remove());
+      status.textContent=agibotPreview.source;
+    }).catch(error=>{
+      if(!signal.aborted)status.textContent=error.message;
+    });
+  }
   cleanup(()=>{if(!preserveCruiser)audio.dispose();});
   let lastCountdown=null,raceTick=0,lastReportedFinish=0,appliedCourseFrame,raceDefinition,courseKey='';
   const coursePlant=world??race;
@@ -2076,7 +2102,7 @@ async function run(saved=readReset(),carried){
   let running=true,manual=true;
   microduck?.startClock();
   const defaultDistance=motor?11.5:cat?14:5.7;
-  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
+  const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
   const cameraOrbits=new Map(),cameraZoom=new Map(),cameraPan=new Map();
   const vehicleViews=new Set(['deck','line','keel']);
   function orbitKey(view){
@@ -6460,6 +6486,12 @@ async function run(saved=readReset(),carried){
       const fov=skipperView?60:viewMode==='motorCabin'?75:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52;
       if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
       camera.up.set(0,0,1);
+      agibotPreview?.draw(running?frameSeconds:0);
+      if(viewMode==='agibot'&&agibotPreview){
+        orbitCenter.copy(agibotPreview.group.position);
+        orbitCenter.x-=.35;
+        orbitCenter.z+=.8;
+      }
       if(skipperView){
         const orientation=boat.group.quaternion;
         const horizontalLook=Math.cos(skipper.pitch);

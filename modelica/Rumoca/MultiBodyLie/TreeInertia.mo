@@ -289,4 +289,21 @@ public
     (lower,inverseDiagonal,ok) := factor(packed,start,column);
     solution := if ok then solveFactored(lower,rhs,inverseDiagonal,start,column) else zeros(size(rhs,1));
   end solve;
+
+  partial function SolveChecked "Packed ancestry solve with an asserted pivot check"
+    input Real packed[:];
+    input Real rhs[:];
+    input Integer start[size(rhs,1)+1];
+    input Integer column[size(packed,1)];
+    output Real solution[size(rhs,1)];
+  end SolveChecked;
+
+  function solveChecked "Solve one generalized effort after checking the inertia pivots"
+    extends SolveChecked;
+  protected
+    Boolean accepted;
+  algorithm
+    (solution,accepted) := solve(packed,rhs,start,column);
+    assert(accepted,"Tree inertia factorization failed");
+  end solveChecked;
 end TreeInertia;

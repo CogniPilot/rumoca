@@ -1,5 +1,6 @@
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 import {attachSkates,setMicroduckPose} from './microduck-skates.mjs';
+import {attachLinkVisual,createMultibodyRig} from './multibody-visuals.mjs';
 
 const assets=new URL('./microduck/',import.meta.url);
 const names=['trunk_base','yaw2roll','hip_l','upper_leg_left','leg','ankle_left','neck','neck_pitch',
@@ -40,39 +41,31 @@ async function loadResources(){
 export async function loadMicroduckModel(T){
   resources??=loadResources().catch(error=>{resources=null;throw error;});
   const {xml,geometries,meshes}=await resources;
-  const group=new T.Group(),matrix=new T.Matrix4();
+  const {group,bodies}=createMultibodyRig(T,'MicroDuck',names),matrix=new T.Matrix4();
   const jawMeshes=[];
-  group.name='MicroDuck';
   const materials=new Map([...xml.querySelectorAll('asset > material')].map(material=>{
     const [r,g,b]=vector(material,'rgba',[.6,.65,.55,1]);
     return [material.getAttribute('name'),new T.MeshStandardMaterial({color:new T.Color(r,g,b),roughness:.67})];
   }));
   const fallback=new T.MeshStandardMaterial({color:0x9da8a8});
-  const bodies=names.map(name=>{
+  bodies.forEach(part=>{
+    const {name}=part;
     const body=xml.querySelector('body[name="'+name+'"]');
     if(!body)throw Error('Missing MicroDuck body '+name);
-    const part=new T.Group();
-    part.name=name;
-    group.add(part);
     for(const entry of body.children){
       if(entry.tagName!=='geom'||entry.getAttribute('class')!=='visual')continue;
       const definition=meshes.get(entry.getAttribute('mesh'));
       if(!definition)continue;
       const geometry=geometries.get(definition.file)??geometries.get(definition.file.replace(/\.[^.]+$/,''));
       if(!geometry)throw Error('Missing MicroDuck mesh '+definition.file);
-      const mesh=new T.Mesh(geometry,materials.get(entry.getAttribute('material'))??fallback);
-      mesh.name=definition.file;
-      mesh.scale.fromArray(definition.scale);
-      mesh.position.fromArray(vector(entry,'pos',[0,0,0]));
-      const [w,x,y,z]=vector(entry,'quat',[1,0,0,0]);
-      mesh.quaternion.set(x,y,z,w).normalize();
-      part.add(mesh);
+      const mesh=attachLinkVisual(T,part,geometry,materials.get(entry.getAttribute('material'))??fallback,{
+        mesh:definition.file,scale:definition.scale,position:vector(entry,'pos',[0,0,0]),quaternion:vector(entry,'quat',[1,0,0,0]),
+      });
       if(definition.file==='jaw.stl'||definition.file==='jaw_soft.stl'){
         jawMeshes.push(mesh);
         mesh.userData.rigidJaw=definition.file==='jaw.stl';
       }
     }
-    return part;
   });
   let jawPivot,jawAxis,jawSign;
   if(jawMeshes.length){
