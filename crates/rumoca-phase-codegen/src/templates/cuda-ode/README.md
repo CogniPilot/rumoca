@@ -82,6 +82,16 @@ and integration (including event location and stopping at time events).
   `__device__` functions. A failed error-level assertion inside one fails
   the call, which makes that lane's results NaN as a domain error does; the
   lane does not locate it as an event.
+- Typed workspace: the typed functions keep their arrays in device memory,
+  not on the thread's stack, so a large owner (an LU solve over an
+  influence matrix) still launches. Each lane takes
+  `<MODEL>_TYPED_WORKSPACE_BYTES` bytes; the host allocates one block for
+  all lanes and passes its base to `<model>_typed_workspace_attach` once,
+  before any other kernel. Within the typed functions, array copies move
+  aligned 8-byte words.
+- Floating-point contraction: nvcc fuses a multiply and an add into one FMA
+  by default, which rounds once where the C printers round twice. Build with
+  `--fmad=false` for results bit-identical to `c-ode`.
 - Code size: the device build of the shared kernel keeps every function
   that many entries reach out of line (`__noinline__`): its program
   dispatchers, split into groups of consecutive programs; its runs of whole

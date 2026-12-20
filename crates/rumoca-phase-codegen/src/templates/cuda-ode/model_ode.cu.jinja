@@ -265,13 +265,57 @@ typedef unsigned long long uint64_t;
 {%- set lane_functions = solve_blocks.lanes.functions %}
 {%- set has_functions = lane_functions.table.owners | length > 0 %}
 {{ real_extremum_prelude("cuda", has_functions or kernel_unit) }}
+// The lane of the calling thread. Override with -D for another launch shape.
+#ifndef RUMOCA_LANE_INDEX
+#define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
+#endif
 {%- if has_functions %}
 // Typed pure functions the lane programs call (bodies with data-dependent
-// loops, which cannot be inlined into the scalar rows).
+// loops, which cannot be inlined into the scalar rows). Their arrays live in
+// the lanes' typed workspace: allocate {{ (model_name | default("model") | sanitize) | upper }}_TYPED_WORKSPACE_BYTES bytes per
+// lane in device memory and pass the base to
+// `{{ model_name | default("model") | sanitize }}_typed_workspace_attach` once, before any other kernel.
 // The shared projection kernel below carries its own bit-cast helper.
+// A device `memcpy` of unknown length copies byte by byte; the typed
+// functions copy whole arrays of 8-byte cells, so within them a copy moves
+// the widest word both pointers and the length are aligned to. The words may
+// alias the cells' own types (`may_alias`), so an optimizer keeps the copy
+// ordered before the typed reads that follow it.
+#if defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__)
+typedef unsigned long long __attribute__((__may_alias__)) rumoca_lane_word8;
+typedef unsigned int __attribute__((__may_alias__)) rumoca_lane_word4;
+#else
+typedef unsigned char rumoca_lane_word8;
+typedef unsigned char rumoca_lane_word4;
+#endif
+__device__ static inline void *rumoca_lane_memcpy(void *destination, const void *source, size_t bytes)
+{
+    const uintptr_t aligned = (uintptr_t)destination | (uintptr_t)source | (uintptr_t)bytes;
+    if (sizeof(rumoca_lane_word8) == 8 && (aligned & 7u) == 0) {
+        rumoca_lane_word8 *d = (rumoca_lane_word8 *)destination;
+        const rumoca_lane_word8 *s = (const rumoca_lane_word8 *)source;
+        for (size_t k = 0; k < bytes / 8; ++k) d[k] = s[k];
+    } else if (sizeof(rumoca_lane_word4) == 4 && (aligned & 3u) == 0) {
+        rumoca_lane_word4 *d = (rumoca_lane_word4 *)destination;
+        const rumoca_lane_word4 *s = (const rumoca_lane_word4 *)source;
+        for (size_t k = 0; k < bytes / 4; ++k) d[k] = s[k];
+    } else {
+        unsigned char *d = (unsigned char *)destination;
+        const unsigned char *s = (const unsigned char *)source;
+        for (size_t k = 0; k < bytes; ++k) d[k] = s[k];
+    }
+    return destination;
+}
 #define rumoca_real64 rumoca_lane_real64
-{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_") }}
+#define memcpy rumoca_lane_memcpy
+{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_", lane_functions.workspace) }}
+#undef memcpy
 #undef rumoca_real64
+#define {{ (model_name | default("model") | sanitize) | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_functions.workspace.cells * lane_functions.workspace.cell_bytes }})
+extern "C" __global__ void {{ model_name | default("model") | sanitize }}_typed_workspace_attach(void *base)
+{
+    {{ model_name | default("model") | sanitize }}_pure_typed_workspace = (unsigned char *)base;
+}
 {%- endif %}
 {%- set name = model_name | default("model") | sanitize %}
 {%- set NAME = name | upper %}
@@ -379,10 +423,6 @@ extern "C" size_t {{ name }}_lane_report(const void *status, void (*sink)(void *
 }
 #endif
 {%- endif %}
-// The lane of the calling thread. Override with -D for another launch shape.
-#ifndef RUMOCA_LANE_INDEX
-#define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
-#endif
 __device__ ModelInstance *{{ name }}_lane_instances;
 
 // Attach the lane instances (host-allocated device memory) and start each
