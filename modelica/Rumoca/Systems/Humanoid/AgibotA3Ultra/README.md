@@ -46,6 +46,7 @@ construction for AgiBot and MicroDuck.
 With the pinned Ocean inputs on disk, run
 `node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA` and open
 the URL printed by the server. Place the vendor checkout at `PREVIEW_DATA/vendor`.
+Add `agibotWristCameras=1` to the URL to show the vendor's optional hand-camera meshes.
 
 ## Assets
 

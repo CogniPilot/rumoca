@@ -787,4 +787,3 @@ static __device__ void trial_integrate_quaternion(float next[4],const float q[4]
 }
 
 #endif
-
