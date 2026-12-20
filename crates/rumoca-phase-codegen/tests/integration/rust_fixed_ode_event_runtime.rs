@@ -14,7 +14,7 @@ fn event_runtime() -> &'static str {
 /// because the generated module may be a crate root.
 #[test]
 fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
-    let shared = include_str!("../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
+    let shared = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
     let start = shared
         .find("/// Which end of a bracket")
         .expect("bracket.rs opens its items with BracketEnd");

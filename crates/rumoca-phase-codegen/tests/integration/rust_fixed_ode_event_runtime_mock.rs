@@ -138,7 +138,7 @@ mod model {
     const NEIGHBOR_OFFSET: &[usize] = &[0, 1];
     const NEIGHBOR: &[usize] = &[0];
 
-    include!("../src/templates/rust-fixed-ode/events.rs");
+    include!("../../src/templates/rust-fixed-ode/events.rs");
 }
 
 use model::{EventLocation, EventSettings, Method, Simulator};

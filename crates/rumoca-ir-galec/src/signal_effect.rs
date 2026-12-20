@@ -33,7 +33,7 @@
 //! way to obtain one.
 //!
 //! The classification is a claim about *emitted C*, which no Rust type can
-//! constrain. `crates/rumoca-phase-codegen/tests/galec_c_error_signal.rs` is the
+//! constrain. `crates/rumoca-phase-codegen/tests/integration/galec_c_error_signal.rs` is the
 //! other half: it renders the C error-signal surface and asserts the three
 //! resets, the `|=`-with-constant shape of every other write, and the absence of
 //! any read. A kernel added with a non-idempotent write fails that test.

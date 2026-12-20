@@ -311,7 +311,7 @@ with:
 
 ```bash
 cargo check -p rumoca-phase-parse
-cargo test -p rumoca-phase-parse --test recovery_corpus --quiet
+cargo test -p rumoca-phase-parse --test integration recovery_corpus --quiet
 cargo check -p rumoca-phase-parse-galec
 cargo test -p rumoca-phase-parse-galec --quiet
 git diff -- crates/rumoca-phase-parse/src/generated

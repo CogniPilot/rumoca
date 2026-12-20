@@ -209,5 +209,5 @@ trusted-computing-base rules exist to prevent.
 Adding the variant needs, at minimum: the proof-assistant version pinned in the
 build manifest, a reproducible proof CI job with a bounded runtime (SPEC_0037
 promotion criterion "Proof CI bounded"), and a new invariant in
-`tests/formal_statement_invariants.rs` requiring a `MachineChecked` row to name
+`rumoca-contracts` `tests/integration/formal_statement_invariants.rs` requiring a `MachineChecked` row to name
 its theorem and its revision.

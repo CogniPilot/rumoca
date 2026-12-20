@@ -58,7 +58,7 @@
 //! - `sanitize` - Replace dots with underscores: `{{ name | sanitize }}`
 //! - Standard minijinja filters (length, upper, lower, etc.)
 
-// The template tests share tests/support with the integration tests, which
+// The template tests share tests/integration/support with the integration tests, which
 // name this crate by its external path.
 #[cfg(test)]
 extern crate self as rumoca_phase_codegen;
