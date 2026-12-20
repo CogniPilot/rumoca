@@ -774,41 +774,75 @@ fn when_equation_owner_groups(
 ) -> Result<Option<Vec<HashSet<DiscreteTargetKey>>>, ToDaeError> {
     let mut groups = Vec::new();
     for equation in chain.branches().flat_map(|branch| &branch.equations) {
-        let group = match equation {
-            flat::WhenEquation::Assign { target, .. }
-                if whole_primitive_declaration(flat, target) =>
-            {
-                HashSet::from([DiscreteTargetKey::Whole(flat.variables[target].instance_id)])
-            }
-            flat::WhenEquation::AssignElement {
-                target,
-                subscripts,
-                span,
-                ..
-            } => {
-                let Some(selected) =
-                    when_elements::selected_target(flat, target, subscripts, *span)
-                        .ok()
-                        .filter(|selected| whole_primitive_declaration(flat, &selected.name))
-                else {
-                    return Ok(None);
-                };
-                HashSet::from([selected.key()])
-            }
-            flat::WhenEquation::FunctionCallOutputs { outputs, span, .. } => {
-                when_function_call_plan(flat, calls, outputs, *span)?
-                    .receiver_targets()
-                    .map(|name| DiscreteTargetKey::Whole(flat.variables[name].instance_id))
-                    .collect()
-            }
-            flat::WhenEquation::Reinit { .. }
-            | flat::WhenEquation::Assert { .. }
-            | flat::WhenEquation::Terminate { .. } => continue,
-            _ => return Ok(None),
-        };
-        merge_when_owner_group(&mut groups, group);
+        let mut group = HashSet::new();
+        if !collect_when_owner_group(flat, calls, equation, &mut group)? {
+            return Ok(None);
+        }
+        if !group.is_empty() {
+            merge_when_owner_group(&mut groups, group);
+        }
     }
     Ok(Some(groups))
+}
+
+/// Adds the targets `equation` assigns to `group`. False when one of them is
+/// not a whole primitive declaration or a selected element of one.
+///
+/// An if-equation's targets are one group: its conditions choose their
+/// values together, so they are guards of that group's owner alone, and a
+/// condition may read a target the clause assigns outside the if-equation.
+fn collect_when_owner_group(
+    flat: &flat::Model,
+    calls: &HashMap<WhenFunctionCallKey, ModelEventFunctionCallPlan>,
+    equation: &flat::WhenEquation,
+    group: &mut HashSet<DiscreteTargetKey>,
+) -> Result<bool, ToDaeError> {
+    match equation {
+        flat::WhenEquation::Assign { target, .. } if whole_primitive_declaration(flat, target) => {
+            group.insert(DiscreteTargetKey::Whole(flat.variables[target].instance_id));
+        }
+        flat::WhenEquation::AssignElement {
+            target,
+            subscripts,
+            span,
+            ..
+        } => {
+            let Some(selected) = when_elements::selected_target(flat, target, subscripts, *span)
+                .ok()
+                .filter(|selected| whole_primitive_declaration(flat, &selected.name))
+            else {
+                return Ok(false);
+            };
+            group.insert(selected.key());
+        }
+        flat::WhenEquation::FunctionCallOutputs { outputs, span, .. } => {
+            group.extend(
+                when_function_call_plan(flat, calls, outputs, *span)?
+                    .receiver_targets()
+                    .map(|name| DiscreteTargetKey::Whole(flat.variables[name].instance_id)),
+            );
+        }
+        flat::WhenEquation::Conditional {
+            branches,
+            else_branch,
+            ..
+        } => {
+            let nested = branches
+                .iter()
+                .flat_map(|(_, equations)| equations)
+                .chain(else_branch.iter().flatten());
+            for equation in nested {
+                if !collect_when_owner_group(flat, calls, equation, group)? {
+                    return Ok(false);
+                }
+            }
+        }
+        flat::WhenEquation::Reinit { .. }
+        | flat::WhenEquation::Assert { .. }
+        | flat::WhenEquation::Terminate { .. } => {}
+        flat::WhenEquation::Assign { .. } => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn merge_when_owner_group(
@@ -851,6 +885,9 @@ fn whole_primitive_declaration(flat: &flat::Model, name: &VarName) -> bool {
     true
 }
 
+/// An element assignment, its value, and the conditions enclosing it.
+type ElementSelection<'a> = (SelectedWhenTarget, &'a Expression, Vec<&'a Expression>);
+
 fn collect_element_when_targets(
     flat: &flat::Model,
     chain: &flat::WhenChain,
@@ -858,14 +895,23 @@ fn collect_element_when_targets(
 ) -> Result<Vec<SourceTarget>, ToDaeError> {
     let mut selections = Vec::new();
     for branch in chain.branches() {
-        collect_element_targets(flat, &branch.equations, roles, &mut selections)?;
+        collect_element_targets(
+            flat,
+            &branch.equations,
+            roles,
+            &mut Vec::new(),
+            &mut selections,
+        )?;
     }
     let control = when_control_dependencies(flat, chain, roles);
     let mut targets: Vec<SourceTarget> = Vec::new();
-    for (selection, value) in selections {
+    for (selection, value, conditions) in selections {
         let key = selection.key();
         let mut dependencies = current_discrete_dependencies(flat, value, roles);
         dependencies.extend(control.iter().cloned());
+        for condition in conditions {
+            collect_current_discrete_dependencies(flat, condition, roles, &mut dependencies);
+        }
         if let Some(previous) = targets.iter_mut().find(|target| target.key(flat) == key) {
             previous.dependencies.extend(dependencies);
         } else {
@@ -881,11 +927,14 @@ fn collect_element_when_targets(
     Ok(targets)
 }
 
+/// Each element assignment of `equations`, with its value and the conditions
+/// of the if-equations that enclose it.
 fn collect_element_targets<'a>(
     flat: &flat::Model,
     equations: &'a [flat::WhenEquation],
     roles: &HashMap<VarName, PlannedRole>,
-    selections: &mut Vec<(SelectedWhenTarget, &'a Expression)>,
+    conditions: &mut Vec<&'a Expression>,
+    selections: &mut Vec<ElementSelection<'a>>,
 ) -> Result<(), ToDaeError> {
     for equation in equations {
         match equation {
@@ -898,7 +947,7 @@ fn collect_element_targets<'a>(
             } => {
                 let selected = when_elements::selected_target(flat, target, subscripts, *span)?;
                 if matches!(roles.get(&selected.name), Some(PlannedRole::DiscreteValue)) {
-                    selections.push((selected, value));
+                    selections.push((selected, value, conditions.clone()));
                 }
             }
             flat::WhenEquation::Conditional {
@@ -906,12 +955,15 @@ fn collect_element_targets<'a>(
                 else_branch,
                 ..
             } => {
+                let enclosing = conditions.len();
+                conditions.extend(branches.iter().map(|(condition, _)| condition));
                 for (_, equations) in branches {
-                    collect_element_targets(flat, equations, roles, selections)?;
+                    collect_element_targets(flat, equations, roles, conditions, selections)?;
                 }
                 if let Some(equations) = else_branch {
-                    collect_element_targets(flat, equations, roles, selections)?;
+                    collect_element_targets(flat, equations, roles, conditions, selections)?;
                 }
+                conditions.truncate(enclosing);
             }
             _ => {}
         }
@@ -1579,6 +1631,9 @@ fn claim_when_equation_target(
     ))
 }
 
+/// The current values a `when` chain's own conditions read: every target the
+/// chain assigns is ordered after them. A condition of an if-equation inside
+/// the chain orders only the targets that if-equation assigns.
 fn when_control_dependencies(
     flat: &flat::Model,
     chain: &flat::WhenChain,
@@ -1587,33 +1642,8 @@ fn when_control_dependencies(
     let mut dependencies = HashSet::new();
     for branch in chain.branches() {
         collect_current_discrete_dependencies(flat, &branch.condition, roles, &mut dependencies);
-        collect_when_control_dependencies(flat, &branch.equations, roles, &mut dependencies);
     }
     dependencies
-}
-
-fn collect_when_control_dependencies(
-    flat: &flat::Model,
-    equations: &[flat::WhenEquation],
-    roles: &HashMap<VarName, PlannedRole>,
-    dependencies: &mut HashSet<DiscreteTargetKey>,
-) {
-    for equation in equations {
-        if let flat::WhenEquation::Conditional {
-            branches,
-            else_branch,
-            ..
-        } = equation
-        {
-            for (condition, equations) in branches {
-                collect_current_discrete_dependencies(flat, condition, roles, dependencies);
-                collect_when_control_dependencies(flat, equations, roles, dependencies);
-            }
-            if let Some(else_branch) = else_branch {
-                collect_when_control_dependencies(flat, else_branch, roles, dependencies);
-            }
-        }
-    }
 }
 
 fn collect_when_target_dependencies(
@@ -1636,6 +1666,18 @@ fn collect_when_target_dependencies(
         )?);
     }
     Ok(first_action)
+}
+
+/// The current values the conditions of an if-equation's `branches` read.
+fn collect_if_condition_dependencies(
+    flat: &flat::Model,
+    branches: &[(Expression, Vec<flat::WhenEquation>)],
+    roles: &HashMap<VarName, PlannedRole>,
+    dependencies: &mut HashSet<DiscreteTargetKey>,
+) {
+    for (condition, _) in branches {
+        collect_current_discrete_dependencies(flat, condition, roles, dependencies);
+    }
 }
 
 fn collect_when_equation_target_dependencies(
@@ -1683,6 +1725,9 @@ fn collect_when_equation_target_dependencies(
                         roles,
                         dependencies,
                     )?);
+                }
+                if nested.is_some() {
+                    collect_if_condition_dependencies(flat, branches, roles, dependencies);
                 }
                 nested
             }
