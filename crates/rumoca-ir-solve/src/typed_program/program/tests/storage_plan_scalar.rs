@@ -7,6 +7,7 @@ enum Reader {
     Store,
     Aggregate,
     Branch,
+    Capture,
     Finite,
 }
 
@@ -54,6 +55,17 @@ fn program(reader: Reader) -> TypedProgram {
                     |_, _, _| Ok(()),
                 )?;
             }
+            Reader::Capture => {
+                let condition = b.constant(SolveValue::boolean(true), span(6))?;
+                b.conditional(
+                    condition,
+                    &[temporary],
+                    vec![],
+                    span(7),
+                    |_, _, _| Ok(()),
+                    |_, _, _| Ok(()),
+                )?;
+            }
             Reader::Finite => b.check_finite(temporary, SolveFiniteCheck::Derivative, span(6))?,
             Reader::Scalar => {}
         }
@@ -92,18 +104,75 @@ fn a_nonlast_store_or_aggregate_reader_requires_a_home() {
 }
 
 #[test]
-fn a_definition_live_across_a_branch_keeps_its_frame() {
+fn a_definition_live_across_a_branch_that_does_not_read_it_stays_a_value() {
     let p = program(Reader::Branch);
     assert!(matches!(
         p.operations()[3].operation(),
         SolveOperation::Conditional { .. }
     ));
     assert!(p.register_last_reads()[1].unwrap() > 3);
+    assert!(matches!(
+        p.storage_plan().aliases().registers()[1],
+        SolveRegisterHome::Scalar { .. }
+    ));
+    assert_eq!(p.storage_plan().cells().offsets()[1], None);
+}
+
+#[test]
+fn a_definition_a_branch_captures_keeps_its_frame() {
+    let p = program(Reader::Capture);
     assert_eq!(
         p.storage_plan().aliases().registers()[1],
         SolveRegisterHome::Own
     );
     assert!(p.storage_plan().cells().offsets()[1].is_some());
+}
+
+/// `y = x; y[i] = exp(x[i]) * 2`: the element read and every value up to the
+/// element written are values; the loaded index reads its input slot.
+#[test]
+fn element_indices_reads_and_written_values_stay_values() {
+    let vector = SolveValueType::tensor(SolveScalarType::real(profile()), vec![4]).unwrap();
+    let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
+    let p = TypedProgram::construct(profile(), |b| {
+        let input = b.declare_slot(
+            vector.clone(),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let at = b.declare_slot(
+            integer,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(2),
+        )?;
+        let output = b.declare_slot(
+            vector,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            span(3),
+        )?;
+        let x = b.load(input, span(4))?;
+        let i = b.load(at, span(5))?;
+        let element = b.project_element_dynamic(x, &[i], span(6))?;
+        let grown = b.unary(SolveUnaryOperator::Exp, element, span(7))?;
+        let two = b.constant(SolveValue::real(profile(), 2.0), span(8))?;
+        let doubled = b.binary(SolveBinaryOperator::Multiply, grown, two, span(9))?;
+        let updated = b.update_element(x, doubled, &[i], span(10))?;
+        b.store(output, updated, span(11))
+    })
+    .unwrap();
+    let homes = p.storage_plan().aliases().registers();
+    assert!(matches!(homes[1], SolveRegisterHome::InputSlot { .. }));
+    for (register, home) in homes.iter().enumerate().take(6).skip(2) {
+        assert!(
+            matches!(home, SolveRegisterHome::Scalar { .. }),
+            "register {register} is {home:?}"
+        );
+    }
+    assert!(!matches!(homes[0], SolveRegisterHome::Scalar { .. }));
+    assert!(!matches!(homes[6], SolveRegisterHome::Scalar { .. }));
 }
 
 #[test]
