@@ -147,7 +147,7 @@ impl SolvePureCallTable {
     }
 
     /// The first device-arithmetic operation that `device` does not admit
-    /// (SPEC_0057): such an operation runs only under the NVIDIA device
+    /// (SPEC_0048 TRP-043): such an operation runs only under the NVIDIA device
     /// arithmetic, with Binary32 calls.
     #[must_use]
     pub fn first_unadmitted_ptx_arithmetic(

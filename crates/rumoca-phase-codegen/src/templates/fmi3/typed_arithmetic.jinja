@@ -197,7 +197,7 @@ if(!present{{ x.source }})return 1;
 {% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
 {% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
 {%- endmacro -%}
-{#- A cataloged native body (SPEC_0057): fused multiply-add, or one NVIDIA
+{#- A cataloged native body (SPEC_0049 Native): fused multiply-add, or one NVIDIA
     Binary32 instruction sequence, which the target admitted with its
     device arithmetic before printing. -#}
 {%- macro native_operation(op, program) -%}

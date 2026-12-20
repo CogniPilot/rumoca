@@ -90,7 +90,7 @@ pub(super) fn validate(
         }
     }
     // A device-arithmetic operation runs only under the arithmetic the target
-    // selects for it (SPEC_0057); the lane printer has a form for each.
+    // selects for it (SPEC_0048 TRP-043); the lane printer has a form for each.
     let device = manifest.specialization.as_ref().map_or(
         rumoca_ir_solve::SolveDeviceArithmetic::Portable,
         |profile| profile.device_arithmetic(),
