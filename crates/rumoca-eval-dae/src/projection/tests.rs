@@ -6,6 +6,7 @@ mod floor_projection;
 pub(super) mod fold_context;
 mod fold_external;
 mod indexed_write_fold;
+mod integer_builtins;
 mod integer_calls;
 mod linear_solve;
 mod literal_update_sweeps;
