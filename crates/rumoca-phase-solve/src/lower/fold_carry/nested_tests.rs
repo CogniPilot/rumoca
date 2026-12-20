@@ -260,11 +260,13 @@ fn an_inner_capture_of_the_carry_refuses_the_link() {
     );
 }
 
-/// An inner fold inside a branch of the outer transition is not a link: the
-/// stored value comes from the conditional, so the carry stays staged.
-#[test]
-fn an_inner_fold_inside_a_branch_is_not_a_link() {
-    let program = TypedProgram::construct(profile(), |builder| {
+/// `for … loop if flag then <inner fold over v> end if; end for`: the
+/// transition's store reads a conditional whose true arm keeps the carry
+/// through an inner fold seeded from it and whose `otherwise` arm returns it
+/// unchanged. `rebound_otherwise` makes `otherwise` return the other capture
+/// instead, a second copy of the carry that is not the carry's storage.
+fn branch(rebound_otherwise: bool) -> TypedProgram {
+    TypedProgram::construct(profile(), |builder| {
         let input = builder.declare_slot(
             vector8(),
             SolveStorageClass::Input,
@@ -284,18 +286,20 @@ fn an_inner_fold_inside_a_branch_is_not_a_link() {
             span(2),
         )?;
         let seed = builder.load(input, span(3))?;
+        let other = builder.load(input, span(6))?;
         let flag = builder.load(flag, span(4))?;
         let carried = builder.fold(
             domain(0, 3),
             &[seed],
-            &[flag],
+            &[flag, other],
             span(5),
             |region, carried, captured, _, outputs| {
                 let old = region.load(carried[0], span(10))?;
                 let flag = region.load(captured[0], span(11))?;
+                let other = region.load(captured[1], span(18))?;
                 let chosen = region.conditional(
                     flag,
-                    &[old],
+                    &[old, other],
                     vec![vector8()],
                     span(12),
                     |branch, inputs, outputs| {
@@ -304,8 +308,8 @@ fn an_inner_fold_inside_a_branch_is_not_a_link() {
                         branch.store(outputs[0], next, span(14))
                     },
                     |branch, inputs, outputs| {
-                        let old = branch.load(inputs[0], span(15))?;
-                        branch.store(outputs[0], old, span(16))
+                        let kept = branch.load(inputs[usize::from(rebound_otherwise)], span(15))?;
+                        branch.store(outputs[0], kept, span(16))
                     },
                 )?;
                 region.store(outputs[0], chosen[0], span(17))
@@ -314,6 +318,30 @@ fn an_inner_fold_inside_a_branch_is_not_a_link() {
         retain(builder);
         builder.store(output, carried[0], span(50))
     })
-    .unwrap();
-    assert_eq!(outer_home(&program), None);
+    .unwrap()
+}
+
+/// A conditional whose arms both keep the carry is a link: its result is
+/// the one register homed in the transition, and the issued home names its
+/// arms, the true arm's inner fold as a chain and `otherwise` as unchanged.
+#[test]
+fn a_conditional_whose_arms_keep_the_carry_is_issued_as_a_link() {
+    let program = branch(false);
+    let fold = fold_operation(&program);
+    let homes = program.operations()[fold].fold_homes().unwrap();
+    let home = homes[0].as_ref().unwrap();
+    assert_eq!(home.registers().len(), 1);
+    let [arms] = home.arms() else {
+        panic!("one conditional link: {home:?}");
+    };
+    let [yes, no] = arms.arms();
+    assert!(matches!(yes, SolveArmHome::Chain(chain) if chain.registers().len() == 1));
+    assert!(matches!(no, SolveArmHome::Unchanged));
+}
+
+/// An arm that returns another capture than the carry's leaves the carry
+/// staged: no arm may hand back storage the transition does not own.
+#[test]
+fn an_arm_returning_another_capture_is_not_a_link() {
+    assert_eq!(outer_home(&branch(true)), None);
 }

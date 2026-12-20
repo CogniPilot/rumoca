@@ -296,6 +296,7 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
     mark_fold_in_place(program);
     mark_prepared_same_as(program);
     mark_fold_seeded(program);
+    mark_fold_arms(program);
     mark_fold_binder_local(program);
 }
 
@@ -326,31 +327,98 @@ fn mark_fold_seeded(program: &mut serde_json::Map<String, serde_json::Value>) {
         else {
             continue;
         };
-        for pair in table {
-            let (Some(index), Some(carry)) = (
-                pair[0]
-                    .as_u64()
-                    .and_then(|value| usize::try_from(value).ok()),
-                pair[1]
-                    .as_u64()
-                    .and_then(|value| usize::try_from(value).ok()),
-            ) else {
-                continue;
-            };
-            let Some(fold) = inner.get_mut(index) else {
-                continue;
-            };
-            let carries = fold["operation"]["destinations"]
-                .as_array()
-                .map_or(0, Vec::len);
-            let seeded = &mut fold["operation"]["seeded"];
-            if !seeded.is_array() {
-                *seeded = serde_json::Value::Array(vec![false.into(); carries]);
-            }
-            if let Some(flag) = seeded.get_mut(carry) {
-                *flag = true.into();
+        mark_seeded(inner, table);
+    }
+}
+
+/// Flag each (operation, carry) pair of `pairs` on that inner fold of
+/// `inner` as `seeded`, one flag per carry.
+fn mark_seeded(inner: &mut [serde_json::Value], pairs: &[serde_json::Value]) {
+    for pair in pairs {
+        let (Some(index), Some(carry)) = (as_index(&pair[0]), as_index(&pair[1])) else {
+            continue;
+        };
+        let Some(fold) = inner.get_mut(index) else {
+            continue;
+        };
+        let carries = fold["operation"]["destinations"]
+            .as_array()
+            .map_or(0, Vec::len);
+        let seeded = &mut fold["operation"]["seeded"];
+        if !seeded.is_array() {
+            *seeded = serde_json::Value::Array(vec![false.into(); carries]);
+        }
+        if let Some(flag) = seeded.get_mut(carry) {
+            *flag = true.into();
+        }
+    }
+}
+
+fn as_index(value: &serde_json::Value) -> Option<usize> {
+    value.as_u64().and_then(|value| usize::try_from(value).ok())
+}
+
+/// Copy each fold's issued `fold_transition_arms` (Solve IR's storage
+/// layout: the conditional links of a transition that keeps a carry in its
+/// own storage, and how each arm prints there) onto those arms: each arm's
+/// final `same_as` as `prepared_same_as`, `redundant` on its stores that
+/// only write the carry back to itself, and `seeded` on its inner folds
+/// seeded from the carry, then the same for the arms of its own links.
+/// Nothing is decided here.
+fn mark_fold_arms(program: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(tables) = program
+        .get("fold_transition_arms")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(operations) = program
+        .get_mut("operations")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (issued, table) in operations.iter_mut().zip(tables) {
+        if let Some(links) = table.as_array() {
+            mark_arms(&mut issued["operation"]["transition"]["body"], links);
+        }
+    }
+}
+
+/// Apply the issued arm prints `links` to the conditionals of `body`.
+fn mark_arms(body: &mut serde_json::Value, links: &[serde_json::Value]) {
+    for link in links {
+        let Some(operation) = as_index(&link["operation"]) else {
+            continue;
+        };
+        for (side, field) in ["if_true", "otherwise"].into_iter().enumerate() {
+            let arm = &mut body["operations"][operation]["operation"][field]["body"];
+            if arm.is_object() {
+                mark_arm(arm, &link["arms"][side]);
             }
         }
+    }
+}
+
+/// Apply one arm's issued print to that arm's body.
+fn mark_arm(arm: &mut serde_json::Value, print: &serde_json::Value) {
+    if !print["same_as"].is_null() {
+        arm["prepared_same_as"] = print["same_as"].clone();
+    }
+    let stores = print["redundant"].as_array().into_iter().flatten();
+    for store in stores.filter_map(as_index) {
+        if let Some(issued) = arm["operations"].get_mut(store) {
+            issued["operation"]["redundant"] = true.into();
+        }
+    }
+    if let (Some(pairs), Some(inner)) =
+        (print["seeded"].as_array(), arm["operations"].as_array_mut())
+    {
+        mark_seeded(inner, pairs);
+    }
+    if let Some(nested) = print["arms"].as_array() {
+        mark_arms(arm, nested);
     }
 }
 

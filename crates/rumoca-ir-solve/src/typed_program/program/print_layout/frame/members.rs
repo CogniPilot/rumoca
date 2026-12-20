@@ -19,7 +19,7 @@ use super::super::super::{
     SolveConditionalArm, SolveElementToken, SolveOperation, SolveProgramRegion, SolveStorageClass,
     SolveValueType, TypedProgram,
 };
-use super::super::storage::ReadState;
+use super::super::storage::{Homed, ReadState};
 use super::{SolvePooledProgram, SolveRegionField, SolveRegionStep};
 
 /// What a frame member holds, within its program.
@@ -96,7 +96,7 @@ pub(super) fn of(
             .collect(),
         path: Vec::new(),
         members: Vec::new(),
-        homed: Vec::new(),
+        homed: Homed::default(),
     };
     walk.program(owner)?;
     Ok(walk.members.into_boxed_slice())
@@ -107,8 +107,9 @@ struct Walk<'a> {
     path: Vec<SolveRegionStep>,
     members: Vec<SolveFrameMember>,
     /// The registers of the program being walked that keep an enclosing
-    /// fold's carry in its own storage (the fold's issued `fold_homes`).
-    homed: Vec<usize>,
+    /// fold's carry in its own storage (the fold's issued `fold_homes`), and
+    /// those of its conditional links' arms.
+    homed: Homed,
 }
 
 /// The element count a printer declares for a value of `value_type`: a
@@ -225,7 +226,7 @@ impl Walk<'_> {
                 && unserved(&layout.alias_of, register)
                 && unserved(storage.forward_to(), register)
                 && unserved(storage.same_as(), register)
-                && !self.homed.contains(&register);
+                && !self.homed.registers().contains(&register);
             if own {
                 self.push(
                     SolveFrameMemberKind::Register { register },
@@ -244,12 +245,14 @@ impl Walk<'_> {
         body: &TypedProgram,
     ) -> Result<(), String> {
         self.path.push(SolveRegionStep { operation, region });
-        // Only a fold's own transition keeps its carries' homes; a program
-        // nested inside it numbers its own registers.
-        let homed = if region == SolveRegionField::Transition {
-            self.homed.clone()
-        } else {
-            Vec::new()
+        // Only a fold's own transition keeps its carries' homes, and the arms
+        // of its conditional links theirs; any other nested program numbers
+        // its own registers.
+        let homed = match region {
+            SolveRegionField::Transition => self.homed.clone(),
+            SolveRegionField::IfTrue => self.homed.arm(operation, 0),
+            SolveRegionField::Otherwise => self.homed.arm(operation, 1),
+            _ => Homed::default(),
         };
         let outer = std::mem::replace(&mut self.homed, homed);
         let walked = self.program(body);
@@ -334,10 +337,7 @@ impl Walk<'_> {
                 continuation.body(),
             )?;
         }
-        let homed = std::mem::replace(
-            &mut self.homed,
-            layout.storage_layout.fold_home_registers(operation),
-        );
+        let homed = std::mem::replace(&mut self.homed, layout.storage_layout.fold_homed(operation));
         let walked = self.region(operation, SolveRegionField::Transition, transition.body());
         self.homed = homed;
         walked

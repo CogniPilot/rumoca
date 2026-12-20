@@ -15,6 +15,7 @@ mod galec_emission_policy;
 mod galec_enumeration_status;
 mod galec_equation_pre;
 mod galec_equivalence;
+mod galec_fold_carry_in_place;
 mod galec_guarded_element_writes;
 mod galec_index_function_faults;
 mod galec_integer_sign;
