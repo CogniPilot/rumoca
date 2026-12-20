@@ -21,3 +21,13 @@ test('the render adapter rejects incompatible frames and link layouts', () => {
   assert.throws(() => validateTrace(trace, 3), /trace/);
   assert.throws(() => validateTrace({...trace, times:[.5, .5]}, 2), /trace/);
 });
+
+test('physics links and sphere owners follow the render body order', () => {
+  const physics = {links: [
+    {parent: 0, center: [0, 0, 0], joint: null},
+    {parent: 1, center: [0, .2, 0], joint: {name: 'shoulder', axis: [0, 1, 0]}},
+  ], spheres: [{body: 2, center: [0, 0, .4], radius: .06}]};
+  assert.equal(validateScene({...scene, physics}).physics, physics);
+  assert.throws(() => validateScene({...scene, physics: {...physics, links: physics.links.toReversed()}}), /physics links/);
+  assert.throws(() => validateScene({...scene, physics: {...physics, spheres: [{...physics.spheres[0], body: 3}]}}), /spheres/);
+});

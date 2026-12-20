@@ -1,5 +1,6 @@
-import {attachLinkVisual, createMultibodyRig, drawEnuLinkPoses} from './multibody-visuals.mjs';
+import {addMultibodyToScene, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses} from './multibody-visuals.mjs';
 import {validateScene, validateTrace} from './render-contract.mjs';
+import {agibotServoMotion} from './agibot-audio.mjs';
 
 // Load the vendor assets and pose trace for this preview.
 async function readAsset(path, signal) {
@@ -31,11 +32,12 @@ function stlGeometry(THREE, bytes) {
 
 function supportPlanes(site, heading, heightAt) {
   const c = Math.cos(heading), s = Math.sin(heading);
-  const slope = [0, 0], planes = Array(27 * 4);
-  return (centers, positions) => {
-    for (let index = 0; index < 27; index++) {
-      const point = index === 26 ? positions : centers;
-      const k = index === 26 ? 0 : 3 * index;
+  const slope = [0, 0], planes = [];
+  return (centers, positions, bodyCenters) => {
+    const count = 27 + bodyCenters.length / 3;
+    for (let index = 0; index < count; index++) {
+      const point = index < 26 ? centers : index === 26 ? positions : bodyCenters;
+      const k = index < 26 ? 3 * index : 3 * Math.max(0, index - 27);
       const x = point[k], y = point[k + 1], z = point[k + 2];
       const surface = heightAt(site[0] + c*x - s*y, site[1] + s*x + c*y, site[2] + z, slope) - site[2];
       const nx = -(c*slope[0] + s*slope[1]), ny = s*slope[0] - c*slope[1];
@@ -45,15 +47,17 @@ function supportPlanes(site, heading, heightAt) {
       planes[out + 2] = 1 / normalLength;
       planes[out + 3] = -(nx*x + ny*y + surface) / normalLength;
     }
+    planes.length = 4 * count;
     return JSON.stringify(planes);
   };
 }
 
-function startWalking(THREE, bodies, signal, report, sampleSupport) {
+function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion) {
   let command = 'reset';
   let support;
+  let simulationTime, paused = false;
 
-  const controls = 'W/S walk · A/D turn · V camera · Home reset';
+  const controls = 'W/S walk · A/D turn · V camera';
   const matrix = new THREE.Matrix4();
   const frame = new Float32Array(bodies.length * 7);
   const quaternion = new THREE.Quaternion();
@@ -61,7 +65,7 @@ function startWalking(THREE, bodies, signal, report, sampleSupport) {
   signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
   async function step() {
     if (signal.aborted) return;
-    if (document.hidden) {
+    if (paused || document.hidden) {
       timer = setTimeout(step, 250);
       return;
     }
@@ -78,13 +82,15 @@ function startWalking(THREE, bodies, signal, report, sampleSupport) {
         return;
       }
       if (!response.ok) throw new Error(await response.text());
-      const {positions, rotations, motion, fallen, soleCenters} = await response.json();
+      const {positions, rotations, motion, fallen, soleCenters, bodyContactCenters, time} = await response.json();
       if (positions?.length !== bodies.length * 3 || rotations?.length !== bodies.length * 9 ||
           !positions.every(Number.isFinite) || !rotations.every(Number.isFinite)) {
         throw new Error('Invalid AgiBot pose from the walking runtime');
       }
       if (soleCenters?.length === 26 * 3 && soleCenters.every(Number.isFinite)) {
-        support = sampleSupport(soleCenters, positions);
+        const bodyCenters = Array.isArray(bodyContactCenters) && bodyContactCenters.length <= 37 * 3 &&
+          bodyContactCenters.length % 3 === 0 && bodyContactCenters.every(Number.isFinite) ? bodyContactCenters : [];
+        support = sampleSupport(soleCenters, positions, bodyCenters);
       }
       for (let index = 0; index < bodies.length; index++) {
         const r = index * 9, p = index * 3, out = index * 7;
@@ -101,7 +107,9 @@ function startWalking(THREE, bodies, signal, report, sampleSupport) {
         frame[out + 6] = quaternion.z;
       }
       drawEnuLinkPoses(bodies, frame, frame, 0);
-      report(fallen ? 'AgiBot fell · Home to reset' : `AgiBot SONIC · ${motion} · ${controls}`);
+      simulationTime = time;
+      servoMotion.sample(time, fallen || action === 'reset');
+      report(fallen ? 'AgiBot fell · Use Respawn to recover' : `AgiBot SONIC · ${motion} · ${controls}`);
     } catch (error) {
       if (!signal.aborted) report(error.message);
       interval = 1000;
@@ -110,7 +118,11 @@ function startWalking(THREE, bodies, signal, report, sampleSupport) {
     }
   }
   void step();
-  return action => { command = action; };
+  return {
+    command(action) { command = action; },
+    clock() { return simulationTime; },
+    setPaused(value) { paused = value; },
+  };
 }
 
 export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, report} = {}) {
@@ -118,7 +130,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     readAsset('./agibot-preview/scene.json', signal).then(response => response.json()).then(validateScene),
     walking ? null : readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
   ]);
-  const {group, bodies} = createMultibodyRig(THREE, 'AGIBOT A3 Ultra', manifest.bodyNames);
+  const {group, bodies} = createMultibodyRig(THREE, 'AGIBOT A3 Ultra', manifest.bodyNames, manifest.physics);
   group.position.set(site[0], site[1], site[2]);
   group.rotation.z = heading;
   let eye;
@@ -161,18 +173,19 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     const handParts = new Set(visuals.filter(({body}) => /^(L|R)_/.test(manifest.bodyNames[body - 1])));
     await Promise.all(visuals.filter(visual => !handParts.has(visual)).map(buildVisual));
     signal.throwIfAborted();
-    scene.add(group);
+    addMultibodyToScene(scene, group);
     void Promise.all([...handParts].map(buildVisual)).catch(error => {
       if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
     });
-    return {command: startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt)), group, eye,
-      source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
+    const servoMotion = agibotServoMotion(THREE, bodies);
+    const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt), servoMotion);
+    return {...controller, group, eye, servoMotion, source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
   }
   const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);
   const frames = poses.map(frame => Float32Array.from(frame));
   await Promise.all(visuals.map(buildVisual));
   signal.throwIfAborted();
-  scene.add(group);
+  addMultibodyToScene(scene, group);
   let time = times[0];
   let shown;
   let next = 1;

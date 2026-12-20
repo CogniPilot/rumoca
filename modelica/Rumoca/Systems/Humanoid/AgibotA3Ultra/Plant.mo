@@ -10,7 +10,9 @@ partial model Plant "Continuous floating-base dynamics with coupled finger joint
   final parameter Integer bodyCount = rig.bodies;
   parameter Real initialPosition[dofs+1] = rig.initialPosition;
   parameter Real initialVelocity[dofs] = zeros(dofs);
-  parameter Real contactStiffness(min=0,unit="N/m") = 20000;
+  parameter Boolean useCoupledContact = true annotation(Evaluate=true);
+  parameter Real contactMargin(min=0,unit="m") = 0.003 "Activation distance for coupled contact";
+  parameter Real contactStiffness(min=0,unit="N/m") = 20000 "Stiffness of the point penalty model";
   parameter Real contactDamping(min=0,unit="N.s/m") = 180;
   parameter Real friction(min=0) = 0.8;
   parameter Real slipSpeed(min=1e-6,unit="m/s") = 0.02;
@@ -158,6 +160,7 @@ protected
   Real fullEffort[fullDofs];
   Real reducedEffort[dofs];
   Real packed[rig.entries];
+  Real freeAcceleration[dofs];
 initial equation
   assert(validProjection(row,column,rig.coordinate,rig.rowStart,rig.column,rig.targetSlot,rig.multiplicity),
     "Reduced inertia mapping does not preserve the physical ancestry pattern");
@@ -175,18 +178,23 @@ equation
   (mass,bias) = Rumoca.MultiBodyLie.CenterOfMassFrame.packedMassAndBias(
     rig.parent, bodyPosition, bodyRotation, jointAxis, rig.inertia, rig.armature, fullVelocity,
     gravity, row, column);
-  fullEffort = contactEffort(fullVelocity, rig.parent, firstDof, dofCount, hinge,
+  fullEffort = (if useCoupledContact then zeros(fullDofs) else contactEffort(fullVelocity, rig.parent, firstDof, dofCount, hinge,
     bodyPosition, bodyRotation, jointAxis, contactPoint, contactNormal, contactGap,
-    contactBody, activeContacts, contactStiffness, contactDamping, friction, slipSpeed)
+    contactBody, activeContacts, contactStiffness, contactDamping, friction, slipSpeed))
     - bias - cat(1,zeros(6),rig.damping .* fullVelocity[7:fullDofs]);
   (packed,reducedEffort) = reducedDynamics(
     mass, fullEffort, row, column, rig.coordinate, rig.multiplier, rig.targetSlot, rig.multiplicity,
     dofs, rig.entries);
-  acceleration = solveInertia(packed,effort+reducedEffort,rig.rowStart,rig.column);
+  freeAcceleration = solveInertia(packed,effort+reducedEffort,rig.rowStart,rig.column);
+  acceleration = if useCoupledContact then ContactDynamics.acceleration(
+    packed,freeAcceleration,rig.rowStart,rig.column,Tree.rowIndices(rig.rowStart,rig.entries),
+    rig.coordinate,rig.multiplier,rig.parent,firstDof,dofCount,hinge,bodyPosition,bodyRotation,
+    jointAxis,velocity,contactPoint,contactNormal,contactGap,contactBody,activeContacts,friction,contactMargin)
+    else freeAcceleration;
 
   annotation(Documentation(info="<html><p>The root and independent joint coordinates
 remain continuous. Mimic joints use the affine URDF mapping for pose and motion,
 with generalized forces and inertia projected into independent coordinates.
-The world provides contact witnesses, and the plant applies compliant contact
-forces. Connect a separate controller to <code>effort</code>.</p></html>"));
+The world provides contact witnesses. The default bilateral tree dynamics
+and unilateral friction pyramids share the same reduced inertia. Connect a separate controller to <code>effort</code>.</p></html>"));
 end Plant;

@@ -2,6 +2,7 @@ import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {inboardMixer} from './inboard-audio.mjs';
 import {droneMixer} from './drone-audio.mjs';
+import {agibotServoMixer} from './agibot-audio.mjs';
 import {piccardImpactDetector,piccardKnock,piccardMixer} from './piccard-audio.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {committeePad} from './spawn-sites.mjs';
@@ -1193,6 +1194,19 @@ export function raceAudio(T){
     rotors??=droneMixer(audio,effects,noise);
     rotors(local,peers,camera,underwater,running);
   }
+  let servos,servoRecording,servoRequested=false;
+  function agibotSound(motion,camera,wet,running){
+    if(!enabled)return;
+    if(!motion){servos?.dispose();servos=undefined;return;}
+    if(level&&running&&!servoRequested){
+      servoRequested=true;
+      void decodeRecording('agibot-servo-loop.wav').then(buffer=>{servoRecording=buffer;})
+        .catch(error=>console.warn('AgiBot servo recording unavailable',error));
+    }
+    if(!servoRecording)return;
+    servos??=agibotServoMixer(audio,effects,servoRecording);
+    servos.update(level&&running?motion.channels():[],camera,wet);
+  }
   function motorSound(local,peers,camera,underwater,running,throttle,simulationRate){
     if(!enabled||(!engines&&!local&&!peers.length))return;
     engines??=inboardMixer(audio,effects,decodeRecording);
@@ -1248,12 +1262,13 @@ export function raceAudio(T){
       outputMs:Number.isFinite(audio?.outputLatency)?audio.outputLatency*1000:undefined};},
     setEnabled,setVolume,connectCabinRadio,preloadWater,onOutputError:undefined,
     dispose(){
+      servos?.dispose();
       stopRain();
       if(rain){rain.removeAttribute('src');rain.load();}
       if(audio&&audio.state!=='closed')void audio.close().catch(()=>{});
     }};
   let outputFailed=false;
-  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,droneSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
+  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,droneSound,agibotSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
   for(const [name,mix] of Object.entries(effectsMethods)){
     mixer[name]=(...args)=>{
       if(outputFailed)return;

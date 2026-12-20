@@ -21,6 +21,20 @@ export function validateScene(scene) {
       throw new Error('Invalid render scene mesh binding');
     }
   }
+  if (scene.physics !== undefined) {
+    const {links, spheres} = scene.physics ?? {};
+    if (!Array.isArray(links) || links.length !== bodyNames.length || links.some((link, i) =>
+      !Number.isInteger(link?.parent) || link.parent < 0 || link.parent > i || !finiteVector(link.center, 3) ||
+      (link.joint !== null && (!link.parent || typeof link.joint?.name !== 'string' ||
+        !finiteVector(link.joint.axis, 3) || !(Math.hypot(...link.joint.axis) > 0))))) {
+      throw new Error('Invalid render scene physics links');
+    }
+    if (!Array.isArray(spheres) || spheres.some(shape => !Number.isInteger(shape?.body) ||
+      shape.body < 1 || shape.body > bodyNames.length || !finiteVector(shape.center, 3) ||
+      !Number.isFinite(shape.radius) || shape.radius <= 0)) {
+      throw new Error('Invalid render scene collision spheres');
+    }
+  }
   return scene;
 }
 

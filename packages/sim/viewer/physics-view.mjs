@@ -377,8 +377,11 @@ export function physicsView(T,canvas,status,viewport,select,signal){
     const bodies=group.userData.physicsBodies??[];
     ink.beginPath();
     for(const [joint] of joints){
-      let parent=joint.parent;
-      while(parent&&parent!==group&&!parent.userData.physicsJoint)parent=parent.parent;
+      let parent=joint.userData.physicsJoint?.parent;
+      if(!parent){
+        parent=joint.parent;
+        while(parent&&parent!==group&&!parent.userData.physicsJoint)parent=parent.parent;
+      }
       if(parent){
         a.setFromMatrixPosition(parent.matrixWorld);b.setFromMatrixPosition(joint.matrixWorld);
         segment(a,b);
@@ -439,7 +442,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
     }
     picker.update(group,catalog.parts,camera,width,height);
     rigidMarkers(group,joints);
-    drawJoints(joints,kind==='gull'?.07:kind==='drone'?.09:kind==='motorboat'?.34:kind==='shark'?.19:kind==='diver'?.085:.35);
+    drawJoints(joints,group.userData.physicsJointLength??(kind==='gull'?.07:kind==='drone'?.09:kind==='motorboat'?.34:kind==='shark'?.19:kind==='diver'?.085:.35));
     if(kind==='sub'){
       const rotors=group.userData.rotors;
       for(const [i,rotor] of rotors.entries()){
