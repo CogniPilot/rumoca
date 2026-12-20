@@ -118,4 +118,11 @@ fn the_device_profile_runs_a_literal_invocations_fold_as_a_pass_schedule() {
         "[specialization]\ndevice_arithmetic = \"nvptx-f32\"",
     )));
     assert!(device.contains(lanes), "the fold runs as a pass schedule");
+    // Each lane fold prints one fallback call; the asserting fold stays
+    // sequential, so exactly one fold runs as lanes.
+    assert_eq!(
+        device.matches("rmc_lanes_fold(&").count(),
+        1,
+        "only the fold whose passes are independent runs as lanes"
+    );
 }
