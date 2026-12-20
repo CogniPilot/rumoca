@@ -594,11 +594,14 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
        sees this tick's value of every earlier producer; the pass-entry
        overridden relation memories are seeded for them and restored after.
        Pending parameter bindings apply in the projection after this pass, so
-       a partition run on dirty parameters runs again on the next pass. */
+       a partition run on dirty parameters runs again on the next pass. The
+       seeds start at zero, so every value the restore reads is initialized,
+       and it restores exactly the overrides it seeded. */
     if (!memories_only && enable_clocked && m->rmc_pass == 0 && !m->rmc_partition_ran) {
         m->rmc_partition_ran = !m->parameters_dirty;
-        double seeded[{{ [nroots, 1]|max }}];
-        for (size_t k = 0; k < m->rmc_override_count; ++k) {
+        double seeded[{{ [nroots, 1]|max }}] = {0};
+        const size_t overrides = m->rmc_override_count;
+        for (size_t k = 0; k < overrides; ++k) {
             long memory = rmc_root_memory[m->rmc_override_root[k]];
             if (memory < 0) continue;
             seeded[k] = m->p[memory];
@@ -614,7 +617,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
             }
         }
 {%- endfor %}
-        for (size_t k = m->rmc_override_count; k-- > 0;) {
+        for (size_t k = overrides; k-- > 0;) {
             long memory = rmc_root_memory[m->rmc_override_root[k]];
             if (memory >= 0) m->p[memory] = seeded[k];
         }
