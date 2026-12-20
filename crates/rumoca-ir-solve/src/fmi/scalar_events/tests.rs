@@ -199,13 +199,12 @@ fn event_commit_snapshots_only_aliasing_parameter_history() {
 }
 
 #[test]
-fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
+fn the_component_replays_exactly_the_issued_clocked_guarded_order() {
     use crate::{
-        ClockPartitionStep, DiscreteEventPreMode, DiscreteRowRole, FunctionConditionalProgram,
-        GuardedAssignmentProgram, IntegratorHistoryEffect, LinearOp, PeriodicEventSchedule,
+        ClockPartitionStep, DiscreteEventPreMode, DiscreteRowRole, GuardedAssignmentProgram,
+        IntegratorHistoryEffect, LinearOp, PeriodicEventSchedule,
     };
     use rumoca_core::{SourceId, Span};
-    use std::sync::Arc;
 
     let mut problem = SolveProblem::default();
     problem.clocks.periodic_event_schedules =
@@ -214,67 +213,71 @@ fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
     let provenance = Span::from_offsets(SourceId::from_source_name("clocked-fixture.mo"), 0, 1)
         .require_provenance("guarded fixture")
         .unwrap();
-    let guard = |source, destination| {
+    let guard = |destination, width, clocked: bool| {
         GuardedAssignmentProgram::checked(
-            vec![source, LinearOp::StoreOutput { src: 0 }],
+            (0..width as crate::Reg)
+                .flat_map(|register| {
+                    [
+                        LinearOp::LoadP {
+                            dst: register,
+                            index: 0,
+                        },
+                        LinearOp::StoreOutput { src: register },
+                    ]
+                })
+                .collect(),
             provenance,
-            [(crate::scalar_slot_p(destination), 1)],
+            [(crate::scalar_slot_p(destination), width)],
             DiscreteRowRole::Equation,
             DiscreteEventPreMode::FollowCurrent,
             false,
             IntegratorHistoryEffect::Preserve,
-            clock.into_iter().collect(),
+            clock.into_iter().filter(|_| clocked).collect(),
         )
         .unwrap()
     };
-    problem.discrete.guarded_assignments = vec![
-        guard(LinearOp::LoadP { dst: 0, index: 0 }, 2),
-        guard(LinearOp::LoadP { dst: 0, index: 1 }, 3),
-    ];
+    let step = |program_index| ClockPartitionStep::GuardedAssignment { program_index };
+    problem.discrete.guarded_assignments =
+        vec![guard(2, 3, true), guard(5, 1, false), guard(6, 2, true)];
+
+    // Rank order, not program order; each step commits its own output range.
     problem.discrete.clock_partition_order = vec![
-        ClockPartitionStep::GuardedAssignment { program_index: 0 },
-        ClockPartitionStep::GuardedAssignment { program_index: 1 },
+        step(2),
+        ClockPartitionStep::Intermediate { row: 0 },
+        step(0),
     ];
-    assert!(super::repeatable_guarded_rhs(&problem));
+    let ordered = super::clock_partition::ordered_guarded_programs(&problem).unwrap();
+    let ordered: Vec<_> = ordered
+        .iter()
+        .map(|step| (step.program, step.begin, step.end))
+        .collect();
+    assert_eq!(ordered, [(2, 4, 6), (0, 0, 3)]);
 
-    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 3 }, 2);
-    assert!(!super::repeatable_guarded_rhs(&problem));
-
-    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadY { dst: 0, index: 0 }, 2);
-    assert!(!super::repeatable_guarded_rhs(&problem));
-
-    let guarded_hold = |condition| {
-        let output = |source| vec![source, LinearOp::StoreOutput { src: 0 }];
-        let program = FunctionConditionalProgram::checked(
-            0,
-            vec![1],
-            [(
-                output(condition),
-                output(LinearOp::LoadP { dst: 0, index: 0 }),
-            )],
-            output(LinearOp::LoadP { dst: 0, index: 2 }),
-        )
-        .unwrap();
-        guard(
-            LinearOp::FunctionConditional {
-                dst_start: 0,
-                capture_start: 0,
-                program: Arc::new(program),
+    for refused in [
+        vec![step(2), step(0), step(2)],
+        vec![step(2)],
+        vec![step(2), step(0), step(1)],
+        vec![
+            step(2),
+            step(0),
+            ClockPartitionStep::ScalarRows {
+                start_row: 0,
+                count: 1,
             },
-            2,
-        )
-    };
-    problem.discrete.guarded_assignments[0] = guarded_hold(LinearOp::Const { dst: 0, value: 1.0 });
-    assert!(super::repeatable_guarded_rhs(&problem));
-    problem.discrete.guarded_assignments[0] = guarded_hold(LinearOp::LoadP { dst: 0, index: 1 });
-    assert!(!super::repeatable_guarded_rhs(&problem));
+        ],
+        vec![step(2), step(0), step(3)],
+    ] {
+        problem.discrete.clock_partition_order = refused;
+        assert!(super::clock_partition::ordered_guarded_programs(&problem).is_err());
+    }
 
-    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 3);
-    assert!(!super::repeatable_guarded_rhs(&problem));
-
-    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 2);
-    problem.clocks.activation_parameter_indices = vec![2];
-    assert!(!super::repeatable_guarded_rhs(&problem));
+    // The component seeds and restores overridden relation memories around the
+    // ordered steps, so a clocked owner may not write one.
+    problem.discrete.clock_partition_order = vec![step(2), step(0)];
+    problem.events.root_relation_memory_targets = vec![Some(crate::scalar_slot_p(3))];
+    assert!(super::clock_partition::ordered_guarded_programs(&problem).is_err());
+    problem.events.root_relation_memory_targets = vec![Some(crate::scalar_slot_p(5))];
+    assert!(super::clock_partition::ordered_guarded_programs(&problem).is_ok());
 }
 
 #[test]
