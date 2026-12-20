@@ -243,3 +243,51 @@ fn class_lookup_revalidates_the_session_map_once_per_revision() {
     assert!(second > first);
     assert_eq!(second, session.current_revision);
 }
+
+#[test]
+fn class_declaration_uri_query_names_exactly_one_declaration() {
+    let mut session = Session::default();
+    session.replace_parsed_source_set(
+        "external::Lib",
+        SourceRootKind::External,
+        vec![
+            (
+                "Lib/package.mo".to_string(),
+                parse_definition("package Lib end Lib;", "Lib/package.mo"),
+            ),
+            (
+                "Lib/Plant.mo".to_string(),
+                parse_definition(
+                    "within Lib; model Plant model 'Part.A' end 'Part.A'; end Plant;",
+                    "Lib/Plant.mo",
+                ),
+            ),
+        ],
+        None,
+    );
+
+    for (name, uri) in [
+        ("Lib", Some("Lib/package.mo")),
+        ("Lib.Plant", Some("Lib/Plant.mo")),
+        ("Lib.Plant.'Part.A'", Some("Lib/Plant.mo")),
+        ("Lib.Missing", None),
+        // The unqualified lookup resolves `Plant` as a suffix; a declaration
+        // query does not.
+        ("Plant", None),
+    ] {
+        assert_eq!(session.class_declaration_uri_query(name), uri, "{name}");
+    }
+    assert_eq!(
+        session.class_lookup_query("Plant").as_deref(),
+        Some("Lib.Plant")
+    );
+
+    // A top-level class that reuses the nested name is now the exact match.
+    assert_eq!(
+        session.update_document("doc.mo", "model Plant end Plant;"),
+        None
+    );
+    assert_eq!(session.class_declaration_uri_query("Plant"), Some("doc.mo"));
+    session.remove_document("doc.mo");
+    assert_eq!(session.class_declaration_uri_query("Plant"), None);
+}
