@@ -1,5 +1,12 @@
 {
  "mujoco": "4.1.0",
+ "hulls": {
+  "board_0": "f9025d10cd503bcccb8475e3d23d176046679ccc276f02bbf0e3d4bd2cfca804",
+  "board_1": "ab3fb744650c2e930d422221cda721e9963a99d080f97cfebda826acff35245a",
+  "board_2": "f9492cc295f4e0d86ebda2d6889a8b192431d359e837ee09e87f632e1195ac3e",
+  "left_foot_collision": "c6eca613538764695501aaafbb7a12b4d15f81ae1d96d6d891d22e2bf8a3f379",
+  "right_foot_collision": "0fccd72bbb996e350b89366cc224ba01f285eef8f7fce005240120419e2efc5f"
+ },
  "source": "MuJoCo's post-step poses at the five touchdown probes (control ticks 1, 9, 79, 159 and 239) of the boardwalk comparison, replayed on the Pollen robot and the 196 deck solids with capture-solid-plank-contacts.mjs",
  "cases": [
   {

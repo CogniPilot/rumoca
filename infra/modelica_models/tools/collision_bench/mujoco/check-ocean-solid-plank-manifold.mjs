@@ -4,7 +4,7 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {convexMesh, meshPose as pose, rotate, transform} from './native-convex-mesh.mjs';
+import {convexMesh, hullSha256, meshPose as pose, rotate, transform} from './native-convex-mesh.mjs';
 
 const options = process.argv.slice(2).filter(arg => arg.startsWith('--'));
 const [mjb, mujoco, archive, microduckWeb, jco] = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
@@ -15,6 +15,8 @@ const fixture = JSON.parse(await readFile(join(dirname(fileURLToPath(import.meta
   'ocean-solid-plank-contacts.json'), 'utf8'));
 const version = JSON.parse(await readFile(join(dirname(resolve(mujoco)), 'package.json'), 'utf8')).version;
 assert.equal(version, fixture.mujoco, 'Check against the MuJoCo release that recorded the fixture');
+// The five probes give 23 contacts in 7 plank-foot cases; an emptied fixture fails here.
+assert.deepEqual([fixture.cases.length, fixture.cases.reduce((sum, c) => sum + c.contacts.length, 0)], [7, 23]);
 const live = !options.includes('--fixture-only');
 const {default: loadMuJoCo} = await import(pathToFileURL(resolve(mujoco)));
 const {buildFmu, writeBuildFiles} = await import(pathToFileURL(resolve(microduckWeb, 'scripts/build-fmu.mjs')));
@@ -74,6 +76,11 @@ try {
   const feet = ['left_foot_collision', 'right_foot_collision'].map(id);
   assert([...boards, ...feet].every(geom => geom >= 0));
   mj.mj_forward(model, data);
+  // The model must place the same plank and foot hulls that recorded the fixture.
+  for (const [geom, digest] of Object.entries(fixture.hulls))
+    assert.equal(hullSha256(model, id(geom), geom.startsWith('board_') ? pose(data, id(geom)) : undefined), digest,
+      `${geom} differs from the hull that recorded the fixture`);
+  assert(fixture.cases.every(c => c.board in fixture.hulls && c.foot in fixture.hulls));
   const {index, files} = await buildFmu(await readFile(archive), {jco: resolve(jco)});
   await writeBuildFiles(staging, files);
   const counts = [0,0,0,0,0];

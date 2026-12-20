@@ -12,11 +12,13 @@ MuJoCo collision and dynamics routines
 Copyright 2021 DeepMind Technologies Limited
 Copyright 2024 DeepMind Technologies Limited
 
-Rumoca adapts routines from MuJoCo 3.11.0 into Modelica under the Apache
-License, Version 2.0. The adaptations cover convex contact manifolds, mesh
-and heightfield contacts, reference constraint weights, joint-stop rows,
+Rumoca adapts routines from MuJoCo into Modelica under the Apache License,
+Version 2.0, in Collision/ and MultiBodyLie/TreeInertia.mo. Convex contact
+manifolds follow MuJoCo 4.1.0.
+https://github.com/google-deepmind/mujoco/tree/4.1.0/src/engine
+Mesh and heightfield contacts, reference constraint weights, joint-stop rows,
 the primal Newton solver and line search, and sparse tree inertia operations
-in Collision/ and MultiBodyLie/TreeInertia.mo.
+follow MuJoCo 3.11.0.
 https://github.com/google-deepmind/mujoco/tree/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine
 
 MuJoCo native benchmark reference routines

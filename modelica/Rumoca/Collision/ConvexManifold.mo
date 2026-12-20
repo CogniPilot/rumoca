@@ -12,7 +12,10 @@ package ConvexManifold "Clip incident contact features against a finite referenc
     input Integer incidentCount "Active vertices in the incident feature";
     input Real referenceNormal[3] "Unit outward normal of the reference polygon";
     input Real witnessNormal[3] = referenceNormal "Unit direction from the incident witness to the reference witness";
-    input Real margin = 0 "Largest kept height of a clipped vertex above the reference plane";
+    input Real margin = 0
+      "Largest kept height of a clipped vertex above the reference plane. MuJoCo 4.1.0 also inflates
+      both shapes by their geom margins before it clips; clip has no such step, so it matches MuJoCo
+      only for geoms with zero margin, as every bench geom has";
     input Real tolerance = 1e-12 "Distance tolerance for points on a clipping plane";
     output Real referencePoints[4, 3];
     output Real incidentPoints[4, 3];
@@ -457,7 +460,6 @@ protected
     output Integer count;
   protected
     Integer previous;
-    Integer slot;
   algorithm
     ends := zeros(size(ends,1),3);
     count := 0;
@@ -468,19 +470,35 @@ protected
     end if;
     for face in 1:size(incident,1) loop
       if incident[face] > 0.5 then
-        slot := offsets[face];
-        while slot < offsets[face+1] loop
-          if indices[slot] == feature[1] then
-            previous := if slot > offsets[face] then slot-1 else offsets[face+1]-1;
-            count := count+1;
-            ends[count,:] := vertices[indices[previous],:];
-            break;
-          end if;
-          slot := slot+1;
-        end while;
+        previous := previousCorner(indices, offsets[face], offsets[face+1]-1, feature[1]);
+        if previous > 0 then
+          count := count+1;
+          ends[count,:] := vertices[indices[previous],:];
+        end if;
       end if;
     end for;
   end packedIncidentEdges;
+
+  function previousCorner
+    "The corner before vertex in the polygon ring[first:last], or 0 if the polygon does not hold it"
+    input Integer ring[:];
+    input Integer first;
+    input Integer last;
+    input Integer vertex;
+    output Integer previous = 0;
+  protected
+    Integer slot = first;
+  algorithm
+    // As meshEdgeNormals in MuJoCo 4.1.0: an edge at a vertex runs to the
+    // corner before it in the counterclockwise polygon.
+    while slot <= last loop
+      if ring[slot] == vertex then
+        previous := if slot > first then slot-1 else last;
+        return;
+      end if;
+      slot := slot+1;
+    end while;
+  end previousCorner;
 
   function packedPolygon
     input Real vertices[:,3];
@@ -630,7 +648,7 @@ protected
     output Real ends[max(1, size(faceVertices, 1)), 3];
     output Integer count;
   protected
-    Integer next;
+    Integer previous;
   algorithm
     ends := zeros(size(ends, 1), 3);
     count := 0;
@@ -640,17 +658,11 @@ protected
     else
       for i in 1:size(faceVertices, 1) loop
         if faces[i] > 0.5 then
-          for j in 1:size(faceVertices, 2) loop
-            if j > sizes[i] then
-              break;
-            end if;
-            if faceVertices[i,j] == feature[1] then
-              next := if j < sizes[i] then j + 1 else 1;
-              count := count + 1;
-              ends[count,:] := vertices[faceVertices[i,next],:];
-              break;
-            end if;
-          end for;
+          previous := previousCorner(faceVertices[i,:], 1, sizes[i], feature[1]);
+          if previous > 0 then
+            count := count + 1;
+            ends[count,:] := vertices[faceVertices[i,previous],:];
+          end if;
         end if;
       end for;
     end if;
@@ -785,7 +797,7 @@ protected
         if a >= active then
           break;
         end if;
-        for growth in 1:capacity ^ 3 + 1 loop
+        for growth in 1:capacity*capacity*capacity + 1 loop
           candidate := mod(d + 1, active);
           measure := quadArea(polygon, a, b, c, candidate);
           if measure <= best then
