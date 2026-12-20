@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use crate::speed::SPEED_BOUNDS;
+use crate::speed::{SPEED_BOUNDS, SpeedGauge};
 
 /// The one committed exception list, relative to the repository root.
 pub const COMPILE_CEILINGS_FILE_REL: &str = "crates/rumoca-msl-quality/compile_ceilings.json";
@@ -51,6 +51,40 @@ pub struct CompileObservation {
     pub model: String,
     pub seconds: f64,
     pub speed: Result<f64, String>,
+}
+
+/// One model's timings as an MSL run records them (`model_results`): the
+/// front end through the DAE, and the simulation build when it ran.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CompileTiming {
+    pub model_name: String,
+    pub compile_seconds: Option<f64>,
+    pub sim_build_seconds: Option<f64>,
+}
+
+/// Each measured model's source-to-first-step time and its shard's speed.
+pub fn compile_observations(
+    timings: &[CompileTiming],
+    gauge: Result<&SpeedGauge, &str>,
+    shards: &BTreeMap<String, u32>,
+) -> Vec<CompileObservation> {
+    timings
+        .iter()
+        .filter_map(|timing| {
+            let compile = timing.compile_seconds?;
+            let seconds = compile + timing.sim_build_seconds.unwrap_or(0.0);
+            let speed = match (gauge, shards.get(&timing.model_name)) {
+                (Err(why), _) => Err(why.to_string()),
+                (Ok(_), None) => Err("no shard recorded for this model".to_string()),
+                (Ok(gauge), Some(&shard)) => gauge.speed_for(&timing.model_name, shard),
+            };
+            Some(CompileObservation {
+                model: timing.model_name.clone(),
+                seconds,
+                speed,
+            })
+        })
+        .collect()
 }
 
 /// The gate's reasons to fail, and the models it could not judge.

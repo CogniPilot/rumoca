@@ -1,4 +1,4 @@
-//! `cargo xtask repo library-compile-times`: hold every runnable model of
+//! `cargo xtask repo compile-ceilings library`: hold every runnable model of
 //! the Rumoca library to the same source-to-first-step line as the MSL.
 //!
 //! The runnable models are the classes under `Rumoca` that declare an

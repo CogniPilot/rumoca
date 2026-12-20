@@ -2,6 +2,7 @@
 
 mod benchmark_cmd;
 mod ci_cmd;
+mod compile_ceilings;
 mod completion_cmd;
 mod coverage_analysis;
 mod coverage_gate;
@@ -353,9 +354,8 @@ enum RepoCommand {
     ReviewScan(review_scan_cmd::ReviewScanArgs),
     /// Generate a Markdown review packet for a git diff
     ReviewPacket(review_packet_cmd::ReviewPacketArgs),
-    /// Time every runnable Rumoca library model cold, source to first step, and
-    /// fail any over the compile-time line
-    LibraryCompileTimes(library_compile_times::LibraryCompileTimesArgs),
+    /// Hold models to the one compile-time line, and record its exception list
+    CompileCeilings(compile_ceilings::CompileCeilingsArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -597,7 +597,7 @@ fn cmd_repo(args: RepoArgs) -> Result<()> {
         },
         RepoCommand::ReviewScan(args) => review_scan_cmd::run(args, &repo_root()),
         RepoCommand::ReviewPacket(args) => review_packet_cmd::run(args, &repo_root()),
-        RepoCommand::LibraryCompileTimes(args) => library_compile_times::run(args, &repo_root()),
+        RepoCommand::CompileCeilings(args) => compile_ceilings::run(args, &repo_root()),
     }
 }
 

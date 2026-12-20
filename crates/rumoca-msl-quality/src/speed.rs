@@ -371,6 +371,57 @@ fn percentile(values: &[f64], fraction: f64) -> f64 {
     values[rank.clamp(1, values.len()) - 1]
 }
 
+/// Each OMC model's shard in a (merged) reference file (0 when unsharded).
+pub fn model_shards(reference: &Value) -> BTreeMap<String, u32> {
+    reference
+        .get("models")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(model, entry)| {
+            let shard = entry
+                .get("shard")
+                .and_then(Value::as_u64)
+                .and_then(|shard| u32::try_from(shard).ok())
+                .unwrap_or(0);
+            (model.clone(), shard)
+        })
+        .collect()
+}
+
+/// A frame's calibration references (model -> reference wall) and the gauge
+/// of this run against them.
+pub type SpeedFrame = (BTreeMap<String, f64>, SpeedGauge);
+
+/// Rule B's frame: its calibration references and the gauge of this run's OMC
+/// calibration timings against them, or why the frame cannot be set (every
+/// judgement on it is then inconclusive).
+pub fn shard_speed_frame(
+    reference: &Value,
+    own: &Value,
+    promoted: Option<&Value>,
+) -> Result<Result<SpeedFrame, String>, String> {
+    let timings = calibration_timings(reference);
+    let references = frame_references(frame_baseline(promoted, own), &timings)?;
+    Ok(references.map(|references| {
+        let gauge = SpeedGauge::new(&timings, &references);
+        (references, gauge)
+    }))
+}
+
+/// The baseline whose stored calibration references fix rule B's frame: the raw
+/// promoted asset, unless it predates the frame (carries no references) while
+/// the gate's own baseline, the checked-in one a migration selects, carries
+/// them. A frame once set is never re-set from the runners one run happened to
+/// draw; only when neither baseline carries references does this run set it.
+pub fn frame_baseline<'a>(promoted: Option<&'a Value>, own: &'a Value) -> &'a Value {
+    let carries_frame = |baseline: &Value| baseline.get("omc_calibration_references").is_some();
+    match promoted {
+        Some(promoted) if carries_frame(promoted) || !carries_frame(own) => promoted,
+        _ => own,
+    }
+}
+
 #[cfg(test)]
 mod reference_tests;
 

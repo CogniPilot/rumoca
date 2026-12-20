@@ -17,29 +17,14 @@
 use super::*;
 use rumoca_msl_quality::class_cost::SimVerdict;
 use rumoca_msl_quality::snapshot::carried_states;
-use rumoca_msl_quality::speed::{SpeedGauge, calibration_timings, frame_references};
+use rumoca_msl_quality::speed::{
+    SpeedGauge, calibration_timings, frame_baseline, frame_references, model_shards,
+    shard_speed_frame,
+};
 use rumoca_msl_quality::{BandLabel, ModelStates, Remeasurement, TraceState, stage_at_kill};
 
 mod class_terms;
 use class_terms::ShardRunners;
-
-/// Each OMC model's shard in a (merged) reference file (0 when unsharded).
-pub(super) fn model_shards(reference: &serde_json::Value) -> BTreeMap<String, u32> {
-    reference
-        .get("models")
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten()
-        .map(|(model, entry)| {
-            let shard = entry
-                .get("shard")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|shard| u32::try_from(shard).ok())
-                .unwrap_or(0);
-            (model.clone(), shard)
-        })
-        .collect()
-}
 
 /// Mark each re-measured model's stage times with its re-measurement (the
 /// merged reference's `remeasured`), so a stage killed again is final.
@@ -263,44 +248,6 @@ pub(super) fn read_required_json(path: &Path, what: &str) -> io::Result<serde_js
         .map_err(|error| io::Error::other(format!("{what} {}: {error}", path.display())))
 }
 
-/// A frame's calibration references (model -> reference wall) and the gauge
-/// of this run against them.
-pub(super) type SpeedFrame = (BTreeMap<String, f64>, SpeedGauge);
-
-/// Rule B's frame: its calibration references and the gauge of this run's OMC
-/// calibration timings against them, or why the frame cannot be set (every
-/// judgement on it is then inconclusive).
-pub(super) fn shard_speed_frame(
-    reference: &serde_json::Value,
-    own: &serde_json::Value,
-    promoted: Option<&serde_json::Value>,
-) -> io::Result<Result<SpeedFrame, String>> {
-    let timings = calibration_timings(reference);
-    let references =
-        frame_references(frame_baseline(promoted, own), &timings).map_err(io::Error::other)?;
-    Ok(references.map(|references| {
-        let gauge = SpeedGauge::new(&timings, &references);
-        (references, gauge)
-    }))
-}
-
-/// The baseline whose stored calibration references fix rule B's frame: the raw
-/// promoted asset, unless it predates the frame (carries no references) while
-/// the gate's own baseline, the checked-in one a migration selects, carries
-/// them. A frame once set is never re-set from the runners one run happened to
-/// draw; only when neither baseline carries references does this run set it.
-fn frame_baseline<'a>(
-    promoted: Option<&'a serde_json::Value>,
-    own: &'a serde_json::Value,
-) -> &'a serde_json::Value {
-    let carries_frame =
-        |baseline: &serde_json::Value| baseline.get("omc_calibration_references").is_some();
-    match promoted {
-        Some(promoted) if carries_frame(promoted) || !carries_frame(own) => promoted,
-        _ => own,
-    }
-}
-
 /// The states a run records, and the two rosters they give. A run off the
 /// frame decides no certification, so each state carries what `judged_against`
 /// holds (`carried_states`); `current` is the snapshot so far. The rosters are
@@ -354,7 +301,7 @@ pub(super) fn insert_normalized_certification(
     let promoted = promoted_baseline_file()
         .map(|path| read_required_json(&path, "rule B promoted baseline"))
         .transpose()?;
-    let frame = shard_speed_frame(&reference, &own, promoted.as_ref())?;
+    let frame = shard_speed_frame(&reference, &own, promoted.as_ref()).map_err(io::Error::other)?;
     let gauge = frame
         .as_ref()
         .map(|(_, gauge)| gauge.clone())

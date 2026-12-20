@@ -3111,7 +3111,7 @@ jobs:
         run: |
           nix develop .#ci-template-wasm --command bash <<'EOF'
           set -euo pipefail
-          cargo xtask repo library-compile-times --rumoca target/release/rumoca \
+          cargo xtask repo compile-ceilings library --rumoca target/release/rumoca \
             --msl target/msl/ModelicaStandardLibrary-4.1.0 \
             --report "${RUNNER_TEMP:?}/library-compile-times.json" --report-only
           EOF

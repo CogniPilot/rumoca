@@ -59,6 +59,7 @@ use rumoca_sim::{lower_solve_package, lower_solve_problem};
 
 use crate::error::CompilerError;
 
+mod experiment_models;
 mod libraries;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
@@ -508,35 +509,6 @@ impl Compiler {
             fs::read_to_string(path).map_err(|e| CompilerError::io_error(path, e.to_string()))?;
 
         self.compile_str(&source, path)
-    }
-
-    /// The qualified names of the classes that declare an `experiment`
-    /// annotation, from `path` and the source roots it loads: the models a
-    /// library means to be run as they stand. With a model set, only that
-    /// class and the classes nested in it are listed. Nothing is compiled.
-    pub fn experiment_models_file(&self, path: &str) -> Result<Vec<String>, CompilerError> {
-        let source =
-            fs::read_to_string(path).map_err(|e| CompilerError::io_error(path, e.to_string()))?;
-        let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::ParsedDocuments;
-        self.load_required_source_roots(&mut session, &source, load_mode)?;
-        self.load_local_compile_unit(&mut session, &source, path)?;
-        self.load_required_libraries(&mut session, &source, load_mode)?;
-        let names = session
-            .experiment_class_names()
-            .map_err(|e| CompilerError::ResolveError(format!("{e:#}")))?;
-        Ok(match &self.model_name {
-            Some(scope) => names
-                .into_iter()
-                .filter(|name| {
-                    name == scope
-                        || name
-                            .strip_prefix(scope.as_str())
-                            .is_some_and(|rest| rest.starts_with('.'))
-                })
-                .collect(),
-            None => names,
-        })
     }
 
     /// Parse a Modelica file into its syntax tree (SPEC_0007 Stage 1).
