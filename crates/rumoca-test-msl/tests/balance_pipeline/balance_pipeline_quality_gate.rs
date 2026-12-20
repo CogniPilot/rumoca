@@ -2,6 +2,7 @@ mod baseline_io;
 mod cache;
 mod certified_cohort;
 mod cohort_evidence;
+mod compile_ceiling;
 mod compiler_contract_migration;
 mod model_states;
 mod parity_measurement;
@@ -27,6 +28,7 @@ pub(super) use baseline_io::{
 use cache::*;
 use certified_cohort::*;
 use cohort_evidence::*;
+use compile_ceiling::*;
 use compiler_contract_migration::*;
 use indexmap::{IndexMap, IndexSet};
 use model_states::*;
@@ -1789,6 +1791,7 @@ pub(super) fn enforce_msl_quality_gate(
     if per_model.is_none() {
         failures.extend(certified_cohort_regression_reasons(&baseline, &measurement));
     }
+    failures.extend(compile_ceiling_reasons(summary)?);
 
     if !failures.is_empty() {
         return Err(io::Error::other(failures.join("\n")));

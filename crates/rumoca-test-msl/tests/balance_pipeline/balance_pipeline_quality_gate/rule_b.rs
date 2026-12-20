@@ -263,6 +263,27 @@ pub(super) fn read_required_json(path: &Path, what: &str) -> io::Result<serde_js
         .map_err(|error| io::Error::other(format!("{what} {}: {error}", path.display())))
 }
 
+/// A frame's calibration references (model -> reference wall) and the gauge
+/// of this run against them.
+pub(super) type SpeedFrame = (BTreeMap<String, f64>, SpeedGauge);
+
+/// Rule B's frame: its calibration references and the gauge of this run's OMC
+/// calibration timings against them, or why the frame cannot be set (every
+/// judgement on it is then inconclusive).
+pub(super) fn shard_speed_frame(
+    reference: &serde_json::Value,
+    own: &serde_json::Value,
+    promoted: Option<&serde_json::Value>,
+) -> io::Result<Result<SpeedFrame, String>> {
+    let timings = calibration_timings(reference);
+    let references =
+        frame_references(frame_baseline(promoted, own), &timings).map_err(io::Error::other)?;
+    Ok(references.map(|references| {
+        let gauge = SpeedGauge::new(&timings, &references);
+        (references, gauge)
+    }))
+}
+
 /// The baseline whose stored calibration references fix rule B's frame: the raw
 /// promoted asset, unless it predates the frame (carries no references) while
 /// the gate's own baseline, the checked-in one a migration selects, carries
@@ -333,12 +354,12 @@ pub(super) fn insert_normalized_certification(
     let promoted = promoted_baseline_file()
         .map(|path| read_required_json(&path, "rule B promoted baseline"))
         .transpose()?;
-    let timings = calibration_timings(&reference);
-    let references = frame_references(frame_baseline(promoted.as_ref(), &own), &timings)
-        .map_err(io::Error::other)?;
-    let gauge = references
+    let frame = shard_speed_frame(&reference, &own, promoted.as_ref())?;
+    let gauge = frame
         .as_ref()
-        .map(|references| SpeedGauge::new(&timings, references));
+        .map(|(_, gauge)| gauge.clone())
+        .map_err(Clone::clone);
+    let references = frame.map(|(references, _)| references);
     let shards = model_shards(&reference);
     let runners = ShardRunners::read(&reference)?;
     judge_remeasured_stages(

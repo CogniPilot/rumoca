@@ -1,0 +1,319 @@
+//! Compile-time ceiling, shared by the MSL quality gate and the Rumoca
+//! library compile-times step: a model's source-to-first-step time is at most
+//! [`CompileCeilings::line_seconds`] (10 s), or it is listed.
+//!
+//! Source to first step is the front end through the DAE plus Solve lowering
+//! and the JIT, divided by the runner speed the caller measured (the MSL gate
+//! uses rule B's shard gauge), so a slow runner fails no model and a fast one
+//! hides no regression. Any trusted speed is used, not only the certifying
+//! frame: that window guards certifications near a margin, while the line is
+//! far from the noise. When the speed cannot be trusted, a model still fails
+//! if its raw time is over its limit on even the slowest runner the gauge
+//! trusts ([`SPEED_BOUNDS`]), so no gauge failure lets a minutes-long compile
+//! pass; otherwise it is reported as inconclusive, naming why.
+//!
+//! The list only shrinks. A model over the line that is not listed fails; a
+//! listed model fails beyond [`CompileCeilings::regression_factor`] times its
+//! recorded time; a listed model that is now under the line fails until its
+//! entry is removed, so the ceiling it was held to becomes the line.
+
+use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use crate::speed::SPEED_BOUNDS;
+
+/// The one committed exception list, relative to the repository root.
+pub const COMPILE_CEILINGS_FILE_REL: &str = "crates/rumoca-msl-quality/compile_ceilings.json";
+
+/// The committed compile-time line and the models still above it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompileCeilings {
+    /// Runner-normalized source-to-first-step seconds every unlisted model
+    /// must stay within.
+    pub line_seconds: f64,
+    /// A listed model fails beyond this multiple of its recorded time. CI's
+    /// same-tree spread per model reached a 90th percentile of 1.36 and a
+    /// maximum of 1.73 (see `timing_margin`).
+    pub regression_factor: f64,
+    /// Each model over the line: its recorded runner-normalized seconds. A
+    /// model listed twice is refused, not silently given its last value.
+    #[serde(deserialize_with = "models_listed_once")]
+    pub models: BTreeMap<String, f64>,
+}
+
+/// One model's measured source-to-first-step time and its runner's speed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompileObservation {
+    pub model: String,
+    pub seconds: f64,
+    pub speed: Result<f64, String>,
+}
+
+/// The gate's reasons to fail, and the models it could not judge.
+#[derive(Debug, Default, PartialEq)]
+pub struct CompileCeilingOutcome {
+    pub failures: Vec<String>,
+    pub inconclusive: Vec<String>,
+}
+
+impl CompileCeilings {
+    /// Refuse a table that could make the gate pass by construction.
+    /// Read, parse and validate the committed table.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        let table: Self = serde_json::from_str(&text)
+            .map_err(|error| format!("parse {}: {error}", path.display()))?;
+        table.validate()?;
+        Ok(table)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.line_seconds.is_finite() && self.line_seconds > 0.0) {
+            return Err(format!(
+                "line_seconds {} must be positive",
+                self.line_seconds
+            ));
+        }
+        if !(self.regression_factor.is_finite() && self.regression_factor >= 1.0) {
+            return Err(format!(
+                "regression_factor {} must be at least 1",
+                self.regression_factor
+            ));
+        }
+        match self
+            .models
+            .iter()
+            .find(|(_, seconds)| !(seconds.is_finite() && **seconds > self.line_seconds))
+        {
+            Some((model, seconds)) => Err(format!(
+                "{model} is listed at {seconds} s, not above the {} s line: remove it",
+                self.line_seconds
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The table this run's observations would record: every judged model
+    /// over the line at its normalized time, with this table's line and factor.
+    /// Used once to seed the list, and to show what a run would hold.
+    #[must_use]
+    pub fn recorded_from(&self, observations: &[CompileObservation]) -> Self {
+        let models = observations
+            .iter()
+            .filter_map(|observation| {
+                let speed = *observation.speed.as_ref().ok()?;
+                let normalized = observation.seconds / speed;
+                (normalized > self.line_seconds).then(|| (observation.model.clone(), normalized))
+            })
+            .collect();
+        Self {
+            models,
+            ..self.clone()
+        }
+    }
+
+    /// Judge every observation against the line and the listed ceilings.
+    pub fn judge(&self, observations: &[CompileObservation]) -> CompileCeilingOutcome {
+        let mut outcome = CompileCeilingOutcome::default();
+        for observation in observations {
+            match self.verdict(observation) {
+                Verdict::Within => {}
+                Verdict::Fails(reason) => outcome.failures.push(reason),
+                Verdict::Inconclusive(reason) => outcome.inconclusive.push(reason),
+            }
+        }
+        outcome
+    }
+
+    fn verdict(&self, observation: &CompileObservation) -> Verdict {
+        let model = &observation.model;
+        let raw = observation.seconds;
+        let line = self.line_seconds;
+        let recorded = self.models.get(model).copied();
+        let limit = recorded.map_or(line, |recorded| recorded * self.regression_factor);
+        let speed = match &observation.speed {
+            Ok(speed) => *speed,
+            Err(why) => {
+                let slowest = SPEED_BOUNDS.1;
+                return if raw > limit * slowest {
+                    Verdict::Fails(format!(
+                        "{model}: source to first step {raw:.2} s raw is over {:.2} s, its limit \
+                         on even a {slowest}x slower runner ({why})",
+                        limit * slowest
+                    ))
+                } else {
+                    Verdict::Inconclusive(format!("{model}: {why}"))
+                };
+            }
+        };
+        let normalized = raw / speed;
+        match recorded {
+            Some(recorded) if normalized > limit => Verdict::Fails(format!(
+                "{model}: source to first step {normalized:.2} s (raw {raw:.2} s at runner speed \
+                 {speed:.2}) exceeds its ceiling {limit:.2} s ({recorded:.2} s recorded x {})",
+                self.regression_factor
+            )),
+            Some(recorded) if normalized <= line => Verdict::Fails(format!(
+                "{model}: now {normalized:.2} s, within the {line} s line; remove its entry \
+                 ({recorded:.2} s) from {COMPILE_CEILINGS_FILE_REL}"
+            )),
+            None if normalized > line => Verdict::Fails(format!(
+                "{model}: source to first step {normalized:.2} s (raw {raw:.2} s at runner speed \
+                 {speed:.2}) exceeds the {line} s line"
+            )),
+            _ => Verdict::Within,
+        }
+    }
+}
+
+/// One model's standing against the table.
+enum Verdict {
+    Within,
+    Fails(String),
+    Inconclusive(String),
+}
+
+/// The `models` map, refusing a model named twice: JSON allows a repeated
+/// key, and a map would keep only its last value.
+fn models_listed_once<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, f64>, D::Error> {
+    deserializer.deserialize_map(ListedOnce)
+}
+
+struct ListedOnce;
+
+impl<'de> Visitor<'de> for ListedOnce {
+    type Value = BTreeMap<String, f64>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a map from model names to seconds")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut models = BTreeMap::new();
+        while let Some((model, seconds)) = map.next_entry::<String, f64>()? {
+            if models.insert(model.clone(), seconds).is_some() {
+                return Err(M::Error::custom(format!("{model} is listed twice")));
+            }
+        }
+        Ok(models)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_listed_twice_is_refused() {
+        let twice = r#"{"line_seconds": 10, "regression_factor": 1.5,
+            "models": {"A": 12.0, "B": 14.0, "A": 30.0}}"#;
+        let error = serde_json::from_str::<CompileCeilings>(twice).unwrap_err();
+        assert!(error.to_string().contains("A is listed twice"), "{error}");
+        let once = r#"{"line_seconds": 10, "regression_factor": 1.5, "models": {"A": 12.0}}"#;
+        assert_eq!(
+            serde_json::from_str::<CompileCeilings>(once).unwrap(),
+            table(&[("A", 12.0)])
+        );
+    }
+
+    #[test]
+    fn the_committed_table_loads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("compile_ceilings.json");
+        CompileCeilings::load(&path).unwrap();
+    }
+
+    fn table(models: &[(&str, f64)]) -> CompileCeilings {
+        CompileCeilings {
+            line_seconds: 10.0,
+            regression_factor: 1.5,
+            models: models
+                .iter()
+                .map(|(model, seconds)| ((*model).to_string(), *seconds))
+                .collect(),
+        }
+    }
+
+    fn seen(model: &str, seconds: f64, speed: f64) -> CompileObservation {
+        CompileObservation {
+            model: model.to_string(),
+            seconds,
+            speed: Ok(speed),
+        }
+    }
+
+    #[test]
+    fn an_unlisted_model_over_the_line_fails_after_normalizing() {
+        let outcome = table(&[]).judge(&[seen("A", 11.0, 1.0), seen("B", 11.0, 1.2)]);
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(outcome.failures[0].starts_with("A: "), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_listed_model_fails_only_beyond_its_ceiling() {
+        let ceilings = table(&[("A", 20.0)]);
+        assert!(ceilings.judge(&[seen("A", 29.0, 1.0)]).failures.is_empty());
+        let outcome = ceilings.judge(&[seen("A", 31.0, 1.0)]);
+        assert!(
+            outcome.failures[0].contains("exceeds its ceiling 30.00 s"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_listed_model_under_the_line_must_leave_the_list() {
+        let outcome = table(&[("A", 20.0)]).judge(&[seen("A", 9.0, 1.0)]);
+        assert!(
+            outcome.failures[0].contains("remove its entry"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_slow_trusted_runner_is_normalized_not_skipped() {
+        let outcome = table(&[]).judge(&[seen("Slow", 18.0, 1.8), seen("Slower", 19.0, 1.8)]);
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(outcome.failures[0].starts_with("Slower: "), "{outcome:?}");
+        assert!(outcome.inconclusive.is_empty(), "{outcome:?}");
+    }
+
+    #[test]
+    fn without_a_gauge_only_a_compile_over_any_trusted_runner_fails() {
+        let untrusted = |model: &str, seconds: f64| CompileObservation {
+            model: model.to_string(),
+            seconds,
+            speed: Err("shard 3 has no fresh calibration".to_string()),
+        };
+        let outcome = table(&[]).judge(&[untrusted("Maybe", 25.0), untrusted("MicroDuck", 480.0)]);
+        assert_eq!(outcome.inconclusive.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.inconclusive[0].starts_with("Maybe: "),
+            "{outcome:?}"
+        );
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.failures[0].starts_with("MicroDuck: "),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_that_would_pass_by_construction_is_refused() {
+        assert!(table(&[("A", 9.0)]).validate().is_err());
+        assert!(
+            CompileCeilings {
+                regression_factor: 0.5,
+                ..table(&[])
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(table(&[("A", 20.0)]).validate().is_ok());
+    }
+}

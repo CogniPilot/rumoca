@@ -83,7 +83,8 @@ pub const CARRY_GATE_VERSION: u64 = 16;
 /// calibration models, seven failed calibration timings on one shard make its
 /// gauge inconclusive (fail closed, re-run the shard job).
 pub const MIN_FRESH_TIMINGS: usize = 30;
-/// The slowest and fastest runner a gauge is trusted for, relative to the frame.
+/// The fastest and slowest runner a gauge is trusted for, as slowdowns
+/// relative to the frame: a speed of 3 is a runner three times slower.
 pub const SPEED_BOUNDS: (f64, f64) = (1.0 / 3.0, 3.0);
 /// The widest p90/p10 spread of a shard's OMC ratios a gauge is trusted for.
 pub const MAX_RATIO_SPREAD: f64 = 1.5;
@@ -345,10 +346,10 @@ fn judged_speed(ratios: &mut [f64], shard: u32) -> Result<f64, String> {
              {MAX_RATIO_SPREAD}x: the runner's speed changed"
         ));
     }
-    let (slowest, fastest) = SPEED_BOUNDS;
-    if !(slowest..=fastest).contains(&speed) {
+    let (fastest, slowest) = SPEED_BOUNDS;
+    if !(fastest..=slowest).contains(&speed) {
         return Err(format!(
-            "shard {shard}'s speed {speed:.2} is outside {slowest:.2}..{fastest:.2}"
+            "shard {shard}'s speed {speed:.2} is outside {fastest:.2}..{slowest:.2}"
         ));
     }
     Ok(speed)
