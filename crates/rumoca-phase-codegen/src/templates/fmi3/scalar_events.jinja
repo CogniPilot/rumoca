@@ -1396,6 +1396,10 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
 {%- macro cs_events(fmi, integrate, prefix) %}
 {%- set scratch = fmi_event_workspace %}
 {%- set plan = fmi.root_location %}
+{#- The time event window probe the substep rule issues (ir-solve
+    co_simulation::TimeEventWindowProbe); Heun resumes its checkpoint. -#}
+{%- set window_probe = fmi.co_simulation.adaptive_step.window_probe if integrate == "integrate_adaptive" else none %}
+{%- if window_probe is not none and window_probe != "EndpointTangent" %}{{ fail("unsupported-feature:fmi.c.time-event-window-probe " ~ window_probe) }}{% endif %}
 {%- set skip_history = fmi.reuse_interval_history %}
 {%- set reuse_history = skip_history or fmi.live_interval_history_runs|default(none) is not none %}
 {%- set share_endpoint = skip_history and not fmi.reuse_scan_projection %}
@@ -1507,7 +1511,8 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
    past its end, the window the tie-break above applies after a located root:
    a state root the substep integrator reaches a rounding short of the instant
    joins the time event's iteration, as it does in the simulation, whose
-   integration reaches the instant. */
+   integration reaches the instant. The error-controlled integrator reaches
+   the window end from the accepted endpoint, not from the interval entry. */
 static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, bool ends_at_time_event, double* advanced{% if reuse_history %}, bool* history_ready{% endif %}{% if fmi.accepted_assertions %}, bool* endpoint_settled{% endif %}) {
 {{ event_scratch("y0", scratch.interval) }}
     /* Every indicator buffer is defined on every path: rmc_domains_changed
@@ -1559,15 +1564,34 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         const double* entry = resume ? probe_coordinate : y0;
 #else
 {{ event_scratch("settled", scratch.probe) }}
+{%- if window_probe is none %}
         const double* entry = y0;
+{%- endif %}
 #endif
         memcpy(settled, m->y, sizeof(m->y));
-        memcpy(m->y, entry, sizeof(m->y));
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
+        memcpy(m->y, entry, sizeof(m->y));
         {{ prefix }}Status probed = integrate_heun_to(m, resume ? probe.time : t, probe.extended_end,
                                                       false, resume ? probe.attempts : 0, NULL);
 #else
+{%- if window_probe == "EndpointTangent" %}
+        /* TimeEventWindowProbe::EndpointTangent: the accepted endpoint advanced
+           along its derivative over the window, then the settle a substep end
+           runs (SPEC_0044 ME-EVENT-004). */
+        m->time = t + h;
+        {{ prefix }}Status probed = evaluate_derivatives(m);
+        if (probed == {{ prefix }}OK) {
+            const double window = rmc_location_tolerance(t, h);
+{%- if solve.solve_layout.state_scalar_count > 0 %}
+            for (size_t i = 0; i < {{ solve.solve_layout.state_scalar_count }}; ++i) m->y[i] = settled[i] + window * m->derivative[i];
+{%- endif %}
+            m->time = t + (h + window);
+            probed = settle_assertion_event(m, {{ "false" if reuse_history else "true" }}, false);
+        }
+{%- else %}
+        memcpy(m->y, entry, sizeof(m->y));
         {{ prefix }}Status probed = {{ integrate }}(m, t, h + rmc_location_tolerance(t, h), {{ "false" if reuse_history else "true" }});
+{%- endif %}
 #endif
         bool past_end = false;
         if (probed != {{ prefix }}OK || rmc_domains_changed(m, z, &past_end{% if share_endpoint %}, true{% endif %}) != {{ prefix }}OK) return {{ prefix }}Error;
