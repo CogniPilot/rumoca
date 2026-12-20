@@ -35,6 +35,8 @@ static Dim3 blockIdx={{0}}, blockDim={{1}}, threadIdx={{0}};
 #include {:?}
 int main() {{
     double y[LAZYORDEREDONLY_Y_LEN], p[LAZYORDEREDONLY_P_LEN], out[1];
+    static double workspace[LAZYORDEREDONLY_TYPED_WORKSPACE_BYTES / sizeof(double) + 1];
+    LazyOrderedOnly_typed_workspace_attach(workspace);
     int status = -1;
     LazyOrderedOnly_load_starts_batch(y, p, LAZYORDEREDONLY_Y_LEN, LAZYORDEREDONLY_P_LEN, 1);
     LazyOrderedOnly_initialize_batch(0, y, p, &status, LAZYORDEREDONLY_Y_LEN, LAZYORDEREDONLY_P_LEN, 1);
@@ -129,6 +131,8 @@ static Dim3 blockIdx{{0}}, blockDim{{1}}, threadIdx{{0}};
 int main() {{
     constexpr int ny = WIDEFAILURE_Y_LEN, np = WIDEFAILURE_P_LEN, nx = WIDEFAILURE_STATE_COUNT;
     double y[ny], p[np], out[nx];
+    static double workspace[WIDEFAILURE_TYPED_WORKSPACE_BYTES / sizeof(double) + 1];
+    WideFailure_typed_workspace_attach(workspace);
     int status = -1;
     WideFailure_load_starts_batch(y, p, ny, np, 1);
     WideFailure_initialize_batch(0.0, y, p, &status, ny, np, 1);

@@ -228,7 +228,8 @@
         // assertion predicate that holds and 0.0 per one that failed.
         RmcModelAssertionContext __context = { NULL, {{ op.owner }}, 0, {{ "__result" if observe else "NULL" }}, NULL };
         const RmcAssertionObserver __observer = {% if factor_worker %}{ &__context, false, {{ factor_worker }} }{% else %}RMC_MODEL_OBSERVER(&__context){% endif %};
-        const int __status = {{ entry.symbol }}(__inputs, __result, &__observer);
+        RMC_TYPED_LANE_FRAME
+        const int __status = {{ entry.symbol }}(__inputs, __result, &__observer RMC_TYPED_LANE_ROOT);
         const bool __failed = __status != 0{% if observe %} && __status != 2{% endif %};
         (void)__failed;
 {#- Poison the published cells only on the failure path. A select per cell
@@ -345,6 +346,8 @@ static __device__ const double {{ shape.literal_result.symbol }}[] = {
 {{ real_extremum_prelude("cuda-f32", true) }}
 {%- endif %}
 {%- if has_functions and not kernel_unit %}
+{%- set lane_name = model_name | default("model") | sanitize %}
+{%- set lane_workspace = solve_blocks.lanes.workspace %}
 // Typed lane calls consume the same checked function plans as the projection kernel.
 typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 #if defined(__GNUC__) || defined(__clang__)
@@ -353,10 +356,38 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 #define RMC_UNUSED
 #endif
 #define RMC_NOINLINE __noinline__
+// The lane of the calling thread. Override with -D for another launch shape.
+#ifndef RUMOCA_LANE_INDEX
+#define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
+#endif
+// The typed functions keep their arrays in the lanes' typed workspace, not
+// on the thread's stack, so a large owner still launches: allocate
+// {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES bytes per lane in device memory and pass
+// the base to `{{ lane_name }}_typed_workspace_attach` once, before any other
+// kernel. A lane's frames start after its staging cells.
+#define {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_workspace.lane_bytes }})
+__device__ unsigned char *{{ lane_name }}_typed_workspace;
+typedef struct { unsigned char *rmc_workspace; } RmcTypedLane;
+static __device__ RmcTypedLane rmc_typed_lane(void)
+{
+    RmcTypedLane lane = { {{ lane_name }}_typed_workspace + (size_t)(RUMOCA_LANE_INDEX) * {{ lane_workspace.lane_bytes }}u };
+    return lane;
+}
+extern "C" __global__ void {{ lane_name }}_typed_workspace_attach(void *base)
+{
+    {{ lane_name }}_typed_workspace = (unsigned char *)base;
+}
+#define RMC_TYPED_WORKSPACE_OFFSET {{ lane_workspace.frame_bytes }}
+#define RMC_TYPED_LANE_FRAME const RmcTypedLane __typed_lane = rmc_typed_lane(); (void)__typed_lane;
+#define RMC_TYPED_LANE_ROOT RMC_TYPED_ROOT((&__typed_lane))
 {{ typed_function_prototypes(typed_pure_calls, device=true) }}
 {{ device_assertions(device=true) }}
-{{ typed_functions(typed_pure_calls, device=true) }}
+{{ typed_functions(typed_pure_calls, device=true, workspace=true) }}
 {%- endif %}
+#ifndef RMC_TYPED_LANE_ROOT
+#define RMC_TYPED_LANE_FRAME
+#define RMC_TYPED_LANE_ROOT
+#endif
 {%- set name = model_name | default("model") | sanitize %}
 {%- set NAME = name | upper %}
 {%- set derivative = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs) %}

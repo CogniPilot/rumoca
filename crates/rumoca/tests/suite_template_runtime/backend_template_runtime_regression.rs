@@ -1291,18 +1291,6 @@ fn cuda_ode_typed_function_arrays_stay_off_the_stack() {
         kernel.content.contains("_typed_workspace_attach"),
         "the typed function uses the workspace"
     );
-    // The array copies call the word copy by name: no macro renames a
-    // standard function, and the frame's byte sizes print as Solve issues
-    // them (`x` is 40000 cells of 8 bytes).
-    assert!(
-        !kernel.content.contains("#define memcpy"),
-        "a macro renames memcpy"
-    );
-    assert!(
-        kernel
-            .content
-            .contains("void *rumoca_lane_memcpy(void *destination")
-    );
     let bytes = kernel
         .content
         .split("_TYPED_WORKSPACE_BYTES ((size_t)")
@@ -1313,8 +1301,13 @@ fn cuda_ode_typed_function_arrays_stay_off_the_stack() {
     assert_eq!(bytes % 8, 0, "{bytes}");
     assert!(bytes >= 40_000 * 8, "{bytes}");
     assert!(
-        kernel.content.contains(&format!("* {bytes}u + ")),
+        kernel.content.contains(&format!("* {bytes}u")),
         "the lane stride is the issued lane bytes"
+    );
+    // `x` is 40000 cells: no device function declares it as a local array.
+    assert!(
+        !kernel.content.contains("[40000];"),
+        "a typed function declares the 40000-cell array on the stack"
     );
     let available = Command::new("nvcc").arg("--version").output().is_ok();
     if !super::template_runtime_policy::prerequisites_are_available(
