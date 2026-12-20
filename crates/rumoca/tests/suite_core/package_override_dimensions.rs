@@ -1093,3 +1093,221 @@ end UsesExtendingPackage;
         );
     }
 }
+
+/// MLS §5.3 + §7.3: model-level `extends(... redeclare package Medium=...)`
+/// must override unrelated import aliases, and short member types inside
+/// `Medium.BaseProperties` (e.g. `ThermodynamicState state`) must resolve to
+/// the redeclared package record.
+#[test]
+fn test_model_redeclare_package_controls_member_dims_and_short_record_type() {
+    let source = r#"
+package Common
+  record BaseProps_Tpoly
+    Real T;
+    Real p;
+  end BaseProps_Tpoly;
+end Common;
+
+package Interfaces
+  partial package PartialMedium
+    constant Boolean reducedX = true;
+    constant Boolean fixedX = false;
+    constant String substanceNames[:] = {"single"};
+    final constant Integer nS = size(substanceNames, 1);
+    constant Integer nX = nS;
+    constant Integer nXi = if fixedX then 0 else if reducedX then nS - 1 else nS;
+    constant Real reference_X[nX] = fill(1.0 / nX, nX);
+
+    replaceable record ThermodynamicState
+    end ThermodynamicState;
+
+    replaceable model BaseProperties
+      input Real Xi[nXi];
+      Real X[nX];
+      ThermodynamicState state;
+    equation
+      X = reference_X;
+      Xi = X[1:nXi];
+    end BaseProperties;
+  end PartialMedium;
+end Interfaces;
+
+package TableBased
+  extends Interfaces.PartialMedium(
+    final reducedX = true,
+    final fixedX = true,
+    redeclare record ThermodynamicState = Common.BaseProps_Tpoly
+  );
+
+  redeclare model extends BaseProperties
+  equation
+    state.T = 1;
+    state.p = 2;
+  end BaseProperties;
+end TableBased;
+
+model Base
+  replaceable package Medium = Interfaces.PartialMedium;
+  Medium.BaseProperties medium;
+equation
+  medium.Xi = Medium.reference_X[1:Medium.nXi];
+end Base;
+
+model Probe
+  extends Base(redeclare package Medium = TableBased);
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+
+    let medium_x_dims = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "medium.X")
+        .map(|(_, var)| var.dims.clone())
+        .expect("medium.X should exist");
+    assert_eq!(
+        medium_x_dims,
+        vec![1],
+        "medium.X should use redeclared Medium.nX=1"
+    );
+
+    let medium_xi_dims = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "medium.Xi")
+        .map(|(_, var)| var.dims.clone())
+        .expect("medium.Xi should exist");
+    assert_eq!(
+        medium_xi_dims,
+        vec![0],
+        "medium.Xi should use redeclared Medium.nXi=0"
+    );
+
+    let flat_var_names: Vec<_> = result
+        .flat
+        .variables
+        .keys()
+        .map(|k| k.to_string())
+        .collect();
+    assert!(
+        flat_var_names.iter().any(|n| n == "medium.state.T"),
+        "medium.state.T should come from redeclared ThermodynamicState; vars={flat_var_names:?}"
+    );
+    assert!(
+        flat_var_names.iter().any(|n| n == "medium.state.p"),
+        "medium.state.p should come from redeclared ThermodynamicState; vars={flat_var_names:?}"
+    );
+    assert!(
+        !flat_var_names.iter().any(|n| n == "medium.state.x"),
+        "base ThermodynamicState field should be replaced by redeclare; vars={flat_var_names:?}"
+    );
+}
+
+/// MLS §7.3 + §12.4.3: functions inherited through a redeclared package must
+/// execute in the concrete package context. Calls inside the inherited function
+/// body therefore resolve to concrete redeclarations, not to partial base
+/// functions with no algorithm body.
+#[test]
+fn test_redeclared_package_inherited_function_body_uses_concrete_context() {
+    let source = r#"
+package Interfaces
+  partial package PartialMedium
+    replaceable record ThermodynamicState
+    end ThermodynamicState;
+
+    replaceable partial function setState_pTX
+      input Real p;
+      input Real T;
+      input Real X[:]={};
+      output ThermodynamicState state;
+    end setState_pTX;
+
+    replaceable partial function specificEntropy
+      input ThermodynamicState state;
+      output Real s;
+    end specificEntropy;
+
+    replaceable function specificEntropy_pTX
+      input Real p;
+      input Real T;
+      input Real X[:]={};
+      output Real s;
+    algorithm
+      s := specificEntropy(setState_pTX(p, T, X));
+    end specificEntropy_pTX;
+  end PartialMedium;
+end Interfaces;
+
+package Concrete
+  extends Interfaces.PartialMedium(
+    redeclare record ThermodynamicState = State
+  );
+
+  record State
+    Real p;
+    Real T;
+  end State;
+
+  redeclare function setState_pTX
+    input Real p;
+    input Real T;
+    input Real X[:]={};
+    output ThermodynamicState state;
+  algorithm
+    state := State(p=p, T=T);
+  end setState_pTX;
+
+  redeclare function extends specificEntropy
+  algorithm
+    s := state.T;
+  end specificEntropy;
+end Concrete;
+
+model Base
+  replaceable package Medium = Interfaces.PartialMedium;
+  Real s = Medium.specificEntropy_pTX(1, 2, {});
+end Base;
+
+model Probe
+  extends Base(redeclare package Medium = Concrete);
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+    let inherited_function = result
+        .flat
+        .functions
+        .get(&rumoca_core::VarName::new("Concrete.specificEntropy_pTX"))
+        .expect("inherited function should be collected under concrete package context");
+    let inherited_body = format!("{:?}", inherited_function.body);
+    assert!(
+        inherited_body.contains("Concrete.setState_pTX"),
+        "inherited function body should call concrete setState_pTX; body={inherited_body}"
+    );
+    assert!(
+        !inherited_body.contains("Interfaces.PartialMedium.setState_pTX"),
+        "inherited function body must not call partial setState_pTX; body={inherited_body}"
+    );
+    assert!(
+        !result
+            .flat
+            .functions
+            .contains_key(&rumoca_core::VarName::new(
+                "Interfaces.PartialMedium.specificEntropy_pTX"
+            )),
+        "unused partial-base function declarations should not be retained in Flat.functions"
+    );
+}
