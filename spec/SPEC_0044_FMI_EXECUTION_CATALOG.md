@@ -835,3 +835,22 @@ Introduce it behind the existing checked component, qualified against ME and
 CS traces (continuous motion, simultaneous time and state events, `pre`
 and `reinit`, rejected trials, early return, FMU state restore) before
 replacing the generated solver path.
+
+### 12. Optional GPU Execution
+
+These rows bind the optional GPU path of a native FMI 3 export
+(SPEC_0038 Optional GPU Execution). A row names its owner and the evidence a
+CI job without a GPU, or the GPU runner, must produce.
+
+| Obligation ID | Obligation | Owner | Required evidence |
+|---|---|---|---|
+| GPU-001 | The CPU path is the reference and always ships. An export without `--gpu` is byte-identical to one built without the GPU path; one with `--gpu cuda` adds exactly the `gpu` parameter, `resources/gpu/` and `documentation/externalDependencies.txt`. | FMI 3 export | Archive diff against the CPU-only export; FMI 3 XSD and compliance-checker runs on both |
+| GPU-002 | Only stages Solve IR certifies are offloaded: ordered lane stages, packed gather stages and checked independent ranges (SOLVE-C147, SOLVE-C148, SOLVE-C151). Their device code is printed from the same facts as the C sources, with IEEE round-to-nearest operations, no contraction, no flush-to-zero, and `div.rn`/`sqrt.rn`; a fused multiply-add appears only where Solve issued one. A stage that calls a transcendental is offloaded only when both paths use the same implementation. | Solve IR, FMI 3 export | Printer tests over the stage manifests; PTX scan for `.ftz`, `.approx` and contraction; on the GPU runner, `gpu = cpu` and `gpu = cuda` agree bit for bit on every output and the serialized state |
+| GPU-003 | The binary links no GPU runtime. The driver is opened at run time; a missing library or symbol is a fallback, never a load failure. | FMI 3 export | `ldd` (or the platform equivalent) shows no GPU library; a run on a host without the driver completes on the CPU |
+| GPU-004 | `gpu` is a fixed Enumeration parameter (`cpu`, `auto`, `cuda`; default `auto`). The device is chosen at `fmi3ExitInitializationMode` and again only after `fmi3Reset`. `cuda` without a usable driver fails there with its reason; `auto` falls back and logs it under `logGpu`. No environment variable selects or overrides the device. | FMI 3 export | Tests of each policy with and without a driver; the environment-variable registry stays unchanged |
+| GPU-005 | `auto` offloads a stage only when the stage's work, known at build time, reaches the minimum its manifest declares. It never calibrates at run time. | Solve IR, FMI 3 export | Manifest test: a stage below its minimum creates no device context; the minimum is set from the GPU runner benchmark |
+| GPU-006 | A model variable named `gpu`, or a type named `Rumoca.GpuPolicy`, refuses the `--gpu cuda` export at the clashing declaration. | FMI 3 export | Negative control with the located diagnostic |
+| GPU-007 | Every entry point that touches the device makes the instance's context current for its device work and restores the caller's context on every path. The state functions never touch the device. | FMI 3 export | GPU runner: `fmi3DoStep` alternately from two threads, and from a thread holding its own context; bit-identical results and the caller's context unchanged |
+| GPU-008 | Device memory holds only per-call scratch. A state restore sets `gpu` like any fixed parameter but never re-chooses the device; a restored trajectory is bit-identical within one binary. | FMI 3 export | Save and restore across `cpu`, `auto` and `cuda`, with identical trajectories; Get/Serialize FMUState give identical bytes at the same `gpu` value whichever device ran (`auto` with and without a driver) |
+| GPU-009 | A model fault inside an offloaded stage returns the CPU path's status and message. A device failure reruns the stage on the CPU from its unchanged inputs and keeps the instance on the CPU. | FMI 3 export | GPU runner: a fault fixture and an injected launch failure |
+| GPU-010 | The Wasm FMI-LS export refuses `--gpu` with its reason. Its component imports only its callbacks (and `intermediate-update-callbacks` for Co-Simulation). | Wasm FMI-LS export | Negative control; component import list checked with `wasm-tools component wit` |
