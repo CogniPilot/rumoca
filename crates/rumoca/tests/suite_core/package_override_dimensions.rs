@@ -1311,3 +1311,223 @@ end Probe;
         "unused partial-base function declarations should not be retained in Flat.functions"
     );
 }
+
+/// MLS §7.3 + §12.4: component-level redeclare values can be function calls
+/// carrying modifier actuals. The active instance must rewrite inherited
+/// replaceable-function calls to the concrete function and preserve those
+/// modifier actuals as named call arguments.
+#[test]
+fn test_component_redeclare_function_call_rewrites_inherited_calls() {
+    let source = r#"
+package Characteristics
+  partial function baseFlow
+    input Real x;
+    input Real scale = 1;
+    output Real y;
+  end baseFlow;
+
+  function quadraticFlow
+    extends baseFlow;
+  algorithm
+    y := scale*x*x;
+  end quadraticFlow;
+end Characteristics;
+
+model PartialPump
+  replaceable function flowCharacteristic = Characteristics.baseFlow;
+  parameter Real delta = flowCharacteristic(1);
+  Real head;
+equation
+  head = flowCharacteristic(2);
+end PartialPump;
+
+model PrescribedPump
+  extends PartialPump;
+end PrescribedPump;
+
+model Probe
+  PrescribedPump pump(
+    redeclare function flowCharacteristic =
+      Characteristics.quadraticFlow(scale=3));
+  Real y = pump.head;
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+    let flat_debug = format!("{:?}", result.flat);
+    assert!(
+        flat_debug.contains("Characteristics.quadraticFlow"),
+        "component redeclare should rewrite inherited calls to concrete function; flat={flat_debug}"
+    );
+    assert!(
+        !flat_debug.contains("PartialPump.flowCharacteristic"),
+        "partial replaceable function call must not remain in flat IR; flat={flat_debug}"
+    );
+    // The modifier actual `scale = 3` reaches every rewritten call as its
+    // second argument (the binding `flowCharacteristic(1)` and the equation
+    // `flowCharacteristic(2)`).
+    let scaled_call = |expression: &str| {
+        expression.contains("Characteristics.quadraticFlow")
+            && expression.contains("Literal { value: Integer(3)")
+    };
+    let delta = result
+        .flat
+        .variables
+        .iter()
+        .find(|(name, _)| name.as_str() == "pump.delta")
+        .and_then(|(_, var)| var.binding.as_ref())
+        .map(|binding| format!("{binding:?}"))
+        .expect("pump.delta has a binding");
+    assert!(scaled_call(&delta), "delta binding: {delta}");
+    let head = result
+        .flat
+        .equations
+        .iter()
+        .map(|equation| format!("{:?}", equation.residual))
+        .find(|residual| residual.contains("Characteristics.quadraticFlow"))
+        .expect("the head equation calls quadraticFlow");
+    assert!(scaled_call(&head), "head equation: {head}");
+}
+
+/// MLS §5.3 + §7.3 + §12.4.3: a local package alias (`package Medium = ...`)
+/// is an effective class binding for member model equations and inherited
+/// package functions. Enclosing package constants referenced from the member
+/// model must resolve in that concrete package, and unused partial-base
+/// functions must not leak into the translated Flat function set.
+#[test]
+fn test_local_package_alias_drives_member_constants_and_inherited_functions() {
+    let source = r#"
+package Interfaces
+  partial package PartialMedium
+    constant Integer nS = 1;
+    constant Real reference_X[nS] = fill(1.0 / nS, nS);
+
+    replaceable record State
+      Real x;
+    end State;
+
+    replaceable partial function setState_pTX
+      input Real p;
+      input Real T;
+      input Real X[:] = reference_X;
+      output State state;
+    end setState_pTX;
+
+    replaceable partial function property
+      input State state;
+      output Real y;
+    end property;
+
+    function property_pTX
+      input Real p;
+      input Real T;
+      input Real X[:] = reference_X;
+      output Real y;
+    algorithm
+      y := property(setState_pTX(p, T, X));
+    end property_pTX;
+
+    replaceable model BaseProperties
+      input Real Xi[nS];
+      Real MM;
+    end BaseProperties;
+  end PartialMedium;
+end Interfaces;
+
+package Concrete
+  extends Interfaces.PartialMedium(nS = 2, reference_X = {0.2, 0.8});
+  constant Real MMX[2] = {3.0, 4.0};
+
+  redeclare record extends State
+    Real p;
+  end State;
+
+  redeclare function setState_pTX
+    input Real p;
+    input Real T;
+    input Real X[:] = reference_X;
+    output State state;
+  algorithm
+    state := State(x = sum(X), p = p);
+  end setState_pTX;
+
+  redeclare function extends property
+  algorithm
+    y := state.x;
+  end property;
+
+  redeclare model extends BaseProperties
+  equation
+    MM = 1 / (Xi[1] / MMX[1] + Xi[2] / MMX[2]);
+  end BaseProperties;
+end Concrete;
+
+model Probe
+  package Medium = Concrete;
+  Medium.BaseProperties medium;
+  Real y = Medium.property_pTX(1, 2, {0.2, 0.8});
+equation
+  medium.Xi[1] = 0.2;
+  medium.Xi[2] = 0.8;
+end Probe;
+"#;
+
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document("test.mo", source)
+        .expect("parse failed");
+
+    let result = session.compile_model("Probe").expect("compile failed");
+    let function_body = result
+        .flat
+        .functions
+        .get(&rumoca_core::VarName::new("Concrete.property_pTX"))
+        .map(|func| format!("{:?}", func.body))
+        .expect("inherited function should be collected under Concrete");
+
+    assert!(
+        function_body.contains("Concrete.setState_pTX"),
+        "local package alias should make inherited function call concrete setState_pTX; body={function_body}"
+    );
+    assert!(
+        !function_body.contains("Interfaces.PartialMedium.setState_pTX"),
+        "inherited function body must not call partial setState_pTX; body={function_body}"
+    );
+    assert!(
+        !result
+            .flat
+            .functions
+            .contains_key(&rumoca_core::VarName::new(
+                "Interfaces.PartialMedium.property_pTX"
+            )),
+        "unused partial-base inherited function should not remain in Flat.functions"
+    );
+
+    let dae_content = dae_content_debug(&result.dae);
+    assert!(
+        !names_identifier(&dae_content, &["MMX", "nS"]),
+        "member package constants should be resolved before DAE; dae={dae_content}"
+    );
+}
+
+/// The debug form of `dae` after its source map, which carries the source
+/// text: its variables, equations and functions.
+fn dae_content_debug(dae: &rumoca_ir_dae::Dae) -> String {
+    let debug = format!("{dae:?}");
+    let (_, content) = debug
+        .split_once("storage:")
+        .expect("the DAE debug form lists its storage");
+    content.to_string()
+}
+
+/// Whether `text` names any of `identifiers` as a whole identifier
+/// (`FrozenStorage` does not name `nS`).
+fn names_identifier(text: &str, identifiers: &[&str]) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| identifiers.contains(&word))
+}
