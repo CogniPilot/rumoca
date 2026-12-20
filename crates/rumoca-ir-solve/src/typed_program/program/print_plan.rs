@@ -7,8 +7,11 @@
 //! again. An operation whose printing has not moved here yet is a `Legacy`
 //! item naming the audit ledger row that owns its remaining printer decision.
 
+mod consumed;
 mod fold_edit;
-pub use fold_edit::FoldEdit;
+pub use fold_edit::{FoldEdit, SolvePassCells};
+mod fork_carries;
+pub use fork_carries::{SolveForkCarries, SolveSerialFold};
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
@@ -271,6 +274,9 @@ pub struct SolvePrintPlan {
     window_products: window_products::WindowProducts,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
+    /// Registers some operation takes as a whole value ([`consumed`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    consumed_registers: Vec<usize>,
     /// How each structured operation's nested regions are reached.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     region_links: BTreeMap<usize, region_link::RegionLink>,
@@ -286,6 +292,14 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// The registers some operation of the body takes as a whole value,
+    /// ascending: an update's aggregate, a store's source, a select's
+    /// arms, a fold's initial carries and a conditional's captures.
+    #[must_use]
+    pub fn consumed_registers(&self) -> &[usize] {
+        &self.consumed_registers
+    }
+
     /// Integer fills whose complete body only reads their Real widening.
     #[must_use]
     pub fn converted_fills(&self) -> &[usize] {
@@ -414,6 +428,7 @@ impl SolvePrintPlan {
             row_updates: storage.fusion().row_updates().clone(),
             window_products: storage.fusion().window_products().clone(),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
+            consumed_registers: consumed::of(operations),
             region_links: operations
                 .iter()
                 .enumerate()

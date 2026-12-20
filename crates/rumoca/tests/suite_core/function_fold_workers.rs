@@ -3,7 +3,7 @@
 //! pass counts the body of the function it calls.
 
 use rumoca::Compiler;
-use rumoca_ir_solve::SolveTargetProfile;
+use rumoca_ir_solve::{SolveForkCarries, SolveHostForks, SolveSerialFold, SolveTargetProfile};
 use rumoca_phase_solve::map_workers::{SolveMapCompletion, host_forks, prove_fold_workers};
 
 const SOURCE: &str = r#"
@@ -71,6 +71,45 @@ package FoldWorkers
       end for;
     end for;
   end grid;
+
+  function eliminate "Each pass below the pivot subtracts a multiple of the pivot row from its own row"
+    input Real A0[8, 8];
+    input Integer column;
+    output Real A[8, 8];
+  protected
+    Real scale;
+  algorithm
+    A := A0;
+    for lower in 1:8 loop
+      if lower > column then
+        scale := A[lower, column] / A[column, column];
+        A[lower, :] := A[lower, :] - scale * A[column, :];
+      end if;
+    end for;
+  end eliminate;
+
+  function flags "Each pass below the pivot subtracts the pivot row from its own Integer row"
+    input Integer F0[8, 8];
+    input Integer column;
+    output Integer F[8, 8];
+  algorithm
+    F := F0;
+    for lower in 1:8 loop
+      if lower > column then
+        F[lower, :] := F[lower, :] - F[column, :];
+      end if;
+    end for;
+  end flags;
+
+  model Flags
+    input Real u = 1;
+    Integer F[8, 8] = flags({{integer(u) * i + j for j in 1:8} for i in 1:8}, 1);
+  end Flags;
+
+  model Eliminate
+    input Real u = 1;
+    Real A[8, 8] = eliminate({{u * i + j + (if i == j then 8 else 0) for j in 1:8} for i in 1:8}, 1);
+  end Eliminate;
 
   model Grid
     input Real u = 1;
@@ -196,20 +235,18 @@ fn a_host_target_forks_the_outermost_fold_whose_work_reaches_its_threshold() {
     let [inner, outer] = sorted(&proofs)[..] else {
         panic!("both loops are proven: {summary}");
     };
-    let forked = |min_fork_work| {
-        host_forks(table, &host(min_fork_work))
+    let forked = |min_work| {
+        host_forks(table, &host(min_work))
             .iter()
             .map(|fork| fork.work())
             .collect::<Vec<_>>()
     };
-    // A target that declares no threshold forks nothing.
-    assert_eq!(forked(None), Vec::<u64>::new());
     // The row loop forks; the column loop in each row pass then does not.
-    assert_eq!(forked(Some(1)), vec![outer.work()]);
-    assert_eq!(forked(Some(inner.work())), vec![outer.work()]);
+    assert_eq!(forked(1), vec![outer.work()]);
+    assert_eq!(forked(inner.work()), vec![outer.work()]);
     // A row pass runs the column loop, so the row loop costs at least as
     // much: above its work, neither forks.
-    assert_eq!(forked(Some(outer.work() + 1)), Vec::<u64>::new());
+    assert_eq!(forked(outer.work() + 1), Vec::<u64>::new());
 }
 
 #[test]
@@ -224,19 +261,179 @@ fn a_fold_that_cannot_fork_leaves_the_fold_in_its_pass_free_to() {
     assert_eq!(passes, vec![64, 4], "{summary}");
     // The row loop has two binders, so it is not printed as one forked loop;
     // the column loop within it forks instead.
-    let forks = host_forks(table, &host(Some(1)));
+    let forks = host_forks(table, &host(1));
     let forks: Vec<_> = forks.iter().map(|fork| fork.passes()).collect();
     assert_eq!(forks, vec![64]);
 }
 
-/// A host target specialization that declares `min_fork_work`, or none.
-fn host(min_fork_work: Option<u64>) -> SolveTargetProfile {
-    let threshold = min_fork_work.map_or(String::new(), |work| format!("min_fork_work = {work}\n"));
-    toml::from_str(&format!(
-        "schema_version = 2\nname = \"host\"\nlayout = \"dense-host-v1\"\n\
-         max_unrolled_passes = 32\nmax_unrolled_operations = 1024\n\
-         admits_nested_map_frames = false\nmax_call_partition_operations = 256\n\
-         local_budget_bytes = 4096\n{threshold}"
-    ))
-    .expect("a host specialization")
+/// A host target that forks the proven folds whose work reaches `min_work`.
+fn host(min_work: u64) -> SolveHostForks {
+    SolveHostForks::new(min_work).expect("a positive threshold")
+}
+
+/// `[host_forks]` decodes with a positive `min_work` and nothing else.
+#[test]
+fn a_host_fork_threshold_is_positive_and_alone() {
+    let decode = |text: &str| toml::from_str::<SolveHostForks>(text);
+    assert_eq!(decode("min_work = 16384").unwrap().min_work(), 16384);
+    assert!(decode("min_work = 0").is_err());
+    assert!(decode("min_work = 1\nmax_threads = 4").is_err());
+    assert!(SolveHostForks::new(0).is_err());
+}
+
+/// Where the passes of each fold Solve forks leave their carries, by model.
+fn fork_shapes(model: &str) -> Vec<Result<SolveForkCarries, SolveSerialFold>> {
+    fork_shapes_of(&compiled(model))
+}
+
+/// Where the passes of each fold Solve forks leave their carries.
+fn fork_shapes_of(
+    compiled: &rumoca::CompilationResult,
+) -> Vec<Result<SolveForkCarries, SolveSerialFold>> {
+    let lowered = lowered(compiled);
+    host_forks(&lowered.model().pure_calls, &host(1))
+        .iter()
+        .map(|fork| {
+            let (_, program, index) = fork.site();
+            program.fork_carries(index)
+        })
+        .collect()
+}
+
+/// Each shape as its issued JSON, the form a template reads.
+fn shape_views(model: &str) -> Vec<serde_json::Value> {
+    fork_shapes(model)
+        .into_iter()
+        .map(|shape| serde_json::to_value(shape.expect("a fork shape")).expect("JSON"))
+        .collect()
+}
+
+/// Where each proven fold's passes leave their carries (`fork_carries`). A
+/// pass that writes one contiguous row returns it as a span. A pass that
+/// edits its carry in place, by one element or along a guarded row update,
+/// shares the carry's cells: the load of the carry and the registers on its
+/// in-place trace, with the cells of each arm the carry passes into.
+#[test]
+fn a_forked_fold_states_where_its_passes_leave_their_carries() {
+    assert_eq!(
+        shape_views("FoldWorkers.Rows"),
+        [serde_json::json!({ "kind": "contiguous_span_writes" })]
+    );
+    assert_eq!(
+        shape_views("FoldWorkers.Gather"),
+        [serde_json::json!({
+            "kind": "in_place_traces",
+            "cells": { "registers": [2, 10], "slots": [4], "arms": {}, "folds": {} },
+        })]
+    );
+    // The carry's load (1) and the conditional's result (4) hold its cells;
+    // in the arm that updates the row, so do the arm's load and the update
+    // (10), and in the other arm only the load it returns.
+    assert_eq!(
+        shape_views("FoldWorkers.Eliminate"),
+        [serde_json::json!({
+            "kind": "in_place_traces",
+            "cells": {
+                "registers": [1, 4],
+                "slots": [3],
+                "arms": { "4": [
+                    { "registers": [1, 10], "slots": [3], "arms": {}, "folds": {} },
+                    { "registers": [1], "slots": [3], "arms": {}, "folds": {} },
+                ] },
+                "folds": {},
+            },
+        })]
+    );
+}
+
+/// A proven fold whose carry fits no shape has a reason a target prints
+/// beside its loop. Here each pass edits its row of the carry in place, as in
+/// `Eliminate`, but the carry is an Integer array, and passes share only
+/// binary64 cells.
+#[test]
+fn a_forked_fold_without_a_shape_states_why() {
+    let shapes = fork_shapes("FoldWorkers.Flags");
+    assert_eq!(shapes, [Err(SolveSerialFold::NoCarryShape { carry: 0 })]);
+    assert_eq!(
+        shapes[0].as_ref().unwrap_err().to_string(),
+        "carry 0 is neither one contiguous span write nor a binary64 array edited in place \
+         along a checked trace"
+    );
+}
+
+/// `Rumoca.LinearAlgebra.solve` on four tiles of 32: blocked LU whose
+/// trailing update runs, in each pass of its row-of-tiles fold, a fold over
+/// the row's tiles that updates each tile by one window product.
+const TILED: &str = r#"
+model Tiled
+  function solveColumn
+    input Real u;
+    output Real x[128];
+  protected
+    Real s[128, 1];
+    Boolean accepted;
+  algorithm
+    (s, accepted) := Rumoca.LinearAlgebra.solve(
+      {{u * sin(i * j) + (if i == j then 128 else 0) for j in 1:128} for i in 1:128},
+      {{1.0} for i in 1:128});
+    x := s[:, 1];
+  end solveColumn;
+  input Real u = 1;
+  Real x[128] = solveColumn(u);
+end Tiled;
+"#;
+
+/// A pass of the trailing update runs a fold over its row of tiles that
+/// carries the matrix, so the pass's cells pass into that fold: its
+/// destination (13) keeps them, its transition updates each tile in place
+/// behind the guard that skips the pivot tile, and its early exit only reads
+/// them. The panel's row elimination shares its cells as `Eliminate` does.
+#[test]
+fn a_pass_shares_its_cells_with_a_fold_it_runs() {
+    let compiled = Compiler::new()
+        .model("Tiled")
+        .numerics(true)
+        .compile_str(TILED, "Tiled.mo")
+        .unwrap_or_else(|error| panic!("Tiled compiles: {error:?}"));
+    let shapes: Vec<_> = fork_shapes_of(&compiled)
+        .into_iter()
+        .map(|shape| serde_json::to_value(shape.expect("a fork shape")).expect("JSON"))
+        .collect();
+    let guarded_update = |load: usize, update: usize, slot: usize| {
+        [
+            serde_json::json!({ "registers": [load, update], "slots": [slot], "arms": {}, "folds": {} }),
+            serde_json::json!({ "registers": [load], "slots": [slot], "arms": {}, "folds": {} }),
+        ]
+    };
+    assert_eq!(
+        shapes,
+        [
+            serde_json::json!({
+                "kind": "in_place_traces",
+                "cells": {
+                    "registers": [5, 13],
+                    "slots": [7],
+                    "arms": { "13": guarded_update(2, 14, 5) },
+                    "folds": {},
+                },
+            }),
+            serde_json::json!({
+                "kind": "in_place_traces",
+                "cells": {
+                    "registers": [4, 13],
+                    "slots": [6],
+                    "arms": {},
+                    "folds": { "13": [
+                        {
+                            "registers": [5, 13],
+                            "slots": [7],
+                            "arms": { "13": guarded_update(1, 20, 5) },
+                            "folds": {},
+                        },
+                        { "registers": [5], "slots": [], "arms": {}, "folds": {} },
+                    ] },
+                },
+            }),
+        ]
+    );
 }

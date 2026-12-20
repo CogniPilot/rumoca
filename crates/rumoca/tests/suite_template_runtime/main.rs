@@ -24,6 +24,7 @@ mod me_projection_device_initialization;
 mod modelica_interchange_runtime;
 mod packed_substitution;
 mod rank_update;
+mod rust_ode_typed_refresh;
 mod template_runtime_policy;
 mod template_target_ci;
 mod unilateral_prefix;
