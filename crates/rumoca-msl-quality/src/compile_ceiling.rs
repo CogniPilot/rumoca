@@ -268,6 +268,105 @@ mod tests {
     }
 
     #[test]
+    fn a_models_field_that_is_not_a_map_says_what_it_expects() {
+        let listed = r#"{"line_seconds": 10, "regression_factor": 1.5, "models": ["A"]}"#;
+        let error = serde_json::from_str::<CompileCeilings>(listed).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("expected a map from model names to seconds"),
+            "{error}"
+        );
+    }
+
+    /// Shard 1's runner, timed at twice the frame on the whole calibration set.
+    fn twice_as_slow() -> SpeedGauge {
+        use crate::speed::{CALIBRATION_MODELS, OmcTiming};
+        let timings: Vec<_> = CALIBRATION_MODELS
+            .iter()
+            .map(|model| OmcTiming {
+                shard: 1,
+                model: (*model).to_string(),
+                wall_seconds: 6.0,
+                fresh: true,
+            })
+            .collect();
+        let references = CALIBRATION_MODELS
+            .iter()
+            .map(|model| ((*model).to_string(), 3.0))
+            .collect();
+        SpeedGauge::new(&timings, &references)
+    }
+
+    fn timing(model: &str, compile: Option<f64>, sim_build: Option<f64>) -> CompileTiming {
+        CompileTiming {
+            model_name: model.to_string(),
+            compile_seconds: compile,
+            sim_build_seconds: sim_build,
+        }
+    }
+
+    #[test]
+    fn an_observation_is_the_front_end_plus_the_simulation_build_on_its_shard() {
+        let timings = [
+            timing("Built", Some(4.0), Some(2.0)),
+            timing("FrontEndOnly", Some(3.0), None),
+            timing("Stray", Some(1.0), Some(1.0)),
+            timing("Failed", None, Some(5.0)),
+        ];
+        let shards = [("Built", 1), ("FrontEndOnly", 1), ("Failed", 1)]
+            .into_iter()
+            .map(|(model, shard)| (model.to_string(), shard))
+            .collect();
+        let gauge = twice_as_slow();
+        let observed = compile_observations(&timings, Ok(&gauge), &shards);
+        let observation =
+            |model: &str, seconds: f64, speed: Result<f64, &str>| CompileObservation {
+                model: model.to_string(),
+                seconds,
+                speed: speed.map_err(str::to_string),
+            };
+        assert_eq!(
+            observed,
+            [
+                observation("Built", 6.0, Ok(2.0)),
+                observation("FrontEndOnly", 3.0, Ok(2.0)),
+                observation("Stray", 2.0, Err("no shard recorded for this model")),
+            ]
+        );
+
+        let untrusted = compile_observations(&timings, Err("no frame"), &shards);
+        assert_eq!(untrusted.len(), 3);
+        assert!(
+            untrusted
+                .iter()
+                .all(|observation| observation.speed == Err("no frame".to_string())),
+            "{untrusted:?}"
+        );
+    }
+
+    #[test]
+    fn a_recorded_table_holds_each_judged_model_over_the_line_at_its_normalized_time() {
+        let untrusted = CompileObservation {
+            model: "Untrusted".to_string(),
+            seconds: 500.0,
+            speed: Err("no frame".to_string()),
+        };
+        let observations = [seen("Over", 30.0, 2.0), seen("Under", 19.0, 2.0), untrusted];
+        let ceilings = CompileCeilings {
+            regression_factor: 1.25,
+            ..table(&[("Retired", 40.0)])
+        };
+        assert_eq!(
+            ceilings.recorded_from(&observations),
+            CompileCeilings {
+                regression_factor: 1.25,
+                ..table(&[("Over", 15.0)])
+            }
+        );
+    }
+
+    #[test]
     fn the_committed_table_loads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("compile_ceilings.json");
         CompileCeilings::load(&path).unwrap();
