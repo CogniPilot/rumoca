@@ -175,6 +175,7 @@ mod fmi_derivative_admission;
 #[cfg(target_os = "linux")]
 mod fmi_event_c_warnings;
 mod fmi_family_map_loops;
+mod fmi_fold_branch_carry;
 #[cfg(target_os = "linux")]
 mod fmi_frame_size;
 mod fmi_held_interval;

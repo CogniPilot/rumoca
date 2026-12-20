@@ -3,7 +3,9 @@
 //! The chain may consume only the last read of a version. Earlier reads may
 //! finish before the write, and a nested fold consumes that same version
 //! through exactly one entry. A conditional can forward that storage when
-//! both lazy arms trace their result to the same caller register.
+//! every lazy arm traces its result to the same caller register. An `elseif`
+//! arm reads the capture tuple its earlier guards left, so that register
+//! must reach every arm unchanged: no guard rebinds or reads it.
 
 use super::{
     Change, FoldEdit, OutputWrite, RegisterUses, SolveOperation, SolveRegisterId,
@@ -22,16 +24,26 @@ pub(super) struct Trace {
 struct Conditional {
     operation: usize,
     yes: FoldEdit,
+    /// The edit of each `elseif` arm's body, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    else_ifs: Vec<FoldEdit>,
     no: FoldEdit,
 }
 
 impl Trace {
-    pub(super) fn arms(&self, operation: usize) -> Option<[&FoldEdit; 2]> {
+    /// The edits of the arms of the conditional at `operation`, in region
+    /// order: the true arm, each `elseif` body, then `otherwise`.
+    pub(super) fn arms(&self, operation: usize) -> Option<Vec<&FoldEdit>> {
         let conditional = self
             .conditionals
             .iter()
             .find(|c| c.operation == operation)?;
-        Some([&conditional.yes, &conditional.no])
+        Some(
+            std::iter::once(&conditional.yes)
+                .chain(&conditional.else_ifs)
+                .chain(std::iter::once(&conditional.no))
+                .collect(),
+        )
     }
 
     /// The traced registers, from the output store's source back to the
@@ -40,10 +52,12 @@ impl Trace {
         &self.registers
     }
 
-    /// Each conditional the trace passes through, with its arms' edits.
+    /// Each two-way conditional the trace passes through, with its arms'
+    /// edits. A pass through an `elseif` chain is not split into cells.
     pub(super) fn conditionals(&self) -> impl Iterator<Item = (usize, [&FoldEdit; 2])> {
         self.conditionals
             .iter()
+            .filter(|conditional| conditional.else_ifs.is_empty())
             .map(|conditional| (conditional.operation, [&conditional.yes, &conditional.no]))
     }
 }
@@ -113,24 +127,47 @@ fn conditional(
         .destinations
         .iter()
         .position(|&candidate| candidate == result)?;
-    let [yes, no] = branch.arms;
-    let (source, yes) = arm(yes, output, branch.captures)?;
-    let (other, no) = arm(no, output, branch.captures)?;
-    (source == other).then_some((source, Conditional { operation, yes, no }))
+    let mut edits = Vec::with_capacity(branch.arms.len());
+    let mut source = None;
+    for program in &branch.arms {
+        let (traced, edit) = arm(program, output, branch.captures)?;
+        if *source.get_or_insert(traced) != traced {
+            return None;
+        }
+        edits.push(edit);
+    }
+    let source = source?;
+    if branch.guards_touch(source) {
+        return None;
+    }
+    let no = edits.pop()?;
+    let mut arms = edits.into_iter();
+    let yes = arms.next()?;
+    Some((
+        source,
+        Conditional {
+            operation,
+            yes,
+            else_ifs: arms.collect(),
+            no,
+        },
+    ))
 }
 
 struct Branches<'program> {
     condition: SolveRegisterId,
     destinations: &'program [SolveRegisterId],
     captures: &'program [SolveRegisterId],
-    arms: [&'program TypedProgram; 2],
+    /// The lazy arms in region order: the true arm, each `elseif` body, then
+    /// `otherwise`.
+    arms: Vec<&'program TypedProgram>,
+    /// Each `elseif` guard, with the capture positions it rebinds.
+    guards: Vec<(&'program TypedProgram, &'program [usize])>,
 }
 
 impl<'program> Branches<'program> {
     fn of(op: &'program SolveOperation) -> Option<Self> {
         Some(match op {
-            // An `elseif` arm reads the tuple its guard returned, so only a
-            // two-way conditional forwards storage through its arms.
             SolveOperation::Conditional {
                 condition,
                 destinations,
@@ -138,17 +175,25 @@ impl<'program> Branches<'program> {
                 if_true,
                 else_ifs,
                 otherwise: if_false,
-            } if else_ifs.is_empty() => Self {
+            } => Self {
                 condition: *condition,
                 destinations,
                 captures,
-                arms: [if_true.body(), if_false.body()],
+                arms: std::iter::once(if_true.body())
+                    .chain(else_ifs.iter().map(|arm| arm.body().body()))
+                    .chain(std::iter::once(if_false.body()))
+                    .collect(),
+                guards: else_ifs
+                    .iter()
+                    .map(|arm| (arm.guard().body(), arm.rebinds()))
+                    .collect(),
             },
             SolveOperation::AssignedConditional { program } => Self {
                 condition: program.condition(),
                 destinations: program.destinations(),
                 captures: program.captures(),
-                arms: [program.if_true().body(), program.if_false().body()],
+                arms: vec![program.if_true().body(), program.if_false().body()],
+                guards: Vec::new(),
             },
             _ => return None,
         })
@@ -162,10 +207,31 @@ impl<'program> Branches<'program> {
                 .enumerate()
                 .any(|(capture, &register)| {
                     register == destination
-                        && self.arms.iter().any(|arm| {
-                            observes_argument(arm, &RegisterUses::for_program(arm), capture)
-                        })
+                        && self
+                            .arms
+                            .iter()
+                            .chain(self.guards.iter().map(|(guard, _)| guard))
+                            .any(|arm| {
+                                observes_argument(arm, &RegisterUses::for_program(arm), capture)
+                            })
                 })
+    }
+
+    /// Whether an `elseif` guard rebinds or observes a capture position that
+    /// holds `source`: either would let an arm see other than the carry. A
+    /// guard is given every capture; one it loads but never reads does not
+    /// observe it.
+    fn guards_touch(&self, source: SolveRegisterId) -> bool {
+        self.captures
+            .iter()
+            .enumerate()
+            .filter(|&(_, &register)| register == source)
+            .any(|(position, _)| {
+                self.guards.iter().any(|(guard, rebinds)| {
+                    rebinds.contains(&position)
+                        || observes_argument(guard, &RegisterUses::for_program(guard), position)
+                })
+            })
     }
 }
 

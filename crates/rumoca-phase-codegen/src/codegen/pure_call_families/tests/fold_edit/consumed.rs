@@ -5,7 +5,15 @@ use solve::{
     SolveValue, SolveValueType, TypedProgramBuilder,
 };
 
-fn fixture(read_old_value: bool, update: bool, rebind: bool) -> solve::SolvePureCallTable {
+/// How the `elseif` guard of [`update_chain`] treats the carried snapshot
+/// it is handed: it rebinds it, reads it, or neither.
+#[derive(Clone, Copy)]
+struct Guard {
+    rebind: bool,
+    reads: bool,
+}
+
+fn fixture(read_old_value: bool, update: bool, guard: Guard) -> solve::SolvePureCallTable {
     let integer = SolveValueType::scalar(SolveScalarType::integer(profile()));
     let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
     let real = SolveValueType::scalar(SolveScalarType::real(profile()));
@@ -39,7 +47,7 @@ fn fixture(read_old_value: bool, update: bool, rebind: bool) -> solve::SolvePure
                             inputs,
                             out,
                             &real,
-                            (read_old_value, update, rebind),
+                            (read_old_value, update, guard),
                         )
                     },
                 )?;
@@ -59,7 +67,7 @@ fn fixture_pass<'a>(
     inputs: &[solve::ProgramSlot<'a>],
     out: &[solve::ProgramSlot<'a>],
     real: &SolveValueType,
-    (read_old_value, update, rebind): (bool, bool, bool),
+    (read_old_value, update, guard): (bool, bool, Guard),
 ) -> Result<(), SolveProgramConstructionError> {
     let at = span(1850);
     let old = r.load(carried[0], at)?;
@@ -70,7 +78,7 @@ fn fixture_pass<'a>(
     let snapshot = guarded_fold(r, old, bound, shift)?;
     let source = if read_old_value { old } else { snapshot };
     let next = if update {
-        publish_update(r, replace, snapshot, rebind)?
+        publish_update(r, replace, snapshot, guard)?
     } else {
         publish(r, replace, snapshot, source)?
     };
@@ -137,7 +145,7 @@ fn publish_update<'a>(
     b: &mut TypedProgramBuilder<'a>,
     replace: ProgramRegister<'a>,
     updated: ProgramRegister<'a>,
-    rebind: bool,
+    guard: Guard,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1853);
     Ok(b.conditional(
@@ -148,7 +156,7 @@ fn publish_update<'a>(
         |r, input, out| {
             let snapshot = r.load(input[0], at)?;
             let replace = r.load(input[1], at)?;
-            let result = update_chain(r, snapshot, replace, rebind)?;
+            let result = update_chain(r, snapshot, replace, guard)?;
             r.store(out[0], result, at)
         },
         |r, input, out| {
@@ -162,20 +170,30 @@ fn update_chain<'a>(
     b: &mut TypedProgramBuilder<'a>,
     updated: ProgramRegister<'a>,
     replace: ProgramRegister<'a>,
-    rebind: bool,
+    guard: Guard,
 ) -> Result<ProgramRegister<'a>, SolveProgramConstructionError> {
     let at = span(1854);
     let first = b.constant(SolveValue::boolean(false), at)?;
     let captures = [updated, replace];
     let guard = b.conditional_arm(
         &captures,
-        if rebind { &[0] } else { &[] },
+        if guard.rebind { &[0] } else { &[] },
         vec![vector()],
         at,
         |r, input, out| {
             let replace = r.load(input[1], at)?;
-            out.decide(r, replace, at)?;
-            if rebind {
+            let decision = if guard.reads {
+                // Always true: the snapshot holds finite values.
+                let snapshot = r.load(input[0], at)?;
+                let first = r.project_element(snapshot, vec![0], at)?;
+                let floor = r.constant(SolveValue::real(profile(), -1.0e300), at)?;
+                let finite = r.compare(solve::SolveCompareOperator::Greater, first, floor, at)?;
+                r.binary(solve::SolveBinaryOperator::And, replace, finite, at)?
+            } else {
+                replace
+            };
+            out.decide(r, decision, at)?;
+            if guard.rebind {
                 let snapshot = r.load(input[0], at)?;
                 let negated = r.unary(SolveUnaryOperator::Negate, snapshot, at)?;
                 out.rebind(r, 0, negated, at)?;
@@ -238,13 +256,18 @@ fn sample<'a>(
 
 #[test]
 fn retained_private_carry_is_consumed_only_without_an_old_reader() {
-    for (reads_old, update, rebind) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, true, true),
+    for (reads_old, update, rebind, guard_reads) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, true, true, false),
+        (false, true, false, true),
     ] {
-        let table = fixture(reads_old, update, rebind);
+        let guard = Guard {
+            rebind,
+            reads: guard_reads,
+        };
+        let table = fixture(reads_old, update, guard);
         let mut families = PureCallFamilies::new(&table).unwrap();
         families
             .link_demands(&table, [], Default::default())
@@ -255,7 +278,12 @@ fn retained_private_carry_is_consumed_only_without_an_old_reader() {
             .into_iter()
             .flat_map(|folds| folds.values())
             .any(|fold| fold["transition"]["publication"].is_object());
-        assert_eq!(has_publication, update && !rebind);
+        // An update behind an `elseif` guard that only decides, with no
+        // reader of the old value, keeps the carry in place along the Direct
+        // trace: the arms write the caller's carry and nothing is retained.
+        // A guard that reads the carry refuses the trace.
+        let in_place = update && !rebind && !reads_old && !guard_reads;
+        assert_eq!(has_publication, update && !rebind && !in_place);
         let mut env = crate::codegen::create_environment();
         env.add_template("retained_consumption", EMIT).unwrap();
         let mut source = env
@@ -263,7 +291,13 @@ fn retained_private_carry_is_consumed_only_without_an_old_reader() {
             .unwrap()
             .render(minijinja::context! { table => families.owners_value() })
             .unwrap();
-        assert_eq!(source.contains("* const carry"), !reads_old, "{source}");
+        if in_place {
+            assert!(!source.contains("retained_inputs"), "{source}");
+            assert!(!source.contains("* const carry"), "{source}");
+            assert_whole_carry_in_place(&source);
+        } else {
+            assert_eq!(source.contains("* const carry"), !reads_old, "{source}");
+        }
         source.push_str(&format!(
             "#define READS_OLD {}\n#define UPDATE {}\n#define REBIND {}\n",
             i32::from(reads_old),
@@ -296,4 +330,28 @@ int main(void) {
             &["-O2", "-Wrestrict"],
         );
     }
+}
+
+/// The transition names the caller's carry, `out[0]`, as a register of its
+/// whole array type, so `sizeof` of that register is the carry's extent.
+fn assert_whole_carry_in_place(source: &str) {
+    let carry = "(*((double (*)[3])RMC_TYPED_OUTPUT(out[0], double))) /* caller carry */";
+    let define = source
+        .lines()
+        .find(|line| line.starts_with("#define r") && line.ends_with(carry))
+        .unwrap_or_else(|| panic!("the carry is written in place in out[0]:\n{source}"));
+    let register = define
+        .trim_start_matches("#define ")
+        .split(' ')
+        .next()
+        .unwrap();
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &format!(
+            "#include <assert.h>\n#define RMC_TYPED_OUTPUT(pointer, type) (pointer)\n\
+             int main(void) {{\n    double carry[3] = {{0}};\n    void* const out[] = {{carry}};\n\
+             {define}\n    assert(sizeof({register}) == sizeof(carry));\n    \
+             assert(&{register}[0] == &carry[0]);\n    return 0;\n}}\n"
+        ),
+        &["-O2"],
+    );
 }

@@ -55,7 +55,7 @@ fn private_fold_slices_preserve_the_version_captured_at_their_definition() {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 4);
+    assert_eq!(carry_registers_in_place(&source, 0), 4);
     source.push_str(
         r#"
 int main(void) {

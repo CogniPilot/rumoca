@@ -225,8 +225,8 @@ fn check_conditional_fold(assigned: bool) {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 4);
-    assert_eq!(source.matches("=(double*)out[1]; (void)r").count(), 10);
+    assert_eq!(carry_registers_in_place(&source, 0), 4);
+    assert_eq!(carry_registers_in_place(&source, 1), 10);
     source.push_str(
         r#"
 int main(void) {

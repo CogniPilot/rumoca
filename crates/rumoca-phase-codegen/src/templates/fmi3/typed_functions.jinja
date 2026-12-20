@@ -567,8 +567,11 @@ size_t map_point=0;
 {{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_yes, bound_seed=seed_update, already_published=completed_carry, staged_values=stage_arms, carry_publication=carry_yes) -}}
 {% for arm in conditional.else_ifs|default([]) -%}
 {% set carry_elseif = carry_branch.chain[loop.index0] if carry_branch else none -%}
+{#- A Direct trace through the chain gives each `elseif` body its own edit. -#}
+{% set elseif = namespace(arm=loop.index0, edits=[]) -%}
+{% for traced in direct %}{% set elseif.edits = elseif.edits + [traced.else_ifs[elseif.arm]] %}{% endfor -%}
 {{ definition(arm.guard.body, child ~ "_guard" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace) -}}
-{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, [], inline=inlined, workspace=workspace, bound_outputs=bound, carry_publication=carry_elseif) -}}
+{{ definition(arm.body.body, child ~ "_elseif" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, elseif.edits, inline=inlined, workspace=workspace, bound_outputs=bound, carry_publication=carry_elseif) -}}
 {% endfor -%}
 {{ definition(conditional.if_false.body if op.operation == "assigned_conditional" else conditional.otherwise.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined, workspace=workspace, bound_outputs=bound, retention=retain_no, already_published=unchanged_carry, staged_values=stage_arms, carry_publication=carry_no) -}}
 {% elif op.operation == "map" -%}
@@ -675,8 +678,10 @@ const auto& r{{ id }} = {{ name }}_table_{{ id }}; (void)r{{ id }};
 {% set publication = state_publications|selectattr("register", "equalto", id)|first -%}
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ publication.output }}+1], {{ ctype(ty) }}); (void)r{{ id }};
 {% elif id in patches.direct_registers -%}
+{#- The caller's carry, named with its whole array type so that
+    `sizeof(rN)` is the carry's full extent. -#}
 {% for carry in direct_carries if id in carry.change.registers -%}
-{{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
+{{ "\n" }}#define r{{ id }} (*(({{ ctype(ty) }} (*)[{{ ty.scalar_count }}])RMC_TYPED_OUTPUT(out[{{ carry.output }}], {{ ctype(ty) }}))) /* caller carry */
 {% endfor -%}
 {% elif root != id %}{{ "\n" }}#define r{{ id }} r{{ root }}
 {% elif id in carry_views -%}
@@ -791,6 +796,8 @@ return 0;
 {% endif -%}
 {% if in_place %}#undef r{{ in_place.root }}
 {% endif -%}
+{% for id in patches.direct_registers %}#undef r{{ id }}
+{% endfor -%}
 {% if retention and retention.branch -%}
 {% for result in retention.results %}#undef r{{ result.source }}
 {% endfor -%}

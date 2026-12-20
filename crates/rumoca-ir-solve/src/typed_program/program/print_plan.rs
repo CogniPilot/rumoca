@@ -694,9 +694,9 @@ impl super::TypedProgram {
 impl SolvePrintPlan {
     /// The edits each of an operation's `slots` child slots inherits, in the
     /// structural walk's slot order. A fold has a continuation then a
-    /// transition. Edits reach only binary conditionals, whose true region
-    /// is the first slot and whose `otherwise` region is the last; the guard
-    /// and body slots of `elseif` arms between them inherit none.
+    /// transition. A conditional's true region is the first slot and its
+    /// `otherwise` region the last; between them each `elseif` arm has its
+    /// guard, which inherits none, then its body.
     fn child_edits<'a>(
         &'a self,
         operation: usize,
@@ -710,10 +710,18 @@ impl SolvePrintPlan {
             }
             return children;
         }
-        for [yes, no] in edits.iter().filter_map(|edit| edit.arms(operation)) {
-            if let [first, .., last] = children.as_mut_slice() {
-                first.push(yes);
-                last.push(no);
+        for arms in edits.iter().filter_map(|edit| edit.arms(operation)) {
+            let Some((no, rest)) = arms.split_last() else {
+                continue;
+            };
+            let last = slots.saturating_sub(1);
+            // Arm `k` before `otherwise` sits at slot `0` for the true arm
+            // and `2k` for the body of `elseif` arm `k - 1`.
+            for (arm, edit) in rest.iter().enumerate().filter(|(arm, _)| 2 * arm < last) {
+                children[2 * arm].push(edit);
+            }
+            if let Some(child) = children.get_mut(last) {
+                child.push(no);
             }
         }
         children
