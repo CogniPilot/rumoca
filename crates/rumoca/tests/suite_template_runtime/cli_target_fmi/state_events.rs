@@ -35,7 +35,7 @@ archive, model = sys.argv[1], sys.argv[2]
 for interface in ["ModelExchange", "CoSimulation"]:
     if model == "RelationSwitch":
         r = simulate_fmu(archive, fmi_type=interface, stop_time=3.0, output_interval=0.25, output=["x", "low"])
-        for t, x, low in r:
+        for t, x, low in zip(r["time"], r["x"], r["low"]):
             expected = 1.0 - t if t <= 0.5 else 0.5 - 0.2 * (t - 0.5)
             assert abs(x - expected) < 1e-9, (interface, t, x, expected)
             if t > 1.5 + 1e-9:
@@ -45,12 +45,13 @@ for interface in ["ModelExchange", "CoSimulation"]:
     else:
         r = simulate_fmu(archive, fmi_type=interface, stop_time=0.8, output_interval=0.01, output=["h", "v"])
         bounce = math.sqrt(2.0 / 9.81)
-        after = [(t, h, v) for t, h, v in r if t > bounce + 0.02]
+        trace = list(zip(r["time"], r["h"], r["v"]))
+        after = [(t, h, v) for t, h, v in trace if t > bounce + 0.02]
         assert after, interface
         t, h, v = after[0]
         v_expected = 0.8 * 9.81 * bounce - 9.81 * (t - bounce)
         assert abs(v - v_expected) < 1e-3, (interface, t, v, v_expected)
-        assert min(h for _, h, _ in r) > -1e-6, interface
+        assert min(h for _, h, _ in trace) > -1e-6, interface
 "#;
 
 #[test]

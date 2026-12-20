@@ -124,7 +124,10 @@ equation
 end AssertOnState;
 "#;
 
-/// FMPy's rows of one interface, `interface,time,value...` per line.
+/// FMPy's rows of one interface, `interface,time,value...` per line, the
+/// values in the requested order. FMPy groups its columns by type and then by
+/// model-description order, never by the order requested, so each value is
+/// read by name.
 const DRIVER: &str = r#"
 import sys
 import numpy as np
@@ -137,7 +140,8 @@ if len(sys.argv) > 5 and sys.argv[5]:
 for interface in ["ModelExchange", "CoSimulation"]:
     rows = simulate_fmu(archive, fmi_type=interface, stop_time=stop, output_interval=interval, output=names, input=signal)
     for row in rows:
-        print(interface + "," + ",".join(repr(float(value)) for value in row))
+        values = [row["time"]] + [row[name] for name in names]
+        print(interface + "," + ",".join(repr(float(value)) for value in values))
 "#;
 
 /// The value of every compared variable at one output point.
@@ -504,4 +508,30 @@ fn packaged_fmi_assertions_on_time_and_states_hold_and_fail_like_the_simulation(
             );
         }
     }
+}
+
+/// FMPy records columns grouped by type (Real, then Integer, then Boolean in
+/// FMI 2) in model-description order. Requesting them interleaved, a
+/// Boolean before a Real and Integers before Reals, must still compare each
+/// variable with itself.
+#[test]
+fn packaged_fmi_mixed_type_variables_are_read_in_the_requested_order() {
+    assert_cases_agree(&[
+        Case {
+            model: "SampleAndStateEvents",
+            variables: &["crossings", "held", "ticks", "x"],
+            stop: 1.0,
+            interval: 0.2,
+            input: &[],
+            reference: Reference::Simulation,
+        },
+        Case {
+            model: "DiscreteFromState",
+            variables: &["b", "x"],
+            stop: 1.0,
+            interval: 0.2,
+            input: &[],
+            reference: Reference::Simulation,
+        },
+    ]);
 }
