@@ -15,6 +15,8 @@ mod evaluate;
 pub(super) use evaluate::evaluate;
 mod expand;
 pub(super) use expand::expand_within;
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Serialize)]
 pub struct LoopProgram {
