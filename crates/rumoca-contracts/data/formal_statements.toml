@@ -4,7 +4,7 @@
 # Hand written. Nothing generates this table: the classification each row makes
 # is a judgment, and a generator would launder it. See
 # `src/registry/formal.rs` for the schema, the tiers, and the rules
-# `tests/formal_statement_invariants.rs` enforces over every row.
+# `tests/integration/formal_statement_invariants.rs` enforces over every row.
 #
 # Field summary:
 #   id                 FS-<CATEGORY>-<NNN>, category from SPEC_0022

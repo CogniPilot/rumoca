@@ -28,11 +28,15 @@ fn main() -> anyhow::Result<()> {
         &binary_sha == expected_binary_sha,
         "actual executable SHA256 differs from issuing command"
     );
-    let ordered =
-        include_str!("../../rumoca-exec-wasm/tests/suite_typed_calls/OrderedFrameFold.mo");
-    let integer = include_str!("../../rumoca-exec-wasm/tests/suite_typed_calls/IntegerSeedFold.mo");
-    let tensor =
-        include_str!("../../rumoca-exec-wasm/tests/suite_typed_calls/OrderedTensorFrameFold.mo");
+    let ordered = include_str!(
+        "../../rumoca-exec-wasm/tests/integration/typed_calls/suite_typed_calls/OrderedFrameFold.mo"
+    );
+    let integer = include_str!(
+        "../../rumoca-exec-wasm/tests/integration/typed_calls/suite_typed_calls/IntegerSeedFold.mo"
+    );
+    let tensor = include_str!(
+        "../../rumoca-exec-wasm/tests/integration/typed_calls/suite_typed_calls/OrderedTensorFrameFold.mo"
+    );
     let variants = [
         (
             "fixed_tables/baseline.json",

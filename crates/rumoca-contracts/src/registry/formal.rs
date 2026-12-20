@@ -45,7 +45,7 @@
 //! row may not introduce one. Its `quote` must already appear, verbatim, in the
 //! compiler source or tests named by `quote_source` — the place where the
 //! quotation was written and reviewed alongside the code it governs.
-//! `tests/formal_statement_invariants.rs` checks this mechanically, comparing
+//! `tests/integration/formal_statement_invariants.rs` checks this mechanically, comparing
 //! the two with comment markers stripped and whitespace collapsed so a doc
 //! comment may wrap the quotation across lines.
 //!
