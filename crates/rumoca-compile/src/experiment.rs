@@ -323,6 +323,15 @@ fn sanitize_experiment_settings(mut settings: ExperimentSettings) -> ExperimentS
     settings
 }
 
+/// Whether `class` declares an `experiment` annotation: a model meant to be
+/// run as it stands, which a tool lists among the runnable examples.
+pub(crate) fn declares_experiment(class: &ast::ClassDef) -> bool {
+    class
+        .annotation
+        .iter()
+        .any(|expr| extract_experiment_settings_from_annotation_expr(expr).is_some())
+}
+
 pub(crate) fn experiment_settings_for_model(
     tree: &ast::ClassTree,
     model_name: &str,

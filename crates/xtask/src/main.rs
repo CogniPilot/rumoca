@@ -10,6 +10,7 @@ mod coverage_run_cmd;
 mod crate_dag_cmd;
 mod docs_cmd;
 mod http_fetch;
+mod library_compile_times;
 mod licenses_cmd;
 mod lsp_benchmark_cmd;
 #[cfg(test)]
@@ -352,6 +353,9 @@ enum RepoCommand {
     ReviewScan(review_scan_cmd::ReviewScanArgs),
     /// Generate a Markdown review packet for a git diff
     ReviewPacket(review_packet_cmd::ReviewPacketArgs),
+    /// Time every runnable Rumoca library model cold, source to first step, and
+    /// fail any over the compile-time line
+    LibraryCompileTimes(library_compile_times::LibraryCompileTimesArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -593,6 +597,7 @@ fn cmd_repo(args: RepoArgs) -> Result<()> {
         },
         RepoCommand::ReviewScan(args) => review_scan_cmd::run(args, &repo_root()),
         RepoCommand::ReviewPacket(args) => review_packet_cmd::run(args, &repo_root()),
+        RepoCommand::LibraryCompileTimes(args) => library_compile_times::run(args, &repo_root()),
     }
 }
 

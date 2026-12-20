@@ -496,6 +496,28 @@ fn cli_parses_repo_review_packet() {
 }
 
 #[test]
+fn cli_parses_repo_library_compile_times() {
+    let cli = Cli::try_parse_from([
+        "xtask",
+        "repo",
+        "library-compile-times",
+        "--rumoca",
+        "target/release/rumoca",
+        "--msl",
+        "target/msl/ModelicaStandardLibrary-4.1.0",
+        "--report-only",
+    ])
+    .expect("parse repo library-compile-times");
+    match cli.command {
+        Commands::Repo(args) => match args.command {
+            RepoCommand::LibraryCompileTimes(_) => {}
+            other => panic!("expected repo library-compile-times, got {other:?}"),
+        },
+        other => panic!("expected repo command, got {other:?}"),
+    }
+}
+
+#[test]
 fn cli_parses_vscode_build() {
     let cli = Cli::try_parse_from(["xtask", "vscode", "build"]).expect("parse vscode build");
     match cli.command {

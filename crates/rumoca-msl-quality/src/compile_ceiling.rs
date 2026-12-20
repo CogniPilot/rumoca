@@ -117,6 +117,16 @@ impl CompileCeilings {
         }
     }
 
+    /// The most a model may take, in seconds of the reference frame: its
+    /// listed ceiling (recorded time x factor), else the line.
+    pub fn limit(&self, model: &str) -> f64 {
+        self.models
+            .get(model)
+            .map_or(self.line_seconds, |recorded| {
+                recorded * self.regression_factor
+            })
+    }
+
     /// Judge every observation against the line and the listed ceilings.
     pub fn judge(&self, observations: &[CompileObservation]) -> CompileCeilingOutcome {
         let mut outcome = CompileCeilingOutcome::default();
@@ -135,7 +145,7 @@ impl CompileCeilings {
         let raw = observation.seconds;
         let line = self.line_seconds;
         let recorded = self.models.get(model).copied();
-        let limit = recorded.map_or(line, |recorded| recorded * self.regression_factor);
+        let limit = self.limit(model);
         let speed = match &observation.speed {
             Ok(speed) => *speed,
             Err(why) => {

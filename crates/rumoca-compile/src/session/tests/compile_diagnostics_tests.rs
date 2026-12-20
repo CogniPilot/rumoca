@@ -1384,6 +1384,48 @@ fn class_name_collection_excludes_components_and_loop_indices() {
     assert_eq!(names, vec!["Lib".to_string(), "Lib.M".to_string()]);
 }
 
+#[test]
+fn experiment_class_names_lists_only_classes_meant_to_run_at_any_depth() {
+    let mut session = Session::default();
+    session
+        .add_document(
+            "input.mo",
+            r#"
+            package Lib
+              model Part
+                Real x;
+              equation
+                x = 1;
+              end Part;
+              package Examples
+                model Run
+                  Part p;
+                  annotation(experiment(StopTime = 1));
+                end Run;
+                model Sketch
+                  Part p;
+                end Sketch;
+              end Examples;
+              model Top
+                Real y(start = 1);
+              equation
+                der(y) = -y;
+                annotation(Documentation(info = "<p>x</p>"), experiment(StopTime = 2, Tolerance = 1e-6));
+              end Top;
+            end Lib;
+            "#,
+        )
+        .expect("input should parse");
+
+    let names = session
+        .experiment_class_names()
+        .expect("experiment class collection should succeed");
+    assert_eq!(
+        names,
+        vec!["Lib.Examples.Run".to_string(), "Lib.Top".to_string()]
+    );
+}
+
 fn planned_reachability(
     session: &mut Session,
     requested_model: &str,
