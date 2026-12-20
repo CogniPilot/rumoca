@@ -18,6 +18,19 @@ the playground and both books alongside it. Pull requests build the catalog.
 Pushes to `main` publish the complete site. When a release tag is pushed with
 the same commit, the tag run handles deployment. See [the CI workflow](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
 
+## Modelica library reference
+
+Edit `Documentation(info=...)` on the Modelica class for package help,
+parameter semantics and examples. The **Modelica reference** in the
+Model Browser reads these annotations with Rumoca's parser. Use
+`modelica://Rumoca.Package.Class` links to connect classes in the browser
+and in Modelica tools.
+
+After building the native compiler, generate the same reference used by
+Pages with `node packages/model-browser/build.mjs target/model-browser`.
+Serve the generated directory over HTTP and open `reference.html`.
+A class can be linked directly with `reference.html?class=Rumoca.ReinforcementLearning`.
+
 ## Asset Site
 
 GitHub Pages refuses a site over 1 GB. Files too heavy for it are served from a second host, described by

@@ -31,10 +31,10 @@ model StrapdownUKFTests
       gyroscopeBias_rad2_s2=fill(1.0e-5, 3),
       accelerometerBias_m2_s4=fill(1.0e-3, 3));
     processNoise := Estimation.StrapdownINS.ProcessNoise(
-      gyroscope_rad2_s=identity(3) * 1.0e-5,
-      accelerometer_m2_s3=identity(3) * 1.0e-3,
-      gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
-      accelerometerBias_m2_s5=identity(3) * 1.0e-6);
+      gyroscopeRoot_rad_s0p5=identity(3) * sqrt(1.0e-5),
+      accelerometerRoot_m_s1p5=identity(3) * sqrt(1.0e-3),
+      gyroscopeBiasRoot_rad_s1p5=identity(3) * sqrt(1.0e-8),
+      accelerometerBiasRoot_m_s2p5=identity(3) * sqrt(1.0e-6));
     initialized := Estimation.StrapdownINS.UKF.initialize(
       {0.1, -0.1, 1.0}, zeros(3), {1.0, 0.0, 0.0, 0.0},
       zeros(3), zeros(3), initialVariances);

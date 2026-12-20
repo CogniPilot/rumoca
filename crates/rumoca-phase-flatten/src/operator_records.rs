@@ -275,7 +275,7 @@ impl Scope for ModelScope {
             return OperandType::RecordVector(owner);
         }
         match self.variables.get(name) {
-            Some((Some(scalar), 0)) => *scalar,
+            Some((Some(scalar), rank)) => scalar.with_rank(*rank),
             // The predefined independent variable is a Real (MLS §3.6.7).
             None if name == "time" => OperandType::Numeric { integer: false },
             _ => OperandType::Other,
@@ -343,16 +343,9 @@ impl Scope for FunctionScope {
             return OperandType::Other;
         };
         if let Some(owner) = type_def_id.and_then(|def| catalog.owner(def)) {
-            return match rank {
-                0 => OperandType::Record(owner),
-                1 => OperandType::RecordVector(owner),
-                _ => OperandType::Other,
-            };
+            return OperandType::Record(owner).with_rank(*rank);
         }
-        if *rank != 0 {
-            return OperandType::Other;
-        }
-        *scalar
+        scalar.with_rank(*rank)
     }
 
     fn numeric_variable(
@@ -470,11 +463,9 @@ impl Resolver<'_, '_, '_> {
             return OperandType::Other;
         }
         if let Some((scalar, rank)) = self.scope.numeric_variable(self.catalog, name.as_str()) {
-            return if rank == subscripts.len() {
-                scalar
-            } else {
-                OperandType::Other
-            };
+            return rank
+                .checked_sub(subscripts.len())
+                .map_or(OperandType::Other, |rank| scalar.with_rank(rank));
         }
         match self.name_type(name, name.as_str()) {
             OperandType::RecordVector(owner) if subscripts.len() == 1 => OperandType::Record(owner),
@@ -548,10 +539,7 @@ impl Resolver<'_, '_, '_> {
                 elements,
                 kind: rumoca_core::ArrayConstructor::Array,
                 ..
-            } => match elements.first().map(|element| self.operand_type(element)) {
-                Some(OperandType::Record(owner)) => OperandType::RecordVector(owner),
-                _ => OperandType::Other,
-            },
+            } => self.array_type(elements),
             Expression::If { branches, .. } => branches
                 .first()
                 .map_or(OperandType::Other, |(_, value)| self.operand_type(value)),
@@ -559,6 +547,32 @@ impl Resolver<'_, '_, '_> {
                 OperandType::Numeric { integer: false }
             }
             _ => OperandType::Other,
+        }
+    }
+
+    fn array_type(&mut self, elements: &[Expression]) -> OperandType {
+        let Some(first) = elements.first() else {
+            return OperandType::Other;
+        };
+        let first_type = self.operand_type(first);
+        let (mut integer, rank) = match first_type {
+            OperandType::Numeric { integer } => (integer, 0),
+            OperandType::NumericArray { integer, rank } => (integer, rank),
+            other => return other.with_rank(1),
+        };
+        for element in &elements[1..] {
+            match self.operand_type(element) {
+                OperandType::Numeric { integer: next } if rank == 0 => integer &= next,
+                OperandType::NumericArray {
+                    integer: next,
+                    rank: next_rank,
+                } if rank == next_rank => integer &= next,
+                _ => return OperandType::Other,
+            }
+        }
+        OperandType::NumericArray {
+            integer,
+            rank: rank + 1,
         }
     }
 
@@ -593,12 +607,9 @@ impl Resolver<'_, '_, '_> {
             .components
             .values()
             .find(|component| matches!(component.causality, rumoca_core::Causality::Output(_)));
-        match output {
-            Some(component) if component.shape_expr.is_empty() && component.shape.is_empty() => {
-                self.catalog.component_type(component)
-            }
-            _ => OperandType::Other,
-        }
+        output.map_or(OperandType::Other, |component| {
+            self.catalog.component_type(component)
+        })
     }
 
     fn resolve_binary(
@@ -1001,6 +1012,16 @@ fn input_accepts(input: OperandType, operand: OperandType) -> bool {
         (OperandType::Numeric { integer: expected }, OperandType::Numeric { integer: actual }) => {
             !expected || actual
         }
+        (
+            OperandType::NumericArray {
+                integer: expected,
+                rank: expected_rank,
+            },
+            OperandType::NumericArray {
+                integer: actual,
+                rank: actual_rank,
+            },
+        ) => expected_rank == actual_rank && (!expected || actual),
         _ => false,
     }
 }

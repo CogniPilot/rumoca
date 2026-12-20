@@ -12,6 +12,17 @@ use crate::error::CompilerError;
 pub(super) enum SourceRootLoadMode {
     WithSemanticSummary,
     ParsedDocuments,
+    SelectedArtifacts,
+}
+
+impl SourceRootLoadMode {
+    pub(super) fn for_strict_compile(publishes_selection: bool) -> Self {
+        if publishes_selection {
+            Self::SelectedArtifacts
+        } else {
+            Self::ParsedDocuments
+        }
+    }
 }
 
 impl Compiler {

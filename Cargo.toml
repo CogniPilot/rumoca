@@ -187,6 +187,7 @@ sigpipe = "0.1"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 self_cell = "1.2.2"
+smallvec = "1.15"
 # The maintained 0.13.2 fork with Rumoca's numerical corrections. A direct git
 # dependency, not a [patch]: a patch applies only inside this workspace, so
 # a crate depending on Rumoca through git built the uncorrected registry crate.

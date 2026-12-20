@@ -5,10 +5,14 @@ use crate::packed_substitution::loop_program::{
     Index, IndexTable, LoopProgram, Predicate, Real, Step, independent_range, range,
 };
 
+mod levels;
 mod separated;
+mod signed;
 mod tile;
 
+pub(in crate::packed_substitution) use levels::factor_levels;
 pub(in crate::packed_substitution) use separated::factor_separated;
+pub(in crate::packed_substitution) use signed::factor_signed;
 
 pub(in crate::packed_substitution) fn factor(
     layout: &CompactPatternLayout,

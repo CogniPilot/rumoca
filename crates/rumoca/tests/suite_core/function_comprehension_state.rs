@@ -2,6 +2,7 @@
 //! keeping their point-dependent values and recursive invocations separate.
 
 use rumoca::Compiler;
+use rumoca_eval_dae::NumericEvaluator;
 use rumoca_ir_dae::ExpressionOperation;
 use rumoca_sim::{SimOptions, SimSolverMode, simulate_dae_with_diagnostics};
 
@@ -41,6 +42,56 @@ fn check(source: &str, expected: &[(&str, f64)]) {
             "{name}: {actual} != {value}"
         );
     }
+}
+
+#[test]
+fn loop_reads_a_completed_assignment_once_per_invocation() {
+    let source = r#"
+function weights
+ input Real scale;
+ output Real w[64];
+algorithm
+ w := {scale * j for j in 1:64};
+end weights;
+function pick
+ input Real scale;
+ output Real y[8];
+protected
+ Real w[64];
+algorithm
+ w := weights(scale);
+ for i in 1:8 loop
+  y[i] := w[i];
+ end for;
+end pick;
+model Control
+ parameter Real scale = 2;
+ parameter Real picked[8] = pick(scale);
+ Real z(start=0, fixed=true);
+equation
+ der(z) = picked[1];
+end Control;
+"#;
+    let compiled = Compiler::new()
+        .model("Control")
+        .compile_str(source, "loop-capture.mo")
+        .expect("the model compiles");
+    compiled.dae.inspect(|view| {
+        let (id, _) = view
+            .variables()
+            .find(|(_, variable)| variable.name().as_str() == "picked")
+            .expect("the binding is retained");
+        let mut evaluator = NumericEvaluator::new(view);
+        assert_eq!(
+            evaluator.initial_value(id).unwrap(),
+            [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]
+        );
+        let work = evaluator.work();
+        assert!(
+            work.cells_checked < 512,
+            "the loop recomputed the enclosing call: {work:?}"
+        );
+    });
 }
 
 #[test]

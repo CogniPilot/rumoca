@@ -82,7 +82,7 @@ struct Write {
 impl RegisterVersionProgram {
     pub fn derive(row: &[LinearOp]) -> Option<Self> {
         ScalarProgramRegisterFlow::derive(row).ok()?;
-        Self::derive_checked(row)
+        Self::from_checked_scope(row)
     }
 
     /// Prove single-writer admission without constructing unused operand views
@@ -106,14 +106,17 @@ impl RegisterVersionProgram {
             };
             let count = op.dst_register_count();
             if overlaps(&inventory, start, count) {
-                return Some(Some(Self::derive_checked(row)?));
+                return Some(Some(Self::from_checked_scope(row)?));
             }
             inventory.install(start, count, owner.clone());
         }
         Some(None)
     }
 
-    pub(super) fn derive_checked(row: &[LinearOp]) -> Option<Self> {
+    /// Read versions in one region of an already checked scalar program.
+    /// The enclosing owner supplies the capture contract. Local reads must
+    /// still resolve to a reaching definition in this exact region.
+    pub fn from_checked_scope(row: &[LinearOp]) -> Option<Self> {
         let mut inventory = RegisterVersionInventory::<Write>::default();
         let mut operations = Vec::with_capacity(row.len());
         let mut storage_count = 0usize;

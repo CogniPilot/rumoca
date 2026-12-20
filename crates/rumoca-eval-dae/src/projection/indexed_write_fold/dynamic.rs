@@ -5,7 +5,7 @@ use super::super::{
     domain_context::Context,
     fold_graph::{FoldNode, FoldRecipe},
 };
-use super::{ScalarWrite, scalar_write};
+use super::SingleIndexWrite;
 use rumoca_ir_dae as dae;
 use std::sync::Arc;
 
@@ -14,17 +14,47 @@ type WriteOwner<'dae> = (dae::FunctionFoldId<'dae>, u32, dae::ExprId<'dae>);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Invocation<'dae> {
     owner: WriteOwner<'dae>,
+    replacement: usize,
     activation: Activation,
     parent: Arc<Context>,
 }
 
 #[derive(Default, Debug)]
 pub(in crate::projection) struct DynamicIndexedWrites<'dae> {
-    writes: HashMap<WriteOwner<'dae>, Option<ScalarWrite<'dae>>>,
+    writes: HashMap<WriteOwner<'dae>, Option<SingleIndexWrite<'dae>>>,
     fragments: HashMap<Invocation<'dae>, FoldRecipe<'dae>>,
 }
 
 impl<'dae> Projection<'_, 'dae> {
+    /// Whether a function-body `address` has an exact value at the first
+    /// point of `domain`, under the active summary's integer profile.
+    fn exact_at_first_point(
+        &mut self,
+        domain: dae::DomainId<'dae>,
+        address: dae::ExprId<'dae>,
+    ) -> bool {
+        let view = self.view;
+        if view.expression(address).unwrap().function_scope().is_none() {
+            return false;
+        }
+        let Some(first) = view
+            .domain(domain)
+            .unwrap()
+            .structured()
+            .index_tuples()
+            .ok()
+            .and_then(|points| points.into_iter().next())
+        else {
+            return false;
+        };
+        let reads = self.binder_reads.len();
+        self.domain_contexts.push(domain, first);
+        let exact = self.constant_update_integer(address, 0).is_ok();
+        self.domain_contexts.pop();
+        self.binder_reads.truncate(reads);
+        exact
+    }
+
     pub(in crate::projection) fn project_dynamic_indexed_write(
         &mut self,
         node: &FoldNode<'dae>,
@@ -42,7 +72,7 @@ impl<'dae> Projection<'_, 'dae> {
             .writes
             .entry(owner)
             .or_insert_with(|| {
-                let write = scalar_write(view, node)?;
+                let write = SingleIndexWrite::of(view, node)?;
                 let address = view.expression(write.address)?;
                 (address.variability() != dae::ExpressionVariability::Constant).then_some(write)
             });
@@ -54,12 +84,18 @@ impl<'dae> Projection<'_, 'dae> {
         if matches!(points, Ok(0)) {
             return Ok(true);
         }
-        // An unresolved scalar write reads the incoming cell first. Its
-        // replacement and address then read the same coordinates for every
-        // destination cell, in that order.
+        // Inside a function body an address can be exact although it is not
+        // `Constant`; the ordinary walk then selects its cells exactly.
+        if self.exact_at_first_point(domain, write.address) {
+            return Ok(false);
+        }
+        // An unresolved write reads the incoming cell first. Destinations
+        // that differ only on the indexed axis share their remaining reads.
         self.enqueue_fold(node.fold, node.carried, None, node.scalar)?;
+        let replacement = write.replacement(node.scalar);
         let key = Invocation {
             owner,
+            replacement,
             activation: self.activation,
             parent: Arc::clone(&node.parent),
         };
@@ -75,7 +111,7 @@ impl<'dae> Projection<'_, 'dae> {
         }
         let previous = capture.folds.begin_fragment();
         self.project_fold_points(domain, |projection| {
-            projection.expression(write.value, 0)?;
+            projection.expression(write.value, replacement)?;
             projection.expression(write.address, 0)
         })?;
         let capture = self.fold_summary_capture(function).unwrap();

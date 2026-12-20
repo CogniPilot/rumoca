@@ -10,13 +10,12 @@ protected
   Covariance transition;
   Covariance noise;
   Covariance noiseRoot;
-  Boolean factorized;
 algorithm
   transition := identity(TangentLength);
   transition[1:3, 4:6] := dt * identity(3);
   noise := zeros(TangentLength, TangentLength);
-  noise[10:12, 10:12] := dt * processNoise.gyroscopeBias_rad2_s3;
-  noise[13:15, 13:15] := dt * processNoise.accelerometerBias_m2_s5;
+  noise[10:12, 10:12] := dt * processNoiseDensity(processNoise.gyroscopeBiasRoot_rad_s1p5);
+  noise[13:15, 13:15] := dt * processNoiseDensity(processNoise.accelerometerBiasRoot_m_s2p5);
   predicted := State(
     positionWorldEnu_m=previous.positionWorldEnu_m
       + dt * previous.velocityWorldEnu_m_s,
@@ -34,8 +33,9 @@ algorithm
     useJointBarometerBias=previous.useJointBarometerBias,
     useSquareRootCovariance=previous.useSquareRootCovariance);
   if previous.useSquareRootCovariance then
-    (noiseRoot, factorized) := LinearAlgebra.factorPSD(noise);
-    assert(factorized, "Stationary process covariance is not positive semidefinite");
+    noiseRoot := zeros(TangentLength, TangentLength);
+    noiseRoot[10:12, 10:12] := sqrt(dt) * processNoiseLower(processNoise.gyroscopeBiasRoot_rad_s1p5);
+    noiseRoot[13:15, 13:15] := sqrt(dt) * processNoiseLower(processNoise.accelerometerBiasRoot_m_s2p5);
     predicted := withCovarianceRoot(predicted, LinearAlgebra.covarianceRoot(
       cat(2, transition * previous.covarianceRoot, noiseRoot)),
       predicted.barometerBiasCrossCovariance);

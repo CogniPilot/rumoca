@@ -918,7 +918,7 @@ pub use root_storage::{RootRegisterLayout, RootRegisterTarget};
 mod structural_pattern;
 pub use register_versions::{
     BorrowedCallInput, BorrowedCallInputs, BorrowedParameterGathers, RegisterOperandPiece,
-    RegisterOperationVersions, RegisterVersionProgram, ScalarBooleanCall, ScalarCallDemand,
+    RegisterOperationVersions, RegisterVersionProgram, ScalarCallDemand,
 };
 pub use structural_pattern::{
     ColoredStructuralPattern, ColumnColoring, ExecutionYReadPrefix, KinematicStates,

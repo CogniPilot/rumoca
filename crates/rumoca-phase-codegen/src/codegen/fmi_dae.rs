@@ -18,7 +18,7 @@ use rumoca_ir_solve::fmi::{
     FmiAttributeSource, FmiCCodegenView, FmiDaeDependencies, FmiDaeMode, fmi_attribute_literal,
 };
 
-use super::scalar_program_plan::ScalarProgramPlan;
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
 /// The template value `dae_mode`, and every program block it renders (whose
@@ -137,7 +137,10 @@ fn plan(
 ) -> Result<Value, CodegenError> {
     let block = Arc::new(block);
     blocks.push(Arc::clone(&block));
-    Ok(Value::from_object(ScalarProgramPlan::new(block)?))
+    Ok(Value::from_object(ScalarProgramPlan::new(
+        block,
+        RegisterNumbering::CKernel,
+    )?))
 }
 
 /// The value references of the knowns in `dependencies`, ascending; time is

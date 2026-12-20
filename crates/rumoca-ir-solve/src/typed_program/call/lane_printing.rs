@@ -1,15 +1,31 @@
 //! Facts a lane target needs before it prints a pure-call table: which
-//! operation kinds the table holds, whether it recurses, and the workspace one
-//! lane occupies.
+//! operation kinds the table holds, whether it recurses, the workspace one
+//! lane occupies, and the operations whose faults a lane reports.
 
 use rumoca_core::Span;
 use serde::Serialize;
 
-use super::{SolvePureCallForms, SolvePureCallTable, SpecializedFrames};
+use super::{SolvePureCallForms, SolvePureCallOwnerId, SolvePureCallTable, SpecializedFrames};
 use crate::{
     SolveOperation, SolveScalarType, SolveSpannedOperation, SolveValueType, SolveVisitor,
     TypedProgram,
 };
+
+/// One operation of a lane owner that can fault by itself (an operation
+/// whose fault is its own, not one of a region or callee it runs). A lane
+/// reports the first fault as the 1-based position of its site in
+/// [`SolvePureCallTable::lane_fault_sites`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SolveLaneFaultSite {
+    /// The operation's place in the printed function tree: the owner's index,
+    /// then `_region_<op>_<arm>` for each enclosing region (arms `true`,
+    /// `else_if_<k>`, `false`, `map`, `fold` and `continue`), then
+    /// `_region_<op>` for the operation itself.
+    pub key: String,
+    pub owner: SolvePureCallOwnerId,
+    /// The operation's source.
+    pub span: Span,
+}
 
 /// Declares the kinds [`solve_operation_kind`] names: an enum its match must
 /// return, and the published list, both from one table, so every kind the
@@ -178,18 +194,51 @@ pub struct SolveLaneStaging {
 /// One lane's typed workspace, in host-frame cells
 /// ([`TypedProgram::HOST_CELL_BYTES`] bytes each): every owner's wrapper
 /// staging (indexed by owner id), then the called owner's frame at `frame`
-/// with every callee and region frame above it, `cells` in all. Every array
-/// slot and register of a program sits at its issued host-frame cell; a
-/// scalar has none and is the program's own value.
+/// with every callee and region frame above it, then the lane's status at
+/// `status`, `cells` in all. Every array slot and register of a program sits
+/// at its issued host-frame cell; a scalar has none and is the program's own
+/// value. `lane_bytes` and `frame_bytes` are `cells` and `frame` in bytes, so
+/// a printer that addresses bytes prints them as issued.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SolveLaneWorkspace {
     pub staging: Vec<SolveLaneStaging>,
     pub frame: usize,
+    /// The first of [`Self::STATUS_CELLS`] cells: the number of faulted
+    /// calls, then the first one's fault site (1-based in
+    /// [`SolvePureCallTable::lane_fault_sites`]) and its refresh row.
+    pub status: usize,
     pub cells: usize,
     pub cell_bytes: usize,
+    pub frame_bytes: usize,
+    pub lane_bytes: usize,
+}
+
+impl SolveLaneWorkspace {
+    pub const STATUS_CELLS: usize = 3;
+    /// The fault site a lane records for a call whose argument is not an
+    /// Integer or Boolean value: no site's id, since ids count from 1.
+    pub const ARGUMENT_FAULT: u32 = u32::MAX;
 }
 
 impl SolvePureCallTable {
+    /// Every operation of the table's owners that can fault by itself, in
+    /// owner order and then program order, each region's operations after the
+    /// operation that runs it. An operation Solve proved cannot fault has no
+    /// site, so a printer prints no check for it.
+    #[must_use]
+    pub fn lane_fault_sites(&self) -> Vec<SolveLaneFaultSite> {
+        let mut sites = Vec::new();
+        for owner in self.owners() {
+            fault_sites(
+                owner.body(),
+                owner.id(),
+                &owner.id().index().to_string(),
+                &mut sites,
+            );
+        }
+        sites
+    }
+
     /// The first operation whose kind ([`solve_operation_kind`]) is not in
     /// `printed`, and the span of the owner holding it.
     pub fn first_unprinted_operation<S: AsRef<str>>(
@@ -242,11 +291,16 @@ impl SolvePureCallTable {
         )?;
         let bytes = self.host_workspace_bytes(&frames).ok()?;
         let cell_bytes = TypedProgram::HOST_CELL_BYTES;
+        let status = frame.checked_add(bytes.div_ceil(cell_bytes))?;
+        let cells = status.checked_add(SolveLaneWorkspace::STATUS_CELLS)?;
         Some(SolveLaneWorkspace {
             staging,
             frame,
-            cells: frame.checked_add(bytes.div_ceil(cell_bytes))?,
+            status,
+            cells,
             cell_bytes,
+            frame_bytes: frame.checked_mul(cell_bytes)?,
+            lane_bytes: cells.checked_mul(cell_bytes)?,
         })
     }
 }
@@ -278,6 +332,59 @@ impl<S: AsRef<str>> SolveVisitor for PrintedKinds<'_, S> {
             Ok(())
         } else {
             Err(kind)
+        }
+    }
+}
+
+fn fault_sites(
+    program: &TypedProgram,
+    owner: SolvePureCallOwnerId,
+    path: &str,
+    sites: &mut Vec<SolveLaneFaultSite>,
+) {
+    for (index, operation) in program.operations().iter().enumerate() {
+        let here = format!("{path}_region_{index}");
+        match operation.operation() {
+            SolveOperation::Conditional {
+                if_true,
+                else_ifs,
+                otherwise,
+                ..
+            } => {
+                fault_sites(if_true.body(), owner, &format!("{here}_true"), sites);
+                for (arm, branch) in else_ifs.iter().enumerate() {
+                    let arm = format!("{here}_else_if_{arm}");
+                    fault_sites(branch.guard().body(), owner, &format!("{arm}_guard"), sites);
+                    fault_sites(branch.body().body(), owner, &arm, sites);
+                }
+                fault_sites(otherwise.body(), owner, &format!("{here}_false"), sites);
+            }
+            SolveOperation::Map { body, .. } => {
+                fault_sites(body.body(), owner, &format!("{here}_map"), sites);
+            }
+            SolveOperation::Fold {
+                transition,
+                continuation,
+                ..
+            } => {
+                fault_sites(transition.body(), owner, &format!("{here}_fold"), sites);
+                if let Some(continuation) = continuation {
+                    fault_sites(
+                        continuation.body(),
+                        owner,
+                        &format!("{here}_continue"),
+                        sites,
+                    );
+                }
+            }
+            _ if program.faults_by_itself(index) => {
+                sites.push(SolveLaneFaultSite {
+                    key: here,
+                    owner,
+                    span: operation.provenance(),
+                });
+            }
+            _ => {}
         }
     }
 }

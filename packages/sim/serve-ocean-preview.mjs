@@ -1,0 +1,138 @@
+import {createServer} from 'node:http';
+import {createReadStream} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {readFile, stat} from 'node:fs/promises';
+import {extname, join, resolve, sep} from 'node:path';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
+import {published, withVersion} from './site.mjs';
+
+const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner}} = parseArgs({
+  allowPositionals: true,
+  options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'}},
+});
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE]');
+
+const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
+const playground = fileURLToPath(new URL('../playground/', import.meta.url));
+const system = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/Microduck/Resources/Visualization/', import.meta.url));
+const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url));
+const input = resolve(inputPath), preview = resolve(previewPath);
+const generated = join(input, 'generated'), ocean = join(input, 'ocean_web/viewer');
+const version = Date.now().toString(16);
+const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
+const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
+  '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
+  '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.wav':'audio/wav'};
+
+async function fileIn(root, path) {
+  const file = resolve(root, path);
+  if (!file.startsWith(resolve(root) + sep)) return null;
+  const info = await stat(file).catch(() => null);
+  return info?.isFile() ? {file, size: info.size} : null;
+}
+
+async function entry(path) {
+  if (path.startsWith('/sim/agibot-preview/')) {
+    const relative = path.slice('/sim/agibot-preview/'.length);
+    if (relative === 'scene.json' || relative === 'poses.json') return fileIn(preview, relative);
+    if (relative === 'LICENSE.txt') return fileIn(join(preview, 'vendor'), relative);
+    if (relative.startsWith('meshes/')) return fileIn(join(preview, 'vendor/a3_ultra_p1d0'), relative);
+    return null;
+  }
+  if (path === '/wasm-gzip.js' || path === '/coi-serviceworker.js') return fileIn(playground, path.slice(1));
+  if (path.startsWith('/library/audio/')) return fileIn(audio, path.slice('/library/audio/'.length));
+  const microduckAssets = '/library/models/Systems.Humanoid.Microduck.Robot/';
+  if (path.startsWith(microduckAssets)) return fileIn(system, path.slice(microduckAssets.length));
+  if (!path.startsWith('/sim/')) return null;
+  const relative = path.slice('/sim/'.length) || 'index.html';
+  if (!published(relative)) return null;
+  const rollerPath = 'microduck/rollers/';
+  if (relative.startsWith(rollerPath)) {
+    const runtime = join(preview, 'microduck-runtime');
+    if (await fileIn(runtime, 'manifest.json')) return fileIn(runtime, relative.slice(rollerPath.length));
+  }
+  const candidate = relative.endsWith('/') ? relative + 'index.html' : relative;
+  return await fileIn(viewer, candidate) ?? await fileIn(generated, candidate) ?? await fileIn(ocean, candidate);
+}
+
+const walkingCommands = new Set(['idle', 'forward', 'backward', 'left', 'right', 'reset']);
+let walkingProcess;
+let walkingResponse;
+
+function openWalkingProcess() {
+  const process = spawn(resolve(agibotRunner), [join(preview, 'sonic-policy')], {stdio: ['pipe', 'pipe', 'inherit']});
+  const abandon = () => {
+    if (walkingProcess !== process) return;
+    walkingProcess = undefined;
+    walkingResponse?.writeHead(502).end('AgiBot policy process stopped');
+    walkingResponse = undefined;
+  };
+  process.once('exit', abandon);
+  process.once('error', abandon);
+  process.stdin.on('error', abandon);
+  createInterface({input: process.stdout}).on('line', line => {
+    if (walkingProcess !== process || !walkingResponse || !line.startsWith('@{')) return;
+    walkingResponse.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}).end(line.slice(1));
+    walkingResponse = undefined;
+  });
+  return process;
+}
+
+async function walkAgibot(request, response, command) {
+  if (!agibotRunner) return response.writeHead(404).end('AgiBot policy runtime unavailable');
+  if (request.method !== 'POST') return response.writeHead(405).end();
+  if (request.headers['sec-fetch-site'] === 'cross-site') return response.writeHead(403).end();
+  if (!walkingCommands.has(command)) return response.writeHead(400).end('Invalid AgiBot command');
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > 8192) return response.writeHead(413).end('AgiBot contact sample is too large');
+    chunks.push(chunk);
+  }
+  let support = [];
+  if (length) {
+    try { support = JSON.parse(Buffer.concat(chunks).toString()); }
+    catch { return response.writeHead(400).end('Invalid AgiBot contact sample'); }
+    if (!Array.isArray(support) || support.length < 27 * 4 || support.length > 64 * 4 ||
+        support.length % 4 !== 0 || !support.every(Number.isFinite)) {
+      return response.writeHead(400).end('Invalid AgiBot contact sample');
+    }
+  }
+  if (walkingResponse) return response.writeHead(503).end('AgiBot is processing a step');
+  walkingResponse = response;
+  walkingProcess ??= openWalkingProcess();
+  walkingProcess.stdin.write([command, ...support].join(' ') + '\n');
+}
+
+const server = createServer(async (request, response) => {
+  try {
+    const url = new URL(request.url, 'http://localhost');
+    const path = decodeURIComponent(url.pathname);
+    if (path === '/sim/agibot-preview/walk') return await walkAgibot(request, response, url.searchParams.get('command'));
+    if (path === '/' || path === '/sim') return response.writeHead(302, {Location: previewAddress}).end();
+    if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
+    const asset = await entry(path);
+    if (!asset) return response.writeHead(404).end('Preview resource unavailable');
+    const ext = extname(asset.file);
+    const headers = {'Content-Type': mime[ext] ?? 'application/octet-stream',
+      'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cache-Control': 'no-store'};
+    if (path === '/sim/' || path === '/sim/index.html') {
+      const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
+      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}>`);
+      return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
+    }
+    response.writeHead(200, {...headers, 'Content-Length': asset.size});
+    if (request.method === 'HEAD') response.end();
+    else createReadStream(asset.file).pipe(response);
+  } catch (error) {
+    if (!response.headersSent) response.writeHead(500).end(error.message);
+    else response.destroy(error);
+  }
+});
+
+server.on('close', () => walkingProcess?.kill());
+server.listen(Number(port), '127.0.0.1', () => console.log(`Ocean preview at http://127.0.0.1:${port}${previewAddress}`));

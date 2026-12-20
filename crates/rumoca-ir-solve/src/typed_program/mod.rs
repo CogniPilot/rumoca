@@ -31,7 +31,7 @@ pub use call::{
     ArticulatedJointReduction, AssertionRegionKind, AssertionRegionStep, AssertionSource,
     BodyQuaternionKinematics, BoundSolvePureCallBody, CheckedAssertionFlow, SOLVE_OPERATION_KINDS,
     ScopedSolvePureCallTable, SolveAssertionLevel, SolveCallSiteCount, SolveCallValueRole,
-    SolveLaneStaging, SolveLaneWorkspace, SolvePureCallDirectionalOwner,
+    SolveLaneFaultSite, SolveLaneStaging, SolveLaneWorkspace, SolvePureCallDirectionalOwner,
     SolvePureCallDirectionalSite, SolvePureCallForms, SolvePureCallIdentity,
     SolvePureCallInputCoordinate, SolvePureCallOutput, SolvePureCallOutputKind, SolvePureCallOwner,
     SolvePureCallOwnerId, SolvePureCallProvenance, SolvePureCallSite, SolvePureCallTable,

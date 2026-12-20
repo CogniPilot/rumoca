@@ -298,6 +298,20 @@ fn structured_scalar_block<'dae>(
     }
 }
 
+/// Build one independent family from checked direct-definition rows. Its
+/// matching covers one consecutive declaration, beginning at `base`.
+pub(crate) fn direct_family_block<'dae>(
+    view: rumoca_ir_dae::DaeView<'dae>,
+    family: StructuredMatchingFamily,
+    base: UnknownId<'dae>,
+) -> BltBlock<'dae> {
+    let context = declaration_runs::bind_source(view, &family, Some(Box::new([base])));
+    BltBlock::StructuredScalar(StructuredScalarBlock {
+        matching: std::sync::Arc::new(family),
+        context: Some(context),
+    })
+}
+
 /// Restrict `adj` to the nodes flagged in `keep`, renumbering them densely.
 ///
 /// Edges into removed nodes are dropped, which is sound because every removed

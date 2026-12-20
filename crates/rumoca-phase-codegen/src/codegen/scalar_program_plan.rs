@@ -12,24 +12,59 @@ use std::sync::{Arc, OnceLock};
 use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
+use rumoca_phase_solve::call_result_views::CallResultViews;
+use rumoca_phase_solve::scalar_boolean_calls::ScalarBooleanCall;
 
 use crate::errors::CodegenError;
 
 const ASSIGNMENT_STORE_GROUP: usize = 16;
 const ASSIGNMENT_STORE_MAX_RANGE: usize = 64;
+const DEVICE_MIN_BORROWED_RESULT_CELLS: usize = 16;
+
+/// Estimate device printer expansion before enumerating each tensor cell.
+pub(super) fn device_scalar_cost(program: &[solve::LinearOp]) -> usize {
+    program
+        .iter()
+        .map(|op| match op {
+            solve::LinearOp::StoreOutputRange { count, .. } => *count,
+            _ => op.dst_register_count().max(1),
+        })
+        .fold(0usize, usize::saturating_add)
+}
+
+/// How a plan numbers the registers of its programs, chosen by the renderer
+/// that prints them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RegisterNumbering {
+    /// As Solve issued them, for a renderer that emits every operation and
+    /// reads every call input from its registers.
+    Issued,
+    /// For the C kernel (`scalar_op` of `fmi-c-kernel.jinja`) alone, which
+    /// passes each proven pure-call input where its values are
+    /// (`passed_inputs`) and does not emit the operation that defines it
+    /// (`passed_away`): only the registers the emitted operations name,
+    /// packed by lifetime (`rumoca_pass_workspace::pack_emitted_registers`).
+    CKernel,
+}
 
 #[derive(Debug)]
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: BTreeMap<usize, String>,
-    boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    boolean_calls: std::collections::BTreeMap<usize, ScalarBooleanCall>,
     packed_calls: std::collections::BTreeMap<
         usize,
         rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs,
     >,
     call_inputs: solve::BorrowedCallInputs,
+    call_results: OnceLock<CallResultViews>,
     output_count: usize,
+    /// The width of the register file the program's operations name, in the
+    /// plan's numbering.
     temporary_count: usize,
+    /// The operations renumbered for the plan's numbering; `None` serves
+    /// them as issued.
+    renumbered: Option<Vec<solve::LinearOp>>,
     /// Per operation, the argument slot a shared row function's load reads
     /// its index from; empty for a program that is not shared.
     load_slots: Vec<Option<usize>>,
@@ -47,6 +82,17 @@ struct ProgramMetadata {
 }
 
 impl ProgramMetadata {
+    /// The operations of program `index` of `block` in the plan's numbering.
+    fn ops<'a>(
+        &'a self,
+        block: &'a solve::ScalarProgramBlock,
+        index: usize,
+    ) -> &'a [solve::LinearOp] {
+        self.renumbered
+            .as_deref()
+            .unwrap_or(&block.programs()[index])
+    }
+
     fn deferred(
         &self,
         block: &solve::ScalarProgramBlock,
@@ -56,6 +102,7 @@ impl ProgramMetadata {
             .get_or_init(|| {
                 block.deferred_assignment_stores(
                     index,
+                    self.ops(block, index),
                     &self.load_slots,
                     NonZeroUsize::new(ASSIGNMENT_STORE_GROUP)?,
                     ASSIGNMENT_STORE_MAX_RANGE,
@@ -72,13 +119,21 @@ pub(super) struct ScalarProgramPlan {
 }
 
 impl ScalarProgramPlan {
-    pub(super) fn new(block: Arc<solve::ScalarProgramBlock>) -> Result<Self, CodegenError> {
-        let metadata = Arc::new(build_metadata(&block)?);
+    pub(super) fn new(
+        block: Arc<solve::ScalarProgramBlock>,
+        numbering: RegisterNumbering,
+    ) -> Result<Self, CodegenError> {
+        let metadata = Arc::new(build_metadata(&block, numbering)?);
         Ok(Self { block, metadata })
     }
 
+    /// The register file one buffer reused across the plan's programs needs.
     pub(super) fn register_capacity(&self) -> usize {
-        self.block.max_register_count()
+        self.metadata
+            .iter()
+            .map(|program| program.temporary_count)
+            .max()
+            .unwrap_or(0)
     }
 
     /// The plan of shared row functions: per program, the argument slot of
@@ -87,8 +142,9 @@ impl ScalarProgramPlan {
     pub(super) fn with_load_slots(
         block: Arc<solve::ScalarProgramBlock>,
         slots: Vec<Vec<Option<usize>>>,
+        numbering: RegisterNumbering,
     ) -> Result<Self, CodegenError> {
-        let mut metadata = build_metadata(&block)?;
+        let mut metadata = build_metadata(&block, numbering)?;
         if slots.len() != metadata.len() {
             return Err(CodegenError::template(
                 "shared row slots do not match their programs",
@@ -105,6 +161,38 @@ impl ScalarProgramPlan {
             metadata: Arc::new(metadata),
         })
     }
+
+    fn programs_value(&self, range: Range<usize>) -> Value {
+        Value::from_object(PlanProgramsValue {
+            block: self.block.clone(),
+            metadata: self.metadata.clone(),
+            range,
+        })
+    }
+
+    /// Separate long device refreshes at checked program boundaries. A
+    /// compact tensor operation contributes the number of scalar lanes the
+    /// printer expands. Each run preserves the original assignment order.
+    fn device_runs(&self) -> Vec<Value> {
+        let mut runs = Vec::new();
+        let mut start = 0;
+        let mut cost = 0usize;
+        for (index, program) in self.block.programs().iter().enumerate() {
+            let program_cost = device_scalar_cost(program);
+            if index > start
+                && cost.saturating_add(program_cost) > super::me_projection::DEVICE_CHUNK_MAX_OPS
+            {
+                runs.push(self.programs_value(start..index));
+                start = index;
+                cost = 0;
+            }
+            cost = cost.saturating_add(program_cost);
+        }
+        if start < self.block.row_count() {
+            runs.push(self.programs_value(start..self.block.row_count()));
+        }
+        runs
+    }
 }
 
 impl Object for ScalarProgramPlan {
@@ -114,10 +202,8 @@ impl Object for ScalarProgramPlan {
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         match key.as_str()? {
-            "programs" => Some(Value::from_object(PlanProgramsValue {
-                block: self.block.clone(),
-                metadata: self.metadata.clone(),
-            })),
+            "programs" => Some(self.programs_value(0..self.block.row_count())),
+            "device_runs" => Some(Value::from(self.device_runs())),
             "output_count" => Some(Value::from(self.block.output_count())),
             "stored_output_count" => Some(Value::from(self.block.stored_output_count())),
             "uses_linear_solve_component" => {
@@ -130,6 +216,7 @@ impl Object for ScalarProgramPlan {
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         Enumerator::Str(&[
             "programs",
+            "device_runs",
             "output_count",
             "stored_output_count",
             "uses_linear_solve_component",
@@ -141,6 +228,7 @@ impl Object for ScalarProgramPlan {
 struct PlanProgramsValue {
     block: Arc<solve::ScalarProgramBlock>,
     metadata: Arc<Vec<ProgramMetadata>>,
+    range: Range<usize>,
 }
 
 impl Object for PlanProgramsValue {
@@ -150,17 +238,17 @@ impl Object for PlanProgramsValue {
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let index = key.as_usize()?;
-        (index < self.block.programs().len()).then(|| {
+        (index < self.range.len()).then(|| {
             Value::from_object(PlanProgramValue {
                 block: self.block.clone(),
                 metadata: self.metadata.clone(),
-                index,
+                index: self.range.start + index,
             })
         })
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
-        Enumerator::Seq(self.block.programs().len())
+        Enumerator::Seq(self.range.len())
     }
 }
 
@@ -257,7 +345,7 @@ struct PlanOpValue {
 
 impl PlanOpValue {
     fn op(&self) -> &solve::LinearOp {
-        &self.block.programs()[self.program_index][self.op_index]
+        &self.metadata[self.program_index].ops(&self.block, self.program_index)[self.op_index]
     }
 
     fn deferral(&self) -> Option<&solve::DeferredStores> {
@@ -296,6 +384,24 @@ impl Object for PlanOpValue {
                     .call_inputs
                     .arguments(self.op_index)
                     .map(Value::from_serialize);
+            }
+            "borrowed_call_results" | "retained_call_result" => {
+                if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
+                    return None;
+                }
+                let views = metadata.call_results.get_or_init(|| {
+                    CallResultViews::prepare(
+                        &self.block.programs()[self.program_index],
+                        DEVICE_MIN_BORROWED_RESULT_CELLS,
+                    )
+                });
+                return if key.as_str()? == "borrowed_call_results" {
+                    views.arguments(self.op_index).map(Value::from_serialize)
+                } else {
+                    views
+                        .retains_result(self.op_index)
+                        .then(|| Value::from(self.op_index))
+                };
             }
             "borrowed_tensor_load" => {
                 return Some(Value::from(metadata.call_inputs.skips(self.op_index)));
@@ -441,7 +547,10 @@ pub(super) fn binary32_literal(
         .collect()
 }
 
-fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetadata>, CodegenError> {
+fn build_metadata(
+    block: &solve::ScalarProgramBlock,
+    numbering: RegisterNumbering,
+) -> Result<Vec<ProgramMetadata>, CodegenError> {
     let mut output_ordinal = 0usize;
     let mut metadata = Vec::new();
     reserve_metadata(&mut metadata, block.programs().len())?;
@@ -453,6 +562,7 @@ fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetada
             block.program_register_count(index).ok_or_else(|| {
                 CodegenError::template("scalar program has no register-capacity certificate")
             })?,
+            numbering,
         )?);
     }
     validate_output_count(output_ordinal, block.output_indices().len())?;
@@ -472,7 +582,8 @@ fn build_program_metadata(
     program: &[solve::LinearOp],
     output_indices: &[usize],
     output_ordinal: &mut usize,
-    temporary_count: usize,
+    issued_count: usize,
+    numbering: RegisterNumbering,
 ) -> Result<ProgramMetadata, CodegenError> {
     let mut output_targets = Vec::new();
     output_targets
@@ -491,18 +602,30 @@ fn build_program_metadata(
     }
     let demands = rumoca_phase_solve::status_call_demands::scalar_demands(program);
     let passed_constants = solve::passed_constant_call_inputs(program);
+    // Every analysis below reads the issued registers; the renumbering keeps
+    // each operation at its index, so its results hold for either numbering.
+    let passed = solve::passed_pure_call_inputs(program);
+    let (renumbered, temporary_count) = match numbering {
+        RegisterNumbering::Issued => (None, issued_count),
+        RegisterNumbering::CKernel => {
+            rumoca_pass_workspace::pack_emitted_registers(program, &passed)
+                .unwrap_or((None, issued_count))
+        }
+    };
     let metadata = ProgramMetadata {
         output_targets,
         output_count,
         temporary_count,
+        renumbered,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
-        boolean_calls: solve::ScalarBooleanCall::with_demands(program, &demands),
+        call_results: OnceLock::new(),
+        boolean_calls: ScalarBooleanCall::with_demands(program, &demands),
         packed_calls: rumoca_phase_solve::literal_call_inputs::ScalarLiteralInputs::in_program(
             program,
         ),
         call_demands: scalar_call_symbols(demands),
-        passed: solve::passed_pure_call_inputs(program),
+        passed,
         passed_constant_definitions: passed_constants
             .iter()
             .flat_map(|input| input.definitions.iter().copied())

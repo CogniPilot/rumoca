@@ -119,3 +119,74 @@ fn the_shared_call_equals_every_row_call_bit_for_bit() {
     assert!(out.iter().all(|value| *value == 0.0), "{out:?}");
     assert!(y.iter().any(|value| *value != 0.0));
 }
+
+fn projects(plan: &rumoca_ir_solve::RefreshPlan, index: usize) -> bool {
+    plan.value_stages.iter().any(|stage| {
+        matches!(
+            stage,
+            rumoca_ir_solve::RefreshStage::ProjectionBlock { plan, .. }
+                if plan.blocks.scalar_blocks().iter().any(|block| block.y_indices.contains(&index))
+        )
+    })
+}
+
+/// A call with array outputs is one structurally coupled block. The algebraic
+/// refresh assigns it from the call; a derivative that reads one output must
+/// assign the whole group too, with every row's inputs, not project the block
+/// holding only the row it reached.
+#[test]
+fn a_derivative_reading_one_call_output_assigns_the_whole_call_group() {
+    let source = "
+model OneOutputDemand
+  function Spread
+    input Real u;
+    output Real p[2];
+    output Real q[2];
+  algorithm
+    p := {sin(u), cos(u)};
+    q := {u * u, u + 1};
+  end Spread;
+  Real x(start = 1, fixed = true);
+  Real p[2], q[2];
+  Real y(start = 1);
+equation
+  (p, q) = Spread(x);
+  der(x) = -q[2];
+  y * y * y = x + p[1] + q[1];
+end OneOutputDemand;
+";
+    let compiled = Compiler::new()
+        .model("OneOutputDemand")
+        .compile_str(source, "OneOutputDemand.mo")
+        .unwrap_or_else(|error| panic!("compile OneOutputDemand: {error:#}"));
+    let model = lower_dae_for_simulation(&compiled.dae, &SimOptions::default())
+        .unwrap_or_else(|error| panic!("lower OneOutputDemand: {error:#}"));
+    let owners = &model.problem.continuous.refresh_owners;
+    for name in ["p[1]", "p[2]", "q[1]", "q[2]"] {
+        let index = model.problem.solver_index(name).unwrap();
+        for (owner, plan) in [
+            ("algebraic", owners.algebraic()),
+            ("derivative", owners.derivative()),
+        ] {
+            assert!(
+                !projects(plan, index),
+                "the {owner} refresh projects {name}"
+            );
+        }
+    }
+    let runtime = SolveRuntime::new(&model).unwrap();
+    let mut guess = vec![0.; model.solver_scalar_count()];
+    let mut output = [0.];
+    runtime
+        .eval_state_derivatives_with_guess_into(
+            0.,
+            &[1.],
+            &model.parameters,
+            &mut guess,
+            1e-10,
+            20,
+            &mut output,
+        )
+        .unwrap();
+    assert_eq!(output, [-2.]);
+}

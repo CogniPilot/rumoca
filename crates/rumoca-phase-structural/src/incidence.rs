@@ -1,5 +1,6 @@
 //! Exact scalar incidence derived from checked DAE expression views.
 
+pub(crate) mod direct;
 pub(crate) mod projection;
 pub mod rows;
 mod unknown_index;
@@ -663,6 +664,27 @@ mod reuse_tests {
             })
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_complete_direct_order_preserves_matching_and_dependencies() {
+        let model = coupled_model();
+        model.inspect(|view| {
+            let direct = direct::order(view).expect("direct causal system");
+            let exact = crate::sort(view).expect("exact causal system");
+            assert_eq!(direct.matching, exact.matching);
+            let ranks = |system: crate::types::SortedDae<'_>| {
+                system
+                    .blocks
+                    .into_iter()
+                    .map(|block| match block {
+                        crate::types::BltBlock::Scalar { equation, .. } => equation,
+                        _ => panic!("expected an acyclic scalar system"),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ranks(direct), ranks(exact));
+        });
     }
 
     /// Copying an untouched owner's rows and reprojecting a touched owner both

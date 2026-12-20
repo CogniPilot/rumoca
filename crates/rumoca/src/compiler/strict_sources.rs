@@ -87,7 +87,7 @@ impl Compiler {
             && let Some(selection) = session.strict_compile_source_selection(model_name)
             && let Some(checked) = self.strict_source_inputs(source, file_name, model_name)
         {
-            let _ = inputs.cache.publish(&checked.cache, &selection);
+            let _ = inputs.cache.publish(&checked.cache, &selection, session);
         }
     }
 }

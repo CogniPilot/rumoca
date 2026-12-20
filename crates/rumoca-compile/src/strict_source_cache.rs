@@ -12,7 +12,8 @@ use indexmap::IndexSet;
 
 use crate::cache::{maybe_prune_cache_after_write, record_cache_file_access};
 use crate::parsed_artifact_cache::{
-    parse_file_from_hashed_source, resolve_parsed_artifact_cache_dir_from_root,
+    parse_file_from_hashed_source, persist_selected_artifact,
+    resolve_parsed_artifact_cache_dir_from_root,
 };
 use crate::session::{Session, SourceRootKind};
 use crate::source_root_cache::{
@@ -122,7 +123,7 @@ impl StrictSourceCache {
                 .get(uri)
                 .with_context(|| format!("missing selected file {uri}"))?;
             let (document, _) =
-                parse_file_from_hashed_source(file.read_verified()?, artifacts.as_deref())?;
+                parse_file_from_hashed_source(file.read_verified()?, artifacts.as_deref(), true)?;
             definitions.push(document);
         }
         session.replace_in_memory_source_set(
@@ -136,7 +137,12 @@ impl StrictSourceCache {
     }
 
     /// Publish a selection only when the compile inputs are still identical.
-    pub fn publish(&self, checked: &Self, selection: &StrictSourceSelection) -> Result<()> {
+    pub fn publish(
+        &self,
+        checked: &Self,
+        selection: &StrictSourceSelection,
+        session: &Session,
+    ) -> Result<()> {
         ensure!(
             self.entry == checked.entry,
             "source inputs changed during compile"
@@ -145,6 +151,7 @@ impl StrictSourceCache {
         let digest = blake3::hash(payload.as_bytes()).to_hex().to_string();
         let bytes = serde_json::to_vec(&(digest, payload))?;
         ensure!(bytes.len() as u64 <= MAX_ENTRY_BYTES, "selection too large");
+        self.persist_selected_files(selection, session)?;
         let dir = self
             .entry
             .parent()
@@ -153,6 +160,34 @@ impl StrictSourceCache {
         write_selection(&self.entry, &bytes)?;
         record_cache_file_access(&self.entry);
         maybe_prune_cache_after_write(self.root.parent());
+        Ok(())
+    }
+
+    fn persist_selected_files(
+        &self,
+        selection: &StrictSourceSelection,
+        session: &Session,
+    ) -> Result<()> {
+        let artifacts = resolve_parsed_artifact_cache_dir_from_root(Some(&self.root))
+            .context("missing parsed artifact cache directory")?;
+        fs::create_dir_all(&artifacts)?;
+        for uri in &selection.files {
+            let Some(file) = self.library_files.get(uri) else {
+                continue;
+            };
+            let source = session
+                .document_source_text(uri)
+                .with_context(|| format!("missing selected source {uri}"))?;
+            ensure!(
+                blake3::hash(source.as_bytes()).to_hex().as_str() == file.source_hash(),
+                "selected source differs from its input inventory: {uri}"
+            );
+            let definition = session
+                .get_document(uri)
+                .and_then(|document| document.parsed())
+                .with_context(|| format!("missing selected parsed source {uri}"))?;
+            persist_selected_artifact(&artifacts, uri, file.source_hash(), definition)?;
+        }
         Ok(())
     }
 }

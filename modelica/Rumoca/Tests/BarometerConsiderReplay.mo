@@ -45,10 +45,10 @@ protected
     useJointBarometerBias=useJointBarometerBias);
   Estimation.StrapdownINS.ESKF.State posterior;
   Estimation.StrapdownINS.ProcessNoise processNoise(
-    gyroscope_rad2_s=0.01 * identity(3),
-    accelerometer_m2_s3=0.02 * identity(3),
-    gyroscopeBias_rad2_s3=0.03 * identity(3),
-    accelerometerBias_m2_s5=0.04 * identity(3));
+    gyroscopeRoot_rad_s0p5=sqrt(0.01) * identity(3),
+    accelerometerRoot_m_s1p5=sqrt(0.02) * identity(3),
+    gyroscopeBiasRoot_rad_s1p5=sqrt(0.03) * identity(3),
+    accelerometerBiasRoot_m_s2p5=sqrt(0.04) * identity(3));
 algorithm
   when sample(0.0, 0.01) then
     accepted := false;

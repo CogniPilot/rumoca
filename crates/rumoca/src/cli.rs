@@ -363,6 +363,13 @@ pub struct CompileArgs {
     #[arg(long, conflicts_with_all = ["emit", "target", "inspect"])]
     pub emit_standard_modelica: bool,
 
+    /// Print, one per line, the classes that declare an `experiment`
+    /// annotation (the models meant to be run as they stand), from
+    /// MODELICA_FILE and the source roots it loads. With --model, only that
+    /// class and the classes nested in it. Nothing is compiled.
+    #[arg(long, conflicts_with_all = ["emit", "target", "inspect", "emit_standard_modelica"])]
+    pub list_experiments: bool,
+
     /// Pick which IR a raw template `--target` receives (default dae). Only
     /// meaningful when --target is a `.jinja` file, e.g. `--target my.jinja
     /// --phase flat`.
@@ -1067,6 +1074,9 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             output_record.as_ref(),
         );
     }
+    if args.list_experiments {
+        return list_experiments(&args.input, args.diagnostics.verbose);
+    }
     if args.emit == Some(EmitTarget::ProvenanceJson) {
         let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
         let records =
@@ -1607,6 +1617,21 @@ fn lint_suggestion_suffix(suggestion: Option<&str>) -> String {
         Some(suggestion) => format!(" | suggestion: {suggestion}"),
         None => String::new(),
     }
+}
+
+/// Print the classes of the loaded sources that declare an `experiment`
+/// annotation, scoped to `--model` when it is given.
+fn list_experiments(args: &ModelInputArgs, verbose: bool) -> Result<()> {
+    ensure_model_file_readable(&args.model_file)?;
+    let source_roots = merged_source_root_paths(&args.options.source_roots);
+    let mut compiler = Compiler::new().verbose(verbose).source_roots(&source_roots);
+    if let Some(model) = &args.options.model {
+        compiler = compiler.model(model);
+    }
+    for name in compiler.experiment_models_file(&args.model_file)? {
+        println!("{name}");
+    }
+    Ok(())
 }
 
 fn compile_with_inferred_model(

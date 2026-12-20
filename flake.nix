@@ -568,7 +568,13 @@
         # through named shells, and the packaged compiler remains an explicit
         # `nix build .#rumoca` operation.
         devShells.default = mkDevShell [ ];
-        devShells.benchmarks = mkDevShell [ pkgs.git ];
+        devShells.benchmarks = templateRuntimeShell (
+          [ pkgs.git ]
+          ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
+            pkgs.llvmPackages_18.clang
+            pkgs.llvmPackages_18.lld
+          ]
+        );
         devShells.full = fullShell;
         devShells.wasm = wasmShell;
         devShells.python = pythonShell;
@@ -623,12 +629,20 @@
             pkgs.time
           ];
         devShells.ci-template-core = templateRuntimeShell [ ];
-        devShells.ci-template-cuda = templateRuntimeShell (
-          pkgs.lib.optionals pkgs.stdenv.isLinux [
-            pkgs.cudaPackages.cuda_cudart
-            pkgs.cudaPackages.cuda_nvcc
-          ]
-        );
+        devShells.ci-template-cuda =
+          (templateRuntimeShell (
+            pkgs.lib.optionals pkgs.stdenv.isLinux [
+              pkgs.cudaPackages.cuda_cudart
+              pkgs.cudaPackages.cuda_nvcc
+            ]
+          )).overrideAttrs
+            (old: {
+              shellHook = (old.shellHook or "") + ''
+                if [ -r /run/opengl-driver/lib/libcuda.so.1 ]; then
+                  export LD_LIBRARY_PATH="/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                fi
+              '';
+            });
         devShells.ci-template-fmi = fmiShell;
         devShells.ci-template-modelica = modelicaShell;
         devShells.ci-template-wasm = templateWasmShell [ ];

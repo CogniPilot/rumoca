@@ -71,7 +71,12 @@ dtypes = ["f64"]
 [[files]]
 path = "{{ model_name }}_ode.cu"
 template = "model_ode.cu.jinja"
+shared_as = "cuda-model-ode.cu.jinja"
 
 [[partials]]
-template = "typed_functions.jinja"
-name = "cuda-typed-functions.jinja"
+name = "cuda-device-support.cu.jinja"
+template = "device_support.cu.jinja"
+
+[[partials]]
+name = "cuda-cooperative-factor.cu.jinja"
+template = "cooperative_factor.cu.jinja"

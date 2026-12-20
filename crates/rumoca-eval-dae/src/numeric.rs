@@ -26,6 +26,7 @@ pub use initial_values::{NumericInitialRun, NumericInitialValues};
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_dae as dae;
 use rustc_hash::FxHashMap;
+use smallvec::{SmallVec, smallvec};
 
 use discrete_folding::discrete_folding_refusal;
 use native_calls::native_function_call;
@@ -35,6 +36,8 @@ use tensor_values::{
     skew_values, transpose_values,
 };
 use value_checks::{host_scalar, require_finite};
+
+type ScalarSlots = SmallVec<[usize; 1]>;
 
 pub(crate) use dae::InputInitializationPolicy;
 
@@ -223,7 +226,7 @@ where
         &mut self,
         id: dae::ExprId<'dae>,
     ) -> Result<Vec<Scalar>, NumericEvaluationError> {
-        Ok(self.source_values(id)?.materialize())
+        Ok(self.source_values(id)?.into_materialized())
     }
 
     /// Evaluate static-parameter coordinates while retaining source-issued runs.
@@ -251,23 +254,24 @@ where
         let span = node.provenance().span();
         self.admit_discrete_expression(node, span)?;
         if cacheable && let Some(value) = self.cached_expression(id, context_independent) {
-            let value = value.clone();
-            self.admit_absent(&value, operation, forwarded, span)?;
+            let mut value = value.clone();
+            self.admit_absent(&mut value, operation, forwarded, span)?;
             return Ok(value);
         }
         let mut value = self.evaluate_expression_operation(node, operation, span)?;
-        if self.admit_absent(&value, operation, forwarded, span)? {
+        if self.admit_absent(&mut value, operation, forwarded, span)? {
             if cacheable {
                 self.cache_expression(id, value.clone(), context_independent);
             }
             return Ok(value);
         }
         if !self.hands_on_checked_value(node, operation) {
-            self.check_finite(&value, span)?;
-            if node.value_type().scalar_type() == dae::ScalarType::Real {
-                value = value.map(|value| Scalar::Real(value.real()));
+            let already_real = self.check_finite(&value, span)?;
+            if node.value_type().scalar_type() == dae::ScalarType::Real && !already_real {
+                // All scalar payloads admitted by the preceding check have a
+                // finite Real projection.
+                value = value.finite_real_values();
             }
-            self.check_finite(&value, span)?;
         }
         if cacheable {
             self.cache_expression(id, value.clone(), context_independent);
@@ -299,7 +303,7 @@ where
                 }));
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
-                self.binary_expression(operator, lhs, rhs, span)?
+                return self.binary_expression(operator, lhs, rhs, span);
             }
             dae::ExpressionOperation::Conditional(operands) => {
                 return self.conditional(operands, span);
@@ -331,7 +335,7 @@ where
                 span,
             )?,
             dae::ExpressionOperation::Index { base, subscripts } => {
-                self.index(base, subscripts, node.value_type(), span)?
+                return self.index(base, subscripts, span);
             }
             dae::ExpressionOperation::ArrayUpdate {
                 base,
@@ -351,6 +355,9 @@ where
                 arguments,
             } => return self.function_call(owner, function, output, arguments, span),
             dae::ExpressionOperation::FunctionValue { definition, .. } => {
+                if let Some(value) = self.completed_assignment(definition) {
+                    return Ok(value.clone());
+                }
                 return self.source_values(definition.rhs());
             }
             dae::ExpressionOperation::FunctionConditionalOutput { .. } => {
@@ -832,7 +839,7 @@ where
         for statement in statements {
             match statement {
                 dae::FunctionStatementView::Assignment { definition } => {
-                    self.source_values(definition.rhs())?;
+                    self.function_assignment(definition)?;
                 }
                 dae::FunctionStatementView::AssignmentGroup { definitions, .. } => {
                     self.function_assignment_group(definitions)?;
@@ -1254,7 +1261,7 @@ where
         lhs_id: dae::ExprId<'dae>,
         rhs_id: dae::ExprId<'dae>,
         span: Span,
-    ) -> Result<Vec<Scalar>, NumericEvaluationError> {
+    ) -> Result<SourceValues, NumericEvaluationError> {
         let lhs_dimensions = self
             .view
             .expression(lhs_id)
@@ -1267,10 +1274,22 @@ where
             .expect("checked binary rhs resolves")
             .value_type()
             .dimensions();
-        let lhs = self.source_expression(lhs_id)?;
-        let rhs = self.source_expression(rhs_id)?;
+        let lhs = self.source_values(lhs_id)?;
+        let rhs = self.source_values(rhs_id)?;
+        if lhs_dimensions.is_empty()
+            && rhs_dimensions.is_empty()
+            && lhs.len() == 1
+            && rhs.len() == 1
+        {
+            let lhs = lhs.value(0).expect("one source value");
+            let rhs = rhs.value(0).expect("one source value");
+            return Ok(SourceValues::repeat(source_binary(operator, lhs, rhs), 1));
+        }
+        let lhs = lhs.into_materialized();
+        let rhs = rhs.into_materialized();
         if operator == dae::BinaryOperator::Multiply {
-            return multiply_values(&lhs, &rhs, lhs_dimensions, rhs_dimensions, span);
+            return multiply_values(&lhs, &rhs, lhs_dimensions, rhs_dimensions, span)
+                .map(SourceValues::literal);
         }
         if operator == dae::BinaryOperator::Power && !lhs_dimensions.is_empty() {
             return Err(failure(
@@ -1287,42 +1306,52 @@ where
                 span,
             ));
         }
-        Ok((0..count)
-            .map(|index| {
-                source_binary(
-                    operator,
-                    lhs[if lhs.len() == 1 { 0 } else { index }],
-                    rhs[if rhs.len() == 1 { 0 } else { index }],
-                )
-            })
-            .collect())
+        Ok(SourceValues::literal(
+            (0..count)
+                .map(|index| {
+                    source_binary(
+                        operator,
+                        lhs[if lhs.len() == 1 { 0 } else { index }],
+                        rhs[if rhs.len() == 1 { 0 } else { index }],
+                    )
+                })
+                .collect(),
+        ))
     }
 
     fn index(
         &mut self,
         base: dae::ExprId<'dae>,
         subscripts: dae::SubscriptsView<'dae>,
-        _result_type: &dae::ValueType,
         span: Span,
-    ) -> Result<Vec<Scalar>, NumericEvaluationError> {
+    ) -> Result<SourceValues, NumericEvaluationError> {
         let base_node = self
             .view
             .expression(base)
             .expect("checked index base resolves");
         let selected = self.selected_scalar_slots(base_node, subscripts, span)?;
-        let base = self.source_expression(base)?;
-        selected
-            .into_iter()
-            .map(|flat| {
-                base.get(flat).copied().ok_or_else(|| {
-                    failure(
-                        NumericEvaluationErrorKind::OutOfBounds,
-                        "checked array selection did not resolve",
-                        span,
-                    )
-                })
+        let base = self.source_values(base)?;
+        let dense = (selected.len().saturating_mul(base.run_count()) > base.len())
+            .then(|| base.materialize());
+        let cell = |flat| {
+            let value = match &dense {
+                Some(values) => values.get(flat).copied(),
+                None => base.value(flat),
+            };
+            value.ok_or_else(|| {
+                failure(
+                    NumericEvaluationErrorKind::OutOfBounds,
+                    "checked array selection did not resolve",
+                    span,
+                )
             })
-            .collect()
+        };
+        if let [flat] = selected.as_slice() {
+            return Ok(SourceValues::repeat(cell(*flat)?, 1));
+        }
+        Ok(SourceValues::literal(
+            selected.into_iter().map(cell).collect::<Result<_, _>>()?,
+        ))
     }
 
     /// Positions, in the flattened value vector, that a subscript selects.
@@ -1340,13 +1369,13 @@ where
         base_node: dae::ExpressionView<'dae>,
         subscripts: dae::SubscriptsView<'dae>,
         span: Span,
-    ) -> Result<Vec<usize>, NumericEvaluationError> {
+    ) -> Result<ScalarSlots, NumericEvaluationError> {
         let elements = self.selected_flat_indices(base_node, subscripts, span)?;
         let width = self.element_scalar_width(base_node, span)?;
         if width == 1 {
             return Ok(elements);
         }
-        let mut slots = Vec::with_capacity(elements.len().saturating_mul(width));
+        let mut slots = SmallVec::with_capacity(elements.len().saturating_mul(width));
         for element in elements {
             let start = element
                 .checked_mul(width)
@@ -1389,7 +1418,7 @@ where
         base_node: dae::ExpressionView<'dae>,
         subscripts: dae::SubscriptsView<'dae>,
         span: Span,
-    ) -> Result<Vec<usize>, NumericEvaluationError> {
+    ) -> Result<ScalarSlots, NumericEvaluationError> {
         let dimensions = base_node.value_type().dimensions();
         if subscripts.len() > dimensions.len() {
             return Err(failure(
@@ -1399,7 +1428,7 @@ where
             ));
         }
 
-        let mut flats = vec![0usize];
+        let mut flats = smallvec![0usize];
         for (axis, extent) in dimensions.iter().copied().enumerate() {
             // MLS §10.5: omitted trailing subscripts select the whole axes,
             // as already certified by DAE's shared index/update constructor.
@@ -1425,10 +1454,11 @@ where
         expression: dae::ExprId<'dae>,
         extent: u32,
         span: Span,
-    ) -> Result<Vec<usize>, NumericEvaluationError> {
-        self.source_expression(expression)?
-            .into_iter()
-            .map(|index| {
+    ) -> Result<ScalarSlots, NumericEvaluationError> {
+        let values = self.source_values(expression)?;
+        let mut indices = SmallVec::with_capacity(values.len());
+        for run in values.runs() {
+            let mut append = |index: Scalar, count| {
                 let exact = index
                     .integer()
                     .and_then(|value| usize::try_from(value).ok());
@@ -1439,9 +1469,22 @@ where
                         span,
                     ));
                 }
-                Ok(exact.expect("checked source index") - 1)
-            })
-            .collect()
+                indices.extend(std::iter::repeat_n(
+                    exact.expect("checked source index") - 1,
+                    count,
+                ));
+                Ok(())
+            };
+            match run {
+                NumericInitialRun::Repeat { value, count } => append(value, count)?,
+                NumericInitialRun::Literal(values) => {
+                    for value in values {
+                        append(*value, 1)?;
+                    }
+                }
+            }
+        }
+        Ok(indices)
     }
 
     fn builtin(

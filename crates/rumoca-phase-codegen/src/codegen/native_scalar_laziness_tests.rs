@@ -180,9 +180,10 @@ fn invalid_scalar_fallback_propagates_error_on_demand() {
         unreachable!()
     };
     load_strides[0].op_position = 5;
-    let (legacy, plan) = super::lazy_scalar_projection::views(std::sync::Arc::new(
-        problem.continuous.derivative_rhs,
-    ));
+    let (legacy, plan) = super::lazy_scalar_projection::views(
+        std::sync::Arc::new(problem.continuous.derivative_rhs),
+        super::scalar_program_plan::RegisterNumbering::Issued,
+    );
     let mut env = super::create_environment();
     for (template, value) in [
         ("{{ block.programs|length }}", legacy),
@@ -206,9 +207,10 @@ fn compact_jax_plan_and_emitter_do_not_materialize_legacy_scalar_projection() {
     let mut sizes = Vec::new();
     for count in [20_000, 1_000_000] {
         let problem = image_family(count);
-        let block = super::solve_lazy::compute_block_value(std::sync::Arc::new(
-            problem.continuous.derivative_rhs,
-        ))
+        let block = super::solve_lazy::compute_block_value(
+            std::sync::Arc::new(problem.continuous.derivative_rhs),
+            super::scalar_program_plan::RegisterNumbering::Issued,
+        )
         .unwrap();
         let legacy = block.get_attr("scalar_programs").unwrap();
         let projection = legacy
@@ -253,9 +255,10 @@ fn compact_jax_plan_and_emitter_do_not_materialize_legacy_scalar_projection() {
 #[test]
 fn compact_jax_typed_singleton_emitter_keeps_vector_scatter() {
     let problem = image_family(1);
-    let block = super::solve_lazy::compute_block_value(std::sync::Arc::new(
-        problem.continuous.derivative_rhs,
-    ))
+    let block = super::solve_lazy::compute_block_value(
+        std::sync::Arc::new(problem.continuous.derivative_rhs),
+        super::scalar_program_plan::RegisterNumbering::Issued,
+    )
     .unwrap();
     let step = block
         .get_attr("jax_plan")

@@ -112,9 +112,9 @@ protected
     output Real wrench[size(parent,1),6];
   protected
     Integer n = size(parent,1);
-    Real centre[size(parent,1),3];
+    Real relativePosition[size(parent,1),3] "Body origins measured from the root origin, in world axes";
+    Real centre[size(parent,1),3] "Body centres of mass measured from the root origin, in world axes";
     Real bodyMass[size(parent,1)];
-    Real moment[size(parent,1),3];
     Real reference[3];
     Real totalMass;
     Real offset[3];
@@ -136,9 +136,9 @@ protected
   algorithm
     assert(n >= 1 and parent[1] == 0, "Expected a floating root");
     localCentre := zeros(n,3);
+    relativePosition := zeros(n,3);
     centre := zeros(n,3);
     bodyMass := zeros(n);
-    moment := zeros(n,3);
     inertias := zeros(n,10);
     subspace := zeros(n+5,6);
     velocity := zeros(n,6);
@@ -149,16 +149,11 @@ protected
       assert(bodyMass[i] >= 0, "Body mass must be nonnegative");
       localCentre[i,:] := if bodyMass[i] > 0 then
         {spatialInertia[i,3,5],spatialInertia[i,1,6],spatialInertia[i,2,4]} / bodyMass[i] else zeros(3);
-      centre[i,:] := position[i,:] + rotation[i,:,:] * localCentre[i,:];
-      moment[i,:] := bodyMass[i] * centre[i,:];
-    end for;
-    for i in n:-1:2 loop
-      parentBody := parent[i];
-      assert(parentBody >= 1 and parentBody < i, "Expected parent-first ordering");
-      moment[parentBody,:] := moment[parentBody,:] + moment[i,:];
+      relativePosition[i,:] := position[i,:]-position[1,:];
+      centre[i,:] := relativePosition[i,:]+rotation[i,:,:]*localCentre[i,:];
     end for;
     totalMass := sum(bodyMass);
-    reference := if totalMass > 0 then moment[1,:] / totalMass else position[1,:];
+    reference := if totalMass > 0 then (transpose(centre)*bodyMass)/totalMass else zeros(3);
     for i in 1:n loop
       localSkew := Math.skew(localCentre[i,:]);
       centred := spatialInertia[i,1:3,1:3] - bodyMass[i] * (localSkew * transpose(localSkew));
@@ -180,20 +175,21 @@ protected
     subspace[1:3,:] := cat(2,zeros(3,3),identity(3));
     for i in 1:3 loop
       direction := rotation[1,:,i];
-      subspace[3+i,:] := cat(1,direction,cross(direction,reference-position[1,:]));
+      subspace[3+i,:] := cat(1,direction,cross(direction,reference));
     end for;
     for i in 2:n loop
       axisSquared := axis[i-1,:] * axis[i-1,:];
       assert(axisSquared > 0, "Joint axis must be nonzero");
       assert(armature[i-1] >= 0, "Joint armature must be nonnegative");
       direction := axis[i-1,:] / sqrt(axisSquared);
-      subspace[i+5,:] := cat(1,direction,cross(direction,reference-position[i,:]));
+      subspace[i+5,:] := cat(1,direction,cross(direction,reference-relativePosition[i,:]));
     end for;
 
     velocity[1,:] := cat(1, zeros(3), speed[1:3]) + transpose(subspace[4:6,:])*speed[4:6];
     biasAcceleration[1,:] := cat(1,zeros(3),cross(speed[1:3],velocity[1,1:3])-gravity);
     for i in 2:n loop
       parentBody := parent[i];
+      assert(parentBody >= 1 and parentBody < i, "Expected parent-first ordering");
       angular := velocity[parentBody,1:3];
       linear := velocity[parentBody,4:6];
       biasAcceleration[i,:] := biasAcceleration[parentBody,:] + speed[i+5] * cat(1,

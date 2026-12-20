@@ -101,20 +101,29 @@ def trace_check(out):
 def comparison(out):
     result = {
         "trace": trace_check(out),
-        "separate_processes_vs_mujoco": paired(out, "native"),
     }
-    if (out / "baseline").exists():
-        result["separate_processes_vs_baseline_rumoca"] = paired(out, "baseline")
+    if any(out.glob("core-*")):
+        result["separate_processes_vs_mujoco"] = paired(out, "native")
+        if (out / "baseline").exists():
+            result["separate_processes_vs_baseline_rumoca"] = paired(out, "baseline")
     result["same_process_vs_mujoco"] = same_process(out / "same-process.tsv")
+    result["free_motion_same_process_vs_mujoco"] = same_process(out / "free-same-process.tsv")
     return result
 
 
 def same_process(path):
     with path.open() as samples:
         rows = list(csv.DictReader(samples, delimiter="\t"))
+
+    def ratio(row, name):
+        current = float(row[f"rumoca_{name}_us"])
+        reference = float(row[f"native_{name}_us"])
+        if not all(math.isfinite(value) and value > 0 for value in (current, reference)):
+            raise ValueError(f"Invalid paired timing in {path}: {row}")
+        return current / reference
+
     return {
-        name: describe([float(row[f"rumoca_{name}_us"]) / float(row[f"native_{name}_us"])
-                        for row in rows])
+        name: describe([ratio(row, name) for row in rows])
         for name in ("wall", "cpu")
     }
 

@@ -2,6 +2,12 @@
 
 This directory contains reproducible comparison scripts for the example models.
 
+## MicroDuck training
+
+[MicroDuck training benchmark](microduck_training/README.md) runs the pinned
+Pollen Robotics PPO tasks and measures cold export, training throughput,
+and time to a shared policy score.
+
 ## Neural ODE JAX Parity
 
 `neural_ode_jax_parity.py` compares `examples/models/NeuralODEBackprop.mo`

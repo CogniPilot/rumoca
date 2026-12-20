@@ -1,5 +1,7 @@
 #[cfg(feature = "fmi")]
-mod fmi_device_arithmetic;
+mod device_arithmetic;
+#[cfg(feature = "fmi")]
+mod fmi_device_pass_schedule;
 #[cfg(feature = "fmi")]
 mod fmi_diagnostics;
 

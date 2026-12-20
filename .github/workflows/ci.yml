@@ -2982,7 +2982,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/Rumoca/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"
@@ -3044,11 +3044,6 @@ jobs:
           node packages/playground/tests/user_guide_browser.mjs
           EOF
 
-      - name: Build Model Browser into the Pages tree
-        # The immutable v0.10.3 recovery checkout predates the model browser.
-        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
-        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library
-
       - name: Cache MSL (City's runtime for /sim)
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
         uses: actions/cache@v5
@@ -3107,6 +3102,27 @@ jobs:
             -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
           node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
+          EOF
+
+      - name: Build Model Browser and Modelica reference into the Pages tree
+        # The immutable v0.10.3 recovery checkout predates the model browser.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
+        run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library target/release/rumoca
+
+      - name: Time the Rumoca library models from source to first step
+        # The MSL quality gate holds MSL models to the compile-time line; this
+        # holds every runnable Rumoca library model (a class with an
+        # `experiment` annotation) to the same line and the same exception
+        # table, crates/rumoca-msl-quality/compile_ceilings.json. Report-only
+        # until its first table is reviewed: until then no error of this step
+        # fails the job. Then both the flag and continue-on-error go.
+        continue-on-error: true
+        run: |
+          nix develop .#ci-template-wasm --command bash <<'EOF'
+          set -euo pipefail
+          cargo xtask repo compile-ceilings library --rumoca target/release/rumoca \
+            --msl target/msl/ModelicaStandardLibrary-4.1.0 \
+            --report "${RUNNER_TEMP:?}/library-compile-times.json" --report-only
           EOF
 
       - name: Build /sim into the Pages tree

@@ -11,7 +11,8 @@ export async function chooseVehicle(url){
   const dialog=$('vehiclePicker'),form=dialog.querySelector('form'),vehicles=$('vehicleType');
   const world=$('worldType'),protocols={},pickers={};
   for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
-  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value),elsewhere=()=>pageWorld()!==world.value;
+  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,
+    elsewhere=()=>pageWorld()!==world.value;
   const spawn=$('entrySpawn'),mapButton=$('entryMapOpen'),mapDialog=$('entryMap');
   const canvas=$('entryMapCanvas'),mapChoice=$('entryMapChoice');
   const mapLifetime=new AbortController();
@@ -169,6 +170,7 @@ export async function chooseVehicle(url){
   $('pickSolo').onclick=()=>mode(false);$('pickFleet').onclick=()=>mode(true);
   world.onchange=()=>{directoryRows=[];serviceRows=[];mode(multi);};
   vehicles.onchange=()=>{
+    if(multi&&!rooms()){mode(false);return;}
     listSpawns();update();
   };
   list.onclick=event=>{

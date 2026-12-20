@@ -17,14 +17,6 @@
   },
   {
     "page": "simulation/cartpole.md",
-    "language": "modelica",
-    "source_line_count": 1,
-    "directive_sha256": "183ef7400fe899c005fdf72cf3f2f864c36f637a687b2e563d0762fedc5db60c",
-    "path": "examples/reinforcement_learning/cartpole/PolicySearch.mo",
-    "source_sha256": "72c69c8e41d9ee46d0734276aaf58283719fd6fd25b3bd94915d0402889d2704"
-  },
-  {
-    "page": "simulation/cartpole.md",
     "language": "python",
     "source_line_count": 1,
     "directive_sha256": "e91225b648a9a5ae2bc45995b3e9590e364030a3cc371b251c935209ac6cbb51",

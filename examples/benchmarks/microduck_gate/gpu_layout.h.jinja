@@ -1,0 +1,11 @@
+{% set slots = solve.layout.bindings -%}
+{% set phase = solve_blocks.lanes.events.periodic.schedule -%}
+constexpr int y_stride = {{ [solve.layout.y_scalars, 1] | max }};
+constexpr int p_stride = {{ solve.layout.p_scalars }};
+constexpr int action_slot = {{ slots.action.P.index }};
+constexpr int position_slot = {{ slots.position.P.index }};
+constexpr int velocity_slot = {{ slots.velocity.P.index }};
+constexpr double step_size = {{ phase.period_num }}.0 / {{ phase.period_den }}.0;
+static_assert({{ solve.layout.shapes.action | first }} == 15);
+static_assert({{ solve.layout.shapes.position | first }} == 22);
+static_assert({{ solve.layout.shapes.velocity | first }} == 21);

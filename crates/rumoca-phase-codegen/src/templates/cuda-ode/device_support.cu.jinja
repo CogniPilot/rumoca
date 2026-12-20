@@ -1,0 +1,62 @@
+{%- macro factor_observer(forwards_assertions) -%}
+typedef struct {
+    void* scratch;
+    bool (*run)(void*);
+    bool accepted;
+} RmcCudaFactorWorker;
+#if defined(__CUDACC__) && (!defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 700)
+#define RMC_CUDA_FACTOR_WORKER
+// Both routes enter the same exchange from a full warp. A null command
+// retires the assisting lanes after the leading lane finishes its RHS.
+RMC_UNUSED static __device__ __noinline__ bool rmc_factor_exchange(RmcCudaFactorWorker* worker) {
+    __syncwarp();
+    const auto run = worker->run;
+    if (!run) return false;
+    const bool accepted = run(worker->scratch);
+    if (threadIdx.x == 0) worker->accepted = accepted;
+    __syncwarp();
+    return true;
+}
+#endif
+typedef struct { void* context; bool forwarded; RmcCudaFactorWorker* factor_worker; } RmcAssertionObserver;
+#define RMC_MODEL_OBSERVER(context) { (context), false, nullptr }
+{% if forwards_assertions -%}
+#define RMC_FORWARDED_OBSERVER(context) { (context), true, (context)->parent ? (context)->parent->factor_worker : nullptr }
+{% endif -%}
+{%- endmacro %}
+
+{%- macro typed_copy() -%}
+/* Keep large typed copies as a counted walk. A sized memcpy here can
+ * expand thousands of loads and stores into the caller's PTX. */
+RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination, const void* source, size_t bytes) {
+    unsigned char* dst = (unsigned char*)destination;
+    const unsigned char* src = (const unsigned char*)source;
+#if defined(__CUDA_ARCH__)
+#pragma unroll 1
+#endif
+    while (bytes >= sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, src, sizeof word);
+        memcpy(dst, &word, sizeof word);
+        src += sizeof word;
+        dst += sizeof word;
+        bytes -= sizeof word;
+    }
+    for (size_t i = 0; i < bytes; ++i) dst[i] = src[i];
+}
+{%- endmacro %}
+
+{%- macro packed_arithmetic(real_format) -%}
+#ifdef __CUDA_ARCH__
+{% set precision = "f" if real_format == "binary32" else "d" -%}
+#define RMC_PACKED_ADD(a, b) __{{ precision }}add_rn((a), (b))
+#define RMC_PACKED_SUBTRACT(a, b) __{{ precision }}sub_rn((a), (b))
+#define RMC_PACKED_MULTIPLY(a, b) __{{ precision }}mul_rn((a), (b))
+#define RMC_PACKED_DIVIDE(a, b) __{{ precision }}div_rn((a), (b))
+#else
+#define RMC_PACKED_ADD(a, b) ((a) + (b))
+#define RMC_PACKED_SUBTRACT(a, b) ((a) - (b))
+#define RMC_PACKED_MULTIPLY(a, b) ((a) * (b))
+#define RMC_PACKED_DIVIDE(a, b) ((a) / (b))
+#endif
+{%- endmacro %}

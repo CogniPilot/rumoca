@@ -861,6 +861,20 @@ impl Session {
         Ok(collect_qualified_class_names(&resolved.inner().definitions))
     }
 
+    /// The qualified names of every class that declares an `experiment`
+    /// annotation: the models meant to be run as they stand. Read from the
+    /// resolution planning tree, like completion, so a resolution error
+    /// elsewhere in a loaded library does not hide the list.
+    pub fn experiment_class_names(&mut self) -> Result<Vec<String>> {
+        let (plan, _) = self
+            .build_resolution_plan_for_strict_compile()
+            .map_err(|diags| diagnostics_to_anyhow(&diags))?;
+        Ok(collect_qualified_class_names_where(
+            &plan.tree().definitions,
+            &crate::experiment::declares_experiment,
+        ))
+    }
+
     /// Get all qualified class names from the resolution planning tree.
     ///
     /// Only declared classes are returned; components, loop indices, and other

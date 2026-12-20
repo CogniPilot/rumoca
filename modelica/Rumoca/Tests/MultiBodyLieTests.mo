@@ -91,6 +91,48 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     end for;
   end FloatingTree;
 
+  model ArticulatedSlider "An actuated slider and body load accelerate a free base together"
+    import Body = Rumoca.MultiBodyLie.ArticulatedBody;
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    constant Real inertia[2,6,6] = {
+      Spatial.spatialInertia(2,zeros(3),identity(3)),
+      Spatial.spatialInertia(1,zeros(3),identity(3))};
+    Real acceleration[7];
+  equation
+    acceleration = Body.acceleration({0,1},zeros(1,3),{identity(3)},{{2,0,0}},
+      {time},zeros(7),inertia,{0.5},zeros(3),{0,0,0,0,0,0,2},
+      prismatic={true},bodyWrench={{0,0,0,0,0,0},{0,0,0,1,0,0}});
+    assert(max(abs(acceleration-{0,0,0,-3/7,0,0,16/7})) < 1e-12,
+      "The slider and the body load must conserve the floating system's momentum");
+  end ArticulatedSlider;
+
+  model TranslationInvariance "A distant world origin preserves relative mechanics and ground depth"
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    import Dynamics = Rumoca.MultiBodyLie.CenterOfMassFrame;
+    import Contact = Rumoca.MultiBodyLie.Contact;
+    parameter Real elevation(unit="m")=1e16;
+    constant Real speed[7]={0.2,0.3,0.4,0.5,0.1,0.2,0.3};
+    constant Real inertia[2,6,6]={
+      Spatial.spatialInertia(2,{0.25,0,0},identity(3)),
+      Spatial.spatialInertia(3,{0.125,0.25,0},2*identity(3))};
+    Real mass[7,7], shiftedMass[7,7], bias[7], shiftedBias[7];
+    Real force[3], shiftedForce[3], torque[3], shiftedTorque[3];
+  equation
+    (mass,bias)=Dynamics.massAndBias({0,1},{{0,0,0},{4,0,0}},
+      {identity(3),identity(3)},{{0,0,1}},inertia,{0.1},speed,{0,0,-9.81});
+    (shiftedMass,shiftedBias)=Dynamics.massAndBias({0,1},
+      {{elevation,elevation,elevation},{elevation+4,elevation,elevation}},
+      {identity(3),identity(3)},{{0,0,1}},inertia,{0.1},speed,{0,0,-9.81});
+    (force,torque)=Contact.groundWrench(zeros(3),identity(3),zeros(3),zeros(3),
+      {{0,0,0.099}},{0.1},1e5,0.5,0.8,1e-4,0.01,0);
+    (shiftedForce,shiftedTorque)=Contact.groundWrench({0,0,elevation},
+      identity(3),zeros(3),zeros(3),{{0,0,0.099}},{0.1},1e5,0.5,0.8,1e-4,0.01,elevation);
+    assert(max(abs(shiftedMass-mass))<1e-12 and max(abs(shiftedBias-bias))<1e-12,
+      "Inertia and bias must be invariant under a common translation");
+    assert(max(abs(shiftedForce-force))<1e-12 and max(abs(shiftedTorque-torque))<1e-12,
+      "Translating the body and ground together must preserve contact");
+  end TranslationInvariance;
+
   model SparseTreeInertia "A branching inertia factor can solve more than one generalized effort"
     import Inertia = Rumoca.MultiBodyLie.TreeInertia;
     import Integrator = Rumoca.MultiBodyLie.Integration;
@@ -142,6 +184,192 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     assert(errors[3] < 1e-12 and errors[4] < 1e-14,
       "Tree damping must solve the same implicit equation and fall back on a rejected pivot");
   end SparseTreeInertia;
+
+  model PhysicalInertia "Principal moment validation and invariance of kinetic energy"
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    parameter Real q[4] = {cos(0.3),0,0,sin(0.3)};
+    parameter Real principal[3] = {2,3,4};
+    parameter Real center[3] = {0.1,-0.2,0.3};
+    parameter Real angular[3] = {0.3,0.2,-0.1};
+    Real v[6];
+    Real localAngular[3];
+    Real centerVelocity[3];
+    Real energy;
+  equation
+    v = cat(1,angular,{time,0.4,0.5});
+    localAngular = MultiBodyLie.Frames.axisRotationT(3,0.6)*angular;
+    centerVelocity = v[4:6]+cross(angular,center);
+    energy = v*(Spatial.principalSpatialInertia(5,center,q,principal)*v);
+    assert(abs(energy-(localAngular*(principal .* localAngular)+5*(centerVelocity*centerVelocity))) < 1e-12,
+      "Spatial inertia must reproduce twice the kinetic energy at the centre of mass");
+    assert(Spatial.validPrincipalInertia(3,{2,1,1}) and Spatial.validPrincipalInertia(0,zeros(3)),
+      "Planar mass and a fixed zero-mass attachment are valid");
+    assert(not Spatial.validPrincipalInertia(-1,{1,1,1}) and
+      not Spatial.validPrincipalInertia(1,{1,1,-1}) and
+      not Spatial.validPrincipalInertia(1,{1,1,3}) and
+      not Spatial.validPrincipalInertia(0,{1,1,1}),"Invalid mass properties must be rejected");
+  end PhysicalInertia;
+
+  model ScaledTreeInertia "A high-ratio branching tree and precision-selective pivot rejection"
+    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    constant Integer parent[12] = {0,1,2,3,4,5,6,3,8,9,10,11};
+    constant Integer start[13] = Inertia.rowStarts(parent);
+    constant Integer column[58] = Inertia.columnIndices(parent,58,start);
+    constant Real scale[12] = {1e-20,1e8,1,1e-4,1e10,1e-3,1e-7,1e9,1e-14,3,1e12,1e-9};
+    parameter Real mass[12,12] = {{if i == j then scale[i]^2 else
+      if parent[i] == j or parent[j] == i then 0.2*scale[i]*scale[j] else 0
+      for j in 1:12} for i in 1:12};
+    Real error[2];
+    Boolean accepted;
+    Boolean accept32;
+    Boolean accept64;
+  protected
+    Real lower[58];
+    Real inverseDiagonal[12];
+    Real equilibration[12];
+    Real rhs[12];
+    Real solution[12];
+    Real second[12];
+    function acceptNearDependent
+      input Real epsilon;
+      output Boolean accepted;
+    protected
+      Real lower[3];
+      Real inverseDiagonal[2];
+      Real scale[2];
+    algorithm
+      (lower,inverseDiagonal,scale,accepted) :=
+        Rumoca.MultiBodyLie.TreeInertia.factorScaled({1,1-1e-8,1},{1,2,4},{1,1,2},epsilon);
+    end acceptNearDependent;
+  equation
+    (lower,inverseDiagonal,equilibration,accepted) = Inertia.factorScaled(
+      Inertia.packLower(mass,start,column),start,column,2^(-23.0));
+    rhs = scale .* {i+time for i in 1:12};
+    solution = Inertia.solveScaled(lower,rhs,inverseDiagonal,equilibration,start,column);
+    second = Inertia.solveScaled(lower,scale,inverseDiagonal,equilibration,start,column);
+    error = {max(abs((mass*solution-rhs) ./ scale)),max(abs((mass*second-scale) ./ scale))};
+    accept32 = acceptNearDependent(2^(-23.0));
+    accept64 = acceptNearDependent(2^(-52.0));
+    assert(accepted and max(error) < 1e-10,"The same factor must solve both scaled efforts");
+    assert(not accept32 and accept64,"The near-dependent pivot must be rejected at the binary32 threshold");
+  end ScaledTreeInertia;
+
+  model ArticulatedSpherical "A single spherical joint with coupled inertia and reflected armature"
+    import Body = Rumoca.MultiBodyLie.ArticulatedBody;
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    constant Real inertia[2,6,6] = {
+      Spatial.spatialInertia(2,{0.3,0.2,0.1},diagonal({1.0,1.5,2.0})),
+      Spatial.spatialInertia(1,{0.1,-0.2,0.2},[2,0.3,0.2; 0.3,2.5,0.6; 0.2,0.6,3])};
+    constant Real armature[3,3] = [0.2,0.05,0; 0.05,0.3,-0.04; 0,-0.04,0.4];
+    constant Real S[6,3] = cat(1,identity(3),zeros(3,3));
+    constant Real offset[3] = {0.1,0.3,-0.5};
+    constant Real bodyWrench[2,6] = {{0,0.1,0,0,1,0},{0.2,0,0,0,0,1}};
+    Real rotation[3,3];
+    Real X[6,6];
+    Real B[6,9];
+    Real mass[9,9];
+    Real effort[9];
+    Real acceleration[9];
+  equation
+    rotation = MultiBodyLie.Frames.axisRotationT(2,0.4+time);
+    X = Spatial.motionTransform(rotation,offset);
+    B = cat(2,X,S);
+    mass = cat(1,cat(2,inertia[1,:,:],zeros(6,3)),cat(2,zeros(3,6),armature))
+      +transpose(B)*inertia[2,:,:]*B;
+    effort = {0.3,-0.7,0.3,-0.2,0.4,0.9,1,2,-0.5};
+    acceleration = Body.blockAcceleration({0,1},{3},{rotation},{offset},{S},zeros(1,6),
+      zeros(9),inertia,{armature},zeros(3),effort,bodyWrench);
+    assert(max(abs(mass*acceleration-effort-cat(1,bodyWrench[1,:],zeros(3))
+      -transpose(B)*bodyWrench[2,:])) < 1e-11,"Block elimination must match dense generalized force balance");
+  end ArticulatedSpherical;
+
+  model ArticulatedMixedMotion "Block recursion reduces to mixed scalar joints under motion and load"
+    import Body = Rumoca.MultiBodyLie.ArticulatedBody;
+    import Spatial = Rumoca.MultiBodyLie.Math;
+    constant Real inertia[3,6,6] = {
+      Spatial.spatialInertia(3,{0.2,0.1,-0.2},identity(3)),
+      Spatial.spatialInertia(2,{0.2,-0.3,0.1},identity(3)),
+      Spatial.spatialInertia(1,{0.3,0.1,0.2},identity(3))};
+    constant Real speed[8] = {0.3,-0.4,0.2,1,0.2,-0.1,0.3,-0.2};
+    constant Real effort[8] = {1,2,3,-1,0,1,3,2};
+    constant Real load[3,6] = {{0,0,0,0,0,0},{1,0,0,0,0.2,0},{0,0,0,-1,0,0}};
+    constant Real gravity[3] = {0,0,-9.81};
+    Real scalar[8];
+    Real blocked[8];
+    Real S[2,6,2];
+    Real reflected[2,2,2];
+  equation
+    S = {cat(2,[0;0;1;0;0;0],ones(6,1)),cat(2,[0;0;0;0;1;0],ones(6,1))};
+    reflected = {[0.3,2;2,4],[0.1,3;3,4]};
+    scalar = Body.acceleration({0,1,2},{{0.2,0,0},{0,0,0.3}},{identity(3),identity(3)},
+      {{0,0,1},{0,1,0}},{0.4+time,0.2},speed,inertia,{0.3,0.1},gravity,effort,
+      {false,true},load);
+    blocked = Body.blockAcceleration({0,1,2},{1,1},
+      {MultiBodyLie.Frames.axisRotationT(3,0.4+time),identity(3)},{{0.2,0,0},{0,0.2,0.3}},
+      S,zeros(2,6),speed,inertia,reflected,gravity,effort,load);
+    assert(max(abs(blocked-scalar)) < 1e-11,"Mixed blocks must preserve the moving-frame terms and loads");
+  end ArticulatedMixedMotion;
+
+  model TreeConstraintResponse "Reuse the same inertial factor for a near-toggle four-bar and contact"
+    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    import Constraints = Rumoca.MultiBodyLie.TreeConstraints;
+    constant Real mass[3,3] = diagonal({2.0,3.0,4.0});
+    constant Integer start[4] = {1,2,3,4};
+    constant Integer column[3] = {1,2,3};
+    parameter Real epsilon = 2^(-52.0);
+    Real lower[3];
+    Real inverseDiagonal[3];
+    Real scale[3];
+    Boolean factored;
+    Real jacobian[2,3];
+    Real motion[3,2];
+    Real delassus[2,2];
+    Real correction[3];
+    Real force[2];
+    Boolean closed;
+    Real rejected[3];
+    Real rejectedForce[2];
+    Boolean redundantAccepted;
+    Real impactMotion[3,3];
+    Real impactDelassus[3,3];
+    Real velocity[3];
+    Real impulse[3];
+    Boolean contact;
+    constant Real free[3] = {-1,0.1,-0.1};
+    constant Real freeSlide[3] = {-1,1,-1};
+    Real slideVelocity[3];
+    Real slideImpulse[3];
+    Boolean slide;
+  algorithm
+    when initial() then
+      (lower,inverseDiagonal,scale,factored) := Inertia.factorScaled({2,3,4},start,column,epsilon);
+      // Three unit links with absolute angles {delta,0,-delta} close on a horizontal ground link.
+      jacobian := {{-sin(1e-6),0,sin(1e-6)},{cos(1e-6),1,cos(1e-6)}};
+      (motion,delassus) := Constraints.response(lower,inverseDiagonal,start,column,jacobian,scale);
+      (correction,force,closed) := Constraints.projectBilateral(
+        motion,delassus,free,-jacobian*free,epsilon);
+      (rejected,rejectedForce,redundantAccepted) := Constraints.projectBilateral(
+        motion,[1,1;1,1],free,{1,1},epsilon);
+      (impactMotion,impactDelassus) := Constraints.response(
+        lower,inverseDiagonal,start,column,identity(3),scale);
+      (velocity,impulse,contact) := Constraints.frictionalImpact(
+        impactMotion,impactDelassus,free,free,{0.5});
+      (slideVelocity,slideImpulse,slide) := Constraints.frictionalImpact(
+        impactMotion,impactDelassus,freeSlide,freeSlide,{0.5});
+    end when;
+  equation
+    assert(factored and closed and max(abs(jacobian*correction)) < 1e-12 and
+      max(abs(mass*(correction-free)-transpose(jacobian)*force)) < 1e-10,
+      "Near-toggle closure must satisfy the constraints and generalized force balance");
+    assert(not redundantAccepted and max(abs(rejected-free)) < 1e-15 and max(abs(rejectedForce)) < 1e-15,
+      "A dependent closure must leave the free result intact");
+    assert(contact and max(abs(velocity)) < 1e-10 and max(abs(mass*(velocity-free)-impulse)) < 1e-12,
+      "A sticking touchdown must resolve closing velocity and conserve generalized impulse");
+    assert(slide and slideVelocity[1] >= -1e-12 and
+      abs(sqrt(slideImpulse[2]^2+slideImpulse[3]^2)-0.5*slideImpulse[1]) < 1e-10 and
+      slideVelocity*(mass*slideVelocity) < freeSlide*(mass*freeSlide),
+      "A sliding touchdown must have a feasible impulse and dissipate kinetic energy");
+  end TreeConstraintResponse;
 
   model DampedFloatingStep "Implicit damping and body-frame rotation before advancing coordinates"
     import Integrator = Rumoca.MultiBodyLie.Integration;
@@ -226,4 +454,13 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));
   end Suite;
+
+  model NumericalSuite "Mass, block joint and constraint-space checks without an assembled DAE"
+    PhysicalInertia physicalInertia;
+    ScaledTreeInertia scaledInertia;
+    ArticulatedSpherical spherical;
+    ArticulatedMixedMotion mixedMotion;
+    TreeConstraintResponse treeConstraints;
+    annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01,Tolerance=1e-8));
+  end NumericalSuite;
 end MultiBodyLieTests;

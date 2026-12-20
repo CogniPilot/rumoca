@@ -222,22 +222,33 @@ fn compile_mixed_tuple(source: &str) -> rumoca::CompilationResult {
         .unwrap()
 }
 
+/// The pure calls the guarded programs issue: in the program itself (an
+/// activation with no dynamic branch), in each arm, and in the fallback.
 fn guarded_call_count(problem: &rumoca_ir_solve::SolveProblem) -> usize {
     use rumoca_ir_solve::LinearOp;
 
+    fn calls(ops: &[LinearOp]) -> usize {
+        ops.iter()
+            .map(|op| match op {
+                LinearOp::PureCall { .. } => 1,
+                LinearOp::FunctionConditional { program, .. } => {
+                    program
+                        .arms
+                        .iter()
+                        .map(|arm| calls(&arm.condition) + calls(&arm.result))
+                        .sum::<usize>()
+                        + calls(&program.fallback)
+                }
+                _ => 0,
+            })
+            .sum()
+    }
     problem
         .discrete
         .guarded_assignments
         .iter()
-        .flat_map(|group| group.program())
-        .filter_map(|op| match op {
-            LinearOp::FunctionConditional { program, .. } => Some(&program.arms),
-            _ => None,
-        })
-        .flatten()
-        .flat_map(|arm| &arm.result)
-        .filter(|op| matches!(op, LinearOp::PureCall { .. }))
-        .count()
+        .map(|group| calls(group.program()))
+        .sum()
 }
 
 #[test]
@@ -269,11 +280,159 @@ fn mixed_sampled_tuple_issues_one_pure_call_across_literal_boolean_assignment() 
 }
 
 #[test]
-fn mixed_sampled_tuple_retains_program_order_across_a_computed_boolean() {
+fn mixed_sampled_tuple_issues_one_pure_call_across_a_computed_boolean() {
+    // `stepped` neither reads nor writes a projection of `tick` on the tick,
+    // so the Integer and Boolean projections move up beside the Real one.
     let compiled = compile_mixed_tuple(&MIXED_TUPLE.replace("stepped = true", "stepped = enabled"));
     let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
-    assert_eq!(problem.discrete.guarded_assignments.len(), 3);
-    assert_eq!(guarded_call_count(&problem), 2);
+    assert_eq!(problem.discrete.guarded_assignments.len(), 2);
+    assert_eq!(guarded_call_count(&problem), 1);
+}
+
+/// A periodic when whose only equation is an `if` on a Real input, like the
+/// sailboat's lattice solve: the tuple's Real and Integer projections arrive
+/// in separate families, with another clock's updates between them.
+const GUARDED_TUPLE: &str = r#"
+  model GuardedTuple
+    input Real level = 1;
+    discrete output Real q(start=0, fixed=true);
+    discrete output Integer counter(start=0, fixed=true);
+    discrete output Integer mode(start=0, fixed=true);
+    discrete output Real other(start=0, fixed=true);
+    discrete output Integer ticks(start=0, fixed=true);
+    function solve
+      input Real previous;
+      input Integer count;
+      output Real next;
+      output Integer counted;
+      output Integer used;
+    algorithm
+      next := previous + 0.5;
+      counted := count + 1;
+      used := if previous > 1 then 2 else 1;
+    end solve;
+  equation
+    when sample(.02, .02) then
+      if level > 0.5 then
+        (q, counter, mode) = solve(pre(q), pre(counter));
+      else
+        q = pre(q);
+        counter = 0;
+        mode = 0;
+      end if;
+    end when;
+    when sample(.01, .01) then
+      other = pre(other) + 1;
+      ticks = pre(ticks) + 1;
+    end when;
+  end GuardedTuple;
+"#;
+
+/// The compiled model and its guarded call count; `c_profile` also requires
+/// the scalar C target to admit the tick (it refuses algorithm transactions).
+fn guarded_tuple(source: &str, c_profile: bool) -> (rumoca::CompilationResult, usize) {
+    let compiled = Compiler::new()
+        .model("GuardedTuple")
+        .compile_str(source, "guarded_tuple.mo")
+        .unwrap();
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    if c_profile {
+        rumoca_ir_solve::fmi::scalar_event_profile(&problem).unwrap();
+    }
+    (compiled, guarded_call_count(&problem))
+}
+
+/// One step of a schedule: the `level` set first, if any, the time reached,
+/// and (q, counter, mode) there.
+type GuardedStep = (Option<f64>, f64, (f64, f64, f64));
+
+/// Simulate with `level` set before the given ticks, checking
+/// (q, counter, mode) on the tuple's ticks and `ticks` on every one.
+fn check_guarded_tuple(compiled: &rumoca::CompilationResult, schedule: &[GuardedStep]) {
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.12,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for &(level, time, expected) in schedule {
+        if let Some(level) = level {
+            session.set_input("level", level).unwrap();
+        }
+        session.advance_to(time).unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(
+            (
+                (
+                    state.values["q"],
+                    state.values["counter"],
+                    state.values["mode"]
+                ),
+                state.values["ticks"],
+            ),
+            (expected, (time / 0.01_f64).round()),
+            "at {time}"
+        );
+    }
+}
+
+const GUARDED_SCHEDULE: [GuardedStep; 5] = [
+    (None, 0.02, (0.5, 1.0, 1.0)),
+    (None, 0.04, (1.0, 2.0, 1.0)),
+    (Some(0.0), 0.06, (1.0, 0.0, 0.0)),
+    (Some(1.0), 0.08, (1.5, 1.0, 1.0)),
+    (None, 0.1, (2.0, 2.0, 2.0)),
+];
+
+#[test]
+fn guarded_sampled_tuple_issues_one_pure_call() {
+    // The Integer projections move up past the other clock's independent
+    // updates beside the Real one, so the call is issued once (main: twice).
+    let (compiled, calls) = guarded_tuple(GUARDED_TUPLE, true);
+    assert_eq!(calls, 1);
+    check_guarded_tuple(&compiled, &GUARDED_SCHEDULE);
+}
+
+#[test]
+fn guarded_sampled_tuple_keeps_a_crossed_transaction_in_place() {
+    // An algorithm's updates form one transaction, which the projections do
+    // not move past: two calls, the same values.
+    let source = GUARDED_TUPLE
+        .replace("  equation\n", "  algorithm\n    when sample(.01, .01) then\n      other := pre(other) + 1;\n      ticks := pre(ticks) + 1;\n    end when;\n  equation\n")
+        .replace("    when sample(.01, .01) then\n      other = pre(other) + 1;\n      ticks = pre(ticks) + 1;\n    end when;\n", "");
+    let (compiled, calls) = guarded_tuple(&source, false);
+    assert_eq!(calls, 2);
+    check_guarded_tuple(&compiled, &GUARDED_SCHEDULE);
+}
+
+#[test]
+fn guarded_sampled_tuple_keeps_a_crossed_producer_first() {
+    // The else branch reads `other` as this tick writes it, so the Integer
+    // projections may not move above that update: two calls, and the
+    // disabled tick reads the current value (12 > 5, so counter is 1).
+    let source = GUARDED_TUPLE
+        .replace(
+            "        (q, counter, mode) = solve(pre(q), pre(counter));\n",
+            "        (q, counter, mode) = solve(pre(q), pre(counter));\n        other = pre(other) + 1;\n",
+        )
+        .replace(
+            "        counter = 0;\n",
+            "        counter = if other > 5 then 1 else 0;\n        other = pre(other) + 10;\n",
+        )
+        .replace("      other = pre(other) + 1;\n      ticks", "      ticks");
+    let (compiled, calls) = guarded_tuple(&source, true);
+    assert_eq!(calls, 2);
+    check_guarded_tuple(
+        &compiled,
+        &[
+            (None, 0.02, (0.5, 1.0, 1.0)),
+            (None, 0.04, (1.0, 2.0, 1.0)),
+            (Some(0.0), 0.06, (1.0, 1.0, 0.0)),
+        ],
+    );
 }
 
 pub(super) const REFINE_FUNCTION: &str = r#"
@@ -701,5 +860,97 @@ end Foil;
         // continuous equations do.
         let orb = values["orb[1]"] + values["orb[2]"];
         assert_eq!(values["lift"].to_bits(), orb.to_bits(), "t={time}");
+    }
+}
+
+const BOUND_INPUT_GUARD: &str = r#"
+  model BoundInputGuard
+    input Boolean enabled = true;
+    discrete Real q(start=0, fixed=true);
+    discrete Real other(start=0, fixed=true);
+  equation
+    when sample(0.02, 0.02) then
+      other = pre(other) + 1;
+      if enabled then
+        q = pre(q) + 1;
+      else
+        q = pre(q);
+      end if;
+    end when;
+  end BoundInputGuard;
+"#;
+
+/// MLS §4.4.2.2: a top-level input's declaration binding is the default the
+/// importer overrides, so an `if` on it in a when body stays dynamic.
+#[test]
+fn a_bound_top_level_input_guard_reads_the_set_value() {
+    let compiled = Compiler::new()
+        .model("BoundInputGuard")
+        .compile_str(BOUND_INPUT_GUARD, "bound_input_guard.mo")
+        .unwrap();
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.12,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Unset, the binding holds; set before a tick, that tick reads the value.
+    for (input, time, q) in [
+        (None, 0.02, 1.0),
+        (Some(0.0), 0.04, 1.0),
+        (None, 0.06, 1.0),
+        (Some(1.0), 0.08, 2.0),
+        (None, 0.1, 3.0),
+    ] {
+        if let Some(input) = input {
+            session.set_input("enabled", input).unwrap();
+        }
+        session.advance_to(time).unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(
+            (state.values["q"], state.values["other"]),
+            (q, (time / 0.02_f64).round()),
+            "at {time}"
+        );
+    }
+}
+
+/// A top-level input with a binding is not a structural value: its binding is
+/// the importer's default, so it can size neither an array nor a for-equation
+/// range, and the refusal points at the use.
+const STRUCTURAL_INPUT: &str = r#"
+model SizedByInput
+  input Integer n = 3;
+  Real x[n](each start = 1, each fixed = true);
+equation
+  der(x) = -x;
+end SizedByInput;
+model RangedByInput
+  input Integer n = 3;
+  Real x[3](each start = 1, each fixed = true);
+equation
+  for i in 1:n loop
+    der(x[i]) = -x[i];
+  end for;
+end RangedByInput;
+"#;
+
+#[test]
+fn a_bound_top_level_input_is_refused_where_a_structural_value_is_needed() {
+    for (model, code) in [("SizedByInput", "EF010"), ("RangedByInput", "EF004")] {
+        let error = Compiler::new()
+            .model(model)
+            .compile_str(STRUCTURAL_INPUT, "StructuralInput.mo")
+            .err()
+            .map(|error| format!("{error:?}"))
+            .unwrap_or_else(|| panic!("{model} compiled with its input folded"));
+        assert!(error.contains(code), "{model}: {error}");
+        assert!(
+            error.contains("anchor: At("),
+            "{model} is not located: {error}"
+        );
     }
 }

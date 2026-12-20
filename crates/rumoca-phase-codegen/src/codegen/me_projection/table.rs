@@ -14,7 +14,7 @@ use minijinja::Value;
 use rumoca_core::Span;
 use rumoca_ir_solve as solve;
 
-use super::super::scalar_program_plan::ScalarProgramPlan;
+use super::super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
 /// One interned family of single-program C functions.
@@ -87,7 +87,7 @@ impl<K: Ord> FunctionFamily<K> {
     }
 
     /// The emitted plan: every program stores its outputs at local positions.
-    pub(super) fn into_plan(self) -> Result<Value, CodegenError> {
+    pub(super) fn into_plan(self, numbering: RegisterNumbering) -> Result<Value, CodegenError> {
         let mut targets = Vec::new();
         let mut operations = Vec::with_capacity(self.programs.len());
         let mut spans = Vec::with_capacity(self.programs.len());
@@ -98,7 +98,10 @@ impl<K: Ord> FunctionFamily<K> {
         }
         let block = solve::ScalarProgramBlock::with_output_indices(operations, spans, targets)
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        Ok(Value::from_object(ScalarProgramPlan::new(Arc::new(block))?))
+        Ok(Value::from_object(ScalarProgramPlan::new(
+            Arc::new(block),
+            numbering,
+        )?))
     }
 }
 
@@ -115,7 +118,10 @@ impl<K: Ord> FunctionFamily<K> {
     /// a per-row table; a load index all members agree on stays a literal.
     /// Every row's program still enters the plan, so its construction is
     /// checked as before.
-    pub(super) fn into_rows_plan(self) -> Result<(Value, Value), CodegenError> {
+    pub(super) fn into_rows_plan(
+        self,
+        numbering: RegisterNumbering,
+    ) -> Result<(Value, Value), CodegenError> {
         let mut targets = Vec::new();
         let mut operations = Vec::with_capacity(self.programs.len());
         let mut spans = Vec::with_capacity(self.programs.len());
@@ -128,11 +134,11 @@ impl<K: Ord> FunctionFamily<K> {
             .into_iter()
             .filter(|class| class.members.len() >= MIN_SHARED_ROWS)
             .collect();
-        let shared = row_sharing(&operations, &spans, &classes)?;
+        let shared = row_sharing(&operations, &spans, &classes, numbering)?;
         let block = solve::ScalarProgramBlock::with_output_indices(operations, spans, targets)
             .map_err(|error| CodegenError::template(error.to_string()))?;
         Ok((
-            Value::from_object(ScalarProgramPlan::new(Arc::new(block))?),
+            Value::from_object(ScalarProgramPlan::new(Arc::new(block), numbering)?),
             shared,
         ))
     }
@@ -146,6 +152,7 @@ fn row_sharing(
     operations: &[Vec<solve::LinearOp>],
     spans: &[Span],
     classes: &[solve::LoadIndexClass],
+    numbering: RegisterNumbering,
 ) -> Result<Value, CodegenError> {
     let mut shape_of = vec![classes.len(); operations.len()];
     let mut arg = vec![0usize; operations.len()];
@@ -171,7 +178,7 @@ fn row_sharing(
     let block =
         solve::ScalarProgramBlock::with_output_indices(representatives, rep_spans, rep_targets)
             .map_err(|error| CodegenError::template(error.to_string()))?;
-    let shapes = ScalarProgramPlan::with_load_slots(Arc::new(block), slots)?;
+    let shapes = ScalarProgramPlan::with_load_slots(Arc::new(block), slots, numbering)?;
     Ok(minijinja::context! {
         shapes => Value::from_object(shapes),
         shape_of => shape_of,
@@ -255,7 +262,7 @@ impl LaneFamily {
         id
     }
 
-    pub(super) fn into_plan(self) -> Result<Value, CodegenError> {
+    pub(super) fn into_plan(self, numbering: RegisterNumbering) -> Result<Value, CodegenError> {
         let (programs, spans): (Vec<_>, Vec<_>) = self
             .programs
             .into_iter()
@@ -263,7 +270,10 @@ impl LaneFamily {
             .unzip();
         let block = solve::ScalarProgramBlock::with_tangent_lane_programs(&programs, spans)
             .map_err(|error| CodegenError::template(error.to_string()))?;
-        Ok(Value::from_object(ScalarProgramPlan::new(Arc::new(block))?))
+        Ok(Value::from_object(ScalarProgramPlan::new(
+            Arc::new(block),
+            numbering,
+        )?))
     }
 }
 
@@ -397,6 +407,7 @@ impl ProgramTable {
     pub(super) fn into_value(
         self,
         implicits: &[rumoca_eval_solve::PreparedScalarProgramBlock],
+        numbering: RegisterNumbering,
     ) -> Result<(Value, bool), CodegenError> {
         let (isolators, isolator_group, isolator_slot) = self.isolators.into_groups(implicits)?;
         let single_lane = self
@@ -409,7 +420,7 @@ impl ProgramTable {
             .map(|id| self.rows.output_count(id))
             .max()
             .unwrap_or(1);
-        let (rows, row_sharing) = self.rows.into_rows_plan()?;
+        let (rows, row_sharing) = self.rows.into_rows_plan(numbering)?;
         let iso_max_outputs = (0..isolators.programs.len())
             .map(|id| isolators.output_count(id))
             .max()
@@ -427,13 +438,13 @@ impl ProgramTable {
         let value = minijinja::context! {
             rows => rows,
             row_sharing => row_sharing,
-            jvp => self.jvp.into_plan()?,
-            duals => self.duals.into_plan()?,
-            lanes => self.lanes.into_plan()?,
-            inv => self.inv.into_plan()?,
-            dep => self.dep.into_plan()?,
-            isolators => isolators.into_plan()?,
-            causal => self.causal.into_plan()?,
+            jvp => self.jvp.into_plan(numbering)?,
+            duals => self.duals.into_plan(numbering)?,
+            lanes => self.lanes.into_plan(numbering)?,
+            inv => self.inv.into_plan(numbering)?,
+            dep => self.dep.into_plan(numbering)?,
+            isolators => isolators.into_plan(numbering)?,
+            causal => self.causal.into_plan(numbering)?,
             isolator_group => isolator_group,
             isolator_slot => isolator_slot,
             iso_max_outputs => iso_max_outputs,

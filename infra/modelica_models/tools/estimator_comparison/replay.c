@@ -237,22 +237,20 @@ int main(int argc, char **argv) {
   estimator.useJointBarometerBias = true;
 #endif
 #else
-  // Match RDD2 process noise, retaining UKF's declared initial variances.
+  // Match RDD2 process noise (roots of its densities), retaining UKF's declared initial variances.
   // Matching RDD2's 1e-6 gyro-bias variance causes lowerCholesky to reject
   // the initial prior in float32 (global threshold ~1.8e-6).
   for (int j = 0; j < 3; j++) {
-    estimator.gyroscope_rad2_s[j][j] = 1e-4f;
-    estimator.accelerometer_m2_s3[j][j] = 3e-2f;
-    estimator.gyroscopeBias_rad2_s3[j][j] = 1e-10f;
-    estimator.accelerometerBias_m2_s5[j][j] = 1e-6f;
+    estimator.gyroscopeRoot_rad_s0p5[j][j] = sqrtf(1e-4f);
+    estimator.accelerometerRoot_m_s1p5[j][j] = sqrtf(3e-2f);
+    estimator.gyroscopeBiasRoot_rad_s1p5[j][j] = sqrtf(1e-10f);
+    estimator.accelerometerBiasRoot_m_s2p5[j][j] = sqrtf(1e-6f);
   }
 #endif
   if (imu_noise_density[0] > 0) {
     for (unsigned axis = 0; axis < 3; ++axis) {
-      estimator.gyroscope_rad2_s[axis][axis] =
-          imu_noise_density[0] * imu_noise_density[0];
-      estimator.accelerometer_m2_s3[axis][axis] =
-          imu_noise_density[1] * imu_noise_density[1];
+      estimator.gyroscopeRoot_rad_s0p5[axis][axis] = imu_noise_density[0];
+      estimator.accelerometerRoot_m_s1p5[axis][axis] = imu_noise_density[1];
     }
   }
   const float field[3] = {-1.59e-6f, 20.04e-6f, -47.91e-6f};

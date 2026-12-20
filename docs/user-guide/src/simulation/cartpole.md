@@ -50,8 +50,9 @@ The control period is 0.02 s. A one-sample observation/weight delay and the
 one-candidate distribution-refit delay are explicit in the source.
 
 The shared [NeuralNetwork package](./neural-network.md) supplies the dense layer,
-tanh, clipping and Gaussian samples. `PolicySearch.mo` owns candidate sampling,
-elite retention and refitting; `CartPoleSwingUp.mo` owns the task and force.
+tanh and clipping. `CartPoleSwingUp.mo` defines the task and force, and
+`Rumoca.ReinforcementLearning.CrossEntropy.Learner` samples candidates,
+keeps the best policies and fits the next distribution.
 
 One checked native seed-1 run evaluated 84 policies before freezing. A separate
 30-second run from the same near-down start, with learning disabled, held the
@@ -66,19 +67,12 @@ Native equivalent, from the repository root:
 ```bash
 rumoca sim examples/reinforcement_learning/cartpole/CartPoleSwingUp.mo \
   --source-root examples/reinforcement_learning/NeuralNetwork.mo \
-  --source-root examples/reinforcement_learning/cartpole/PolicySearch.mo \
+  --source-root modelica \
   --source-root examples/reinforcement_learning/cartpole/CartPole.mo \
   --model CartPoleSwingUp --solver rk-like
 ```
 
-<details>
-<summary>Read the Modelica policy-search implementation</summary>
-
-```modelica
-{{#include ../../../../examples/reinforcement_learning/cartpole/PolicySearch.mo}}
-```
-
-</details>
+See the [cross-entropy library reference](../../library/reference.html?class=Rumoca.ReinforcementLearning.CrossEntropy).
 
 ## Compare the Python Upright-Balance Route
 

@@ -28,7 +28,6 @@ mod explicit_host;
 mod expr_config;
 mod flat_family_loops;
 mod fmi_c_assertions;
-mod fmi_constant_parameters;
 mod fmi_dae;
 #[cfg(test)]
 mod fmi_projection_tests;
@@ -84,6 +83,7 @@ mod solve_sparse_output_tests;
 #[cfg(test)]
 mod solve_template_context_tests;
 mod solver_names;
+mod source_locations;
 #[cfg(test)]
 mod stencil_codegen_tests;
 mod symbol_alloc;
@@ -460,7 +460,11 @@ fn solve_template_compute_block_json(
     // nodes contain large op programs don't materialize as eager Values.
     let nodes = solve_lazy::nodes_value(block.clone())?;
     let output_count = block.len()?;
-    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone());
+    let numbering = calls.as_ref().map_or(
+        scalar_program_plan::RegisterNumbering::Issued,
+        solve_lazy::SolveRenderHandle::register_numbering,
+    );
+    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone(), numbering);
     Ok(minijinja::context! {
         nodes => nodes,
         scalar_plan => scalar_plan,

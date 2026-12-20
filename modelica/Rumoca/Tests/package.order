@@ -90,8 +90,10 @@ RGBDLoopConsistencyTests
 ObservabilityConstrainedPredictionTests
 MslRotationalSmoke
 OptimizationTests
+ReinforcementLearningTests
 RevoluteArmatureTests
 MultiBodyLieTests
+FloatingGeometryTests
 MicroduckTests
 MicroduckSceneTests
 CollisionTests
@@ -109,6 +111,7 @@ MeshContactTests
 MarinePhysicsTests
 SailingTacticsTests
 SailVortexLatticeTests
+UnsteadyVortexLatticeTests
 MeshingTests
 PolyhedralFlowTests
 MeshingCacheTests

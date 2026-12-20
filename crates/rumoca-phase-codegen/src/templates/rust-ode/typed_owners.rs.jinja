@@ -227,6 +227,14 @@ let mut {{ pn }}r{{ op.destination }} = {{ own(p, op.aggregate, types[op.aggrega
 for k in 0..{{ slice.scalar_count }}usize { let mut rest = k; let mut offset = 0usize; let _ = rest;
 {% for i in range(slice.dimensions|length)|reverse %}offset += ({{ op.origin[i] }} + rest % {{ slice.dimensions[i] }}) * {{ shape[i+1:]|product }}; rest /= {{ slice.dimensions[i] }};
 {% endfor %}{{ pn }}r{{ op.destination }}[offset] = {{ el(pn ~ "r" ~ op.value, slice) }}; }
+{% elif kind == "project_slice" -%}
+{#- Solve checked the zero-based origin against the aggregate's shape. -#}
+{% set shape = types[op.aggregate].dimensions %}{% set ty = types[op.destination] -%}
+{% if ty.dimensions|length == 0 or op.aggregate in p.cells %}{{ fail("unsupported-feature:rust-ode.typed.project_slice") }}{% endif -%}
+let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
+for k in 0..{{ ty.scalar_count }}usize { let mut rest = k; let mut offset = 0usize; let _ = rest;
+{% for i in range(ty.dimensions|length)|reverse %}offset += ({{ op.origin[i] }} + rest % {{ ty.dimensions[i] }}) * {{ shape[i+1:]|product }}; rest /= {{ ty.dimensions[i] }};
+{% endfor %}{{ pn }}r{{ op.destination }}[k] = {{ pn }}r{{ op.aggregate }}[offset]; }
 {% elif kind == "map" -%}
 {{ map(op, at, program, p, ns) }}
 {% elif kind == "cross" -%}
@@ -256,21 +264,66 @@ let {{ pn }}i{{ at }} = { let mut idx = 0usize; {% for r in op.indices %}idx = i
 {% elif kind in ["project_view", "update_view"] -%}
 {{ view(op, at, program, p, ns) }}
 {% elif kind == "conditional" -%}
-{% if op.else_ifs|default([])|length > 0 %}{{ fail("unsupported-feature:rust-ode.typed.conditional_elseif") }}{% endif -%}
+{% set arms = p.arms[at|string]|default([none, none]) -%}
+{% set chain = op.else_ifs|default([]) -%}
+{% if chain|length > 0 and (arms[0] is not none or arms[1] is not none) %}{{ fail("unsupported-feature:rust-ode.typed.conditional_elseif_in_fork") }}{% endif -%}
 {% set binds = namespace(exprs=[], owned=[], alias=[]) -%}
 {% for c in op.captures -%}
 {% set cty = types[c] -%}
 {% set fs = namespace(i=none) %}{% for x in op.captures %}{% if x == c and fs.i is none %}{% set fs.i = loop.index0 %}{% endif %}{% endfor -%}
 {% if c in p.cells %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [false] %}{% set binds.alias = binds.alias + [none] -%}
 {% elif cty.dimensions|length == 0 %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none] -%}
-{% elif c not in ns.borrowed and p.last_reads[c] == at %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none if fs.i == loop.index0 else fs.i] -%}
+{% elif c not in ns.borrowed and p.last_reads[c] == at and chain|length == 0 %}{% set binds.exprs = binds.exprs + [pn ~ "r" ~ c] %}{% set binds.owned = binds.owned + [true] %}{% set binds.alias = binds.alias + [none if fs.i == loop.index0 else fs.i] -%}
 {% else %}{% set binds.exprs = binds.exprs + ["&" ~ pn ~ "r" ~ c ~ "[..]"] %}{% set binds.owned = binds.owned + [false] %}{% set binds.alias = binds.alias + [none] %}{% endif -%}
 {% endfor -%}
-{% set arms = p.arms[at|string]|default([none, none]) -%}
 let ({% for d in op.destinations %}{% if types[d].dimensions|length > 0 and d not in p.cells %}mut {% endif %}{{ pn }}r{{ d }}, {% endfor %}) = if {{ pn }}r{{ op.condition }} {
 {{ body(op.if_true.body, pn ~ "c" ~ at ~ "t", binds.exprs, binds.owned, binds.alias, arms[0]) }}
 } else {
+{% if chain|length == 0 -%}
 {{ body(op.otherwise.body, pn ~ "c" ~ at ~ "f", binds.exprs, binds.owned, binds.alias, arms[1]) }}
+{% else -%}
+{#- An `elseif` chain: each guard runs in the `else` of every earlier test and
+    returns its decision and the captures it rebinds. A region reads each
+    capture position from the source Solve resolved for it (`guard_reads`,
+    `body_reads`; the last arm's `body_reads` for `otherwise`): the chain's
+    capture or an earlier guard's output. Every region borrows an array, so a
+    capture read by a guard and then by a body is never moved twice. -#}
+{% for arm in chain -%}
+{% set k = loop.index0 -%}
+{% set used = namespace(outputs=[0]) -%}
+{% for later in chain[k:] %}{% for source in (later.body_reads if loop.first else later.guard_reads + later.body_reads) %}{% if source != "capture" and source.rebind.arm == k %}{% set used.outputs = used.outputs + [source.rebind.output] %}{% endif %}{% endfor %}{% endfor -%}
+{% for reads in [arm.guard_reads, arm.body_reads] -%}
+{% set rb = namespace(exprs=[], owned=[]) -%}
+{% for source in reads -%}
+{% set c = op.captures[loop.index0] %}{% set array = types[c].dimensions|length > 0 -%}
+{% set name = (pn ~ "r" ~ c) if source == "capture" else (pn ~ "c" ~ at ~ "g" ~ source.rebind.arm ~ "_" ~ source.rebind.output) -%}
+{% if c in p.cells or not array %}{% set rb.exprs = rb.exprs + [name] %}{% set rb.owned = rb.owned + [not array] -%}
+{% else %}{% set rb.exprs = rb.exprs + ["&" ~ name ~ "[..]"] %}{% set rb.owned = rb.owned + [false] %}{% endif -%}
+{% endfor -%}
+{% if loop.first -%}
+let ({% for _ in arm.guard.outputs %}{% if loop.index0 not in used.outputs %}_{% endif %}{{ pn }}c{{ at }}g{{ k }}_{{ loop.index0 }}, {% endfor %}) = {
+{{ body(arm.guard.body, pn ~ "c" ~ at ~ "g" ~ k, rb.exprs, rb.owned) }}
+};
+if {{ pn }}c{{ at }}g{{ k }}_0 {
+{% else -%}
+{{ body(arm.body.body, pn ~ "c" ~ at ~ "b" ~ k, rb.exprs, rb.owned) }}
+} else {
+{% endif -%}
+{% endfor -%}
+{% if loop.last -%}
+{% set rb = namespace(exprs=[], owned=[]) -%}
+{% for source in arm.body_reads -%}
+{% set c = op.captures[loop.index0] %}{% set array = types[c].dimensions|length > 0 -%}
+{% set name = (pn ~ "r" ~ c) if source == "capture" else (pn ~ "c" ~ at ~ "g" ~ source.rebind.arm ~ "_" ~ source.rebind.output) -%}
+{% if c in p.cells or not array %}{% set rb.exprs = rb.exprs + [name] %}{% set rb.owned = rb.owned + [not array] -%}
+{% else %}{% set rb.exprs = rb.exprs + ["&" ~ name ~ "[..]"] %}{% set rb.owned = rb.owned + [false] %}{% endif -%}
+{% endfor -%}
+{{ body(op.otherwise.body, pn ~ "c" ~ at ~ "f", rb.exprs, rb.owned) }}
+{% endif -%}
+{% endfor -%}
+{% for _ in chain %}}
+{% endfor -%}
+{% endif -%}
 };
 {% elif kind == "fold" -%}
 {% set carries = op.parallel.carries|default(none) if op.parallel|default(none) else none -%}

@@ -7,6 +7,59 @@ use rumoca_compile::codegen::targets::RenderedTargetFile;
 use std::fs;
 use std::process::Command;
 
+#[test]
+fn cuda_ode_clock_override_preserves_schedule_and_initialization() {
+    let result = Compiler::new()
+        .model("Periodic")
+        .compile_str(
+            r#"
+model Periodic
+  discrete Real x(start=0, fixed=true);
+equation
+  when sample(0.05, 0.05) then
+    x = pre(x) + 1;
+  end when;
+end Periodic;
+"#,
+            "Periodic.mo",
+        )
+        .expect("the compiler accepts a periodic update");
+    let (_, base) = rendered_model_target(&result, "Periodic", "cuda-ode");
+    assert!(base[0].content.contains("void Periodic_clock_tick_batch("));
+
+    let directory = tempfile::tempdir().unwrap();
+    let manifest =
+        include_str!("../../../../rumoca-phase-codegen/src/templates/cuda-ode/target.toml");
+    let artifact = manifest.split("[[partials]]").next().unwrap();
+    fs::write(
+        directory.path().join("target.toml"),
+        artifact
+            .replace("shared_as = \"cuda-model-ode.cu.jinja\"", "")
+            .replace("model_ode.cu.jinja", "specialized.cu.jinja"),
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("specialized.cu.jinja"),
+        r#"{% extends "cuda-model-ode.cu.jinja" %}
+{% block cuda_periodic_execution %}/* Specialized clock {{ model_name }} */
+{% endblock %}"#,
+    )
+    .unwrap();
+    let rendered = rumoca::render_target_files(
+        &result,
+        "Periodic",
+        directory.path().to_str().unwrap(),
+        None,
+    )
+    .expect("a directory target can replace only CUDA clock execution");
+    let source = &rendered[0].content;
+    assert!(source.contains("/* Specialized clock Periodic */"));
+    assert!(source.contains("Periodic_clock_schedule[]"));
+    assert!(source.contains("Periodic_initialize_batch("));
+    assert!(source.contains("Periodic_commit_clock_pre(batch_p);"));
+    assert!(!source.contains("void Periodic_clock_tick_batch("));
+}
+
 /// The relay model rendered for cuda-ode: its directory and its kernel.
 fn relay_kernel() -> (tempfile::TempDir, RenderedTargetFile) {
     let compiled = Compiler::new()
@@ -351,26 +404,40 @@ fn run_lane_harness(source: &str, model: &str, harness: &str) {
 }
 
 #[test]
-fn cuda_ode_refuses_a_model_assertion_it_would_not_check() {
-    let compiled = Compiler::new()
-        .model("Guarded")
-        .compile_str(
-            r#"
+fn cuda_ode_checks_model_assertions_at_initialization_and_events() {
+    run_lane_harness(
+        r#"
 model Guarded
   Real x(start = 1, fixed = true);
 equation
   der(x) = -1;
-  assert(x > 0, "x must stay positive");
+  assert(time < 1, "time limit reached");
+  assert(noEvent(x > 0), "x must stay positive");
 end Guarded;
 "#,
-            "Guarded.mo",
-        )
-        .expect("the compiler accepts the model");
-    let error = rumoca::render_target_files(&compiled, "Guarded", "cuda-ode", None)
-        .expect_err("a lane does not check model assertions");
-    assert!(
-        format!("{error:#}").contains("assert()"),
-        "unexpected refusal: {error:#}"
+        "Guarded",
+        r#"
+int main() {
+    blockIdx.x = 0;
+    blockDim.x = 1;
+    threadIdx.x = 0;
+    double y[GUARDED_Y_LEN + 1] = {0.0};
+    double p[GUARDED_P_LEN + 1] = {0.0};
+    int status = -1, passes = -1;
+    Guarded_load_starts_batch(y, p, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    Guarded_initialize_batch(2.0, y, p, &status, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    CHECK(status == 1, "an invalid start time fails the initial event");
+    Guarded_load_starts_batch(y, p, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    Guarded_initialize_batch(0.0, y, p, &status, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    CHECK(status == 0, "valid guards allow initialization");
+    y[0] = -1.0;
+    Guarded_check_assertions_batch(0.5, y, p, &status, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    CHECK(status == 1, "the noEvent guard fails an accepted endpoint");
+    Guarded_event_update_batch(0.5, y, p, &passes, GUARDED_Y_LEN, GUARDED_P_LEN, 1);
+    CHECK(passes == -1, "a failed state guard fails the event");
+    return 0;
+}
+"#,
     );
 }
 
@@ -386,6 +453,7 @@ model Tripled
     input Real u;
     output Real y;
   algorithm
+    assert(u > 2, "small positive input", AssertionLevel.warning);
     assert(u > 0, "u must be positive");
     y := 0;
     for i in 1:3 loop
@@ -411,10 +479,61 @@ int main() {
     Tripled_initialize_batch(0.0, y, p, &status, TRIPLED_Y_LEN, TRIPLED_P_LEN, 1);
     CHECK(status == 0, "the initial event settles");
     Tripled_rhs_batch(0.0, y, p, der, &status, TRIPLED_Y_LEN, TRIPLED_P_LEN, TRIPLED_STATE_COUNT, 1);
-    CHECK(status == 0 && der[0] == 3.0, "the assertion holds at x = 1");
+    CHECK(status == 0 && der[0] == 3.0, "a warning preserves the value at x = 1");
     y[0] = -1.0;
     Tripled_rhs_batch(0.0, y, p, der, &status, TRIPLED_Y_LEN, TRIPLED_P_LEN, TRIPLED_STATE_COUNT, 1);
     CHECK(status == 1 && std::isnan(der[0]), "the failed assertion fails the lane");
+    return 0;
+}
+"#,
+    );
+}
+
+#[test]
+fn cuda_ode_keeps_the_selected_value_and_the_call_fault() {
+    run_lane_harness(
+        r#"
+model ProjectedCall
+  function selectValue
+    input Real x;
+    input Boolean reverse;
+    output Real unused[3];
+    output Real value;
+  algorithm
+    assert(x >= 0, "negative input");
+    unused := {x, x + 1, x + 2};
+    value := if reverse then -x else 2 * x;
+  end selectValue;
+  Real x(start = 3, fixed = true);
+  Real unused[3];
+  Real v;
+equation
+  (unused, v) = selectValue(x, false);
+  der(x) = v;
+end ProjectedCall;
+"#,
+        "ProjectedCall",
+        r#"
+int main() {
+    blockIdx.x = 0;
+    blockDim.x = 1;
+    threadIdx.x = 0;
+    double y[PROJECTEDCALL_Y_LEN + 1] = {0.0};
+    double p[PROJECTEDCALL_P_LEN + 1] = {0.0};
+    double der[PROJECTEDCALL_STATE_COUNT + 1] = {0.0};
+    int status = -1;
+#ifdef PROJECTEDCALL_LANE_WORKSPACE_BYTES
+    alignas(ModelInstance) unsigned char workspace[PROJECTEDCALL_LANE_WORKSPACE_BYTES];
+    ProjectedCall_workspace_init_batch(workspace, 1);
+#endif
+    ProjectedCall_load_starts_batch(y, p, PROJECTEDCALL_Y_LEN, PROJECTEDCALL_P_LEN, 1);
+    ProjectedCall_initialize_batch(0.0, y, p, &status, PROJECTEDCALL_Y_LEN, PROJECTEDCALL_P_LEN, 1);
+    CHECK(status == 0, "the initial event settles");
+    ProjectedCall_rhs_batch(0.0, y, p, der, &status, PROJECTEDCALL_Y_LEN, PROJECTEDCALL_P_LEN, PROJECTEDCALL_STATE_COUNT, 1);
+    CHECK(status == 0 && der[0] == 6.0, "the live result keeps its original offset");
+    y[0] = -1.0;
+    ProjectedCall_rhs_batch(0.0, y, p, der, &status, PROJECTEDCALL_Y_LEN, PROJECTEDCALL_P_LEN, PROJECTEDCALL_STATE_COUNT, 1);
+    CHECK(status == 1, "omitting unused results preserves the assertion fault");
     return 0;
 }
 "#,

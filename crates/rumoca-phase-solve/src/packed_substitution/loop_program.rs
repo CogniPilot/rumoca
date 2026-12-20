@@ -6,7 +6,7 @@ use rumoca_ir_solve::{SolveBinaryOperator, SolveCompareOperator, SolveRealFormat
 use serde::Serialize;
 
 mod ancestry;
-pub(super) use ancestry::{factor, factor_separated, substitute};
+pub(super) use ancestry::{factor, factor_levels, factor_separated, factor_signed, substitute};
 mod blocked;
 pub(super) use blocked::solve_blocked;
 mod diagonal_last;
@@ -15,6 +15,8 @@ mod evaluate;
 pub(super) use evaluate::evaluate;
 mod expand;
 pub(super) use expand::expand_within;
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Serialize)]
 pub struct LoopProgram {
@@ -118,6 +120,7 @@ pub(super) enum Real {
     Literal32(u32),
     Local(&'static str),
     Read(&'static str, Index),
+    Negate(Box<Real>),
     Binary(SolveBinaryOperator, Box<Real>, Box<Real>),
 }
 
@@ -274,6 +277,7 @@ impl Real {
     fn note_reads(&self, access: &mut BTreeMap<&'static str, (bool, bool)>) {
         match self {
             Self::Read(buffer, _) => access.entry(buffer).or_default().0 = true,
+            Self::Negate(operand) => operand.note_reads(access),
             Self::Binary(_, lhs, rhs) => {
                 lhs.note_reads(access);
                 rhs.note_reads(access);
@@ -287,12 +291,17 @@ impl Real {
             // Round to nearest, as IEEE 754 conversion does.
             #[allow(clippy::cast_possible_truncation)]
             Self::Literal(value) => *self = Self::Literal32((*value as f32).to_bits()),
+            Self::Negate(operand) => operand.round_literals(),
             Self::Binary(_, lhs, rhs) => {
                 lhs.round_literals();
                 rhs.round_literals();
             }
             Self::Literal32(_) | Self::Local(_) | Self::Read(..) => {}
         }
+    }
+
+    pub(super) fn negate(self) -> Self {
+        Self::Negate(Box::new(self))
     }
 
     pub(super) fn binary(self, operator: SolveBinaryOperator, rhs: Self) -> Self {

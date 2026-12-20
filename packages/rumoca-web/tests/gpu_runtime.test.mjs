@@ -5,6 +5,8 @@ import {
   gpuPIndexForName,
   gpuPeriodicClock,
   gpuRk4StepPlan,
+  gpuLaneFaultMessage,
+  gpuLaneStatus,
   gpuTypedWorkspace,
 } from "../runtime/rumoca_gpu.js";
 
@@ -70,4 +72,26 @@ test("GPU typed workspace reads its binding and cell count from the layout", () 
     algebraic_refresh: "refresh_algebraics",
     typed_workspace: {binding: 6, cells_per_lane: 0},
   }));
+});
+
+test("GPU lane status names the first faulted call's site and equation", () => {
+  const layout = {
+    algebraic_refresh: "refresh_algebraics",
+    typed_workspace: {binding: 6, cells_per_lane: 40},
+    lane_status: {
+      cell: 37,
+      argument_fault: 4294967295,
+      fault_sites: ["Wing.mo:4:12"],
+      rows: ["Wing.mo:9:3"],
+    },
+  };
+  const status = gpuLaneStatus(layout);
+  assert.equal(status.cell, 37);
+  assert.equal(gpuLaneFaultMessage(status, [0, 0, 0]), null);
+  const message = gpuLaneFaultMessage(status, [2, 1, 0]);
+  assert.match(message, /faulted at Wing\.mo:4:12/);
+  assert.match(message, /equation at Wing\.mo:9:3/);
+  assert.match(message, /2 calls faulted/);
+  assert.match(gpuLaneFaultMessage(status, [1, 0xffffffff, 0]), /not an Integer or Boolean/);
+  assert.throws(() => gpuLaneStatus({...layout, lane_status: {...layout.lane_status, cell: 38}}));
 });

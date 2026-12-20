@@ -23,6 +23,7 @@ pub(super) struct Linker<'a, 'table> {
     pub(super) grouped_prefix: Option<&'a GroupedPrefixCalls<'table>>,
     pub(super) identities: Option<PreparedIdentityResults<'table>>,
     pub(super) packed: &'a PackedCallPaths,
+    pub(super) packed_expansion: usize,
     /// The target's local array budget (SOLVE-C152).
     pub(super) local_budget: u64,
     pub(super) staged_outputs: Option<PreparedStagedOutputs<'table>>,
@@ -38,6 +39,7 @@ impl<'table> Linker<'_, 'table> {
     pub(super) fn family(&self, owner: usize) -> Result<usize, CodegenError> {
         self.symbols
             .get(owner)
+            .filter(|&&id| id != u32::MAX)
             .map(|&id| id as usize)
             .ok_or_else(|| CodegenError::template("typed call has no family"))
     }
@@ -190,6 +192,15 @@ impl<'table> Linker<'_, 'table> {
                     .map_err(|error| CodegenError::template(error.to_string()))?;
             if let Some(plan) = &context.leaf {
                 view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
+                if let Some(factor) = context.cooperative_factor() {
+                    view["cooperative_factor"] = serde_json::to_value(factor)
+                        .map_err(|error| CodegenError::template(error.to_string()))?;
+                }
+                return Ok((view, specialized_bytes));
+            }
+            if let Some(plan) = context.device_gather() {
+                view["device_gather"] =
+                    packed_substitution::device_gather_view(plan, self.packed_expansion)?;
                 return Ok((view, specialized_bytes));
             }
             mark_packed_calls(&mut view["body"], context)?;

@@ -1,8 +1,17 @@
 use super::*;
 
 pub(crate) fn collect_qualified_class_names(definitions: &ast::StoredDefinition) -> Vec<String> {
+    collect_qualified_class_names_where(definitions, &|_| true)
+}
+
+/// The qualified names of every class in `definitions` that `keep` accepts,
+/// at any nesting depth, in declaration order.
+pub(crate) fn collect_qualified_class_names_where(
+    definitions: &ast::StoredDefinition,
+    keep: &dyn Fn(&ast::ClassDef) -> bool,
+) -> Vec<String> {
     let mut names = Vec::new();
-    collect_qualified_class_names_recursive(&definitions.classes, "", &mut names);
+    collect_qualified_class_names_recursive(&definitions.classes, "", keep, &mut names);
     names
 }
 
@@ -20,6 +29,7 @@ pub(crate) fn workspace_symbol_query_match_score(name: &str, query: &str) -> u8 
 pub(crate) fn collect_qualified_class_names_recursive(
     classes: &ast::AstIndexMap<String, ast::ClassDef>,
     prefix: &str,
+    keep: &dyn Fn(&ast::ClassDef) -> bool,
     names: &mut Vec<String>,
 ) {
     for (name, class) in classes {
@@ -28,9 +38,11 @@ pub(crate) fn collect_qualified_class_names_recursive(
         } else {
             format!("{prefix}.{name}")
         };
-        names.push(qualified.clone());
+        if keep(class) {
+            names.push(qualified.clone());
+        }
         if !class.classes.is_empty() {
-            collect_qualified_class_names_recursive(&class.classes, &qualified, names);
+            collect_qualified_class_names_recursive(&class.classes, &qualified, keep, names);
         }
     }
 }

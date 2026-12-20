@@ -23,6 +23,7 @@ perf=${PERF:-perf}
 read -r -a cores <<< "${CORES:-9 13}"
 runs=${PAIRS:-9}
 in_process_runs=${SAME_PROCESS_PAIRS:-12}
+same_process_only=${SAME_PROCESS_ONLY:-0}
 if [[ ! "$runs" =~ ^[1-9][0-9]*$ || ! "$in_process_runs" =~ ^[1-9][0-9]*$ ]]; then
     printf 'PAIRS and SAME_PROCESS_PAIRS must be positive integers.\n' >&2
     exit 2
@@ -44,7 +45,7 @@ flags=(-std=c11 -O3 -mavx -fomit-frame-pointer -fno-math-errno -ffp-contract=off
     "$compiler" --version
     "$cc" --version
     "$lld" --version
-    "$perf" --version
+    if [[ "$same_process_only" != 1 ]]; then "$perf" --version; fi
     uname -a
     lscpu
     printf 'Benchmark checkout %s\n' "$(git -C "$repo" rev-parse HEAD)"
@@ -91,39 +92,41 @@ fi
 
 mkdir "$output/native"
 cp "$fixture/native-fixture.bin" "$fixture/walking-collisions.xml" "$output/native"
-"$cc" "${flags[@]}" -I"$mujoco/include" "$fixture/native-matched.c" "$native_library" \
-    "-Wl,-rpath,$mujoco" -lm -o "$output/native/replay" > "$output/native/build.log" 2>&1
+if [[ "$same_process_only" != 1 ]]; then
+    "$cc" "${flags[@]}" -I"$mujoco/include" "$fixture/native-matched.c" "$native_library" \
+        "-Wl,-rpath,$mujoco" -lm -o "$output/native/replay" > "$output/native/build.log" 2>&1
 
-for core in "${cores[@]}"; do
-    report="$output/core-$core"
-    mkdir "$report"
-    for ((i=1; i<=runs; ++i)); do
-        if [[ -n "$baseline" ]]; then
-            case $((i%3)) in
-                1) order=(native baseline rumoca) ;;
-                2) order=(rumoca native baseline) ;;
-                0) order=(baseline rumoca native) ;;
-            esac
-        elif ((i%2)); then
-            order=(native rumoca)
-        else
-            order=(rumoca native)
-        fi
-        for tag in "${order[@]}"; do
-            work="$output/$tag/run"
-            args=(60)
-            if [[ "$tag" == native ]]; then
-                work="$output/native"
-                args=()
+    for core in "${cores[@]}"; do
+        report="$output/core-$core"
+        mkdir "$report"
+        for ((i=1; i<=runs; ++i)); do
+            if [[ -n "$baseline" ]]; then
+                case $((i%3)) in
+                    1) order=(native baseline rumoca) ;;
+                    2) order=(rumoca native baseline) ;;
+                    0) order=(baseline rumoca native) ;;
+                esac
+            elif ((i%2)); then
+                order=(native rumoca)
+            else
+                order=(rumoca native)
             fi
-            (
-                cd "$work"
-                taskset -c "$core" "$perf" stat -x, -e instructions:u,cycles:u \
-                    -o "$report/$tag-$i.csv" -- ./replay "${args[@]}"
-            ) > "$report/$tag-$i.txt"
+            for tag in "${order[@]}"; do
+                work="$output/$tag/run"
+                args=(60)
+                if [[ "$tag" == native ]]; then
+                    work="$output/native"
+                    args=()
+                fi
+                (
+                    cd "$work"
+                    taskset -c "$core" "$perf" stat -x, -e instructions:u,cycles:u \
+                        -o "$report/$tag-$i.csv" -- ./replay "${args[@]}"
+                ) > "$report/$tag-$i.txt"
+            done
         done
     done
-done
+fi
 
 source="$output/rumoca/generated/WalkingBench_EulerProbe/sources"
 run="$output/rumoca/run"
@@ -133,4 +136,6 @@ run="$output/rumoca/run"
     "-Wl,-rpath,$mujoco" -lm -o "$run/pair" > "$output/same-process-build.log" 2>&1
 (cd "$run" && taskset -c "$same_process_core" ./pair "$fixture/walking-collisions.xml" \
     "$in_process_runs" 60) > "$output/same-process.tsv"
+(cd "$run" && taskset -c "$same_process_core" ./pair "$fixture/walking-collisions.xml" \
+    "$in_process_runs" 60 --free) > "$output/free-same-process.tsv" 2> "$output/free-trace.log"
 "$python" "$benchmark/report.py" "$output" | tee "$output/summary.json"

@@ -24,6 +24,16 @@ pub struct PackedFmaGather {
 }
 
 impl PackedFmaGather {
+    /// Zero-based matrix and vector addresses in the proved order for each row.
+    pub fn rows(&self) -> impl Iterator<Item = impl Iterator<Item = (usize, usize)> + '_> + '_ {
+        self.offsets.windows(2).map(|range| {
+            self.words[range[0] as usize..range[1] as usize]
+                .iter()
+                .copied()
+                .map(unpack)
+        })
+    }
+
     pub fn prove(invocation: &LiteralCallInputs<'_>) -> Result<Self, Refusal> {
         let table = invocation.call_table();
         let (owner, body) = invocation.site();

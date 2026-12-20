@@ -5,6 +5,7 @@ use std::fs;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::instrumentation::{
@@ -59,7 +60,9 @@ fn try_read_cache(path: &Path) -> Option<StoredDefinition> {
 }
 
 fn write_cache(path: &Path, definition: &StoredDefinition) -> Result<()> {
-    let tmp_path = path.with_extension(format!("{}.tmp", std::process::id()));
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
     let file = File::create(&tmp_path).with_context(|| format!("create {}", tmp_path.display()))?;
     let mut writer = BufWriter::new(file);
     bincode::serialize_into(&mut writer, definition)
@@ -135,11 +138,13 @@ pub(crate) fn parse_file_with_artifact_cache_status(
 pub(crate) fn parse_file_from_hashed_source(
     file: HashedSourceRootFile<Vec<u8>>,
     cache_dir: Option<&Path>,
+    write_miss: bool,
 ) -> Result<(ParsedSourceDocument, ParsedArtifactCacheStatus)> {
     let file_name = file.path().to_string_lossy().to_string();
     let cache_key = artifact_cache_key(&file_name, file.source_hash())?;
     let source = file.into_source()?;
-    let (definition, status) = parse_with_cache_key(&file_name, cache_key, cache_dir, &source)?;
+    let (definition, status) =
+        parse_with_cache_key(&file_name, cache_key, cache_dir, &source, write_miss)?;
     Ok((
         ParsedSourceDocument::from_parsed(file_name, source.into(), definition),
         status,
@@ -153,7 +158,8 @@ fn parse_file_with_preloaded_source_status(
 ) -> Result<(String, StoredDefinition, ParsedArtifactCacheStatus)> {
     let file_name = path.to_string_lossy().to_string();
     let cache_key = artifact_cache_key(&file_name, &content_hash(&source))?;
-    let (definition, status) = parse_with_cache_key(&file_name, cache_key, cache_dir, &source)?;
+    let (definition, status) =
+        parse_with_cache_key(&file_name, cache_key, cache_dir, &source, true)?;
     Ok((file_name, Arc::unwrap_or_clone(definition), status))
 }
 
@@ -162,6 +168,7 @@ fn parse_with_cache_key(
     cache_key: String,
     cache_dir: Option<&Path>,
     source: &str,
+    write_miss: bool,
 ) -> Result<(ParsedArtifact, ParsedArtifactCacheStatus)> {
     if let Some(definition) = get_in_memory(&cache_key)? {
         record_parsed_file_artifact_cache_hit();
@@ -191,7 +198,8 @@ fn parse_with_cache_key(
     }
     insert_in_memory(cache_key.clone(), Arc::clone(&definition))?;
 
-    if let Some(cache_dir) = cache_dir
+    if write_miss
+        && let Some(cache_dir) = cache_dir
         && fs::create_dir_all(cache_dir).is_ok()
     {
         let cache_file = cache_file_path(cache_dir, &cache_key);
@@ -201,6 +209,21 @@ fn parse_with_cache_key(
     }
 
     Ok((definition, ParsedArtifactCacheStatus::Miss))
+}
+
+pub(crate) fn persist_selected_artifact(
+    cache_dir: &Path,
+    file_name: &str,
+    source_hash: &str,
+    definition: &StoredDefinition,
+) -> Result<()> {
+    let key = artifact_cache_key(file_name, source_hash)?;
+    let path = cache_file_path(cache_dir, &key);
+    if !path.is_file() {
+        write_cache(&path, definition)?;
+        crate::cache::record_cache_file_access(&path);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

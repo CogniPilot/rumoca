@@ -15,6 +15,8 @@ mod proven_tearing;
 mod sensitivity_parameters;
 mod state_selection;
 
+pub mod call_reachability;
+pub mod call_result_views;
 pub mod deferred_carries;
 pub mod diagnostic_codes;
 pub mod fill_widening;
@@ -26,6 +28,7 @@ pub mod map_workers;
 pub mod packed_substitution;
 pub mod periodic_updates;
 pub mod read_only_fills;
+pub mod scalar_boolean_calls;
 pub mod shared_selections;
 pub mod staged_outputs;
 pub mod status_call_demands;

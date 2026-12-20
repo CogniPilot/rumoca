@@ -50,8 +50,9 @@ use rumoca_compile::compile::{
 };
 use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::source_roots::{
-    PackageLayoutError, canonical_path_key, parse_source_root_with_cache,
-    render_source_root_status_message, resolve_source_root_cache_dir, source_root_source_set_key,
+    PackageLayoutError, canonical_path_key, parse_source_root_for_selection,
+    parse_source_root_with_cache, render_source_root_status_message, resolve_source_root_cache_dir,
+    source_root_source_set_key,
 };
 use rumoca_core::DiagnosticSeverity;
 use rumoca_phase_resolve::ResolvedTree;
@@ -59,6 +60,7 @@ use rumoca_sim::{lower_solve_package, lower_solve_problem};
 
 use crate::error::CompilerError;
 
+mod experiment_models;
 mod libraries;
 use libraries::SourceRootLoadMode;
 pub(crate) mod solve_model;
@@ -405,7 +407,11 @@ impl Compiler {
         #[cfg(test)]
         SOURCE_ROOT_LOADS.with(|loads| loads.set(loads.get() + 1));
         let path_obj = Path::new(path);
-        let parsed_source_root = parse_source_root_with_cache(path_obj).map_err(|e| {
+        let parsed_source_root = match mode {
+            SourceRootLoadMode::SelectedArtifacts => parse_source_root_for_selection(path_obj),
+            _ => parse_source_root_with_cache(path_obj),
+        }
+        .map_err(|e| {
             session.cancel_source_root_load(&path_key, expected_epoch);
             if let Some(package_layout_error) = e.downcast_ref::<PackageLayoutError>() {
                 return CompilerError::SourceDiagnosticsError {
@@ -582,7 +588,7 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::ParsedDocuments;
+        let load_mode = SourceRootLoadMode::for_strict_compile(strict_inputs.is_some());
         self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {
@@ -731,7 +737,7 @@ impl Compiler {
         }
 
         let mut session = Session::new(self.session_config());
-        let load_mode = SourceRootLoadMode::ParsedDocuments;
+        let load_mode = SourceRootLoadMode::for_strict_compile(strict_inputs.is_some());
         self.load_required_source_roots(&mut session, source, load_mode)?;
 
         if self.verbose {

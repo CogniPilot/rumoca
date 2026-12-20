@@ -19,14 +19,22 @@ pub(super) fn prepared_flat(
     }
     let mut bindings = ParameterBindings::evaluate(flat)?;
     register_deferred_parameters(flat, &mut bindings.constants);
+    let folded = super::fold_structural_call_bindings(Cow::Borrowed(flat), &mut bindings);
     let shapes = FunctionShapeAnalysis::analyze_model(
-        flat,
+        folded.as_ref(),
         &bindings.constants,
         Some(&bindings.evaluable),
         options,
     )?;
-    let unrolled =
-        model_algorithm_loops::unroll_carrying_algorithm_loops(flat, shapes.model_values())?;
+    let unrolled = match folded {
+        Cow::Borrowed(flat) => {
+            model_algorithm_loops::unroll_carrying_algorithm_loops(flat, shapes.model_values())?
+        }
+        Cow::Owned(flat) => Cow::Owned(
+            model_algorithm_loops::unroll_carrying_algorithm_loops(&flat, shapes.model_values())?
+                .into_owned(),
+        ),
+    };
     let selected = select_structural_branches(unrolled, shapes.model_values());
     let resolved =
         super::function_checking_calls::replay(resolve_algorithm_coordinates(selected)?)?;

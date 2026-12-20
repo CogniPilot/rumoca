@@ -10,5 +10,9 @@ Contact
 Collision
 Geometry
 Integration
+FloatingStepSensitivity
+FreeRigidBody
 TreeInertia
+TreeConstraints
 CenterOfMassFrame
+ArticulatedBody

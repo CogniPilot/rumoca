@@ -10,6 +10,7 @@
 //! without building the compiler.
 
 pub mod class_cost;
+pub mod compile_ceiling;
 pub mod ranking;
 pub mod snapshot;
 pub mod speed;

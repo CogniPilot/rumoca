@@ -228,6 +228,32 @@ fn ordinary_parameter_names(
         .collect()
 }
 
+/// The ordinary parameters flatten's recorded structural uses read (array
+/// dimensions, for-equation ranges, selection guards), closed over the
+/// parameters their bindings read. They need no function shapes, so they are
+/// known before shape analysis; [`folded_guard_parameters`] finds the same
+/// set among the rest.
+pub(super) fn recorded_structural_parameters(
+    flat: &flat::Model,
+    evaluable: &HashSet<VarName>,
+) -> HashSet<VarName> {
+    let found = flat
+        .parameter_branch_selections
+        .iter()
+        .flat_map(|selection| flatten_selection_parameters(flat, evaluable, selection))
+        .collect();
+    close_over_bindings(flat, evaluable, found)
+}
+
+/// `names` with every ordinary parameter their bindings read, transitively.
+pub(super) fn binding_closure(
+    flat: &flat::Model,
+    evaluable: &HashSet<VarName>,
+    names: impl IntoIterator<Item = VarName>,
+) -> HashSet<VarName> {
+    close_over_bindings(flat, evaluable, names.into_iter().collect())
+}
+
 /// `found` with every ordinary parameter a member's binding reads, so each
 /// member's binding reads only constants and evaluable parameters.
 fn close_over_bindings(

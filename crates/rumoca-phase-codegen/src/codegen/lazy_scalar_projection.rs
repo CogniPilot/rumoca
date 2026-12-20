@@ -1,6 +1,7 @@
 //! One demand-built scalar fallback shared by the legacy and plan views.
 
-use super::{scalar_program_plan::ScalarProgramPlan, solve_lazy::SolveProgramsObject};
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
+use super::solve_lazy::SolveProgramsObject;
 use crate::errors::{CodegenError, render_err};
 use minijinja::{
     Value,
@@ -12,14 +13,16 @@ use std::sync::{Arc, OnceLock};
 #[derive(Debug)]
 pub(super) struct LazyScalarProjection {
     block: Arc<solve::ComputeBlock>,
+    numbering: RegisterNumbering,
     scalar: OnceLock<Result<Arc<solve::ScalarProgramBlock>, CodegenError>>,
     plan: OnceLock<Result<Value, CodegenError>>,
 }
 
 impl LazyScalarProjection {
-    fn new(block: Arc<solve::ComputeBlock>) -> Self {
+    fn new(block: Arc<solve::ComputeBlock>, numbering: RegisterNumbering) -> Self {
         Self {
             block,
+            numbering,
             scalar: OnceLock::new(),
             plan: OnceLock::new(),
         }
@@ -37,7 +40,7 @@ impl LazyScalarProjection {
         self.plan
             .get_or_init(|| {
                 let scalar = self.scalar().map_err(Clone::clone)?;
-                ScalarProgramPlan::new(scalar.clone()).map(Value::from_object)
+                ScalarProgramPlan::new(scalar.clone(), self.numbering).map(Value::from_object)
             })
             .as_ref()
     }
@@ -87,6 +90,7 @@ impl Object for LazyScalarPlan {
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         Enumerator::Str(&[
             "programs",
+            "device_runs",
             "output_count",
             "stored_output_count",
             "uses_linear_solve_component",
@@ -95,7 +99,11 @@ impl Object for LazyScalarPlan {
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         if !matches!(
             key.as_str()?,
-            "programs" | "output_count" | "stored_output_count" | "uses_linear_solve_component"
+            "programs"
+                | "device_runs"
+                | "output_count"
+                | "stored_output_count"
+                | "uses_linear_solve_component"
         ) {
             return None;
         }
@@ -106,8 +114,11 @@ impl Object for LazyScalarPlan {
     }
 }
 
-pub(super) fn views(block: Arc<solve::ComputeBlock>) -> (Value, Value) {
-    let projection = Arc::new(LazyScalarProjection::new(block));
+pub(super) fn views(
+    block: Arc<solve::ComputeBlock>,
+    numbering: RegisterNumbering,
+) -> (Value, Value) {
+    let projection = Arc::new(LazyScalarProjection::new(block, numbering));
     (
         Value::from_dyn_object(projection.clone()),
         Value::from_object(LazyScalarPlan(projection)),

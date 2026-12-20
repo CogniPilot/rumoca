@@ -1,0 +1,21 @@
+{
+  "line_seconds": 10.0,
+  "regression_factor": 1.5,
+  "removable_fraction": 0.5,
+  "models": {
+    "Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine": 15.6,
+    "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkFourBitBinaryAdder": 17.2,
+    "Modelica.Fluid.Examples.AST_BatchPlant.BatchPlant_StandardWater": 16.98,
+    "Modelica.Fluid.Examples.Explanatory.MeasuringTemperature": 12.71,
+    "Modelica.Fluid.Examples.HeatingSystem": 15.77,
+    "Modelica.Fluid.Examples.PumpingSystem": 14.48,
+    "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase": 11.94,
+    "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Initialize": 10.09,
+    "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator": 12.36,
+    "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_CurrentSource": 16.81,
+    "Modelica.Mechanics.MultiBody.Examples.Loops.Engine1b_analytic": 10.59,
+    "Modelica.Mechanics.MultiBody.Examples.Loops.EngineV6": 22.8,
+    "Modelica.Media.Examples.R134a.R134a1": 11.59,
+    "Modelica.Media.Examples.R134a.R134a2": 11.75
+  }
+}

@@ -19,20 +19,20 @@ block NavigationEstimator
       // 1e-5 because the flight's turn dynamics needed more attitude
       // process noise than the bench default carried for the fixes to keep
       // yaw locked to the ground course.
-      gyroscope_rad2_s = identity(3) * 1.0e-4,
+      gyroscopeRoot_rad_s0p5 = identity(3) * sqrt(1.0e-4),
       // Accelerometer velocity-random-walk density. The generic 1e-3 left
       // the velocity sigma near 0.05 m/s against a GPS velocity floor of
       // about 0.1 m/s, so each fix was applied with an effective gain near
       // 0.19 and the solution stayed overconfident; 3e-2 opens the gain so
       // the fixes actually move the state, cutting aided horizontal error.
-      accelerometer_m2_s3 = identity(3) * 3.0e-2,
+      accelerometerRoot_m_s1p5 = identity(3) * sqrt(3.0e-2),
       // Gyroscope-bias random-walk density. Lowered from the generic 1e-8
       // to 1e-10 so the gyroscope-bias state cannot chase the per-fix yaw
       // innovations; holding the bias steady kept yaw within about 14
       // degrees of the flown course.
-      gyroscopeBias_rad2_s3 = identity(3) * 1.0e-10,
+      gyroscopeBiasRoot_rad_s1p5 = identity(3) * sqrt(1.0e-10),
       // Accelerometer-bias random-walk density held at the generic default.
-      accelerometerBias_m2_s5 = identity(3) * 1.0e-6),
+      accelerometerBiasRoot_m_s2p5 = identity(3) * sqrt(1.0e-6)),
     initialVariances = Estimation.StrapdownINS.InitialVariances(
       // Position, velocity, attitude, and accelerometer-bias initial
       // variances held at the generic defaults.

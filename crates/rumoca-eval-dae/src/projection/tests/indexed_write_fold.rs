@@ -332,3 +332,31 @@ fn a_dynamic_self_read_shares_the_update_and_preserves_ordered_fold_edges() {
         assert!(optimized.fold_point_walks < reference.fold_point_walks);
     });
 }
+
+#[test]
+fn a_dynamic_row_write_shares_each_replacement_column_and_keeps_fold_edges() {
+    compare(
+        Case {
+            matrix: true,
+            update: Update::DynamicSelfRead,
+            upper: 2,
+            ..Default::default()
+        },
+        &[0, 4, 1, 5, 7, 3],
+        false,
+    );
+}
+
+#[test]
+fn an_owned_row_write_reaches_its_single_binder_point() {
+    compare(
+        Case {
+            matrix: true,
+            update: Update::DirectRow,
+            upper: 2,
+            ..Default::default()
+        },
+        &[0, 4, 1, 5, 7, 3],
+        true,
+    );
+}

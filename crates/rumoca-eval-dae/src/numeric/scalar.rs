@@ -46,7 +46,11 @@ impl Scalar {
         }
     }
     pub(super) fn is_finite(self) -> bool {
-        !matches!(self, Self::Invalid | Self::Absent) && self.real().is_finite()
+        match self {
+            Self::Real(value) => value.is_finite(),
+            Self::Integer(_) | Self::Enumeration(_) | Self::Boolean(_) => true,
+            Self::Invalid | Self::Absent => false,
+        }
     }
     fn checked(self, rhs: Self, op: Op, real: impl FnOnce(f64, f64) -> f64) -> Self {
         match (self.integer(), rhs.integer()) {

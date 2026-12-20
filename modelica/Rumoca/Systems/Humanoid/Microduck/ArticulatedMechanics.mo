@@ -288,6 +288,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     Real worldCom[bodies,3];
     Real lower[inertiaEntries];
     Real inverseDiagonal[dofs];
+    Real inverseScale[dofs];
     Boolean ok;
     Real inverseMass[dofs,dofs];
     Real unit[dofs];
@@ -298,12 +299,13 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
       worldCom[i,:] := bodyPosition[i,:] + bodyRotation[i,:,:] *
         ({rig.spatialInertia[i,3,5],rig.spatialInertia[i,1,6],rig.spatialInertia[i,2,4]}/rig.spatialInertia[i,4,4]);
     end for;
-    (lower,inverseDiagonal,ok) := Inertia.factor(Inertia.packLower(mass,inertiaRowStart,inertiaColumn),
-      inertiaRowStart,inertiaColumn);
+    (lower,inverseDiagonal,inverseScale,ok) := Inertia.factorScaled(
+      Inertia.packLower(mass,inertiaRowStart,inertiaColumn),inertiaRowStart,inertiaColumn,
+      Modelica.Constants.eps);
     assert(ok,"Reference configuration needs positive-definite inertia");
     for i in 1:dofs loop
       unit := {if k == i then 1.0 else 0.0 for k in 1:dofs};
-      inverseMass[:,i] := Inertia.solveFactored(lower,unit,inverseDiagonal,inertiaRowStart,inertiaColumn);
+      inverseMass[:,i] := Inertia.solveScaled(lower,unit,inverseDiagonal,inverseScale,inertiaRowStart,inertiaColumn);
     end for;
     (weights.body,weights.coordinate) := Contact.restInverseWeights(inverseMass,parent,firstDof,dofCount,
       bodyJoint,bodyPosition,bodyRotation,worldCom,bodyPosition[2:bodies,:],jointAxis);

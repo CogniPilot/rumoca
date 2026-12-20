@@ -174,3 +174,21 @@ fn resource_declarations_are_selected_as_declared() {
         host
     );
 }
+
+#[test]
+fn tile_storage_is_selected_as_declared_and_defaults_to_none() {
+    let mut declared = declaration("tiled");
+    declared["tile_bytes"] = serde_json::json!(49_152);
+    declared["tile_register_bytes"] = serde_json::json!(256);
+    let tiled: SolveTargetProfile = serde_json::from_value(declared).unwrap();
+    assert_eq!(
+        (tiled.tile_bytes(), tiled.tile_register_bytes()),
+        (49_152, 256)
+    );
+    for untiled in [profile("untiled"), SolveTargetProfile::current_dense_host()] {
+        assert_eq!(
+            (untiled.tile_bytes(), untiled.tile_register_bytes()),
+            (0, 0)
+        );
+    }
+}
