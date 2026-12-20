@@ -2,9 +2,9 @@
 use crate::projection::HashMap;
 use std::sync::Arc;
 
-use crate::projection::{FunctionParameterDependency, ScalarExpressionDependency};
+use crate::projection::ScalarExpressionDependency;
 
-type Values = Arc<[FunctionParameterDependency]>;
+type Values = Arc<super::Fragment>;
 const DENSE_LIMIT: usize = 65_536;
 
 #[derive(Debug, Default)]

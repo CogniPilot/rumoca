@@ -6,6 +6,8 @@ use crate::projection::{
     FieldPath, FunctionParameterDependency, IntegerBinding, domain_context::Context,
 };
 
+use super::Fragment;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::projection) struct Key {
     pub(in crate::projection) activation: crate::projection::Activation,
@@ -19,29 +21,24 @@ pub(in crate::projection) struct Key {
 
 #[derive(Default)]
 pub(in crate::projection) struct Cache {
-    values: HashMap<Key, Arc<[FunctionParameterDependency]>>,
+    values: HashMap<Key, Arc<Fragment>>,
     retained_charge: usize,
 }
 
 impl Cache {
-    pub(in crate::projection) fn get(
-        &self,
-        key: &Key,
-    ) -> Option<Arc<[FunctionParameterDependency]>> {
+    pub(in crate::projection) fn get(&self, key: &Key) -> Option<Arc<Fragment>> {
         self.values.get(key).map(Arc::clone)
     }
 
-    pub(in crate::projection) fn insert(
-        &mut self,
-        key: Key,
-        values: Arc<[FunctionParameterDependency]>,
-    ) {
+    pub(in crate::projection) fn insert(&mut self, key: Key, values: Arc<Fragment>) {
         // A performance cache cannot require unbounded retention as function
         // output cardinality grows. Reaching the cap keeps the original exact
         // uncached walk; it changes neither dependencies nor failure behavior.
         let charge = values
+            .dependencies
             .len()
             .saturating_mul(std::mem::size_of::<FunctionParameterDependency>())
+            .saturating_add(std::mem::size_of_val(values.reads.as_ref()))
             .saturating_add(std::mem::size_of_val(key.integer_profile.as_ref()))
             .saturating_add(2 * std::mem::size_of::<Key>() + 64);
         if self.values.len() < 65_536

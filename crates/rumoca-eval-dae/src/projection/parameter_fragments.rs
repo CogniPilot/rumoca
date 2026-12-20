@@ -13,10 +13,19 @@ use rumoca_ir_dae as dae;
 /// identity alone, so every summary capture of one DAE shares one table.
 pub(super) type SharedEligibility = Rc<RefCell<completed::Eligibility>>;
 
+/// What one successful walk of a fragment issued: its parameter dependencies
+/// and the binder reads an enclosing fold scan decides its passes by.
+/// Replaying both issues exactly what walking the fragment again would.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::projection) struct Fragment {
+    pub(in crate::projection) dependencies: Arc<[FunctionParameterDependency]>,
+    pub(in crate::projection) reads: Box<[u32]>,
+}
+
 pub(super) enum Start {
     None,
-    Cached(Arc<[FunctionParameterDependency]>),
-    Imported(Arc<[FunctionParameterDependency]>),
+    Cached(Arc<Fragment>),
+    Imported(Arc<Fragment>),
     Checking,
 }
 
@@ -26,6 +35,8 @@ struct Recording {
     reusable: Option<reuse::Key>,
     complete: bool,
     dependencies: OrderedDependencies,
+    /// The projection's binder read log length when this fragment opened.
+    reads: usize,
 }
 
 #[derive(Debug, Default)]
@@ -34,7 +45,7 @@ pub(super) struct ParameterFragments<'dae> {
     eligibility: SharedEligibility,
     traversal: dae::ExpressionTraversal<'dae>,
     recording: Vec<Recording>,
-    reusable: Vec<(reuse::Key, Arc<[FunctionParameterDependency]>)>,
+    reusable: Vec<(reuse::Key, Arc<Fragment>)>,
     #[cfg(test)]
     pub(super) hits: u64,
 }
@@ -58,6 +69,7 @@ impl<'dae> ParameterFragments<'dae> {
         view: dae::DaeView<'dae>,
         expression: dae::ExprId<'dae>,
         key: ScalarExpressionDependency,
+        reads: usize,
     ) -> Start {
         if !self.eligible(view, expression) {
             return Start::None;
@@ -74,18 +86,31 @@ impl<'dae> ParameterFragments<'dae> {
             reusable: None,
             complete: true,
             dependencies: OrderedDependencies::default(),
+            reads,
         });
         Start::Checking
     }
 
-    pub(super) fn finish(&mut self, success: bool) {
+    /// The binder read log length when the innermost fragment opened.
+    pub(super) fn recording_reads(&self) -> usize {
+        self.recording
+            .last()
+            .expect("a fragment was opened before completion")
+            .reads
+    }
+
+    /// Close the innermost fragment; `reads` are the binder reads its walk
+    /// issued, in order.
+    pub(super) fn finish(&mut self, success: bool, reads: &[u32]) {
         let recording = self
             .recording
             .pop()
             .expect("a fragment was opened before completion");
         if success && recording.complete {
-            let values: Arc<[FunctionParameterDependency]> =
-                recording.dependencies.into_values().into();
+            let values = Arc::new(Fragment {
+                dependencies: recording.dependencies.into_values().into(),
+                reads: reads.into(),
+            });
             self.completed.insert(recording.key, Arc::clone(&values));
             if let Some(key) = recording.reusable
                 && self.reusable.len() < 65_536
@@ -95,7 +120,7 @@ impl<'dae> ParameterFragments<'dae> {
         }
     }
 
-    pub(super) fn into_reusable(self) -> Vec<(reuse::Key, Arc<[FunctionParameterDependency]>)> {
+    pub(super) fn into_reusable(self) -> Vec<(reuse::Key, Arc<Fragment>)> {
         self.reusable
     }
 
@@ -106,7 +131,7 @@ impl<'dae> ParameterFragments<'dae> {
             .reusable = Some(key);
     }
 
-    pub(super) fn import(&mut self, values: Arc<[FunctionParameterDependency]>) {
+    pub(super) fn import(&mut self, values: Arc<Fragment>) {
         let recording = self.recording.pop().expect("this fragment was opened");
         self.completed.insert(recording.key, values);
     }
