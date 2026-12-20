@@ -13,7 +13,7 @@ use std::sync::Arc;
 use minijinja::Value;
 use rumoca_ir_solve as solve;
 
-use super::super::scalar_program_plan::ScalarProgramPlan;
+use super::super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
 #[derive(Default)]
@@ -88,7 +88,10 @@ impl AssignmentCatalog {
             .all(|program| solve::tensor_loads_are_single_lane(program))
     }
 
-    pub(in crate::codegen) fn into_value(self) -> Result<(Value, usize), CodegenError> {
+    pub(in crate::codegen) fn into_value(
+        self,
+        numbering: RegisterNumbering,
+    ) -> Result<(Value, usize), CodegenError> {
         let programs = self
             .programs
             .into_iter()
@@ -102,7 +105,7 @@ impl AssignmentCatalog {
         } else {
             self.sequence
         };
-        let plan = ScalarProgramPlan::new(Arc::new(block))?;
+        let plan = ScalarProgramPlan::new(Arc::new(block), numbering)?;
         let registers = plan.register_capacity();
         Ok((
             minijinja::context! {

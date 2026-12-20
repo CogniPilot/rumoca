@@ -404,6 +404,7 @@ mod redeclared_package_constants;
 mod reduced_state_charts;
 mod refresh_execution_order;
 mod refresh_profile;
+mod register_file_bounds;
 mod replaceable_alias_member_suffixes;
 mod replaceable_function_redeclare;
 mod replaceable_function_selection;

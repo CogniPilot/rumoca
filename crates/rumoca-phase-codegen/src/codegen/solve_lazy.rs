@@ -18,6 +18,7 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
+use super::scalar_program_plan::{RegisterNumbering, ScalarProgramPlan};
 use crate::errors::CodegenError;
 
 mod fmi;
@@ -119,6 +120,15 @@ impl SolveRenderHandle {
         }))
     }
 
+    /// The register numbering of this renderer's scalar plans: an FMI
+    /// component prints every program through the C kernel.
+    pub(super) fn register_numbering(&self) -> RegisterNumbering {
+        match self {
+            Self::Fmi(_) => RegisterNumbering::CKernel,
+            Self::Standalone { .. } | Self::Model(_) => RegisterNumbering::Issued,
+        }
+    }
+
     pub(super) fn problem(&self) -> &solve::SolveProblem {
         match self {
             Self::Standalone { problem, .. } => problem,
@@ -182,8 +192,9 @@ pub(super) fn model_value(model: Arc<solve::SolveModel>) -> Result<Value, Codege
             .collect::<Vec<_>>(),
     );
     let visible = scalar_program_block_value(visible_rows.clone());
-    let visible_plan = Value::from_object(super::scalar_program_plan::ScalarProgramPlan::new(
+    let visible_plan = Value::from_object(ScalarProgramPlan::new(
         visible_rows,
+        RegisterNumbering::Issued,
     )?);
     let directional_owners =
         super::pure_call_families::directional_owners_value(&model.pure_calls)?;
@@ -494,9 +505,13 @@ fn linsolve_value(node: Arc<solve::ComputeNode>) -> Value {
 
 /// Lazy view of a `ComputeBlock` exposing `nodes` (structured) plus the derived
 /// `scalar_programs` fallback and counts — matching `solve_template_blocks_value`.
-pub(super) fn compute_block_value(block: Arc<solve::ComputeBlock>) -> Result<Value, CodegenError> {
+pub(super) fn compute_block_value(
+    block: Arc<solve::ComputeBlock>,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
     super::lazy_scalar_projection::validate(&block)?;
-    let (scalar_programs, scalar_plan) = super::lazy_scalar_projection::views(block.clone());
+    let (scalar_programs, scalar_plan) =
+        super::lazy_scalar_projection::views(block.clone(), numbering);
     let output_count = block.len()?;
     let uses_linear_solve = block.uses_linear_solve_component();
     let nodes = nodes_value(block.clone())?;
@@ -526,12 +541,16 @@ pub(super) fn compute_block_value(block: Arc<solve::ComputeBlock>) -> Result<Val
 
 fn continuous_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     let problem = handle.problem();
-    let exact_assignments = super::me_projection::exact_algebraic_assignments_value(problem)?;
-    let implicit_rhs = compute_block_value(Arc::new(problem.continuous.implicit_rhs.clone()))?;
-    let derivative_rhs = compute_block_value(Arc::new(problem.continuous.derivative_rhs.clone()))?;
-    let residual = compute_block_value(Arc::new(problem.continuous.residual.clone()))?;
-    let manifold = compute_block_value(Arc::new(problem.continuous.manifold_residual.clone()))?;
-    let algebraic_tearing = algebraic_tearing_value(problem)?;
+    let numbering = handle.register_numbering();
+    let exact_assignments =
+        super::me_projection::exact_algebraic_assignments_value(problem, numbering)?;
+    let block =
+        |block: &solve::ComputeBlock| compute_block_value(Arc::new(block.clone()), numbering);
+    let implicit_rhs = block(&problem.continuous.implicit_rhs)?;
+    let derivative_rhs = block(&problem.continuous.derivative_rhs)?;
+    let residual = block(&problem.continuous.residual)?;
+    let manifold = block(&problem.continuous.manifold_residual)?;
+    let algebraic_tearing = algebraic_tearing_value(problem, numbering)?;
     Ok(lazy_map(
         &[
             "implicit_rhs",
@@ -571,7 +590,10 @@ fn continuous_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
 }
 
 /// Reuse the evaluator's certified isolators and causal order; no target infers assignments.
-fn algebraic_tearing_value(problem: &solve::SolveProblem) -> Result<Value, CodegenError> {
+fn algebraic_tearing_value(
+    problem: &solve::SolveProblem,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
     let prepared = rumoca_eval_solve::PreparedScalarProgramBlock::from_compute_block(
         &problem.continuous.implicit_rhs,
     )
@@ -582,7 +604,7 @@ fn algebraic_tearing_value(problem: &solve::SolveProblem) -> Result<Value, Codeg
         .blocks
         .scalar_blocks()
         .iter()
-        .map(|block| torn_block_value(&prepared, block))
+        .map(|block| torn_block_value(&prepared, block, numbering))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::from(blocks))
 }
@@ -590,6 +612,7 @@ fn algebraic_tearing_value(problem: &solve::SolveProblem) -> Result<Value, Codeg
 fn torn_block_value(
     prepared: &rumoca_eval_solve::PreparedScalarProgramBlock,
     block: &solve::AlgebraicProjectionBlock,
+    numbering: RegisterNumbering,
 ) -> Result<Value, CodegenError> {
     let Some(tearing) = &block.tearing else {
         return Ok(Value::from(()));
@@ -624,9 +647,8 @@ fn torn_block_value(
     let assignments =
         solve::ScalarProgramBlock::with_program_spans(composite.assignment_rows, spans)
             .map_err(|error| CodegenError::template(error.to_string()))?;
-    let assignments = super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(assignments))?;
-    let residuals =
-        super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(composite.residual_block))?;
+    let assignments = ScalarProgramPlan::new(Arc::new(assignments), numbering)?;
+    let residuals = ScalarProgramPlan::new(Arc::new(composite.residual_block), numbering)?;
     Ok(minijinja::context! {
         tear_y_indices => tearing.tear_y_indices,
         assignment_targets => composite.assignment_targets,
@@ -1172,10 +1194,14 @@ struct DiscretePlans {
     observation_refresh: Vec<bool>,
 }
 
-fn plan_value(block: &solve::ScalarProgramBlock) -> Result<Value, CodegenError> {
-    Ok(Value::from_object(
-        super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(block.clone()))?,
-    ))
+fn plan_value(
+    block: &solve::ScalarProgramBlock,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
+    Ok(Value::from_object(ScalarProgramPlan::new(
+        Arc::new(block.clone()),
+        numbering,
+    )?))
 }
 
 fn structured_assignments_value(
@@ -1192,18 +1218,30 @@ fn structured_assignments_value(
 }
 
 impl DiscretePlans {
-    fn build(discrete: &solve::DiscreteSolveSystem) -> Result<Self, CodegenError> {
+    fn build(
+        discrete: &solve::DiscreteSolveSystem,
+        numbering: RegisterNumbering,
+    ) -> Result<Self, CodegenError> {
         let scalar = super::discrete_render_view::DiscreteRenderView::checked(discrete)?;
         Ok(Self {
             rhs: scalar_program_block_value(Arc::new(scalar.rhs)),
-            rhs_plan: plan_value(&discrete.rhs)?,
+            rhs_plan: plan_value(&discrete.rhs, numbering)?,
             event_conditional_regions: std::sync::OnceLock::new(),
-            runtime_assignment_plan: plan_value(&discrete.runtime_assignment_rhs)?,
-            post_commit_assignment_plan: plan_value(&discrete.post_commit_assignment_rhs)?,
-            guarded_assignment_plan: guarded_assignment_plan(discrete)?,
-            structured_rhs: compute_block_value(Arc::new(discrete.structured_rhs.clone()))?,
+            runtime_assignment_plan: plan_value(&discrete.runtime_assignment_rhs, numbering)?,
+            post_commit_assignment_plan: plan_value(
+                &discrete.post_commit_assignment_rhs,
+                numbering,
+            )?,
+            guarded_assignment_plan: guarded_assignment_plan(discrete, numbering)?,
+            structured_rhs: compute_block_value(
+                Arc::new(discrete.structured_rhs.clone()),
+                numbering,
+            )?,
             structured_assignments: structured_assignments_value(discrete)?,
-            clock_intermediate_plan: plan_value(&discrete.clock_partition_intermediates)?,
+            clock_intermediate_plan: plan_value(
+                &discrete.clock_partition_intermediates,
+                numbering,
+            )?,
             targets: scalar.targets,
             pre_modes: scalar.pre_modes,
             observation_refresh: scalar.observation_refresh,
@@ -1295,7 +1333,7 @@ fn discrete_assignment_field(d: &solve::DiscreteSolveSystem, key: &str) -> Optio
 }
 
 fn discrete_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
-    let plans = DiscretePlans::build(&handle.problem().discrete)?;
+    let plans = DiscretePlans::build(&handle.problem().discrete, handle.register_numbering())?;
     Ok(lazy_map(DISCRETE_KEYS, move |key| {
         let discrete = &handle.problem().discrete;
         if key == "event_conditional_regions" {
@@ -1313,17 +1351,17 @@ fn discrete_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     }))
 }
 
-fn delay_value(partition: &solve::SolveDelayPartition) -> Result<Value, CodegenError> {
+fn delay_value(
+    partition: &solve::SolveDelayPartition,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
     let plans = [
         &partition.source_rhs,
         &partition.delay_time_rhs,
         &partition.delay_max_rhs,
     ]
     .into_iter()
-    .map(|block| {
-        super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(block.clone()))
-            .map(Value::from_object)
-    })
+    .map(|block| ScalarProgramPlan::new(Arc::new(block.clone()), numbering).map(Value::from_object))
     .collect::<Result<Vec<_>, _>>()?;
     let partition = Arc::new(partition.clone());
     Ok(lazy_map(
@@ -1361,23 +1399,17 @@ fn delay_value(partition: &solve::SolveDelayPartition) -> Result<Value, CodegenE
 
 fn events_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     let problem = handle.problem();
-    let delays = delay_value(&problem.events.delays)?;
+    let numbering = handle.register_numbering();
+    let delays = delay_value(&problem.events.delays, numbering)?;
     let root_neighborhoods = Value::from_serialize(
         solve::root_neighborhoods(&problem.events.root_conditions)
             .map_err(|error| CodegenError::template(error.to_string()))?,
     );
-    let root_plan = Value::from_object(super::scalar_program_plan::ScalarProgramPlan::new(
-        Arc::new(problem.events.root_conditions.clone()),
-    )?);
-    let action_plan = Value::from_object(super::scalar_program_plan::ScalarProgramPlan::new(
-        Arc::new(problem.events.action_conditions.clone()),
-    )?);
-    let dynamic_time_event_plan =
-        Value::from_object(super::scalar_program_plan::ScalarProgramPlan::new(
-            Arc::new(problem.events.dynamic_time_event_rhs.clone()),
-        )?);
+    let root_plan = plan_value(&problem.events.root_conditions, numbering)?;
+    let action_plan = plan_value(&problem.events.action_conditions, numbering)?;
+    let dynamic_time_event_plan = plan_value(&problem.events.dynamic_time_event_rhs, numbering)?;
     let messages = super::fmi_c_assertions::messages(problem)?;
-    let message_plan = messages.rows_value()?;
+    let message_plan = messages.rows_value(numbering)?;
     let message_parts = Value::from_serialize(&messages.parts);
     Ok(lazy_map(
         &[
@@ -1446,37 +1478,39 @@ fn events_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
 }
 
 pub(super) fn artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
+    let numbering = handle.register_numbering();
     let continuous = continuous_artifacts_value(handle.clone())?;
     let initial = &handle.artifacts().initialization;
     let initialization = resolved_artifact_map([
         (
             "residual_jacobian_v",
-            Some(compute_block_value(Arc::new(
-                initial.residual_jacobian_v.clone(),
-            ))?),
+            Some(compute_block_value(
+                Arc::new(initial.residual_jacobian_v.clone()),
+                numbering,
+            )?),
         ),
         (
             "update_jacobian_v",
-            optional_scalar_plan(initial.update_jacobian_v.as_ref())?,
+            optional_scalar_plan(initial.update_jacobian_v.as_ref(), numbering)?,
         ),
     ]);
     let discrete = &handle.artifacts().discrete;
     let discrete = resolved_artifact_map([
         (
             "rhs_jacobian_v",
-            optional_scalar_plan(discrete.rhs_jacobian_v.as_ref())?,
+            optional_scalar_plan(discrete.rhs_jacobian_v.as_ref(), numbering)?,
         ),
         (
             "runtime_assignment_jacobian_v",
-            optional_scalar_plan(discrete.runtime_assignment_jacobian_v.as_ref())?,
+            optional_scalar_plan(discrete.runtime_assignment_jacobian_v.as_ref(), numbering)?,
         ),
         (
             "guarded_jacobian_v",
-            optional_scalar_plan(discrete.guarded_jacobian_v.as_ref())?,
+            optional_scalar_plan(discrete.guarded_jacobian_v.as_ref(), numbering)?,
         ),
         (
             "structured_jacobian_v",
-            optional_scalar_plan(discrete.structured_jacobian_v.as_ref())?,
+            optional_scalar_plan(discrete.structured_jacobian_v.as_ref(), numbering)?,
         ),
     ]);
     Ok(lazy_map(
@@ -1503,38 +1537,48 @@ fn resolved_artifact_map(
 }
 
 /// The lazy plan object for a scalar program block that is always present.
-fn scalar_plan_value(block: &solve::ScalarProgramBlock) -> Result<Value, CodegenError> {
-    super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(block.clone()))
-        .map(Value::from_object)
+fn scalar_plan_value(
+    block: &solve::ScalarProgramBlock,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
+    ScalarProgramPlan::new(Arc::new(block.clone()), numbering).map(Value::from_object)
 }
 
 /// The lazy plan object for an optional scalar program block, or `None` when
 /// the artifact is absent.
 fn optional_scalar_plan(
     block: Option<&solve::ScalarProgramBlock>,
+    numbering: RegisterNumbering,
 ) -> Result<Option<Value>, CodegenError> {
-    block.map(scalar_plan_value).transpose()
+    block
+        .map(|block| scalar_plan_value(block, numbering))
+        .transpose()
 }
 
 /// Lazy `solve.artifacts.continuous` map: the continuous Jacobian / mass-matrix
 /// artifacts, each produced on demand so a target that never reads them pays
 /// nothing for materializing op-heavy blocks.
 fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
-    let implicit_jacobian_v = compute_block_value(Arc::new(
-        handle.artifacts().continuous.implicit_jacobian_v.clone(),
-    ))?;
-    let manifold_jacobian_v = compute_block_value(Arc::new(
-        handle.artifacts().continuous.manifold_jacobian_v.clone(),
-    ))?;
+    let numbering = handle.register_numbering();
+    let implicit_jacobian_v = compute_block_value(
+        Arc::new(handle.artifacts().continuous.implicit_jacobian_v.clone()),
+        numbering,
+    )?;
+    let manifold_jacobian_v = compute_block_value(
+        Arc::new(handle.artifacts().continuous.manifold_jacobian_v.clone()),
+        numbering,
+    )?;
     let c = &handle.artifacts().continuous;
     let full_jacobian = match &c.compact_full_jacobian_v {
         Some(block) => rumoca_eval_solve::to_scalar_program_block(block)?,
         None => c.full_jacobian_v.clone(),
     };
-    let full_jacobian_plan = scalar_plan_value(&full_jacobian)?;
+    let full_jacobian_plan = scalar_plan_value(&full_jacobian, numbering)?;
     let full_jacobian = Arc::new(full_jacobian);
-    let implicit_full_jacobian_plan =
-        scalar_plan_value(&handle.artifacts().continuous.implicit_jacobian_v_scalar)?;
+    let implicit_full_jacobian_plan = scalar_plan_value(
+        &handle.artifacts().continuous.implicit_jacobian_v_scalar,
+        numbering,
+    )?;
     Ok(lazy_map(
         &[
             "mass_matrix",
@@ -1564,11 +1608,10 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
 /// (`layout`, `solve_layout`, targets) serialize eagerly (small); op-heavy
 /// sub-systems are produced lazily.
 pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
+    let numbering = handle.register_numbering();
     let initialization = minijinja::context! {
-        residual => compute_block_value(Arc::new(handle.problem().initialization.residual().clone()))?,
-        update_plan => Value::from_object(super::scalar_program_plan::ScalarProgramPlan::new(
-            Arc::new(handle.problem().initialization.update_rhs().clone()),
-        )?),
+        residual => compute_block_value(Arc::new(handle.problem().initialization.residual().clone()), numbering)?,
+        update_plan => plan_value(handle.problem().initialization.update_rhs(), numbering)?,
         ..Value::from_serialize(&handle.problem().initialization)
     };
     let continuous = continuous_value(handle.clone())?;
@@ -1636,7 +1679,10 @@ pub(super) fn nodes_value(block: Arc<solve::ComputeBlock>) -> Result<Value, Code
 
 /// The guarded assignments as one renderable plan, their outputs numbered in
 /// program order (the order `fmi.scalar_events.guarded_targets` lists).
-fn guarded_assignment_plan(discrete: &solve::DiscreteSolveSystem) -> Result<Value, CodegenError> {
+fn guarded_assignment_plan(
+    discrete: &solve::DiscreteSolveSystem,
+    numbering: RegisterNumbering,
+) -> Result<Value, CodegenError> {
     let (programs, spans) = discrete
         .guarded_assignments
         .iter()
@@ -1644,9 +1690,10 @@ fn guarded_assignment_plan(discrete: &solve::DiscreteSolveSystem) -> Result<Valu
         .unzip();
     let block = solve::ScalarProgramBlock::with_program_spans(programs, spans)
         .map_err(|error| CodegenError::template(error.to_string()))?;
-    Ok(Value::from_object(
-        super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(block))?,
-    ))
+    Ok(Value::from_object(ScalarProgramPlan::new(
+        Arc::new(block),
+        numbering,
+    )?))
 }
 
 /// Whether the algebraic refresh is made only of exact assignments that a

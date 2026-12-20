@@ -95,7 +95,10 @@ fn scalar_step(
         indices.clone(),
     )
     .map_err(|e| CodegenError::template(e.to_string()))?;
-    let plan = super::super::scalar_program_plan::ScalarProgramPlan::new(Arc::new(scalar))?;
+    let plan = super::super::scalar_program_plan::ScalarProgramPlan::new(
+        Arc::new(scalar),
+        super::super::scalar_program_plan::RegisterNumbering::Issued,
+    )?;
     Ok((
         minijinja::context! { native => false, scalar_plan => Value::from_object(plan) },
         indices,

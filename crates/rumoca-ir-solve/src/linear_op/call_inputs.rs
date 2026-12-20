@@ -32,7 +32,8 @@ pub enum PassedCallInputSource {
 /// operation it then need not emit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PassedCallInput {
-    /// Index of the call (`PureCall` or `PureCallDirectional`) in the program.
+    /// Index of the call (`PureCall`, `PureCallDirectional` or
+    /// `PureCallObservation`) in the program.
     pub call: usize,
     /// Index of the input in the call's `input_starts`.
     pub input: usize,
@@ -89,6 +90,10 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
                 site.inputs(),
                 site.has_execution_obligations(),
             ),
+            // An observation reports every assertion to its observer.
+            LinearOp::PureCallObservation {
+                input_starts, site, ..
+            } => (input_starts, site.value_site().inputs(), true),
             _ => continue,
         };
         let widths: Vec<_> = types.iter().map(|ty| ty.scalar_count() as usize).collect();

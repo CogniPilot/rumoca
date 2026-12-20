@@ -231,3 +231,57 @@ fn a_zero_tangent_of_a_directional_call_is_passed_as_zeros() {
         "{passed:?}"
     );
 }
+
+#[test]
+fn a_passed_input_and_its_load_own_no_register_when_packed() {
+    let program = [
+        parameters(0, 10),
+        parameters(3, 40),
+        LinearOp::LoadY { dst: 6, index: 0 },
+        call(&[0, 3]),
+        LinearOp::Binary {
+            dst: 23,
+            op: crate::BinaryOp::Add,
+            lhs: 20,
+            rhs: 6,
+        },
+        LinearOp::StoreOutput { src: 23 },
+    ];
+    let passed = passed_pure_call_inputs(&program);
+    assert_eq!(passed.len(), 2, "{passed:?}");
+    let issued = crate::RegisterPackingRequest::new(&program).unwrap();
+    assert_eq!(issued.issued_extent(), 24);
+    let request = crate::RegisterPackingRequest::passing(&program, &passed).unwrap();
+    // The coordinate, the call result and the sum: [6], [20, 23), [23].
+    assert_eq!(request.lifetimes().len(), 3);
+    assert_eq!(request.issued_extent(), 24);
+    let (bases, extent) = crate::workspace_ranges::fixture_first_fit(request.lifetimes());
+    assert_eq!(extent, 5);
+    let packed = request.check(&bases, extent).expect("the program narrows");
+    // Neither load nor the passed operands are relocated: no emitted
+    // operation names them.
+    assert_eq!(packed[..2], program[..2]);
+    let LinearOp::PureCall {
+        dst_start,
+        input_starts,
+        ..
+    } = &packed[3]
+    else {
+        panic!("{:?}", packed[3]);
+    };
+    assert_eq!(&input_starts[..], &[0, 3]);
+    assert!((*dst_start as usize) + 3 <= extent);
+    for op in &packed[4..] {
+        let reads = op_read_registers(op).unwrap();
+        assert!(
+            reads
+                .iter()
+                .chain(op.dst_register().as_ref())
+                .all(|&r| (r as usize) < extent)
+        );
+    }
+    // An entry that names no call input is refused.
+    let mut stray = passed.clone();
+    stray[0].input = 2;
+    assert!(crate::RegisterPackingRequest::passing(&program, &stray).is_none());
+}

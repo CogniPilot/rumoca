@@ -459,7 +459,11 @@ fn solve_template_compute_block_json(
     // nodes contain large op programs don't materialize as eager Values.
     let nodes = solve_lazy::nodes_value(block.clone())?;
     let output_count = block.len()?;
-    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone());
+    let numbering = calls.as_ref().map_or(
+        scalar_program_plan::RegisterNumbering::Issued,
+        solve_lazy::SolveRenderHandle::register_numbering,
+    );
+    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone(), numbering);
     Ok(minijinja::context! {
         nodes => nodes,
         scalar_plan => scalar_plan,
