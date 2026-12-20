@@ -39,10 +39,26 @@
         # Pin the EXACT toolchain from rust-toolchain.toml (nightly-2026-02-27 +
         # rust-src + wasm32) via fenix, so the Nix build and CI use the same
         # rustc the developers pin. The sha256 is discovered on first build.
+        rustChannelSha256 = "sha256-5twI9QsrPl0ryOZ4POGYAivSeI08jgmWnv0wVvzbjcE=";
         rustToolchain = fenix.packages.${system}.fromToolchainFile {
           file = ./rust-toolchain.toml;
-          sha256 = "sha256-5twI9QsrPl0ryOZ4POGYAivSeI08jgmWnv0wVvzbjcE=";
+          sha256 = rustChannelSha256;
         };
+        # The x86_64 macOS wheel is cross-built on the Apple Silicon runner:
+        # the binding targets CPython's stable ABI, so the build needs no
+        # x86_64 interpreter, only the x86_64-apple-darwin standard library of
+        # the same nightly.
+        wheelRustToolchain =
+          if system == "aarch64-darwin" then
+            fenix.packages.${system}.combine [
+              rustToolchain
+              (fenix.packages.${system}.targets.x86_64-apple-darwin.fromToolchainName {
+                name = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain.channel;
+                sha256 = rustChannelSha256;
+              }).rust-std
+            ]
+          else
+            rustToolchain;
 
         # Kani is deliberately isolated from the ordinary development
         # toolchain.  Its compiler must exactly match the release bundle, while
@@ -564,15 +580,24 @@
         # toolchain.  In particular, it must not inherit optional template
         # runtimes such as JAX, whose platform support is narrower than the
         # wheel matrix (currently excluding x86_64-darwin).
-        devShells.ci-python-wheel = mkDevShell [
-          pkgs.maturin
-          pkgs.python312
-          pkgs.cmake
-          # `zig` lets `maturin build --zig` cross-link the Linux wheels
-          # against an older glibc, so they carry a real manylinux platform
-          # tag that PyPI accepts instead of a bare `linux_*` tag.
-          pkgs.zig
-        ];
+        devShells.ci-python-wheel = craneLib.devShell (
+          commonDevShellArgs
+          // {
+            packages = [
+              pkgs.pkg-config
+              pkgs.maturin
+              pkgs.python312
+              pkgs.cmake
+              # `zig` lets `maturin build --zig` cross-link the Linux wheels
+              # against an older glibc, so they carry a real manylinux platform
+              # tag that PyPI accepts instead of a bare `linux_*` tag.
+              pkgs.zig
+            ];
+            shellHook = ''
+              export PATH="${wheelRustToolchain}/bin:''${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+            '';
+          }
+        );
         # WASM packaging needs the workspace build inputs plus the JavaScript
         # and optimization tools. Keep the interactive shell's Rumoca, OMC,
         # Julia, Python, and documentation closures out of this CI boundary.
