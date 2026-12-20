@@ -196,7 +196,7 @@ impl Serialize for TypedProgram {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let host_view = HOST_PRINT_VIEW.get();
         let mut fields =
-            serializer.serialize_struct("TypedProgram", if host_view { 9 } else { 13 })?;
+            serializer.serialize_struct("TypedProgram", if host_view { 10 } else { 14 })?;
         fields.serialize_field("arithmetic", &self.arithmetic)?;
         fields.serialize_field("slots", &self.slots)?;
         fields.serialize_field("register_types", &self.register_types)?;
@@ -205,6 +205,7 @@ impl Serialize for TypedProgram {
         fields.serialize_field("assigned_states", &self.assigned_states)?;
         fields.serialize_field("storage", &Derived(&self.storage))?;
         fields.serialize_field("print", &Derived(&self.print))?;
+        fields.serialize_field("may_fault", &Derived(MayFault(self)))?;
         if !host_view {
             fields.serialize_field(
                 "alias_of",
@@ -225,6 +226,19 @@ impl Serialize for TypedProgram {
         }
         fields.serialize_field("constant_tables", &Derived(ConstantTablesView(self)))?;
         fields.end()
+    }
+}
+
+/// Per operation: whether it can fault by itself
+/// ([`TypedProgram::faults_by_itself`]), so a printer prints a check for it
+/// and only for it.
+struct MayFault<'program>(&'program TypedProgram);
+
+impl Serialize for MayFault<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            (0..self.0.operations.len()).map(|operation| self.0.faults_by_itself(operation)),
+        )
     }
 }
 

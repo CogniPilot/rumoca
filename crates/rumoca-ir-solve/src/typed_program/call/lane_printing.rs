@@ -7,8 +7,8 @@ use serde::Serialize;
 
 use super::{SolvePureCallForms, SolvePureCallOwnerId, SolvePureCallTable, SpecializedFrames};
 use crate::{
-    FaultClass, SolveOperation, SolveScalarType, SolveSpannedOperation, SolveValueType,
-    SolveVisitor, TypedProgram,
+    SolveOperation, SolveScalarType, SolveSpannedOperation, SolveValueType, SolveVisitor,
+    TypedProgram,
 };
 
 /// One operation of a lane owner that can fault by itself (an operation
@@ -207,6 +207,9 @@ pub struct SolveLaneWorkspace {
 
 impl SolveLaneWorkspace {
     pub const STATUS_CELLS: usize = 3;
+    /// The fault site a lane records for a call whose argument is not an
+    /// Integer or Boolean value: no site's id, since ids count from 1.
+    pub const ARGUMENT_FAULT: u32 = u32::MAX;
 }
 
 impl SolvePureCallTable {
@@ -363,7 +366,7 @@ fn fault_sites(
                     );
                 }
             }
-            _ if matches!(program.fault_class(index), FaultClass::MayFault(_)) => {
+            _ if program.faults_by_itself(index) => {
                 sites.push(SolveLaneFaultSite {
                     key: here,
                     owner,

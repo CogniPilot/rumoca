@@ -80,6 +80,7 @@ test("GPU lane status names the first faulted call's site and equation", () => {
     typed_workspace: {binding: 6, cells_per_lane: 40},
     lane_status: {
       cell: 37,
+      argument_fault: 4294967295,
       fault_sites: ["Wing.mo:4:12"],
       rows: ["Wing.mo:9:3"],
     },

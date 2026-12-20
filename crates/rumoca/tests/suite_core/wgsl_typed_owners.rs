@@ -204,6 +204,31 @@ fn lane_status(files: &[RenderedTargetFile]) -> (Vec<String>, Vec<String>) {
     (strings("fault_sites"), strings("rows"))
 }
 
+/// Every check the shader prints returns an issued fault site: no check has
+/// an empty body, and each literal return other than success names a site
+/// the layout lists.
+fn assert_checks_return_sites(shader: &str, sites: &[String]) {
+    for empty in [") { }", ") {  }"] {
+        assert!(
+            !shader.contains(empty),
+            "an empty check `{empty}`\n{shader}"
+        );
+    }
+    for returned in shader.split("return ").skip(1) {
+        let Some(id) = returned.split_once(';').map(|(id, _)| id) else {
+            continue;
+        };
+        let Ok(id) = id.parse::<usize>() else {
+            continue;
+        };
+        assert!(
+            id == 0 || (1..=sites.len()).contains(&id),
+            "return {id} names no issued site of {}",
+            sites.len()
+        );
+    }
+}
+
 fn file<'a>(files: &'a [RenderedTargetFile], suffix: &str) -> &'a str {
     &files
         .iter()
@@ -252,6 +277,8 @@ fn typed_owners_print_as_wgsl_functions_over_a_lane_workspace() {
     let issued = format!("f32({})", f64::from(1.225_f32));
     assert!(refresh.contains(&issued), "{issued} in the refresh");
     assert!(!refresh.contains("f32(1.225)"), "no binary64 row constant");
+    let (sites, _) = lane_status(&files);
+    assert_checks_return_sites(shader, &sites);
     let layout = file(&files, "_layout.json");
     assert!(
         layout.contains("\"typed_workspace\": {\"binding\": 6, \"cells_per_lane\": "),
@@ -297,6 +324,7 @@ fn a_checked_fault_returns_its_located_site() {
         "the subscript returns its site\n{shader}"
     );
     assert!(shader.contains("fn rmc_fault(site: u32, row: u32)"));
+    assert_checks_return_sites(shader, &sites);
     assert_eq!(rows, [location(SOURCE, "y = share(n, m)")]);
 }
 
@@ -325,6 +353,7 @@ fn fault_site_ids_run_past_a_byte() {
             "site {id} returns its id"
         );
     }
+    assert_checks_return_sites(shader, &sites);
 }
 
 /// wgsl-ode issues every row in binary32, with or without functions: the

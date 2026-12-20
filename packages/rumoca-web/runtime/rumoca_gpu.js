@@ -657,17 +657,18 @@ export function gpuLaneStatus(layout) {
     if (!Array.isArray(status.fault_sites) || !Array.isArray(status.rows)) {
         throw new Error('GPU lane status needs its fault sites and refresh rows.');
     }
-    return {cell, sites: status.fault_sites, rows: status.rows};
+    if (!Number.isSafeInteger(status.argument_fault)) {
+        throw new Error('GPU lane status needs its argument-fault site.');
+    }
+    return {cell, sites: status.fault_sites, rows: status.rows, argumentFault: status.argument_fault};
 }
-
-const ARGUMENT_FAULT = 0xffffffff;
 
 // The message for the status words `[faults, site, row]`, or null when no
 // call faulted.
 export function gpuLaneFaultMessage(status, words) {
     const [faults, site, row] = words;
     if (faults === 0) return null;
-    const what = site === ARGUMENT_FAULT
+    const what = site === status.argumentFault
         ? 'a call argument is not an Integer or Boolean value'
         : `a checked operation faulted at ${status.sites[site - 1] ?? 'an unknown site'}`;
     const calls = faults === 1 ? '1 call' : `${faults} calls`;

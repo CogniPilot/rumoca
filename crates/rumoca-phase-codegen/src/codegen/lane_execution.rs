@@ -803,6 +803,7 @@ fn functions_value(table: Option<&solve::SolvePureCallTable>) -> Result<Value, C
         shapes => shapes,
         workspace => lane_workspace_value(table)?,
         fault_sites => Value::from_serialize(&fault_sites),
+        argument_fault => solve::SolveLaneWorkspace::ARGUMENT_FAULT,
         site_ids => site_ids,
     })
 }

@@ -108,14 +108,14 @@
             var lb{{ loop.index0 }}: {{ wtype(output.value_type) }};
 {%- endif %}
 {%- endfor %}
-            var status = -1;
+            var site = {{ functions.argument_fault }}u;
             if (ok) {
-                status = rmc_pure_{{ owner.id }}({{ frame }}u
+                site = bitcast<u32>(rmc_pure_{{ owner.id }}({{ frame }}u
 {%- for ty in owner.inputs %}, {% if ty.scalar_count > 1 %}{{ staging.inputs[loop.index0] }}u{% else %}la{{ loop.index0 }}{% endif %}{% endfor %}
-{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}{{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %});
+{%- for output in owner.outputs %}, {% if output.value_type.scalar_count > 1 %}{{ staging.outputs[loop.index0] }}u{% else %}&lb{{ loop.index0 }}{% endif %}{% endfor %}));
             }
-            if (status != 0) {
-                rmc_fault(bitcast<u32>(status), {{ row }}u);
+            if (site != 0u) {
+                rmc_fault(site, {{ row }}u);
             } else {
 {%- set cursor = namespace(value=op.dst) %}
 {%- for output in owner.outputs %}
@@ -292,8 +292,8 @@ fn periodic_tick() {
 @group(0) @binding({{ workspace_binding() }}) var<storage, read_write> rmc_work: array<u32>;
 {{ typed_functions(lane_functions.table, "rmc_pure_", workspace.cell_bytes, lane_functions.site_ids) }}
 // The lane's status: the number of faulted calls, then the first one's fault
-// site (1-based among the issued sites; all ones for an argument that is not
-// an Integer or Boolean value) and its refresh row.
+// site (1-based among the issued sites; {{ lane_functions.argument_fault }} for an argument that is
+// not an Integer or Boolean value) and its refresh row.
 fn rmc_fault(site: u32, row: u32) {
     if (rmc_work[{{ workspace.status }}u] == 0u) {
         rmc_work[{{ workspace.status + 1 }}u] = site;
