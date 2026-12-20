@@ -13,7 +13,7 @@
 //!   observable parentheses. Redundant `Paren` nodes are stripped to a fixpoint
 //!   on both sides before comparison (the target template re-inserts grouping
 //!   from precedence, so rendering is not injective in operand position). Run over
-//!   F1–F11 and over the `tests/validate.rs`-style canonical blocks
+//!   F1–F11 and over the `rumoca-ir-galec` `tests/integration/validate.rs`-style canonical blocks
 //!   (`minimal`, `estimator`).
 //! * **Negative parse cases (§7.3):** each malformed / non-conformant input maps
 //!   to a specific typed `GalecSyntaxError` variant carrying the stable code

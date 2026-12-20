@@ -302,7 +302,7 @@ mnemonic-prefixed codes (ER/ET/EI/EF/ED/EC). Codes are grep-discoverable and
 - [SPEC_0025](SPEC_0025_PR_REVIEW_PROCESS.md) §3 — where a PR records an
   acceptance contract that is not discharged by a test
 - Acceptance-contract exemplars:
-  `rumoca-phase-flatten/tests/function_selection_identity.rs` and
+  `rumoca-phase-flatten/tests/integration/function_selection_identity.rs` and
   `.../pipeline/function_overrides_and_dims/predefined_callables.rs` (`EF025`);
   `rumoca-phase-resolve/src/tests/partial_replaceable.rs` (`EI012`)
 - Rust compiler error index: https://doc.rust-lang.org/error_codes/

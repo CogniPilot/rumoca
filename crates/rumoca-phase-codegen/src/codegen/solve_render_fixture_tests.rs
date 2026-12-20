@@ -1,4 +1,4 @@
-//! Test fixture, the unit-test copy of `tests/support/mod.rs` (integration
+//! Test fixture, the unit-test copy of `tests/integration/support/mod.rs` (integration
 //! tests cannot reach a `cfg(test)` module, and unit tests cannot reach
 //! `tests/`). Keep the two in step.
 //!

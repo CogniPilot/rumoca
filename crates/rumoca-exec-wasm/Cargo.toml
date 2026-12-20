@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+autotests = false
 
 [features]
 precompiled-programs = ["dep:blake3", "dep:serde_json", "dep:serde", "dep:serde_bytes"]
@@ -59,3 +60,7 @@ wit-component = { version = "0.241", features = ["dummy-module"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

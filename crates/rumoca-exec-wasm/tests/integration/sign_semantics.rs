@@ -1,7 +1,7 @@
 //! Modelica sign semantics must survive CPU/WASM execution without JavaScript Math.sign.
+use crate::support;
 use rumoca_exec_wasm::compile_expression_compute_block_wasm_bytes;
 use rumoca_ir_solve::*;
-mod support;
 use support::{assert_bits, execute, scalar_reference};
 
 #[test]

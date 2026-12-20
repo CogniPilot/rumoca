@@ -38,7 +38,7 @@ struct CasesFile {
 static CASES: OnceLock<Vec<ContractCase>> = OnceLock::new();
 
 fn load_cases() -> Vec<ContractCase> {
-    let raw = include_str!("../../data/contract_cases.toml");
+    let raw = include_str!("../../../data/contract_cases.toml");
     let parsed: CasesFile = toml::from_str(raw).expect("contract_cases.toml must be valid TOML");
     parsed.cases
 }

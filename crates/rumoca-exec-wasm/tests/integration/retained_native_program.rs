@@ -1,11 +1,9 @@
 //! Retained native preparations keep their typed input storage and refuse
 //! execution on a host that has no sealed engine.
 
-mod retained_native_program {
-    pub(super) mod fixture;
-}
+mod fixture;
 
-use retained_native_program::fixture::{self, BOOLEAN, INTEGER, REAL};
+use fixture::{BOOLEAN, INTEGER, REAL};
 use rumoca_exec_wasm::CheckedNativeWasmCapacityPolicy;
 use rumoca_exec_wasm::{
     NativeTransportError, NativeTypedInputBatch, PreparedNativeStorage, PreparedNativeWasmCode,

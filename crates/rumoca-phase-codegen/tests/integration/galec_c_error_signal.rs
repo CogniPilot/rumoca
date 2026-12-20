@@ -24,7 +24,7 @@ use rumoca_ir_galec::package::CheckedAlgorithmBlock;
 use rumoca_ir_galec::signal_effect::{RepeatableSignalEffect, StatusEffect, expression_effect};
 use rumoca_phase_codegen::{render_checked_algorithm_block_template_with_artifact, templates};
 
-mod support;
+use crate::support;
 use serde_json::json;
 
 const MODEL: &str = "SignalSurface";

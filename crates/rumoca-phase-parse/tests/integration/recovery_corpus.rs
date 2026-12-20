@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn corpus_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/broken_modelica")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/integration/broken_modelica")
 }
 
 fn expected_root_class_name(path: &Path) -> &'static str {
