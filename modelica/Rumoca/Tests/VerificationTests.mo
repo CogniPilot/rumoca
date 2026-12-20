@@ -30,7 +30,7 @@ model VerificationTests
       gravity=9.81,
       inertia=[0.4, 0.02, 0.0; 0.02, 0.6, -0.01; 0.0, -0.01, 0.8],
       quaternionNormGain=0.0);
-    stateRate := RigidBody.stateDerivative(state, wrench, parameters);
+    stateRate := RigidBody.vectorField(state, wrench, parameters);
     assert(RigidBody.validParameters(parameters),
       "Valid rigid-body parameters were rejected");
     assert(abs(RigidBody.powerBalanceResidual(

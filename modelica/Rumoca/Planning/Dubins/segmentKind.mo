@@ -1,5 +1,5 @@
 within Rumoca.Planning.Dubins;
-function segmentType "Return the type of one of a path family's three segments"
+function segmentKind "Return the type of one of a path family's three segments"
   input Planning.Dubins.PathType pathType;
   input Integer segmentIndex(min=1, max=3);
   output Planning.Dubins.SegmentType kind;
@@ -21,4 +21,4 @@ algorithm
   else
     kind := if segmentIndex == 2 then SegmentType.right else SegmentType.left;
   end if;
-end segmentType;
+end segmentKind;

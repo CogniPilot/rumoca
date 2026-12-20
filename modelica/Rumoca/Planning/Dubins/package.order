@@ -4,8 +4,8 @@ Pose
 Candidate
 Path
 mod2pi
-segmentType
-candidate
+segmentKind
+evaluateFamily
 planType
 plan
 advance

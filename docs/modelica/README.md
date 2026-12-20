@@ -458,7 +458,7 @@ establish the chart-domain guard supplied by `LieGroups.Analysis`.
 
 The library keeps simulation equations and proof expressions aligned:
 
-- `RigidBody.stateDerivative` is the pure vector field used by
+- `RigidBody.vectorField` is the pure vector field used by
   `RigidBody6DOF`.
 - `RigidBody.mechanicalEnergy`, `wrenchPower`, and `powerBalanceResidual`
   expose the lossless passivity identity.
