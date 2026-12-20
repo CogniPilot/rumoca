@@ -126,13 +126,20 @@ impl<'dae> Projection<'_, 'dae> {
         }))
     }
 
-    fn constant_update_integer(
+    /// The exact Integer value of an update address. Outside functions only a
+    /// `Constant` address qualifies: a parameter's binding could be overridden
+    /// at run time. Inside a function body an address is exact exactly when
+    /// [`Self::integer`] proves it from binders, literals, constants and the
+    /// summary's own call-site integer profile, as a read's subscript is.
+    pub(super) fn constant_update_integer(
         &mut self,
         expression: dae::ExprId<'dae>,
         scalar: usize,
     ) -> Result<i64, ProjectionError> {
         let node = self.node(expression);
-        if node.variability() != dae::ExpressionVariability::Constant {
+        if node.variability() != dae::ExpressionVariability::Constant
+            && node.function_scope().is_none()
+        {
             return Err(ProjectionError::DynamicSubscript {
                 span: node.provenance().span(),
             });

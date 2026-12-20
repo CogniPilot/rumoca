@@ -93,6 +93,7 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     parameter_fragments: parameter_fragments::reuse::Cache,
     parameter_eligibility: parameter_fragments::SharedEligibility,
     zero_coefficients: zero_coefficients::ZeroCoefficients<'dae>,
+    selected_writes: indexed_write_fold::SelectedWrites<'dae>,
     marker: std::marker::PhantomData<&'dae ()>,
     #[cfg(test)]
     uncached_whole_visits: bool,
@@ -108,6 +109,8 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     indexed_write_folds: usize,
     #[cfg(test)]
     dynamic_write_replays: usize,
+    #[cfg(test)]
+    selected_write_folds: usize,
     #[cfg(test)]
     uncached_parameter_fragments: bool,
     #[cfg(test)]
@@ -771,7 +774,10 @@ impl<'dae> Projection<'_, 'dae> {
         if self.project_indexed_write_fold(node)? {
             return Ok(());
         }
-        if self.project_literal_update_sweep(node)? || self.project_dynamic_indexed_write(node)? {
+        if self.project_literal_update_sweep(node)?
+            || self.project_selected_writes(node)?
+            || self.project_dynamic_indexed_write(node)?
+        {
             return Ok(());
         }
         let domain = self.view.function_fold(node.fold).unwrap().domain();
@@ -783,7 +789,7 @@ impl<'dae> Projection<'_, 'dae> {
     fn project_fold_points(
         &mut self,
         domain: dae::DomainId<'dae>,
-        mut point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
+        point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
     ) -> Result<(), ProjectionError> {
         let points = self
             .view
@@ -792,6 +798,18 @@ impl<'dae> Projection<'_, 'dae> {
             .structured()
             .index_tuples()
             .expect("checked fold domain remains representable");
+        self.walk_fold_points(domain, points, point)
+    }
+
+    /// Project `point` at each of `points` of `domain`, in order. The first
+    /// must be the domain's first point, so a first pass that reads no binder
+    /// ends the walk as it does for the whole domain.
+    fn walk_fold_points(
+        &mut self,
+        domain: dae::DomainId<'dae>,
+        points: impl IntoIterator<Item = Vec<i64>>,
+        mut point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
+    ) -> Result<(), ProjectionError> {
         let reads = self.binder_reads.len();
         for (pass, indices) in points.into_iter().enumerate() {
             #[cfg(test)]

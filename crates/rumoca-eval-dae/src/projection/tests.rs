@@ -16,6 +16,7 @@ mod point_invariant_folds;
 mod profiled_folds;
 mod query;
 mod record_comprehension;
+mod selected_writes;
 pub(super) mod shape_only_size;
 mod shared_dag;
 mod whole_visit;
