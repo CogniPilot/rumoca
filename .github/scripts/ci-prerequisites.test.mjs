@@ -114,7 +114,9 @@ test('recovered DNS setup does not emit a failure marker', () => {
 
 test('the macOS/Windows clippy step runs after setup-python with its interpreter bound', () => {
   const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
-  const job = workflow.slice(workflow.indexOf('    name: Test (${{ matrix.os }})'));
+  const start = workflow.indexOf('\n  test:\n');
+  assert.ok(start >= 0, 'ci.yml has a test job');
+  const job = workflow.slice(start);
   const python = job.indexOf('        id: python\n        uses: actions/setup-python@');
   const clippy = job.indexOf('      - name: Clippy with warnings denied (macOS and Windows)');
   assert.ok(python > 0, 'the test job sets up Python with id python');

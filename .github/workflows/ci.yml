@@ -503,12 +503,20 @@ jobs:
 
   test:
     if: github.event.action != 'closed'
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}${{ matrix.part == 'lint' && ', clippy and binaries' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        # macOS and Windows build the workspace three ways: clippy, the test
+        # build and the binaries. Clippy and the binaries run beside the tests
+        # in their own job, so the test job holds only the test build. Linux
+        # runs clippy in Lint and keeps its short binary build here.
+        part: [test, lint]
+        exclude:
+          - os: ubuntu-24.04
+            part: lint
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -704,7 +712,7 @@ jobs:
       # the Python binding, so PyO3 gets this job's interpreter, not the Linux
       # default in .cargo/config.toml.
       - name: Clippy with warnings denied (macOS and Windows)
-        if: runner.os != 'Linux'
+        if: matrix.part == 'lint'
         shell: bash
         env:
           PYO3_PYTHON: ${{ steps.python.outputs.python-path }}
@@ -794,12 +802,12 @@ jobs:
           retention-days: 7
 
       - name: Run workspace tests
-        if: runner.os == 'macOS' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'macOS' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: bash .github/scripts/run-workspace-tests.sh cargo xtask verify workspace
 
       - name: Run workspace tests (Windows unlocked launcher)
-        if: runner.os == 'Windows' && !cancelled() && steps.test-prerequisites.outcome == 'success'
+        if: runner.os == 'Windows' && matrix.part == 'test' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -816,6 +824,7 @@ jobs:
           bash .github/scripts/run-workspace-tests.sh "$launcher_dir/xtask.exe" verify workspace
 
       - name: Build all binaries
+        if: runner.os == 'Linux' || matrix.part == 'lint'
         run: cargo xtask verify binaries
 
       # The embedded comparison pin: one small fixture, the same equations as
@@ -3744,9 +3753,14 @@ jobs:
             target: aarch64-unknown-linux-gnu
             nix_system: aarch64-linux
             name: linux-aarch64-gnu
+          # Cross-built natively on the Apple Silicon runner (the wheel is
+          # abi3, so the build needs no x86_64 interpreter); only the smoke
+          # test runs x86_64, through Rosetta.
           - os: macos-15
             target: x86_64-apple-darwin
-            nix_system: x86_64-darwin
+            nix_system: aarch64-darwin
+            smoke_python_system: x86_64-darwin
+            wheel_platform: macosx_*_x86_64
             name: macos-x86_64
           - os: macos-15
             target: aarch64-apple-darwin
@@ -3787,11 +3801,11 @@ jobs:
           echo "== disk after cleanup =="
           df -h . / /tmp || true
 
-      - name: Ensure Rosetta for the x86_64 wheel on Apple Silicon
+      - name: Ensure Rosetta for the x86_64 wheel's smoke test on Apple Silicon
         # GitHub no longer offers Intel macOS runners with a supported Nix
-        # installer, so the x86_64-darwin wheel builds on an Apple Silicon
-        # runner through Rosetta with Nix's x86_64-darwin platform enabled.
-        if: matrix.nix_system == 'x86_64-darwin'
+        # installer, so the x86_64 wheel's smoke test runs an x86_64 CPython
+        # through Rosetta with Nix's x86_64-darwin platform enabled.
+        if: matrix.smoke_python_system == 'x86_64-darwin'
         run: softwareupdate --install-rosetta --agree-to-license
 
       - name: Install Nix
@@ -3799,7 +3813,7 @@ jobs:
         uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
-          extra-conf: ${{ matrix.nix_system == 'x86_64-darwin' && 'extra-platforms = x86_64-darwin' || '' }}
+          extra-conf: ${{ matrix.smoke_python_system == 'x86_64-darwin' && 'extra-platforms = x86_64-darwin' || '' }}
 
       - name: GitHub Actions Nix cache
         if: runner.os != 'Windows'
@@ -3893,10 +3907,26 @@ jobs:
         run: |
           nix develop ".#devShells.${{ matrix.nix_system }}.ci-python-wheel" --command bash -c '
             set -euo pipefail
-            python -m venv target/python-wheel-smoke-venv
+            # A cross-built wheel installs into a CPython of its own platform,
+            # from the pinned nixpkgs; xtask still builds natively.
+            smoke_python=python
+            if [[ -n "${{ matrix.smoke_python_system }}" ]]; then
+              smoke_python="$(nix build --no-link --print-out-paths --inputs-from . \
+                "nixpkgs#legacyPackages.${{ matrix.smoke_python_system }}.python312")/bin/python3"
+            fi
+            "$smoke_python" -m venv target/python-wheel-smoke-venv
             . target/python-wheel-smoke-venv/bin/activate
             python -m pip install --upgrade pip
             WHEEL=$(ls dist/*.whl | head -1)
+            if [[ -n "${{ matrix.wheel_platform }}" ]]; then
+              case "$(basename "$WHEEL")" in
+                *-${{ matrix.wheel_platform }}.whl) ;;
+                *) echo "wheel $WHEEL is not tagged ${{ matrix.wheel_platform }}" >&2; exit 1 ;;
+              esac
+              machine="$(python -c "import platform; print(platform.machine())")"
+              [[ "$machine" == "${{ matrix.wheel_platform }}" || "${{ matrix.wheel_platform }}" == *"_$machine" ]] \
+                || { echo "smoke CPython runs $machine, not the wheel platform" >&2; exit 1; }
+            fi
             python -m pip install --force-reinstall "${WHEEL}[notebook,data]"
             # The existing supported Linux wheel lane must exercise both live
             # exports. JAX is unavailable on some wheel-matrix platforms.
