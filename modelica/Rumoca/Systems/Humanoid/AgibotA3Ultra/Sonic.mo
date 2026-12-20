@@ -4,6 +4,8 @@
 // https://github.com/AgibotTech/sonic_for_a3/tree/0311d712e3d6febbafd58dcb8b09417e4b2a3bb1
 within Rumoca.Systems.Humanoid.AgibotA3Ultra;
 package Sonic "SONIC A3-fast observation and action interface"
+  import Quat = Rumoca.LieGroups.SO3.Quat;
+
   function historyStep "Append one proprioceptive sample; seed all ten slots on reset"
     input Real previous[10,93];
     input Boolean reset;
@@ -58,4 +60,48 @@ package Sonic "SONIC A3-fast observation and action interface"
       target[i]:=standingPosition[i]+actionScale[i]*max(-20,min(20,action[trainingIndex[i]]));
     end for;
   end positionTarget;
+
+  model ObservationStep "Assemble the input to one policy evaluation"
+    input Real history[10,93]=zeros(10,93);
+    input Real reset=1 "One to seed the history, zero to advance";
+    input Real rootQuat[4]={1,0,0,0};
+    input Real angularVelocity[3]=zeros(3);
+    input Real jointPosition[29]=zeros(29);
+    input Real jointVelocity[29]=zeros(29);
+    input Real lastAction[29]=zeros(29);
+    input Real referencePosition[10,29]=zeros(10,29) "Future joint angles in training order";
+    input Real referenceVelocity[10,29]=zeros(10,29) "Future joint speeds in training order";
+    input Real referenceQuat[10,4]={{1,0,0,0} for i in 1:10};
+    input Real yawOffset=0;
+    output Real nextHistory[10,93];
+    output Real observation[1570];
+  protected
+    constant Real standing[29]=
+      {0,0,0,.3,.12,0,.8,0,0,0,.3,-.12,0,.8,0,0,0,
+        -.1311,.0056,-.0348,.2468,-.1204,-.0078,-.1311,-.0056,.0348,.2468,-.1204,.0078};
+    constant Integer toTraining[29]=
+      {18,24,1,19,25,2,20,26,3,21,27,4,11,22,28,5,12,23,29,6,13,7,14,8,15,9,16,10,17};
+    Real invRoot[4];
+    Real referenceYaw[4];
+    Real referenceRotation[10,3,3];
+    Real reference[640];
+  equation
+    invRoot=Quat.inverse(rootQuat);
+    referenceYaw={cos(yawOffset/2),0,0,sin(yawOffset/2)};
+    nextHistory=historyStep(history,noEvent(reset>0.5),Quat.rotate(invRoot,{0,0,-1}),
+      angularVelocity,jointPosition,jointVelocity,standing,lastAction,toTraining);
+    for i in 1:10 loop
+      referenceRotation[i,:,:]=Quat.to_DCM(Quat.product(invRoot,Quat.product(referenceYaw,referenceQuat[i,:])));
+      for j in 1:29 loop
+        reference[29*(i-1)+j]=referencePosition[i,j];
+        reference[290+29*(i-1)+j]=referenceVelocity[i,j];
+      end for;
+      for j in 1:3 loop
+        for k in 1:2 loop
+          reference[580+6*(i-1)+2*(j-1)+k]=referenceRotation[i,j,k];
+        end for;
+      end for;
+    end for;
+    observation=Sonic.observation(reference,nextHistory);
+  end ObservationStep;
 end Sonic;

@@ -80,6 +80,19 @@ export function attachLinkVisual(THREE, body, geometry, material, visual) {
   return mesh;
 }
 
+export function attachInteractionViews(THREE, bodies, views) {
+  return new Map(views.map(view => {
+    const anchor = new THREE.Object3D();
+    anchor.position.fromArray(view.position);
+    if (view.kind === 'mounted') {
+      const [w,x,y,z] = view.quaternion;
+      anchor.quaternion.set(x,y,z,w);
+    }
+    bodies[view.body-1].add(anchor);
+    return [view.id,{...view,anchor}];
+  }));
+}
+
 // Ocean already uses ENU as its three.js scene frame. The Modelica pose is
 // [east, north, up, w, x, y, z], with scalar-first orientation.
 export function drawEnuLinkPoses(bodies, prior, following, fraction, target) {

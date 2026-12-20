@@ -73,6 +73,7 @@ MicFusionCameraTests
 ClockedCameraTests
 ExposureClockTests
 NeuralTests
+SonicNetworkTests
 GroundVehicleTests
 All
 AidingQueueTests

@@ -1,3 +1,5 @@
+import {validateInteraction} from './model-interaction.mjs';
+
 // The browser adapter and other renderers receive the same ENU link rows.
 export const sceneFormat = 'rumoca.render.scene.v1';
 export const traceFormat = 'rumoca.render.trace.v1';
@@ -37,6 +39,7 @@ export function validateScene(scene) {
       throw new Error('Invalid render scene mesh binding');
     }
   }
+  if (scene.interaction !== undefined) validateInteraction(scene.interaction,bodyNames.length);
   if (scene.physics !== undefined) {
     const {links, spheres, colliders, spatialInertia} = scene.physics ?? {};
     if (!Array.isArray(links) || links.length !== bodyNames.length || links.some((link, i) =>

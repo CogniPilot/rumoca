@@ -8,6 +8,10 @@ Rumoca's renderer should turn the same model and world into interactive views, c
 
 The backend exposes its available outputs and formats explicitly. Scene snapshots can serve multiple cameras or batched environments. Share immutable geometry and textures across them, and keep display presentation and diagnostic overlays outside the sensor images used for learning.
 
+An entity can also publish views and command descriptors. A view references a body and an attachment in that body's coordinates. An orbit view supplies a point to orbit, and a mounted view supplies a pose and field of view. The viewport applies these definitions to the same body transforms used for rendering. Simulation cameras can reuse a mount with their own intrinsics and sampling clock.
+
+The input system maps keyboards, gamepads, or on-screen controls to command intents on the selected entity. The entity defines the available commands and their semantics. Where numerical setpoints enter a Modelica model, the bridge targets its `CommandedSlot` and preserves its units, bounds, and update rate. An action such as starting a walking motion uses the same intent whether triggered by a key or a controller. The AgiBot scene uses this contract for its orbit, stereo camera mount, and walking commands.
+
 ## Lessons from rendering systems
 
 | Workload | Evidence | Implication for Rumoca |

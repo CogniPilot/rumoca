@@ -234,11 +234,25 @@ def visual_manifest(model, digest):
                 scale=vector(mesh,"scale",3,[1,1,1]).tolist(),
                 color=vector(geom,"rgba",4,[0.5,0.5,0.5,1]).tolist(),
             ))
+    views = [dict(id="agibot", label="AgiBot orbit", kind="orbit", body=1, position=[0, 0, -0.12])]
+    for part in visuals:
+        if part["mesh"].endswith("/ultra_head_stereo_camera_Link.STL"):
+            w, x, y, z = part["quaternion"]
+            forward = np.array([1-2*(y*y+z*z), 2*(x*y+w*z), 2*(x*z-w*y)])
+            views.append(dict(id="agibot-fpv", label="AgiBot FPV", kind="mounted", body=part["body"],
+                              position=(np.asarray(part["position"]) + 0.045*forward).tolist(),
+                              quaternion=part["quaternion"], fieldOfView=72))
+            break
+    commands = [dict(id=command, label=label, intent=intent) for command, label, intent in [
+        ("forward", "Walk forward", "forward"), ("backward", "Walk backward", "backward"),
+        ("left", "Turn left", "turnLeft"), ("right", "Turn right", "turnRight"),
+    ]]
     return dict(
         mjcfSha256=digest,
         license="MulanPSL-2.0",
         bodyNames=[body.attrib["name"] for body in bodies],
         visuals=visuals,
+        interaction=dict(views=views, commands=commands),
         physics=dict(
             spatialInertia=np.array([spatial_inertia(body) for body in bodies]).ravel().tolist(),
             links=[dict(parent=parent, center=vector(body.find("inertial"), "pos", 3, [0, 0, 0]).tolist(),

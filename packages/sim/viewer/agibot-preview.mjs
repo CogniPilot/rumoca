@@ -1,4 +1,4 @@
-import {addMultibodyToScene, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses, setMultibodyCollisionPrimitives, setMultibodySpatialInertia} from './threejs_renderer/multibody.mjs';
+import {addMultibodyToScene, attachInteractionViews, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses, setMultibodyCollisionPrimitives, setMultibodySpatialInertia} from './threejs_renderer/multibody.mjs';
 import {validateScene, validateTrace, validateCollisionPrimitives} from './render-contract.mjs';
 import {agibotServoMotion} from './agibot-audio.mjs';
 
@@ -139,16 +139,8 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
   const {group, bodies} = createMultibodyRig(THREE, 'AGIBOT A3 Ultra', manifest.bodyNames, manifest.physics);
   group.position.set(site[0], site[1], site[2]);
   group.rotation.z = heading;
-  let eye;
-  const stereo = manifest.visuals.find(({mesh}) => /\/ultra_head_stereo_camera_Link\.STL$/i.test(mesh));
-  if (stereo) {
-    eye = new THREE.Object3D();
-    eye.position.fromArray(stereo.position);
-    const [w, x, y, z] = stereo.quaternion;
-    eye.quaternion.set(x, y, z, w).normalize();
-    eye.translateX(.045);
-    bodies[stereo.body - 1].add(eye);
-  }
+  const views = attachInteractionViews(THREE,bodies,manifest.interaction?.views ?? []);
+  const commands = manifest.interaction?.commands ?? [];
   const geometry = new Map();
   const materials = new Map();
   const getMesh = path => {
@@ -185,7 +177,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     });
     const servoMotion = agibotServoMotion(THREE, bodies);
     const controller = startWalking(THREE, group, bodies, signal, report, supportPlanes(site, heading, heightAt), servoMotion);
-    return {...controller, group, eye, servoMotion, source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
+    return {...controller, group, views, commands, servoMotion, source: 'Starting AgiBot SONIC walking policy'};
   }
   const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);
   const frames = poses.map(frame => Float32Array.from(frame));
@@ -212,5 +204,5 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     drawEnuLinkPoses(bodies, prior, following, blend, target);
   }
   draw(0);
-  return {draw, group, source, eye, root: bodies[0]};
+  return {draw, group, source, views, commands};
 }

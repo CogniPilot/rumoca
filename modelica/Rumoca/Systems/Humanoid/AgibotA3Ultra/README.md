@@ -48,14 +48,18 @@ With the pinned Ocean inputs on disk, run
 the URL printed by the server. Place the vendor checkout at `PREVIEW_DATA/vendor`.
 Add `agibotWristCameras=1` to the URL to show the vendor's optional hand-camera meshes.
 
-**AgiBot A3 Ultra** in the local spawn picker opens the Modelica pose trace on
-the island boardwalk. The camera picker offers an orbit around the robot and a
-view from its stereo camera. The physics view reads body frames, hinge axes,
+**AgiBot A3 Ultra** in the local spawn picker opens on the island boardwalk.
+Without a policy runner, it plays the Modelica pose trace. A compatible
+`--agibot-runner` can attach a live simulation to the preview server. W and S
+request walking and A and D request turns. V cycles the orbit and stereo camera
+views declared by the entity. The physics view reads body frames, hinge axes,
 collision geometry, and spatial inertia from the scene manifest.
 
-`Sonic.mo` defines the Modelica observation history and action-to-position
-mapping for the released policy. Live walking also requires the motion reference,
-policy inference, and their closed-loop connection to the plant.
+`Sonic.mo` defines the observation history, motion-reference encoding, and
+action-to-position mapping. `SonicNetwork.mo` defines the released 089 encoder,
+finite scalar quantizer, and decoder. The tensors are supplied by the released
+checkpoint. The kinematics component computes the link transforms needed by a
+terrain sampler without evaluating the plant's mass matrix or contact solve.
 
 ## SONIC 089 physics reference
 

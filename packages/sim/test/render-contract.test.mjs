@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {sceneFormat, traceFormat, validateScene, validateTrace, validateCollisionPrimitives} from '../viewer/render-contract.mjs';
+import {commandForKey} from '../viewer/model-interaction.mjs';
 
 const scene = {format:sceneFormat, frame:'ENU', bodyNames:['root', 'arm'], visuals:[{
   body:2, mesh:'meshes/arm.STL', position:[0, 0, 0], quaternion:[1, 0, 0, 0],
@@ -42,4 +43,16 @@ test('capsules, boxes, and indexed meshes belong to the declared links', () => {
   assert.throws(() => validateCollisionPrimitives([{...capsule, body: 3}], 2), /collision primitives/);
   assert.throws(() => validateCollisionPrimitives([{...box, points: capsule.points}], 2), /collision primitives/);
   assert.throws(() => validateCollisionPrimitives([{...mesh, faces:[[0,1,2]]}], 2), /collision primitives/);
+});
+
+test('camera mounts and command intents are independent of mesh assets', () => {
+  const mounted={id:'eye',label:'Eye',kind:'mounted',body:2,position:[.03,0,0],quaternion:[1,0,0,0],fieldOfView:72};
+  const commands=[{id:'ahead',label:'Walk ahead',intent:'forward'}];
+  const interaction={views:[mounted],commands};
+  assert.equal(validateScene({...scene,visuals:[],interaction}).interaction,interaction);
+  assert.equal(commandForKey(commands,'KeyW').id,'ahead');
+  assert.equal(commandForKey(commands,'ArrowUp').id,'ahead');
+  assert.equal(commandForKey(commands,'KeyS'),undefined);
+  assert.throws(()=>validateScene({...scene,interaction:{...interaction,views:[{...mounted,body:3}]}}),/camera view/);
+  assert.throws(()=>validateScene({...scene,interaction:{...interaction,commands:[...commands,...commands]}}),/interaction table/);
 });
