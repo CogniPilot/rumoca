@@ -5,6 +5,7 @@ mod domain_context;
 mod error;
 mod fold_graph;
 mod fold_nodes;
+mod fold_points;
 mod function_conditionals;
 mod indexed_write_fold;
 mod integer;
@@ -784,84 +785,6 @@ impl<'dae> Projection<'_, 'dae> {
         self.project_fold_points(domain, |projection| {
             projection.projected_value(node.update, node.field.as_ref(), node.scalar)
         })
-    }
-
-    fn project_fold_points(
-        &mut self,
-        domain: dae::DomainId<'dae>,
-        point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
-    ) -> Result<(), ProjectionError> {
-        let points = self
-            .view
-            .domain(domain)
-            .unwrap()
-            .structured()
-            .index_tuples()
-            .expect("checked fold domain remains representable");
-        self.walk_fold_points(domain, points, point)
-    }
-
-    /// Project `point` at each of `points` of `domain`, in order. The first
-    /// must be the domain's first point, so a first pass that reads no binder
-    /// ends the walk as it does for the whole domain.
-    fn walk_fold_points(
-        &mut self,
-        domain: dae::DomainId<'dae>,
-        points: impl IntoIterator<Item = Vec<i64>>,
-        mut point: impl FnMut(&mut Self) -> Result<(), ProjectionError>,
-    ) -> Result<(), ProjectionError> {
-        let reads = self.binder_reads.len();
-        for (pass, indices) in points.into_iter().enumerate() {
-            #[cfg(test)]
-            {
-                self.cache.fold_point_walks += 1;
-            }
-            self.domain_contexts.push(domain, indices);
-            let projected = point(self);
-            self.domain_contexts.pop();
-            projected?;
-            // A pass reaches its point only through a binder value of this
-            // fold's domain or one nested in it. A first pass that read none
-            // projected exactly what every later pass would: the same
-            // coordinates, parameter dependencies and fold edges, which a
-            // summary records once each in first-occurrence order. A `while`
-            // loop compacted to `for w in 1:B loop if c then S end if` is such
-            // a fold whenever its body never reads `w`.
-            if pass == 0 && !self.read_binder_within(reads, domain) {
-                break;
-            }
-        }
-        self.forget_binder_reads_within(reads, domain);
-        Ok(())
-    }
-
-    /// Whether a binder value read since `reads` belongs to `domain` or a
-    /// domain nested in it.
-    fn read_binder_within(&self, reads: usize, domain: dae::DomainId<'dae>) -> bool {
-        self.binder_reads[reads..].iter().any(|&read| {
-            read == ALL_DOMAINS
-                || self
-                    .view
-                    .domain_id(read as usize)
-                    .is_some_and(|read| self.domain_is_within(read, domain))
-        })
-    }
-
-    /// Drop the reads of `domain` and its nested domains made since `reads`:
-    /// enclosing folds are told apart by their own domains, so only the other
-    /// reads still bear on them (once each).
-    fn forget_binder_reads_within(&mut self, reads: usize, domain: dae::DomainId<'dae>) {
-        let mut kept = self.binder_reads.split_off(reads);
-        kept.retain(|&read| {
-            read == ALL_DOMAINS
-                || !self
-                    .view
-                    .domain_id(read as usize)
-                    .is_some_and(|read| self.domain_is_within(read, domain))
-        });
-        kept.sort_unstable();
-        kept.dedup();
-        self.binder_reads.extend(kept);
     }
 
     /// Project either one scalar of a value or one scalar of a record field.
