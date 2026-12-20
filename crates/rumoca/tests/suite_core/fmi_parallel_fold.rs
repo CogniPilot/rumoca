@@ -1,7 +1,9 @@
 //! A function loop whose passes Solve proves independent, and whose work pays
 //! for a fork, prints as an OpenMP loop in the FMI 3 C. The fold within each
 //! pass stays sequential. Built with and without OpenMP, at one, two and four
-//! threads, the unit returns the same bits.
+//! threads, the unit returns the same bits. The Rust row: the rust-ode module,
+//! on a host run in order and on Rayon at 1, 8 and 15 threads, returns the
+//! unit's statuses and bits for the same calls.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -165,13 +167,95 @@ fn run(binary: &Path, threads: Option<usize>) -> String {
     String::from_utf8(output.stdout).expect("hexadecimal bits")
 }
 
+/// The Rust row: render `model` to rust-ode, check that `forks` folds fork
+/// and that every other fold Solve forks states why it runs in order, then
+/// make the driver's three calls on the host (its `calls` mode), in order
+/// and on Rayon at 1, 8 and 15 threads. Each gives `expected`, the unit's
+/// output.
+fn rust_row(compiled: &rumoca::CompilationResult, model: &str, forks: usize, expected: &str) {
+    let files = rumoca::render_target_files(compiled, model, "rust-ode", None)
+        .unwrap_or_else(|error| panic!("render {model} to rust-ode: {error:#}"));
+    let module = &files
+        .iter()
+        .find(|file| file.path.ends_with(".rs"))
+        .expect("a rust-ode module")
+        .content;
+    // A fold prints once in each refresh that runs it.
+    let forked: std::collections::BTreeSet<&str> = module
+        .lines()
+        .filter(|line| line.contains("passes as one fork"))
+        .collect();
+    assert_eq!(forked.len(), forks, "{model} rust-ode forks: {forked:?}");
+    assert!(
+        module
+            .lines()
+            .filter(|line| line.contains("Solve forks this fold"))
+            .all(|line| line.contains("runs in order here: ")),
+        "{model}: a fold that runs in order states why"
+    );
+    let work = tempfile::tempdir().expect("a host directory");
+    let host = work.path();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-ode-rayon-host");
+    std::fs::create_dir_all(host.join("src")).expect("create the host sources");
+    for file in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+        std::fs::copy(fixture.join(file), host.join(file)).expect("copy the host");
+    }
+    std::fs::write(host.join("src/generated.rs"), module).expect("write the module");
+    // One target directory per model: the tests run at once, and each host
+    // builds the same binary from its own module.
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|root| Path::new(&root).join(format!("rumoca-rust-ode-rayon-host-{model}")))
+        .unwrap_or_else(|| host.join("target"));
+    let calls = |features: &[&str], threads: &str| {
+        let output = Command::new("cargo")
+            .args(["run", "--quiet", "--locked", "--manifest-path"])
+            .arg(host.join("Cargo.toml"))
+            .args(features)
+            .args([
+                "--",
+                "calls",
+                "u",
+                "total,first,last",
+                "1.25",
+                "1.75",
+                "2.25",
+            ])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("RUSTFLAGS", "-Dwarnings")
+            .env("RAYON_NUM_THREADS", threads)
+            .output()
+            .expect("start cargo");
+        assert!(
+            output.status.success(),
+            "{model}: the rust-ode host failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("hexadecimal bits")
+    };
+    assert_eq!(calls(&[], "1"), expected, "{model}, rust-ode in order");
+    for threads in ["1", "8", "15"] {
+        assert_eq!(
+            calls(&["--features", "rayon"], threads),
+            expected,
+            "{model}, rust-ode on {threads} Rayon threads"
+        );
+    }
+}
+
 /// Render `model` of `source` to FMI 3, check the folds that fork, and check
 /// that the unit returns the same statuses and bits serial and at one, two and
-/// four OpenMP threads. `statuses` are the three calls' FMI statuses. Returns
-/// the rendered pure functions.
-fn forks_with_the_same_bits(source: &str, model: &str, forks: usize, statuses: [i32; 3]) -> String {
+/// four OpenMP threads. `statuses` are the three calls' FMI statuses. Then the
+/// Rust row: rust-ode forks `rust_forks` folds and gives the same output.
+/// Returns the rendered pure functions.
+fn forks_with_the_same_bits(
+    source: &str,
+    model: &str,
+    [forks, rust_forks]: [usize; 2],
+    statuses: [i32; 3],
+) -> String {
     let compiled = rumoca::Compiler::new()
         .model(model)
+        .numerics(true)
         .compile_str(source, &format!("{model}.mo"))
         .unwrap_or_else(|error| panic!("compile {model}: {error:#}"));
     let files = rumoca::render_target_files(&compiled, model, "fmi3", None)
@@ -215,13 +299,14 @@ fn forks_with_the_same_bits(source: &str, model: &str, forks: usize, statuses: [
             "{model}, {threads} threads"
         );
     }
+    rust_row(&compiled, model, rust_forks, &serial);
     functions
 }
 
 #[test]
 fn independent_row_passes_fork_and_return_the_same_bits() {
     // The row fold forks; the column fold within each row pass does not.
-    let functions = forks_with_the_same_bits(SOURCE, "ParallelRows", 1, [0; 3]);
+    let functions = forks_with_the_same_bits(SOURCE, "ParallelRows", [1, 1], [0; 3]);
     assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
 }
 
@@ -285,7 +370,7 @@ end GuardedRows;
 
 #[test]
 fn a_row_fold_under_an_invariant_guard_tests_it_once_and_forks() {
-    let functions = forks_with_the_same_bits(GUARDED, "GuardedRows", 1, [0; 3]);
+    let functions = forks_with_the_same_bits(GUARDED, "GuardedRows", [1, 0], [0; 3]);
     // The guard is tested once, before the forked passes.
     let fork = functions
         .find("RMC_PARALLEL_FOR(pass_fork)")
@@ -356,7 +441,7 @@ end FaultingRows;
 #[test]
 fn a_failing_forked_pass_fails_the_call_as_the_sequential_loop_does() {
     // fmi3Error (3) for the two overrunning calls, at every thread count.
-    forks_with_the_same_bits(FAULTING, "FaultingRows", 1, [0, 3, 3]);
+    forks_with_the_same_bits(FAULTING, "FaultingRows", [1, 1], [0, 3, 3]);
 }
 
 /// Gaussian elimination with partial pivoting. Every pass of the `lower` loop
@@ -365,17 +450,17 @@ fn a_failing_forked_pass_fails_the_call_as_the_sequential_loop_does() {
 const ELIMINATION: &str = r#"
 model PivotedElimination
   function eliminate
-    input Real a[128, 128];
-    output Real s[128, 128];
+    input Real a[256, 256];
+    output Real s[256, 256];
   protected
-    Real swapRow[128];
+    Real swapRow[256];
     Real scale;
     Integer pivot;
   algorithm
     s := a;
-    for column in 1:128 loop
+    for column in 1:256 loop
       pivot := column;
-      for candidate in 1:128 loop
+      for candidate in 1:256 loop
         if candidate > column and abs(s[candidate, column]) > abs(s[pivot, column]) then
           pivot := candidate;
         end if;
@@ -385,7 +470,7 @@ model PivotedElimination
         s[column, :] := s[pivot, :];
         s[pivot, :] := swapRow;
       end if;
-      for lower in 1:128 loop
+      for lower in 1:256 loop
         if lower > column then
           scale := s[lower, column] / s[column, column];
           s[lower, :] := s[lower, :] - scale * s[column, :];
@@ -400,12 +485,12 @@ model PivotedElimination
     output Real first;
     output Real last;
   protected
-    Real s[128, 128];
+    Real s[256, 256];
   algorithm
-    s := eliminate({{sin(u * i + j) + (if i == j then 2 else 0) for j in 1:128} for i in 1:128});
+    s := eliminate({{sin(u * i + j) + (if i == j then 2 else 0) for j in 1:256} for i in 1:256});
     total := sum(s);
     first := s[1, 2];
-    last := s[128, 128];
+    last := s[256, 256];
   end summary;
 
   input Real u = 1;
@@ -419,6 +504,44 @@ end PivotedElimination;
 
 #[test]
 fn elimination_below_the_pivot_row_forks_and_returns_the_same_bits() {
-    let functions = forks_with_the_same_bits(ELIMINATION, "PivotedElimination", 1, [0; 3]);
+    let functions = forks_with_the_same_bits(ELIMINATION, "PivotedElimination", [1, 1], [0; 3]);
     assert!(functions.contains("RMC_PARALLEL_FOR(pass_fork)"));
+}
+
+/// `Rumoca.LinearAlgebra.solve` on twelve tiles of 32. Each pass of the
+/// trailing update runs a fold over its row of tiles, updating each tile in
+/// place by one window product. FMI forks that and the panel's elimination;
+/// rust-ode forks the trailing update, its passes sharing the matrix's cells
+/// with the fold each runs.
+const TILED: &str = r#"
+model TiledSolve
+  function summary
+    input Real u;
+    output Real total;
+    output Real first;
+    output Real last;
+  protected
+    Real s[384, 1];
+    Boolean accepted;
+  algorithm
+    (s, accepted) := Rumoca.LinearAlgebra.solve(
+      {{u * sin(i * j) + (if i == j then 384 else 0) for j in 1:384} for i in 1:384},
+      {{1.0} for i in 1:384});
+    total := sum(s);
+    first := s[1, 1];
+    last := s[384, 1];
+  end summary;
+
+  input Real u = 1;
+  Real total;
+  Real first;
+  Real last;
+equation
+  (total, first, last) = summary(u);
+end TiledSolve;
+"#;
+
+#[test]
+fn a_tiled_lu_forks_its_trailing_update_and_returns_the_same_bits() {
+    forks_with_the_same_bits(TILED, "TiledSolve", [2, 1], [0; 3]);
 }

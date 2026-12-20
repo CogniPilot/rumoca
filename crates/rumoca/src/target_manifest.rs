@@ -1185,6 +1185,7 @@ fn resolve_manifest_renderer(
                 .try_c()
                 .context("Project checked FMI component for a storage-backed target")?
                 .with_target_profile(manifest.specialization.as_ref())
+                .with_host_forks(manifest.host_forks)
                 .with_fixed_co_simulation_step(manifest.fmi_fixed_step)
                 .with_co_simulation_accuracy(
                     manifest.fmi_co_simulation_accuracy.unwrap_or_default(),

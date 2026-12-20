@@ -5,6 +5,7 @@ mod call;
 mod compact_placement;
 mod demand;
 mod entry;
+mod host_forks;
 mod integer_interval;
 mod pass_independence;
 mod program;
@@ -54,7 +55,8 @@ pub use program::parameter_stage::{
     SolveParameterStageValue,
 };
 pub use program::print_plan::{
-    FoldEdit as SolveFoldEdit, SolveElementAxis, SolveTensorKernel, SolveTensorPart,
+    FoldEdit as SolveFoldEdit, SolveElementAxis, SolveForkCarries, SolvePassCells, SolveSerialFold,
+    SolveTensorKernel, SolveTensorPart,
 };
 pub use program::{
     MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, ProgramAssertion, ProgramAssignedState,
@@ -91,6 +93,7 @@ pub use types::{
     SolveValueType,
 };
 
+pub use host_forks::SolveHostForks;
 pub use target_specialization::{
     SolveDeviceArithmetic, SolveMaterializedJacobian, SolveSpecializationIdentity,
     SolveTargetLayout, SolveTargetProfile, SolveTargetProfileError, SolveTargetSelection,

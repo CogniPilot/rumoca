@@ -11,7 +11,7 @@ pub use ordered_reduction::{
 use rumoca_core::StructuredIndexDomain;
 use rumoca_core::native_body::NativeBody;
 use rumoca_ir_solve::{
-    FaultClass, SolveDeviceArithmetic, SolveIntegerIntervals, SolveOperation,
+    FaultClass, SolveDeviceArithmetic, SolveHostForks, SolveIntegerIntervals, SolveOperation,
     SolvePureCallOutputKind, SolvePureCallOwnerId, SolvePureCallTable, SolveRealFormat,
     SolveRegisterId, SolveSlotAccess, SolveStorageClass, SolveTargetProfile, SolveValueKind,
     TypedProgram,
@@ -191,20 +191,18 @@ pub fn prove_fold_workers<'table>(
 }
 
 /// The folds of the installed primal call table whose passes a host target
-/// forks onto threads: each proven fold over one binder, printed without a
-/// counted limit, whose work reaches the target's declared `min_fork_work`,
-/// unless a fold whose pass runs it already forks. A fold within a pass of a
-/// proven fold that does not fork may fork itself. Empty for a target that
-/// declares no fork threshold.
+/// forks onto threads (`[host_forks]`): each proven fold over one binder,
+/// printed without a counted limit, whose work reaches the declared
+/// `min_work`, unless a fold whose pass runs it already forks. A fold within a
+/// pass of a proven fold that does not fork may fork itself. A forked pass
+/// runs host arithmetic ([`SolveHostForks::arithmetic`]).
 #[must_use]
 pub fn host_forks<'table>(
     table: &'table SolvePureCallTable,
-    target: &SolveTargetProfile,
+    forks: &SolveHostForks,
 ) -> Vec<SolveFoldWorkers<'table>> {
-    let Some(min_work) = target.min_fork_work() else {
-        return Vec::new();
-    };
-    let folds = prove_fold_workers(table, target);
+    let min_work = forks.min_work();
+    let folds = prove_workers_for_arithmetic(table, forks.arithmetic()).folds;
     // A parent is recorded after the folds within it, so walking from the
     // last proof decides every parent before its children.
     let mut forks = vec![false; folds.len()];

@@ -28,7 +28,7 @@ pub(crate) fn build_solve_model_template_renderer(
     if rumoca_phase_codegen::lane_refresh_admissible(&model.problem) && !initial_rows && !manifold {
         SolveTemplateRenderer::new_owned_model(model, prepared)
     } else {
-        SolveTemplateRenderer::new_owned_model_with_me_projection(model, prepared)
+        SolveTemplateRenderer::new_owned_model_with_me_projection(model, prepared, None)
     }
     .map_err(CompilerError::TemplateError)
 }

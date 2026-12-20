@@ -95,6 +95,8 @@ pub struct TargetManifest {
     pub fmi_co_simulation_accuracy: Option<rumoca_ir_solve::fmi::CoSimulationAccuracy>,
     /// Final Solve IR construction profile; templates consume its issued plan.
     pub specialization: Option<rumoca_ir_solve::SolveTargetProfile>,
+    /// The proven folds this host target forks onto threads (`[host_forks]`).
+    pub host_forks: Option<rumoca_ir_solve::SolveHostForks>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
     pub completion_message: Option<String>,
     #[serde(alias = "requirements", alias = "requires")]
