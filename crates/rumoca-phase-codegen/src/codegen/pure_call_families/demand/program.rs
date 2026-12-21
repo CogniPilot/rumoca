@@ -102,6 +102,31 @@ impl<'table> Linker<'_, 'table> {
         Ok(())
     }
 
+    /// Return true when a packed implementation supplies the complete body.
+    fn attach_packed_context(&self, index: usize, view: &mut Json) -> Result<bool, CodegenError> {
+        let context = self
+            .packed
+            .context(index)
+            .ok_or_else(|| CodegenError::template("missing packed arithmetic context"))?;
+        view["literal_inputs"] = serde_json::to_value(context.literal_inputs().collect::<Vec<_>>())
+            .map_err(|error| CodegenError::template(error.to_string()))?;
+        if let Some(plan) = &context.leaf {
+            view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
+            if let Some(factor) = context.cooperative_factor() {
+                view["cooperative_factor"] = serde_json::to_value(factor)
+                    .map_err(|error| CodegenError::template(error.to_string()))?;
+            }
+            return Ok(true);
+        }
+        if let Some(plan) = context.device_gather() {
+            view["device_gather"] =
+                packed_substitution::device_gather_view(plan, self.packed_expansion)?;
+            return Ok(true);
+        }
+        mark_packed_calls(&mut view["body"], context)?;
+        Ok(false)
+    }
+
     pub(super) fn specialized(
         &self,
         demand: &Demand,
@@ -182,28 +207,10 @@ impl<'table> Linker<'_, 'table> {
             view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
             return Ok((view, specialized_bytes));
         }
-        if let Some((index, _)) = demand.packed_context {
-            let context = self
-                .packed
-                .context(index)
-                .ok_or_else(|| CodegenError::template("missing packed arithmetic context"))?;
-            view["literal_inputs"] =
-                serde_json::to_value(context.literal_inputs().collect::<Vec<_>>())
-                    .map_err(|error| CodegenError::template(error.to_string()))?;
-            if let Some(plan) = &context.leaf {
-                view["packed_leaf"] = packed_substitution::leaf_view(plan)?;
-                if let Some(factor) = context.cooperative_factor() {
-                    view["cooperative_factor"] = serde_json::to_value(factor)
-                        .map_err(|error| CodegenError::template(error.to_string()))?;
-                }
-                return Ok((view, specialized_bytes));
-            }
-            if let Some(plan) = context.device_gather() {
-                view["device_gather"] =
-                    packed_substitution::device_gather_view(plan, self.packed_expansion)?;
-                return Ok((view, specialized_bytes));
-            }
-            mark_packed_calls(&mut view["body"], context)?;
+        if let Some((index, _)) = demand.packed_context
+            && self.attach_packed_context(index, &mut view)?
+        {
+            return Ok((view, specialized_bytes));
         }
         if let Some(count) = status_call_demands::supplied_value_pointers(outputs, &reads) {
             view["scalar_output_pointer_count"] = Json::from(count);

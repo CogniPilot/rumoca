@@ -570,29 +570,6 @@ impl crate::SolvePureCallTable {
         })
     }
 
-    /// Host bytes one invocation of `owner` reserves for its frame and
-    /// every call beneath it, under the linked call forms: what a frame
-    /// that runs any of its regions alone needs (SOLVE-C140 lane frames).
-    #[must_use]
-    pub fn host_reservation_bytes(
-        &self,
-        owner: SolvePureCallOwnerId,
-        specialized: &SpecializedFrames<'_>,
-    ) -> Option<u64> {
-        if !std::ptr::eq(self, specialized.table) {
-            return None;
-        }
-        let mut memo = vec![None; self.owners().len()];
-        self.reservation(
-            owner,
-            FrameUnits::HostBytes {
-                specialized: &specialized.frames,
-                forms: specialized.forms,
-            },
-            &mut memo,
-        )
-    }
-
     fn reservation(
         &self,
         owner: SolvePureCallOwnerId,

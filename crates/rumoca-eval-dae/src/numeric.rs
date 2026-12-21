@@ -7,6 +7,7 @@ mod array_update;
 mod linear_solve;
 mod native_calls;
 mod scalar;
+mod source_operators;
 mod tensor_values;
 mod value_checks;
 pub use scalar::Scalar;
@@ -30,6 +31,8 @@ use smallvec::{SmallVec, smallvec};
 
 use discrete_folding::discrete_folding_refusal;
 use native_calls::native_function_call;
+pub(crate) use source_operators::binary;
+use source_operators::{apply_quotient, literal_value, source_binary, unary_value};
 use tensor_values::{
     combine_extremum, diagonal_values, expand_flat_indices, expect_same_length,
     function_loop_point, identity_values, multiply_values, outer_product_values, range_values,
@@ -287,20 +290,15 @@ where
     ) -> Result<SourceValues, NumericEvaluationError> {
         let value = match operation {
             dae::ExpressionOperation::Literal(literal) => {
-                return Ok(NumericInitialValues::repeat(
-                    literal_value(literal, span)?,
-                    1,
-                ));
+                let scalar = literal_value(literal, span)?;
+                return Ok(NumericInitialValues::repeat(scalar, 1));
             }
             dae::ExpressionOperation::Coordinate(coordinate) => {
                 return self.coordinate_value(coordinate, span);
             }
             dae::ExpressionOperation::Unary { operator, operand } => {
-                return Ok(self.source_values(operand)?.map(|value| match operator {
-                    dae::UnaryOperator::Plus => value,
-                    dae::UnaryOperator::Negate => -value,
-                    dae::UnaryOperator::Not => bool_value(value == 0.0),
-                }));
+                let values = self.source_values(operand)?;
+                return Ok(values.map(|value| unary_value(operator, value)));
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
                 return self.binary_expression(operator, lhs, rhs, span);
@@ -1457,31 +1455,27 @@ where
     ) -> Result<ScalarSlots, NumericEvaluationError> {
         let values = self.source_values(expression)?;
         let mut indices = SmallVec::with_capacity(values.len());
-        for run in values.runs() {
-            let mut append = |index: Scalar, count| {
-                let exact = index
-                    .integer()
-                    .and_then(|value| usize::try_from(value).ok());
-                if !exact.is_some_and(|value| value >= 1 && value <= extent as usize) {
-                    return Err(failure(
-                        NumericEvaluationErrorKind::OutOfBounds,
-                        format!("array index {index} is outside 1..={extent}"),
-                        span,
-                    ));
-                }
-                indices.extend(std::iter::repeat_n(
-                    exact.expect("checked source index") - 1,
-                    count,
+        let mut append = |index: Scalar, count| {
+            let exact = index
+                .integer()
+                .and_then(|value| usize::try_from(value).ok());
+            if !exact.is_some_and(|value| value >= 1 && value <= extent as usize) {
+                return Err(failure(
+                    NumericEvaluationErrorKind::OutOfBounds,
+                    format!("array index {index} is outside 1..={extent}"),
+                    span,
                 ));
-                Ok(())
-            };
+            }
+            indices.extend(std::iter::repeat_n(
+                exact.expect("checked source index") - 1,
+                count,
+            ));
+            Ok(())
+        };
+        for run in values.runs() {
             match run {
                 NumericInitialRun::Repeat { value, count } => append(value, count)?,
-                NumericInitialRun::Literal(values) => {
-                    for value in values {
-                        append(*value, 1)?;
-                    }
-                }
+                NumericInitialRun::Literal(run) => run.iter().try_for_each(|v| append(*v, 1))?,
             }
         }
         Ok(indices)
@@ -1882,41 +1876,6 @@ fn invalid_record_layout(span: Span) -> NumericEvaluationError {
     )
 }
 
-fn apply_quotient(
-    builtin: dae::PureBuiltin,
-    values: &mut [Scalar],
-    rhs: Vec<Scalar>,
-    span: Span,
-) -> Result<(), NumericEvaluationError> {
-    let function = match builtin {
-        dae::PureBuiltin::Div => rumoca_core::BuiltinFunction::Div,
-        dae::PureBuiltin::Mod => rumoca_core::BuiltinFunction::Mod,
-        dae::PureBuiltin::Rem => rumoca_core::BuiltinFunction::Rem,
-        _ => unreachable!("caller restricts quotient builtins"),
-    };
-    for (lhs, rhs) in values.iter_mut().zip(rhs) {
-        let value = match (lhs.integer(), rhs.integer()) {
-            (Some(lhs), Some(rhs)) => match builtin {
-                dae::PureBuiltin::Div => rumoca_core::eval_integer_div_builtin(lhs, rhs),
-                dae::PureBuiltin::Mod => rumoca_core::eval_integer_mod_builtin(lhs, rhs),
-                dae::PureBuiltin::Rem => rumoca_core::eval_integer_rem_builtin(lhs, rhs),
-                _ => unreachable!("checked quotient builtin"),
-            }
-            .map(Scalar::Integer),
-            _ => rumoca_core::apply_scalar_binary_math(function, lhs.real(), rhs.real())
-                .map(Scalar::Real),
-        };
-        *lhs = value.ok_or_else(|| {
-            failure(
-                NumericEvaluationErrorKind::InvalidValue,
-                "quotient divisor must be nonzero",
-                span,
-            )
-        })?;
-    }
-    Ok(())
-}
-
 fn no_override(_variable: dae::VariableView<'_>, _scalar: usize) -> Option<f64> {
     None
 }
@@ -1967,46 +1926,6 @@ fn coordinate_variable(coordinate: dae::CoordinateView<'_>) -> Option<dae::Varia
         dae::CoordinateView::Parameter(id) => Some(id.into()),
         _ => None,
     }
-}
-
-fn literal_value(literal: &dae::DaeLiteral, span: Span) -> Result<Scalar, NumericEvaluationError> {
-    match literal {
-        dae::DaeLiteral::Real(value) => Ok(Scalar::Real(*value)),
-        dae::DaeLiteral::Integer(value) => Ok(Scalar::Integer(*value)),
-        dae::DaeLiteral::Enumeration(value) => Ok(Scalar::Enumeration(*value)),
-        dae::DaeLiteral::Boolean(value) => Ok(bool_value(*value)),
-        dae::DaeLiteral::String(_) => Err(failure(
-            NumericEvaluationErrorKind::UnsupportedOperation,
-            "String cannot be evaluated as a numeric value",
-            span,
-        )),
-    }
-}
-
-pub(crate) fn binary(operator: dae::BinaryOperator, lhs: f64, rhs: f64) -> f64 {
-    source_binary(operator, Scalar::Real(lhs), Scalar::Real(rhs)).real()
-}
-
-fn source_binary(operator: dae::BinaryOperator, lhs: Scalar, rhs: Scalar) -> Scalar {
-    match operator {
-        dae::BinaryOperator::Add | dae::BinaryOperator::ElementwiseAdd => lhs + rhs,
-        dae::BinaryOperator::Subtract | dae::BinaryOperator::ElementwiseSubtract => lhs - rhs,
-        dae::BinaryOperator::Multiply | dae::BinaryOperator::ElementwiseMultiply => lhs * rhs,
-        dae::BinaryOperator::Divide | dae::BinaryOperator::ElementwiseDivide => lhs / rhs,
-        dae::BinaryOperator::Power | dae::BinaryOperator::ElementwisePower => lhs.powf(rhs),
-        dae::BinaryOperator::Equal => bool_value(lhs == rhs),
-        dae::BinaryOperator::NotEqual => bool_value(lhs != rhs),
-        dae::BinaryOperator::Less => bool_value(lhs < rhs),
-        dae::BinaryOperator::LessEqual => bool_value(lhs <= rhs),
-        dae::BinaryOperator::Greater => bool_value(lhs > rhs),
-        dae::BinaryOperator::GreaterEqual => bool_value(lhs >= rhs),
-        dae::BinaryOperator::And => bool_value(lhs != 0.0 && rhs != 0.0),
-        dae::BinaryOperator::Or => bool_value(lhs != 0.0 || rhs != 0.0),
-    }
-}
-
-const fn bool_value(value: bool) -> Scalar {
-    Scalar::Boolean(value)
 }
 
 const fn role_name(role: dae::VariableRole) -> &'static str {

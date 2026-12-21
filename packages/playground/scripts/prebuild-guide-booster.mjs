@@ -11,7 +11,7 @@ wasm.initSync({ module: await readFile(join(pkg, 'rumoca_bind_wasm_bg.wasm')) })
 
 const library = 'modelica/Rumoca';
 const sources = {};
-for (const directory of ['LieGroups', 'MultiBodyLie', 'Collision']) {
+for (const directory of ['LieGroups', 'LinearAlgebra', 'Optimization', 'MultiBodyLie', 'Collision']) {
     const files = await readdir(join(library, directory), { recursive: true });
     for (const file of files.filter(file => file.endsWith('.mo')).sort()) {
         const path = join(library, directory, file);

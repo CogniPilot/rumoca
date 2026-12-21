@@ -7,18 +7,6 @@ use crate::fmi::{FmiCausality, FmiStorageColumn, FmiVariability, FmiVariable};
 use crate::{ScalarSlot, SolveProblem, SolveVariableStorageRole, SolveVariableValueKind};
 
 impl FmiCCodegenView {
-    /// Complete declaration runs with the same bits at initialization and at
-    /// every subsequent read. A Modelica parameter start grants no such proof.
-    pub fn immutable_real_parameter_runs(&self) -> impl Iterator<Item = (usize, &[f64])> {
-        let (_, defaults) = self.instantiation_point();
-        immutable_parameter_runs(
-            self.problem(),
-            self.variables(),
-            defaults,
-            SolveVariableValueKind::Real,
-        )
-    }
-
     /// Boolean cells with a proven invariant value in the checked FMI storage.
     pub fn immutable_boolean_parameters(&self) -> impl Iterator<Item = (usize, bool)> {
         let (_, defaults) = self.instantiation_point();

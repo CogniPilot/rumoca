@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rumoca_ir_solve::{LinearOp, RegisterVersionProgram};
+use rumoca_ir_solve::{LinearOp, RegisterOperationVersions, RegisterVersionProgram};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -44,23 +44,13 @@ impl CallResultViews {
                 .iter()
                 .zip(site.inputs())
                 .map(|(&start, ty)| {
-                    let start = start as usize;
-                    let width = ty.scalar_count() as usize;
-                    if width < min_cells || width == 0 {
-                        return None;
-                    }
-                    let end = start.checked_add(width)?;
-                    let operand = version.operands().iter().find(|operand| {
-                        operand.selection() == (start, 1) && operand.registers() == (start..end)
-                    })?;
-                    let producer = operand.producer();
-                    let LinearOp::PureCall { dst_start, .. } = &program[producer] else {
-                        return None;
-                    };
-                    Some(CallResultView {
-                        producer,
-                        offset: start.checked_sub(*dst_start as usize)?,
-                    })
+                    argument_view(
+                        program,
+                        version,
+                        start as usize,
+                        ty.scalar_count() as usize,
+                        min_cells,
+                    )
                 })
                 .collect();
             if arguments.iter().any(Option::is_some) {
@@ -80,6 +70,31 @@ impl CallResultViews {
     pub fn retains_result(&self, producer: usize) -> bool {
         self.producers.contains(&producer)
     }
+}
+
+fn argument_view(
+    program: &[LinearOp],
+    version: &RegisterOperationVersions,
+    start: usize,
+    width: usize,
+    min_cells: usize,
+) -> Option<CallResultView> {
+    if width < min_cells || width == 0 {
+        return None;
+    }
+    let end = start.checked_add(width)?;
+    let operand = version
+        .operands()
+        .iter()
+        .find(|operand| operand.selection() == (start, 1) && operand.registers() == (start..end))?;
+    let producer = operand.producer();
+    let LinearOp::PureCall { dst_start, .. } = &program[producer] else {
+        return None;
+    };
+    Some(CallResultView {
+        producer,
+        offset: start.checked_sub(*dst_start as usize)?,
+    })
 }
 
 #[cfg(test)]

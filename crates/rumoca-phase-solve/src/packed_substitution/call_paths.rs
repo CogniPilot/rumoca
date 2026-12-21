@@ -112,15 +112,6 @@ impl PackedCallPaths {
         self.contexts.get(index)
     }
 
-    /// Owners with a pass-scheduled fold in some invocation context.
-    pub fn scheduled_owners(&self) -> BTreeSet<u32> {
-        self.contexts
-            .iter()
-            .filter(|context| !context.pass_schedules.is_empty())
-            .map(|context| context.owner)
-            .collect()
-    }
-
     /// The checked arithmetic for the exact owner and any of its host demands.
     pub fn owner_leaf(&self, owner: usize) -> Option<&PackedHostLeaf> {
         self.owner_leaves.get(&self.body_source(owner)?)

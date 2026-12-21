@@ -87,23 +87,23 @@ mod tests {
     fn closure_keeps_nested_callees_and_omits_unrelated_owners() {
         let ty = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
         let span = Span::from_offsets(SourceId::from_source_name("reachability.mo"), 0, 1);
+        let leaf = |table: &mut solve::SolvePureCallTableBuilder, ordinal| {
+            table.add_owner(
+                solve::SolvePureCallIdentity::issued(NonZeroU64::new(ordinal).unwrap()),
+                vec![ty.clone()],
+                vec![solve::SolvePureCallOutput::result(ty.clone())],
+                span,
+                |builder, input, output| {
+                    let value = builder.load(input[0], span)?;
+                    builder.store(output[0], value, span)
+                },
+            )
+        };
         let table = solve::SolvePureCallTable::construct(
             solve::SolveArithmeticProfile::BINARY64,
             |table| {
-                let mut leaf = |ordinal| {
-                    table.add_owner(
-                        solve::SolvePureCallIdentity::issued(NonZeroU64::new(ordinal).unwrap()),
-                        vec![ty.clone()],
-                        vec![solve::SolvePureCallOutput::result(ty.clone())],
-                        span,
-                        |builder, input, output| {
-                            let value = builder.load(input[0], span)?;
-                            builder.store(output[0], value, span)
-                        },
-                    )
-                };
-                let child = leaf(1)?;
-                leaf(2)?;
+                let child = leaf(table, 1)?;
+                leaf(table, 2)?;
                 table.add_owner(
                     solve::SolvePureCallIdentity::issued(NonZeroU64::new(3).unwrap()),
                     vec![ty.clone()],

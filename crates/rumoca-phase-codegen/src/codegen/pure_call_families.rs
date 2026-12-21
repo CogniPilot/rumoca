@@ -166,13 +166,13 @@ impl PureCallFamilies {
             let views = batch
                 .par_iter()
                 .map(|owner| {
-                    if reachable.is_some_and(|selection| !selection.contains(owner.id())) {
-                        return Ok(PreparedOwner::Unreachable);
-                    }
-                    match table.shared_body_source(owner.id()) {
-                        Some(source) => Ok(PreparedOwner::Shared(source)),
-                        None => prepare_owner_views(owner, emit_directional, local_budget),
-                    }
+                    prepare_owner_views(
+                        owner,
+                        emit_directional,
+                        local_budget,
+                        table.shared_body_source(owner.id()),
+                        reachable.is_none_or(|selection| selection.contains(owner.id())),
+                    )
                 })
                 .collect::<Vec<_>>();
             for view in views {
@@ -361,11 +361,25 @@ fn prepare_owner_views(
     owner: &solve::SolvePureCallOwner,
     emit_directional: bool,
     local_budget: u64,
+    shared: Option<solve::SolvePureCallOwnerId>,
+    reachable: bool,
 ) -> Result<PreparedOwner, CodegenError> {
+    if let Some(source) = shared {
+        return Ok(if reachable {
+            PreparedOwner::Shared(source)
+        } else {
+            PreparedOwner::Unreachable
+        });
+    }
+    // FMI bounds the whole table. Even a body with no surviving call site
+    // needs a checked frame, though it needs no serialized view.
     prepare_typed_body(owner.body(), local_budget)?;
     let direction = owner.directional();
     if emit_directional && let Some(direction) = direction {
         prepare_typed_body(direction.body(), local_budget)?;
+    }
+    if !reachable {
+        return Ok(PreparedOwner::Unreachable);
     }
     let primal = owner_entry_json(owner, false, owner.body())?;
     let directional = emit_directional

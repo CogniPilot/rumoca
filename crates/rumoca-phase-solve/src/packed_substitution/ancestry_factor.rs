@@ -31,12 +31,9 @@ impl PackedAncestryFactor {
             .ancestry_row_starts(1, 2)
             .ok_or(Refusal::Layout)?;
         Self::prove_programs(invocation, ancestry.layout(), true, |layout| {
-            let separated = std::env::var_os("RUMOCA_SEPARATED_FACTOR")
-                .and_then(|_| loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT));
             let serial = loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT);
-            separated
+            [loop_program::expand_within(serial, budget)]
                 .into_iter()
-                .chain([loop_program::expand_within(serial, budget)])
                 .chain(std::iter::once_with(move || {
                     let signed = loop_program::factor_signed(layout, LOWER_PIVOT, UPPER_PIVOT);
                     loop_program::expand_within(signed, budget)
@@ -149,20 +146,21 @@ impl CooperativeCudaFactor {
         let separated = PackedAncestryFactor::prove_programs(invocation, layout, true, |layout| {
             loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT).into_iter()
         });
-        separated
+        if let Some(factor) = separated
             .ok()
             .and_then(|plan| Self::issue(&ancestry, plan.into_program(), tile_bytes))
-            .or_else(|| {
-                // This plan keeps incomplete state private. The checked serial
-                // entry owns every observable result of a failed pivot.
-                let plan = PackedAncestryFactor::prove_programs(invocation, layout, false, |_| {
-                    [false, true].into_iter().map(|signed| {
-                        loop_program::factor_levels(&ancestry, LOWER_PIVOT, UPPER_PIVOT, signed)
-                    })
-                })
-                .ok()?;
-                Self::issue(&ancestry, plan.into_program(), tile_bytes)
+        {
+            return Some(factor);
+        }
+        // This plan keeps incomplete state private. The checked serial
+        // entry owns every observable result of a failed pivot.
+        let plan = PackedAncestryFactor::prove_programs(invocation, layout, false, |_| {
+            [false, true].into_iter().map(|signed| {
+                loop_program::factor_levels(&ancestry, LOWER_PIVOT, UPPER_PIVOT, signed)
             })
+        })
+        .ok()?;
+        Self::issue(&ancestry, plan.into_program(), tile_bytes)
     }
 
     fn issue(

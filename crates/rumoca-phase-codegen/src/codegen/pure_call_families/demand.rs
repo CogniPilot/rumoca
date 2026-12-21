@@ -69,7 +69,81 @@ pub(super) struct Demand {
     packed_context: Option<(usize, u32)>,
 }
 
+fn lane_value_symbol(
+    family: u32,
+    demand: Option<String>,
+    bindings: minijinja::Value,
+    variants: &BTreeSet<String>,
+) -> Option<String> {
+    let base = format!("rumoca_scalar_pure_{family}");
+    let boolean = bindings.get_attr("boolean").ok()?;
+    let bound = boolean
+        .downcast_object_ref::<ScalarBooleanCallView>()
+        .and_then(|call| Demand::bound_scalar(&call.0, family as usize, &BTreeMap::new()))
+        .map(|bound| bound.scalar_symbol(false));
+    let packed = bindings.get_attr("packed").ok()?;
+    Some(
+        packed
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .chain(bound)
+            .chain(demand.map(|demand| format!("{base}{demand}")))
+            .find(|symbol| variants.contains(symbol))
+            .unwrap_or(base),
+    )
+}
+
+fn initial_demands(
+    linker: &program::Linker<'_, '_>,
+    scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
+    bound: BTreeSet<(Demand, bool)>,
+) -> Result<(BTreeSet<Demand>, BTreeSet<Demand>), CodegenError> {
+    let mut entries = bound;
+    for (owner, directional, observation, reads) in scalar {
+        let demand = Demand {
+            family: linker.family(owner)?,
+            directional,
+            reads,
+            constant_booleans: Vec::new(),
+            prefix_context: None,
+            packed_context: None,
+        };
+        entries.insert((demand, observation));
+    }
+    let mut scalar = BTreeSet::new();
+    let mut observations = BTreeSet::new();
+    for (demand, observation) in entries {
+        if !linker.admits_bound_inputs(&demand) {
+            continue;
+        }
+        if observation {
+            observations.insert(demand);
+        } else {
+            scalar.insert(demand);
+        }
+    }
+    Ok((scalar, observations))
+}
+
 impl Demand {
+    fn scalar_ranges(
+        &self,
+        table: &solve::SolvePureCallTable,
+    ) -> Result<Vec<[usize; 2]>, CodegenError> {
+        let owner = &table.owners()[self.source_owner()];
+        let outputs = if self.directional {
+            owner
+                .directional()
+                .ok_or_else(|| CodegenError::template("missing linked directional body"))?
+                .outputs()
+        } else {
+            owner.outputs()
+        };
+        status_call_demands::value_result_ranges(outputs, &self.reads)
+            .ok_or_else(|| CodegenError::template("invalid checked scalar call result interface"))
+    }
+
     fn source_owner(&self) -> usize {
         self.packed_context
             .or(self.prefix_context)
@@ -231,9 +305,10 @@ impl PureCallFamilies {
             problem,
             artifacts,
             &BTreeMap::new(),
-            target
-                .map(|profile| profile.select().integer_deployment())
-                .unwrap_or_default(),
+            // Without a target profile the calls are host code: 64-bit Integers.
+            target.map_or(solve::SolveIntegerDeployment::Wide, |profile| {
+                profile.select().integer_deployment()
+            }),
             PreparedCalls {
                 host_forks,
                 packed: Arc::new(packed),
@@ -394,30 +469,7 @@ impl PureCallFamilies {
                 .is_some()
                 .then(|| rumoca_phase_solve::staged_outputs::PreparedStagedOutputs::new(table)),
         };
-        let mut entries = bound;
-        for (owner, directional, observation, reads) in scalar {
-            let demand = Demand {
-                family: linker.family(owner)?,
-                directional,
-                reads,
-                constant_booleans: Vec::new(),
-                prefix_context: None,
-                packed_context: None,
-            };
-            entries.insert((demand, observation));
-        }
-        let mut scalar = BTreeSet::new();
-        let mut observations = BTreeSet::new();
-        for (demand, observation) in entries {
-            if !linker.admits_bound_inputs(&demand) {
-                continue;
-            }
-            if observation {
-                observations.insert(demand);
-            } else {
-                scalar.insert(demand);
-            }
-        }
+        let (scalar, observations) = initial_demands(&linker, scalar, bound)?;
         let mut pending: BTreeSet<_> = scalar.iter().chain(&observations).cloned().collect();
         linker.link_complete(
             Arc::make_mut(&mut self.owners).as_mut_slice(),
@@ -449,19 +501,7 @@ impl PureCallFamilies {
             Arc::make_mut(target).push(json);
             if scalar_entry {
                 let symbol = demand.scalar_symbol(false);
-                let owner = &table.owners()[demand.source_owner()];
-                let outputs = if demand.directional {
-                    owner
-                        .directional()
-                        .ok_or_else(|| CodegenError::template("missing linked directional body"))?
-                        .outputs()
-                } else {
-                    owner.outputs()
-                };
-                let ranges = status_call_demands::value_result_ranges(outputs, &demand.reads)
-                    .ok_or_else(|| {
-                        CodegenError::template("invalid checked scalar call result interface")
-                    })?;
+                let ranges = demand.scalar_ranges(table)?;
                 self.value_entry_ranges.insert(symbol.clone(), ranges);
                 self.variants.insert(symbol);
             }
@@ -532,23 +572,7 @@ impl PureCallFamilies {
                 let symbol = if observation {
                     format!("rumoca_scalar_observe_{family}")
                 } else {
-                    let base = format!("rumoca_scalar_pure_{family}");
-                    let boolean = bindings.get_attr("boolean").ok()?;
-                    let bound = boolean
-                        .downcast_object_ref::<ScalarBooleanCallView>()
-                        .and_then(|call| {
-                            Demand::bound_scalar(&call.0, family as usize, &BTreeMap::new())
-                        })
-                        .map(|bound| bound.scalar_symbol(false));
-                    let packed = bindings.get_attr("packed").ok()?;
-                    packed
-                        .as_str()
-                        .map(str::to_owned)
-                        .into_iter()
-                        .chain(bound)
-                        .chain(demand.map(|demand| format!("{base}{demand}")))
-                        .find(|symbol| variants.contains(symbol))
-                        .unwrap_or(base)
+                    lane_value_symbol(family, demand, bindings, &variants)?
                 };
                 let full = [[0, count]];
                 let published = ranges.get(&symbol).map_or(full.as_slice(), Vec::as_slice);

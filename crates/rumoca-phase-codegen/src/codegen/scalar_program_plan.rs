@@ -344,6 +344,27 @@ struct PlanOpValue {
 }
 
 impl PlanOpValue {
+    fn call_result_field(&self, borrowed: bool) -> Option<Value> {
+        if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
+            return None;
+        }
+        let views = self.metadata[self.program_index]
+            .call_results
+            .get_or_init(|| {
+                CallResultViews::prepare(
+                    &self.block.programs()[self.program_index],
+                    DEVICE_MIN_BORROWED_RESULT_CELLS,
+                )
+            });
+        if borrowed {
+            views.arguments(self.op_index).map(Value::from_serialize)
+        } else {
+            views
+                .retains_result(self.op_index)
+                .then(|| Value::from(self.op_index))
+        }
+    }
+
     fn op(&self) -> &solve::LinearOp {
         &self.metadata[self.program_index].ops(&self.block, self.program_index)[self.op_index]
     }
@@ -386,22 +407,7 @@ impl Object for PlanOpValue {
                     .map(Value::from_serialize);
             }
             "borrowed_call_results" | "retained_call_result" => {
-                if !matches!(self.op(), solve::LinearOp::PureCall { .. }) {
-                    return None;
-                }
-                let views = metadata.call_results.get_or_init(|| {
-                    CallResultViews::prepare(
-                        &self.block.programs()[self.program_index],
-                        DEVICE_MIN_BORROWED_RESULT_CELLS,
-                    )
-                });
-                return if key.as_str()? == "borrowed_call_results" {
-                    views.arguments(self.op_index).map(Value::from_serialize)
-                } else {
-                    views
-                        .retains_result(self.op_index)
-                        .then(|| Value::from(self.op_index))
-                };
+                return self.call_result_field(key.as_str()? == "borrowed_call_results");
             }
             "borrowed_tensor_load" => {
                 return Some(Value::from(metadata.call_inputs.skips(self.op_index)));

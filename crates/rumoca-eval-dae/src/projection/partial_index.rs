@@ -81,6 +81,25 @@ mod tests {
     use super::*;
     use rumoca_core::{SourceMap, Span, VarName};
 
+    fn selected_cells(view: dae::DaeView<'_>, root: u32) -> Vec<(u32, usize)> {
+        let mut cells = Vec::new();
+        let mut index_reads = 0;
+        for_each_scalar_coordinate(
+            view,
+            view.expression_id(root as usize).unwrap(),
+            1,
+            None,
+            |coordinate, index| match coordinate {
+                dae::CoordinateView::Algebraic(variable) => cells.push((variable.index(), index)),
+                dae::CoordinateView::Input(_) => index_reads += 1,
+                unexpected => panic!("unexpected coordinate {unexpected:?}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(index_reads, 1);
+        cells
+    }
+
     #[test]
     fn dynamic_row_indices_preserve_the_selected_column_in_reads_and_writes() {
         let mut sources = SourceMap::new();
@@ -122,34 +141,13 @@ mod tests {
                     },
                     dae::Subscript::Whole { provenance: at },
                 ];
-                roots[0] = e.at(at).index(base, axes.clone())?.index();
+                roots[0] = e.at(at).index(base, axes)?.index();
                 roots[1] = e.at(at).array_update(base, row, axes)?.index();
                 Ok(())
             })
         })
         .unwrap();
-        let [read, write] = model.inspect(|view| {
-            roots.map(|root| {
-                let mut cells = Vec::new();
-                let mut index_reads = 0;
-                for_each_scalar_coordinate(
-                    view,
-                    view.expression_id(root as usize).unwrap(),
-                    1,
-                    None,
-                    |coordinate, index| match coordinate {
-                        dae::CoordinateView::Algebraic(variable) => {
-                            cells.push((variable.index(), index))
-                        }
-                        dae::CoordinateView::Input(_) => index_reads += 1,
-                        unexpected => panic!("unexpected coordinate {unexpected:?}"),
-                    },
-                )
-                .unwrap();
-                assert_eq!(index_reads, 1);
-                cells
-            })
-        });
+        let [read, write] = model.inspect(|view| roots.map(|root| selected_cells(view, root)));
         assert_eq!(read, [(0, 1), (0, 4)]);
         assert_eq!(write, [(0, 1), (1, 1)]);
     }

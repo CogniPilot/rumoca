@@ -10,7 +10,7 @@ In OMEdit, open `modelica/Rumoca/package.mo` and simulate **Rumoca â†’ Meshing â
 
 With the repository's `modelica/` directory and MSL 4.1.0 on the Modelica library path, save the following as `MeshCase.mo`. Set both paths to absolute paths on your machine. The dimensions below are for a 106.6 mm propeller centred at the origin with its shaft along x. The cube example's ASCII surface is at `modelica/Rumoca/Meshing/Resources/Geometry/unitCube.stl`. Supply the STL in metres, or set `metresPerUnit=0.001` for millimetres.
 
-```modelica
+```modelica,fragment,context-mesh-case
 model MeshCase
   extends Rumoca.Meshing.ExternalFlowMesh(
     surfacePath="/path/to/propeller.stl",
@@ -25,7 +25,7 @@ end MeshCase;
 
 Run this OpenModelica script with `omc mesh.mos` from a build directory containing `MeshCase.mo`.
 
-```modelica
+```modelica,fragment,context-mesh-script
 loadModel(Modelica, {"4.1.0"});
 loadModel(Rumoca);
 loadFile("MeshCase.mo");
@@ -114,7 +114,7 @@ For an analytic implicit body, supply nodal `phi` with positive values in the fl
 
 Call `Meshing.buildSTL` during preprocessing or initialization. Its three outputs are the full `PolyMesh`, a Boolean cache hit and the path to the saved mesh. The default cache is `.meshing-cache` relative to the working directory. Use a shared absolute directory across different run directories. An empty string disables the cache. `meshSTL` and `ExternalFlowMesh` accept `cacheDirectory` as an optional final setting. Use `meshDirectory=""` for cache-only operation. An OpenFOAM ASCII export still requires a new or empty destination.
 
-```modelica
+```modelica,fragment,context-mesh-cache
 (mesh, hit, artifact) := Rumoca.Meshing.buildSTL(
   surfacePath, lower, upper, baseCells, levels=1,
   method=Rumoca.Meshing.Method.thinWallCartesian,
