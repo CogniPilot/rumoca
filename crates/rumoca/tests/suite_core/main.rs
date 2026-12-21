@@ -52,6 +52,7 @@ mod record_constructor_scoped_defaults;
 mod record_event_snapshot;
 mod replaceable_short_class_reads;
 mod reported_bug_runtime;
+mod same_tick_element_owners;
 mod same_tick_function_chain;
 mod solve_renderer_without_dae;
 mod solve_residual_scalar;

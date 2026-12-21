@@ -183,7 +183,7 @@ pub enum SameTickOrderError {
     #[error("variable `{name}` is written by more than one same-tick producer")]
     DuplicateOwner { span: Span, name: String },
     #[error(
-        "same-tick clock exchange for selected discrete-value array `{name}` requires element-aware producer ownership"
+        "same-tick ordering of selected discrete-value array `{name}` requires element-aware producer ownership"
     )]
     UnsupportedSelectedTarget { span: Span, name: String },
     #[error("same-tick read of `{name}` cannot be refreshed inside the clock partition: {detail}")]
@@ -969,7 +969,7 @@ pub fn issue_same_tick_schedule<'dae>(
             });
         }
     }
-    let producer_of = map_producer_targets(view, producers)?;
+    let producer_of = map_producer_targets(view, definitions, producers)?;
     let direct_reads = collect_producer_reads(view, producers)?;
     let intermediates = discover_intermediates(
         view,
@@ -990,10 +990,33 @@ pub fn issue_same_tick_schedule<'dae>(
     )
 }
 
+/// The refusal for a second producer of `target`: unsupported when the
+/// target is a selected discrete-value array, whose element owners the
+/// whole-variable ownership cannot order yet; otherwise a broken contract.
+fn second_owner_error(
+    view: dae::DaeView<'_>,
+    definitions: &SameTickDefinitions<'_>,
+    span: Span,
+    target: u32,
+) -> SameTickOrderError {
+    let name = variable_name(view, target);
+    if definitions.selected_variables.contains(&target) {
+        SameTickOrderError::UnsupportedSelectedTarget { span, name }
+    } else {
+        SameTickOrderError::DuplicateOwner { span, name }
+    }
+}
+
 /// Map every producer target to its owning producer, rejecting a target two
 /// producers claim (the partition would have no single owner to order).
+///
+/// Two producers of one selected discrete-value array are a model the schedule
+/// cannot order yet, since it keys ownership by whole variable (for example
+/// `v[1] = pre(v[1]) + 1; v[2] = 2*v[1];` in one `when`); that is refused as
+/// unsupported. Two producers of one whole variable break the caller's contract.
 fn map_producer_targets<'dae>(
     view: dae::DaeView<'dae>,
+    definitions: &SameTickDefinitions<'dae>,
     producers: &[SameTickProducer<'dae>],
 ) -> Result<BTreeMap<u32, usize>, SameTickOrderError> {
     let mut producer_of = BTreeMap::<u32, usize>::new();
@@ -1002,10 +1025,12 @@ fn map_producer_targets<'dae>(
             if let Some(previous) = producer_of.insert(target.index(), index)
                 && previous != index
             {
-                return Err(SameTickOrderError::DuplicateOwner {
-                    span: producer.span,
-                    name: variable_name(view, target.index()),
-                });
+                return Err(second_owner_error(
+                    view,
+                    definitions,
+                    producer.span,
+                    target.index(),
+                ));
             }
         }
     }
