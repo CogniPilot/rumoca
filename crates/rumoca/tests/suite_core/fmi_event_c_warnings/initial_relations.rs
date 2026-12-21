@@ -22,31 +22,13 @@ fn generated_fmi_c_initial_relations_clear_before_transient_and_reset() {
             .replace("@ABI@", if target == "fmi2" { FMI2 } else { FMI3 })
             .replace("@IDENTITY@", &identity)
             .replace("@IDENTIFIER@", &identifier);
-        let source = work.path().join("initial.c");
-        let binary = work.path().join("initial");
-        std::fs::write(&source, driver).unwrap();
-        let output = Command::new("cc")
-            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-            .arg(format!("-I{}", sources.display()))
-            .arg(format!("-I{}", headers(target).display()))
-            .args(units)
-            .arg(source)
-            .args(["-lm", "-o"])
-            .arg(&binary)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let output = Command::new(binary).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{target} initialization lifecycle: {:?}\n{}\n{}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        run_driver(
+            work.path(),
+            &sources,
+            &units,
+            target,
+            &driver,
+            "initialization lifecycle",
         );
     }
 }
@@ -77,36 +59,38 @@ int main(void) {
 }
 "#;
 
-const FMI2: &str = r#"
+pub(super) const FMI2: &str = r#"
 #define FMI2_FUNCTION_PREFIX @IDENTIFIER@_
 #include "fmi2Functions.h"
 typedef fmi2Component Instance;
-static Instance instantiate(const char* id) {
+static inline Instance instantiate(const char* id) {
     fmi2CallbackFunctions callbacks = { NULL, calloc, free, NULL, NULL };
     return fmi2Instantiate("initial", fmi2ModelExchange, id, NULL, &callbacks, 0, 0);
 }
-static int initialize(Instance c) {
+static inline int initialize(Instance c) {
     if (fmi2SetupExperiment(c, 0, 0, 0, 1, 1) != fmi2OK ||
         fmi2EnterInitializationMode(c) != fmi2OK || fmi2ExitInitializationMode(c) != fmi2OK) return 0;
     fmi2EventInfo event = {0};
     do { if (fmi2NewDiscreteStates(c, &event) != fmi2OK) return 0; } while (event.newDiscreteStatesNeeded);
     return fmi2EnterContinuousTimeMode(c) == fmi2OK;
 }
-static int states(Instance c, double* x) { return fmi2GetContinuousStates(c, x, 1); }
-static int set_states(Instance c, const double* x) { return fmi2SetContinuousStates(c, x, 1); }
-static int derivatives(Instance c, double* dx) { return fmi2GetDerivatives(c, dx, 1); }
+static inline int states(Instance c, double* x) { return fmi2GetContinuousStates(c, x, 1); }
+static inline int set_states(Instance c, const double* x) { return fmi2SetContinuousStates(c, x, 1); }
+static inline int derivatives(Instance c, double* dx) { return fmi2GetDerivatives(c, dx, 1); }
+static inline int set_real(Instance c, unsigned vr, double v) { fmi2ValueReference r = vr; return fmi2SetReal(c, &r, 1, &v); }
+static inline int get_real(Instance c, unsigned vr, double* v) { fmi2ValueReference r = vr; return fmi2GetReal(c, &r, 1, v); }
 #define reset fmi2Reset
 #define release fmi2FreeInstance
 "#;
 
-const FMI3: &str = r#"
+pub(super) const FMI3: &str = r#"
 #define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
 #include "fmi3Functions.h"
 typedef fmi3Instance Instance;
-static Instance instantiate(const char* id) {
+static inline Instance instantiate(const char* id) {
     return fmi3InstantiateModelExchange("initial", id, NULL, 0, 0, NULL, NULL);
 }
-static int initialize(Instance c) {
+static inline int initialize(Instance c) {
     if (fmi3EnterInitializationMode(c, 0, 0, 0, 1, 1) != fmi3OK ||
         fmi3ExitInitializationMode(c) != fmi3OK) return 0;
     fmi3Boolean again, terminate, nominals, states, next;
@@ -116,9 +100,11 @@ static int initialize(Instance c) {
     } while (again);
     return fmi3EnterContinuousTimeMode(c) == fmi3OK;
 }
-static int states(Instance c, double* x) { return fmi3GetContinuousStates(c, x, 1); }
-static int set_states(Instance c, const double* x) { return fmi3SetContinuousStates(c, x, 1); }
-static int derivatives(Instance c, double* dx) { return fmi3GetContinuousStateDerivatives(c, dx, 1); }
+static inline int states(Instance c, double* x) { return fmi3GetContinuousStates(c, x, 1); }
+static inline int set_states(Instance c, const double* x) { return fmi3SetContinuousStates(c, x, 1); }
+static inline int derivatives(Instance c, double* dx) { return fmi3GetContinuousStateDerivatives(c, dx, 1); }
+static inline int set_real(Instance c, unsigned vr, double v) { fmi3ValueReference r = vr; return fmi3SetFloat64(c, &r, 1, &v, 1); }
+static inline int get_real(Instance c, unsigned vr, double* v) { fmi3ValueReference r = vr; return fmi3GetFloat64(c, &r, 1, v, 1); }
 #define reset fmi3Reset
 #define release fmi3FreeInstance
 "#;

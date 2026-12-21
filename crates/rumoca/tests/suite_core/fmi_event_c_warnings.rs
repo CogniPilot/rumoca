@@ -11,6 +11,7 @@ use std::process::Command;
 
 mod co_simulation_nonfinite_stage;
 mod initial_relations;
+mod parameter_starts;
 mod pulse_lifecycle;
 
 const SOURCE: &str = r#"
@@ -68,6 +69,44 @@ equation
   end when;
   assert(time < 2, "late");
 end StateAndTimeEvents;
+
+model DiscreteStartParameter
+  parameter Real p = 1;
+  parameter Real q = 2 * p;
+  discrete Real h(start = q, fixed = true);
+  Real x(start = q, fixed = true);
+equation
+  der(x) = -x;
+  when sample(0, 0.1) then
+    h = pre(h) + 1;
+  end when;
+end DiscreteStartParameter;
+
+model DiscreteInitialParameter
+  parameter Real p = 1;
+  parameter Real q = 2 * p;
+  discrete Real h;
+  Real x(start = q, fixed = true);
+initial equation
+  h = q;
+equation
+  der(x) = -x;
+  when sample(0, 0.1) then
+    h = pre(h) + 1;
+  end when;
+end DiscreteInitialParameter;
+
+model DiscreteStartLate
+  parameter Real p = 1;
+  parameter Real q = 2 * p;
+  discrete Real h(start = q, fixed = true);
+  Real x(start = q, fixed = true);
+equation
+  der(x) = -x;
+  when sample(0.5, 0.1) then
+    h = pre(h) + 1;
+  end when;
+end DiscreteStartLate;
 "#;
 
 /// The FMI headers of `target`: the FMI 3 headers the fmi-ls-wasm target
@@ -114,6 +153,44 @@ fn render(work: &Path, model: &str, target: &str) -> (PathBuf, Vec<PathBuf>) {
         "{model} {target} carries the Co-Simulation state-event locator"
     );
     (sources, units)
+}
+
+/// Build `driver` against the rendered sources with warnings as errors and
+/// run it; the driver reports a failed check through its exit status.
+fn run_driver(
+    work: &Path,
+    sources: &Path,
+    units: &[PathBuf],
+    target: &str,
+    driver: &str,
+    what: &str,
+) {
+    let source = work.join("driver.c");
+    let binary = work.join("driver");
+    std::fs::write(&source, driver).expect("write the driver");
+    let output = Command::new("cc")
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(format!("-I{}", sources.display()))
+        .arg(format!("-I{}", headers(target).display()))
+        .args(units)
+        .arg(source)
+        .args(["-lm", "-o"])
+        .arg(&binary)
+        .output()
+        .expect("start the C compiler");
+    assert!(
+        output.status.success(),
+        "{target} {what}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new(binary).output().expect("run the driver");
+    assert!(
+        output.status.success(),
+        "{target} {what}: {:?}\n{}\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Compile one translation unit with warnings as errors at `level`.

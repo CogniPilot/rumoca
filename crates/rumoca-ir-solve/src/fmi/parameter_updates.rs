@@ -50,8 +50,8 @@ pub(super) fn classify_metadata(problem: &SolveProblem, variables: &mut [FmiVari
 /// start value the initialization may change is `approx` (a state or other
 /// coordinate the initialization projection solves for keeps its start as the
 /// guess), and one a discrete equation defines or an initialization update
-/// assigns from a settable parameter is `calculated` (its start is not its
-/// value).
+/// assigns (a start read from a settable parameter, a discrete initial value)
+/// is `calculated` (its start is not its value).
 fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [FmiVariable]) {
     let projected: std::collections::BTreeSet<_> = problem
         .initialization
@@ -74,13 +74,24 @@ fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [Fmi
         })
         .collect();
     let structured = structured_equation_ranges(problem).collect::<Vec<_>>();
-    // A state whose start reads a settable parameter is assigned from it.
+    // A state whose start reads a settable parameter is assigned from it, and
+    // so is a discrete value an initial value or such a start defines.
     let assigned: std::collections::BTreeSet<_> = problem
         .initialization
         .update_targets()
         .iter()
         .filter_map(|slot| match slot {
             ScalarSlot::Y { index, .. } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    let assigned_discrete: std::collections::BTreeSet<_> = problem
+        .initialization
+        .update_targets()
+        .iter()
+        .filter(|slot| is_discrete_value_or_pre(problem, slot))
+        .filter_map(|slot| match slot {
+            ScalarSlot::P { index, .. } => Some(*index),
             _ => None,
         })
         .collect();
@@ -100,6 +111,7 @@ fn classify_initialized_coordinates(problem: &SolveProblem, variables: &mut [Fmi
         let calculated = match column {
             super::FmiStorageColumn::P => {
                 defined.range(range.clone()).next().is_some()
+                    || assigned_discrete.range(range.clone()).next().is_some()
                     || structured
                         .iter()
                         .any(|run| range.start < run.end && run.start < range.end)
@@ -206,11 +218,18 @@ pub(super) fn validate(
             {
                 Some(index)
             }
-            ScalarSlot::P { index, .. } if problem.discrete.update_targets.contains(slot) => {
+            ScalarSlot::P { index, .. }
+                if problem.discrete.update_targets.contains(slot)
+                    || is_discrete_value_or_pre(problem, slot) =>
+            {
                 Some(index)
             }
             ScalarSlot::Y { .. } if owns(problem, SolveVariableStorageRole::State, slot) => None,
-            _ => return Err("C initialization can only assign parameters and state starts"),
+            _ => {
+                return Err(
+                    "C initialization can only assign parameters, discrete values and state starts",
+                );
+            }
         };
         targets.push(target);
     }
@@ -273,6 +292,29 @@ pub(super) fn validate(
     order.extend(events);
     order.extend(seeds);
     Ok((order, levels + event_levels))
+}
+
+/// Whether `slot` is a discrete coordinate's storage or the `pre` slot that
+/// snapshots it (MLS §8.6: an initial value assigns both).
+fn is_discrete_value_or_pre(problem: &SolveProblem, slot: &ScalarSlot) -> bool {
+    let discrete = |slot: &ScalarSlot| {
+        owns(problem, SolveVariableStorageRole::DiscreteReal, slot)
+            || owns(problem, SolveVariableStorageRole::DiscreteValue, slot)
+    };
+    let ScalarSlot::P { index, .. } = *slot else {
+        return false;
+    };
+    discrete(slot)
+        || problem
+            .solve_layout
+            .pre_param_bindings
+            .iter()
+            .any(|binding| {
+                binding.dest_p_index == index
+                    && binding.clock_schedule.is_none()
+                    && matches!(binding.source, crate::PreParamSource::P { index: source }
+                        if discrete(&crate::scalar_slot_p(source)))
+            })
 }
 
 /// Whether `slot` lies in a storage run of `role`.

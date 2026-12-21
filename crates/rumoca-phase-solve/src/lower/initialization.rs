@@ -67,6 +67,7 @@ pub(super) fn lower_initialization<'dae>(
     let mut updates = initial_discrete::lower_initial_discrete_values(view, layout, &space)?;
     updates.rows.extend(transferred.start_updates);
     updates.targets.extend(transferred.start_update_targets);
+    initial_discrete::lower_parameter_discrete_starts(view, layout, &ownership, &mut updates)?;
     // MLS §8.6 orders these after the projection that solves the `fixed = false`
     // unknowns they read; `settle_initialization_system` iterates the whole set
     // to a fixed point, so the two row groups share one update block.
