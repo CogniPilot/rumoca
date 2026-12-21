@@ -6,10 +6,11 @@ use super::*;
 use rumoca_eval_solve::{CheckedEventObservationContext, RowEvalContext};
 use rumoca_ir_solve::{
     SolveArithmeticProfile, SolveAssertionActionProjection, SolveAssertionLevel,
-    SolveAssertionObservationSite, SolveBinaryOperator, SolveEventAction, SolveEventActionKind,
-    SolveEventMessage, SolveEventMessagePart, SolveIntegerDomain, SolvePureCallIdentity,
-    SolvePureCallOutput, SolvePureCallSite, SolvePureCallTable, SolveRealFormat, SolveScalarType,
-    SolveStringConversionFormat, SolveStringConversionSource, SolveValue, SolveValueType,
+    SolveAssertionObservationSite, SolveBinaryOperator, SolveCompareOperator, SolveEventAction,
+    SolveEventActionKind, SolveEventMessage, SolveEventMessagePart, SolveIntegerDomain,
+    SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallSite, SolvePureCallTable,
+    SolveRealFormat, SolveScalarType, SolveStringConversionFormat, SolveStringConversionSource,
+    SolveValue, SolveValueType,
 };
 
 fn arithmetic() -> SolveArithmeticProfile {
@@ -676,5 +677,157 @@ fn an_observation_announces_only_calls_that_can_record() {
         let announced = crate::emit::observation_carrier::call_enters_on_this_thread() - before;
         assert_eq!(announced, 1, "ok {ok}: only the call to C is announced");
         assert_eq!(native, [predicate], "ok {ok}");
+    }
+}
+
+/// The arm that sets element `index` of the captured vector to one.
+fn set_element<'p>(
+    c: &mut rumoca_ir_solve::TypedProgramBuilder<'p>,
+    captures: &[rumoca_ir_solve::ProgramSlot<'p>],
+    out: &[rumoca_ir_solve::ProgramSlot<'p>],
+) -> Result<(), rumoca_ir_solve::SolveProgramConstructionError> {
+    let span = fixture_span();
+    let old = c.load(captures[0], span)?;
+    let index = c.load(captures[1], span)?;
+    let one = c.load(captures[2], span)?;
+    let value = c.update_element(old, one, &[index], span)?;
+    c.store(out[0], value, span)
+}
+
+/// The arm that keeps the captured vector.
+fn keep_vector<'p>(
+    c: &mut rumoca_ir_solve::TypedProgramBuilder<'p>,
+    captures: &[rumoca_ir_solve::ProgramSlot<'p>],
+    out: &[rumoca_ir_solve::ProgramSlot<'p>],
+) -> Result<(), rumoca_ir_solve::SolveProgramConstructionError> {
+    let old = c.load(captures[0], fixture_span())?;
+    c.store(out[0], old, fixture_span())
+}
+
+/// One owner: an Error-level assertion on `ok`, then a 256-pass fold over a
+/// vector filled with `x` whose body, a conditional element update, asserts
+/// nothing. The result is the running sum of the updated first cell.
+fn asserting_fold_table() -> SolvePureCallTable {
+    let span = fixture_span();
+    let real = SolveScalarType::real(arithmetic());
+    let vector_type = SolveValueType::tensor(real, vec![256]).unwrap();
+    let passes = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper: 256,
+            step: 1,
+        }],
+    };
+    SolvePureCallTable::construct(arithmetic(), |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(31).unwrap()),
+            vec![real_type(), boolean_type()],
+            vec![
+                SolvePureCallOutput::result(real_type()),
+                SolvePureCallOutput::assertion_predicate_at_level(SolveAssertionLevel::Error),
+            ],
+            span,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span)?;
+                let ok = b.load(inputs[1], span)?;
+                let predicate = b.assertion_output(1, span)?;
+                b.check_assertion(predicate, ok, &[], span, |_, _, _| Ok(()))?;
+                let vector = b.fill(x, vec![256], span)?;
+                let zero = b.constant(SolveValue::real(arithmetic(), 0.0), span)?;
+                let result = b.fold(
+                    passes,
+                    &[vector, zero],
+                    &[],
+                    span,
+                    |r, carried, _, binders, next| {
+                        let old = r.load(carried[0], span)?;
+                        let index = r.load(binders[0], span)?;
+                        let one = r.constant(SolveValue::real(arithmetic(), 1.0), span)?;
+                        let half =
+                            r.constant(SolveValue::integer(arithmetic(), 128).unwrap(), span)?;
+                        let lower =
+                            r.compare(SolveCompareOperator::LessEqual, index, half, span)?;
+                        let updated = r.conditional(
+                            lower,
+                            &[old, index, one],
+                            vec![vector_type.clone()],
+                            span,
+                            set_element,
+                            keep_vector,
+                        )?[0];
+                        let first = r.project_element(updated, vec![0], span)?;
+                        let sum = r.load(carried[1], span)?;
+                        let sum = r.binary(SolveBinaryOperator::Add, sum, first, span)?;
+                        r.store(next[0], updated, span)?;
+                        r.store(next[1], sum, span)
+                    },
+                )?;
+                b.store(outputs[0], result[1], span)?;
+                b.store(outputs[1], ok, span)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// An assertion outside a fold leaves the fold's body unable to record, so
+/// the observation form lowers the fold in place as the primal form does, instead of copying the carried vector
+/// in and out of every pass. Both forms still compute what the typed
+/// interpreter does.
+#[test]
+fn an_observation_updates_a_fold_that_cannot_record_in_place() {
+    let table = asserting_fold_table();
+    let site = table.owners()[0].call_site();
+    crate::emit::typed_program::take_fold_lowerings();
+    let pure_calls = compile_pure_call_table(&table).unwrap();
+    let lowerings = crate::emit::typed_program::take_fold_lowerings();
+    assert_eq!(
+        lowerings.copying, 0,
+        "no form copies the fold: {lowerings:?}"
+    );
+    assert!(
+        lowerings.in_place >= 2,
+        "the primal and the observation form both lower the fold: {lowerings:?}"
+    );
+    let primal = ScalarProgramBlock::with_program_spans(
+        vec![invocation(pure_call(&site), 2)],
+        vec![fixture_span()],
+    )
+    .unwrap();
+    let observed = ScalarProgramBlock::with_program_spans(
+        vec![invocation(observation(&site), 2)],
+        vec![fixture_span()],
+    )
+    .unwrap();
+    let native_primal =
+        compile_expression_scalar_program_block_with_pure_calls(&primal, &pure_calls).unwrap();
+    let native_observed =
+        compile_expression_scalar_program_block_with_pure_calls(&observed, &pure_calls).unwrap();
+    for ok in [1.0, 0.0] {
+        let mut expected = [f64::NAN];
+        rumoca_eval_solve::eval_scalar_program_block_with_context(
+            &primal,
+            &[],
+            &[ok],
+            0.0,
+            RowEvalContext {
+                pure_calls: Some(&table),
+                ..Default::default()
+            },
+            &mut expected,
+        )
+        .unwrap();
+        let mut value = [f64::NAN];
+        native_primal.call(&[], &[ok], 0.0, &mut value).unwrap();
+        assert_eq!(value, expected, "ok {ok}: the primal value");
+        let mut predicate = [f64::NAN];
+        native_observed
+            .call(&[], &[ok], 0.0, &mut predicate)
+            .unwrap();
+        assert_eq!(predicate, [ok], "ok {ok}: the published predicate");
     }
 }
