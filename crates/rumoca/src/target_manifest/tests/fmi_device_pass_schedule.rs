@@ -2,14 +2,13 @@ use super::*;
 
 /// One invocation with literal tables and two folds over the literal
 /// `order` (SPEC_0040 SOLVE-C140). The first asserts on and rewrites the
-/// element it reads, through a callee whose assertion it forwards: a pass
-/// left undecided reads what passes write, so that fold stays sequential.
-/// The second writes the element `order` names from tensors the trace
-/// evaluates exactly (a view, a transpose, a concatenation, a matrix
-/// product, a reduction, a cross product, a diagonal, a broadcast, a matrix
-/// concatenation, a runtime Integer test and a callee output assigned on
-/// one branch): its passes are independent, so the device profile runs it
-/// as a pass schedule.
+/// element it reads, through a callee whose assertion it forwards. The
+/// second writes the element `order` names from tensors the trace evaluates
+/// exactly (a view, a transpose, a concatenation, a matrix product, a
+/// reduction, a cross product, a diagonal, a broadcast, a matrix
+/// concatenation, a runtime Integer test and a callee output assigned on one
+/// branch), so its passes are independent: the fold a device profile could
+/// run as a pass schedule.
 const PASS_SCHEDULE_MODEL: &str = r#"
 model PassScheduledFold
   function bounded
@@ -78,8 +77,12 @@ equation
 end PassScheduledFold;
 "#;
 
+/// An FMU's C sources are built by its importer's C compiler, which has no
+/// device instruction sequence, so an FMI target refuses the NVIDIA device
+/// arithmetic (SPEC_0057) even for a fold whose passes are independent; the
+/// same binary32 FMI target without it still validates and renders the model.
 #[test]
-fn the_device_profile_runs_a_literal_invocations_fold_as_a_pass_schedule() {
+fn an_fmi_target_refuses_the_nvidia_device_arithmetic_for_a_pass_scheduled_fold() {
     let name = "PassScheduledFold";
     let result = Compiler::new()
         .model(name)
@@ -93,36 +96,37 @@ fn the_device_profile_runs_a_literal_invocations_fold_as_a_pass_schedule() {
         .manifest
         .replace("ir = \"fmi\"", "ir = \"fmi\"\nfmi_call_precision = \"f32\"")
         .replace("dtypes = [\"f64\"]", "dtypes = [\"f64\", \"f32\"]");
-    let functions = |manifest: &TargetManifest| {
-        let source = TargetSource::Compiled(&result);
-        let validated = validate_target_bundle_requirements(source, manifest, &bundle).unwrap();
-        let renderer = resolve_manifest_renderer(
-            source,
-            manifest,
-            &TargetModelIdentity::new(name),
-            EmissionPolicy::reviewable(),
-            validated,
-        )
-        .unwrap();
-        render_manifest_files(&result, &renderer, &bundle, manifest, name)
-            .unwrap()
-            .into_iter()
-            .find(|file| file.path == "sources/rmc_functions.c")
-            .unwrap()
-            .content
-    };
-    let lanes = "int fold_lanes=0;";
-    assert!(!functions(&parse_manifest(&binary32)).contains(lanes));
-    let device = functions(&parse_manifest(&binary32.replace(
+    let manifest = parse_manifest(&binary32);
+    let source = TargetSource::Compiled(&result);
+    let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
+    let renderer = resolve_manifest_renderer(
+        source,
+        &manifest,
+        &TargetModelIdentity::new(name),
+        EmissionPolicy::reviewable(),
+        validated,
+    )
+    .unwrap();
+    let functions = render_manifest_files(&result, &renderer, &bundle, &manifest, name)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.path == "sources/rmc_functions.c")
+        .expect("the binary32 FMU prints its typed functions");
+    assert!(
+        functions.content.contains("static int rumoca_pure_"),
+        "the model's typed calls are printed"
+    );
+
+    let device = binary32.replace(
         "[specialization]",
         "[specialization]\ndevice_arithmetic = \"nvptx-f32\"",
-    )));
-    assert!(device.contains(lanes), "the fold runs as a pass schedule");
-    // Each lane fold prints one fallback call; the asserting fold stays
-    // sequential, so exactly one fold runs as lanes.
-    assert_eq!(
-        device.matches("rmc_lanes_fold(&").count(),
-        1,
-        "only the fold whose passes are independent runs as lanes"
+    );
+    let error = rumoca_compile::codegen::targets::parse_target_manifest(&device)
+        .expect_err("an FMI target refuses the NVIDIA device arithmetic");
+    assert!(
+        error
+            .to_string()
+            .contains("device_arithmetic = \"nvptx-f32\" requires ir = \"solve\""),
+        "{error}"
     );
 }
