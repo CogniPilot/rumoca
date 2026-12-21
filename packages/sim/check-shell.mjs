@@ -103,6 +103,12 @@ const edits = new Map([
     ["    if(privateRoom(target.room)&&!password.value){",
       "    if(elsewhere()){\n      location.assign(launchAddress(world.value,vehicle,spawnPoint,{room:target.room,fleet:target.fleet,name:target.named?.name,host:target.named?.host}));\n      return;\n    }\n"
       + "    if(privateRoom(target.room)&&!password.value){"],
+    // A preview-only vehicle (data-solo, set in sailing-live.mjs) runs alone: rooms are offered only
+    // for a vehicle that can join one, and choosing such a vehicle while in a room returns to solo.
+    ["rooms=()=>worldRooms(world.value),elsewhere=()=>pageWorld()!==world.value;",
+      "rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,\n    elsewhere=()=>pageWorld()!==world.value;"],
+    ["  vehicles.onchange=()=>{\n    listSpawns();update();",
+      "  vehicles.onchange=()=>{\n    if(multi&&!rooms()){mode(false);return;}\n    listSpawns();update();"],
   ]],
   // The server directory is kept per world.
   ['fleet-directory.mjs', [
