@@ -4,6 +4,29 @@
 {%- macro device_qualifier(device, exported=false) -%}
 {{ "RMC_UNUSED static" if device == "host_unit" else ("RMC_UNUSED static __device__" if device else ("RMC_API" if exported else "static")) }}
 {%- endmacro %}
+{#- A memcmp that compares whole aligned words first: the kernel compares
+    doubles bit for bit, and some C libraries compare a byte at a time. The
+    bytes of the first word that differs give the order, as memcmp does. -#}
+{%- macro word_memcmp(storage, name) -%}
+{{ storage }} int {{ name }}(const void* a, const void* b, size_t n) {
+    const unsigned char* x = (const unsigned char*)a; const unsigned char* y = (const unsigned char*)b;
+    size_t i = 0;
+    /* Whole aligned words first (the kernel compares doubles), in runs of 8
+       independent loads that a device thread need not wait for one by one;
+       the bytes of the first word that differs give the order, as a byte
+       loop would. */
+    if ((((size_t)x | (size_t)y) & 7) == 0) {
+        for (; i + 64 <= n; i += 64) {
+            unsigned long long d = 0;
+            for (int k = 0; k < 8; ++k) { unsigned long long u, v; memcpy(&u, x + i + 8 * k, 8); memcpy(&v, y + i + 8 * k, 8); d |= u ^ v; }
+            if (d != 0) break;
+        }
+        for (; i + 8 <= n; i += 8) { unsigned long long u, v; memcpy(&u, x + i, 8); memcpy(&v, y + i, 8); if (u != v) break; }
+    }
+    for (; i < n; ++i) if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+    return 0;
+}
+{%- endmacro %}
 {#- The names a component's translation units share carry the model
     identifier the component names (RMC_MODEL_PREFIX), so two components link
     statically into one importer: RMC_PREFIXED(name) is the prefixed name, or

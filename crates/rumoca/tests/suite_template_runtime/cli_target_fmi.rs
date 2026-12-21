@@ -52,6 +52,7 @@ mod torn_tangent_harness;
 mod typed_functions;
 mod variability;
 mod variable_names;
+mod wasm_memcmp;
 
 use std::fs;
 use std::io::{Read, Write};
