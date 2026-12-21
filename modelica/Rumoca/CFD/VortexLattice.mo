@@ -8,16 +8,40 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     input Real p[3],a[3],b[3],core;
     output Real velocity[3];
   protected
-    Real first[3],last[3],axis[3],perpendicular[3],coreSquared;
+    Real first[3],last[3],axis[3],perpendicular[3];
+    Real coreSquared,firstSquared,lastSquared,firstLength,lastLength,axisSquared,along,firstAlong,lastAlong;
+    Boolean beyond,crossAxis;
   algorithm
     first:=p-a;
     last:=p-b;
     axis:=b-a;
-    perpendicular:=cross(first,last);
     coreSquared:=core^2;
-    velocity:=inverseFourPi*perpendicular*
-      (axis*(first/sqrt(first*first+coreSquared)-last/sqrt(last*last+coreSquared)))/
-      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis));
+    firstSquared:=first*first;
+    lastSquared:=last*last;
+    firstLength:=sqrt(firstSquared+coreSquared);
+    lastLength:=sqrt(lastSquared+coreSquared);
+    axisSquared:=axis*axis;
+    // Both projections come from the one through the midpoint, so firstAlong-lastAlong is
+    // axisSquared with one rounding. Projected separately, far from a short segment, each
+    // would lose about eps*|axis|*|first|, and their difference is what the velocity reads.
+    along:=axis*(p-0.5*(a+b));
+    firstAlong:=along+0.5*axisSquared;
+    lastAlong:=along-0.5*axisSquared;
+    // Beyond one end, firstAlong/firstLength-lastAlong/lastLength subtracts nearly equal
+    // terms. With firstAlong-lastAlong=axis*axis and |perpendicular|^2+coreSquared*(axis*axis)
+    // equal to axis*axis times the regularized squared distance from the line, the difference
+    // over that denominator is a sum. Between the ends the two terms already add.
+    beyond:=firstAlong*lastAlong>0;
+    // The perpendicular is the cross of the shortest pair. That is the axis and the nearer
+    // end's vector beyond an end, or beside the segment when both ends are longer than the
+    // axis (firstSquared-lastSquared=firstAlong+lastAlong); otherwise first and last.
+    crossAxis:=beyond or min(firstSquared,lastSquared)>axisSquared;
+    perpendicular:=cross(if crossAxis then axis else first,
+      if crossAxis and firstSquared<=lastSquared then first else last);
+    velocity:=perpendicular*(inverseFourPi*
+      (if beyond then firstAlong+lastAlong else firstAlong*lastLength-lastAlong*firstLength)/
+      (if beyond then (firstAlong*lastLength+lastAlong*firstLength)*firstLength*lastLength else
+      firstLength*lastLength*max(1e-24,perpendicular*perpendicular+coreSquared*axisSquared)));
   end boundVelocity;
 
   function trailingVelocity "Regularized velocity of a semi-infinite line vortex per unit circulation"
@@ -40,24 +64,21 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     velocity:=trailingVelocity(p,b,downstream,core)-trailingVelocity(p,a,downstream,core);
   end wakeVelocity;
 
-  function horseshoeVelocity "Bound segment plus both trailing legs, sharing their regularized distances"
+  function horseshoeVelocity "Bound segment plus both trailing legs, the legs sharing their regularized distances"
     input Real p[3],a[3],b[3],downstream[3],core;
     output Real velocity[3] "Equal to boundVelocity(p,a,b,core)+wakeVelocity(p,a,b,downstream,core)";
   protected
-    Real first[3],last[3],axis[3],perpendicular[3],rootNormal[3],tipNormal[3];
+    Real first[3],last[3],rootNormal[3],tipNormal[3];
     Real coreSquared,firstLength,lastLength;
   algorithm
     first:=p-a;
     last:=p-b;
-    axis:=b-a;
     coreSquared:=core^2;
     firstLength:=sqrt(first*first+coreSquared);
     lastLength:=sqrt(last*last+coreSquared);
-    perpendicular:=cross(first,last);
     rootNormal:=cross(downstream,first);
     tipNormal:=cross(downstream,last);
-    velocity:=inverseFourPi*perpendicular*(axis*(first/firstLength-last/lastLength))/
-      max(1e-24,perpendicular*perpendicular+coreSquared*(axis*axis))+
+    velocity:=boundVelocity(p,a,b,core)+
       (inverseFourPi*tipNormal*(1+(downstream*last)/lastLength)/(tipNormal*tipNormal+coreSquared)-
       inverseFourPi*rootNormal*(1+(downstream*first)/firstLength)/(rootNormal*rootNormal+coreSquared));
   end horseshoeVelocity;
