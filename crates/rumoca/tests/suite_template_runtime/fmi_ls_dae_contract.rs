@@ -288,11 +288,7 @@ end ZeroSizeProduct;
 /// to the vendored FMI 3.0.2 schemas, without the network.
 #[test]
 fn fmi_ls_dae_manifest_is_valid_against_the_pinned_schema() {
-    let xmllint = std::process::Command::new("xmllint")
-        .arg("--version")
-        .output();
-    if xmllint.is_err() {
-        eprintln!("skipped: xmllint is not installed");
+    if !xmllint_is_available("fmi-ls-dae schema validation") {
         return;
     }
     for (source, model) in [
@@ -379,12 +375,7 @@ fn validate(manifest: &std::path::Path) -> std::process::Output {
 /// with the root element of an earlier draft.
 #[test]
 fn fmi_ls_dae_ablated_manifests_are_invalid() {
-    if std::process::Command::new("xmllint")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipped: xmllint is not installed");
+    if !xmllint_is_available("fmi-ls-dae ablated-manifest check") {
         return;
     }
     let (work, fmu) = render(
@@ -455,4 +446,14 @@ fn fmi_ls_dae_packages_the_pinned_schema() {
             "{file}"
         );
     }
+}
+
+/// A missing `xmllint` skips the check locally and fails the strict CI lane,
+/// as every template-runtime check that needs an external program does.
+fn xmllint_is_available(check: &str) -> bool {
+    let available = std::process::Command::new("xmllint")
+        .arg("--version")
+        .output()
+        .is_ok();
+    super::template_runtime_policy::prerequisites_are_available(check, &[("xmllint", available)])
 }

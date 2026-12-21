@@ -186,8 +186,11 @@ fn attribute(description: &str, marker: &str, attribute: &str) -> String {
 
 #[test]
 fn fmi_ls_dae_executes_its_ode_mode_and_its_dae_mode() {
-    if Command::new("cc").arg("--version").output().is_err() {
-        eprintln!("skipped: no C compiler");
+    let cc = Command::new("cc").arg("--version").output().is_ok();
+    if !super::template_runtime_policy::prerequisites_are_available(
+        "fmi-ls-dae execution",
+        &[("cc", cc)],
+    ) {
         return;
     }
     let (work, fmu) = render(SOURCE, "InitialResidualExample");
