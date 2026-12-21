@@ -1109,7 +1109,7 @@ pub(super) fn constant_extraction_imports(
     let mut imports = qualify::ImportMap::default();
     let source_scope = ast::QualifiedName::from_dotted(resolve_context);
     qualify::collect_imports_for_source_scope(class_index, &source_scope, &mut imports);
-    qualify::collect_lexical_package_aliases(tree, class_index, resolve_context, &mut imports);
+    qualify::collect_lexical_package_aliases(class_index, resolve_context, &mut imports);
     qualify::collect_lexical_constant_aliases_for_source_scope_with_packages(
         tree,
         class_index,

@@ -45,6 +45,7 @@ mod component_provenance;
 pub mod declared_constants;
 mod external_object;
 pub mod instance;
+mod lexical_names;
 mod modelica;
 mod predefined;
 pub use component_modifications::{DeriveResult, ModificationDeriveError};
@@ -83,6 +84,7 @@ pub use declared_constants::DeclaredConstants;
 pub use external_object::{
     ExternalObjectLifecycle, ExternalObjectLifecycleError, ExternalObjectLifecycleRole,
 };
+pub use lexical_names::{MemberDefIds, PackageAliases};
 pub use nodes::*;
 pub use operator_record::{
     CONSTRUCTOR_OPERATOR, declared_record_constructors, is_field_identity_constructor,
@@ -247,6 +249,7 @@ pub struct ClassDefIndex<'tree> {
     tree: &'tree ClassTree,
     declared_constants: std::sync::OnceLock<DeclaredConstants>,
     predefined: PredefinedIds,
+    lexical_names: lexical_names::LexicalNames,
 }
 
 impl<'tree> ClassDefIndex<'tree> {
@@ -271,6 +274,7 @@ impl<'tree> ClassDefIndex<'tree> {
             tree,
             declared_constants: std::sync::OnceLock::new(),
             predefined: PredefinedIds::from_tree(tree),
+            lexical_names: lexical_names::LexicalNames::default(),
         };
         for class_def in tree.definitions.classes.values() {
             index.insert_class_tree(class_def, None, None);

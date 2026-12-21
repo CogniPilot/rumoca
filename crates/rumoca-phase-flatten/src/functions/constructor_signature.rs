@@ -7,7 +7,6 @@ pub(super) fn inherit_operator_constructor_defaults<'tree>(
     record: &'tree ast::ClassDef,
     constructor: &mut rumoca_core::Function,
     source_map: &rumoca_core::SourceMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<(), FlattenError> {
     let Some(candidate) = unique_identity_operator_constructor(class_index, record, constructor)
@@ -30,7 +29,6 @@ pub(super) fn inherit_operator_constructor_defaults<'tree>(
         candidate,
         candidate_name,
         source_map,
-        member_cache,
         type_catalog,
     )?;
     if !constructor_inputs_match(&constructor.inputs, &converted.inputs) {

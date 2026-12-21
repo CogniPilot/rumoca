@@ -79,9 +79,7 @@ end df_general;
 fn test_function_context_inherits_base_lexical_imports() {
     let (tree, derived_function) = function_context_inheritance_tree();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
-    let mut member_cache = qualify::MemberDefIdCache::default();
-    let context =
-        collect_function_context(&tree, &class_index, &derived_function, &mut member_cache);
+    let context = collect_function_context(&tree, &class_index, &derived_function);
 
     assert_eq!(
         context.imports.get("pi").map(String::as_str),

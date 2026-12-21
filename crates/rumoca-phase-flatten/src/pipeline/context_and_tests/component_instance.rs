@@ -16,7 +16,7 @@ pub(crate) struct ComponentInstanceProcess<'a, 'tree> {
     pub(crate) component_override_map: &'a ComponentOverrideMap,
     pub(crate) tree: &'a rumoca_ir_ast::ClassTree,
     pub(crate) class_index: &'a rumoca_ir_ast::ClassDefIndex<'tree>,
-    pub(crate) import_cache: &'a mut ImportCaches<'tree>,
+    pub(crate) import_cache: &'a mut ImportCaches,
     pub(crate) scope_index: &'a OverlayScopeIndex<'a>,
     pub(crate) component_members: &'a component_member_scope::ComponentMemberScopes,
     pub(crate) function_types: functions::FunctionTypeCatalog<'a>,

@@ -17,13 +17,11 @@ pub(crate) struct OverlayScopeIndex<'a> {
 }
 
 #[derive(Default)]
-pub(crate) struct ImportCaches<'tree> {
+pub(crate) struct ImportCaches {
     instance: rustc_hash::FxHashMap<ast::QualifiedName, Arc<qualify::ImportMap>>,
     source: rustc_hash::FxHashMap<ast::QualifiedName, Arc<qualify::ImportMap>>,
-    lexical_packages: rustc_hash::FxHashMap<String, Arc<qualify::ImportMap>>,
     lexical_constants:
         rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
-    member_def_ids: qualify::MemberDefIdCache<'tree>,
 }
 
 impl<'a> OverlayScopeIndex<'a> {
@@ -108,7 +106,7 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
     instance: &ast::InstanceData,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    import_cache: &mut ImportCaches<'tree>,
+    import_cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
     component_override_map: &ComponentOverrideMap,
 ) -> Result<variables::VariableImportContext, FlattenError> {
@@ -140,7 +138,6 @@ pub(crate) fn variable_import_context_for_instance<'tree>(
         &declaration_override_imports.package_names,
         &mut declaration,
         &mut import_cache.lexical_constants,
-        &mut import_cache.member_def_ids,
     );
     augment_imports_for_instance_exprs(
         declaration_scope,
@@ -215,7 +212,7 @@ struct ImportContextBuild<'a, 'tree> {
     instance: &'a ast::InstanceData,
     tree: &'a ast::ClassTree,
     class_index: &'a ast::ClassDefIndex<'tree>,
-    import_cache: &'a mut ImportCaches<'tree>,
+    import_cache: &'a mut ImportCaches,
     scope_index: &'a OverlayScopeIndex<'a>,
     component_override_map: &'a ComponentOverrideMap,
     declaration: &'a Arc<qualify::ImportMap>,
@@ -251,7 +248,6 @@ fn binding_import_context_for_instance(
         &binding_override_imports.package_names,
         &mut imports,
         &mut request.import_cache.lexical_constants,
-        &mut request.import_cache.member_def_ids,
     );
     Ok(imports)
 }
@@ -280,7 +276,6 @@ fn attribute_import_contexts_for_instance(
                 &override_imports.package_names,
                 &mut imports,
                 &mut request.import_cache.lexical_constants,
-                &mut request.import_cache.member_def_ids,
             );
             if let Some(expr) = instance_attribute_expr(request.instance, attr_name) {
                 augment_imports_for_expr(
@@ -651,7 +646,7 @@ fn cached_import_map_for_instance_scope<'tree>(
     scope: &ast::QualifiedName,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    cache: &mut ImportCaches<'tree>,
+    cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> Arc<qualify::ImportMap> {
     if let Some(imports) = cache.instance.get(scope) {
@@ -667,7 +662,7 @@ fn import_map_for_instance_scope<'tree>(
     scope: &ast::QualifiedName,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
-    cache: &mut ImportCaches<'tree>,
+    cache: &mut ImportCaches,
     scope_index: &OverlayScopeIndex<'_>,
 ) -> qualify::ImportMap {
     let scope_name = scope.to_flat_string();
@@ -678,13 +673,8 @@ fn import_map_for_instance_scope<'tree>(
             let mut imports: qualify::ImportMap =
                 class_data.resolved_imports.iter().cloned().collect();
             if let Some(source_scope) = class_data.source_scope.as_ref() {
-                let source_imports = cached_source_import_map(
-                    source_scope,
-                    tree,
-                    class_index,
-                    &mut cache.source,
-                    &mut cache.member_def_ids,
-                );
+                let source_imports =
+                    cached_source_import_map(source_scope, tree, class_index, &mut cache.source);
                 imports.extend(
                     source_imports
                         .iter()
@@ -696,62 +686,9 @@ fn import_map_for_instance_scope<'tree>(
         .unwrap_or_default();
     if class_index.get_by_qualified_name(&scope_name).is_some() {
         qualify::collect_imports_for_source_scope(class_index, scope, &mut imports);
-        collect_lexical_constant_aliases_for_scope(
-            tree,
-            class_index,
-            scope,
-            &[],
-            &mut imports,
-            &mut cache.member_def_ids,
-        );
+        collect_lexical_constant_aliases_for_scope(tree, class_index, scope, &[], &mut imports);
     }
-    if !scope_name.is_empty() {
-        extend_imports_if_absent(
-            &mut imports,
-            cached_lexical_package_aliases(
-                &scope_name,
-                tree,
-                class_index,
-                &mut cache.lexical_packages,
-                &mut cache.member_def_ids,
-            )
-            .as_ref(),
-        );
-    }
-    imports
-}
-
-fn extend_imports_if_absent(imports: &mut qualify::ImportMap, aliases: &qualify::ImportMap) {
-    for (name, target) in aliases {
-        imports
-            .entry(name.clone())
-            .or_insert_with(|| target.clone());
-    }
-}
-
-fn cached_lexical_package_aliases<'tree>(
-    class_name: &str,
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'tree>,
-    cache: &mut rustc_hash::FxHashMap<String, Arc<qualify::ImportMap>>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
-) -> Arc<qualify::ImportMap> {
-    if let Some(imports) = cache.get(class_name) {
-        return Arc::clone(imports);
-    }
-
-    let mut imports = qualify::ImportMap::default();
-    if let Some(source_def_id) = class_index.def_id_by_qualified_name(class_name) {
-        qualify::collect_lexical_package_aliases_for_def_id_with_member_cache(
-            tree,
-            class_index,
-            source_def_id,
-            &mut imports,
-            Some(member_cache),
-        );
-    }
-    let imports = Arc::new(imports);
-    cache.insert(class_name.to_string(), Arc::clone(&imports));
+    qualify::collect_lexical_package_aliases(class_index, &scope_name, &mut imports);
     imports
 }
 
@@ -760,28 +697,17 @@ fn cached_source_import_map<'tree>(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'tree>,
     cache: &mut rustc_hash::FxHashMap<ast::QualifiedName, Arc<qualify::ImportMap>>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) -> Arc<qualify::ImportMap> {
     if let Some(imports) = cache.get(source_scope) {
         return Arc::clone(imports);
     }
     let mut imports = qualify::ImportMap::default();
     qualify::collect_imports_for_source_scope(class_index, source_scope, &mut imports);
-    collect_lexical_constant_aliases_for_scope(
-        tree,
-        class_index,
-        source_scope,
-        &[],
-        &mut imports,
-        member_cache,
-    );
+    collect_lexical_constant_aliases_for_scope(tree, class_index, source_scope, &[], &mut imports);
     if let Some(source_def_id) = source_scope_def_id(class_index, source_scope) {
-        qualify::collect_lexical_package_aliases_for_def_id_with_member_cache(
-            tree,
-            class_index,
-            source_def_id,
+        qualify::extend_imports_if_absent(
             &mut imports,
-            Some(member_cache),
+            &class_index.lexical_package_aliases(source_def_id),
         );
     }
     let imports = Arc::new(imports);
@@ -796,7 +722,6 @@ fn extend_cached_lexical_constant_aliases<'tree>(
     active_packages: &[String],
     imports: &mut Arc<qualify::ImportMap>,
     cache: &mut rustc_hash::FxHashMap<(ast::QualifiedName, Vec<String>), Arc<qualify::ImportMap>>,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) {
     // The base instance/source maps already contain the empty-package result.
     if active_packages.is_empty() {
@@ -813,13 +738,12 @@ fn extend_cached_lexical_constant_aliases<'tree>(
             source_scope,
             active_packages,
             &mut aliases,
-            member_cache,
         );
         let aliases = Arc::new(aliases);
         cache.insert(key, Arc::clone(&aliases));
         aliases
     };
-    extend_imports_if_absent(Arc::make_mut(imports), aliases.as_ref());
+    qualify::extend_imports_if_absent(Arc::make_mut(imports), aliases.as_ref());
 }
 
 fn collect_lexical_constant_aliases_for_scope<'tree>(
@@ -828,16 +752,14 @@ fn collect_lexical_constant_aliases_for_scope<'tree>(
     source_scope: &ast::QualifiedName,
     active_packages: &[String],
     imports: &mut qualify::ImportMap,
-    member_cache: &mut qualify::MemberDefIdCache<'tree>,
 ) {
     if let Some(source_def_id) = source_scope_def_id(class_index, source_scope) {
-        qualify::collect_lexical_constant_aliases_for_def_id_with_packages_and_member_cache(
+        qualify::collect_lexical_constant_aliases_for_def_id_with_packages(
             tree,
             class_index,
             source_def_id,
             active_packages,
             imports,
-            Some(member_cache),
         );
     }
 }
