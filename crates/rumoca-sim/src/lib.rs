@@ -118,8 +118,14 @@ pub use native_execution::{
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_compilation {
     pub use rumoca_exec_cranelift::compiler_cache::{
-        NativeCompilationCache, NativeCompilationUsage,
+        NativeCompilationCache, NativeCompilationUsage, reuse_within_build,
     };
+
+    /// The stencil bytes one backend build keeps for reuse within itself;
+    /// past it the oldest are dropped. HeatExchangerSimulation's whole build
+    /// keeps 41 MB, and a model worker may use 6 GiB.
+    pub(crate) const BUILD_STENCIL_BYTES: std::num::NonZeroUsize =
+        std::num::NonZeroUsize::new(64 << 20).unwrap();
 }
 /// Opt-in calling-thread native emission diagnostics. No generated code reads
 /// these counters, and machine-code worker execution is outside their scope.

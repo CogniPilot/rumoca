@@ -1,12 +1,15 @@
 use super::{
-    QUEUE_ROUND, SINGLE_PASS_VALUE_LIMIT, define_function, single_pass_for, uses_single_pass,
+    QUEUE_ROUND, SINGLE_PASS_VALUE_LIMIT, compile_bytes, define_function, single_pass_for,
+    uses_single_pass,
 };
+use crate::compiler_cache::{NativeCompilationCache, current, reuse_within_build};
 use crate::emit::host_runtime::host_jit_builder;
 use crate::emit::owned_jit_module::OwnedJitModule;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlags, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
+use std::num::NonZeroUsize;
 
 fn host_module() -> OwnedJitModule {
     OwnedJitModule::new(JITModule::new(
@@ -493,4 +496,78 @@ fn cache_reuse_resolves_imports_in_each_fresh_module() {
     assert_eq!(warm.hits, 1);
     assert_eq!(first, first_cached_import().to_bits());
     assert_eq!(second, second_cached_import().to_bits());
+}
+
+/// `function`'s body, as built in `context`, in a context of its own.
+fn same_body(context: &cranelift_codegen::Context) -> cranelift_codegen::Context {
+    cranelift_codegen::Context::for_function(context.func.clone())
+}
+
+/// Each relocation of `compiled`: offset, kind, target and addend.
+fn relocations(compiled: &super::CompiledFunction) -> Vec<String> {
+    compiled
+        .relocations
+        .iter()
+        .map(|relocation| {
+            format!(
+                "{} {:?} {:?} {}",
+                relocation.offset, relocation.kind, relocation.name, relocation.addend
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_stencil_hit_is_the_fresh_compilation_byte_for_byte() {
+    let mut module = host_module();
+    let (function, context) = live_values_function(&mut module, "sum", 600);
+    let target = module.isa();
+    let fresh = compile_bytes(None, target, function, &mut same_body(&context)).unwrap();
+    let cache = NativeCompilationCache::new(NonZeroUsize::new(1 << 20).unwrap());
+    let (compiled, usage) = cache.during(|| {
+        let scope = current();
+        [0, 1].map(|_| {
+            compile_bytes(scope.as_ref(), target, function, &mut same_body(&context)).unwrap()
+        })
+    });
+    assert_eq!((usage.hits, usage.compiled), (1, 1));
+    for compiled in compiled {
+        assert_eq!(compiled.bytes, fresh.bytes);
+        assert_eq!(compiled.alignment, fresh.alignment);
+        assert_eq!(relocations(&compiled), relocations(&fresh));
+    }
+}
+
+#[test]
+fn a_build_reuses_only_its_own_stencils_and_keeps_a_hosts_cache() {
+    let budget = NonZeroUsize::new(1 << 20).unwrap();
+    // One body compiled twice in a build: (hits, compiled) of the build's cache.
+    let compile_twice = || {
+        let scope = current().expect("a build compiles inside a cache");
+        let mut module = host_module();
+        let (function, context) = live_values_function(&mut module, "sum", 11);
+        for _ in 0..2 {
+            compile_bytes(
+                Some(&scope),
+                module.isa(),
+                function,
+                &mut same_body(&context),
+            )
+            .unwrap();
+        }
+        scope.counts()
+    };
+    assert!(current().is_none());
+    assert_eq!(reuse_within_build(budget, compile_twice), (1, 1));
+    // The next build starts empty: nothing carries over from the last one.
+    assert_eq!(reuse_within_build(budget, compile_twice), (1, 1));
+    assert!(current().is_none());
+    // Inside a host's cache the builds share the host's.
+    let host = NativeCompilationCache::new(budget);
+    let (counts, usage) = host.during(|| {
+        reuse_within_build(budget, compile_twice);
+        reuse_within_build(budget, compile_twice)
+    });
+    assert_eq!(counts, (3, 1));
+    assert_eq!((usage.hits, usage.compiled), (3, 1));
 }
