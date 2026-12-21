@@ -326,3 +326,189 @@ fn a_power_factor_takes_only_the_zero_rule() {
     );
     assert!(!is_high(error_of(&compare(&shifted, &omc), "y")));
 }
+
+/// A real phasor `V_m = 90 cos(2 pi t)` on both axes of the branch cut, as
+/// MSL SMPM_CurrentSource's single-phase converter records it.
+fn real_phasor() -> [Vec<f64>; 2] {
+    [column(|t| 90.0 * (2.0 * PI * t).cos()), column(|_| 0.0)]
+}
+
+fn defects_of(metric: &ModelDeviationMetric) -> Vec<&ReferenceDefect> {
+    metric.reference_defects.iter().collect()
+}
+
+/// OMC records `arg(V_m) = 0` throughout, also where `V_m` is negative and
+/// its `atan2` angle is `pi`: no choice of signs makes that the angle of its
+/// own components. The channel is a reference defect, not Rumoca error, and
+/// its agreeing components carry the verdict.
+#[test]
+fn a_reference_angle_that_contradicts_its_own_components_is_a_reference_defect() {
+    let [re, im] = real_phasor();
+    let ours = re.iter().map(|&re| 0.0_f64.atan2(re)).collect::<Vec<_>>();
+    let omc = phasor_trace("omc", [column(|_| 0.0), re.clone(), im.clone()], None);
+    let rumoca =
+        |function| phasor_trace("rumoca", [ours.clone(), re.clone(), im.clone()], function);
+
+    let pointwise = compare(&rumoca(None), &omc);
+    assert!(!is_high(error_of(&pointwise, "y")));
+    assert!(pointwise.reference_defects.is_empty());
+
+    let metric = compare(&rumoca(Some(SolvePhasorFunction::Angle)), &omc);
+    assert_eq!(
+        defects_of(&metric),
+        [&ReferenceDefect::PhasorAngle {
+            channel: "y".to_string()
+        }]
+    );
+    assert_eq!(metric.compared_variables, 2);
+    assert!(
+        metric
+            .worst_variables
+            .iter()
+            .all(|channel| channel.name != "y")
+    );
+    assert!(metric.undefined_phasor_channels.is_empty());
+}
+
+/// The signs are the model's: a Rumoca angle `atan2(-im, re)` of its
+/// components, against a reference that is no `atan2` of its own under any
+/// signs, is the same verdict.
+#[test]
+fn a_contradicted_reference_is_judged_under_rumocas_signs() {
+    let theta = |t: f64| 3.0 * t - 1.5;
+    let re = column(|t| theta(t).cos());
+    let im = column(|t| theta(t).sin());
+    let omc = phasor_trace("omc", [column(|_| 0.0), re.clone(), im.clone()], None);
+    let rumoca = phasor_trace(
+        "rumoca",
+        [column(|t| -theta(t)), re, im],
+        Some(SolvePhasorFunction::Angle),
+    );
+
+    let metric = compare(&rumoca, &omc);
+    assert_eq!(
+        defects_of(&metric),
+        [&ReferenceDefect::PhasorAngle {
+            channel: "y".to_string()
+        }]
+    );
+}
+
+/// A Rumoca angle of the wrong signs, `atan2(-im, re)` against a reference
+/// `atan2(im, re)`, is the angle of its own components too; the reference
+/// fits its signs, so it is no defect and the error stands.
+#[test]
+fn a_rumoca_angle_of_the_wrong_signs_keeps_its_error() {
+    let theta = |t: f64| 3.0 * t - 1.5;
+    let re = column(|t| theta(t).cos());
+    let im = column(|t| theta(t).sin());
+    let omc = phasor_trace("omc", [column(theta), re.clone(), im.clone()], None);
+    let rumoca = phasor_trace(
+        "rumoca",
+        [column(|t| -theta(t)), re, im],
+        Some(SolvePhasorFunction::Angle),
+    );
+
+    let metric = compare(&rumoca, &omc);
+    assert!(!is_high(error_of(&metric, "y")));
+    assert!(metric.reference_defects.is_empty());
+}
+
+/// A Rumoca angle that is no `atan2` of Rumoca's own components is never
+/// excused, also when the reference contradicts its own components too.
+#[test]
+fn a_rumoca_angle_that_contradicts_its_own_components_keeps_its_error() {
+    let [re, im] = real_phasor();
+    let theirs = re.iter().map(|&re| 0.0_f64.atan2(re)).collect::<Vec<_>>();
+    for reference in [theirs, column(|_| 0.0)] {
+        let omc = phasor_trace("omc", [reference, re.clone(), im.clone()], None);
+        let rumoca = phasor_trace(
+            "rumoca",
+            [column(|_| 1.0), re.clone(), im.clone()],
+            Some(SolvePhasorFunction::Angle),
+        );
+
+        let metric = compare(&rumoca, &omc);
+        assert!(!is_high(error_of(&metric, "y")));
+        assert!(metric.reference_defects.is_empty());
+    }
+}
+
+/// A reference angle off its components' `atan2` by less than the
+/// component comparison resolves (here 0.01 rad, as a reference written at
+/// low precision) fits them: it is compared, not reported.
+#[test]
+fn a_reference_angle_within_the_component_resolution_is_compared() {
+    let theta = |t: f64| 3.0 * t - 1.5;
+    let re = column(|t| theta(t).cos());
+    let im = column(|t| theta(t).sin());
+    let omc = phasor_trace(
+        "omc",
+        [
+            column(|t| theta(t) + 0.01 * (40.0 * t).sin()),
+            re.clone(),
+            im.clone(),
+        ],
+        None,
+    );
+    let rumoca = phasor_trace(
+        "rumoca",
+        [column(theta), re, im],
+        Some(SolvePhasorFunction::Angle),
+    );
+
+    let metric = compare(&rumoca, &omc);
+    assert!(is_high(error_of(&metric, "y")));
+    assert!(metric.reference_defects.is_empty());
+}
+
+/// The reference is judged only against components that agree: when a
+/// component disagrees, the angle keeps its error.
+#[test]
+fn a_contradicted_reference_needs_agreeing_components() {
+    let [re, im] = real_phasor();
+    let ours = re.iter().map(|&re| 0.0_f64.atan2(re)).collect::<Vec<_>>();
+    let omc = phasor_trace("omc", [column(|_| 0.0), re.clone(), im.clone()], None);
+    let rumoca = phasor_trace(
+        "rumoca",
+        [ours, re.iter().map(|re| 3.0 * re).collect(), im],
+        Some(SolvePhasorFunction::Angle),
+    );
+
+    let metric = compare(&rumoca, &omc);
+    assert!(!is_high(error_of(&metric, "y.re")));
+    assert!(!is_high(error_of(&metric, "y")));
+    assert!(metric.reference_defects.is_empty());
+}
+
+/// A reference that is the `atan2` of its own components apart from one
+/// sample (here off by 0.5 rad, or reading 5000, which is an isolated spike)
+/// still fits its signs, so it does not excuse a Rumoca angle of the wrong
+/// signs: the error stands.
+#[test]
+fn one_bad_reference_sample_does_not_excuse_the_wrong_signs() {
+    let theta = |t: f64| 3.0 * t - 1.5;
+    let re = column(|t| theta(t).cos());
+    let im = column(|t| theta(t).sin());
+    for bad in [theta(0.3) + 0.5, 5e3] {
+        let mut reference = column(theta);
+        reference[30] = bad;
+        let omc = phasor_trace("omc", [reference, re.clone(), im.clone()], None);
+        let rumoca = phasor_trace(
+            "rumoca",
+            [column(|t| -theta(t)), re.clone(), im.clone()],
+            Some(SolvePhasorFunction::Angle),
+        );
+
+        let metric = compare(&rumoca, &omc);
+        assert!(
+            !metric
+                .reference_defects
+                .iter()
+                .any(|defect| matches!(defect, ReferenceDefect::PhasorAngle { .. })),
+            "bad sample {bad}: {:?}",
+            metric.reference_defects
+        );
+        assert!(!is_high(error_of(&metric, "y")), "bad sample {bad}");
+    }
+}

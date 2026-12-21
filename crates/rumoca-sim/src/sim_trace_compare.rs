@@ -549,11 +549,17 @@ fn compare_common_channels(
         .filter_map(|name| Some((name.clone(), pair.compare(name, None)?)))
         .collect::<BTreeMap<_, _>>();
     let mut undefined_phasor_channels = Vec::new();
+    let mut contradicted_reference_angles = Vec::new();
     for (name, recorded) in phasor::recorded_phasors(rumoca) {
         if !channels.contains_key(name) {
             continue;
         }
         let rule = phasor::PhasorRule::new(recorded, &pair, &channels);
+        if rule.reference_contradicts_components(&pair, name) {
+            channels.remove(name);
+            contradicted_reference_angles.push(name.clone());
+            continue;
+        }
         match pair.compare(name, Some(&rule)) {
             Some(metric) => {
                 channels.insert(name.clone(), metric);
@@ -565,9 +571,11 @@ fn compare_common_channels(
         }
     }
     undefined_phasor_channels.sort();
+    contradicted_reference_angles.sort();
     Ok(CommonChannels {
         channels: channels.into_values().collect(),
         undefined_phasor_channels,
+        contradicted_reference_angles,
         unbounded_channels: unbounded_channels.into_iter().cloned().collect(),
     })
 }
@@ -582,6 +590,9 @@ pub type ArrayGroupFloors = HashMap<String, f64>;
 struct CommonChannels {
     channels: Vec<ChannelDeviationMetric>,
     undefined_phasor_channels: Vec<String>,
+    /// Angle channels whose reference contradicts its own components (see
+    /// the `phasor` module).
+    contradicted_reference_angles: Vec<String>,
     unbounded_channels: Vec<String>,
 }
 
@@ -603,6 +614,8 @@ struct TracePair<'a> {
     array_group_floors: ArrayGroupFloors,
     /// The comparison grid every channel of the pair is read on.
     grid: GridCell<'a>,
+    /// The window the grid scores, kept for the reference's self-check.
+    window: Option<(f64, f64)>,
 }
 
 impl<'a> TracePair<'a> {
@@ -650,7 +663,31 @@ impl<'a> TracePair<'a> {
             common,
             array_group_floors,
             grid: GridCell::new(&rumoca.times, &omc.times, window),
+            window,
         })
+    }
+
+    /// The reference's own angle channel `name` scored against `expected`,
+    /// an angle on the reference's samples, by the angle rule of the channel
+    /// metric: how far the reference's recorded angle is from `expected`.
+    fn reference_angle_against(
+        &self,
+        name: &str,
+        expected: &[Option<f64>],
+    ) -> Option<ChannelDeviationMetric> {
+        let recorded = *self.omc_series.get(name)?;
+        let angle = phasor::PhasorRule::angle_only();
+        compare_channel(
+            name,
+            (recorded, expected),
+            ChannelRule {
+                use_step_hold: false,
+                array_group_floor: None,
+                phasor: Some(&angle),
+                omc_tight: None,
+            },
+            &GridCell::new(&self.omc.times, &self.omc.times, self.window),
+        )
     }
 
     /// Both traces' samples of one channel.

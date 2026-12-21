@@ -27,6 +27,30 @@
 //! A channel the dropped samples leave without a comparable sample pair is
 //! reported among the model's undefined phasor channels instead of as a
 //! compared channel.
+//!
+//! A reference angle can also contradict the reference's own components: OMC
+//! records `arg(V_m) = 0` where its `V_m` is a negative real number, whose
+//! `atan2` angle is `pi` (MSL `ComplexMath.arg` is `atan2` for `phi0 = 0`).
+//! The record keeps each component only up to sign, so the angle is `atan2`
+//! of its components under one of four choices of signs, fixed by the model.
+//! The rule applies only when both component channels are compared and high.
+//!
+//! - Rumoca's side is held to every sample: some choice must fit each one,
+//!   where a sample fits when its angle is the angle of a phasor the
+//!   component comparison accepts around its components (each within its
+//!   own resolution `n_h * S`), and every angle fits where that box of
+//!   phasors reaches zero.
+//! - The reference's side is judged by the channel metric: under each
+//!   choice, the reference's recorded angle is scored, by the angle rule,
+//!   against the `atan2` of the reference's own components (no sample where
+//!   the box reaches zero). A few wrong samples leave a choice high.
+//!
+//! When Rumoca's angle fits a choice and the reference's angle is high under
+//! none, the reference channel is no `atan2` of its own components: it is
+//! reported as a reference defect instead of a compared channel, and its
+//! components carry the verdict. A reference that evaluates any one choice,
+//! up to a few bad samples, scores high under it, so a Rumoca angle of the
+//! wrong signs keeps its error.
 
 use std::collections::BTreeMap;
 
@@ -73,7 +97,19 @@ struct ZeroPhasor<'a> {
     omc: [ChannelSeries<'a>; 2],
     use_step_hold: [bool; 2],
     resolution: f64,
+    /// The radius of the box of phasors the component comparison accepts
+    /// around a sample: each component within its own resolution.
+    acceptance_radius: f64,
 }
+
+/// An angle recorded without components.
+static ANGLE_ONLY: SolvePhasor = SolvePhasor {
+    function: SolvePhasorFunction::Angle,
+    components: None,
+};
+
+/// The signs of `(re, im)` under which an angle can be `atan2(im, re)`.
+const COMPONENT_SIGNS: [[f64; 2]; 4] = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]];
 
 impl<'a> PhasorRule<'a> {
     /// The rule for `phasor`, given the pointwise metrics of every compared
@@ -117,6 +153,39 @@ impl<'a> PhasorRule<'a> {
         }
     }
 
+    /// The angle rule alone, for an angle whose components are not compared:
+    /// shortest-arc alignment and interpolation, no dropped sample.
+    pub(super) fn angle_only() -> PhasorRule<'static> {
+        PhasorRule {
+            phasor: &ANGLE_ONLY,
+            zero: None,
+        }
+    }
+
+    /// True when the reference of the angle channel `name` contradicts its
+    /// own components while Rumoca's agrees with its own (see the module
+    /// documentation).
+    pub(super) fn reference_contradicts_components(
+        &self,
+        pair: &TracePair<'_>,
+        name: &str,
+    ) -> bool {
+        let (SolvePhasorFunction::Angle, Some(components)) = (self.phasor.function, &self.zero)
+        else {
+            return false;
+        };
+        let Some((rumoca, omc)) = pair.series(name) else {
+            return false;
+        };
+        components.rumoca_fits_some_signs(rumoca)
+            && COMPONENT_SIGNS.into_iter().all(|signs| {
+                components
+                    .reference_angles(omc.times, signs)
+                    .and_then(|expected| pair.reference_angle_against(name, &expected))
+                    .is_some_and(|metric| !is_high(&metric))
+            })
+    }
+
     pub(super) fn evidence(&self, undefined_samples: usize) -> PhasorChannelEvidence {
         PhasorChannelEvidence {
             function: self.phasor.function,
@@ -137,16 +206,16 @@ impl<'a> ZeroPhasor<'a> {
         let recorded = phasor.components.as_ref()?;
         let components = [recorded.re.as_str(), recorded.im.as_str()];
         let metrics = components.map(|component| pointwise.get(component));
-        let scale = metrics
+        let scales = metrics
             .into_iter()
             .map(|metric| {
                 metric
                     .filter(|metric| is_high(metric))
                     .map(|metric| metric.normalization_scale)
             })
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .fold(f64::INFINITY, f64::min);
+            .collect::<Option<Vec<_>>>()?;
+        let scale = scales.iter().copied().fold(f64::INFINITY, f64::min);
+        let acceptance_radius = high_agreement_normalized_error() * scales[0].hypot(scales[1]);
         let (rumoca_re, omc_re) = pair.series(components[0])?;
         let (rumoca_im, omc_im) = pair.series(components[1])?;
         Some(Self {
@@ -154,7 +223,58 @@ impl<'a> ZeroPhasor<'a> {
             omc: [omc_re, omc_im],
             use_step_hold: components.map(|component| pair.is_discrete(component)),
             resolution: high_agreement_normalized_error() * scale,
+            acceptance_radius,
         })
+    }
+
+    /// True when some choice of signs fits every sample of Rumoca's angle
+    /// `rumoca`; false when its components are not sampled at its times.
+    fn rumoca_fits_some_signs(&self, rumoca: ChannelSeries<'_>) -> bool {
+        let Some(rows) = rows(&self.rumoca, rumoca) else {
+            return false;
+        };
+        COMPONENT_SIGNS.into_iter().any(|signs| {
+            rows.iter().all(|&row| {
+                self.arc_excess(row, signs)
+                    .is_none_or(|excess| excess <= 0.0)
+            })
+        })
+    }
+
+    /// The angle of the reference's components under `signs` on each of the
+    /// reference's samples at `times`, none where the box of phasors the
+    /// component comparison accepts reaches zero (every angle fits there);
+    /// `None` when the components are not sampled at `times`.
+    fn reference_angles(&self, times: &[f64], signs: [f64; 2]) -> Option<Vec<Option<f64>>> {
+        let [re, im] = &self.omc;
+        if re.times != times || im.times != times {
+            return None;
+        }
+        Some(
+            re.values
+                .iter()
+                .zip(im.values)
+                .map(|(&re, &im)| {
+                    let (re, im) = (re?, im?);
+                    (re.hypot(im) > self.acceptance_radius)
+                        .then(|| (signs[1] * im).atan2(signs[0] * re))
+                })
+                .collect(),
+        )
+    }
+
+    /// How far the angle of `[angle, re, im]` lies outside the arc of angles
+    /// of the phasors the component comparison accepts around
+    /// `(signs[0] * re, signs[1] * im)`: positive when outside. `None` when
+    /// that box reaches zero, where every angle is accepted.
+    fn arc_excess(&self, [angle, re, im]: [f64; 3], signs: [f64; 2]) -> Option<f64> {
+        let magnitude = re.hypot(im);
+        if magnitude <= self.acceptance_radius {
+            return None;
+        }
+        let expected = (signs[1] * im).atan2(signs[0] * re);
+        let tolerance = (self.acceptance_radius / magnitude).asin();
+        Some(shortest_arc(angle - expected).abs() - tolerance)
     }
 
     /// Each component is read at the probe's bracket in its own trace, by
@@ -181,6 +301,31 @@ impl<'a> ZeroPhasor<'a> {
         };
         Some(component(0)?.hypot(component(1)?))
     }
+}
+
+/// One trace's samples of `angle` with its components' values on the same
+/// sample, each finite; `None` when the components are not sampled at the
+/// angle's times.
+fn rows(components: &[ChannelSeries<'_>; 2], angle: ChannelSeries<'_>) -> Option<Vec<[f64; 3]>> {
+    if angle.times.len() != angle.values.len()
+        || components.iter().any(|component| {
+            component.times != angle.times || component.values.len() != angle.values.len()
+        })
+    {
+        return None;
+    }
+    Some(
+        (0..angle.values.len())
+            .filter_map(|k| {
+                let row = [
+                    angle.values[k]?,
+                    components[0].values[k]?,
+                    components[1].values[k]?,
+                ];
+                row.iter().all(|value| value.is_finite()).then_some(row)
+            })
+            .collect(),
+    )
 }
 
 fn is_high(metric: &ChannelDeviationMetric) -> bool {

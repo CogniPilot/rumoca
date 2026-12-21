@@ -34,6 +34,10 @@ pub enum ReferenceDefect {
     /// The reference does not cover part of the compared range (see the
     /// `trace_coverage` module).
     Coverage { gap: super::CoverageGap },
+    /// The reference's angle channel scores high against the `atan2` of the
+    /// reference's own components under no choice of signs, while the
+    /// components agree with Rumoca's (see the `phasor` module).
+    PhasorAngle { channel: String },
 }
 
 /// The indices of `values`' isolated spikes (see the module documentation).
