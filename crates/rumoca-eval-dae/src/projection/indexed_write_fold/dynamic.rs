@@ -41,9 +41,9 @@ impl<'dae> Projection<'_, 'dae> {
             .domain(domain)
             .unwrap()
             .structured()
-            .index_tuples()
+            .index_tuple_iter()
             .ok()
-            .and_then(|points| points.into_iter().next())
+            .and_then(|mut points| points.next())
         else {
             return false;
         };

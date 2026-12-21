@@ -13,7 +13,7 @@ impl<'dae> Projection<'_, 'dae> {
             .domain(domain)
             .unwrap()
             .structured()
-            .index_tuples()
+            .index_tuple_iter()
             .expect("checked fold domain remains representable");
         self.walk_fold_points(domain, points, point)
     }

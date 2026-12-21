@@ -81,7 +81,7 @@ impl<'dae> Projection<'_, 'dae> {
             .domain(domain)
             .unwrap()
             .structured()
-            .index_tuples()
+            .index_tuple_iter()
             .expect("the profile retains a checked nonempty domain");
         for point in points {
             self.domain_contexts.push(domain, point);
