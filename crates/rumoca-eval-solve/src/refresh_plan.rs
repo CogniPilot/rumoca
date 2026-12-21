@@ -1241,7 +1241,7 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
     state_count: usize,
 ) -> Result<(IndexSet<usize>, IndexSet<usize>), EvalSolveError> {
     let span = implicit_block.first_span();
-    let exact_rows = issued_exact_assignment_rows(plan);
+    let exact = schedule::ExactBlockRows::new(&plan.rows, &plan.static_causal_seed_rows);
     let mut source_reads = BTreeMap::new();
     let mut stack = initial_deps
         .into_seed_stack(target_to_row.keys().chain(block_by_target.keys()).copied())
@@ -1268,16 +1268,12 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
         if !insert_projection_block(&mut needed_blocks, block_index, span)? {
             continue;
         }
-        // A block the full plan assigns exactly (a singleton or a fused call
-        // group) is staged whole, as a projected block is: every unknown and the
-        // inputs of every row belong to this owner, not only the one reached.
+        // A block assigned exactly (a singleton or a fused call group, by the
+        // stage builder's own predicate) is staged whole, as a projected block
+        // is: every unknown and the inputs of every row belong to this owner,
+        // not only the one reached.
         let block = &plan.simultaneous_plan.blocks.scalar_blocks()[block_index];
-        let exact_block = block
-            .y_indices
-            .iter()
-            .map(|target| exact_rows.get(target).copied())
-            .collect::<Option<Vec<_>>>();
-        if let Some(exact_block) = exact_block {
+        if let Some(exact_block) = exact.of(block) {
             reserve_refresh_vec_capacity(
                 &mut stack,
                 block.y_indices.len(),
@@ -1288,7 +1284,7 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
             for row in exact_block {
                 enqueue_exact_assignment_dependencies(
                     implicit_block,
-                    row,
+                    &plan.rows[row],
                     state_count,
                     &mut stack,
                     &mut source_reads,
@@ -1307,26 +1303,6 @@ fn collect_dependency_closure<A: RefreshProgramAccess + ?Sized>(
         }
     }
     Ok((needed, needed_blocks))
-}
-
-fn issued_exact_assignment_rows(plan: &RefreshPlan) -> BTreeMap<usize, &AlgebraicRefreshRow> {
-    plan.value_stages
-        .iter()
-        .filter_map(|stage| match stage {
-            RefreshStage::ExactAssignments {
-                static_rows,
-                dynamic_rows,
-                ..
-            } => Some((static_rows, dynamic_rows)),
-            _ => None,
-        })
-        .flat_map(|(static_rows, dynamic_rows)| {
-            plan.selected_rows(static_rows)
-                .iter()
-                .chain(plan.selected_rows(dynamic_rows).iter())
-        })
-        .map(|row| (row.target_index(), row))
-        .collect()
 }
 
 struct AssignmentSourceReads<'a> {

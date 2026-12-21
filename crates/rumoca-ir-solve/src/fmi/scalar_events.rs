@@ -7,14 +7,15 @@
 //! IR facts: the searched roots and their indicator table, the relation-memory
 //! targets and zero domains, the event iteration schedule, and the pre-binding
 //! lanes of each iteration run. Runtime, post-commit, and unclocked guarded
-//! assignments run as their row blocks; a guarded assignment under a periodic
-//! clock runs on that clock's ticks. The static instants and the periodic
-//! clock schedules are the component's time events. The FMI C executor also
-//! admits structured equations that copy a checked parameter range.
+//! assignments run as their row blocks; the guarded assignments under periodic
+//! clocks run once per tick, in the issued same-tick order (SOLVE-C57). The
+//! static instants and the periodic clock schedules are the component's time
+//! events. The FMI C executor also admits structured equations that copy a
+//! checked parameter range.
 
 mod clock_assertions;
+mod clock_partition;
 mod entry;
-mod guarded_settle;
 mod parameter_copies;
 mod surface;
 #[cfg(test)]
@@ -86,6 +87,9 @@ pub struct ScalarEventProfile {
     /// copies consecutive staged values to consecutive slots of one column
     /// within one clock run.
     guarded_commit_runs: Vec<GuardedCommitRun>,
+    /// SOLVE-C57: the clocked guarded programs in issued same-tick order, each
+    /// run once per tick and committed before the next step reads it.
+    clock_partition: Vec<clock_partition::OrderedGuardedProgram>,
     /// The time events the component announces and stops at.
     /// The activation parameter of each clock-owned assertion program.
     action_clock_lanes: Vec<Option<usize>>,
@@ -106,12 +110,6 @@ pub struct ScalarEventProfile {
     /// Compiler certificate that one ordered clocked pass is the complete
     /// event iteration for this model. False keeps the standard fixed point.
     single_pass: bool,
-    /// The compact input snapshot for a clock whose inner settle can reuse a
-    /// successful guarded pass at identical coordinates.
-    guarded_settle_replay: Option<guarded_settle::GuardedSettleReplay>,
-    /// The clocked RHS reads the same coordinate on each inner settle pass.
-    /// Keep settling derived equations without reevaluating the guarded RHS.
-    repeatable_guarded_rhs: bool,
     /// Error observations owned by an exact checked, scheduled RHS call.
     covered_clock_assertion_programs: Vec<usize>,
 }
@@ -364,7 +362,6 @@ fn scalar_event_profile_inner(
     let initial_seeds = initial_seeds(problem, &parameter_copies)?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
-    let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
     let guarded_clock_runs: Vec<_> = guarded_clocks
         .iter()
         .enumerate()
@@ -406,6 +403,7 @@ fn scalar_event_profile_inner(
         guarded_commit_runs: guarded_commit_runs(&guarded_targets, &guarded_clock_runs),
         guarded_targets,
         guarded_clock_runs,
+        clock_partition: clock_partition::ordered_guarded_programs(problem)?,
         guarded_clocks,
         action_clock_lanes: action_clock_lanes(problem)?,
         time_events: super::time_events::derive(problem)?,
@@ -414,12 +412,6 @@ fn scalar_event_profile_inner(
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
-        guarded_settle_replay: if repeatable_guarded_rhs {
-            None
-        } else {
-            guarded_settle::GuardedSettleReplay::derive(problem)
-        },
-        repeatable_guarded_rhs,
         covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
@@ -442,39 +434,6 @@ fn pre_lanes(layout: &crate::SolveLayout) -> Vec<PreLane> {
             }
         })
         .collect()
-}
-
-/// Within the settle loop, time, clock activation and `pre` are held fixed.
-/// A single checked partition has no unclocked assignment or relation owner.
-/// Its scalar guards can share their first result across repeated passes when
-/// they cannot read a parameter that any guarded owner writes or the solver
-/// coordinates that algebraic projection refreshes.
-fn repeatable_guarded_rhs(problem: &SolveProblem) -> bool {
-    let guards = &problem.discrete.guarded_assignments;
-    if guards.is_empty() || !problem.single_pass_clock_partition() {
-        return false;
-    }
-    let Some(writes) = guarded_settle::disjoint_guarded_parameter_writes(guards) else {
-        return false;
-    };
-    if problem
-        .clocks
-        .activation_parameter_indices
-        .iter()
-        .any(|lane| writes.iter().any(|range| range.contains(lane)))
-    {
-        return false;
-    }
-
-    let Some(reads) = guarded_settle::GuardedReads::derive(guards) else {
-        return false;
-    };
-    reads.y.is_empty()
-        && reads.p.iter().all(|read| {
-            !writes
-                .iter()
-                .any(|write| read.start < write.end && write.start < read.end)
-        })
 }
 
 /// A literal Boolean condition in its own register frame. Other operators,

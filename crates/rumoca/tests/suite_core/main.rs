@@ -165,6 +165,7 @@ mod flat_mo_dump_gate;
 mod floating_star_index_reduction;
 mod fluid_function_data;
 mod fmi_boolean_call_binding;
+mod fmi_clock_partition_order;
 mod fmi_derivative_admission;
 #[cfg(target_os = "linux")]
 mod fmi_event_c_warnings;

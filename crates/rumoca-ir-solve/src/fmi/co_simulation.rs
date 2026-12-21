@@ -101,6 +101,20 @@ pub struct CoSimulationStepPlan {
     fixed_step: Option<HeunStepPlan>,
 }
 
+/// How an interval that ends at a time event reaches the end of the root
+/// location window one location tolerance past it, where a state root the
+/// substep integrator reaches a rounding short of the instant joins the time
+/// event's iteration (SPEC_0044 ME-EVENT-004).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+enum TimeEventWindowProbe {
+    /// The accepted endpoint advanced along its derivative over the window:
+    /// one derivative evaluation, then the settle a substep end runs. The
+    /// window is the interval roundoff, so the tangent's error is of the order
+    /// of the window squared; a substep from the interval entry reaches the
+    /// window end only to within the step tolerance.
+    EndpointTangent,
+}
+
 /// An embedded explicit Runge-Kutta pair with first same as last. The first
 /// derivative is at the step start. The issued rows include the final blend
 /// that advances the state, with its derivative available to the lower blend.
@@ -110,6 +124,7 @@ struct AdaptiveStepPlan {
     stage_times: &'static [f64],
     error_estimate_weights: &'static [f64],
     first_end_stage: usize,
+    window_probe: TimeEventWindowProbe,
 }
 
 impl AdaptiveStepPlan {
@@ -186,6 +201,7 @@ impl AdaptiveStepPlan {
             stage_times,
             error_estimate_weights,
             first_end_stage,
+            window_probe: TimeEventWindowProbe::EndpointTangent,
         }
     }
 }
@@ -275,6 +291,7 @@ mod tests {
         assert_eq!(plan["method"], "DormandPrince54");
         assert_eq!(plan["substep"], "ErrorControlled");
         assert_eq!(plan["adaptive_step"]["first_end_stage"], 4);
+        assert_eq!(plan["adaptive_step"]["window_probe"], "EndpointTangent");
         assert_eq!(
             plan["controller"],
             serde_json::json!({

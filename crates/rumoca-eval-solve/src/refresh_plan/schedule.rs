@@ -12,12 +12,6 @@ pub(super) fn build_refresh_stages(
     causal_solution_certified: bool,
     mut dependencies: impl FnMut(&AlgebraicRefreshRow, &BTreeMap<usize, usize>) -> Option<Vec<usize>>,
 ) -> Result<Vec<RefreshStage>, solve::ContinuousRefreshConstructionError> {
-    let exact_rows = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.exact_assignment_certified())
-        .map(|(index, row)| ((row.equation_index(), row.target_index()), index))
-        .collect::<BTreeMap<_, _>>();
     let mut stages = Vec::new();
     let mut assignments = Vec::new();
     let targets = plan
@@ -28,31 +22,20 @@ pub(super) fn build_refresh_stages(
         .map(|target| (target, target))
         .collect::<BTreeMap<_, _>>();
     let mut available = BTreeSet::new();
-    let static_targets = static_rows
-        .indices()
-        .iter()
-        .filter_map(|index| usize::try_from(*index).ok())
-        .filter_map(|index| rows.get(index))
-        .map(AlgebraicRefreshRow::target_index)
-        .collect::<std::collections::BTreeSet<_>>();
+    let exact = ExactBlockRows::new(rows, static_rows);
+    let static_targets = &exact.static_targets;
     if causal_solution_certified {
-        push_causal_seed_sweep(&mut stages, rows, &static_targets)?;
+        push_causal_seed_sweep(&mut stages, rows, static_targets)?;
     }
     for (local_block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        if let Some(row) = exact_singleton_row(block, &exact_rows)
-            && (causal_solution_certified
-                || dependencies(&rows[row], &targets)
-                    .is_some_and(|inputs| inputs.iter().all(|input| available.contains(input))))
-        {
-            assignments.push(row);
-            available.insert(rows[row].target_index());
-            continue;
-        }
-        if let Some(group) = exact_fused_rows(block, &exact_rows, rows, &static_targets)
-            && group.iter().all(|&row| {
-                dependencies(&rows[row], &targets)
-                    .is_some_and(|inputs| inputs.iter().all(|input| available.contains(input)))
-            })
+        // A certified causal order already proves a singleton's inputs; every
+        // other exact block needs them assigned before it.
+        if let Some(group) = exact.of(block)
+            && ((causal_solution_certified && group.len() == 1)
+                || group.iter().all(|&row| {
+                    dependencies(&rows[row], &targets)
+                        .is_some_and(|inputs| inputs.iter().all(|input| available.contains(input)))
+                }))
         {
             assignments.extend(group);
             available.extend(block.y_indices.iter().copied());
@@ -62,7 +45,7 @@ pub(super) fn build_refresh_stages(
             &mut stages,
             &mut assignments,
             rows,
-            &static_targets,
+            static_targets,
             causal_solution_certified,
         )?;
         stages.push(RefreshStage::ProjectionBlock {
@@ -82,7 +65,7 @@ pub(super) fn build_refresh_stages(
         &mut stages,
         &mut assignments,
         rows,
-        &static_targets,
+        static_targets,
         causal_solution_certified,
     )?;
     Ok(stages)
@@ -144,6 +127,45 @@ fn projection_seed_rows(
             })
             .map(|(index, _)| index),
     )
+}
+
+/// The exact-assignment facts of a row set, from which the stage builder and a
+/// dependency closure both decide whether a block is assigned from its rows.
+pub(super) struct ExactBlockRows<'a> {
+    rows: &'a [AlgebraicRefreshRow],
+    exact_rows: BTreeMap<(usize, usize), usize>,
+    pub(super) static_targets: BTreeSet<usize>,
+}
+
+impl<'a> ExactBlockRows<'a> {
+    pub(super) fn new(rows: &'a [AlgebraicRefreshRow], static_rows: &RefreshRowSelection) -> Self {
+        let exact_rows = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.exact_assignment_certified())
+            .map(|(index, row)| ((row.equation_index(), row.target_index()), index))
+            .collect();
+        let static_targets = static_rows
+            .indices()
+            .iter()
+            .filter_map(|index| usize::try_from(*index).ok())
+            .filter_map(|index| rows.get(index))
+            .map(AlgebraicRefreshRow::target_index)
+            .collect();
+        Self {
+            rows,
+            exact_rows,
+            static_targets,
+        }
+    }
+
+    /// The rows that assign `block` exactly, a certified singleton or a fused
+    /// call group in output order, or `None` when the block is projected.
+    pub(super) fn of(&self, block: &solve::AlgebraicProjectionBlock) -> Option<Vec<usize>> {
+        exact_singleton_row(block, &self.exact_rows)
+            .map(|row| vec![row])
+            .or_else(|| exact_fused_rows(block, &self.exact_rows, self.rows, &self.static_targets))
+    }
 }
 
 fn exact_singleton_row(
@@ -657,5 +679,41 @@ mod tests {
                 .iter()
                 .all(|stage| matches!(stage, RefreshStage::ProjectionBlock { .. }))
         );
+    }
+
+    #[test]
+    fn a_block_of_exact_rows_the_fused_check_refuses_is_projected_by_both_deciders() {
+        let block = solve::AlgebraicProjectionBlock {
+            rows: vec![0, 1],
+            y_indices: vec![0, 1],
+            tearing: None,
+            alternate_charts: Vec::new(),
+        };
+        let plan = solve::AlgebraicProjectionPlan {
+            blocks: (vec![block.clone()]).into(),
+        };
+        let none = RefreshRowSelection::default();
+        let stage = |rows: &[AlgebraicRefreshRow]| {
+            build_refresh_stages(&plan, &[0], rows, &none, false, |_, _| Some(Vec::new())).unwrap()
+        };
+
+        // Every row is exact, but from two programs: not one call's outputs.
+        let split = [exact_row_at(0, 0, 0, 0), exact_row_at(1, 1, 1, 0)];
+        assert_eq!(ExactBlockRows::new(&split, &none).of(&block), None);
+        assert!(matches!(
+            stage(&split).as_slice(),
+            [RefreshStage::ProjectionBlock { .. }]
+        ));
+
+        // The same block as two outputs of one call is assigned by both.
+        let fused = [exact_row_at(0, 0, 0, 0), exact_row_at(1, 1, 0, 1)];
+        assert_eq!(
+            ExactBlockRows::new(&fused, &none).of(&block),
+            Some(vec![0, 1])
+        );
+        assert!(matches!(
+            stage(&fused).as_slice(),
+            [RefreshStage::ExactAssignments { dynamic_rows, .. }] if dynamic_rows.indices() == [0, 1]
+        ));
     }
 }

@@ -611,10 +611,18 @@ mod tests {
                     .any(|stage| matches!(stage, solve::RefreshStage::ProjectionBlock { .. })),
             "{plan:?}"
         );
-        let exact = super::super::issued_exact_assignment_rows(&plan);
+        let exact =
+            super::super::schedule::ExactBlockRows::new(&plan.rows, &plan.static_causal_seed_rows);
+        let y1 = plan
+            .simultaneous_plan
+            .blocks
+            .scalar_blocks()
+            .iter()
+            .find(|block| block.y_indices.contains(&1))
+            .expect("y1 has a block");
         assert!(
-            exact.contains_key(&1),
-            "y1 is an issued exact assignment whose value does not read y0"
+            exact.of(y1).is_some(),
+            "y1 is an exact assignment whose value does not read y0"
         );
         let catalog =
             CanonicalScalarProgramCatalog::construct(&problem.continuous.implicit_rhs).unwrap();
