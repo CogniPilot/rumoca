@@ -56,7 +56,7 @@ pub use program::parameter_stage::{
 };
 pub use program::print_plan::{
     FoldEdit as SolveFoldEdit, SolveElementAxis, SolveForkCarries, SolvePassCells, SolveSerialFold,
-    SolveTensorKernel, SolveTensorPart,
+    SolveTensorKernel, SolveTensorPart, fold_rows_through_capture,
 };
 pub use program::{
     MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, ProgramAssertion, ProgramAssignedState,

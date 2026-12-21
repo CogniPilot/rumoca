@@ -17,6 +17,7 @@ mod state_selection;
 
 pub mod call_reachability;
 pub mod call_result_views;
+pub mod covered_fills;
 pub mod deferred_carries;
 pub mod diagnostic_codes;
 pub mod fill_widening;

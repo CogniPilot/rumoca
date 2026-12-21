@@ -13,6 +13,7 @@ pub use fold_edit::{FoldEdit, SolvePassCells};
 mod fork_carries;
 pub use fork_carries::{SolveForkCarries, SolveSerialFold};
 mod fold_limit;
+pub use fold_limit::fold_rows_through_capture;
 mod matrix_rows;
 mod region_dispatch;
 mod region_link;

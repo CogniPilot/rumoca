@@ -98,6 +98,32 @@ impl FoldLimit {
     }
 }
 
+/// The enclosing register a fold's continuation bounds its only binder by,
+/// when that continuation is exactly `binder <= capture` on an ascending
+/// unit-step domain from 1: the fold passes `1..=min(upper, capture)`.
+#[must_use]
+pub fn fold_rows_through_capture(operation: &Op) -> Option<usize> {
+    let limit = FoldLimit::of(operation)?;
+    let Op::Fold { domain, .. } = operation else {
+        return None;
+    };
+    let [axis] = domain.binders.as_slice() else {
+        return None;
+    };
+    let Bound {
+        operand: Operand::Capture(register),
+        adjustment: None,
+    } = limit.bound
+    else {
+        return None;
+    };
+    (limit.span.is_none()
+        && limit.guard.is_none()
+        && limit.comparison == Compare::LessEqual
+        && (axis.lower, axis.step) == (1, 1))
+        .then_some(register)
+}
+
 /// A loop with zero passes never evaluates its continuation. An induction
 /// variable that cannot advance after the last pass keeps the counted form.
 fn loop_end(axis: &StructuredIndexBinder) -> Option<i64> {

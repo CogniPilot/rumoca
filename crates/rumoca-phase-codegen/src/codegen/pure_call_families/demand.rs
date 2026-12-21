@@ -460,6 +460,9 @@ impl PureCallFamilies {
             read_only_fills: rumoca_phase_solve::read_only_fills::PreparedReadOnlyFills::for_table(
                 table,
             ),
+            covered_fills: rumoca_phase_solve::covered_fills::PreparedCoveredFills::for_table(
+                table,
+            ),
             parallel_folds: parallel_folds(table, prepared.host_forks),
             private_outputs: Some(
                 rumoca_phase_solve::staged_outputs::PrivateStagedOutputs::for_table(table),
