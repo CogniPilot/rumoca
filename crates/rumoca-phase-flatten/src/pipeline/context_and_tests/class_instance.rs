@@ -224,7 +224,7 @@ fn process_class_instance_body(
                     &tree.source_map,
                     instance_name.as_deref(),
                     ctx.predefined_string_declaration,
-                    ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                    class_index.predefined().intrinsics(),
                 )?;
                 algorithms::qualify_write_targets_with_owner_path(
                     &mut flat_alg,
@@ -285,7 +285,7 @@ pub(crate) fn flatten_algorithm_section(
     source_map: &rumoca_core::SourceMap,
     instance_name: Option<&str>,
     predefined_string_declaration: Option<rumoca_core::DefId>,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
 ) -> Result<Algorithm, FlattenError> {
     let span = statements
         .iter()

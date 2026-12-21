@@ -151,7 +151,7 @@ impl Context {
         }
         let lowered = crate::ast_lower::expression_from_ast_with_intrinsics(
             expr,
-            crate::ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            self.predefined_intrinsics,
         )?;
         let eval_ctx = self.param_eval_context(Some(var_name));
         let dim = try_eval_relative_integer_with_context(&lowered, &eval_ctx).or_else(|| {

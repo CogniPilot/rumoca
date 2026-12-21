@@ -262,7 +262,7 @@ pub(super) fn convert_constructor_signature(
     class_def: &ast::ClassDef,
     qualified_name: &str,
     source_map: &rumoca_core::SourceMap,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<rumoca_core::Function, FlattenError> {
     let span = required_location_span(source_map, &class_def.location, "constructor signature")?;

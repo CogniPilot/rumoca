@@ -53,7 +53,7 @@ impl Context {
             root_class_instance: None,
             target_def_names: rustc_hash::FxHashMap::default(),
             predefined_string_declaration: None,
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::default(),
+            predefined_intrinsics: ast::PredefinedIntrinsicIds::default(),
             modified_constant_keys: rustc_hash::FxHashSet::default(),
             extends_field_values: rustc_hash::FxHashMap::default(),
             constant_refusal: None,

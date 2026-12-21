@@ -4,6 +4,7 @@ mod tests;
 use rumoca_core::{ComponentRefPart, ComponentReference, Reference, SourceMap};
 use rumoca_core::{DefId, Span};
 use rumoca_ir_ast as ast;
+use rumoca_ir_ast::PredefinedIntrinsicIds;
 
 use crate::FlattenError;
 use crate::source_spans::required_location_span;
@@ -16,117 +17,6 @@ pub(crate) struct LoweringContext<'a> {
     pub(crate) instance_name: Option<&'a str>,
     pub(crate) predefined_string_declaration: Option<DefId>,
     pub(crate) predefined_intrinsics: PredefinedIntrinsicIds,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct PredefinedIntrinsicIds {
-    identities: [Option<DefId>; rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED.len()],
-    /// The predefined declaration of every intrinsic's own spelling (`exp`),
-    /// so a call whose name resolves to another declaration (an imported
-    /// `Modelica.ComplexMath.exp`) calls that declaration.
-    spellings: [Option<DefId>; rumoca_core::BuiltinFunction::ALL.len()],
-    array_constructors: [Option<DefId>; Self::ARRAY_CONSTRUCTORS.len()],
-    assertion: Option<DefId>,
-    array_function: Option<DefId>,
-}
-
-impl Default for PredefinedIntrinsicIds {
-    fn default() -> Self {
-        Self {
-            identities: Default::default(),
-            spellings: [None; rumoca_core::BuiltinFunction::ALL.len()],
-            array_constructors: Default::default(),
-            assertion: None,
-            array_function: None,
-        }
-    }
-}
-
-impl PredefinedIntrinsicIds {
-    const ARRAY_CONSTRUCTORS: [rumoca_core::BuiltinFunction; 5] = [
-        rumoca_core::BuiltinFunction::Zeros,
-        rumoca_core::BuiltinFunction::Ones,
-        rumoca_core::BuiltinFunction::Fill,
-        rumoca_core::BuiltinFunction::Identity,
-        rumoca_core::BuiltinFunction::Linspace,
-    ];
-
-    pub(crate) fn from_tree(tree: &ast::ClassTree) -> Self {
-        Self {
-            identities: std::array::from_fn(|index| {
-                tree.scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path(
-                        rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED[index].name(),
-                    ))
-            }),
-            spellings: std::array::from_fn(|index| {
-                tree.scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path(
-                        rumoca_core::BuiltinFunction::ALL[index].name(),
-                    ))
-            }),
-            array_constructors: std::array::from_fn(|index| {
-                tree.scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path(
-                        Self::ARRAY_CONSTRUCTORS[index].name(),
-                    ))
-            }),
-            assertion: tree
-                .scope_tree
-                .predefined_member(&rumoca_core::ComponentPath::from_flat_path("assert")),
-            array_function: tree
-                .scope_tree
-                .predefined_member(&rumoca_core::ComponentPath::from_flat_path("array")),
-        }
-    }
-
-    pub(crate) fn array_constructor(
-        self,
-        target: Option<DefId>,
-    ) -> Option<rumoca_core::BuiltinFunction> {
-        let target = target?;
-        self.array_constructors
-            .into_iter()
-            .zip(Self::ARRAY_CONSTRUCTORS)
-            .find_map(|(identity, intrinsic)| (identity == Some(target)).then_some(intrinsic))
-    }
-
-    fn resolve(self, target: Option<DefId>) -> Option<rumoca_core::BuiltinFunction> {
-        let target = target?;
-        self.identities
-            .into_iter()
-            .zip(rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED)
-            .find_map(|(identity, intrinsic)| (identity == Some(target)).then_some(*intrinsic))
-    }
-
-    /// Whether a call spelled `spelling`, the spelling of intrinsic
-    /// `builtin`, resolves to a declaration other than that intrinsic's
-    /// predefined one: an imported or enclosing function of the same name
-    /// shadows the predefined function (MLS §5.3).
-    fn shadowed(
-        self,
-        builtin: rumoca_core::BuiltinFunction,
-        spelling: &str,
-        target: Option<DefId>,
-    ) -> bool {
-        let predefined = rumoca_core::BuiltinFunction::ALL
-            .iter()
-            .position(|candidate| *candidate == builtin)
-            .and_then(|index| self.spellings[index]);
-        match (predefined, target) {
-            (Some(predefined), Some(target)) => spelling == builtin.name() && target != predefined,
-            _ => false,
-        }
-    }
-
-    fn is_assertion(self, target: Option<DefId>) -> bool {
-        self.assertion.is_some() && self.assertion == target
-    }
-
-    /// The predefined array constructor function `array` (MLS §10.4).
-    fn is_array_function(self, target: Option<DefId>) -> bool {
-        self.array_function.is_some() && self.array_function == target
-    }
 }
 
 #[cfg(test)]

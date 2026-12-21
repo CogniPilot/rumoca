@@ -1543,7 +1543,7 @@ fn test_convert_component_to_param_prefers_binding_over_start_default() {
         &component,
         &source_map,
         FunctionExpressionContext {
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(&tree),
+            predefined_intrinsics: intrinsics(&tree),
             type_catalog: FunctionTypeCatalog::new(&type_overlay),
         },
         &qualify::ImportMap::default(),
@@ -1557,6 +1557,11 @@ fn test_convert_component_to_param_prefers_binding_over_start_default() {
             ..
         })
     ));
+}
+
+fn intrinsics(tree: &ast::ClassTree) -> rumoca_ir_ast::PredefinedIntrinsicIds {
+    let index = rumoca_ir_ast::ClassDefIndex::from_tree(tree);
+    index.predefined().intrinsics()
 }
 
 fn integer_subscript(value: i64) -> ast::Subscript {
@@ -1620,7 +1625,7 @@ fn test_convert_component_to_param_preserves_mixed_dynamic_rank() {
         &component,
         &source_map,
         FunctionExpressionContext {
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(&tree),
+            predefined_intrinsics: intrinsics(&tree),
             type_catalog: FunctionTypeCatalog::new(&type_overlay),
         },
         &qualify::ImportMap::default(),
@@ -1686,7 +1691,7 @@ fn test_convert_component_to_param_resolves_constant_shape_expr() {
         &component,
         &test_source_map(),
         FunctionExpressionContext {
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(&tree),
+            predefined_intrinsics: intrinsics(&tree),
             type_catalog: FunctionTypeCatalog::new(&type_overlay),
         },
         &qualify::ImportMap::default(),
@@ -1784,7 +1789,7 @@ fn test_convert_component_to_param_inherits_type_alias_dims() {
         &component,
         &source_map,
         FunctionExpressionContext {
-            predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(&tree),
+            predefined_intrinsics: intrinsics(&tree),
             type_catalog: FunctionTypeCatalog::new(&type_overlay),
         },
         &qualify::ImportMap::default(),
@@ -1858,7 +1863,7 @@ fn test_constructor_signature_preserves_local_default_references() {
         &class_def,
         "Pkg.C",
         &source_map,
-        ast_lower::PredefinedIntrinsicIds::from_tree(&tree),
+        intrinsics(&tree),
         FunctionTypeCatalog::new(&type_overlay),
     )
     .unwrap();

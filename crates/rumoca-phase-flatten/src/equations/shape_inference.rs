@@ -593,7 +593,9 @@ mod tests {
             );
         }
         let mut ctx = Context::new();
-        ctx.predefined_intrinsics = crate::ast_lower::PredefinedIntrinsicIds::from_tree(&tree);
+        ctx.predefined_intrinsics = rumoca_ir_ast::ClassDefIndex::from_tree(&tree)
+            .predefined()
+            .intrinsics();
         ctx
     }
 

@@ -228,7 +228,9 @@ end Linked;
         .expect("external declaration");
     let metadata = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect("external annotations should lower without loss");
 
@@ -283,7 +285,9 @@ end Linked;
         .expect("external declaration");
     let error = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect_err("unrepresentable annotation syntax must fail instead of being dropped");
 
@@ -314,7 +318,9 @@ end Linked;
         .expect("external declaration");
     let lowered = convert_external_function(
         external,
-        ast_lower::PredefinedIntrinsicIds::from_tree(resolved.inner()),
+        rumoca_ir_ast::ClassDefIndex::from_tree(resolved.inner())
+            .predefined()
+            .intrinsics(),
     )
     .expect("all external ABI arguments must lower without loss");
 

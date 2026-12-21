@@ -343,21 +343,22 @@ fn subscript_lowering_folds_arithmetic_and_retains_dynamic_identity() {
     }
 }
 
+/// The intrinsics of a class tree whose one predefined member is `name`.
+fn predefined_intrinsic(name: &str, def_id: DefId) -> PredefinedIntrinsicIds {
+    let mut tree = ast::ClassTree::new();
+    tree.scope_tree
+        .add_predefined_member(rumoca_core::ComponentPath::from_flat_path(name), def_id);
+    ast::ClassDefIndex::from_tree(&tree)
+        .predefined()
+        .intrinsics()
+}
+
 #[test]
 fn interval_requires_the_exact_predefined_declaration_identity() {
     let predefined_interval = DefId::new(40);
     let shadowed_interval = DefId::new(41);
-    let mut identities = [None; rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED.len()];
-    let interval = rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED
-        .iter()
-        .position(|builtin| *builtin == rumoca_core::BuiltinFunction::Interval)
-        .expect("Interval requires predefined identity");
-    identities[interval] = Some(predefined_interval);
     let context = LoweringContext {
-        predefined_intrinsics: PredefinedIntrinsicIds {
-            identities,
-            ..PredefinedIntrinsicIds::default()
-        },
+        predefined_intrinsics: predefined_intrinsic("interval", predefined_interval),
         ..LoweringContext::default()
     };
 
@@ -446,10 +447,7 @@ fn algorithm_assert_requires_the_exact_predefined_declaration_identity() {
     let predefined_assert = DefId::new(50);
     let shadowed_assert = DefId::new(51);
     let context = LoweringContext {
-        predefined_intrinsics: PredefinedIntrinsicIds {
-            assertion: Some(predefined_assert),
-            ..PredefinedIntrinsicIds::default()
-        },
+        predefined_intrinsics: predefined_intrinsic("assert", predefined_assert),
         ..LoweringContext::default()
     };
     let statement = |target| ast::Statement::FunctionCall {

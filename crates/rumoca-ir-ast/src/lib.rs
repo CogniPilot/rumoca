@@ -46,6 +46,7 @@ pub mod declared_constants;
 mod external_object;
 pub mod instance;
 mod modelica;
+mod predefined;
 pub use component_modifications::{DeriveResult, ModificationDeriveError};
 mod modification_merge;
 pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
@@ -86,6 +87,7 @@ pub use nodes::*;
 pub use operator_record::{
     CONSTRUCTOR_OPERATOR, declared_record_constructors, is_field_identity_constructor,
 };
+pub use predefined::{PredefinedIds, PredefinedIntrinsicIds};
 pub use semantic_identity::{
     classes_are_semantically_compatible, components_are_semantically_compatible,
 };
@@ -244,6 +246,7 @@ pub struct ClassDefIndex<'tree> {
     external_object_owner_def_ids: FxHashSet<DefId>,
     tree: &'tree ClassTree,
     declared_constants: std::sync::OnceLock<DeclaredConstants>,
+    predefined: PredefinedIds,
 }
 
 impl<'tree> ClassDefIndex<'tree> {
@@ -267,6 +270,7 @@ impl<'tree> ClassDefIndex<'tree> {
             external_object_owner_def_ids: FxHashSet::default(),
             tree,
             declared_constants: std::sync::OnceLock::new(),
+            predefined: PredefinedIds::from_tree(tree),
         };
         for class_def in tree.definitions.classes.values() {
             index.insert_class_tree(class_def, None, None);
@@ -294,6 +298,11 @@ impl<'tree> ClassDefIndex<'tree> {
                 external_object_descendants(&index.classes, external_object_def_id);
         }
         index
+    }
+
+    /// The declarations of Modelica's predefined names in this tree.
+    pub fn predefined(&self) -> &PredefinedIds {
+        &self.predefined
     }
 
     /// The fixed constant declarations of the tree, indexed on first use.

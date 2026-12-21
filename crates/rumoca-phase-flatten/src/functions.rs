@@ -102,7 +102,7 @@ pub(crate) fn record_type_fields(
         class_def,
         qualified_name,
         &tree.source_map,
-        ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+        class_index.predefined().intrinsics(),
         type_catalog,
     )?;
     constructor
@@ -1114,7 +1114,7 @@ fn convert_callable<'tree>(
                 class_def,
                 qualified_name,
                 source_map,
-                ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                class_index.predefined().intrinsics(),
                 type_catalog,
             )?;
             contextualize_record_param_type_names(
@@ -1282,7 +1282,7 @@ fn convert_function<'tree>(
             component,
             source_map,
             FunctionExpressionContext {
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                predefined_intrinsics: class_index.predefined().intrinsics(),
                 type_catalog,
             },
             &import_map,
@@ -1305,10 +1305,8 @@ fn convert_function<'tree>(
                 initial_locals: &function_locals,
                 source_map: Some(source_map),
                 instance_name: None,
-                predefined_string_declaration: tree
-                    .scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String")),
-                predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+                predefined_string_declaration: class_index.predefined().string(),
+                predefined_intrinsics: class_index.predefined().intrinsics(),
             },
             algorithms::AlgorithmSectionMetadata::new(span, qualified_name.to_string()),
         )?;
@@ -1338,7 +1336,7 @@ fn convert_function<'tree>(
     if let Some(ref ext) = class_def.external {
         func.external = Some(convert_external_function(
             ext,
-            ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            class_index.predefined().intrinsics(),
         )?);
     }
 

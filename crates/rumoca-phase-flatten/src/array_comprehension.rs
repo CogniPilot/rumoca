@@ -156,7 +156,7 @@ pub(crate) fn expand_array_comprehension_bindings(
             &expanded_array,
             &prefix,
             binding_imports,
-            ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            class_index.predefined().intrinsics(),
         )?;
         // The expansion is lowered from source after outer references in the
         // bindings were redirected, so an `outer` element it names (passed to
@@ -257,7 +257,7 @@ fn lower_expanded_comprehension_binding(
     expanded_array: &ast::Expression,
     prefix: &ast::QualifiedName,
     imports: &ImportMap,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
 ) -> Result<rumoca_core::Expression, FlattenError> {
     let opts = QualifyOptions::default();
     let qualified = qualify_expression_with_imports(expanded_array, prefix, opts, imports);
@@ -389,7 +389,7 @@ mod tests {
             &expanded_array,
             &prefix,
             &imports,
-            ast_lower::PredefinedIntrinsicIds::default(),
+            ast::PredefinedIntrinsicIds::default(),
         )
         .unwrap();
 

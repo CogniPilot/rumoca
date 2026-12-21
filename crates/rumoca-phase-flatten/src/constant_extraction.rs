@@ -63,7 +63,7 @@ pub(super) fn inject_referenced_qualified_class_constants(
             overlay,
             &live_vars,
             &tree.def_map,
-            ast_lower::PredefinedIntrinsicIds::from_tree(tree),
+            class_index.predefined().intrinsics(),
             &mut scopes,
         )?;
         collect_context_constant_class_scopes(ctx, &live_vars, &tree.def_map, &mut scopes);
@@ -138,7 +138,7 @@ pub(super) fn collect_dimension_referenced_class_scopes(
     overlay: &InstanceOverlay,
     live_vars: &HashSet<String>,
     def_map: &crate::ResolveDefMap,
-    predefined_intrinsics: ast_lower::PredefinedIntrinsicIds,
+    predefined_intrinsics: ast::PredefinedIntrinsicIds,
     scopes: &mut HashSet<String>,
 ) -> Result<(), FlattenError> {
     for instance_data in overlay.components.values() {

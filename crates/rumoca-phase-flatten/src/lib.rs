@@ -503,10 +503,6 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.declared_dimensions = std::sync::Arc::new(
         rumoca_eval_ast::eval::DeclaredDimensions::from_instanced(tree, overlay),
     );
-    ctx.predefined_string_declaration = tree
-        .scope_tree
-        .predefined_member(&rumoca_core::ComponentPath::from_flat_path("String"));
-    ctx.predefined_intrinsics = ast_lower::PredefinedIntrinsicIds::from_tree(tree);
     ctx.resource_roots = resource_roots::resource_roots(tree);
     ctx.declared_enumeration_literals = enum_literals::declared_enumeration_literals(tree);
     ctx.materialize_structured_families = options.materialize_structured_families;
@@ -514,6 +510,8 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         ctx.simulated_root_name = Some(crate::path_utils::leaf_segment(model_name).to_string());
     }
     let class_index = ast::ClassDefIndex::from_tree(tree);
+    ctx.predefined_string_declaration = class_index.predefined().string();
+    ctx.predefined_intrinsics = class_index.predefined().intrinsics();
     ctx.class_def_ids = std::sync::Arc::new(class_index.def_ids().collect());
     ctx.package_def_ids = std::sync::Arc::new(
         class_index
@@ -1143,7 +1141,7 @@ mod nested_class_constant_scope_tests {
             &overlay,
             &HashSet::new(),
             &def_map,
-            ast_lower::PredefinedIntrinsicIds::default(),
+            ast::PredefinedIntrinsicIds::default(),
             &mut scopes,
         )
         .expect("dimension references should lower for class-scope collection");
