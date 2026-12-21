@@ -26,7 +26,7 @@ use std::fmt;
 use std::path::Path;
 
 use crate::speed::{SPEED_BOUNDS, SpeedGauge};
-use crate::{ModelStage, stage_of_row};
+use crate::{ModelStage, stage_at_kill, stage_of_row};
 
 /// The one committed exception list, relative to the repository root.
 pub const COMPILE_CEILINGS_FILE_REL: &str = "crates/rumoca-msl-quality/compile_ceilings.json";
@@ -57,19 +57,23 @@ pub struct CompileObservation {
     pub model: String,
     pub seconds: f64,
     pub speed: Result<f64, String>,
-    /// How the run ended before its first step, when it did: then `seconds`
-    /// is when it ended, a lower bound and never a time.
+    /// How the run ended without a measured time, when it did: then
+    /// `seconds` is a lower bound and never a time.
     pub ended: Option<Ending>,
 }
 
-/// How a run ended before it reached its first step.
+/// How a run ended without a measured time: before its first step, or after
+/// it with no simulation build time recorded.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ending {
-    /// The watchdog stopped it in this phase.
+    /// The watchdog stopped it in this phase, before its first step.
     Stopped(String),
     /// It failed: at this compile phase, building the simulation, or
     /// initializing.
     Failed(String),
+    /// It reached its first step, but its simulation build time was not
+    /// recorded, so only its compile is known.
+    Unrecorded,
 }
 
 impl std::fmt::Display for Ending {
@@ -77,6 +81,12 @@ impl std::fmt::Display for Ending {
         match self {
             Self::Stopped(phase) => write!(f, "stopped in {phase}"),
             Self::Failed(how) => write!(f, "failed {how}"),
+            Self::Unrecorded => {
+                write!(
+                    f,
+                    "reached its first step with no simulation build time recorded"
+                )
+            }
         }
     }
 }
@@ -144,6 +154,15 @@ fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<En
     let Some(compile) = timing.compile_seconds else {
         return Ok(None);
     };
+    // A stop while simulating came after the first step (`stage_at_kill`):
+    // the run initialized, whatever statuses the killed run left behind.
+    let stopped_after_first_step =
+        timing.timeout_phase.as_deref().and_then(stage_at_kill) >= Some(ModelStage::Initialized);
+    let stage = if stopped_after_first_step {
+        stage.max(ModelStage::Initialized)
+    } else {
+        stage
+    };
     let build = timing.sim_build_seconds;
     let stopped = timing.timeout_phase.clone().map(Ending::Stopped);
     // Any trace of a simulation attempt: a status, a stop or a build time.
@@ -159,12 +178,7 @@ fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<En
         ModelStage::Initialized | ModelStage::Simulated => match build {
             Some(build) => (compile + build, None),
             // Reached its first step with no build time recorded.
-            None => (
-                compile,
-                Some(stopped.unwrap_or_else(|| {
-                    Ending::Failed("to record its simulation build".to_string())
-                })),
-            ),
+            None => (compile, Some(Ending::Unrecorded)),
         },
         ModelStage::Compiled if !attempted => (compile, None),
         ModelStage::Compiled => match (&timing.timeout_phase, build) {
@@ -194,7 +208,8 @@ fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<En
 pub struct CompileCeilingOutcome {
     pub failures: Vec<String>,
     pub inconclusive: Vec<String>,
-    /// Runs that failed before their first step, under their limit: no time
+    /// Runs under their limit with no time: failed before their first step,
+    /// or reached it with no simulation build time recorded.
     /// to judge. Never within; their stage drop is the per-model judge's.
     pub unjudged: Vec<String>,
     /// Listed models within the removable fraction of the line: warnings.
@@ -209,7 +224,7 @@ impl CompileCeilingOutcome {
         let judged = observed - self.inconclusive.len() - self.unjudged.len();
         let mut lines = vec![format!(
             "MSL compile ceiling: {judged} models judged against the {} s line, {} on the \
-             exception list, {} inconclusive, {} with no time (failed before their first step)",
+             exception list, {} inconclusive, {} with no time (failed before their first step, or no build time recorded)",
             ceilings.line_seconds,
             ceilings.models.len(),
             self.inconclusive.len(),
@@ -404,12 +419,15 @@ impl CompileCeilings {
                 "{model}: {ended} after at least {bound:.2} s ({runner}), already over {over}"
             ));
         }
-        let under = format!(
-            "{model}: {ended} before its first step; lower bound {bound:.2} s ({runner}), under {over}"
-        );
+        let when = match ended {
+            Ending::Unrecorded => "",
+            Ending::Stopped(_) | Ending::Failed(_) => " before its first step",
+        };
+        let under =
+            format!("{model}: {ended}{when}; lower bound {bound:.2} s ({runner}), under {over}");
         match ended {
             Ending::Stopped(_) => Verdict::Fails(format!("{under}: did not finish")),
-            Ending::Failed(_) => Verdict::Unjudged(under),
+            Ending::Failed(_) | Ending::Unrecorded => Verdict::Unjudged(under),
         }
     }
 }
@@ -707,6 +725,68 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_while_simulating_came_after_the_first_step() {
+        // SMPM_FieldWeakening on #1092: initialized, then stopped in Sim, with
+        // no simulation build time recorded. IMC_YDarc: the same stop, with
+        // its build time. A killed run may leave no statuses behind.
+        let in_sim = |model: &str, compile: f64, build: Option<f64>| {
+            stopped(timing(model, Some(compile), build), "Success", "Sim", 45.0)
+        };
+        let initialized = |timing: CompileTiming| CompileTiming {
+            ic_status: Some("ic_ok".to_string()),
+            sim_status: Some("sim_timeout".to_string()),
+            ..timing
+        };
+        let observed = observe(&[
+            initialized(in_sim("Weakening", 2.26, None)),
+            in_sim("NoStatuses", 2.26, None),
+            initialized(in_sim("Built", 2.0, Some(1.4))),
+            initialized(in_sim("Slow", 40.0, None)),
+        ])
+        .unwrap();
+        assert_eq!(
+            observed.iter().map(|o| o.ended.clone()).collect::<Vec<_>>(),
+            [
+                Some(Ending::Unrecorded),
+                Some(Ending::Unrecorded),
+                None,
+                Some(Ending::Unrecorded),
+            ]
+        );
+        assert_eq!(observed[2].seconds, 3.4);
+        let outcome = table(&[]).judge(&observed);
+        assert_eq!(outcome.unjudged.len(), 2, "{outcome:?}");
+        assert!(
+            outcome.unjudged[0].starts_with(
+                "Weakening: reached its first step with no simulation build time recorded; \
+                 lower bound"
+            ),
+            "{outcome:?}"
+        );
+        // Over the line on its compile alone: provably over.
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.failures[0].starts_with("Slow: reached its first step")
+                && !outcome.failures[0].contains("did not finish"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn the_ci_row_of_smpm_field_weakening_is_not_a_stop_before_its_first_step() {
+        // r5c shard 2, msl_results.json, verbatim in the fields the ceiling reads.
+        let row: CompileTiming = serde_json::from_str(
+            r#"{"model_name":"Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening","phase_reached":"Success","compile_seconds":2.256118838,"sim_status":"sim_timeout","ic_status":"ic_ok","timeout_phase":"Sim","timeout_seconds":47}"#,
+        )
+        .unwrap();
+        let observed = observe(&[row]).unwrap();
+        assert_eq!(observed[0].ended, Some(Ending::Unrecorded));
+        let outcome = table(&[]).judge(&observed);
+        assert!(outcome.failures.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.unjudged.len(), 1, "{outcome:?}");
+    }
+
+    #[test]
     fn a_run_that_failed_before_its_first_step_is_never_a_pass_either() {
         let failed = |model: &str, seconds: f64| CompileTiming {
             phase_reached: "Typecheck".to_string(),
@@ -744,7 +824,9 @@ mod tests {
         let report = outcome.report(&ceilings, observed.len());
         assert!(
             report[0].starts_with("MSL compile ceiling: 1 models judged")
-                && report[0].ends_with("1 with no time (failed before their first step)"),
+                && report[0].ends_with(
+                    "1 with no time (failed before their first step, or no build time recorded)"
+                ),
             "{report:?}"
         );
         assert_eq!(report.len(), 2, "{report:?}");
