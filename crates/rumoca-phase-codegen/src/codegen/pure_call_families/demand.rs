@@ -305,9 +305,10 @@ impl PureCallFamilies {
             problem,
             artifacts,
             &BTreeMap::new(),
-            target
-                .map(|profile| profile.select().integer_deployment())
-                .unwrap_or_default(),
+            // Without a target profile the calls are host code: 64-bit Integers.
+            target.map_or(solve::SolveIntegerDeployment::Wide, |profile| {
+                profile.select().integer_deployment()
+            }),
             PreparedCalls {
                 host_forks,
                 packed: Arc::new(packed),
