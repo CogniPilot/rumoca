@@ -52,8 +52,7 @@ pub(super) use template_partition::{
 };
 pub(in crate::codegen) use wgsl_statements::{
     render_solve_fallback_wgsl_statements_function,
-    render_solve_native_family_wgsl_statements_function,
-    render_solve_row_output_wgsl_statements_function, render_solve_wgsl_tuple_statements,
+    render_solve_native_family_wgsl_statements_function, render_solve_wgsl_tuple_statements,
 };
 
 #[derive(Clone, Debug)]

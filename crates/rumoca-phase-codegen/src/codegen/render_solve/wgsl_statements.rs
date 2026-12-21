@@ -93,30 +93,3 @@ pub(in crate::codegen) fn render_solve_native_family_wgsl_statements_function(
         SolveRowDialect::Wgsl(&PrintedExtrema::of(state)),
     )
 }
-
-pub(in crate::codegen) fn render_solve_row_output_wgsl_statements_function(
-    state: &minijinja::State,
-    row: Value,
-    output_ordinal: Value,
-    target: Value,
-    config: Value,
-) -> RenderResult {
-    let typed = row
-        .downcast_object_ref::<SolveRowValue>()
-        .ok_or_else(|| render_err("WGSL statement rendering requires a typed solve row"))?;
-    let output_ordinal = output_ordinal
-        .as_usize()
-        .ok_or_else(|| render_err("solve row output ordinal must be a non-negative integer"))?;
-    let target = target
-        .as_str()
-        .ok_or_else(|| render_err("solve row WGSL statement target must be a string"))?;
-    let cfg = SolveRowCConfig::from_value(&config);
-    render_solve_row_typed_wgsl_statements(
-        typed.ops(),
-        &std::collections::HashMap::new(),
-        output_ordinal,
-        target,
-        &cfg,
-        SolveRowDialect::Wgsl(&PrintedExtrema::of(state)),
-    )
-}
