@@ -28,6 +28,7 @@ fn carried_function<'dae>(
     vector: dae::ValueTypeId<'dae>,
     scalar: dae::ValueTypeId<'dae>,
     reads_binder: bool,
+    upper: i64,
     at: dae::DaeProvenance,
 ) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
     model
@@ -60,8 +61,7 @@ fn carried_function<'dae>(
                     model
                         .functions(|functions| functions.assign(&mut body, target, selected, at))?;
                 }
-                let domain =
-                    model.domains(|domains| domains.structured(points("w", POINTS), at))?;
+                let domain = model.domains(|domains| domains.structured(points("w", upper), at))?;
                 let mut fold =
                     model.functions(|functions| functions.begin_loop(body, domain, [y, z], at))?;
                 let (old_y, old_z) = model.functions(|functions| {
@@ -120,6 +120,11 @@ fn carried_function<'dae>(
 }
 
 fn carried_model(reads_binder: bool) -> dae::Dae {
+    carried_model_over(reads_binder, POINTS)
+}
+
+/// The carried function's loop over `1:upper`, called on a vector of `POINTS`.
+fn carried_model_over(reads_binder: bool, upper: i64) -> dae::Dae {
     let text = "a function whose loop carries two values over a fixed bound";
     let mut sources = SourceMap::new();
     let source = sources.add("point_invariant_folds.mo", text);
@@ -133,7 +138,7 @@ fn carried_model(reads_binder: bool) -> dae::Dae {
         })?;
         let scalar = model
             .types(|types| types.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
-        let function = carried_function(model, vector, scalar, reads_binder, at)?;
+        let function = carried_function(model, vector, scalar, reads_binder, upper, at)?;
         let variable = model.variables(|variables| {
             variables.algebraic(VarName::new("a"), vector, at, Default::default())
         })?;
@@ -205,5 +210,18 @@ fn a_fold_whose_update_reads_its_binder_projects_every_point() {
         assert_eq!(summarized, reference);
         assert_eq!(summarized.len(), POINTS as usize);
         assert!(walks >= POINTS as usize, "{walks} fold points projected");
+    });
+}
+
+/// A loop bound far beyond memory (the largest extent, 2^32 - 1 points) whose
+/// update reads no binder is walked one point at a time, never listed: its
+/// summary still projects one point per carried value, as for a bound of 1000.
+#[test]
+fn a_fold_bound_beyond_memory_is_walked_without_listing_its_points() {
+    carried_model_over(false, i64::from(u32::MAX)).inspect(|view| {
+        let root = view.expression_id(view.expression_count() - 1).unwrap();
+        let mut summary = ScalarCoordinateProjectionCache::default();
+        assert_eq!(ordered(view, root, &mut summary), [(0, 0), (0, 1)]);
+        assert!(summary.fold_point_walks <= 2);
     });
 }

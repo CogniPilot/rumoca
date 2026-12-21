@@ -69,16 +69,15 @@ impl<'source> Carrier<'source> {
                 .entry(operation as *const _ as usize)
                 .or_insert(invocation.index());
         }
-        let mut records = Vec::new();
-        records
-            .try_reserve_exact(capacity)
-            .map_err(|_| error("observation capacity cannot be allocated"))?;
+        // The bound is the most records a run can make, not what it makes: a
+        // loop guarded by a large bound may stop after a few passes, so the
+        // records grow as they arrive and `record` refuses one past the bound.
         Ok(Self {
             source,
             capacity,
             roots,
             frames: Vec::new(),
-            records,
+            records: Vec::new(),
         })
     }
 
@@ -292,6 +291,9 @@ impl<'source> Carrier<'source> {
         if offset != bits.len() {
             return Err(error("capture width differs"));
         }
+        self.records
+            .try_reserve(1)
+            .map_err(|_| error("observation capacity cannot be allocated"))?;
         self.records.push(Record {
             operation: self.frames[0].operation,
             predicate: *predicate_output,

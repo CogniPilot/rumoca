@@ -698,7 +698,7 @@ impl<'dae> Projection<'_, 'dae> {
                 .expect("checked fold carried ordinal has an update value");
             let points = domain
                 .structured()
-                .index_tuples()
+                .index_tuple_iter()
                 .expect("checked fold domain remains representable");
             for point in points {
                 self.domain_contexts.push(fold_domain, point);
