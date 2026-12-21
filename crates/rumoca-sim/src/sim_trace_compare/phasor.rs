@@ -51,6 +51,13 @@
 //! components carry the verdict. A reference that evaluates any one choice,
 //! up to a few bad samples, scores high under it, so a Rumoca angle of the
 //! wrong signs keeps its error.
+//!
+//! The limit is the channel metric's own: a reference wrong on enough of its
+//! samples to fail the high bar under its true signs (about a fifth of them
+//! stuck at a constant, in a uniform sweep) scores high under no choice, and
+//! a Rumoca angle of the wrong signs against it is then not scored. The
+//! channel is still named as a `PhasorAngle` reference defect, so the report
+//! shows it rather than passing it silently.
 
 use std::collections::BTreeMap;
 
