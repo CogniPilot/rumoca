@@ -120,7 +120,7 @@ manipulation.
 - No function values: a call passing a function argument (MLS §12.4.2.1) calls
   a specialization of the callee that calls it directly; no function-typed
   input remains in `functions`.
-- `pre()`, `der()`, `initial()`, and other Modelica built-ins are still present
+- `pre()`, `der()`, `initial()`, and other Modelica built-ins are present
   as expression nodes — semantic lowering has not occurred.
 
 **Do here:** Resolution, instantiation, post-instantiation type checking, and
@@ -298,8 +298,8 @@ products, not canonical root fields.
 Sparsity follows [SPEC_0039](SPEC_0039_PROOF_CARRYING_SPARSITY.md); compact
 affine patterns originate from SPEC_0032 owners, never scalar-row recovery.
 
-The Solve phase's typed-call certificates, periodic history publication,
-specialized value publication and call reachability (SOLVE-C154–C156) are catalogued in
+Typed-call certificates, periodic history publication, specialized value
+publication and call reachability (SOLVE-C154–C156) are catalogued in
 [SPEC_0040](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md).
 
 **Do not:** perform DAE/structural, execution, or codegen work owned elsewhere under SPEC_0029.
