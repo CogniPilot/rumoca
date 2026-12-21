@@ -25,6 +25,7 @@
 //! bare test name still works, and `<file_stem>::` selects one member file.
 
 mod algorithm_join_determinism;
+mod bounded_step_loops;
 mod discrete_array_history_ranges;
 mod extends_order;
 mod history_operator_checked;
