@@ -482,6 +482,55 @@ fn a_class_tree_computes_each_table_once() {
     ));
 }
 
+/// `A` holds the packages `B` and `C`, and `C` holds a package `B` beside the
+/// model `M`.
+#[test]
+fn a_package_name_means_the_nearest_enclosing_package() {
+    let ids: [_; 5] = std::array::from_fn(|index| rumoca_core::DefId::new(20 + index as u64));
+    let [a_id, outer_b_id, c_id, inner_b_id, m_id] = ids;
+    let mut tree = ast::ClassTree::new();
+    let scopes = &mut tree.scope_tree;
+    let global = scopes.global();
+    let a_scope = scopes.create_scope(global, ast::ScopeKind::Package);
+    let outer_b_scope = scopes.create_scope(a_scope, ast::ScopeKind::Package);
+    let c_scope = scopes.create_scope(a_scope, ast::ScopeKind::Package);
+    let inner_b_scope = scopes.create_scope(c_scope, ast::ScopeKind::Package);
+    let m_scope = scopes.create_scope(c_scope, ast::ScopeKind::Class);
+    for (scope, name, def_id) in [
+        (global, "A", a_id),
+        (a_scope, "B", outer_b_id),
+        (a_scope, "C", c_id),
+        (c_scope, "B", inner_b_id),
+        (c_scope, "M", m_id),
+    ] {
+        scopes.add_member(scope, scope_key(name), def_id);
+    }
+
+    let package =
+        |name, def_id, scope| make_class_def(name, rumoca_core::ClassType::Package, def_id, scope);
+    let mut c = package("C", c_id, c_scope);
+    c.classes
+        .insert("B".to_string(), package("B", inner_b_id, inner_b_scope));
+    c.classes.insert(
+        "M".to_string(),
+        make_class_def("M", rumoca_core::ClassType::Model, m_id, m_scope),
+    );
+    let mut a = package("A", a_id, a_scope);
+    a.classes
+        .insert("B".to_string(), package("B", outer_b_id, outer_b_scope));
+    a.classes.insert("C".to_string(), c);
+    tree.definitions.classes.insert("A".to_string(), a);
+    for (def_id, name) in ids.into_iter().zip(["A", "A.B", "A.C", "A.C.B", "A.C.M"]) {
+        tree.def_map.insert(def_id, name.to_string());
+        tree.name_map.insert(name.to_string(), def_id);
+    }
+
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let aliases = class_index.lexical_package_aliases(m_id);
+    assert_eq!(aliases.get("B").map(String::as_str), Some("A.C.B"));
+    assert_eq!(aliases.get("C").map(String::as_str), Some("A.C"));
+}
+
 #[test]
 fn test_lexical_class_alias_replaces_outer_package_alias() {
     let modelica_id = rumoca_core::DefId::new(10);

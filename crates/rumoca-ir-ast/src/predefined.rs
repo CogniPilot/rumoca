@@ -174,8 +174,15 @@ mod tests {
     fn a_user_declaration_never_takes_a_predefined_identity() {
         let mut tree = ClassTree::new();
         let (exp, sample, string) = (DefId::new(1), DefId::new(2), DefId::new(3));
+        let (time, connections) = (DefId::new(4), DefId::new(5));
         let user_exp = DefId::new(9);
-        for (name, def_id) in [("exp", exp), ("sample", sample), ("String", string)] {
+        for (name, def_id) in [
+            ("exp", exp),
+            ("sample", sample),
+            ("String", string),
+            ("time", time),
+            ("Connections", connections),
+        ] {
             tree.scope_tree
                 .add_predefined_member(ComponentPath::from_flat_path(name), def_id);
         }
@@ -187,7 +194,9 @@ mod tests {
 
         let index = ClassDefIndex::from_tree(&tree);
         let predefined = index.predefined();
-        assert!(predefined.is_callable(exp) && predefined.is_callable(sample));
+        for def_id in [exp, sample, string, time, connections] {
+            assert!(predefined.is_callable(def_id));
+        }
         assert!(!predefined.is_callable(user_exp));
         assert_eq!(predefined.string(), Some(string));
         let intrinsics = predefined.intrinsics();
