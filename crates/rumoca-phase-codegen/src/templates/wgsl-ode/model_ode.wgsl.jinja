@@ -40,8 +40,8 @@
 {%- elif operator == "And" -%}select(0.0, 1.0, {{ a }} != 0.0 && {{ b }} != 0.0)
 {%- elif operator == "Or" -%}select(0.0, 1.0, {{ a }} != 0.0 || {{ b }} != 0.0)
 {%- elif operator == "Atan2" -%}atan2({{ a }}, {{ b }})
-{%- elif operator == "Min" -%}rumoca_real_min({{ a }}, {{ b }})
-{%- elif operator == "Max" -%}rumoca_real_max({{ a }}, {{ b }})
+{%- elif operator == "Min" -%}{{ real_extremum_name("min") }}({{ a }}, {{ b }})
+{%- elif operator == "Max" -%}{{ real_extremum_name("max") }}({{ a }}, {{ b }})
 {%- else -%}{{ fail("unsupported-feature:scalar.binary." ~ operator) }}
 {%- endif -%}
 {%- endmacro %}
@@ -145,10 +145,8 @@
 {%- set fallback_chunks = ((fallback | length + workgroup_size - 1) // workgroup_size) if fallback | length > 0 else 0 %}
 {%- set derivative_kernel_count = ((native_families | length) + fallback_chunks) if (native_families | length) > 0 or fallback | length > 0 else 1 %}
 
-{#- Typed owner bodies are invisible to the Solve-IR scan, so they take both
-    helpers. #}
 // model: {{ name }}
-{{ real_extremum_prelude("wgsl", lane_refresh is not none and typed_pure_calls.owners | length > 0) }}
+{% set printed_body %}
 {{ wgsl_real_power_prelude() }}
 const ROWS: u32 = {{ derivative.output_count }}u;
 const Y_LEN: u32 = {{ solve.layout.y_scalars }}u;
@@ -349,3 +347,4 @@ fn refresh_algebraics() {
 {%- endfor %}
 }
 {%- endif %}
+{%- endset %}{{ real_extremum_prelude("wgsl") }}{{ printed_body }}

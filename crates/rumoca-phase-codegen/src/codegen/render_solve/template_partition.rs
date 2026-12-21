@@ -177,6 +177,7 @@ fn template_domain_layout(
 /// Template function: render a native affine family as a WGSL expression
 /// parametric in the kernel-local row offset `r`.
 pub(in crate::codegen) fn render_solve_native_family_wgsl_function(
+    state: &minijinja::State,
     family: Value,
     config: Value,
 ) -> RenderResult {
@@ -185,7 +186,7 @@ pub(in crate::codegen) fn render_solve_native_family_wgsl_function(
             "render_solve_native_family_wgsl expects a native family from solve_blocks",
         ));
     };
-    render_native_family_expr_wgsl(family.family(), &config)
+    render_native_family_expr_wgsl(family.family(), &config, &PrintedExtrema::of(state))
 }
 
 pub(in crate::codegen) fn render_solve_native_family_output_index_wgsl_function(

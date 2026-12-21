@@ -234,14 +234,20 @@ fn mlir_native_linear_op_supported(op: &solve::LinearOp) -> bool {
 }
 
 pub(in crate::codegen) fn render_solve_row_wgsl_function(
+    state: &minijinja::State,
     row: Value,
     config: Value,
 ) -> RenderResult {
     let cfg = SolveRowCConfig::from_value(&config);
-    render_solve_row_for(&row, &cfg, SolveRowDialect::Wgsl)
+    render_solve_row_for(
+        &row,
+        &cfg,
+        SolveRowDialect::Wgsl(&PrintedExtrema::of(state)),
+    )
 }
 
 pub(in crate::codegen) fn render_solve_row_output_wgsl_function(
+    state: &minijinja::State,
     row: Value,
     output_ordinal: Value,
     config: Value,
@@ -250,7 +256,12 @@ pub(in crate::codegen) fn render_solve_row_output_wgsl_function(
         .as_usize()
         .ok_or_else(|| render_err("solve row output ordinal must be a non-negative integer"))?;
     let cfg = SolveRowCConfig::from_value(&config);
-    render_solve_row_output_for(&row, output_ordinal, &cfg, SolveRowDialect::Wgsl)
+    render_solve_row_output_for(
+        &row,
+        output_ordinal,
+        &cfg,
+        SolveRowDialect::Wgsl(&PrintedExtrema::of(state)),
+    )
 }
 
 /// The dense MLIR printers print binary64 only; a binary32 problem with a

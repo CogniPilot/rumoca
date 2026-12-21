@@ -1,5 +1,7 @@
 {%- from "fmi-me-projection.jinja" import assignment_functions %}
 #include "model.h"
+{% set printed_body -%}
 /* Exact-assignment programs of the refresh plans. */
 typedef int RmcAssignUnit;
 {{ assignment_functions(me_refresh, scalar_workspace=not fmi_assignment_registers_local) }}
+{%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}

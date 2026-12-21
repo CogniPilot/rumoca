@@ -1,4 +1,4 @@
-{{ real_extremum_prelude("wgsl") }}
+{% set printed_body %}
 {{ wgsl_real_power_prelude() }}
 fn rumoca_evaluate(p: array<f32, {{ p_count }}>, time: f32) -> array<f32, {{ y_count }}> {
     var y: array<f32, {{ y_count }}>;
@@ -19,3 +19,4 @@ fn rumoca_evaluate(p: array<f32, {{ p_count }}>, time: f32) -> array<f32, {{ y_c
     {%- endfor %}
     return y;
 }
+{%- endset %}{{ real_extremum_prelude("wgsl") }}{{ printed_body }}

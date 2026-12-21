@@ -35,7 +35,7 @@
 {%- endmacro %}
 
 {%- macro real_math(name, ty) -%}{{ name }}{{ "f" if binary32(ty) else "" }}{%- endmacro %}
-{%- macro real_extremum(name, ty) -%}rumoca_real_{{ name }}{{ "32" if binary32(ty) else "" }}{%- endmacro %}
+{%- macro real_extremum(name, ty) -%}{{ real_extremum_name(name, true if binary32(ty) else false) }}{%- endmacro %}
 
 {%- macro copy(dst, src) -%}
 memcpy({{ dst }}, {{ src }}, sizeof({{ dst }}));

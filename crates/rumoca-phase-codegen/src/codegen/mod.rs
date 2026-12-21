@@ -985,8 +985,9 @@ fn register_render_functions(env: &mut Environment<'static>) {
     // Custom functions for expression rendering
     env.add_function(
         "real_extremum_prelude",
-        real_extremum::real_extremum_prelude_function,
+        real_extremum::real_extremum_prelude,
     );
+    env.add_function("real_extremum_name", real_extremum::real_extremum_name);
     env.add_function("render_expr", render_expr_function);
     env.add_function("render_event_indicator", render_event_indicator_function);
     env.add_function("render_solve_row_wgsl", render_solve_row_wgsl_function);

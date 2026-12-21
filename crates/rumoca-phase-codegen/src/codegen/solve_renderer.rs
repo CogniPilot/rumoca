@@ -35,14 +35,7 @@ fn typed_call_context(
         target,
     )?;
     let assertions = super::fmi_c_assertions::observations(&model.problem, &model.pure_calls)?;
-    let extrema = super::real_extremum::used_by(
-        &model.problem,
-        &model.artifacts,
-        Some(&model.pure_calls),
-        None,
-    );
     Ok(minijinja::context! {
-        uses_real_extremum => extrema,
         typed_pure_calls => pure_calls.owners_value(),
         typed_directional_calls => pure_calls.directional_value(),
         pure_call_symbols => pure_calls.symbols_value(),
@@ -279,19 +272,12 @@ impl SolveTemplateRenderer {
             )?;
         let me_refresh = refresh.value;
         let fmi_tangents = tangents.value;
-        let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
+        let fmi_dae = super::fmi_dae::value(&component)?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
         let assertion_message_rows = assertion_messages.rows_value(RegisterNumbering::CKernel)?;
         let assertion_messages = Value::from_serialize(&assertion_messages.parts);
-        let uses_real_extremum = super::real_extremum::used_by_with_blocks(
-            component.problem(),
-            component.artifacts(),
-            Some(component.pure_calls()),
-            None,
-            &dae_blocks,
-        );
         let call_real_bits = match component.pure_calls().arithmetic().real_format() {
             solve::SolveRealFormat::Binary32 => 32,
             solve::SolveRealFormat::Binary64 => 64,
@@ -319,7 +305,6 @@ impl SolveTemplateRenderer {
             && (!refresh.retains_affine_factors || text_starts.is_empty());
         let mut renderer = solve_render_context_value_with_handles(handle, None, None)?;
         renderer.context = minijinja::context! {
-            uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
             typed_pure_calls => pure_calls.owners_value(),
             typed_directional_calls => pure_calls.directional_value(),
@@ -670,12 +655,6 @@ fn solve_render_context_value_with_handles(
         ))
     };
     let full_jacobian_rows = solve_full_jacobian_rows(&artifacts.continuous)?;
-    let uses_real_extremum = super::real_extremum::used_by(
-        solve_problem,
-        artifacts,
-        handle.pure_calls(),
-        handle.inlined_pure_calls(),
-    );
     let mut context = minijinja::context! {
         solve_parameter_names => Value::from(parameter_names(solve_problem)),
         solve_parameter_inputs => Value::from(parameter_inputs(solve_problem)),
@@ -690,7 +669,6 @@ fn solve_render_context_value_with_handles(
         solve_implicit_rows => implicit_rows,
         solve_jacobian_rows => implicit_jacobian_rows,
         solve_full_jacobian_rows => full_jacobian_rows,
-        uses_real_extremum => uses_real_extremum,
     };
     if let Some(name) = model_name {
         context = minijinja::context! { model_name => name, ..context };

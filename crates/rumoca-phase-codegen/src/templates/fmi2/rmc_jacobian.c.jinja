@@ -1,5 +1,7 @@
 {%- from "fmi-me-projection.jinja" import jacobian_unit %}
 #include "model.h"
+{% set printed_body -%}
 /* Forward-Jacobian programs of the projection blocks. */
 typedef int RmcJacobianUnit;
 {{ jacobian_unit(me_refresh) }}
+{%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}

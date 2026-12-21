@@ -9,6 +9,7 @@
 {%- from "fmi-state-serialization.jinja" import codec as state_codec %}
 {%- set portable_state = fmi_portable_state | default(false) %}
 #include "model.h"
+{% set printed_body -%}
 /* FMI 3 has no allocator callbacks; the same request/text owner uses libc. */
 static inline void* rmc_instance_allocate(const ModelInstance* m, size_t count, size_t size) {
     (void)m;
@@ -528,3 +529,4 @@ FMI_EXPORT fmi3Status fmi3DoStep(fmi3Instance i,fmi3Float64 current,fmi3Float64 
     *eventNeeded=fmi3False;*terminate=fmi3False;*earlyReturn=fmi3False;*lastTime=m->time;return fmi3OK;
 }
 FMI_EXPORT fmi3Status fmi3ActivateModelPartition(fmi3Instance i,fmi3ValueReference clock,fmi3Float64 activationTime){(void)i;(void)clock;(void)activationTime;return fmi3Error;}
+{%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}

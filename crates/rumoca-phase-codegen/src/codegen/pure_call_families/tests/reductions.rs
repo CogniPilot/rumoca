@@ -56,10 +56,10 @@ const CONTROL: &str = r#"{% from "fmi-typed-functions.jinja" import functions, f
 #define RMC_API
 #define RMC_FMI_CALL_REAL_BITS {{ real_bits|default(64) }}
 typedef struct ModelInstance ModelInstance;
+{% set bodies = functions(table, directional if directional is defined else []) %}
 {{ real_extremum_prelude("c") }}
-{% if real_bits|default(64) == 32 %}{{ real_extremum_prelude("c-f32") }}{% endif %}
 {{ function_prototypes(table, directional if directional is defined else []) }}
-{{ functions(table, directional if directional is defined else []) }}
+{{ bodies }}
 {{ declarations if declarations is defined else "" }}
 int main(void) { {{ checks }} return 0; }
 "#;
@@ -108,7 +108,6 @@ fn compiled_control(table: &solve::SolvePureCallTable, inputs: &[Vec<solve::Solv
         }
         checks.push_str("}\n");
     }
-    let demand = real_extremum_demand(table);
     let families = PureCallFamilies::new(table).unwrap();
     let mut environment = super::super::super::create_environment();
     environment
@@ -117,9 +116,9 @@ fn compiled_control(table: &solve::SolvePureCallTable, inputs: &[Vec<solve::Solv
     let source = environment
         .get_template("reduction_control")
         .unwrap()
-        .render(minijinja::context! { table => families.owners_value(), uses_real_extremum => demand, checks => checks })
+        .render(minijinja::context! { table => families.owners_value(), checks => checks })
         .unwrap();
-    assert_helpers_follow_demand(&source, demand);
+    assert_helpers_follow_calls(&source);
     super::assertion_carrier::compile_and_execute(&source);
 }
 
@@ -181,7 +180,6 @@ fn generated_scalar_boundary_keeps_binary32_reduction_rounding() {
         let source = template
             .render(minijinja::context! {
                 table => families.owners_value(),
-                uses_real_extremum => real_extremum_demand(&table),
                 real_bits => 32,
                 checks => checks,
             })
@@ -269,7 +267,7 @@ fn compiled_maximum_directional_reduction_preserves_the_winning_seed() {
         .add_template("directional_reduce_control", CONTROL)
         .unwrap();
     let source = environment.get_template("directional_reduce_control").unwrap().render(minijinja::context! {
-        table => families.owners_value(), directional => families.directional_value(), uses_real_extremum => real_extremum_demand(&table),
+        table => families.owners_value(), directional => families.directional_value(),
         checks => "double x[]={-3.0,7.0,-2.0}, seed[]={0.1,0.4,0.8}, out[2]={91.0,92.0}; const double* in[]={x,seed}; assert(rumoca_scalar_pure_directional_0(in,out,NULL)==0); assert(out[0]==7.0 && out[1]==0.4);",
     }).unwrap();
     super::assertion_carrier::compile_and_execute(&source);
@@ -362,7 +360,7 @@ fn compiled_reductions_respect_first_fault_and_inactive_branches() {
         .add_template("guarded_reduce_control", CONTROL)
         .unwrap();
     let source = environment.get_template("guarded_reduce_control").unwrap().render(minijinja::context! {
-        table => families.owners_value(), uses_real_extremum => real_extremum_demand(&table),
+        table => families.owners_value(),
         declarations => "static int observed(void* context,size_t predicate,const void* const captures[],size_t count) { (void)captures; assert(predicate==1 && count==0); ++*(size_t*)context; return 0; }",
         checks => r#"bool valid=false, predicate=true; int64_t input[]={INT64_MAX,1,-1}, result=91; size_t notices=0;
 RmcAssertionObserver observer={&notices,observed};
@@ -422,7 +420,7 @@ fn compiled_boolean_binary_and_broadcast_extrema_require_no_real_helpers() {
             .add_template("boolean_extremum_control", CONTROL)
             .unwrap();
         let source = environment.get_template("boolean_extremum_control").unwrap().render(minijinja::context! {
-            table => families.owners_value(), uses_real_extremum => crate::codegen::real_extremum::ExtremumDemand::default(),
+            table => families.owners_value(),
             checks => format!("bool a[]={{false,true,false}}, other[]={{true,false,false}}, scalar=true, pair[3], broadcast[3]; assert(rumoca_pure_0((const void*[]){{a,other,&scalar}},(void*[]){{pair,broadcast}},NULL)==0); {checks}"),
         }).unwrap();
         assert!(!source.contains("rumoca_real_min") && !source.contains("rumoca_real_max"));
@@ -430,35 +428,25 @@ fn compiled_boolean_binary_and_broadcast_extrema_require_no_real_helpers() {
     }
 }
 
-/// The helpers the table's typed bodies need, the demand the Solve renderer
-/// supplies as `uses_real_extremum`.
-fn real_extremum_demand(
-    table: &solve::SolvePureCallTable,
-) -> crate::codegen::real_extremum::ExtremumDemand {
-    crate::codegen::real_extremum::used_by(
-        &solve::SolveProblem::default(),
-        &solve::SolveArtifacts::default(),
-        Some(table),
-        None,
-    )
+/// Each helper is defined exactly when the unit calls it, so a clang
+/// `-Werror=unused-function` build never sees an unused one.
+fn assert_helpers_follow_calls(source: &str) {
+    for (real, name) in [
+        ("double", "rumoca_real_min("),
+        ("double", "rumoca_real_max("),
+        ("float", "rumoca_real_min32("),
+        ("float", "rumoca_real_max32("),
+    ] {
+        let defined = source
+            .matches(&format!("static inline {real} {name}"))
+            .count();
+        let calls = source.matches(name).count() - defined;
+        assert_eq!(defined, usize::from(calls > 0), "{name}:\n{source}");
+    }
 }
 
-/// Each helper is defined exactly when its own operator is applied, so a clang
-/// `-Werror=unused-function` build never sees an unused one.
-fn assert_helpers_follow_demand(
-    source: &str,
-    demand: crate::codegen::real_extremum::ExtremumDemand,
-) {
-    for (name, wanted) in [
-        ("rumoca_real_min", demand.minimum),
-        ("rumoca_real_max", demand.maximum),
-    ] {
-        assert_eq!(
-            source.contains(&format!("static inline double {name}(")),
-            wanted,
-            "{name} must be defined iff its operator is applied:\n{source}"
-        );
-    }
+fn defines(source: &str, real: &str, name: &str) -> bool {
+    source.contains(&format!("static inline {real} {name}("))
 }
 
 /// One owner reducing with `Minimum` and one with `Maximum`.
@@ -500,8 +488,6 @@ fn compiled_helpers_are_defined_for_min_only_max_only_and_both() {
         (min_and_max_table(), (true, true)),
     ];
     for (table, (minimum, maximum)) in cases {
-        let demand = real_extremum_demand(&table);
-        assert_eq!((demand.minimum, demand.maximum), (minimum, maximum));
         let families = PureCallFamilies::new(&table).unwrap();
         let mut environment = super::super::super::create_environment();
         environment
@@ -511,19 +497,20 @@ fn compiled_helpers_are_defined_for_min_only_max_only_and_both() {
             .get_template("extremum_demand")
             .unwrap()
             .render(minijinja::context! {
-                table => families.owners_value(), uses_real_extremum => demand, checks => "",
+                table => families.owners_value(), checks => "",
             })
             .unwrap();
-        assert_helpers_follow_demand(&source, demand);
+        assert_helpers_follow_calls(&source);
+        assert_eq!(defines(&source, "double", "rumoca_real_min"), minimum);
+        assert_eq!(defines(&source, "double", "rumoca_real_max"), maximum);
         super::assertion_carrier::compile_and_execute(&source);
     }
 }
 
-/// A binary32 typed reduction calls only the `32` helper, so the binary64
-/// helper of the same operator is not demanded and a unit rendering both
-/// preludes (`c` and `c-f32`) defines no unused helper.
+/// A binary32 typed reduction calls only the `32` helper, so the unit does
+/// not define the binary64 helper of the same operator.
 #[test]
-fn binary32_extrema_demand_only_the_binary32_helpers() {
+fn binary32_extrema_define_only_the_binary32_helpers() {
     use solve::SolveReductionOperator::{Maximum, Minimum};
     let binary32 = solve::SolveScalarType::real(solve::SolveArithmeticProfile::construct(
         solve::SolveRealFormat::Binary32,
@@ -531,16 +518,6 @@ fn binary32_extrema_demand_only_the_binary32_helpers() {
     ));
     for (operator, minimum) in [(Minimum, true), (Maximum, false)] {
         let table = reduction_table(binary32, vec![3], operator);
-        let demand = real_extremum_demand(&table);
-        assert_eq!(
-            (
-                demand.minimum,
-                demand.maximum,
-                demand.minimum32,
-                demand.maximum32
-            ),
-            (false, false, minimum, !minimum)
-        );
         let families = PureCallFamilies::new(&table).unwrap();
         let mut environment = super::super::super::create_environment();
         environment
@@ -551,24 +528,20 @@ fn binary32_extrema_demand_only_the_binary32_helpers() {
             .unwrap()
             .render(minijinja::context! {
                 table => families.owners_value(),
-                uses_real_extremum => demand,
+
                 real_bits => 32,
                 checks => "",
             })
             .unwrap();
-        let name = if minimum {
-            "rumoca_real_min"
-        } else {
-            "rumoca_real_max"
-        };
-        assert!(
-            !source.contains(&format!("static inline double {name}(")),
-            "{source}"
-        );
-        assert!(
-            source.contains(&format!("static inline float {name}32(")),
-            "{source}"
-        );
+        assert_helpers_follow_calls(&source);
+        for (real, name, defined) in [
+            ("double", "rumoca_real_min", false),
+            ("double", "rumoca_real_max", false),
+            ("float", "rumoca_real_min32", minimum),
+            ("float", "rumoca_real_max32", !minimum),
+        ] {
+            assert_eq!(defines(&source, real, name), defined, "{name}:\n{source}");
+        }
         super::assertion_carrier::compile_and_execute(&source);
     }
 }

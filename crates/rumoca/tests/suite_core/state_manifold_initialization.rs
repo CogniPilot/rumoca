@@ -72,8 +72,9 @@ const DEVICE_UNIT: &str = r#"{%- from "fmi-me-projection.jinja" import device_in
 {{ device_instance(solve, me_refresh, "rmc") }}
 static __device__ rmcStatus update_discrete_equations(ModelInstance* m) { (void)m; return rmcOK; }
 {{ binding_updates(solve, me_bindings, "rmc", device=true) }}
-{{ real_extremum_prelude("cuda", true) }}
-{{ device_kernel(solve, me_refresh, "rmc", solve_blocks.state_manifold) }}
+{% set kernel = device_kernel(solve, me_refresh, "rmc", solve_blocks.state_manifold) %}
+{{ real_extremum_prelude("cuda") }}
+{{ kernel }}
 "#;
 
 /// Start guesses: the model's own, a scaled one, and one off the manifold

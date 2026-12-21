@@ -69,8 +69,8 @@
 {%- elif o == "divide" %}({{ a }} / {{ b }})
 {%- elif o == "power" %}{{ a }}.powf({{ b }})
 {%- elif o == "atan2" %}{{ a }}.atan2({{ b }})
-{%- elif o == "min" %}rumoca_real_min({{ a }}, {{ b }})
-{%- elif o == "max" %}rumoca_real_max({{ a }}, {{ b }})
+{%- elif o == "min" %}{{ real_extremum_name("min") }}({{ a }}, {{ b }})
+{%- elif o == "max" %}{{ real_extremum_name("max") }}({{ a }}, {{ b }})
 {%- else %}{{ fail("unsupported-feature:rust-ode.typed.real_binary." ~ o) }}{% endif -%}
 {%- elif ty.scalar.kind == "integer" -%}
 {%- if o == "add" %}{{ a }}.checked_add({{ b }}).ok_or({{ fault() }})?

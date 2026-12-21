@@ -7,6 +7,7 @@
 use crate::errors::render_err;
 
 use super::RenderResult;
+use super::real_extremum::PrintedExtrema;
 
 pub(super) fn render_solve_unary_wgsl(op: &str, arg: String) -> RenderResult {
     match op {
@@ -34,7 +35,12 @@ pub(super) fn render_solve_unary_wgsl(op: &str, arg: String) -> RenderResult {
     }
 }
 
-pub(super) fn render_solve_binary_wgsl(op: &str, lhs: String, rhs: String) -> RenderResult {
+pub(super) fn render_solve_binary_wgsl(
+    op: &str,
+    lhs: String,
+    rhs: String,
+    extrema: &PrintedExtrema,
+) -> RenderResult {
     match op {
         "Add" => Ok(format!("(({lhs}) + ({rhs}))")),
         "Sub" => Ok(format!("(({lhs}) - ({rhs}))")),
@@ -48,8 +54,8 @@ pub(super) fn render_solve_binary_wgsl(op: &str, lhs: String, rhs: String) -> Re
             "select(0.0, 1.0, (({lhs}) != 0.0) || (({rhs}) != 0.0))"
         )),
         "Atan2" => Ok(format!("atan2({lhs}, {rhs})")),
-        "Min" => Ok(format!("rumoca_real_min({lhs}, {rhs})")),
-        "Max" => Ok(format!("rumoca_real_max({lhs}, {rhs})")),
+        "Min" => Ok(format!("{}({lhs}, {rhs})", extrema.call(true, false)?)),
+        "Max" => Ok(format!("{}({lhs}, {rhs})", extrema.call(false, false)?)),
         _ => Err(render_err(format!("unsupported solve binary op: {op}"))),
     }
 }

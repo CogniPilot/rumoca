@@ -4367,8 +4367,8 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
     `device_kernel`, where the includer's own definitions come back
     (push_macro, pop_macro); neither macro includes a header after its
     shims. It
-    emits the min/max helpers its programs and typed functions call
-    (`real_extremum_prelude("cuda")`) before `device_kernel`. After a launch,
+    captures `device_kernel` and prints the min/max helpers its calls recorded
+    (`real_extremum_prelude("cuda")`) before it. After a launch,
     the host code of the same unit passes a copy of each lane's
     `rmc_lane_status` (copied alone, for instance by a pitched copy of that
     member of the lane array) to `rmc_lane_report`, a static host function,

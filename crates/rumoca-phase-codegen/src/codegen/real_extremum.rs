@@ -8,8 +8,10 @@
 //! helpers instead of a library `fmin`/`fmax`/`minimum`/`min`, whose NaN and
 //! signed-zero results differ between libraries and targets.
 
-/// The helper names generated code calls for `min` and `max`.
-pub(crate) const fn helper_name(minimum: bool) -> &'static str {
+/// The helper names, the only place they are written (an architecture test
+/// holds the rest of the crate to that). Generated code gets a name from
+/// [`PrintedExtrema::call`], which records the call.
+const fn helper_name(minimum: bool) -> &'static str {
     if minimum {
         "rumoca_real_min"
     } else {
@@ -111,54 +113,36 @@ const WGSL: Syntax = Syntax {
     select: |c, t, f| format!("select({f}, {t}, {c})"),
 };
 
-/// The helper definitions a generated `language` source declares before its
-/// first use: `c`, `cuda`, `rust`, `jax`, `casadi`, or `wgsl`. WebGPU lets
-/// a WGSL implementation assume no NaN occurs, so only the NaN-free cases of
-/// the rule are guaranteed there.
-#[cfg(test)]
-pub(crate) fn prelude(language: &str) -> Option<String> {
-    prelude_for(language, ExtremumDemand::BOTH)
-}
-
-/// The helper definitions of `language` for exactly the demanded operators, so
-/// a translation unit never defines an unused helper.
-pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<String> {
-    // `c-f32` and `cuda-f32` print the binary32 helpers, which only binary32
-    // typed operations call; every other language prints the binary64 ones.
-    let binary32 = matches!(language, "c-f32" | "cuda-f32");
-    let (minimum, maximum) = if binary32 {
-        (demand.minimum32, demand.maximum32)
-    } else {
-        (demand.minimum, demand.maximum)
-    };
-    let helpers = |each: &dyn Fn(bool) -> String| {
+/// The definitions of the `called` helpers in `language`: `c`, `cuda`,
+/// `rust`, `jax`, `casadi`, `wgsl`, or `mlir` over `element_type`. WebGPU lets a WGSL implementation
+/// assume no NaN occurs, so only the NaN-free cases of the rule are
+/// guaranteed there.
+fn prelude_for(language: &str, called: CalledExtrema, element_type: &str) -> Option<String> {
+    let helpers = |[minimum, maximum]: [bool; 2], each: &dyn Fn(bool) -> String| {
         [(true, minimum), (false, maximum)]
             .into_iter()
-            .filter(|(_, wanted)| *wanted)
+            .filter(|(_, called)| *called)
             .map(|(minimum, _)| format!("{}\n", each(minimum)))
             .collect::<String>()
     };
-    Some(match language {
-        "c" | "c-f32" | "cuda" | "cuda-f32" => {
-            let qualifier = if language.starts_with("cuda") {
-                "__host__ __device__ static inline"
-            } else {
-                "static inline"
-            };
-            let (real, suffix) = if binary32 {
-                ("float", "32")
-            } else {
-                ("double", "")
-            };
-            helpers(&|minimum| {
-                format!(
-                    "{qualifier} {real} {}{suffix}({real} a, {real} b) {{ return {}; }}",
-                    helper_name(minimum),
-                    print(&rule(), &C, minimum)
-                )
+    let binary64 = [called.minimum, called.maximum];
+    let c_family = |qualifier: &str| {
+        let define = |real: &str, suffix: &str, minimum| {
+            format!(
+                "{qualifier} {real} {}{suffix}({real} a, {real} b) {{ return {}; }}",
+                helper_name(minimum),
+                print(&rule(), &C, minimum)
+            )
+        };
+        helpers(binary64, &|minimum| define("double", "", minimum))
+            + &helpers([called.minimum32, called.maximum32], &|minimum| {
+                define("float", "32", minimum)
             })
-        }
-        "rust" => helpers(&|minimum| {
+    };
+    Some(match language {
+        "c" => c_family("static inline"),
+        "cuda" => c_family("__host__ __device__ static inline"),
+        "rust" => helpers(binary64, &|minimum| {
             format!(
                 "#[allow(dead_code, unused_parens)]\n#[inline]\nfn {}(a: f64, b: f64) -> f64 {{\n    {}\n}}",
                 helper_name(minimum),
@@ -167,7 +151,7 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
         }),
         "jax" | "casadi" => {
             let syntax = if language == "jax" { &JAX } else { &CASADI };
-            helpers(&|minimum| {
+            helpers(binary64, &|minimum| {
                 format!(
                     "def {}(a, b):\n    return {}\n",
                     helper_name(minimum),
@@ -175,264 +159,148 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
                 )
             })
         }
-        "wgsl" => helpers(&|minimum| {
+        "wgsl" => helpers(binary64, &|minimum| {
             format!(
                 "fn {}(a: f32, b: f32) -> f32 {{ return {}; }}",
                 helper_name(minimum),
                 print(&rule(), &WGSL, minimum)
             )
         }),
+        "mlir" => helpers(binary64, &|minimum| mlir_helper(minimum, element_type)),
         _ => return None,
     })
 }
 
-/// Which Real extremum operators a rendered product applies, per Real format,
-/// so each helper is defined only when its own operator is used on its own
-/// format.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct ExtremumDemand {
-    /// `min`/`max` on binary64 operands: scalar, linear and inlined
-    /// operations, and typed operations of binary64 element type.
+/// [`rule`] in MLIR, whose arithmetic is one operation per line.
+fn mlir_helper(minimum: bool, ty: &str) -> String {
+    let (name, strict) = (helper_name(minimum), if minimum { "olt" } else { "ogt" });
+    format!(
+        "  func.func private @{name}(%a: {ty}, %b: {ty}) -> {ty} {{
+    %an = arith.cmpf uno, %a, %a : {ty}
+    %bn = arith.cmpf uno, %b, %b : {ty}
+    %both = arith.andi %an, %bn : i1
+    %strict = arith.cmpf {strict}, %a, %b : {ty}
+    %keep = arith.ori %bn, %strict : i1
+    %chosen = arith.select %keep, %a, %b : {ty}
+    %quiet = arith.addf %a, %b : {ty}
+    %r = arith.select %both, %quiet, %chosen : {ty}
+    func.return %r : {ty}
+  }}"
+    )
+}
+
+/// The Real extremum helpers one printed unit calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CalledExtrema {
+    /// The binary64 helpers (binary32 in WGSL, and `element_type` in MLIR).
     pub(crate) minimum: bool,
     pub(crate) maximum: bool,
-    /// `min`/`max` of typed operations of binary32 element type, the only
-    /// callers of the `32` helpers.
+    /// The C-family helpers of typed binary32 operations.
     pub(crate) minimum32: bool,
     pub(crate) maximum32: bool,
 }
 
-impl ExtremumDemand {
-    pub(crate) const BOTH: Self = Self {
-        minimum: true,
-        maximum: true,
-        minimum32: true,
-        maximum32: true,
-    };
+/// The helper calls one render has printed. A helper's name comes only from
+/// [`Self::call`], so no route prints a call that is not in the record, and
+/// [`Self::define`] closes the record, so no call follows its definitions.
+#[derive(Debug, Default)]
+pub(super) struct PrintedExtrema(std::sync::Mutex<Record>);
 
-    /// One binary64 operator: the minimum when `minimum`, else the maximum.
-    pub(crate) const fn of(minimum: bool) -> Self {
-        Self {
-            minimum,
-            maximum: !minimum,
-            minimum32: false,
-            maximum32: false,
+#[derive(Debug, Default)]
+struct Record {
+    called: CalledExtrema,
+    defined: bool,
+}
+
+impl minijinja::value::Object for PrintedExtrema {}
+
+impl PrintedExtrema {
+    /// The record of `state`'s render: one per printed file.
+    pub(super) fn of(state: &minijinja::State) -> std::sync::Arc<Self> {
+        state.get_or_set_temp_object("rumoca-printed-real-extrema", Self::default)
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, Record> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The helper a call of the Real `min` (`max`) names, recorded as called;
+    /// `binary32` picks the C-family helper of typed binary32 operations.
+    pub(super) fn call(&self, minimum: bool, binary32: bool) -> Result<String, minijinja::Error> {
+        let mut called = CalledExtrema::default();
+        *match (minimum, binary32) {
+            (true, false) => &mut called.minimum,
+            (false, false) => &mut called.maximum,
+            (true, true) => &mut called.minimum32,
+            (false, true) => &mut called.maximum32,
+        } = true;
+        self.merge(called)?;
+        let suffix = if binary32 { "32" } else { "" };
+        Ok(format!("{}{suffix}", helper_name(minimum)))
+    }
+
+    pub(super) fn called(&self) -> CalledExtrema {
+        self.locked().called
+    }
+
+    /// Record that this unit also prints text whose calls are `called`.
+    pub(super) fn merge(&self, called: CalledExtrema) -> Result<(), minijinja::Error> {
+        let mut own = self.locked();
+        if own.defined && called != CalledExtrema::default() {
+            return Err(minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                "a real min/max call is printed after `real_extremum_prelude`: \
+                 print the unit's body first",
+            ));
         }
+        own.called.minimum |= called.minimum;
+        own.called.maximum |= called.maximum;
+        own.called.minimum32 |= called.minimum32;
+        own.called.maximum32 |= called.maximum32;
+        Ok(())
     }
 
-    /// One operator on operands of `format`.
-    const fn of_format(minimum: bool, format: rumoca_ir_solve::SolveRealFormat) -> Self {
-        match format {
-            rumoca_ir_solve::SolveRealFormat::Binary32 => Self {
-                minimum: false,
-                maximum: false,
-                minimum32: minimum,
-                maximum32: !minimum,
-            },
-            rumoca_ir_solve::SolveRealFormat::Binary64 => Self::of(minimum),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn any(self) -> bool {
-        self.minimum || self.maximum || self.minimum32 || self.maximum32
-    }
-
-    fn merge(&mut self, other: Self) {
-        self.minimum |= other.minimum;
-        self.maximum |= other.maximum;
-        self.minimum32 |= other.minimum32;
-        self.maximum32 |= other.maximum32;
+    /// The calls to define. The unit prints no further call.
+    fn define(&self) -> CalledExtrema {
+        let mut own = self.locked();
+        own.defined = true;
+        own.called
     }
 }
 
-/// The render-context key that carries the [`ExtremumDemand`] of the rendered
-/// Solve problem and its artifacts.
-pub(super) const USES_CONTEXT_KEY: &str = "uses_real_extremum";
-
-/// Which Real extrema the rendered problem, artifacts or canonical pure-call
-/// owners apply, including typed nested regions and directional bodies.
-///
-/// `typed_calls` are the owners rendered as typed bodies (an FMI component);
-/// `inlined_calls` are the owners a scalar target inlines.
-pub(super) fn used_by(
-    problem: &rumoca_ir_solve::SolveProblem,
-    artifacts: &rumoca_ir_solve::SolveArtifacts,
-    typed_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
-    inlined_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
-) -> ExtremumDemand {
-    used_by_with_blocks(problem, artifacts, typed_calls, inlined_calls, &[])
-}
-
-/// [`used_by`], together with further program blocks the target renders (the
-/// fmi-ls-dae DAE mode).
-pub(super) fn used_by_with_blocks(
-    problem: &rumoca_ir_solve::SolveProblem,
-    artifacts: &rumoca_ir_solve::SolveArtifacts,
-    typed_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
-    inlined_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
-    blocks: &[std::sync::Arc<rumoca_ir_solve::ScalarProgramBlock>],
-) -> ExtremumDemand {
-    use rumoca_ir_solve::{BinaryOp, LinearOp, LinearOpSliceKind, SolveVisitor};
-
-    struct Uses(ExtremumDemand);
-
-    impl SolveVisitor for Uses {
-        type Error = std::convert::Infallible;
-
-        fn visit_typed_operation(
-            &mut self,
-            program: &rumoca_ir_solve::TypedProgram,
-            _index: usize,
-            op: &rumoca_ir_solve::SolveSpannedOperation,
-        ) -> Result<(), Self::Error> {
-            use rumoca_ir_solve::{
-                SolveBinaryOperator, SolveOperation, SolveReductionOperator, SolveScalarType,
-            };
-            let (destination, minimum) = match op.operation() {
-                SolveOperation::Binary {
-                    destination,
-                    operator: operator @ (SolveBinaryOperator::Min | SolveBinaryOperator::Max),
-                    ..
-                }
-                | SolveOperation::BroadcastBinary {
-                    destination,
-                    operator: operator @ (SolveBinaryOperator::Min | SolveBinaryOperator::Max),
-                    ..
-                } => (destination, matches!(operator, SolveBinaryOperator::Min)),
-                SolveOperation::Reduce {
-                    destination,
-                    operator:
-                        operator @ (SolveReductionOperator::Minimum | SolveReductionOperator::Maximum),
-                    ..
-                } => (
-                    destination,
-                    matches!(operator, SolveReductionOperator::Minimum),
-                ),
-                _ => return Ok(()),
-            };
-            // The typed C body calls the helper of the destination's own Real
-            // format (fmi3/typed_arithmetic.jinja: real_extremum).
-            if let SolveScalarType::Real { format } =
-                program.register_types()[destination.index()].element_type()
-            {
-                self.0.merge(ExtremumDemand::of_format(minimum, format));
-            }
-            Ok(())
-        }
-
-        fn visit_linear_op(
-            &mut self,
-            _kind: LinearOpSliceKind,
-            _index: usize,
-            op: &LinearOp,
-        ) -> Result<(), Self::Error> {
-            if let LinearOp::Binary {
-                op: op @ (BinaryOp::Min | BinaryOp::Max),
-                ..
-            }
-            | LinearOp::TensorBinary {
-                op: op @ (BinaryOp::Min | BinaryOp::Max),
-                ..
-            } = op
-            {
-                self.0
-                    .merge(ExtremumDemand::of(matches!(op, BinaryOp::Min)));
-            }
-            Ok(())
-        }
-    }
-
-    let mut uses = Uses(ExtremumDemand::default());
-    let Ok(()) = uses.visit_solve_problem(problem);
-    let Ok(()) = uses.visit_solve_artifacts(artifacts);
-    for block in blocks {
-        let Ok(()) = uses.visit_scalar_program_block(block);
-    }
-    if let Some(table) = typed_calls {
-        let Ok(()) = uses.visit_pure_call_table(table);
-    }
-    // A scalar target that inlines pure calls emits their bodies' min/max as
-    // scalar ops the Solve scan above cannot see. Unlike `typed_calls`
-    // (typed C bodies), every element type and every min/max reduction counts:
-    // inlining lowers all of them to the scalar `Min`/`Max` the helper renders.
-    if let Some(table) = inlined_calls {
-        for owner in table.owners() {
-            uses.0.merge(program_extremum_demand(owner.body()));
-        }
-    }
-    uses.0
-}
-
-/// Which of `min`/`max` a typed program, or any region nested in it, applies.
-fn program_extremum_demand(program: &rumoca_ir_solve::TypedProgram) -> ExtremumDemand {
-    use rumoca_ir_solve::{SolveBinaryOperator, SolveOperation, SolveReductionOperator};
-    let mut demand = ExtremumDemand::default();
-    for operation in program.operations() {
-        match operation.operation() {
-            SolveOperation::Binary { operator, .. }
-            | SolveOperation::BroadcastBinary { operator, .. } => match operator {
-                SolveBinaryOperator::Min => demand.merge(ExtremumDemand::of(true)),
-                SolveBinaryOperator::Max => demand.merge(ExtremumDemand::of(false)),
-                _ => {}
-            },
-            SolveOperation::Reduce { operator, .. } => match operator {
-                SolveReductionOperator::Minimum => demand.merge(ExtremumDemand::of(true)),
-                SolveReductionOperator::Maximum => demand.merge(ExtremumDemand::of(false)),
-                _ => {}
-            },
-            SolveOperation::Map { body, .. } => {
-                demand.merge(program_extremum_demand(body.body()));
-            }
-            SolveOperation::Fold {
-                transition,
-                continuation,
-                ..
-            } => {
-                demand.merge(program_extremum_demand(transition.body()));
-                if let Some(region) = continuation.as_deref() {
-                    demand.merge(program_extremum_demand(region.body()));
-                }
-            }
-            SolveOperation::Conditional {
-                if_true,
-                else_ifs,
-                otherwise,
-                ..
-            } => {
-                for region in rumoca_ir_solve::conditional_regions(if_true, else_ifs, otherwise) {
-                    demand.merge(program_extremum_demand(region.body()));
-                }
-            }
-            _ => {}
-        }
-    }
-    demand
-}
-
-/// The template function `real_extremum_prelude(language)`: the helper
-/// definitions the Solve render context proves the product applies, each only
-/// when its own operator is used, so a translation unit never defines an
-/// unused helper. Contexts without a Solve problem always declare both.
-pub(super) fn real_extremum_prelude_function(
+/// The template function `real_extremum_name(operator, binary32=false)`: the
+/// helper a call of the Real `min` or `max` names, recorded as called.
+pub(super) fn real_extremum_name(
     state: &minijinja::State,
-    language: String,
-    always: Option<bool>,
+    operator: &str,
+    binary32: Option<bool>,
 ) -> Result<String, minijinja::Error> {
-    // `always`: the caller also renders code the solve-IR scan cannot see
-    // (typed pure-function bodies), so emit the inline helpers regardless.
-    let demand = match state.lookup(USES_CONTEXT_KEY) {
-        Some(uses) if always != Some(true) => {
-            let wanted = |name| uses.get_attr(name).is_ok_and(|flag| flag.is_true());
-            ExtremumDemand {
-                minimum: wanted("minimum"),
-                maximum: wanted("maximum"),
-                minimum32: wanted("minimum32"),
-                maximum32: wanted("maximum32"),
-            }
+    let minimum = match operator {
+        "min" => true,
+        "max" => false,
+        _ => {
+            return Err(minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                format!("`{operator}` is not a real extremum"),
+            ));
         }
-        _ => ExtremumDemand::BOTH,
     };
-    prelude_for(&language, demand).ok_or_else(|| {
+    PrintedExtrema::of(state).call(minimum, binary32 == Some(true))
+}
+
+/// The template function `real_extremum_prelude(language, element_type)`: the
+/// definitions of exactly the helpers this render has printed calls to. A
+/// target prints its unit first and puts this before it; a call printed after
+/// this is an error. Only `mlir` takes an element type.
+pub(super) fn real_extremum_prelude(
+    state: &minijinja::State,
+    language: &str,
+    element_type: Option<&str>,
+) -> Result<String, minijinja::Error> {
+    let called = PrintedExtrema::of(state).define();
+    prelude_for(language, called, element_type.unwrap_or("f64")).ok_or_else(|| {
         minijinja::Error::new(
             minijinja::ErrorKind::InvalidOperation,
             format!("no real min/max helper for language `{language}`"),

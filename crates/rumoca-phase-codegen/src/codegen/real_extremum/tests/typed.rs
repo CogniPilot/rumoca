@@ -65,7 +65,7 @@ fn renderer(table: solve::SolvePureCallTable) -> crate::codegen::SolveTemplateRe
 }
 
 #[test]
-fn typed_only_real_binary_extrema_declare_helpers_in_the_public_fmi_header() {
+fn typed_only_real_binary_extrema_define_their_helper_in_the_functions_unit() {
     use crate::codegen::codegen_test_support::builtin_template;
     for operator in [
         solve::SolveBinaryOperator::Min,
@@ -73,7 +73,7 @@ fn typed_only_real_binary_extrema_declare_helpers_in_the_public_fmi_header() {
     ] {
         let rendered = renderer(binary_table(operator))
             .render_with_name_and_artifact(
-                builtin_template("fmi3", "model.h.jinja"),
+                builtin_template("fmi3", "rmc_functions.c.jinja"),
                 "TypedExtremum",
                 &serde_json::json!({"identities": {"fmu": "typed-extremum", "instance": "typed-extremum"}}),
             )
@@ -143,17 +143,22 @@ fn operation_table(scalar: solve::SolveScalarType, form: Form) -> solve::SolvePu
     .unwrap()
 }
 
-fn demand(table: &solve::SolvePureCallTable) -> super::super::ExtremumDemand {
-    super::super::used_by(
-        &solve::SolveProblem::default(),
-        &solve::SolveArtifacts::default(),
-        Some(table),
-        None,
-    )
+/// The helpers the printed typed bodies of `table` call.
+fn called(table: &solve::SolvePureCallTable) -> super::super::CalledExtrema {
+    let families = crate::codegen::pure_call_families::PureCallFamilies::new(table).unwrap();
+    let environment = crate::codegen::create_environment();
+    let printed = environment
+        .template_from_str(
+            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table, []) }}"#,
+        )
+        .unwrap()
+        .render_captured(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    super::super::PrintedExtrema::of(printed.state()).called()
 }
 
 fn detected(table: &solve::SolvePureCallTable) -> bool {
-    demand(table).any()
+    called(table) != super::super::CalledExtrema::default()
 }
 
 #[test]
@@ -266,7 +271,7 @@ fn public_fmi_header_and_typed_extremum_functions_compile_and_execute() {
 mod regions;
 
 #[test]
-fn public_fmi_header_omits_real_helpers_for_typed_boolean_and_integer_extrema() {
+fn functions_unit_omits_real_helpers_for_typed_boolean_and_integer_extrema() {
     for scalar in [
         solve::SolveScalarType::Boolean,
         solve::SolveScalarType::integer(profile()),
@@ -277,9 +282,12 @@ fn public_fmi_header_omits_real_helpers_for_typed_boolean_and_integer_extrema() 
             Form::Broadcast(solve::SolveBinaryOperator::Min),
             Form::Reduce(solve::SolveReductionOperator::Maximum),
         ] {
-            let header = render_builtin(&renderer(operation_table(scalar, form)), "model.h.jinja");
-            assert!(!header.contains("rumoca_real_min"), "{scalar:?} {form:?}");
-            assert!(!header.contains("rumoca_real_max"), "{scalar:?} {form:?}");
+            let unit = render_builtin(
+                &renderer(operation_table(scalar, form)),
+                "rmc_functions.c.jinja",
+            );
+            assert!(!unit.contains("rumoca_real_min"), "{scalar:?} {form:?}");
+            assert!(!unit.contains("rumoca_real_max"), "{scalar:?} {form:?}");
         }
     }
 }
@@ -301,7 +309,7 @@ fn shared_symbol_macro_hides_only_where_the_target_supports_visibility() {
 }
 
 #[test]
-fn extremum_demand_names_each_operator_the_typed_bodies_apply() {
+fn typed_bodies_call_the_helper_of_their_own_operator() {
     use solve::{SolveBinaryOperator as B, SolveReductionOperator as R, SolveScalarType as S};
     let real = || S::real(profile());
     for (form, minimum) in [
@@ -313,8 +321,12 @@ fn extremum_demand_names_each_operator_the_typed_bodies_apply() {
         (Form::Reduce(R::Maximum), false),
     ] {
         assert_eq!(
-            demand(&operation_table(real(), form)),
-            super::super::ExtremumDemand::of(minimum),
+            called(&operation_table(real(), form)),
+            super::super::CalledExtrema {
+                minimum,
+                maximum: !minimum,
+                ..Default::default()
+            },
             "{form:?}"
         );
     }
