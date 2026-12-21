@@ -3,6 +3,7 @@
 mod affine;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rumoca_ir_dae as dae;
@@ -10,19 +11,29 @@ use rumoca_ir_dae as dae;
 use super::linear_map::MaterializedSources;
 use super::tensor_expression::TensorExpression;
 use super::{AuxiliaryBlock, AuxiliarySystem};
-use affine::{AffineExpression, AffineProof};
+use affine::{AffineExpression, AffineProof, AffineSupport};
 
 struct ScalarEquation {
     residual: u32,
     affine: AffineExpression,
 }
 
+/// A residual the affine support admits: the variables its decomposition
+/// carries terms for.
+struct SupportedRow<'dae> {
+    residual: dae::ExprId<'dae>,
+    support: Rc<BTreeSet<u32>>,
+}
+
+/// Square connected blocks of affine residuals. The blocks are found from
+/// each residual's affine support alone; coefficients are built only for the
+/// rows of a square block, the only rows a block reads.
 pub(super) fn derive_systems(
     sources: &mut MaterializedSources<'_, '_>,
     blocks: &mut [Option<Arc<AuxiliaryBlock>>],
 ) {
     let view = sources.view;
-    let mut proof = AffineProof::new(sources);
+    let mut support = AffineSupport::new(sources);
     let rows: Vec<_> = view
         .continuous_owners()
         .filter_map(|owner| {
@@ -30,26 +41,51 @@ pub(super) fn derive_systems(
                 return None;
             };
             let residual = equation.residual();
-            let affine = proof.expression(residual)?;
-            (!affine.terms.is_empty()).then_some(ScalarEquation {
-                residual: residual.index(),
-                affine,
-            })
+            let support = support.expression(residual)?;
+            (!support.is_empty()).then_some(SupportedRow { residual, support })
         })
         .collect();
     let mut incidence = BTreeMap::<u32, Vec<usize>>::new();
     for (row, equation) in rows.iter().enumerate() {
-        for &variable in equation.affine.terms.keys() {
+        for &variable in equation.support.iter() {
             incidence.entry(variable).or_default().push(row);
         }
     }
     let mut remaining: BTreeSet<_> = incidence.keys().copied().collect();
+    let mut square = Vec::new();
     while let Some(first) = remaining.pop_first() {
         let (variables, component) = connected_rows(first, &rows, &incidence, &mut remaining);
-        if variables.len() != component.len() {
-            continue;
+        if variables.len() == component.len() {
+            square.push((variables, component));
         }
-        let block = source_block(sources, &rows, &variables, &component);
+    }
+    let mut proof = AffineProof::new(sources);
+    #[cfg(debug_assertions)]
+    for row in &rows {
+        let proved = proof
+            .expression(row.residual)
+            .map(|affine| affine.terms.into_keys());
+        debug_assert!(
+            proved.is_some_and(|keys| keys.eq(row.support.iter().copied())),
+            "the affine support of residual {} is its decomposition's terms",
+            row.residual.index()
+        );
+    }
+    let mut equations = BTreeMap::new();
+    for &row in square.iter().flat_map(|(_, component)| component) {
+        let affine = proof
+            .expression(rows[row].residual)
+            .expect("a residual with an affine support has an affine decomposition");
+        equations.insert(
+            row,
+            ScalarEquation {
+                residual: rows[row].residual.index(),
+                affine,
+            },
+        );
+    }
+    for (variables, component) in square {
+        let block = source_block(sources, &equations, &variables, &component);
         if let Some(block) = block {
             let block = Arc::new(block);
             for variable in variables {
@@ -61,7 +97,7 @@ pub(super) fn derive_systems(
 
 fn connected_rows(
     first: u32,
-    rows: &[ScalarEquation],
+    rows: &[SupportedRow<'_>],
     incidence: &BTreeMap<u32, Vec<usize>>,
     remaining: &mut BTreeSet<u32>,
 ) -> (BTreeSet<u32>, BTreeSet<usize>) {
@@ -80,12 +116,12 @@ fn connected_rows(
 }
 
 fn discover_variables(
-    row: &ScalarEquation,
+    row: &SupportedRow<'_>,
     variables: &mut BTreeSet<u32>,
     remaining: &mut BTreeSet<u32>,
     pending: &mut Vec<u32>,
 ) {
-    for &variable in row.affine.terms.keys() {
+    for &variable in row.support.iter() {
         if variables.insert(variable) {
             remaining.remove(&variable);
             pending.push(variable);
@@ -95,7 +131,7 @@ fn discover_variables(
 
 fn source_block(
     sources: &mut MaterializedSources<'_, '_>,
-    rows: &[ScalarEquation],
+    rows: &BTreeMap<usize, ScalarEquation>,
     variables: &BTreeSet<u32>,
     selected: &BTreeSet<usize>,
 ) -> Option<AuxiliaryBlock> {
@@ -107,7 +143,7 @@ fn source_block(
                     variables
                         .iter()
                         .map(|variable| {
-                            rows[row]
+                            rows[&row]
                                 .affine
                                 .terms
                                 .get(variable)
@@ -122,7 +158,7 @@ fn source_block(
     let rhs = TensorExpression::Array(
         selected
             .iter()
-            .map(|&row| TensorExpression::Negate(Box::new(rows[row].affine.offset.clone())))
+            .map(|&row| TensorExpression::Negate(Box::new(rows[&row].affine.offset.clone())))
             .collect(),
     );
     let mut operands = Vec::new();
@@ -137,7 +173,7 @@ fn source_block(
         extent: u32::try_from(variables.len()).ok()?,
         system: AuxiliarySystem::Scalars {
             variables: variables.iter().copied().collect(),
-            residuals: selected.iter().map(|&row| rows[row].residual).collect(),
+            residuals: selected.iter().map(|&row| rows[&row].residual).collect(),
             matrix,
             rhs,
         },

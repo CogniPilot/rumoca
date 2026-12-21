@@ -1,6 +1,6 @@
 //! Exact scalar affine decomposition over a closed arithmetic profile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -142,6 +142,117 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
                 .sources
                 .can_materialize(expression.index())
                 .then(|| constant(expression)),
+        }
+    }
+}
+
+/// The variables an [`AffineProof`] decomposition would carry terms for,
+/// proved without building their coefficients: `None` where the proof finds
+/// the expression not affine, otherwise exactly the keys of its `terms`.
+///
+/// It walks and consults the sources in the proof's own order, so a proof run
+/// after it over the same rows meets only settled materialization answers.
+pub(super) struct AffineSupport<'dae, 'facts, 'sources> {
+    view: dae::DaeView<'dae>,
+    sources: &'sources mut MaterializedSources<'dae, 'facts>,
+    cache: Vec<Option<Option<Rc<BTreeSet<u32>>>>>,
+}
+
+impl<'dae, 'facts, 'sources> AffineSupport<'dae, 'facts, 'sources> {
+    pub(super) fn new(sources: &'sources mut MaterializedSources<'dae, 'facts>) -> Self {
+        Self {
+            view: sources.view,
+            cache: vec![None; sources.view.expression_count()],
+            sources,
+        }
+    }
+
+    /// The affine support of `root`, by the walk [`AffineProof::expression`]
+    /// takes.
+    pub(super) fn expression(&mut self, root: dae::ExprId<'dae>) -> Option<Rc<BTreeSet<u32>>> {
+        let mut pending = vec![(root, false)];
+        while let Some((expression, operands_ready)) = pending.pop() {
+            if self.cache[expression.index() as usize].is_some() {
+                continue;
+            }
+            let node = self.view.expression(expression).unwrap();
+            if !node.value_type().is_scalar() || node.binder_domain().is_some() {
+                self.cache[expression.index() as usize] = Some(None);
+                continue;
+            }
+            if !operands_ready {
+                pending.push((expression, true));
+                match node.operation() {
+                    dae::ExpressionOperation::Unary {
+                        operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
+                        operand,
+                    } => pending.push((operand, false)),
+                    dae::ExpressionOperation::Binary {
+                        operator:
+                            dae::BinaryOperator::Add
+                            | dae::BinaryOperator::Subtract
+                            | dae::BinaryOperator::Multiply,
+                        lhs,
+                        rhs,
+                    } => pending.extend([(rhs, false), (lhs, false)]),
+                    _ => (),
+                }
+                continue;
+            }
+            let value = self.operation(expression, node.operation());
+            self.cache[expression.index() as usize] = Some(value);
+        }
+        self.proved(root)
+    }
+
+    fn proved(&self, expression: dae::ExprId<'dae>) -> Option<Rc<BTreeSet<u32>>> {
+        let slot = &self.cache[expression.index() as usize];
+        debug_assert!(slot.is_some(), "an operand is proved before its reader");
+        slot.clone().flatten()
+    }
+
+    /// [`AffineProof::operation`]'s cases, keeping only which variables carry
+    /// a term: a sum carries both sides' terms, and a product is affine only
+    /// when one side has none.
+    fn operation(
+        &mut self,
+        expression: dae::ExprId<'dae>,
+        operation: dae::ExpressionOperation<'dae>,
+    ) -> Option<Rc<BTreeSet<u32>>> {
+        match operation {
+            dae::ExpressionOperation::Unary {
+                operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
+                operand,
+            } => self.proved(operand),
+            dae::ExpressionOperation::Binary { operator, lhs, rhs }
+                if matches!(
+                    operator,
+                    dae::BinaryOperator::Add
+                        | dae::BinaryOperator::Subtract
+                        | dae::BinaryOperator::Multiply
+                ) =>
+            {
+                let lhs = self.proved(lhs)?;
+                let rhs = self.proved(rhs)?;
+                match operator {
+                    _ if rhs.is_empty() => Some(lhs),
+                    _ if lhs.is_empty() => Some(rhs),
+                    dae::BinaryOperator::Multiply => None,
+                    _ => Some(Rc::new(lhs.union(&rhs).copied().collect())),
+                }
+            }
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable))
+                if !self.sources.can_materialize(expression.index()) =>
+            {
+                let declaration = self.view.variable(variable.into())?;
+                (declaration.value_type().scalar_type() == dae::ScalarType::Real
+                    && declaration.variability() == dae::ExpressionVariability::Continuous)
+                    .then(|| Rc::new(BTreeSet::from([variable.index()])))
+            }
+            _ => self
+                .sources
+                .can_materialize(expression.index())
+                .then(|| Rc::new(BTreeSet::new())),
         }
     }
 }
