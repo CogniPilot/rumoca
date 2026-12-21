@@ -1202,6 +1202,7 @@ struct ModelPureCallSiteValidator<'model> {
     table: &'model SolvePureCallTable,
     events: &'model SolveEventPartition,
     observation_allowed: bool,
+    action_index: Option<assertion_observation::AssertionActionIndex<'model>>,
 }
 
 impl SolveVisitor for ModelPureCallSiteValidator<'_> {
@@ -1228,9 +1229,9 @@ impl SolveVisitor for ModelPureCallSiteValidator<'_> {
         for (index, operation) in ops.iter().enumerate() {
             if let LinearOp::PureCallObservation { site, .. } = operation
                 && (!self.observation_allowed
-                    || !admitted_assertion_observation(
+                    || !assertion_observation::admitted_observation(
                         self.table,
-                        &self.events.actions,
+                        (&self.events.actions, &mut self.action_index),
                         ops,
                         index,
                         &mut checked_program,
@@ -1281,6 +1282,7 @@ impl<'model> ModelPureCallSiteValidator<'model> {
             table,
             events: &problem.events,
             observation_allowed: false,
+            action_index: None,
         }
     }
 
@@ -1299,22 +1301,6 @@ impl<'model> ModelPureCallSiteValidator<'model> {
             span,
         })
     }
-}
-
-fn admitted_assertion_observation<'program>(
-    table: &'program SolvePureCallTable,
-    actions: &'program [SolveEventAction],
-    ops: &'program [LinearOp],
-    index: usize,
-    checked: &mut Option<assertion_observation::CheckedAssertionProgram<'program>>,
-) -> bool {
-    if checked.is_none() {
-        *checked = assertion_observation::CheckedAssertionProgram::new(ops);
-    }
-    checked
-        .as_ref()
-        .and_then(|program| program.invocation(table, index, actions))
-        .is_some()
 }
 
 const fn linear_op_slice_span(kind: LinearOpSliceKind) -> Option<Span> {
