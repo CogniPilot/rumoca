@@ -86,6 +86,20 @@ fn a_stage_drop_is_a_regression_unless_a_watchdog_killed_it() {
 }
 
 #[test]
+fn a_model_that_compiles_and_then_fails_initialization_regresses() {
+    // HeatExchangerSimulation on one run: it compiled, so the compile
+    // ceiling judges its time, and its failed initialization is a stage drop
+    // here, whatever its time.
+    assert!(matches!(
+        one(
+            simulated(BandLabel::High, 10),
+            failed(ModelStage::Compiled, "ic_solver_fail"),
+        ),
+        Transition::Regressed(Regression::StageDropped { .. })
+    ));
+}
+
+#[test]
 fn a_lower_band_or_fewer_channels_while_scored_is_a_regression() {
     assert!(matches!(
         one(

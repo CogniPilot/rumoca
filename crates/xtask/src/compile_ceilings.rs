@@ -74,7 +74,8 @@ fn record_msl(args: &RecordMslArgs, root: &Path) -> Result<(CompileCeilings, Vec
         &timings,
         gauge.as_ref().map_err(String::as_str),
         &model_shards(&reference),
-    );
+    )
+    .map_err(anyhow::Error::msg)?;
     let committed = root.join(COMPILE_CEILINGS_FILE_REL);
     let ceilings = CompileCeilings::load(&committed)
         .map_err(|why| anyhow::anyhow!("{}: {why}", committed.display()))?;
@@ -117,16 +118,25 @@ mod tests {
         write(
             &args.results,
             &json!({ "model_results": [
-                { "model_name": "Slow", "compile_seconds": 30.0, "sim_build_seconds": 6.0 },
-                { "model_name": "Fast", "compile_seconds": 1.0, "sim_build_seconds": null },
-                { "model_name": "Stray", "compile_seconds": 2.0, "sim_build_seconds": 1.0 },
-                { "model_name": "Failed", "compile_seconds": null, "sim_build_seconds": null },
+                { "model_name": "Slow", "phase_reached": "Success",
+                  "compile_seconds": 30.0, "sim_build_seconds": 6.0 },
+                { "model_name": "Fast", "phase_reached": "Success",
+                  "compile_seconds": 1.0, "sim_build_seconds": null },
+                { "model_name": "Stray", "phase_reached": "Success",
+                  "compile_seconds": 2.0, "sim_build_seconds": 1.0 },
+                { "model_name": "Failed", "phase_reached": "Typecheck",
+                  "compile_seconds": null, "sim_build_seconds": null },
+                // Stopped at Flatten's time budget: when it stopped is not a
+                // compile time, so it is never recorded.
+                { "model_name": "Killed", "phase_reached": "Flatten",
+                  "compile_seconds": 34.48, "sim_build_seconds": null,
+                  "timeout_phase": "Flatten", "timeout_seconds": 20.0 },
             ]}),
         );
         write(
             &args.reference,
             &json!({
-                "models": { "Slow": { "shard": 1 }, "Fast": { "shard": 1 } },
+                "models": { "Slow": { "shard": 1 }, "Fast": { "shard": 1 }, "Killed": { "shard": 1 } },
                 "calibration_by_shard": { "1": { "fresh": true, "models": calibration } },
             }),
         );

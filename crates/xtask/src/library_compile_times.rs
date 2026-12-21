@@ -197,10 +197,13 @@ fn stale_entries(table: &CompileCeilings, listed: &[String]) -> Vec<String> {
 fn observations(rows: &[Row]) -> Vec<CompileObservation> {
     rows.iter()
         .filter_map(|row| {
+            let stopped =
+                matches!(row.timing, Timing::Stopped { .. }).then(|| "its compile".to_string());
             row.timing.seconds().map(|seconds| CompileObservation {
                 model: row.model.clone(),
                 seconds,
                 speed: Ok(RAW_SPEED),
+                stopped,
             })
         })
         .collect()
