@@ -31,12 +31,9 @@ impl PackedAncestryFactor {
             .ancestry_row_starts(1, 2)
             .ok_or(Refusal::Layout)?;
         Self::prove_programs(invocation, ancestry.layout(), true, |layout| {
-            let separated = std::env::var_os("RUMOCA_SEPARATED_FACTOR")
-                .and_then(|_| loop_program::factor_separated(layout, LOWER_PIVOT, UPPER_PIVOT));
             let serial = loop_program::factor(layout, LOWER_PIVOT, UPPER_PIVOT);
-            separated
+            [loop_program::expand_within(serial, budget)]
                 .into_iter()
-                .chain([loop_program::expand_within(serial, budget)])
                 .chain(std::iter::once_with(move || {
                     let signed = loop_program::factor_signed(layout, LOWER_PIVOT, UPPER_PIVOT);
                     loop_program::expand_within(signed, budget)
