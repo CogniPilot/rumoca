@@ -15,9 +15,13 @@ fn main() {
         "csrc/rmc_assign.c",
         "csrc/rmc_jacobian.c",
     ];
+    // The kernel's units call one another on every step; link-time
+    // optimization lets the linker inline across them, as the units are
+    // compiled with the same floating-point flags.
     cc::Build::new()
         .include("csrc")
         .std("c11")
+        .flag("-flto")
         .flag("-msimd128")
         .flag("-fno-fast-math")
         .flag("-ffp-contract=off")
