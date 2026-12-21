@@ -481,6 +481,11 @@ fn repeated_assertion_transition<'program>(
 }
 
 fn overflowing_observation_table() -> SolvePureCallTable {
+    observation_table_with_passes(i64::MAX)
+}
+
+/// One owner whose fold makes `passes` passes of three assertions each.
+fn observation_table_with_passes(passes: i64) -> SolvePureCallTable {
     let span = fixture_span();
     SolvePureCallTable::construct(arithmetic(), |table| {
         table.add_owner(
@@ -495,7 +500,7 @@ fn overflowing_observation_table() -> SolvePureCallTable {
                         id: 0,
                         display_name: "i".into(),
                         lower: 1,
-                        upper: i64::MAX,
+                        upper: passes,
                         step: 1,
                     }],
                 };
@@ -512,9 +517,7 @@ fn overflowing_observation_table() -> SolvePureCallTable {
     .unwrap()
 }
 
-#[test]
-fn checked_native_observation_refuses_overflowing_compact_capacity_before_execution() {
-    let table = overflowing_observation_table();
+fn compile_observation_of(table: &SolvePureCallTable) -> Result<(), CompileError> {
     let site = table.owners()[0].call_site();
     let mut model = rumoca_ir_solve::SolveModel {
         pure_calls: table.clone(),
@@ -552,7 +555,7 @@ fn checked_native_observation_refuses_overflowing_compact_capacity_before_execut
         .validate()
         .expect("the compact observation model is valid");
     let source = rumoca_ir_solve::SolveExecutionSource::new(model);
-    let calls = compile_pure_call_table(&table).unwrap();
+    let calls = compile_pure_call_table(table).unwrap();
     assert!(
         calls
             .owner_support(site.owner())
@@ -566,12 +569,24 @@ fn checked_native_observation_refuses_overflowing_compact_capacity_before_execut
             0,
         )
         .unwrap();
-    let error = crate::compile_event_observation(program, &calls)
-        .err()
-        .expect("three records per pass cannot fit in the observation address space");
+    crate::compile_event_observation(program, &calls).map(|_| ())
+}
+
+#[test]
+fn checked_native_observation_refuses_overflowing_compact_capacity_before_execution() {
+    let error = compile_observation_of(&overflowing_observation_table())
+        .expect_err("three records per pass cannot fit in the observation address space");
     assert!(
         matches!(error, CompileError::Backend(ref message) if message == "observation bound overflows")
     );
+}
+
+/// A finite bound far beyond memory (2^40 passes of three records) still
+/// compiles: records are kept as a run makes them, not reserved for the bound.
+#[test]
+fn an_observation_bound_beyond_memory_is_not_reserved_before_execution() {
+    compile_observation_of(&observation_table_with_passes(1 << 40))
+        .expect("a finite observation bound compiles whatever its size");
 }
 
 /// A root that calls a child checking nothing (P) and a child checking `ok`
