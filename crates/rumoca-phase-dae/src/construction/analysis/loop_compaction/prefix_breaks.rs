@@ -1,25 +1,99 @@
-//! Exact finite prefixes selected by a leading, settled binder-only break.
+//! Exact finite prefixes selected by a leading, settled binder-only break,
+//! and run-time prefixes selected by a leading break on an Integer input.
 
 #[cfg(test)]
 mod tests;
 
 use super::super::function_ranges::static_integer_expression;
+use super::super::function_returns::{contains_return, statements_break};
 use super::*;
 use rumoca_core::{Literal, OpBinary, Progression, Statement};
 
-pub(super) fn truncate_prefix_breaks(statements: &[Statement]) -> Vec<Statement> {
-    PrefixBreaks.rewrite_statements(statements)
+pub(super) fn truncate_prefix_breaks(
+    statements: &[Statement],
+    bounds: &RuntimeBounds,
+) -> Vec<Statement> {
+    PrefixBreaks { bounds }.rewrite_statements(statements)
 }
 
-struct PrefixBreaks;
+/// The scalar Integer inputs of a function that no loop of its body binds.
+///
+/// A function never assigns its inputs, so each is one value for the whole
+/// body: unchanged between the passes of any loop, read without a call, and
+/// never NaN. A leading `if i > n then break` on such an `n` therefore keeps
+/// breaking on every pass after the first that breaks.
+pub(super) struct RuntimeBounds(HashSet<String>);
 
-impl ExpressionRewriter for PrefixBreaks {}
+impl RuntimeBounds {
+    pub(super) fn of(
+        function: &rumoca_core::Function,
+        flat: &flat::Model,
+        statements: &[Statement],
+    ) -> Self {
+        let mut binders = HashSet::new();
+        loop_binders(statements, &mut binders);
+        Self(
+            function
+                .inputs
+                .iter()
+                .filter(|input| {
+                    input.effective_type.dimensions().is_empty()
+                        && effective_function_scalar_type(flat, input)
+                            == Some(dae::ScalarType::Integer)
+                        && !binders.contains(input.name.as_str())
+                })
+                .map(|input| input.name.clone())
+                .collect(),
+        )
+    }
 
-impl StatementRewriter for PrefixBreaks {
+    #[cfg(test)]
+    pub(super) fn of_names(names: &[&str]) -> Self {
+        Self(names.iter().map(|name| (*name).to_owned()).collect())
+    }
+
+    fn admits(&self, expression: &Expression) -> bool {
+        matches!(expression, Expression::VarRef { name, subscripts, .. }
+            if subscripts.is_empty() && self.0.contains(name.as_str()))
+    }
+}
+
+fn loop_binders(statements: &[Statement], binders: &mut HashSet<String>) {
+    for statement in statements {
+        match statement {
+            Statement::For {
+                indices, equations, ..
+            } => {
+                binders.extend(indices.iter().map(|index| index.ident.to_string()));
+                loop_binders(equations, binders);
+            }
+            Statement::While { block, .. } => loop_binders(&block.stmts, binders),
+            Statement::If {
+                cond_blocks,
+                else_block,
+                ..
+            } => {
+                for block in cond_blocks {
+                    loop_binders(&block.stmts, binders);
+                }
+                loop_binders(else_block.as_deref().unwrap_or_default(), binders);
+            }
+            _ => {}
+        }
+    }
+}
+
+struct PrefixBreaks<'b> {
+    bounds: &'b RuntimeBounds,
+}
+
+impl ExpressionRewriter for PrefixBreaks<'_> {}
+
+impl StatementRewriter for PrefixBreaks<'_> {
     fn rewrite_statements(&mut self, statements: &[Statement]) -> Vec<Statement> {
         statements
             .iter()
-            .filter_map(|statement| truncate_loop(self.walk_statement(statement)))
+            .filter_map(|statement| truncate_loop(self.walk_statement(statement), self.bounds))
             .collect()
     }
 }
@@ -34,7 +108,7 @@ struct Prefix {
     last: Option<i64>,
 }
 
-fn truncate_loop(mut statement: Statement) -> Option<Statement> {
+fn truncate_loop(mut statement: Statement, bounds: &RuntimeBounds) -> Option<Statement> {
     let Statement::For {
         indices, equations, ..
     } = &mut statement
@@ -48,6 +122,9 @@ fn truncate_loop(mut statement: Statement) -> Option<Statement> {
         return Some(statement);
     };
     let Some(prefix) = prove_prefix(index, condition) else {
+        if let Some((selection, span)) = runtime_selection(index, condition, bounds) {
+            select_runtime_prefix(equations, selection, span);
+        }
         return Some(statement);
     };
     let last = prefix.last?;
@@ -60,6 +137,71 @@ fn truncate_loop(mut statement: Statement) -> Option<Statement> {
     };
     equations.remove(0);
     Some(statement)
+}
+
+/// `i <= n` for a leading `if i > n then break` (or `n < i`) on an ascending
+/// loop, `n` an Integer input [`RuntimeBounds`] admits.
+///
+/// The break is the loop's first action, so a pass that breaks executes
+/// nothing, and `i` ascends while `n` stays one Integer, so every later pass
+/// would break as well. Selecting the rest of the body by `i <= n` runs the
+/// same passes with the same effects, and `loop_exit` ends the fold at the
+/// first unselected pass. For an Integer `n`, `i <= n` is exactly
+/// `not (i > n)`; reading `n` cannot fault.
+fn runtime_selection(
+    index: &rumoca_core::ForIndex,
+    condition: &Expression,
+    bounds: &RuntimeBounds,
+) -> Option<(Expression, Span)> {
+    let Expression::Range { step, .. } = &index.range else {
+        return None;
+    };
+    if step
+        .as_deref()
+        .is_some_and(|step| literal_integer(step).is_none_or(|step| step <= 0))
+    {
+        return None;
+    }
+    let Expression::Binary { op, lhs, rhs, span } = condition else {
+        return None;
+    };
+    let own_binder = |expression: &Expression| {
+        matches!(expression, Expression::VarRef { name, subscripts, .. }
+            if name.as_str() == index.ident.as_str() && subscripts.is_empty())
+    };
+    let (binder, bound) = match op {
+        OpBinary::Gt => (lhs, rhs),
+        OpBinary::Lt => (rhs, lhs),
+        _ => return None,
+    };
+    (own_binder(binder) && bounds.admits(bound)).then(|| {
+        let selection = Expression::Binary {
+            op: OpBinary::Le,
+            lhs: binder.clone(),
+            rhs: bound.clone(),
+            span: *span,
+        };
+        (selection, *span)
+    })
+}
+
+/// Replace the leading break by a selection of the rest of the body, when the
+/// rest cannot leave this loop: no `break` at this loop's level (a `break` in
+/// a nested loop leaves only that loop) and no `return` at any depth.
+fn select_runtime_prefix(equations: &mut Vec<Statement>, selection: Expression, span: Span) {
+    let rest = &equations[1..];
+    if statements_break(rest) || contains_return(rest) {
+        return;
+    }
+    let rest = equations.split_off(1);
+    *equations = vec![Statement::If {
+        cond_blocks: vec![rumoca_core::StatementBlock {
+            cond: selection,
+            stmts: rest,
+        }],
+        else_block: None,
+        span,
+    }];
 }
 
 fn break_condition(statement: &Statement) -> Option<&Expression> {

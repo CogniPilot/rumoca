@@ -104,7 +104,8 @@ pub(super) fn compact_function_loops(
     let branch_local_names = names_never_read_after_a_loop(statements, &scalar_local_names);
     let mut local_value_names = scalar_local_names;
     local_value_names.extend(array_local_names.iter().cloned());
-    let statements = prefix_breaks::truncate_prefix_breaks(statements);
+    let bounds = prefix_breaks::RuntimeBounds::of(function, flat, statements);
+    let statements = prefix_breaks::truncate_prefix_breaks(statements, &bounds);
     let affine_slices = AffineSliceRanges::new(shapes).rewrite_statements(&statements);
     let settled = inline_settled_shape_integer_locals(
         &affine_slices,
