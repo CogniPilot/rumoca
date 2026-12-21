@@ -40,15 +40,12 @@ pub(super) fn build_simulation_with_observation(
     observe_lowered_model(&lowered);
     begin_stage("sim_build");
     let backend_build_start = Instant::now();
-    let prepared = crate::native_compilation::reuse_within_build(
-        crate::native_compilation::BUILD_STENCIL_BYTES,
-        || {
-            let (artifact, execution_backend) =
-                finish_runtime_fmi_artifact(lowered, opts).map_err(diagnostic_sim_error)?;
-            build_simulation_artifact(artifact, opts, execution_backend, observation)
-                .map_err(|error| error.at_stage(SimFailureStage::BackendBuild))
-        },
-    )?;
+    let prepared = crate::backend_build::within_backend_build(|| {
+        let (artifact, execution_backend) =
+            finish_runtime_fmi_artifact(lowered, opts).map_err(diagnostic_sim_error)?;
+        build_simulation_artifact(artifact, opts, execution_backend, observation)
+            .map_err(|error| error.at_stage(SimFailureStage::BackendBuild))
+    })?;
     let backend_build_seconds = backend_build_start.elapsed().as_secs_f64();
     Ok((
         prepared,

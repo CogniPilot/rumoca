@@ -65,6 +65,8 @@ macro_rules! scheduled_executor_items {
     };
 }
 
+#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+mod backend_build;
 mod build_timing;
 pub mod bulk;
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
@@ -120,12 +122,6 @@ pub mod native_compilation {
     pub use rumoca_exec_cranelift::compiler_cache::{
         NativeCompilationCache, NativeCompilationUsage, reuse_within_build,
     };
-
-    /// The stencil bytes one backend build keeps for reuse within itself;
-    /// past it the oldest are dropped. HeatExchangerSimulation's whole build
-    /// keeps 41 MB, and a model worker may use 6 GiB.
-    pub(crate) const BUILD_STENCIL_BYTES: std::num::NonZeroUsize =
-        std::num::NonZeroUsize::new(64 << 20).unwrap();
 }
 /// Opt-in calling-thread native emission diagnostics. No generated code reads
 /// these counters, and machine-code worker execution is outside their scope.
