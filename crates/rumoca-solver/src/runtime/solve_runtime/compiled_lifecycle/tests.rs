@@ -228,3 +228,93 @@ fn family_binding_error_preserves_original_span_and_is_fatal_cold() {
     assert_eq!(backend.individuals.get(), 0);
     assert!(backend.executed.borrow().is_empty());
 }
+
+/// Rows: `y[1]`, `y[0] + time`, `p[0]`, `y[0] + time` again, `time` and
+/// `y[0] * time`.
+fn visible_rows() -> solve::ScalarProgramBlock {
+    let copy = |load| vec![load, solve::LinearOp::StoreOutput { src: 0 }];
+    let with_time = |op| {
+        vec![
+            solve::LinearOp::LoadY { dst: 0, index: 0 },
+            solve::LinearOp::LoadTime { dst: 1 },
+            solve::LinearOp::Binary {
+                dst: 2,
+                op,
+                lhs: 0,
+                rhs: 1,
+            },
+            solve::LinearOp::StoreOutput { src: 2 },
+        ]
+    };
+    let programs = vec![
+        copy(solve::LinearOp::LoadY { dst: 0, index: 1 }),
+        with_time(solve::BinaryOp::Add),
+        copy(solve::LinearOp::LoadP { dst: 0, index: 0 }),
+        with_time(solve::BinaryOp::Add),
+        copy(solve::LinearOp::LoadTime { dst: 0 }),
+        with_time(solve::BinaryOp::Mul),
+    ];
+    let spans = (0..programs.len())
+        .map(|row| {
+            rumoca_core::Span::from_offsets(
+                rumoca_core::SourceId::from_source_name("visible_rows.mo"),
+                row,
+                row + 1,
+            )
+        })
+        .collect();
+    solve::ScalarProgramBlock::with_program_spans(programs, spans).unwrap()
+}
+
+#[test]
+fn a_visible_row_that_copies_an_input_requests_no_code() {
+    let source = visible_rows();
+    let (_, backend) = fixture(FamilyMode::DeclineEntries);
+    let plan = visible_value_plan(&source, source.row_count()).unwrap();
+    let programs = CompiledPrograms::visible(&source, Some(&plan), &backend).unwrap();
+    // One family and one entry per distinct expression: the sum and the product.
+    assert_eq!((backend.families.get(), backend.individuals.get()), (1, 2));
+
+    let point = RowEvalPoint {
+        y: &[2.0, -0.0],
+        p: &[5.0],
+        t: 3.0,
+    };
+    let mut out = Vec::new();
+    let expected: [f64; 6] = [-0.0, 5.0, 5.0, 5.0, 3.0, 6.0];
+    for (row, expected) in expected.into_iter().enumerate() {
+        programs.call(row, point, &[], &mut out).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].to_bits(), expected.to_bits(), "row {row}");
+    }
+
+    let short = RowEvalPoint { y: &[2.0], ..point };
+    let error = programs.call(0, short, &[], &mut out).unwrap_err();
+    assert_eq!(error.source_span(), source.program_span(0));
+    assert_eq!(out, vec![6.0], "a failed read commits nothing");
+}
+
+#[test]
+fn visible_rows_that_only_copy_inputs_never_reach_the_backend() {
+    let rows = visible_rows();
+    let copies = [0, 2, 4];
+    let source = solve::ScalarProgramBlock::with_program_spans(
+        copies
+            .map(|row| rows.program(row).unwrap().to_vec())
+            .to_vec(),
+        copies.map(|row| rows.program_span(row).unwrap()).to_vec(),
+    )
+    .unwrap();
+    let (_, backend) = fixture(FamilyMode::Bind);
+    let plan = visible_value_plan(&source, source.row_count()).unwrap();
+    CompiledPrograms::visible(&source, Some(&plan), &backend).unwrap();
+    assert_eq!((backend.families.get(), backend.individuals.get()), (0, 0));
+}
+
+#[test]
+fn unplanned_visible_rows_all_request_code() {
+    let source = visible_rows();
+    let (_, backend) = fixture(FamilyMode::DeclineEntries);
+    CompiledPrograms::visible(&source, None, &backend).unwrap();
+    assert_eq!((backend.families.get(), backend.individuals.get()), (1, 6));
+}

@@ -25,6 +25,8 @@ struct CompiledProgram {
 enum ProgramExecution {
     Numeric(Rc<dyn CompiledSolveExpression>),
     Observed(Rc<dyn CompiledSolveEventObservation>),
+    /// One stored input, read where it lives: no code is requested for it.
+    Direct(DirectVisibleSource),
 }
 
 impl ProgramExecution {
@@ -37,11 +39,16 @@ impl ProgramExecution {
         match self {
             Self::Numeric(code) => code.call(point.y, point.p, point.t, tables, out),
             Self::Observed(code) => code.call(point.y, point.p, point.t, tables, out),
+            Self::Direct(source) => {
+                validate_runtime_output_len("direct lifecycle program", 1, out.len())?;
+                out[0] = direct_visible_value(*source, point.y, point.p, point.t)?;
+                Ok(())
+            }
         }
     }
     fn observed_message(&self, action: &solve::SolveEventAction) -> Option<String> {
         match self {
-            Self::Numeric(_) => None,
+            Self::Numeric(_) | Self::Direct(_) => None,
             Self::Observed(code) => code.observed_message(action),
         }
     }
@@ -108,6 +115,65 @@ impl CompiledPrograms {
             expression: ProgramExecution::Numeric(expression),
             output_count: solve::ScalarProgramBlock::program_output_count(ops),
             span,
+        })
+    }
+
+    /// The visible values as `plan` classes them: one entry per distinct
+    /// expression row, shared by the rows that repeat it, and a plain read for
+    /// every row that only copies a stored input. Without a plan every row is
+    /// an expression.
+    fn visible(
+        source: &solve::ScalarProgramBlock,
+        plan: Option<&VisibleValuePlan>,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        const LABEL: &str = "visible_values";
+        let Some(plan) = plan else {
+            return Self::new(LABEL, source, backend);
+        };
+        let missing = |row: usize| EvalSolveError::InvalidRow {
+            message: format!("{LABEL} plan row {row} is absent from its source"),
+            span: source.program_span(row),
+        };
+        let mut programs = Vec::with_capacity(plan.expression_rows.len());
+        let mut spans = Vec::with_capacity(plan.expression_rows.len());
+        for &row in &plan.expression_rows {
+            programs.push(source.program(row).ok_or_else(|| missing(row))?.to_vec());
+            spans.push(source.program_span(row).ok_or_else(|| missing(row))?);
+        }
+        let expressions = solve::ScalarProgramBlock::with_program_spans(programs, spans)
+            .map_err(|error| EvalSolveError::InvalidRow {
+                message: error.to_string(),
+                span: source.first_source_span(),
+            })
+            .and_then(|block| Self::new(LABEL, &block, backend))?;
+        let programs = plan
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(row, entry)| {
+                let expression = match *entry {
+                    VisibleValuePlanEntry::Direct(source) => ProgramExecution::Direct(source),
+                    VisibleValuePlanEntry::Expression { source_row } => plan
+                        .expression_rows
+                        .binary_search(&source_row)
+                        .ok()
+                        .and_then(|index| expressions.programs.get(index))
+                        .ok_or_else(|| missing(source_row))?
+                        .expression
+                        .clone(),
+                };
+                Ok(CompiledProgram {
+                    expression,
+                    output_count: 1,
+                    span: source.program_span(row).ok_or_else(|| missing(row))?,
+                })
+            })
+            .collect::<Result<Box<[_]>, EvalSolveError>>()?;
+        Ok(Self {
+            programs,
+            whole: None,
+            scratch: RefCell::default(),
         })
     }
 
@@ -249,7 +315,7 @@ impl CompiledLifecycle {
     }
     pub(super) fn new(
         source: &solve::SolveExecutionSource,
-        visible: &solve::ScalarProgramBlock,
+        (visible, visible_plan): (&solve::ScalarProgramBlock, Option<&VisibleValuePlan>),
         structured: &solve::ScalarProgramBlock,
         guarded: &[PreparedGuardedAssignmentProgram],
         backend: &dyn SolveExecutionBackend,
@@ -296,7 +362,7 @@ impl CompiledLifecycle {
                 "clock_intermediates",
                 &discrete.clock_partition_intermediates,
             )?,
-            visible: compile("visible_values", visible)?,
+            visible: CompiledPrograms::visible(visible, visible_plan, backend)?,
             event_conditions: CompiledPrograms::event(
                 source,
                 solve::RetainedAssertionSource::ActionConditions,
