@@ -20,7 +20,7 @@
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use rumoca_msl_quality::compile_ceiling::{
-    COMPILE_CEILINGS_FILE_REL, CompileCeilings, CompileObservation,
+    COMPILE_CEILINGS_FILE_REL, CompileCeilings, CompileObservation, Ending,
 };
 use rumoca_msl_quality::speed::SPEED_BOUNDS;
 use serde::Serialize;
@@ -197,13 +197,13 @@ fn stale_entries(table: &CompileCeilings, listed: &[String]) -> Vec<String> {
 fn observations(rows: &[Row]) -> Vec<CompileObservation> {
     rows.iter()
         .filter_map(|row| {
-            let stopped =
-                matches!(row.timing, Timing::Stopped { .. }).then(|| "its compile".to_string());
+            let ended = matches!(row.timing, Timing::Stopped { .. })
+                .then(|| Ending::Stopped("its compile".to_string()));
             row.timing.seconds().map(|seconds| CompileObservation {
                 model: row.model.clone(),
                 seconds,
                 speed: Ok(RAW_SPEED),
-                stopped,
+                ended,
             })
         })
         .collect()

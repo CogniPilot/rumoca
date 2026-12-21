@@ -31,6 +31,8 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
             phase_reached: result.phase_reached.clone(),
             compile_seconds: result.compile_seconds,
             sim_build_seconds: result.sim_build_seconds,
+            ic_status: result.ic_status.clone(),
+            sim_status: result.sim_status.clone(),
             timeout_phase: result.timeout_phase.map(|phase| phase.to_string()),
             timeout_seconds: result.timeout_seconds,
         })
@@ -42,18 +44,8 @@ pub(super) fn compile_ceiling_reasons(summary: &MslSummary) -> io::Result<Vec<St
     )
     .map_err(io::Error::other)?;
     let outcome = ceilings.judge(&observations);
-    println!(
-        "MSL compile ceiling: {} models judged against the {} s line, {} on the exception list, {} inconclusive",
-        observations.len() - outcome.inconclusive.len(),
-        ceilings.line_seconds,
-        ceilings.models.len(),
-        outcome.inconclusive.len()
-    );
-    for line in &outcome.inconclusive {
-        println!("MSL compile ceiling inconclusive: {line}");
-    }
-    for line in &outcome.removable {
-        println!("MSL compile ceiling warning: {line}");
+    for line in outcome.report(&ceilings, observations.len()) {
+        println!("{line}");
     }
     Ok(outcome.failures)
 }

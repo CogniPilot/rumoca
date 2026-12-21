@@ -119,11 +119,14 @@ mod tests {
             &args.results,
             &json!({ "model_results": [
                 { "model_name": "Slow", "phase_reached": "Success",
-                  "compile_seconds": 30.0, "sim_build_seconds": 6.0 },
+                  "compile_seconds": 30.0, "sim_build_seconds": 6.0,
+                  "ic_status": "ic_ok", "sim_status": "sim_ok" },
                 { "model_name": "Fast", "phase_reached": "Success",
-                  "compile_seconds": 1.0, "sim_build_seconds": null },
+                  "compile_seconds": 1.0, "sim_build_seconds": 0.5,
+                  "ic_status": "ic_ok", "sim_status": "sim_ok" },
                 { "model_name": "Stray", "phase_reached": "Success",
-                  "compile_seconds": 2.0, "sim_build_seconds": 1.0 },
+                  "compile_seconds": 2.0, "sim_build_seconds": 1.0,
+                  "ic_status": "ic_ok", "sim_status": "sim_ok" },
                 { "model_name": "Failed", "phase_reached": "Typecheck",
                   "compile_seconds": null, "sim_build_seconds": null },
                 // Stopped at Flatten's time budget: when it stopped is not a

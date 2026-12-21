@@ -25,8 +25,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use crate::failed_compile_phase;
 use crate::speed::{SPEED_BOUNDS, SpeedGauge};
+use crate::{ModelStage, stage_of_row};
 
 /// The one committed exception list, relative to the repository root.
 pub const COMPILE_CEILINGS_FILE_REL: &str = "crates/rumoca-msl-quality/compile_ceilings.json";
@@ -51,27 +51,48 @@ pub struct CompileCeilings {
     pub models: BTreeMap<String, f64>,
 }
 
-/// One model's measured source-to-first-step time and its runner's speed.
+/// One model's source-to-first-step time and its runner's speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompileObservation {
     pub model: String,
     pub seconds: f64,
     pub speed: Result<f64, String>,
-    /// The phase the watchdog stopped the run in before its first step: then
-    /// `seconds` is when it was stopped, a lower bound and never a time.
-    pub stopped: Option<String>,
+    /// How the run ended before its first step, when it did: then `seconds`
+    /// is when it ended, a lower bound and never a time.
+    pub ended: Option<Ending>,
+}
+
+/// How a run ended before it reached its first step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ending {
+    /// The watchdog stopped it in this phase.
+    Stopped(String),
+    /// It failed: at this compile phase, building the simulation, or
+    /// initializing.
+    Failed(String),
+}
+
+impl std::fmt::Display for Ending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stopped(phase) => write!(f, "stopped in {phase}"),
+            Self::Failed(how) => write!(f, "failed {how}"),
+        }
+    }
 }
 
 /// One model's timings as an MSL run records them (`model_results`): the
-/// front end through the DAE, the simulation build when it finished, the
-/// phase the compile failed in (`phase_reached`), and the phase and budget
-/// of a watchdog stop.
+/// front end through the DAE, the simulation build when it ran, how far it
+/// got (`phase_reached`, the initialization and simulation statuses), and the
+/// phase and budget of a watchdog stop.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CompileTiming {
     pub model_name: String,
     pub phase_reached: String,
     pub compile_seconds: Option<f64>,
     pub sim_build_seconds: Option<f64>,
+    pub ic_status: Option<String>,
+    pub sim_status: Option<String>,
     pub timeout_phase: Option<String>,
     pub timeout_seconds: Option<f64>,
 }
@@ -90,7 +111,7 @@ pub fn compile_observations(
 ) -> Result<Vec<CompileObservation>, String> {
     let mut observations = Vec::new();
     for timing in timings {
-        let Some((seconds, stopped)) = source_to_first_step(timing)? else {
+        let Some((seconds, ended)) = source_to_first_step(timing)? else {
             continue;
         };
         let speed = match (gauge, shards.get(&timing.model_name)) {
@@ -102,35 +123,69 @@ pub fn compile_observations(
             model: timing.model_name.clone(),
             seconds,
             speed,
-            stopped,
+            ended,
         });
     }
     Ok(observations)
 }
 
-/// A model's source-to-first-step seconds, with the phase it was stopped in
-/// when those seconds are only a lower bound; `None` when it has no time.
-fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<String>)>, String> {
+/// A model's source-to-first-step seconds: a measurement only when the run
+/// reached its first step (initialized), or when no simulation was attempted
+/// (its compile is then the whole time asked of it). Otherwise how it ended,
+/// with a lower bound. `None` when it has no time.
+fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<Ending>)>, String> {
     let model = &timing.model_name;
-    let failed =
-        failed_compile_phase(&timing.phase_reached).map_err(|why| format!("{model}: {why}"))?;
+    let stage = stage_of_row(
+        &timing.phase_reached,
+        timing.ic_status.as_deref(),
+        timing.sim_status.as_deref(),
+    )
+    .map_err(|why| format!("{model}: {why}"))?;
     let Some(compile) = timing.compile_seconds else {
         return Ok(None);
     };
-    let stopped = timing.timeout_phase.clone();
-    Ok(Some(match (failed, timing.sim_build_seconds, stopped) {
-        // The compile ended early: at its error, or when it was stopped.
-        (Some(_), _, stopped) => (compile, stopped),
-        (None, Some(build), _) => (compile + build, None),
-        (None, None, Some(phase)) if BUILD_PHASES.contains(&phase.as_str()) => {
-            let budget = timing
-                .timeout_seconds
-                .ok_or_else(|| format!("{model}: stopped in {phase} with no budget recorded"))?;
-            (compile + budget, Some(phase))
-        }
-        // Stopped later with no build time: its compile is all that is known.
-        (None, None, Some(phase)) => (compile, Some(phase)),
-        (None, None, None) => (compile, None),
+    let build = timing.sim_build_seconds;
+    let stopped = timing.timeout_phase.clone().map(Ending::Stopped);
+    // Any trace of a simulation attempt: a status, a stop or a build time.
+    let attempted = timing.ic_status.is_some()
+        || timing.sim_status.is_some()
+        || stopped.is_some()
+        || build.is_some();
+    Ok(Some(match stage {
+        ModelStage::FailedAt(phase) => (
+            compile,
+            Some(stopped.unwrap_or_else(|| Ending::Failed(format!("in {}", phase.as_str())))),
+        ),
+        ModelStage::Initialized | ModelStage::Simulated => match build {
+            Some(build) => (compile + build, None),
+            // Reached its first step with no build time recorded.
+            None => (
+                compile,
+                Some(stopped.unwrap_or_else(|| {
+                    Ending::Failed("to record its simulation build".to_string())
+                })),
+            ),
+        },
+        ModelStage::Compiled if !attempted => (compile, None),
+        ModelStage::Compiled => match (&timing.timeout_phase, build) {
+            (Some(phase), None) if BUILD_PHASES.contains(&phase.as_str()) => {
+                let budget = timing.timeout_seconds.ok_or_else(|| {
+                    format!("{model}: stopped in {phase} with no budget recorded")
+                })?;
+                (compile + budget, stopped)
+            }
+            (_, build) => {
+                let how = if timing.ic_status.is_some() {
+                    "to initialize"
+                } else {
+                    "to build its simulation"
+                };
+                (
+                    compile + build.unwrap_or(0.0),
+                    Some(stopped.unwrap_or_else(|| Ending::Failed(how.to_string()))),
+                )
+            }
+        },
     }))
 }
 
@@ -139,8 +194,41 @@ fn source_to_first_step(timing: &CompileTiming) -> Result<Option<(f64, Option<St
 pub struct CompileCeilingOutcome {
     pub failures: Vec<String>,
     pub inconclusive: Vec<String>,
+    /// Runs that failed before their first step, under their limit: no time
+    /// to judge. Never within; their stage drop is the per-model judge's.
+    pub unjudged: Vec<String>,
     /// Listed models within the removable fraction of the line: warnings.
     pub removable: Vec<String>,
+}
+
+impl CompileCeilingOutcome {
+    /// The gate's log for `observed` models: the count judged on time, apart
+    /// from those it could not judge and those with no time, then each of
+    /// those and each removable entry. Failures are the caller's to report.
+    pub fn report(&self, ceilings: &CompileCeilings, observed: usize) -> Vec<String> {
+        let judged = observed - self.inconclusive.len() - self.unjudged.len();
+        let mut lines = vec![format!(
+            "MSL compile ceiling: {judged} models judged against the {} s line, {} on the \
+             exception list, {} inconclusive, {} with no time (failed before their first step)",
+            ceilings.line_seconds,
+            ceilings.models.len(),
+            self.inconclusive.len(),
+            self.unjudged.len()
+        )];
+        let listed = [
+            ("inconclusive", &self.inconclusive),
+            ("no time", &self.unjudged),
+            ("warning", &self.removable),
+        ];
+        for (kind, entries) in listed {
+            lines.extend(
+                entries
+                    .iter()
+                    .map(|line| format!("MSL compile ceiling {kind}: {line}")),
+            );
+        }
+        lines
+    }
 }
 
 impl CompileCeilings {
@@ -199,7 +287,7 @@ impl CompileCeilings {
             .iter()
             // A stopped run's seconds are a lower bound: a ceiling recorded
             // from one would let a run that gets further fail as slower.
-            .filter(|observation| observation.stopped.is_none())
+            .filter(|observation| observation.ended.is_none())
             .filter_map(|observation| {
                 let speed = *observation.speed.as_ref().ok()?;
                 let normalized = observation.seconds / speed;
@@ -230,6 +318,7 @@ impl CompileCeilings {
                 Verdict::Within => {}
                 Verdict::Fails(reason) => outcome.failures.push(reason),
                 Verdict::Inconclusive(reason) => outcome.inconclusive.push(reason),
+                Verdict::Unjudged(reason) => outcome.unjudged.push(reason),
                 Verdict::Removable(reason) => outcome.removable.push(reason),
             }
         }
@@ -242,6 +331,9 @@ impl CompileCeilings {
         let line = self.line_seconds;
         let recorded = self.models.get(model).copied();
         let limit = self.limit(model);
+        if let Some(ended) = &observation.ended {
+            return self.ended_verdict(observation, ended, recorded, limit);
+        }
         let speed = match &observation.speed {
             Ok(speed) => *speed,
             Err(why) => {
@@ -258,29 +350,6 @@ impl CompileCeilings {
             }
         };
         let normalized = raw / speed;
-        if let Some(phase) = &observation.stopped {
-            let over = recorded.map_or_else(
-                || format!("the {line} s line"),
-                |recorded| {
-                    format!(
-                        "its ceiling {limit:.2} s ({recorded:.2} s recorded x {})",
-                        self.regression_factor
-                    )
-                },
-            );
-            // At least this long: provably over, or not known to be within.
-            return if normalized > limit {
-                Verdict::Fails(format!(
-                    "{model}: stopped in {phase} after {normalized:.2} s (raw {raw:.2} s at \
-                     runner speed {speed:.2}), already over {over}"
-                ))
-            } else {
-                Verdict::Inconclusive(format!(
-                    "{model}: stopped in {phase} after {normalized:.2} s, under {over}: the run \
-                     did not finish, so its time is not known"
-                ))
-            };
-        }
         let removable = line * self.removable_fraction;
         match recorded {
             Some(recorded) if normalized > limit => Verdict::Fails(format!(
@@ -300,6 +369,49 @@ impl CompileCeilings {
             _ => Verdict::Within,
         }
     }
+
+    /// A run that ended before its first step took at least `seconds`: over
+    /// its limit even on the fastest trusted runner, it is provably over.
+    /// Under, a stop fails as unfinished, and a failure has no time to judge.
+    fn ended_verdict(
+        &self,
+        observation: &CompileObservation,
+        ended: &Ending,
+        recorded: Option<f64>,
+        limit: f64,
+    ) -> Verdict {
+        let model = &observation.model;
+        let raw = observation.seconds;
+        let over = recorded.map_or_else(
+            || format!("the {} s line", self.line_seconds),
+            |recorded| {
+                format!(
+                    "its ceiling {limit:.2} s ({recorded:.2} s recorded x {})",
+                    self.regression_factor
+                )
+            },
+        );
+        let (bound, runner) = match &observation.speed {
+            Ok(speed) => (
+                raw / speed,
+                format!("raw {raw:.2} s at runner speed {speed:.2}"),
+            ),
+            // Unknown speed: judge it as if on the slowest trusted runner.
+            Err(why) => (raw / SPEED_BOUNDS.1, format!("raw {raw:.2} s; {why}")),
+        };
+        if bound > limit {
+            return Verdict::Fails(format!(
+                "{model}: {ended} after at least {bound:.2} s ({runner}), already over {over}"
+            ));
+        }
+        let under = format!(
+            "{model}: {ended} before its first step; lower bound {bound:.2} s ({runner}), under {over}"
+        );
+        match ended {
+            Ending::Stopped(_) => Verdict::Fails(format!("{under}: did not finish")),
+            Ending::Failed(_) => Verdict::Unjudged(under),
+        }
+    }
 }
 
 /// One model's standing against the table.
@@ -307,6 +419,8 @@ enum Verdict {
     Within,
     Fails(String),
     Inconclusive(String),
+    /// Failed before its first step, under its limit.
+    Unjudged(String),
     /// Listed, and far enough under the line that its entry can come out.
     Removable(String),
 }
@@ -393,12 +507,17 @@ mod tests {
         SpeedGauge::new(&timings, &references)
     }
 
+    /// A compiled model: simulated when it has a build time, otherwise not
+    /// selected for simulation.
     fn timing(model: &str, compile: Option<f64>, sim_build: Option<f64>) -> CompileTiming {
+        let simulated = sim_build.map(|_| "ok");
         CompileTiming {
             model_name: model.to_string(),
             phase_reached: crate::COMPILE_SUCCESS.to_string(),
             compile_seconds: compile,
             sim_build_seconds: sim_build,
+            ic_status: simulated.map(|_| "ic_ok".to_string()),
+            sim_status: simulated.map(|_| "sim_ok".to_string()),
             timeout_phase: None,
             timeout_seconds: None,
         }
@@ -447,12 +566,13 @@ mod tests {
                 model: model.to_string(),
                 seconds,
                 speed: speed.map_err(str::to_string),
-                stopped: None,
+                ended: None,
             };
         assert_eq!(
             observed,
             [
                 observation("Built", 6.0, Ok(2.0)),
+                // Not selected for simulation: its compile is its time.
                 observation("FrontEndOnly", 3.0, Ok(2.0)),
                 observation("Stray", 2.0, Err("no shard recorded for this model")),
             ]
@@ -474,7 +594,7 @@ mod tests {
             model: "Untrusted".to_string(),
             seconds: 500.0,
             speed: Err("no frame".to_string()),
-            stopped: None,
+            ended: None,
         };
         let observations = [seen("Over", 30.0, 2.0), seen("Under", 19.0, 2.0), untrusted];
         let ceilings = CompileCeilings {
@@ -515,7 +635,7 @@ mod tests {
             model: model.to_string(),
             seconds,
             speed: Ok(speed),
-            stopped: None,
+            ended: None,
         }
     }
 
@@ -527,11 +647,14 @@ mod tests {
         let hx = stopped(timing("HX", Some(10.3), None), "Success", "SimBuild", 20.0);
         let observed = observe(&[hx]).unwrap();
         assert_eq!(observed[0].seconds, 30.3);
-        assert_eq!(observed[0].stopped.as_deref(), Some("SimBuild"));
+        assert_eq!(
+            observed[0].ended,
+            Some(Ending::Stopped("SimBuild".to_string()))
+        );
         let outcome = table(&[]).judge(&observed);
         assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
         assert!(
-            outcome.failures[0].contains("stopped in SimBuild after 30.30 s")
+            outcome.failures[0].contains("stopped in SimBuild after at least 30.30 s")
                 && outcome.failures[0].contains("over the 10 s line"),
             "{outcome:?}"
         );
@@ -570,15 +693,107 @@ mod tests {
         let observed = observe(&[early, listed]).unwrap();
         assert_eq!(observed[1].seconds, 4.5);
         let outcome = table(&[("Listed", 20.0)]).judge(&observed);
-        assert!(outcome.failures.is_empty(), "{outcome:?}");
-        // Neither within nor removable: the run did not finish.
-        assert!(outcome.removable.is_empty(), "{outcome:?}");
-        assert_eq!(outcome.inconclusive.len(), 2, "{outcome:?}");
+        // A stop under its limit fails as unfinished, listed or not.
+        assert_eq!(outcome.failures.len(), 2, "{outcome:?}");
         assert!(
             outcome
-                .inconclusive
+                .failures
                 .iter()
-                .all(|line| line.contains("did not finish")),
+                .all(|line| line.ends_with("did not finish")),
+            "{outcome:?}"
+        );
+        assert!(outcome.removable.is_empty(), "{outcome:?}");
+        assert!(outcome.inconclusive.is_empty(), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_run_that_failed_before_its_first_step_is_never_a_pass_either() {
+        let failed = |model: &str, seconds: f64| CompileTiming {
+            phase_reached: "Typecheck".to_string(),
+            ..timing(model, Some(seconds), None)
+        };
+        let observed = observe(&[failed("Quick", 4.0), failed("Slow", 40.0)]).unwrap();
+        let outcome = table(&[]).judge(&observed);
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.failures[0].starts_with("Slow: failed in Typecheck after at least 40.00 s"),
+            "{outcome:?}"
+        );
+        assert!(outcome.inconclusive.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.unjudged.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.unjudged[0].starts_with("Quick: failed in Typecheck before its first step"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_run_with_no_time_is_listed_apart_and_never_counted_as_judged() {
+        let errored = CompileTiming {
+            ic_status: Some("ic_solver_fail".to_string()),
+            sim_status: Some("sim_solver_fail".to_string()),
+            ..timing("Errored", Some(1.0), Some(2.0))
+        };
+        let observed = observe(&[errored, timing("Fine", Some(1.0), Some(2.0))]).unwrap();
+        let ceilings = table(&[]);
+        let outcome = ceilings.judge(&observed);
+        assert!(outcome.failures.is_empty(), "{outcome:?}");
+        assert!(outcome.inconclusive.is_empty(), "{outcome:?}");
+        assert!(outcome.removable.is_empty(), "{outcome:?}");
+        assert_eq!(outcome.unjudged.len(), 1, "{outcome:?}");
+        let report = outcome.report(&ceilings, observed.len());
+        assert!(
+            report[0].starts_with("MSL compile ceiling: 1 models judged")
+                && report[0].ends_with("1 with no time (failed before their first step)"),
+            "{report:?}"
+        );
+        assert_eq!(report.len(), 2, "{report:?}");
+        assert!(
+            report[1].starts_with("MSL compile ceiling no time: Errored: failed to initialize"),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn a_run_that_errors_after_compiling_has_only_a_lower_bound() {
+        // The worker records a build time on every simulation error path.
+        let errored = |model: &str, ic_status: Option<&str>| CompileTiming {
+            ic_status: ic_status.map(str::to_string),
+            sim_status: Some("sim_solver_fail".to_string()),
+            ..timing(model, Some(1.0), Some(2.0))
+        };
+        let observed = observe(&[
+            errored("InitFails", Some("ic_solver_fail")),
+            errored("SolveFails", None),
+            CompileTiming {
+                compile_seconds: Some(9.0),
+                ..errored("SlowInitFails", Some("ic_solver_fail"))
+            },
+            // A build time with no status: the attempt did not finish.
+            CompileTiming {
+                ic_status: None,
+                sim_status: None,
+                ..timing("Unfinished", Some(1.0), Some(2.0))
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            observed.iter().map(|o| o.ended.clone()).collect::<Vec<_>>(),
+            [
+                Some(Ending::Failed("to initialize".to_string())),
+                Some(Ending::Failed("to build its simulation".to_string())),
+                Some(Ending::Failed("to initialize".to_string())),
+                Some(Ending::Failed("to build its simulation".to_string())),
+            ]
+        );
+        let outcome = table(&[]).judge(&observed);
+        // 3 s under the line: not within, and not judged on time.
+        assert_eq!(outcome.unjudged.len(), 3, "{outcome:?}");
+        // 11 s, at least: provably over the line.
+        assert_eq!(outcome.failures.len(), 1, "{outcome:?}");
+        assert!(
+            outcome.failures[0]
+                .starts_with("SlowInitFails: failed to initialize after at least 11.00 s"),
             "{outcome:?}"
         );
     }
@@ -687,7 +902,7 @@ mod tests {
             model: model.to_string(),
             seconds,
             speed: Err("shard 3 has no fresh calibration".to_string()),
-            stopped: None,
+            ended: None,
         };
         let outcome = table(&[]).judge(&[untrusted("Maybe", 25.0), untrusted("MicroDuck", 480.0)]);
         assert_eq!(outcome.inconclusive.len(), 1, "{outcome:?}");
