@@ -30,10 +30,10 @@ mod value_identity;
 use holonomic_walk::HolonomicProofWalk;
 use state_derivative::has_state_only_first_derivative;
 
-pub(super) use materialization::MaterializedAnchors;
 use materialization::can_materialize_holonomic_value;
 #[cfg(test)]
 pub(super) use materialization::witness_proofs;
+pub(super) use materialization::{CarriedWitnesses, FactRead, MaterializedAnchors, RootReads};
 
 use rumoca_core::{Span, StateSelect};
 use rumoca_eval_dae::FunctionCallContext;
@@ -148,15 +148,27 @@ impl DifferentiationFacts {
     /// Preserve each admitted witness while extending both aggregate and
     /// component proofs. A later whole-vector solve cannot hide an already
     /// proved independent component of its original source definition.
+    /// Extend the facts with auxiliary blocks and component definitions
+    /// until neither adds one. Each later block pass reuses the previous
+    /// pass's witnesses and supports that read none of the algebraics the
+    /// previous round extended.
     fn complete_reconstruction_facts(&mut self, view: dae::DaeView<'_>) {
+        let mut earlier = None;
+        let mut changed = std::collections::BTreeSet::new();
         loop {
-            let blocks = super::auxiliary_blocks::derive_blocks(view, self);
+            let (blocks, pass) = super::auxiliary_blocks::derive_blocks(
+                view,
+                self,
+                earlier.take().map(|pass| (pass, &changed)),
+            );
             let added_blocks = extend_proofs(&mut self.auxiliary_blocks, blocks);
             let components = super::component_constraint::derive_definitions(view, self);
             let added_components = extend_proofs(&mut self.component_definitions, components);
-            if !added_blocks && !added_components {
+            if added_blocks.is_empty() && added_components.is_empty() {
                 return;
             }
+            changed = added_blocks.into_iter().chain(added_components).collect();
+            earlier = Some(pass);
         }
     }
 
@@ -231,68 +243,160 @@ impl DifferentiationFacts {
         expression: dae::ExprId<'dae>,
         context: &FunctionCallContext<'dae>,
     ) -> bool {
-        let scoped_context = context.scoped_to_expression(view, expression);
-        let context = &scoped_context;
-        if let Some(branch) = context.selected_branch(view, expression) {
-            return self.expression_is_zero(view, branch, context);
-        }
-        if let Some(element) = projected_element(view, self, expression) {
-            return self.expression_is_zero(view, element, context);
-        }
-        if let Some((result, nested)) = context.call_result(view, expression) {
-            return self.expression_is_zero(view, result, &nested);
-        }
-        let Some(node) = view.expression(expression) else {
-            return false;
-        };
-        match node.operation() {
-            dae::ExpressionOperation::Literal(
-                dae::DaeLiteral::Real(0.0) | dae::DaeLiteral::Integer(0),
-            )
-            | dae::ExpressionOperation::Builtin {
-                builtin: dae::PureBuiltin::Zeros,
-                ..
-            } => true,
-            dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(
-                parameter,
-            )) => context
-                .parameter_argument(parameter)
-                .is_some_and(|argument| self.expression_is_zero(view, argument, context)),
-            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(algebraic)) => self
-                .equalities
-                .value_anchor_of(algebraic.index())
-                .and_then(|(anchor, _)| self.equalities.payload_anchor_expression(anchor))
-                .and_then(|anchor| view.expression_id(anchor as usize))
-                .or_else(|| self.algebraic_definition(view, algebraic))
-                .is_some_and(|definition| self.expression_is_zero(view, definition, context)),
-            dae::ExpressionOperation::Unary {
-                operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-                operand,
-            } => self.expression_is_zero(view, operand, context),
-            dae::ExpressionOperation::Binary {
-                operator: dae::BinaryOperator::Multiply,
-                lhs,
-                rhs,
-            } => {
-                self.expression_is_zero(view, lhs, context)
-                    || self.expression_is_zero(view, rhs, context)
-            }
-            dae::ExpressionOperation::Field { base, field } => context
-                .projected_field(view, base, field)
-                .is_some_and(|(projected, projected_context)| {
-                    self.expression_is_zero(view, projected, &projected_context)
-                }),
-            _ => false,
+        expression_is_zero_in(self, view, expression, context)
+    }
+
+    /// The facts of one algebraic.
+    pub(super) const fn algebraic_facts(&self, algebraic: u32) -> AlgebraicFacts<'_> {
+        AlgebraicFacts {
+            facts: self,
+            algebraic,
         }
     }
 }
 
-fn extend_proofs<T>(current: &mut [Option<T>], proposed: Vec<Option<T>>) -> bool {
-    let mut added = false;
-    for (current, proposed) in current.iter_mut().zip(proposed) {
+/// Reads [`DifferentiationFacts`] one coordinate's slot at a time. The exact
+/// value walks (the zero test, element projection, materialization) read
+/// facts only through this, so a reader that records the slots it hands out
+/// sees every fact such a walk depends on.
+pub(super) trait FactSlots {
+    fn algebraic(&self, algebraic: u32) -> AlgebraicFacts<'_>;
+    fn derivative_definition(&self, state: u32) -> Option<ExplicitDerivativeDefinition>;
+}
+
+impl FactSlots for DifferentiationFacts {
+    fn algebraic(&self, algebraic: u32) -> AlgebraicFacts<'_> {
+        self.algebraic_facts(algebraic)
+    }
+
+    fn derivative_definition(&self, state: u32) -> Option<ExplicitDerivativeDefinition> {
+        self.derivative_definitions[state as usize]
+    }
+}
+
+/// The facts of one algebraic: its auxiliary block, component definition,
+/// zero pin, equality anchor and definition.
+#[derive(Clone, Copy)]
+pub(super) struct AlgebraicFacts<'facts> {
+    facts: &'facts DifferentiationFacts,
+    algebraic: u32,
+}
+
+impl<'facts> AlgebraicFacts<'facts> {
+    pub(super) fn auxiliary_block(
+        self,
+    ) -> Option<&'facts std::sync::Arc<super::auxiliary_blocks::AuxiliaryBlock>> {
+        self.facts.auxiliary_blocks[self.algebraic as usize].as_ref()
+    }
+
+    pub(super) fn component_definition(self) -> Option<&'facts ComponentConstraint> {
+        self.facts.component_definitions[self.algebraic as usize].as_deref()
+    }
+
+    pub(super) fn is_zero_pinned(self) -> bool {
+        self.facts.is_zero_pinned(self.algebraic)
+    }
+
+    pub(super) fn definition<'dae>(
+        self,
+        view: dae::DaeView<'dae>,
+        algebraic: dae::AlgebraicId<'dae>,
+    ) -> Option<dae::ExprId<'dae>> {
+        debug_assert_eq!(algebraic.index(), self.algebraic);
+        self.facts.algebraic_definition(view, algebraic)
+    }
+
+    pub(super) fn value_definition<'dae>(
+        self,
+        view: dae::DaeView<'dae>,
+        algebraic: dae::AlgebraicId<'dae>,
+    ) -> Option<(dae::ExprId<'dae>, EqualitySign)> {
+        debug_assert_eq!(algebraic.index(), self.algebraic);
+        self.facts.algebraic_value_definition(view, algebraic)
+    }
+
+    /// The expression of the equality class's value anchor, else the
+    /// definition: what the zero test reads for this algebraic.
+    fn zero_test_value<'dae>(
+        self,
+        view: dae::DaeView<'dae>,
+        algebraic: dae::AlgebraicId<'dae>,
+    ) -> Option<dae::ExprId<'dae>> {
+        self.facts
+            .equalities
+            .value_anchor_of(self.algebraic)
+            .and_then(|(anchor, _)| self.facts.equalities.payload_anchor_expression(anchor))
+            .and_then(|anchor| view.expression_id(anchor as usize))
+            .or_else(|| self.definition(view, algebraic))
+    }
+}
+
+/// Whether `expression` is exactly zero through the facts `facts` gives.
+pub(super) fn expression_is_zero_in<'dae, F: FactSlots + ?Sized>(
+    facts: &F,
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    context: &FunctionCallContext<'dae>,
+) -> bool {
+    let scoped_context = context.scoped_to_expression(view, expression);
+    let context = &scoped_context;
+    if let Some(branch) = context.selected_branch(view, expression) {
+        return expression_is_zero_in(facts, view, branch, context);
+    }
+    if let Some(element) = projected_element(view, facts, expression) {
+        return expression_is_zero_in(facts, view, element, context);
+    }
+    if let Some((result, nested)) = context.call_result(view, expression) {
+        return expression_is_zero_in(facts, view, result, &nested);
+    }
+    let Some(node) = view.expression(expression) else {
+        return false;
+    };
+    match node.operation() {
+        dae::ExpressionOperation::Literal(
+            dae::DaeLiteral::Real(0.0) | dae::DaeLiteral::Integer(0),
+        )
+        | dae::ExpressionOperation::Builtin {
+            builtin: dae::PureBuiltin::Zeros,
+            ..
+        } => true,
+        dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(parameter)) => {
+            context
+                .parameter_argument(parameter)
+                .is_some_and(|argument| expression_is_zero_in(facts, view, argument, context))
+        }
+        dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(algebraic)) => facts
+            .algebraic(algebraic.index())
+            .zero_test_value(view, algebraic)
+            .is_some_and(|definition| expression_is_zero_in(facts, view, definition, context)),
+        dae::ExpressionOperation::Unary {
+            operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
+            operand,
+        } => expression_is_zero_in(facts, view, operand, context),
+        dae::ExpressionOperation::Binary {
+            operator: dae::BinaryOperator::Multiply,
+            lhs,
+            rhs,
+        } => {
+            expression_is_zero_in(facts, view, lhs, context)
+                || expression_is_zero_in(facts, view, rhs, context)
+        }
+        dae::ExpressionOperation::Field { base, field } => context
+            .projected_field(view, base, field)
+            .is_some_and(|(projected, projected_context)| {
+                expression_is_zero_in(facts, view, projected, &projected_context)
+            }),
+        _ => false,
+    }
+}
+
+/// Fill every empty slot `proposed` proves; returns the ordinals filled.
+fn extend_proofs<T>(current: &mut [Option<T>], proposed: Vec<Option<T>>) -> Vec<u32> {
+    let mut added = Vec::new();
+    for (ordinal, (current, proposed)) in current.iter_mut().zip(proposed).enumerate() {
         if current.is_none() && proposed.is_some() {
             *current = proposed;
-            added = true;
+            added.push(ordinal as u32);
         }
     }
     added

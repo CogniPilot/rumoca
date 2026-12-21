@@ -7,7 +7,7 @@ mod state_rows;
 use super::tensor_expression::{SourceValue, TensorExpression};
 use super::{AuxiliaryBlock, AuxiliarySystem, vector_unknown};
 use affine::AffineMap;
-pub(super) use materialized_sources::MaterializedSources;
+pub(super) use materialized_sources::{CarriedSources, MaterializedSources};
 use rumoca_eval_dae::FunctionCallContext;
 use rumoca_ir_dae as dae;
 pub(in crate::dae_transform) use state_rows::derive_state_blocks;

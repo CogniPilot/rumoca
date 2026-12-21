@@ -6,12 +6,12 @@ mod scalar_system;
 mod tensor_expression;
 mod tensor_reconstruction;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rumoca_ir_dae as dae;
 
-use super::constraints::DifferentiationFacts;
+use super::constraints::{DifferentiationFacts, FactRead};
 
 pub(super) use linear_map::derive_state_blocks;
 #[cfg(test)]
@@ -23,14 +23,14 @@ use tensor_expression::{SourceValue, TensorExpression};
 
 /// One source-authored scalar dot equation, `unknown * coefficient = rhs`.
 /// Neither the vector entries nor its scalar equation views become owners.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct DotEquation {
     pub(super) residual: u32,
     pub(super) coefficient: SourceValue,
     pub(super) rhs: SourceValue,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum AuxiliarySystem {
     DotRows(Box<[DotEquation]>),
     Map {
@@ -54,7 +54,7 @@ enum AuxiliarySystem {
 /// A square source block whose coefficient and RHS values have independent
 /// state/invariant definitions. Its runtime domain is the nonsingular matrix
 /// domain enforced by the checked aggregate solve.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct AuxiliaryBlock {
     pub(super) variable: u32,
     pub(super) extent: u32,
@@ -124,10 +124,40 @@ struct CandidateBlock {
     rows: Vec<DotEquation>,
 }
 
-pub(super) fn derive_blocks(
-    view: dae::DaeView<'_>,
+/// What one block-derivation pass keeps for the next pass of the same fact
+/// collection: its materialization witnesses and answers and its rows' affine supports.
+pub(super) struct BlockPass<'dae> {
+    sources: linear_map::CarriedSources,
+    supports: scalar_system::CarriedSupports<'dae>,
+}
+
+/// The auxiliary blocks `facts` prove. `earlier` is the previous pass of the
+/// same collection with the algebraics whose facts changed since; its
+/// witnesses and supports are reused wherever they read none of them.
+pub(super) fn derive_blocks<'dae>(
+    view: dae::DaeView<'dae>,
     facts: &DifferentiationFacts,
-) -> Vec<Option<Arc<AuxiliaryBlock>>> {
+    earlier: Option<(BlockPass<'dae>, &BTreeSet<u32>)>,
+) -> (Vec<Option<Arc<AuxiliaryBlock>>>, BlockPass<'dae>) {
+    #[cfg(debug_assertions)]
+    let resumed = earlier.is_some();
+    let (blocks, pass) = derive_blocks_from(view, facts, earlier);
+    #[cfg(debug_assertions)]
+    if resumed {
+        let (scratch, _) = derive_blocks_from(view, facts, None);
+        debug_assert!(
+            blocks == scratch,
+            "blocks derived from carried witnesses and supports are the blocks a fresh pass derives"
+        );
+    }
+    (blocks, pass)
+}
+
+fn derive_blocks_from<'dae>(
+    view: dae::DaeView<'dae>,
+    facts: &DifferentiationFacts,
+    earlier: Option<(BlockPass<'dae>, &BTreeSet<u32>)>,
+) -> (Vec<Option<Arc<AuxiliaryBlock>>>, BlockPass<'dae>) {
     let mut candidates = BTreeMap::<u32, CandidateBlock>::new();
     for owner in view.continuous_owners() {
         let dae::ContinuousOwnerView::Residual { equation, .. } = owner else {
@@ -135,7 +165,18 @@ pub(super) fn derive_blocks(
         };
         collect_equation(view, equation.residual(), &mut candidates);
     }
-    let mut sources = linear_map::MaterializedSources::new(view, facts);
+    let (mut sources, supports) = match earlier {
+        None => (linear_map::MaterializedSources::new(view, facts), None),
+        Some((pass, changed)) => (
+            linear_map::MaterializedSources::resume(
+                view,
+                facts,
+                pass.sources,
+                |read| matches!(read, FactRead::Algebraic(algebraic) if changed.contains(&algebraic)),
+            ),
+            Some(pass.supports),
+        ),
+    };
     let mut blocks = vec![None; view.variable_count()];
     for (variable, candidate) in candidates {
         if candidate.rows.len() != candidate.extent as usize
@@ -165,8 +206,12 @@ pub(super) fn derive_blocks(
         }));
     }
     linear_map::derive_maps(&mut sources, &mut blocks);
-    scalar_system::derive_systems(&mut sources, &mut blocks);
-    blocks
+    let supports = scalar_system::derive_systems(&mut sources, &mut blocks, supports);
+    let pass = BlockPass {
+        sources: sources.into_carried(),
+        supports,
+    };
+    (blocks, pass)
 }
 
 fn collect_equation<'dae>(

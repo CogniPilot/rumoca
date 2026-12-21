@@ -38,6 +38,58 @@ fn shared_witnesses_prove_each_definition_once_and_match_one_shot_proofs() {
 }
 
 #[test]
+fn a_resumed_table_reproves_exactly_the_witnesses_that_read_a_changed_slot() {
+    let (model, roots) = definition_chain();
+    model.inspect(|view| {
+        let facts = constraints::DifferentiationFacts::collect(view);
+        let root = roots[CHAIN - 1];
+        let mut anchors = constraints::MaterializedAnchors::new(&facts);
+        let expected = anchors.state_anchors(view, root);
+        assert_eq!(expected.as_deref(), Some(&[0][..]));
+        let changed = linked_algebraic(view, roots[CHAIN / 4]);
+
+        let before = constraints::witness_proofs();
+        let (mut resumed, _) =
+            constraints::MaterializedAnchors::resume(&facts, anchors.into_carried(), |read| {
+                read == constraints::FactRead::Algebraic(changed)
+            });
+        assert_eq!(resumed.state_anchors(view, root), expected);
+        assert_eq!(
+            constraints::witness_proofs() - before,
+            CHAIN - CHAIN / 4,
+            "the changed link and every link that reads it, directly or through a reused \
+             witness, are proved again; the links below it are kept"
+        );
+
+        let before = constraints::witness_proofs();
+        let (mut unchanged, _) =
+            constraints::MaterializedAnchors::resume(&facts, resumed.into_carried(), |_| false);
+        assert_eq!(unchanged.state_anchors(view, root), expected);
+        assert_eq!(
+            constraints::witness_proofs() - before,
+            0,
+            "a pass whose facts did not change reuses every witness"
+        );
+    });
+}
+
+/// The algebraic `a[k-1]` that the definition `a[k-1] + a[k-1]` reads.
+fn linked_algebraic(view: dae::DaeView<'_>, definition: u32) -> u32 {
+    let definition = view.expression_id(definition as usize).unwrap();
+    let dae::ExpressionOperation::Binary { lhs, .. } =
+        view.expression(definition).unwrap().operation()
+    else {
+        panic!("a chained definition is a sum");
+    };
+    let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(algebraic)) =
+        view.expression(lhs).unwrap().operation()
+    else {
+        panic!("a chained definition sums its predecessor");
+    };
+    algebraic.index()
+}
+
+#[test]
 fn shared_witnesses_do_not_depend_on_the_root_order() {
     let (chain, _) = definition_chain();
     for model in [

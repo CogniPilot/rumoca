@@ -4,15 +4,15 @@ use std::collections::{BTreeSet, VecDeque};
 
 use rumoca_ir_dae as dae;
 
-use super::constraints::DifferentiationFacts;
+use super::constraints::FactSlots;
 
 /// Resolve a checked index to an existing element expression. This only
 /// follows array construction and proved whole-coordinate definitions; it
 /// neither evaluates tunable indices nor enters function calls. The original
 /// array equations remain owners in the reconstructed system.
-pub(super) fn projected_element<'dae>(
+pub(super) fn projected_element<'dae, F: FactSlots + ?Sized>(
     view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
+    facts: &F,
     expression: dae::ExprId<'dae>,
 ) -> Option<dae::ExprId<'dae>> {
     let dae::ExpressionOperation::Index {
@@ -42,7 +42,9 @@ pub(super) fn projected_element<'dae>(
                 if !visited.insert(base.index()) {
                     return None;
                 }
-                base = facts.algebraic_definition(view, algebraic)?;
+                base = facts
+                    .algebraic(algebraic.index())
+                    .definition(view, algebraic)?;
             }
             dae::ExpressionOperation::Index {
                 base: inner,
