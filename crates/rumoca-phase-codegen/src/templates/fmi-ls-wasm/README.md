@@ -74,6 +74,9 @@ The kernel uses fixed compiler flags. Nonempty `CFLAGS`, `TARGET_CFLAGS`,
 `CFLAGS_wasm32_wasip2` or `CFLAGS_wasm32-wasip2` are refused at build time,
 because `cc` would append them after the kernel flags. Compiler and archiver
 selection through `CC_wasm32_wasip2` and `AR_wasm32_wasip2` remains supported.
+The kernel is compiled with link-time optimization (`-flto`), so its objects
+are LLVM bitcode: the selected compiler's LLVM must be no newer than rustc's,
+and the archiver must index bitcode (`llvm-ar`, not GNU `ar`).
 
 ## Verification
 

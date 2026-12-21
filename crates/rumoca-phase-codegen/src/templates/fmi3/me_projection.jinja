@@ -37,7 +37,7 @@
   logs no fallback or fault report: it keeps its reports in the instance's
   `rmc_lane_status` for `rmc_lane_report` (SPEC_0044 ME-PROJ-003).
 -#}
-{%- from "fmi-c-kernel.jinja" import device_qualifier, scalar_op, store_range, store_target, c_string, projection_lu_kernel, shared_prefix, shared_symbol, linear_solve_kernel, publish_binding_parameter %}
+{%- from "fmi-c-kernel.jinja" import device_qualifier, word_memcmp, scalar_op, store_range, store_target, c_string, projection_lu_kernel, shared_prefix, shared_symbol, linear_solve_kernel, publish_binding_parameter %}
 {%- from "fmi-typed-functions.jinja" import functions as typed_functions, function_prototypes as typed_function_prototypes %}
 
 {%- macro c_array(name, type, values, device=false) -%}{%- set q = device_qualifier(device) %}
@@ -4419,24 +4419,7 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 #pragma push_macro("snprintf")
 #undef snprintf
 #define snprintf(text, size, ...) rmc_device_format((text), (size))
-{{ device_qualifier(device) }} inline int rmc_device_memcmp(const void* a, const void* b, size_t n) {
-    const unsigned char* x = (const unsigned char*)a; const unsigned char* y = (const unsigned char*)b;
-    size_t i = 0;
-    /* Whole aligned words first (the kernel compares doubles), in runs of 8
-       independent loads that a device thread need not wait for one by one;
-       the bytes of the first word that differs give the order, as a byte
-       loop would. */
-    if ((((size_t)x | (size_t)y) & 7) == 0) {
-        for (; i + 64 <= n; i += 64) {
-            unsigned long long d = 0;
-            for (int k = 0; k < 8; ++k) { unsigned long long u, v; memcpy(&u, x + i + 8 * k, 8); memcpy(&v, y + i + 8 * k, 8); d |= u ^ v; }
-            if (d != 0) break;
-        }
-        for (; i + 8 <= n; i += 8) { unsigned long long u, v; memcpy(&u, x + i, 8); memcpy(&v, y + i, 8); if (u != v) break; }
-    }
-    for (; i < n; ++i) if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
-    return 0;
-}
+{{ word_memcmp(device_qualifier(device) ~ " inline", "rmc_device_memcmp") }}
 #pragma push_macro("memcmp")
 #undef memcmp
 #define memcmp rmc_device_memcmp

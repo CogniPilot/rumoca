@@ -1,5 +1,5 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
-{%- from "fmi-c-kernel.jinja" import text_fields, warning_fields, pure_call_cache_fields, assertion_receipt_fields, assertion_epoch_api, linear_solve_kernel, shared_symbol %}
+{%- from "fmi-c-kernel.jinja" import word_memcmp, text_fields, warning_fields, pure_call_cache_fields, assertion_receipt_fields, assertion_epoch_api, linear_solve_kernel, shared_symbol %}
 {%- from "fmi-me-projection.jinja" import storage_lengths, lane_status_type, workspace_fields, workspace_defines, kernel_declarations %}
 {%- from "fmi-typed-functions.jinja" import function_prototypes %}
 {%- from "fmi-scalar-events.jinja" import event_fields, event_now %}
@@ -19,6 +19,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+/* WebAssembly's C library compares memory a byte at a time, and the compiler
+   does not expand even a one-double memcmp there, so the kernel's bit-for-bit
+   value compares (call-reuse keys, changed-value tests) use word compares. */
+#if defined(__wasm__)
+{{ word_memcmp("__attribute__((unused)) static inline", "rmc_wasm_memcmp") }}
+#define memcmp rmc_wasm_memcmp
+#endif
 /* The generated kernel reproduces the linked kernel's arithmetic operation for
    operation, so no multiply and add may fuse. GCC in ISO C mode and MSVC do
    not contract by default; Clang does unless told otherwise. */
