@@ -106,68 +106,14 @@ fn validate_requirements(
                 );
             }
             if initializes_lanes || casadi {
-                let options = rumoca_sim::SimOptions::default();
-                // An f32-only typed-owner target issues rows and calls in its
-                // binary32 profile (its `call_precision` can only be f32);
-                // otherwise rows stay Binary64 and typed calls take the selected
-                // `call_precision`.
-                let lanes = manifest.solve_call_arithmetic()?;
-                let lowered = if casadi {
-                    rumoca_sim::lower_correlated_for_host_export(&result.dae, &options)
-                } else if lanes == rumoca_ir_solve::SolveArithmeticProfile::BINARY64 {
-                    rumoca_sim::lower_correlated_for_simulation_with_call_arithmetic(
-                        &result.dae,
-                        &options,
-                        call_arithmetic,
-                    )
-                } else {
-                    rumoca_sim::lower_correlated_for_lanes(&result.dae, &options, lanes)
-                }
-                .map_err(|error| anyhow::anyhow!(error.to_string()))
-                .context("Lower complete Solve model for target capability validation")?;
-                let model = lowered.model();
-                let affine = if initializes_lanes {
-                    lane_validation::validate(result, model, manifest, capabilities)?;
-                    false
-                } else {
-                    validate_casadi_model(
-                        model,
-                        manifest,
-                        capabilities,
-                        builtin_name == Some("casadi-ode"),
-                    )?
-                };
-                let target = manifest
-                    .specialization
-                    .as_ref()
-                    .filter(|_| manifest.cuda_packed_calls);
-                let renderer = if manifest.reads(TargetStage::Dae) {
-                    crate::compiler::solve_model::build_solve_model_template_renderer(
-                        std::sync::Arc::new(model.clone()),
-                        Some(lowered.prepared_dae()),
-                        initializes_lanes,
-                        target,
-                    )?
-                } else {
-                    crate::compiler::solve_model::build_solve_model_template_renderer(
-                        std::sync::Arc::new(lowered.into_model()),
-                        None,
-                        initializes_lanes,
-                        target,
-                    )?
-                }
-                .with_source_map(result.dae.source_map());
-                if casadi && capabilities.scalar_fallback == Some(true) {
-                    require_scalar_derivatives(&renderer)?;
-                }
-                if casadi {
-                    renderer.admit_casadi_host(affine)?;
-                }
-                validated.solve_renderer = Some(if affine {
-                    renderer.with_casadi_affine_refresh()?
-                } else {
-                    renderer
-                });
+                validated.solve_renderer = Some(validate_lowered_solve_export(
+                    result,
+                    manifest,
+                    capabilities,
+                    builtin_name,
+                    initializes_lanes,
+                    casadi,
+                )?);
                 return Ok(validated);
             }
             validated.solve_renderer =
@@ -184,6 +130,81 @@ fn validate_requirements(
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
+}
+
+/// A lane-initializing or CasADi Solve target is proven on the complete Solve
+/// model, lowered here once; the renderer built from that model is the one
+/// the target renders.
+fn validate_lowered_solve_export(
+    result: &CompilationResult,
+    manifest: &TargetManifest,
+    capabilities: &TargetCapabilities,
+    builtin_name: Option<&str>,
+    initializes_lanes: bool,
+    casadi: bool,
+) -> Result<rumoca_phase_codegen::SolveTemplateRenderer> {
+    let options = rumoca_sim::SimOptions::default();
+    // An f32-only typed-owner target issues rows and calls in its
+    // binary32 profile (its `call_precision` can only be f32);
+    // otherwise rows stay Binary64 and typed calls take the selected
+    // `call_precision`.
+    let lanes = manifest.solve_call_arithmetic()?;
+    let lowered = if casadi {
+        rumoca_sim::lower_correlated_for_host_export(&result.dae, &options)
+    } else if lanes == rumoca_ir_solve::SolveArithmeticProfile::BINARY64 {
+        rumoca_sim::lower_correlated_for_simulation_with_call_arithmetic(
+            &result.dae,
+            &options,
+            manifest.call_arithmetic(),
+        )
+    } else {
+        rumoca_sim::lower_correlated_for_lanes(&result.dae, &options, lanes)
+    }
+    .map_err(|error| anyhow::anyhow!(error.to_string()))
+    .context("Lower complete Solve model for target capability validation")?;
+    let model = lowered.model();
+    let affine = if initializes_lanes {
+        lane_validation::validate(result, model, manifest, capabilities)?;
+        false
+    } else {
+        validate_casadi_model(
+            model,
+            manifest,
+            capabilities,
+            builtin_name == Some("casadi-ode"),
+        )?
+    };
+    let target = manifest
+        .specialization
+        .as_ref()
+        .filter(|_| manifest.cuda_packed_calls);
+    let renderer = if manifest.reads(TargetStage::Dae) {
+        crate::compiler::solve_model::build_solve_model_template_renderer(
+            std::sync::Arc::new(model.clone()),
+            Some(lowered.prepared_dae()),
+            initializes_lanes,
+            target,
+        )?
+    } else {
+        crate::compiler::solve_model::build_solve_model_template_renderer(
+            std::sync::Arc::new(lowered.into_model()),
+            None,
+            initializes_lanes,
+            target,
+        )?
+    }
+    .with_source_map(result.dae.source_map());
+    if casadi && capabilities.scalar_fallback == Some(true) {
+        require_scalar_derivatives(&renderer)?;
+    }
+    if casadi {
+        renderer.admit_casadi_host(affine)?;
+    }
+    Ok(if affine {
+        renderer.with_casadi_affine_refresh()?
+    } else {
+        renderer
+    })
 }
 
 /// A row with no scalar derivative program is refused as the template error

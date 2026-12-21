@@ -356,24 +356,24 @@ fn compare(root: &Path, bench: &Benchmark, args: &MicroduckCudaArgs) -> Result<(
     ] {
         let dir = out.join(scene);
         bench.build(&dir, model, free)?;
-        for run in 1..=5 {
-            for rumoca in [run % 2 == 1, run % 2 == 0] {
-                if rumoca {
-                    bench.replay(&dir, model, &format!("rumoca-{run}"), free)?;
-                } else {
-                    log(
-                        cuda_runtime(
-                            Command::new(python)
-                                .arg(bench.gate.join("warp_replay.py"))
-                                .arg(scene)
-                                .arg(dir.join(format!("warp-{run}.f32")))
-                                .env("OPENBLAS_NUM_THREADS", "1")
-                                .env("OMP_NUM_THREADS", "1")
-                                .env("MKL_NUM_THREADS", "1"),
-                        )?,
-                        &dir.join(format!("warp-{run}.log")),
-                    )?;
-                }
+        // Five runs, each replaying both sides; the side that goes first alternates.
+        let order = (1..=5).flat_map(|run| [(run, run % 2 == 1), (run, run % 2 == 0)]);
+        for (run, rumoca) in order {
+            if rumoca {
+                bench.replay(&dir, model, &format!("rumoca-{run}"), free)?;
+            } else {
+                log(
+                    cuda_runtime(
+                        Command::new(python)
+                            .arg(bench.gate.join("warp_replay.py"))
+                            .arg(scene)
+                            .arg(dir.join(format!("warp-{run}.f32")))
+                            .env("OPENBLAS_NUM_THREADS", "1")
+                            .env("OMP_NUM_THREADS", "1")
+                            .env("MKL_NUM_THREADS", "1"),
+                    )?,
+                    &dir.join(format!("warp-{run}.log")),
+                )?;
             }
         }
     }
