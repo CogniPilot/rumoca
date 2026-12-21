@@ -260,7 +260,7 @@ impl SolveTemplateRenderer {
             .try_into()
             .map_err(|error| CodegenError::template(error.to_string()))?;
         // An FMU's C sources carry no device instruction sequence: a table
-        // that holds one is refused here (SPEC_0057).
+        // that holds one is refused here.
         component
             .admit_device_arithmetic()
             .map_err(|error| CodegenError::template(error.to_string()))?;

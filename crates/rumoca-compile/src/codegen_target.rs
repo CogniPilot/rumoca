@@ -1420,7 +1420,7 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
 
 /// Native bodies whose external declarations the target prints itself: the
 /// FMI C projection prints fused multiply-add; a device target with the
-/// NVIDIA device arithmetic prints both catalogs (SPEC_0057).
+/// NVIDIA device arithmetic prints both catalogs.
 fn admitted_native_bodies(manifest: &TargetManifest) -> AdmittedNativeBodies {
     let nvptx = manifest.specialization.as_ref().is_some_and(|profile| {
         profile.device_arithmetic() == rumoca_ir_solve::SolveDeviceArithmetic::NvptxF32
@@ -1463,7 +1463,7 @@ fn validate_fmi_options(manifest: &TargetManifest) -> Result<()> {
         || !matches!(manifest.call_precision, Some(CallPrecision::F32)))
     {
         // An FMU's C sources are compiled by its importer's C compiler, which
-        // has no device instruction sequence (SPEC_0057).
+        // has no device instruction sequence.
         bail!(
             "device_arithmetic = \"nvptx-f32\" requires ir = \"solve\" and call_precision = \"f32\""
         );
