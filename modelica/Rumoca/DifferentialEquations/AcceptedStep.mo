@@ -8,8 +8,12 @@ partial function AcceptedStep "One accepted numerical step and its continuous ex
   input Real atol[size(x,1)] "Absolute tolerances in the respective state units";
   input Real rtol "Relative tolerance";
   input Integer maxTrials(min=1) = 32;
+  input Real startDerivative[size(x,1)] = zeros(size(x,1));
+  input Boolean reuseStartDerivative = false "The supplied derivative was evaluated at this unchanged initial point";
   output Real xNext[size(x, 1)] "Candidate endpoint, or x when the step fails";
   output Real acceptedStep(unit="s") "Zero when no trial was accepted";
   output Real suggestedStep(unit="s") "Suggested duration of the next trial";
   output Real dense[size(x,1),4] "Coefficients for interpolateStep";
+  output Real endDerivative[size(x,1)];
+  output Boolean endDerivativeAvailable "The solver evaluated the derivative at t + acceptedStep and xNext";
 end AcceptedStep;

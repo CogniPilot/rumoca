@@ -10,7 +10,6 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
     Real k4[size(x, 1)];
     Real k5[size(x, 1)];
     Real k6[size(x, 1)];
-    Real k7[size(x, 1)];
     Real slope[size(x, 1)];
   algorithm
     k1 := if useFirstDerivative then firstDerivative else f(t,x);
@@ -23,17 +22,17 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
         + (49 / 176) * k4 - (5103 / 18656) * k5));
     slope := (35 / 384) * k1 + (500 / 1113) * k3 + (125 / 192) * k4 - (2187 / 6784) * k5 + (11 / 84) * k6;
     xNext := x + h * slope;
-    k7 := f(t + h, xNext);
+    endDerivative := f(t + h, xNext);
     error := h * ((71 / 57600) * k1 - (71 / 16695) * k3 + (71 / 1920) * k4 - (17253 / 339200) * k5
-        + (22 / 525) * k6 - k7 / 40);
+        + (22 / 525) * k6 - endDerivative / 40);
     for i in 1:size(x, 1) loop
       dense[i, 1] := slope[i];
       dense[i, 2] := k1[i] - slope[i];
-      dense[i, 3] := slope[i] - k7[i] - dense[i, 2];
+      dense[i, 3] := slope[i] - endDerivative[i] - dense[i, 2];
       dense[i, 4] := -(12715105075.0 / 11282082432.0) * k1[i]
           + (87487479700.0 / 32700410799.0) * k3[i] - (10690763975.0 / 1880347072.0) * k4[i]
           + (701980252875.0 / 199316789632.0) * k5[i] - (1453857185.0 / 822651844.0) * k6[i]
-          + (69997945.0 / 29380423.0) * k7[i];
+          + (69997945.0 / 29380423.0) * endDerivative[i];
     end for;
     annotation(Inline=true, Documentation(info="<html><p>Dormand and Prince (1980),
     <a href=\"https://doi.org/10.1016/0771-050X(80)90013-3\">A family of embedded Runge-Kutta formulae</a>.
@@ -44,8 +43,8 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
   function step "Advance by one accepted Dormand-Prince 5(4) step"
     extends AcceptedStep;
   algorithm
-    (xNext,acceptedStep,suggestedStep,dense) := adaptiveEmbeddedStep(
-      f,t,x,h,atol,rtol,maxTrials,function trial(),5);
+    (xNext,acceptedStep,suggestedStep,dense,endDerivative,endDerivativeAvailable) := adaptiveEmbeddedStep(
+      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),5);
     annotation(Inline=true);
   end step;
 

@@ -15,6 +15,8 @@ algorithm
   xNext := x;
   acceptedStep := 0;
   dense := zeros(size(x,1),4);
+  endDerivative := zeros(size(x,1));
+  endDerivativeAvailable := false;
   suggestedStep := h;
   trialStep := h;
   error := zeros(size(x,1));
@@ -26,13 +28,13 @@ algorithm
   if not validSettings or not (t + h > t) then
     return;
   end if;
-  firstDerivative := f(t,x);
+  firstDerivative := if reuseStartDerivative then startDerivative else f(t,x);
   for trial in 1:maxTrials loop
     trialStep := suggestedStep;
     if not (t + trialStep > t) then
       break;
     end if;
-    (xNext,error,dense) := evaluateTrial(f,t,x,trialStep,firstDerivative,true);
+    (xNext,error,dense,endDerivative) := evaluateTrial(f,t,x,trialStep,firstDerivative,true);
     errorNorm := 0;
     for i in 1:size(x,1) loop
       scaledError := abs(error[i]) / (atol[i] + rtol * max(abs(x[i]),abs(xNext[i])));
@@ -43,10 +45,12 @@ algorithm
       else min(5,max(0.2,0.9 * errorNorm ^ (-1.0 / errorOrder))));
     if errorNorm <= 1 then
       acceptedStep := trialStep;
+      endDerivativeAvailable := true;
       return;
     end if;
   end for;
   xNext := x;
   dense := zeros(size(x,1),4);
+  endDerivative := zeros(size(x,1));
   annotation(Inline=true);
 end adaptiveEmbeddedStep;

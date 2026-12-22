@@ -7,7 +7,6 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
     Real k1[size(x,1)];
     Real k2[size(x,1)];
     Real k3[size(x,1)];
-    Real k4[size(x,1)];
     Real slope[size(x,1)];
     Real lower[size(x,1)];
   algorithm
@@ -16,13 +15,13 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
     k3 := f(t + h * (3 / 4),x + (h * (3 / 4)) * k2);
     slope := (2 / 9) * k1 + (1 / 3) * k2 + (4 / 9) * k3;
     xNext := x + h * slope;
-    k4 := f(t + h,xNext);
-    lower := x + h * ((7 / 24) * k1 + (1 / 4) * k2 + (1 / 3) * k3 + (1 / 8) * k4);
+    endDerivative := f(t + h,xNext);
+    lower := x + h * ((7 / 24) * k1 + (1 / 4) * k2 + (1 / 3) * k3 + (1 / 8) * endDerivative);
     error := xNext - lower;
     for i in 1:size(x,1) loop
       dense[i,1] := slope[i];
       dense[i,2] := k1[i] - slope[i];
-      dense[i,3] := slope[i] - k4[i] - dense[i,2];
+      dense[i,3] := slope[i] - endDerivative[i] - dense[i,2];
       dense[i,4] := 0;
     end for;
     annotation(Inline=true, Documentation(info="<html><p>Bogacki and Shampine (1989),
@@ -32,8 +31,8 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
   function step "Advance by one accepted Bogacki-Shampine 3(2) step"
     extends AcceptedStep;
   algorithm
-    (xNext,acceptedStep,suggestedStep,dense) := adaptiveEmbeddedStep(
-      f,t,x,h,atol,rtol,maxTrials,function trial(),3);
+    (xNext,acceptedStep,suggestedStep,dense,endDerivative,endDerivativeAvailable) := adaptiveEmbeddedStep(
+      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),3);
     annotation(Inline=true);
   end step;
 
