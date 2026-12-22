@@ -133,7 +133,7 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
      ...(capabilities?.fuel?['fuelState']:[]),...(capabilities?.bilge?['bilgeState']:[]),
      ...(capabilities?.anchor?['anchorState','anchorHolding','anchor.horizontalSpeed','anchorGuide']:[]),
      ...(hasSub?['subFloodState','sub.batteryTelemetry','sub.tankLitres','sub.pilotPitchLimit',...group('sub.ocean','tide wind bearing tidalEast')]:[]),
-     'race.earlyStart','race.finishUtc','race.heatStart','race.startGateEnds','race.committeeMastTop','race.committeeMastX',
+     'race.flag.vertex','race.earlyStart','race.finishUtc','race.heatStart','race.startGateEnds','race.committeeMastTop','race.committeeMastX',
      'race.useFleetCourse','race.markVelocity','race.buoySpeed','race.activeBuoys','race.buoyEast','race.buoyNorth','race.courseLeg','race.finishGateEnds',
      ...(hasBoat&&mode!=='sloop'?['boat.ballastTrapezeReach','boat.travelerEase','boat.travelerTension','boat.travelerSag','boat.travelerMounts','boat.jibSheet','boat.jibSheetPins','boat.jibSheetLoads','boat.rightingSide','boat.mastStations','boat.mainGooseneck','boat.mainBlockPins','boat.mainBlockClearance','boat.blockStack','boat.mastBend','boat.forestayPath','boat.forestayTension','boat.jibHalyardTension','boat.mastRake','boat.mastRotation','boat.rigCollision',
        'boat.sheetPath','boat.forestayCordAnchor',...[...battenInspectionFields,...sailPanelFields.flat()].map(name=>'boat.'+name)]:[]),

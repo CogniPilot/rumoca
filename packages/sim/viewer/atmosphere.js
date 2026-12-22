@@ -9,6 +9,13 @@ const oceanHeightGLSL=`
  // Packed high/low bytes must reach the decode without sampler precision loss.
  uniform highp sampler2D tile;uniform float blend,tide;
  uniform vec4 swell,boat; uniform vec2 swellCenter;
+ // The descending face along the wind is sheltered. Crosswind swells
+ // leave the short waves exposed on both faces.
+ float swellExposure(vec2 p,vec2 windDirection){
+   float phase=swell.y+dot(p-swellCenter,swell.zw);
+   float lee=-swell.x*cos(phase)*dot(swell.zw,windDirection);
+   return 1.-.62*smoothstep(.015,.15,lee);
+ }
  uniform highp sampler2D spectrumMap,incidentMap,bowMap,swimmerWater;
  uniform vec4 whalePatch,sharkPatch,whalePatchPrevious,sharkPatchPrevious;
  uniform vec2 swimmerBlend;uniform vec4 swimmerFin;uniform float swimmerHalfFloat;
@@ -291,7 +298,7 @@ const foamPatchGLSL=`
 // Short, directionally spread gravity waves close the unresolved end of
 // the wind-wave spectrum. Their deformation seeds foam, which then advects
 // and decays in a world-space atlas independently of the breaking crest.
-function whitecapField(T,U,contacts){
+function whitecapField(T,U,contacts,facetNoise){
  const windFraction=.025,crestSpeed=2.4;
  let size=320;
  const targets=Array.from({length:2},()=>new T.WebGLRenderTarget(size,size,{
@@ -309,9 +316,9 @@ function whitecapField(T,U,contacts){
  const camera=new T.OrthographicCamera(-1,1,1,-1,0,1);
  const material=new T.ShaderMaterial({uniforms:controls,depthTest:false,depthWrite:false,blending:T.NoBlending,
    vertexShader:'varying vec2 uvPatch;void main(){uvPatch=uv;gl_Position=vec4(position.xy,0.,1.);}',
-   fragmentShader:oceanHeightGLSL+foamPatchGLSL+`
+   fragmentShader:oceanHeightGLSL+foamPatchGLSL+facetNoise+`
      uniform sampler2D windMap,history;
-     uniform vec4 shortModes[12];
+     uniform vec4 shortModes[12],committeeWash[6];
      ${contacts?`
      // Deposit aerated water from the measured V contact out to the
      // detachment line. History subsequently follows the surface current.
@@ -336,8 +343,18 @@ function whitecapField(T,U,contacts){
        // Schwendeman & Thomson (2015), Table 2. Use the measured growth of
        // coverage, with a lower onset within their fitted uncertainty so the
        // rare first breakers resolve on the atlas in a gentle breeze.
+       float exposure=swellExposure(world,downwind);
+       wind10*=exposure;
        float totalCoverage=2.81e-5*pow(max(0.,wind10-3.4),2.76);
        vec2 local=vec2(dot(world,downwind),dot(world,across));
+       // Outside the displaced mesh, coarse texels resolve only a few
+       // directions. Break their long interference bands into wave groups
+       // travelling at half the dominant phase speed.
+       float distant=smoothstep(21.,72.,length(world-patchCenter));
+       vec2 group=local-vec2(.5*${crestSpeed}*tm,0.);
+       vec2 packet=facetNoise(group*vec2(.055,.075));
+       vec2 detail=facetNoise(group*vec2(.14,.20)+packet*.55);
+       vec2 bend=distant*(2.15*packet+.82*detail);
        vec3 strain=vec3(0.);
        vec2 gradient=vec2(0.);
        // Reconstruct the slope and compression from the same Modelica
@@ -350,6 +367,7 @@ function whitecapField(T,U,contacts){
          // Normalize against the modes this texel can resolve. Using the
          // full variance after filtering erased distant and medium-tier caps.
          float resolved=1.-smoothstep(1.,3.14,fwidth(angle));
+         angle+=dot(mode.xy,bend);
          float steepness=resolved*k*mode.z;
          float compression=steepness*cos(angle);
          strain+=compression*vec3(direction.x*direction.x,direction.y*direction.y,direction.x*direction.y);
@@ -381,6 +399,8 @@ function whitecapField(T,U,contacts){
        float lipAA=clamp(.45*fwidth(gradient.x),.012,.085);
        float front=1.-smoothstep(.026,.088+lipAA,lipDistance);
        float source=smoothstep(3.4,5.0,wind10)*spilling*front;
+       float groupEnergy=smoothstep(-.16,.49,packet.y+.51*detail.x);
+       source*=mix(1.,.012+.66*groupEnergy,distant);
        // Semi-Lagrangian advection. Foam moves with the water and wind
        // drift while the dispersive crest moves away at phase speed.
        vec2 drift=surfaceCurrent+${windFraction}*wind10*downwind;
@@ -416,6 +436,16 @@ function whitecapField(T,U,contacts){
          if(bowFoamAvailable>.5)entrained=max(entrained,bowFoamCoverage(bowLocal(world)));
          residual=max(residual,.88*entrained);
        }`:''}
+       // Air entrained along the launch travels with the other residual foam.
+       if(distance(world,committeeWash[0].xy)<5.){
+         float deposit=0.;
+         for(int i=0;i<6;i++){
+           vec4 hit=committeeWash[i];
+           vec2 d=world-hit.xy;
+           deposit=max(deposit,hit.z*(1.-smoothstep(.01,.08+.36*hit.z,dot(d,d))));
+         }
+         residual=1.-(1.-residual)*exp(-elapsed*9.*deposit);
+       }
        // Unbiased rounding preserves the decay of thin foam in an 8-bit map.
        float rounding=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))
                              +.61803399*floor(tm*28.)));
@@ -424,8 +454,8 @@ function whitecapField(T,U,contacts){
        // Cox & Munk's measured slope variance rises with wind speed.
        float cellSize=max(fwidth(world.x),fwidth(world.y));
        float chopGain=mix(.7,1.65,smoothstep(3.5,13.,waveWind));
-       float roughness=chopGain*(1.-.5*smoothstep(.85,2.4,cellSize));
-       gradient=(gradient.x*downwind+gradient.y*across)*roughness;
+       float roughness=chopGain*exposure*(1.-.5*smoothstep(.85,2.4,cellSize));
+       gradient=(gradient.x*downwind+gradient.y*across)*roughness*mix(1.,.48,distant);
        gl_FragColor=vec4(freshSource,residual,clamp(128./255.+.8*gradient,0.,1.));
      }
    `});
@@ -435,12 +465,14 @@ function whitecapField(T,U,contacts){
  // wind times the age of the session makes foam jump when the wind changes.
  const transport=new T.Vector4(0,0,0,0);
  U.foamTravel={value:transport};
- let slot=0,lastTime=-Infinity,lastWall=-Infinity;
- function update(renderer,wall,east,north,currentEast,currentNorth){
+ let slot=0,lastTime=-Infinity;
+ function update(renderer,east,north,currentEast,currentNorth){
    const cell=foamPatchNearWidth/size,time=U.tm.value,cx=Math.round(east/cell)*cell,cy=Math.round(north/cell)*cell;
    const old=controls.patchCenter.value,dt=time-lastTime;
    const moved=(cx-old.x)**2+(cy-old.y)**2>4;
-   if(!moved&&(dt===0||wall-lastWall<1000/28))return;
+   // The viewer already paces draws. A second wall-time cutoff skips
+   // alternating frames and leaves both the normals and crest positions stale.
+   if(!moved&&dt===0)return;
    controls.hasHistory.value=Number(dt>=0&&dt<15&&bounds.value.z>0);
    controls.elapsed.value=dt>0&&dt<15?dt:0;
    controls.previousCenter.value.copy(old);old.set(cx,cy);
@@ -464,13 +496,13 @@ function whitecapField(T,U,contacts){
    renderer.setRenderTarget(targets[slot]);renderer.render(scene,camera);renderer.setRenderTarget(previous);
    map.value=targets[slot].texture;
    bounds.value.set(cx,cy,1);
-   lastTime=time;lastWall=wall;
+   lastTime=time;
  }
  function setResolution(resolution){
    if(resolution===size)return;
    size=resolution;
    for(const target of targets)target.setSize(size,size);
-   bounds.value.z=0;lastTime=lastWall=-Infinity;
+   bounds.value.z=0;lastTime=-Infinity;
  }
  return {update,bounds,map,setResolution,dispose(){
    for(const target of targets)target.dispose();
@@ -653,7 +685,27 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  tile.wrapS=tile.wrapT=THREE.RepeatWrapping;tile.minFilter=tile.magFilter=THREE.LinearFilter;tile.needsUpdate=true;
  Object.assign(U,{tile:{value:tile},blend:{value:1},tide:{value:0},wind:{value:11},bearing:{value:.45},boat:{value:new THREE.Vector4()},reflection:{value:null},transmission:{value:null},planarCapture:{value:0},mirrorMatrix:{value:new THREE.Matrix4()},viewport:{value:new THREE.Vector2(1,1)}});
  U.shortModes={value:new Float32Array(48)};
- const whitecaps=whitecapField(THREE,U,spray?.contacts);
+ // Present the unwrapped Modelica phases on the same clock as the swell,
+ // including frames between solver packets. Never advance the source state.
+ const previousPhase=new Float64Array(12),phaseRate=new Float64Array(12);
+ let phaseTime;
+ function updateShortWaves(modes,time){
+   const dt=time-phaseTime,offset=Math.max(-.08,Math.min(.08,U.tm.value-time));
+   const shown=U.shortModes.value;
+   shown.set(modes);
+   for(let i=0;i<12;i++){
+     const j=4*i+3;
+     if(time!==phaseTime){
+       const rate=(modes[j]-previousPhase[i])/dt;
+       phaseRate[i]=dt>0&&dt<.4&&Math.abs(rate)<10?rate:0;
+       previousPhase[i]=modes[j];
+     }
+     shown[j]=modes[j]+offset*phaseRate[i];
+   }
+   phaseTime=time;
+ }
+ U.committeeWash={value:Array.from({length:6},()=>new THREE.Vector4(0,0,0,0))};
+ const whitecaps=whitecapField(THREE,U,spray?.contacts,oceanSurface.facetNoise);
  U.whitecapMap=whitecaps.map;U.whitecapBounds=whitecaps.bounds;
  const lightField={glsl:foamPatchGLSL+oceanSurface.waveLight,uniforms:{
    whitecapMap:U.whitecapMap,whitecapBounds:U.whitecapBounds,swell:U.swell,swellCenter:U.swellCenter
@@ -705,7 +757,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    // profile to the water and to the returning face of a breaking lip.
    float crest=max(0.,height);
    float lift=3.1*crest*crest;
-   return detail*(height+.17*lift/(.17+lift)*smoothstep(4.,12.,referenceWind));
+   return detail*swellExposure(point,along)*(height+.17*lift/(.17+lift)*smoothstep(4.,12.,referenceWind));
  }`;
  const water=new THREE.Mesh(waterMesh(waterMeshKey),new THREE.ShaderMaterial({uniforms:U,side:THREE.DoubleSide,
  vertexShader:oceanSurface.meshMorph+oceanSurface.sunShadow+field+shortWaves+foamPatchGLSL+`varying vec3 wp;
@@ -924,6 +976,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    vec2 baseDir=vec2(cos(bearing),sin(bearing));
    float localSpeed=${windTextureRange}.*mix(air.r,air.g,windBlend);
    float rippleWind=mix(wind,${windTextureRange}.*mix(air.b,air.a,windBlend),windFieldActive);
+   float exposure=swellExposure(wp.xy,baseDir);
+   rippleWind*=exposure;
    float windChop=smoothstep(3.5,13.,rippleWind);
    // Use the actual local wind and the Modelica short-wave response at this ENU position.
    float windDelta=(mix(localSpeed,rippleWind,.35)-referenceWind)/max(3.,referenceWind);
@@ -942,7 +996,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    d+=swimmer.zw;
    vec2 displacementSlope=d;
    #if OCEAN_DETAIL > 0
-   vec2 facets=windFacets(p,rippleWind)*rippleScale*fade*mix(1.,.58,lull);
+   vec2 facets=windFacets(p,rippleWind)*rippleScale*fade*exposure*mix(1.,.58,lull);
    // Wind streaks ripple across the larger facets. Filter the short
    // crosswind ridges out as their spacing falls below a pixel.
    vec2 capillary=(p-vec2(.032*referenceWind*tm,0.))*vec2(15.,3.7);
@@ -966,6 +1020,13 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      seaSlope=atlasWeight*(seaFoam.ba-vec2(128./255.));
      d+=seaSlope*mix(1.,.32,lull)*(1.+.65*windChop);
    }
+   float distant=smoothstep(24.,98.,eyeDistance);
+   #if OCEAN_DETAIL > 0
+   // Preserve a range of slopes as the fine wind facets drop below a pixel.
+   vec2 ripples=facetNoise((p-vec2(.64*tm,0.))*vec2(1.55,.94));
+   float visibleRipple=1.-smoothstep(.27,.83,length(fwidth(wp.xy)));
+   d+=distant*visibleRipple*windChop*rippleScale*(.25*ripples.x*baseDir+.17*ripples.y*vec2(-baseDir.y,baseDir.x));
+   #endif
    vec3 n=normalize(vec3(-d,1.));vec3 ref=reflect(-eye,n);
    if(under>.5){
      vec3 ray=normalize(wp-cameraPosition);
@@ -1211,7 +1272,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      float glancing=1.-smoothstep(.035,.26,abs(dot(n,eye)-.12));
      color+=day*windChop*glancing*skyVisibility*vec3(.048,.062,.076);
      #endif
-     float glintWidth=mix(.00012,.002,subpixel)+slopeVariance*(.006+.038*chop+.42*subpixel)
+     float glintWidth=mix(.00012,.002,subpixel)+slopeVariance*(.006+.038*chop+.42*subpixel+.48*distant)
         +.25*footprintSlope*footprintSlope;
      float specular=sunReflection(n,eye,glintWidth);
      if(specular>.00015)color+=vec3(1.65,1.53,1.36)*directSun*sampleSky(sunDir).a*specular;
@@ -1424,6 +1485,26 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    }
    if(optical)h+=swimmerWater.elevation(east,north);
    return h;
+ }
+ // Match the displaced mesh at a hull probe. Keep this out of bulk samples
+ // for sonar, wildlife and the background sea.
+ function sampleHullWater(east,north){
+   const h=sampleSurface(east,north,true),wind=U.referenceWind.value;
+   if(wind<=2)return h;
+   const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+   const range=U.shortWaveRange.value,offset=Math.max(Math.abs(east-water.position.x),Math.abs(north-water.position.y));
+   let detail=1-smooth((offset-range.x)/Math.max(.001,range.y-range.x));
+   if(hasHullWake)detail*=smooth((Math.hypot(east-U.boat.value.x,north-U.boat.value.y)-2.8)/2.2);
+   if(detail<=0)return h;
+   const c=Math.cos(U.bearing.value),s=Math.sin(U.bearing.value),a=c*east+s*north,b=c*north-s*east;
+   const swell=U.swell.value,center=U.swellCenter.value;
+   const phase=swell.y+(east-center.x)*swell.z+(north-center.y)*swell.w;
+   const lee=-swell.x*Math.cos(phase)*(swell.z*c+swell.w*s);
+   const modes=U.shortModes.value;
+   let chop=0;
+   for(let i=0;i<modes.length;i+=4)chop+=modes[i+2]*Math.cos(a*modes[i]+b*modes[i+1]+modes[i+3]);
+   const lift=3.1*Math.max(0,chop)**2;
+   return h+detail*(1-.62*smooth((lee-.015)/.135))*(chop+.17*lift/(.17+lift)*smooth((wind-4)/8));
  }
  // Copy the presented physical wave cells for a Modelica observation in another worker.
  function waterSnapshot(east,north){
@@ -1660,7 +1741,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    for(const mesh of [water,dome,skyPass.children[0]]){mesh.geometry.dispose();mesh.material.dispose();}
    U.vaporField.value.dispose();spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
  }
- return {U,dome,water,lightField,shortWaves,foamPatchGLSL,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
+ return {U,dome,water,lightField,shortWaves,foamPatchGLSL,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
 }
 
 // Low maritime cloud banks in world coordinates. Soft particles scatter light

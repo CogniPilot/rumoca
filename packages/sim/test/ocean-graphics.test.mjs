@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import * as T from '../viewer/vendor/three.module.mjs';
+import {committeeCloth} from '../viewer/committee-flag.mjs';
 import {bowFoamGrid} from '../viewer/bow-grid.mjs';
 import {WaterReflectionBudget} from '../viewer/water-reflection-budget.mjs';
 import {harborShadows, oceanProfiles, oceanProfile, oceanQuality, oceanPixelRatio, OceanResolution} from '../viewer/ocean-graphics.mjs';
@@ -107,20 +108,54 @@ test('foam drifts with wind and current while the lip follows the faster crest',
   t.after(ocean.dispose);
   const renderer = {getRenderTarget: () => null, setRenderTarget() {}, render() {}};
   const {tm, referenceWind, bearing, spectrumDrift, foamTravel} = ocean.U;
-  function step(time, wall, x = 0) {
+  function step(time, x = 0) {
     tm.value = time;
-    ocean.updateWhitecaps(renderer, wall, x, 0, 0, 0);
+    ocean.updateWhitecaps(renderer, x, 0, 0, 0);
     return foamTravel.value.toArray().map(v => Math.round(v * 1000) / 1000);
   }
   referenceWind.value = 10;
   bearing.value = 0;
   step(120, 0);
-  assert.deepEqual(step(121, 1000), [.25, 0, 2.4, 0]);
+  assert.deepEqual(step(121), [.25, 0, 2.4, 0]);
   bearing.value = Math.PI / 2;
   referenceWind.value = 8;
-  assert.deepEqual(step(121, 1100, 15), [.25, 0, 2.4, 0], 'paused camera pan');
+  assert.deepEqual(step(121, 15), [.25, 0, 2.4, 0], 'paused camera pan');
   spectrumDrift.value.set(.4, -.1);
-  assert.deepEqual(step(121.5, 1500, 15), [.65, 0, 2.8, 1.1], 'wind turn and current');
+  assert.deepEqual(step(121.5, 15), [.65, 0, 2.8, 1.1], 'wind turn and current');
+});
+
+test('the short waves follow the swell clock across packet gaps, pauses and restarts', async t => {
+  const ocean = await createOcean();
+  t.after(ocean.dispose);
+  const modes = new Float64Array(48);
+  function sample(time, displayTime, phase) {
+    modes.set([1.5, .5, .04, phase]);
+    ocean.U.tm.value = displayTime;
+    ocean.updateShortWaves(modes, time);
+    assert.equal(modes[3], phase);
+    return ocean.U.shortModes.value[3];
+  }
+  assert.equal(sample(1, 1, 2), 2);
+  assert.ok(Math.abs(sample(1.04, 1.03, 1.84) - 1.88) < 1e-6);
+  assert.ok(Math.abs(sample(1.04, 1.06, 1.84) - 1.76) < 1e-6);
+  assert.ok(Math.abs(sample(1.04, 1.04, 1.84) - 1.84) < 1e-6);
+  assert.equal(sample(0, .02, 2), 2);
+});
+
+test('whitecaps advance on every presented water frame, including consecutive 60 Hz draws', async t => {
+  const ocean = await createOcean();
+  t.after(ocean.dispose);
+  let renders = 0;
+  const renderer = {getRenderTarget: () => null, setRenderTarget() {}, render() { renders++; }};
+  const {tm, bearing, foamTravel} = ocean.U;
+  bearing.value = 0;
+  for (const ms of [0, 16.7, 33.3, 50, 66.7, 100, 116.7, 150, 166.7, 200]) {
+    tm.value = ms / 1000;
+    ocean.updateWhitecaps(renderer, 0, 0, 0, 0);
+    assert.ok(Math.abs(foamTravel.value.z - 2.4 * tm.value) < 1e-6, 'crest at ' + ms + ' ms');
+  }
+  ocean.updateWhitecaps(renderer, 0, 0, 0, 0);
+  assert.equal(renders, 10, 'pause holds both the crest and the history pass');
 });
 
 test('a sky-only frame cannot bind old reflection or transmission attachments', async t => {
@@ -577,4 +612,39 @@ test('flood surfaces stay level in world space and rebound when the boat rolls',
   }
   assert.ok(peak > initial+.02);
   assert.ok(cross() < peak);
+});
+
+test('the downwind swell face shelters chop while crosswind waves stay exposed', async t => {
+  const ocean = await createOcean();
+  t.after(ocean.dispose);
+  const {bearing, shortModes, shortWaveRange, swell, referenceWind} = ocean.U;
+  shortWaveRange.value.set(10, 20);
+  referenceWind.value = 12;
+  shortModes.value.set([0, 0, -.1, 0]);
+  const chop = (phase, direction) => {
+    bearing.value = direction;
+    swell.value.set(1.7, phase - .6, .1, 0);
+    return ocean.sampleHullWater(6, 0) - ocean.sampleSurface(6, 0, true);
+  };
+  assert.ok(Math.abs(chop(0, 0) + .1) < 1e-6);
+  assert.ok(Math.abs(chop(Math.PI, 0) + .038) < 1e-6);
+  assert.ok(Math.abs(chop(Math.PI, Math.PI / 2) + .1) < 1e-6);
+  assert.ok(Math.abs(chop(0, Math.PI) + .038) < 1e-6);
+});
+
+test('the committee cloth keeps ENU displacements on a pitching, turning launch', () => {
+  const launch = new T.Group();
+  launch.rotation.set(.15, -.08, 2, 'ZYX');
+  const cloth = committeeCloth(T, launch, new T.MeshBasicMaterial(), 2.4);
+  const vertices = cloth.flag.geometry.attributes.position;
+  const data = new Float64Array(vertices.count * 3);
+  data.set([.4, .7, -.1], data.length - 3);
+  cloth.updateFlag({has: name => name === 'flag.vertex', get: () => data});
+  launch.updateMatrixWorld(true);
+  const fly = new T.Vector3().fromBufferAttribute(vertices, vertices.count - 1);
+  const offset = cloth.flag.localToWorld(fly).sub(cloth.flag.getWorldPosition(new T.Vector3()));
+  assert.ok(offset.distanceTo(new T.Vector3(.4, .7, -.1)) < 1e-6);
+  assert.ok(cloth.flagOutline().some(x => Math.abs(x - .7) < 1e-6));
+  cloth.flag.geometry.dispose();
+  cloth.flag.material.dispose();
 });

@@ -89,7 +89,7 @@ import {bindRepositoryMenu} from "./fleet-repository-menu.mjs";
 import {fleet} from "./fleet.mjs";
 import {mpDebug} from "./fleet-debug.mjs";
 const $=id=>document.getElementById(id);
-const renderInterval=1000/30,knotsPerMetrePerSecond=3600/1852;
+const renderInterval=1000/60,knotsPerMetrePerSecond=3600/1852;
 const objectDrawRange=5500,longSwell='1.5';
 const agibotAvailable=document.body.dataset.agibotWalking==='true';
 const selectableVehicles=oceanVehicles.filter(vehicle=>!vehicle.previewOnly||agibotAvailable);
@@ -1914,25 +1914,42 @@ async function run(saved=readReset(),carried){
   const whaleDirection=new T.Vector3(),listenerRight=new T.Vector3();
   const slapSections=motor?[[1.65,.62,-.46],[1.65,-.62,-.46]]:tender?[[1.39,.72,-.28],[1.39,-.72,-.28]]:
     cat?[[1.52,1.02,-.31],[1.52,-1.02,-.31]]:[[.64,0,-.10]];
-  const hullSlaps=slapSections.map(()=>surfaceSlap(.07,.65,.46));
-  const slapProbe=new T.Vector3(),slapPosition=new T.Vector3();
-  let lastHullSlap=-Infinity;
-  function listenHullSlap(group,time,wet){
-    group.updateWorldMatrix(true,false);
-    let strongest=0;
-    for(const [i,section] of slapSections.entries()){
-      slapProbe.fromArray(section).applyMatrix4(group.matrixWorld);
-      const elevation=ocean.sampleSurface(slapProbe.x,slapProbe.y,true);
-      const speed=hullSlaps[i](time,slapProbe.z-elevation);
-      if(speed>strongest){strongest=speed;slapPosition.set(slapProbe.x,slapProbe.y,elevation);}
-    }
-    if(time<lastHullSlap)lastHullSlap=-Infinity;
-    if(!strongest||time-lastHullSlap<.22)return;
-    lastHullSlap=time;
-    slapPosition.sub(camera.position);
-    const distance=slapPosition.length(),balance=slapPosition.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/Math.max(1,distance);
-    audio.waterSlap(distance,balance,wet,strongest/1.8,cat&&group===boat?.group?'hobie':'hull');
+  function hullEntries(sections,committee=false){
+    const probes=sections.map(()=>committee?surfaceSlap(.025,.22,.38):surfaceSlap(.07,.65,.46));
+    const point=new T.Vector3(),impact=new T.Vector3();
+    let lastSlap=-Infinity,lastTime;
+    return (group,time,wet)=>{
+      const dt=time-lastTime;
+      lastTime=time;
+      if(dt<0)lastSlap=-Infinity;
+      group.updateWorldMatrix(true,false);
+      let strongest=0;
+      for(let i=0;i<sections.length;i++){
+        point.fromArray(sections[i]).applyMatrix4(group.matrixWorld);
+        const elevation=committee?ocean.sampleHullWater(point.x,point.y):ocean.sampleSurface(point.x,point.y,true);
+        const speed=probes[i](time,point.z-elevation);
+        if(committee){
+          const wash=ocean.U.committeeWash.value[i];
+          const remnant=dt>=0&&dt<.24?wash.z*Math.exp(-dt/.22):0;
+          wash.set(point.x,point.y,Math.max(remnant,Math.min(1,speed/1.25)),0);
+        }
+        if(speed>strongest){strongest=speed;impact.set(point.x,point.y,elevation);}
+      }
+      if(!audio.audible||!strongest||time-lastSlap<.22)return;
+      lastSlap=time;
+      impact.sub(camera.position);
+      const distance=impact.length(),balance=impact.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/Math.max(1,distance);
+      audio.waterSlap(distance,balance,wet,strongest/(committee?1:1.8),cat&&group===boat?.group?'hobie':'hull');
+    };
   }
+  const listenHullSlap=hullEntries(slapSections);
+  // Intersect the three central CAD sections with the loaded waterline.
+  const launchHull=race.has('committeeContactVertices')?race.get('committeeContactVertices'):null;
+  const committeeEntries=launchHull&&hullEntries([1,2,3].flatMap(station=>[0,6].map(side=>{
+    const sheer=3*(7*station+side),chine=sheer+(side?-3:3),level=.21;
+    const f=(level-launchHull[chine+2])/(launchHull[sheer+2]-launchHull[chine+2]);
+    return [0,1,2].map(axis=>(1-f)*launchHull[chine+axis]+f*launchHull[sheer+axis]);
+  })),true);
   const wildlifeBed=(east,north)=>harborBed.surfaceHeight(east,north);
   const fishWaterLimits=fishObstacles(wildlifeBed,harborBed,signal);
   const visitors=harborTraffic(T,scene,remote,(x,y)=>ocean.sampleSurface(x,y),(kind,position,strength)=>{
@@ -1973,7 +1990,6 @@ async function run(saved=readReset(),carried){
   const hasSailRigInput=prefix=>Boolean(cat&&(world?world.hasControl(prefix+'RigCapsules'):model?.has(prefix+'RigCapsules')));
   let boardwalkCollisionDrawn=false;
   let committeeWire,committeeLoad,droneWire,piccardGuards,liftWire;
-  const committeeFlagWire=[0,0,-.38,.98,0,-.38,.98,0,-.38,.98,0,.38,.98,0,.38,0,0,.38,0,0,.38,0,0,-.38];
   const movingForkFrame=new T.Object3D(),forkTranslation=new T.Matrix4();
   function drawLiftColliders(hull){
     if(!hull?.visible||!liftWire)return;
@@ -2082,7 +2098,7 @@ async function run(saved=readReset(),carried){
     }
     if(committeeWire){
       course.flag.updateWorldMatrix(true,false);
-      collisionPainter.lines(course.flag,committeeFlagWire,'#9adfe8');
+      collisionPainter.lines(course.flag,course.flagOutline(),'#9adfe8');
     }
     structureContacts.draw(collisionPainter,sub?.mesh.visible?sub.mesh:null);
     const obstacleRows=sub?.active&&cruiserWire?peerCruisers:motor&&piccardGuards?peerSubs:null;
@@ -5806,10 +5822,13 @@ async function run(saved=readReset(),carried){
   let previousSailSide;
   function draw(now){
     if(signal.aborted)return;
-    // Keep a 30 Hz deadline across refresh rates. If a frame missed a
+    // Keep a 60 Hz deadline across refresh rates. If a frame missed a
     // whole period, reset phase instead of rendering catch-up frames.
     drawDeadline??=now;
-    if(now+.2<drawDeadline){requestAnimationFrame(draw);return;}
+    // Track small refresh-clock drift (e.g. 59.94 Hz) without alternating
+    // between one and three refreshes when timestamps straddle the deadline.
+    if(Math.abs(now-drawDeadline)<.5)drawDeadline=now;
+    if(now<drawDeadline){requestAnimationFrame(draw);return;}
     const scheduledAt=drawDeadline;
     const missedSlots=Math.max(0,Math.floor((now-scheduledAt)/renderInterval));
     drawDeadline+=renderInterval;
@@ -5919,7 +5938,7 @@ async function run(saved=readReset(),carried){
         const left=Math.ceil(race.get('countdown')),stage=scorer?.get('stage')??0;
         if(lastCountdown!==null&&lastCountdown<5&&left>295)audio.signal();
         lastCountdown=left;const label=left>298&&stage>0?'START':Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
-        course.update(label,sceneryTime,ocean.sampleWind,raceDefinition);$('countdown').textContent=label;
+        course.update(label,raceDefinition);$('countdown').textContent=label;
         const lap=scorer?.get('lapTime')??0;
         const tenths=Math.round(lap*10);
         const timer=lapClock(tenths);
@@ -6172,8 +6191,6 @@ async function run(saved=readReset(),carried){
         ocean.U.swellCenter.value.set(0,0);
         ocean.U.swell.value.fromArray(world.get('swell'));
       }
-      const modes=world?.get('shortWaves');
-      if(modes)ocean.U.shortModes.value.set(modes);
       if(now>=nextReport){
         updateSeaReport(world?previousSurface?.tile:lastWaveFrame?.incident,ocean.U.swell.value);
         nextReport=now+500;
@@ -6600,6 +6617,8 @@ async function run(saved=readReset(),carried){
       seabedTime.value=opticalTime;
       island.userData.updatePalms(opticalTime,ocean.sampleWind);
       ocean.U.tm.value=opticalTime;
+      const modes=world?.get('shortWaves');
+      if(modes)ocean.updateShortWaves(modes,t);
       swell.y+=Math.max(-.08,Math.min(.08,opticalTime-t))*Math.max(-3,Math.min(3,swellRate));
       let hullBlend=1;
       if(s){
@@ -6702,6 +6721,7 @@ async function run(saved=readReset(),carried){
         if(world)flightDisplay.apply(drone.group,t,now,running);
       }
       if(world)committeeDisplay.apply(course.committee,t,now,running);
+      course.updateMotion(ocean.sampleWind);
       if(drone){
         if(drone.onCarrier){
           drone.group.position.copy(deckLocalDronePosition).applyQuaternion(course.committee.quaternion).add(course.committee.position);
@@ -6885,7 +6905,8 @@ async function run(saved=readReset(),carried){
       cave.update(camera.position);
       updateWreckSites(camera.position,eyeSurface,collisionToggle.checked);
       probe?.mark('environment effects');
-      if(drawOcean&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,now,eyeX,eyeY,
+      if(running&&!document.hidden)committeeEntries?.(course.committee,opticalTime,underwaterMix(eyeHeight));
+      if(drawOcean&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,eyeX,eyeY,
         model?.get('currentEast')??.2,model?.get('currentNorth')??.04);
       if(drawOcean)caustics.update(opticalTime,profile.detail>0);
       probe?.mark('foam and caustics');
@@ -6960,7 +6981,7 @@ async function run(saved=readReset(),carried){
         }
         audio.water(running&&!document.hidden?ocean.sampleSurface:null,opticalTime,eyeX,eyeY,
           ocean.U.tide.value,eyeHeight,true,waterSpeed,hullDistance,
-          sub?.active&&!subject&&!animalId?sub.mesh.position:ownHull?localHull?.position:undefined,cat);
+          sub?.active&&!subject&&!animalId?sub.mesh.position:ownHull?localHull?.position:undefined,cat,course.committee.position);
       }
       probe?.mark('audio updates');
       const waterFog=inCabin&&eyeHeight<0?cabinWaterFog:underwaterFog;

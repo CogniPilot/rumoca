@@ -1,3 +1,4 @@
+import {committeeCloth} from './committee-flag.mjs';
 import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {inboardMixer,seamlessLoop} from './inboard-audio.mjs';
@@ -308,11 +309,9 @@ export function courseScene(T,scene,race){
   committeeHelipad.position.set(padX,padY,padZ);
   batchScenery(T,boat);
   boat.traverse(showInLowWaterCapture);
-  // Keep the hoist attached to the mast while the free edge streams downwind.
-  const cloth=new T.PlaneGeometry(.98,.72,12,3),flagMaterial=mat(0xff671a);flagMaterial.side=T.DoubleSide;
-  const flag=mesh(boat,cloth,flagMaterial,mastX,0,3.60);flag.name='Committee wind flag';showInLowWaterCapture(flag);
-  const uv=cloth.attributes.uv,verticesFlag=cloth.attributes.position,localWind=new T.Vector2();
-  cloth.boundingSphere=new T.Sphere(new T.Vector3(),1.4);
+  const flagMaterial=mat(0xff671a);flagMaterial.side=T.DoubleSide;
+  const cloth=committeeCloth(T,boat,flagMaterial,mastX);
+  showInLowWaterCapture(cloth.flag);
   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=168;
   const ctx=canvas.getContext('2d'),texture=new T.CanvasTexture(canvas);
   const boardMaterial=new T.MeshBasicMaterial({map:texture});
@@ -363,7 +362,17 @@ export function courseScene(T,scene,race){
     const [x,y,z,yaw,roll,pitch]=race.get('deckState');
     boat.position.set(x,y,z);boat.rotation.set(roll,-pitch,yaw,'ZYX');
   }
-  function update(label,time=0,sampleWind,course){
+  function updateMotion(sampleWind){
+    cloth.updateFlag(race,sampleWind);
+    const positions=raceBuoyPositions(race),poses=race.get('markPose');
+    marks.forEach((mark,i)=>{
+      mark.visible=i<positions.length;
+      if(!mark.visible)return;
+      mark.position.set(...positions[i],poses[3*i]);
+      mark.rotation.set(poses[3*i+1],-poses[3*i+2],0,'ZYX');
+    });
+  }
+  function update(label,course){
     setDeckPose();
     const [ends,anchorPoints,paid]=race.getMany(['fairlead','anchorPosition','rode']);
     const buoyPositions=raceBuoyPositions(race);
@@ -385,24 +394,6 @@ export function courseScene(T,scene,race){
       placeSpan(spans[i][0],anchor,liftPoint);
       placeSpan(spans[i][1],liftPoint,fairlead);
     }
-    if(sampleWind){
-      sampleWind(boat.position.x,boat.position.y,localWind);
-      const speed=localWind.length(),tension=1-Math.exp(-speed/3);
-      flag.rotation.z=Math.atan2(localWind.y,localWind.x)-boat.rotation.z;
-      for(let i=0;i<uv.count;i++){
-        const u=uv.getX(i),v=uv.getY(i),phase=time*(4+.32*speed)-8*u+.75*v;
-        verticesFlag.setXYZ(i,u*(.10+.88*tension),.14*u*tension*(Math.sin(phase)+.30*Math.sin(1.7*phase)),
-          .72*(v-.5)-.61*(1-tension)*u+.04*u*tension*Math.cos(phase));
-      }
-      verticesFlag.needsUpdate=true;cloth.computeVertexNormals();
-    }
-    const poses=race.get('markPose');
-    marks.forEach((mark,i)=>{
-      mark.visible=i<buoyPositions.length;
-      if(!mark.visible)return;
-      mark.position.set(...buoyPositions[i],poses[3*i]);
-      mark.rotation.set(poses[3*i+1],-poses[3*i+2],0,'ZYX');
-    });
     const {code,bearing,labels}=raceCourseNotice(race,course);
     const instructions=labels.length<=5?['S',...labels,'F']:['S',...labels.slice(0,5),'…','F'];
     const key=label+code+bearing+instructions.join();
@@ -413,7 +404,7 @@ export function courseScene(T,scene,race){
     ctx.fillText(instructions.join(' – '),256,99,488);
     ctx.fillStyle='#ffbe52';ctx.font='bold 43px monospace';ctx.fillText(label,256,151);texture.needsUpdate=true;
   }
-  return {update,setDeckPose,committee:boat,committeeHelipad,marks,addHelipad,createWhaler:()=>createWhaler(T,scene),flag,padSize:[padWidth,padLength],landingTags,
+  return {update,setDeckPose,committee:boat,committeeHelipad,marks,addHelipad,createWhaler:()=>createWhaler(T,scene),...cloth,updateMotion,padSize:[padWidth,padLength],landingTags,
     setPadIllumination(intensity,aircraft){
       for(const {pad,material} of landingPads){
         let closest=Infinity;
@@ -964,7 +955,7 @@ export function raceAudio(T,shelf){
     source.start();
     return gains;
   }
-  function water(surface,time,east,north,tide,height,includeWake,hullSpeed,hullDistance=Infinity,lappingPosition,catamaran=false){
+  function water(surface,time,east,north,tide,height,includeWake,hullSpeed,hullDistance=Infinity,lappingPosition,catamaran=false,committee){
     if(!enabled||!level)return;
     if(!surface||height<=-.35){silenceWaves();return;}
     const wall=audio.currentTime;
@@ -996,6 +987,10 @@ export function raceAudio(T,shelf){
       const hullHeight=piccard?lappingPosition.z-surface(lappingPosition.x,lappingPosition.y,true):0;
       const range=Math.hypot(lappingPosition.x-east,lappingPosition.y-north,height);
       lap=hullLappingMix(piccard,hullHeight,hullSpeed)*exposure*(.77+.62*swell+.30*wake)/(1+(range/(piccard?5:12))**2);
+    }
+    if(committee){
+      const range=Math.hypot(committee.x-east,committee.y-north,height);
+      lap=Math.max(lap,exposure*(.62+.6*swell+.3*crest)/(1+(range/9)**2));
     }
     if(lap>.004&&!hullLapping){
       hullLapping=audio.createGain();hullLapping.gain.value=0;hullLapping.connect(effects);

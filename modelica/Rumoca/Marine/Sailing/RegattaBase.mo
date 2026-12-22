@@ -23,6 +23,8 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   replaceable Real wakeTile[64,64];
   replaceable Real backgroundTile[32,32];
   input Real driftEast,driftNorth,tide,swellHeight;
+  input Real windSea[12,4]=zeros(12,4) "Wind-frame wavevectors, amplitudes and phases of the short incident waves";
+  input Real windSeaBearing=windBearing;
   replaceable Real hullWaveTile[64,64];
   input Real bowSources[14,6]=zeros(14,6),bowFrame[4]=zeros(4),bowSpeed[2]=zeros(2);
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
@@ -30,9 +32,6 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   input Real swellK=Rumoca.Marine.Environment.SpectralSea.swellK;
   input Real swellOmega=sqrt(Wreck.g*Rumoca.Marine.Environment.SpectralSea.swellK*
     tanh(Rumoca.Marine.Environment.SpectralSea.swellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
-  parameter Real launchMass=1256,waterplaneArea=7.6,rollInertia=650,pitchInertia=3100;
-  final parameter Real stationX[4]={1.65,1.65,-1.65,-1.65},stationY[4]={.65,-.65,.65,-.65};
-  final parameter Real draft=launchMass/(1025*waterplaneArea);
   final parameter Real committeeContactVertices[42,3]=Shore.committeeVertices();
   final parameter Integer committeeContactFaces[80,3]=Shore.committeeFaces();
   final parameter Real committeeFittingVertices[Shore.committeeFittingCount,8,3]=Shore.committeeFittings();
@@ -42,22 +41,16 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   final parameter Real committeeMastX=Shore.committeeMastX;
   final parameter Real committeeBoardGeometry[5]=Shore.committeeBoard;
   output Real launchPose[3] "Elevation, roll and bow-up pitch of anchored launch [m,rad,rad]";
-  Real heave(start=0,fixed=true),roll(start=0,fixed=true),pitch(start=0,fixed=true);
-  Real heaveRate(start=0,fixed=true),rollRate(start=0,fixed=true),pitchRate(start=0,fixed=true);
-  Real stationE[4],stationN[4],immersion[4],lift[4],stationRate[4];
-  discrete Real water[4](each start=0,each fixed=true),priorWater[4](each start=0,each fixed=true);
+  Real stationE[4],stationN[4];
+  Real water[4];
   discrete Real stamp(start=0,fixed=true);
   Real fraction;
   output Real markPose[buoyCapacity,3] "Heave, east-axis roll and bow-up pitch for each pyramid";
-  Real buoySpeed[buoyCapacity,3](each start=0,each fixed=true),buoyState[buoyCapacity,3](each start=0,each fixed=true);
-  final parameter Real bx[3]={0,.55,-.55},by[3]={.6351,-.31755,-.31755};
-  parameter Real pyramidHeight=1.75,pyramidArea=3*sqrt(3.0)*1.34^2/4,pyramidDraft=.10;
-  final parameter Real pyramidMass=1025*pyramidArea*pyramidHeight/3*(1-(1-pyramidDraft/pyramidHeight)^3);
-  parameter Real ballastDepth(unit="m")=.20 "Assumed vertical separation between buoyancy and ballast centers";
-  parameter Real markRollDamping(unit="N.m.s")=50 "Effective rotational drag including entrained water";
+  Real buoySpeed[buoyCapacity,3],buoyState[buoyCapacity,3],markVelocity[buoyCapacity,2];
+  final parameter Real bx[3]=Rumoca.Systems.Buoy.bx,by[3]=Rumoca.Systems.Buoy.by;
+  final parameter Real pyramidHeight=Rumoca.Systems.Buoy.height,pyramidDraft=Rumoca.Systems.Buoy.draft;
   discrete Real buoyWater[buoyCapacity,3](each start=0,each fixed=true),lastBuoyWater[buoyCapacity,3](each start=0,each fixed=true);
   output Real buoyEast[buoyCapacity],buoyNorth[buoyCapacity],activeBuoys;
-  Real depthAt[buoyCapacity,3],buoyLift[buoyCapacity,3],buoyV[buoyCapacity,3];
   input Real racerState[11](each start=0) "Enabled, yaw, roll, pitch, elevation, EN velocity, yaw rate, vertical speed and roll/pitch rates";
   parameter Real rigMarkStiffness(unit="N/m")=40000 "Effective compression stiffness of an inflated mark against tensioned wire";
   parameter Real rigMarkDamping(unit="N.s/m")=1400 "Closing-speed damping at the rig contact";
@@ -77,10 +70,19 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   final parameter Real defaultRode[4]={sqrt((anchorReach[i]-(if i==4 then bowLead else 0))^2+
     ((if i==4 then bowHeight else -pyramidDraft)-anchorBed[i])^2)+(if i==4 then .45 else .25) for i in 1:4}
     "Paid-out line measured between the seabed and fairlead with initial slack [m]";
-  Real launchOffset[2](each start=0,each fixed=true),launchVelocity[2](each start=0,each fixed=true);
-  Real yawOffset(start=0,fixed=true),yawRate(start=0,fixed=true),yaw,fore[2],port[2],bowArm[3],bowVelocity[3];
-  Real launchWind[2],launchFlow[2],windForce[2],flowForce[2];
-  Real lineForce[buoyCapacity+1,3],markAir[buoyCapacity,2],markFlow[buoyCapacity,2];
+  input Real localAir[buoyCapacity+1,2]={mooringWind for i in 1:buoyCapacity+1};
+  Real lineForce[buoyCapacity+1,3],leadVelocity[buoyCapacity+1,3];
+  Rumoca.Systems.Powerboat.BostonWhaler190.Moored launch(id=buoyCapacity+1,
+    heading=windBearing+Modelica.Constants.pi,origin=laid[buoyCapacity+1,:],water=water,current=mooringCurrent);
+  CommitteeFlag flag(id=buoyCapacity+2,offset={committeeMastX,0,3.60},wind=localAir[buoyCapacity+1,:],deck=deckState);
+  Rumoca.Marine.Environment.MooringLoads launchLoads(dragArea={2.1,5.2},center={-.42,0,.56},
+    lead={bowLead,0,bowHeight},heading=launch.plant.yaw,wind=localAir[buoyCapacity+1,:],
+    waterLevel=sum(water)/4,
+    contact=landingReaction,tension=lineForce[buoyCapacity+1,:]);
+  Rumoca.Systems.Buoy marks[buoyCapacity](id={i for i in 1:buoyCapacity});
+  Rumoca.Marine.Environment.MooringLoads markLoads[buoyCapacity](
+    each dragArea=fill(Rumoca.Systems.Buoy.dragArea,2),each center={0,0,(pyramidHeight-pyramidDraft)/3},
+    each lead={0,0,-pyramidDraft},each heading=0);
   output Real mooringTension[buoyCapacity+1],anchorPosition[buoyCapacity+1,3],fairlead[buoyCapacity+1,3],rode[buoyCapacity+1];
   Real laid[buoyCapacity+1,2],anchorDistance[buoyCapacity+1];
   Real gateCenter[2],lineRight[2],lineUp[2],span;
@@ -95,7 +97,6 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   output Real startGateEnds[2,2] "Horizontal projections of the pin apex and the committee flagstaff head, in ENU";
   Real gateVector[2],pinSightArm[3],committeeSightArm[3];
   Boolean hasExternalGate;
-  Real markOffset[buoyCapacity,2](each start=0,each fixed=true),markVelocity[buoyCapacity,2](each start=0,each fixed=true);
   function rodeLoad "Tension-only elastic rode with axial damping"
     input Real lead[3],velocity[3],length,stiffness,damping;
     output Real force[3];
@@ -334,6 +335,24 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   input Real landingReaction[6] "Drone contact wrench on launch, world ENU";
   output Real deckState[12] "Origin ENU, yaw/roll/bow-up pitch, linear and angular velocity ENU";
   function elevationAt = Rumoca.Marine.Environment.elevationAt;
+  function stationChop "Short-wave pressure head averaged over a buoyancy station"
+    input Real modes[12,4],bearing,e,n,amplitude,k,direction,phase;
+    output Real height;
+  protected
+    Real along,across,lee,exposure;
+  algorithm
+    along:=e*cos(bearing)+n*sin(bearing);
+    across:=n*cos(bearing)-e*sin(bearing);
+    lee:=max(0,min(1,(-amplitude*k*cos(phase)*cos(direction-bearing)-.015)/.135));
+    exposure:=1-.62*lee*lee*(3-2*lee);
+    height:=0;
+    for i in 1:12 loop
+      // A half-metre Gaussian footprint attenuates sub-station wavelengths.
+      height:=height+modes[i,3]*exp(-.125*(modes[i,1]^2+modes[i,2]^2))*
+        cos(modes[i,1]*along+modes[i,2]*across+modes[i,4]);
+    end for;
+    height:=height*exposure;
+  end stationChop;
   function localWaveElevation "Sample the incident sea plus the hull wave within a smooth radial window"
     input Real total[:,:],hull[:,:],point[2],drift[2],center[2],period;
     output Real elevation;
@@ -501,31 +520,15 @@ equation
   committeeEast=deckState[1];
   committeeNorth=deckState[2];
   launchPose={deckState[3],deckState[5],deckState[6]};
-  yaw=windBearing+3.141592653589793+yawOffset;
-  fore={cos(yaw),sin(yaw)};port={-fore[2],fore[1]};
-  localDeck={if externalCourse>.5 then coursePoints[4,1] else laid[buoyCapacity+1,1]+launchOffset[1],
-    if externalCourse>.5 then coursePoints[4,2] else laid[buoyCapacity+1,2]+launchOffset[2],heave,yaw,roll,pitch,launchVelocity[1],launchVelocity[2],
-    heaveRate,fore[1]*cos(pitch)*rollRate+fore[2]*pitchRate,fore[2]*cos(pitch)*rollRate-fore[1]*pitchRate,
-    yawRate+sin(pitch)*rollRate};
-  deckState=(useFleetCourse*(fleetCommittee)+(1-useFleetCourse)*(localDeck));
-  bowArm=transpose(hullAxes(yaw,roll,-pitch))*{bowLead,0,bowHeight};
-  bowVelocity=cat(1,launchVelocity,{heaveRate})+cross(localDeck[10:12],bowArm);
-  // Secondary scorers may receive EN positions from another course. Keep the
-  // physical line attached to its own integrated body in either mode.
-  mooringPoint[buoyCapacity+1,:]={laid[buoyCapacity+1,1]+launchOffset[1],laid[buoyCapacity+1,2]+launchOffset[2],heave}+bowArm;
+  connect(launch.rendered,flag.mount);
+  connect(launch.shell,launchLoads.shell);
+  localDeck=cat(1,if externalCourse>.5 then coursePoints[4,:] else launch.shell.position[1:2],
+    {launch.plant.z,launch.plant.yaw,launch.plant.roll,-launch.plant.pitch},launch.shell.velocity,launch.shell.spin);
+  deckState=useFleetCourse*fleetCommittee+(1-useFleetCourse)*localDeck;
+  mooringPoint[buoyCapacity+1,:]=launchLoads.fairlead;
+  leadVelocity[buoyCapacity+1,:]=launchLoads.velocity;
   fairlead[buoyCapacity+1,:]=(useFleetCourse*(fleetCommittee[1:3]+
     transpose(hullAxes(fleetCommittee[4],fleetCommittee[5],-fleetCommittee[6]))*{bowLead,0,bowHeight})+(1-useFleetCourse)*(mooringPoint[buoyCapacity+1,:]));
-  launchWind=mooringWind-launchVelocity;
-  launchFlow=mooringCurrent-launchVelocity;
-  // Projected windage and underwater drag areas along and abeam. The bow
-  // fairlead supplies the yaw moment that lets the boat lie to her anchor.
-  windForce=.6125*sqrt(launchWind*launchWind)*(2.1*(launchWind*fore)*fore+5.2*(launchWind*port)*port);
-  flowForce=512.5*sqrt(launchFlow*launchFlow)*(.26*(launchFlow*fore)*fore+1.45*(launchFlow*port)*port);
-  der(launchOffset)=launchVelocity;
-  (launchMass*1.35)*der(launchVelocity)=windForce+flowForce+lineForce[buoyCapacity+1,1:2]+landingReaction[1:2];
-  der(yawOffset)=yawRate;
-  4300*der(yawRate)=bowArm[1]*lineForce[buoyCapacity+1,2]-bowArm[2]*lineForce[buoyCapacity+1,1]+landingReaction[6]
-    -(.42*(windForce*port)+.55*(flowForce*port))-(280+1200*abs(yawRate))*yawRate;
   for i in 1:buoyCapacity+1 loop
     anchorDistance[i]=anchorReach[if i==buoyCapacity+1 then 4 else min(i,3)];
     anchorPosition[i,1:2]=laid[i,:]+anchorDistance[i]*{upE,upN};
@@ -535,7 +538,7 @@ equation
       ((if i==buoyCapacity+1 then bowHeight else -pyramidDraft)-anchorPosition[i,3])^2)+
       (if i==buoyCapacity+1 then .45 else .25) else defaultRode[if i==buoyCapacity+1 then 4 else min(i,3)];
     (lineForce[i,:],mooringTension[i])=rodeLoad(mooringPoint[i,:]-anchorPosition[i,:],
-      if i==buoyCapacity+1 then bowVelocity else {markVelocity[min(i,buoyCapacity),1],markVelocity[min(i,buoyCapacity),2],buoySpeed[min(i,buoyCapacity),1]},
+      leadVelocity[i,:],
       rode[i],if i==buoyCapacity+1 then 4200 else 1300,if i==buoyCapacity+1 then 440 else 95);
   end for;
   buoyEast=useFleetCourse*fleetBuoys[:,1]+(1-useFleetCourse)*localBuoyEast;
@@ -550,63 +553,53 @@ equation
       (useFleetCourse*(fleetBuoys[:,8:10])+(1-useFleetCourse)*(buoySpeed)),activeBuoys,racerBowRig,rigMarkStiffness,rigMarkDamping);
   end when;
   for b in 1:buoyCapacity loop
-    mooringPoint[b,:]={laid[b,1]+markOffset[b,1],laid[b,2]+markOffset[b,2],buoyState[b,1]-pyramidDraft};
-    fairlead[b,:]=(useFleetCourse*({buoyEast[b],buoyNorth[b],markPose[b,1]-pyramidDraft})+(1-useFleetCourse)*(mooringPoint[b,:]));
-    markAir[b,:]=mooringWind-markVelocity[b,:];
-    markFlow[b,:]=mooringCurrent-markVelocity[b,:];
-    der(markOffset[b,:])=activeMark[b]*markVelocity[b,:];
-    (1.5*pyramidMass)*der(markVelocity[b,:])=activeMark[b]*(markWrench[b,7:8]+lineForce[b,1:2]
-      +1.03*sqrt(markAir[b,:]*markAir[b,:])*markAir[b,:]
-      +(22+138*sqrt(markFlow[b,:]*markFlow[b,:]))*markFlow[b,:]);
-    der(buoyState[b,:])=activeMark[b]*buoySpeed[b,:];
-    for j in 1:3 loop
-      depthAt[b,j]=max(0,min(pyramidHeight,pyramidDraft+(1-fraction)*lastBuoyWater[b,j]+fraction*buoyWater[b,j]
-        -buoyState[b,1]-by[j]*sin(buoyState[b,2])-bx[j]*sin(buoyState[b,3])));
-      buoyV[b,j]=buoySpeed[b,1]+by[j]*cos(buoyState[b,2])*buoySpeed[b,2]+bx[j]*cos(buoyState[b,3])*buoySpeed[b,3];
-      buoyLift[b,j]=if depthAt[b,j]>0 then max(0,1025*9.80665*pyramidArea*pyramidHeight/9*
-        (1-(1-depthAt[b,j]/pyramidHeight)^3)+120*((buoyWater[b,j]-lastBuoyWater[b,j])/.1-buoyV[b,j])) else 0;
-    end for;
-    pyramidMass*der(buoySpeed[b,1])=activeMark[b]*(sum(buoyLift[b,:])-pyramidMass*9.80665+markWrench[b,9]+lineForce[b,3]);
-    (.40*pyramidMass)*der(buoySpeed[b,2])=activeMark[b]*(cos(buoyState[b,3])*markWrench[b,10]+sin(buoyState[b,3])*markWrench[b,12]+cos(buoyState[b,2])*(by*buoyLift[b,:])-pyramidMass*9.80665*ballastDepth*sin(buoyState[b,2])-markRollDamping*buoySpeed[b,2]);
-    (.40*pyramidMass)*der(buoySpeed[b,3])=activeMark[b]*(-markWrench[b,11]+cos(buoyState[b,3])*(bx*buoyLift[b,:])-pyramidMass*9.80665*ballastDepth*sin(buoyState[b,3])-markRollDamping*buoySpeed[b,3]);
+    connect(marks[b].shell,markLoads[b].shell);
+    marks[b].origin=laid[b,:];
+    marks[b].enabled=activeMark[b];
+    marks[b].current=mooringCurrent;
+    marks[b].water=(1-fraction)*lastBuoyWater[b,:]+fraction*buoyWater[b,:];
+    marks[b].waterRate=(buoyWater[b,:]-lastBuoyWater[b,:])/.1;
+    markLoads[b].wind=localAir[b,:];
+    markLoads[b].waterLevel=sum(marks[b].water)/3;
+    markLoads[b].contact=markWrench[b,7:12];
+    markLoads[b].tension=lineForce[b,:];
+    markVelocity[b,:]=marks[b].velocity;
+    buoyState[b,:]=marks[b].pose;
+    buoySpeed[b,:]=marks[b].rates;
+    mooringPoint[b,:]=markLoads[b].fairlead;
+    leadVelocity[b,:]=markLoads[b].velocity;
+    fairlead[b,:]=useFleetCourse*({buoyEast[b],buoyNorth[b],markPose[b,1]}+
+      transpose(hullAxes(0,markPose[b,2],-markPose[b,3]))*{0,0,-pyramidDraft})+(1-useFleetCourse)*mooringPoint[b,:];
   end for;
-  der(heave)=heaveRate; der(roll)=rollRate; der(pitch)=pitchRate;
   fraction=min(1,max(0,(time-stamp)/.1));
   for k in 1:4 loop
-    stationE[k]=localDeck[1]+fore[1]*stationX[k]+port[1]*stationY[k];
-    stationN[k]=localDeck[2]+fore[2]*stationX[k]+port[2]*stationY[k];
-    immersion[k]=draft+priorWater[k]*(1-fraction)+water[k]*fraction-heave
-      -stationX[k]*sin(pitch)-stationY[k]*sin(roll)*cos(pitch);
-    stationRate[k]=heaveRate+stationX[k]*cos(pitch)*pitchRate+stationY[k]*
-      (cos(roll)*cos(pitch)*rollRate-sin(roll)*sin(pitch)*pitchRate);
-    lift[k]=if immersion[k]>0 then max(0,1025*9.80665*waterplaneArea/4*min(.78,immersion[k])
-      +1400*((water[k]-priorWater[k])/.1-stationRate[k])) else 0;
-  end for;
-  launchMass*der(heaveRate)=landingReaction[3]+lineForce[buoyCapacity+1,3]+sum(lift)-launchMass*9.80665;
-  rollInertia*der(rollRate)=fore[1]*landingReaction[4]+fore[2]*landingReaction[5]-bowArm[3]*(lineForce[buoyCapacity+1,1:2]*port)+cos(roll)*cos(pitch)*(stationY*lift);
-  pitchInertia*der(pitchRate)=fore[2]*landingReaction[4]-fore[1]*landingReaction[5]+(bowArm[1:2]*fore)*lineForce[buoyCapacity+1,3]-bowArm[3]*(lineForce[buoyCapacity+1,1:2]*fore)+cos(pitch)*(stationX*lift)-sin(roll)*sin(pitch)*(stationY*lift);
-  when sample(0,.1) then
-    for k in 1:4 loop
-      water[k]=tide+elevationAt(backgroundTile,stationE[k],stationN[k],64)
+    stationE[k]=laid[buoyCapacity+1,1]+launch.plant.stationSamplePointsENU[k,1];
+    stationN[k]=laid[buoyCapacity+1,2]+launch.plant.stationSamplePointsENU[k,2];
+    // The Whaler plant owns the 10 Hz station sampler.
+    water[k]=tide+elevationAt(backgroundTile,stationE[k],stationN[k],64)
+        +stationChop(windSea,windSeaBearing,stationE[k],stationN[k],swellHeight,swellK,swellBearing,
+          swellK*(stationE[k]*cos(swellBearing)+stationN[k]*sin(swellBearing))-swellOmega*(time+seaClockOffset))
         +localWaveElevation(wakeTile,hullWaveTile,{stationE[k],stationN[k]},{driftEast,driftNorth},{east,north},64)
         +nearHullElevation(bowSources,bowFrame,bowSpeed,{stationE[k],stationN[k]})
         +swellHeight*sin(swellK*(stationE[k]*cos(swellBearing)+stationN[k]*sin(swellBearing))-swellOmega*(time+seaClockOffset));
-    end for;
+  end for;
+  when sample(0,.1) then
     for b in 1:buoyCapacity loop
       for j in 1:3 loop
         buoyWater[b,j]=if b>activeBuoys then 0 else tide+elevationAt(backgroundTile,localBuoyEast[b]+bx[j],localBuoyNorth[b]+by[j],64)
+          +stationChop(windSea,windSeaBearing,localBuoyEast[b]+bx[j],localBuoyNorth[b]+by[j],swellHeight,swellK,swellBearing,
+            swellK*((localBuoyEast[b]+bx[j])*cos(swellBearing)+(localBuoyNorth[b]+by[j])*sin(swellBearing))-swellOmega*(time+seaClockOffset))
           +localWaveElevation(wakeTile,hullWaveTile,{localBuoyEast[b]+bx[j],localBuoyNorth[b]+by[j]},{driftEast,driftNorth},{east,north},64)
           +nearHullElevation(bowSources,bowFrame,bowSpeed,{localBuoyEast[b]+bx[j],localBuoyNorth[b]+by[j]})
           +swellHeight*sin(swellK*((localBuoyEast[b]+bx[j])*cos(swellBearing)+(localBuoyNorth[b]+by[j])*sin(swellBearing))-swellOmega*(time+seaClockOffset));
       end for;
     end for;
     lastBuoyWater=if initial() then buoyWater else pre(buoyWater);
-    priorWater=if initial() then water else pre(water);
     stamp=time;
   end when;
   for b in 1:buoyCapacity loop
-    localBuoyEast[b]=if externalCourse>.5 and b<=3 then coursePoints[min(b,3),1] else laid[b,1]+markOffset[b,1];
-    localBuoyNorth[b]=if externalCourse>.5 and b<=3 then coursePoints[min(b,3),2] else laid[b,2]+markOffset[b,2];
+    localBuoyEast[b]=if externalCourse>.5 and b<=3 then coursePoints[min(b,3),1] else marks[b].shell.position[1];
+    localBuoyNorth[b]=if externalCourse>.5 and b<=3 then coursePoints[min(b,3),2] else marks[b].shell.position[2];
   end for;
   pinEast=buoyEast[1];pinNorth=buoyNorth[1];
   markEast=buoyEast[2:3];markNorth=buoyNorth[2:3];

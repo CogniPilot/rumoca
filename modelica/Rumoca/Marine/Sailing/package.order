@@ -5,6 +5,7 @@ RigContact
 FleetCollision
 SailingCollision
 Sailboat
+CommitteeFlag
 RegattaBase
 Regatta
 SailingTactics

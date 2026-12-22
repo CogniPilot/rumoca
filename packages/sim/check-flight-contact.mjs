@@ -101,3 +101,42 @@ await withDrone({'drone.origin[1]': .46, 'drone.origin[2]': 0, 'drone.airborneSt
   console.log('roof slip over one second', (1000 * drift).toFixed(2), 'mm');
   assert.ok(drift < .002, 'feet slipping on the moving roof');
 });
+
+
+// Exercise the locally integrated race entities, with the same tide, clock
+// and current but no independent swell. Let the initial flotation settle.
+async function courseResponse(windSpeed) {
+  const session = await openFmuSession({index, base, fetch, parameters: {}});
+  try {
+    session.set_inputs(JSON.stringify([['useFleetCourse', 0], ['motorCut', 1], ['seaState', 0],
+      ['windSpeed', windSpeed], ['windBearing', .38], ['epoch', 1780000000]]));
+    const read = session.bind_outputs(JSON.stringify([
+      'race.deckState[3]', 'race.markPose[1,1]', 'race.markPose[1,3]',
+      'race.buoyEast[1]', 'race.buoyNorth[1]', 'race.mooringTension[1]',
+      'race.markLoads[1].air.wrench[1]', 'race.markLoads[1].air.wrench[5]',
+      'race.markPose[4,1]', 'race.flag.vertex[36,1]', 'race.flag.vertex[36,3]'
+    ]));
+    const samples = [];
+    for (let i = 0; i < 600; i++) {
+      session.step(.01);
+      if (i < 350 || i % 5) continue;
+      const sample = Array.from(session.read_bound(read));
+      assert.ok(sample.every(Number.isFinite));
+      assert.equal(sample[8], 0, 'unused buoy moved');
+      samples.push(sample);
+    }
+    const range = k => Math.max(...samples.map(s => s[k])) - Math.min(...samples.map(s => s[k]));
+    const mean = k => samples.reduce((sum, s) => sum + s[k], 0) / samples.length;
+    return {launch: range(0), buoy: range(1), pitch: range(2), drift: mean(3)*Math.cos(.38)+mean(4)*Math.sin(.38),
+      tension: mean(5), force: mean(6), moment: mean(7), flyEast: mean(9), flyUp: mean(10)};
+  } finally {
+    session.free();
+  }
+}
+const calm = await courseResponse(0), breeze = await courseResponse(12.86);
+console.log('Course response at 0 and 25 knots', calm, breeze);
+assert.ok(breeze.launch > calm.launch + .04, 'launch misses wind chop');
+assert.ok(breeze.buoy > calm.buoy + .06 && breeze.pitch > calm.pitch + .08, 'buoy misses wind chop');
+assert.ok(breeze.drift > calm.drift + .1 && breeze.tension > calm.tension, 'buoy must pull against its rode');
+assert.ok(breeze.force > 50 && breeze.moment > 20, 'missing aerodynamic force or moment');
+assert.ok(calm.flyUp < -.3 && breeze.flyEast > .5, 'cloth should hang in calm air and stream downwind');

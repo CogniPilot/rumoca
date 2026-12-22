@@ -1,5 +1,5 @@
 // Shading detail only. The worker and surface probes own the elevation field.
-const ripples=`
+const facetNoise=`
 // Irregular microfacet normals only. These do not move the waterline.
 vec2 facetSeed(vec2 cell){
   vec3 v=fract(cell.xyx*vec3(.1031,.1030,.0973));
@@ -17,6 +17,8 @@ vec2 facetNoise(vec2 p){
   w=normalize(w*w);
   return w.x*facetSeed(i)+w.y*facetSeed(i+o)+w.z*facetSeed(i+1.);
 }
+`;
+const ripples=`${facetNoise}
 vec2 windFacets(vec2 p,float speed){
   // Local gusts change roughness. Advect with a common wind so gradients
   // in gust speed cannot stretch the texture as the session progresses.
@@ -238,4 +240,4 @@ const meshMorph=`
    return world-blend*mod(world,2.*stepSize);
  }`;
 
-export const oceanSurface={waterMesh,meshMorph,sunShadow,receiveSun,ripples,clouds,cloudField,foam,waveLight};
+export const oceanSurface={waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
