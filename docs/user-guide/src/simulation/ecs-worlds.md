@@ -110,14 +110,20 @@ coordinates. The fixed marker stays at `(3, 2, -1)`.
 | --- | --- |
 | Three.js | Draws the interactive browser scenes in Rumoca Sim. The viewer resolves scene assets and applies the published poses to meshes. Camera controls, audio playback, and browser input live in the host. |
 | Bevy | Draws a native desktop scene. The FMI sample shows the root poses as markers, and the AgiBot City sample binds an articulated rig to the walking runner. |
-| Native Modelica renderer | Provides experimental image formation in `Rumoca.Rendering`. The CPU reference produces a small RGB frame from primitive geometry and ECS poses. The GPU proof compiles Modelica pixel equations to WGSL and evaluates them in a WebGPU compute pass. |
+| Modelica (WebGPU) | Uses a Rumoca-generated fragment shader to shade live meshes. Ocean uses it for AgiBot, the boardwalk, and island meshes. The preview also uses the host to load assets and draw Ocean water, sky, and other effects. |
 
-The experimental browser renderer replays a recorded AgiBot trace as simple
-shapes. In preview builds that include the generated shader and trace, select
-**Modelica native** in the renderer settings. Use Three.js for the full
-interactive browser scene. The Modelica prototype is being developed for
-simulated cameras and differentiable computer vision. Full mesh rendering and
-gradients through changes in visibility are future work.
+When the preview includes the generated shader, choose **Modelica (WebGPU
+preview)** under **Settings → Graphics & performance** in Ocean, or choose
+**Modelica (WebGPU)** in City's controls. The browser needs a WebGPU adapter.
+Changes to the camera, controls, and model poses go through the same viewer
+interface with either renderer.
+
+The library also includes small image formation examples in
+`Rumoca.Rendering`. These use primitive geometry and Modelica equations to
+compute pixel values for simulated cameras and differentiable computer
+vision. The interactive raster pass currently provides forward rendering.
+Gradients across silhouettes and occlusion need a differentiable visibility
+model and a separate backward pass.
 
 The AgiBot viewers share model-owned camera mounts and keyboard actions. An
 orbit view follows a body anchor, while a first-person view follows the
