@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validWalkingSupport} from './viewer/agibot-contact.mjs';
 import {cityPage, oceanRuntimeWorker, published, withVersion} from './site.mjs';
+import {categorizedWorlds} from '../../content/model-metadata.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
   'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader, 'bevy-hud': bevyHudPath}} = parseArgs({
@@ -19,11 +20,12 @@ if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
-const system = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/Microduck/Resources/Visualization/', import.meta.url));
-const agibot = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/', import.meta.url));
-const hobie = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Sailboat/Hobie16/Resources/Visualization/', import.meta.url));
-const city = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/City/Resources/Visualization/', import.meta.url));
-const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url));
+const system = fileURLToPath(new URL('../../content/entities/Humanoid/Microduck/Resources/Visualization/', import.meta.url));
+const agibot = fileURLToPath(new URL('../../content/entities/Humanoid/AgibotA3Ultra/Resources/', import.meta.url));
+const hobie = fileURLToPath(new URL('../../content/entities/Sailboat/Hobie16/Resources/Visualization/', import.meta.url));
+const content = fileURLToPath(new URL('../../content/', import.meta.url));
+const worlds = new Map(categorizedWorlds(join(content,'worlds')).map(world=>[world.name,world.folder]));
+const audio = fileURLToPath(new URL('../../content/shared/audio/', import.meta.url));
 const input = resolve(inputPath), preview = resolve(previewPath);
 const generated = join(input, 'generated'), ocean = join(input, 'ocean_web/viewer');
 const version = Date.now().toString(16);
@@ -66,11 +68,16 @@ async function entry(path) {
   }
   if (path === '/wasm-gzip.js' || path === '/coi-serviceworker.js') return fileIn(playground, path.slice(1));
   if (path.startsWith('/library/audio/')) return fileIn(audio, path.slice('/library/audio/'.length));
-  const hobieAssets = '/library/models/Systems.Sailboat.Hobie16.Plant/';
+  const hobieAssets = '/library/models/Entities.Sailboat.Hobie16.Plant/';
   if (path.startsWith(hobieAssets)) return fileIn(hobie, path.slice(hobieAssets.length));
-  const cityAssets = '/library/models/Worlds.City.World/';
-  if (path.startsWith(cityAssets)) return fileIn(city, path.slice(cityAssets.length));
-  const microduckAssets = '/library/models/Systems.Humanoid.Microduck.Robot/';
+  const worldAsset = /^\/library\/models\/Worlds\.(\w+)\.World\/([^/]+)$/.exec(path);
+  if (worldAsset && worlds.has(worldAsset[1])) {
+    const folder = worlds.get(worldAsset[1]), name = worldAsset[2];
+    return fileIn(name === 'model.json' ? folder : join(folder, 'Resources/Visualization'), name);
+  }
+  const entityMetadata = /^\/library\/models\/Entities\.(\w+)\.(\w+)\.\w+\/model\.json$/.exec(path);
+  if (entityMetadata) return fileIn(join(content,'entities'), join(entityMetadata[1],entityMetadata[2],'model.json'));
+  const microduckAssets = '/library/models/Entities.Humanoid.Microduck.Robot/';
   if (path.startsWith(microduckAssets)) return fileIn(system, path.slice(microduckAssets.length));
   if (!path.startsWith('/sim/')) return null;
   const relative = path.slice('/sim/'.length) || 'index.html';
@@ -146,12 +153,13 @@ const server = createServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
     const gui = bevyHud ? ' data-bevy-hud="true"' : '';
     const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
-    if (path === '/sim/city.html') {
-      const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}${renderer}${gui}>`);
+    if (path === '/sim/city.html' || path === '/sim/empty.html') {
+      const world = path === '/sim/empty.html' ? 'empty' : 'city';
+      const walking = world === 'city' && agibotRunner ? ' data-agibot-walking="true"' : '';
+      const page = (await cityPage(viewer, world)).replace(`<body data-world="${world}">`, `<body data-world="${world}"${walking}${renderer}${gui}>`);
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
         'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
-      return response.end(request.method === 'HEAD' ? undefined : withVersion('city.html', page, version));
+      return response.end(request.method === 'HEAD' ? undefined : withVersion(world + '.html', page, version));
     }
     const asset = await entry(path);
     if (!asset) return response.writeHead(404).end('Preview resource unavailable');

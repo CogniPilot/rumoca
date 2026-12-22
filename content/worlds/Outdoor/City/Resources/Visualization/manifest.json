@@ -1,0 +1,8 @@
+{
+  "scene": "City.glb",
+  "signals": "signal-cycle.json",
+  "signalOutputs": [
+    {"output":"northSouthSignal","label":"northSouth","meshPrefix":"CitySignal_NS_"},
+    {"output":"eastWestSignal","label":"eastWest","meshPrefix":"CitySignal_EW_"}
+  ]
+}

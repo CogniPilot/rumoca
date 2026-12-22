@@ -4,7 +4,7 @@ import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
-import {pageWorld, worlds} from '../../worlds.mjs';
+import {modelDisplayName, pageWorld, worlds} from '../../worlds.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
@@ -22,8 +22,7 @@ const $ = id => document.getElementById(id);
 const world = pageWorld();
 const step = 0.02;
 const inputs = ['drive', 'brake', 'steering', 'boost', 'reverseRequest'];
-// The world's outputs this page shows on the scene: its junction's signals.
-const signals = [['NS', 'northSouthSignal'], ['EW', 'eastWestSignal']];
+const aspects = ['Red', 'Amber', 'Green'];
 // The entity the camera follows and this page sends to other players.
 const followed = 0;
 
@@ -53,22 +52,37 @@ function fail(error) {
 }
 
 async function loadScene(scene) {
-  const base = new URL('../../../library/models/Worlds.City.World/', import.meta.url);
+  const model = worlds[world].model.slice('Rumoca.'.length);
+  const base = new URL('../../../library/models/' + model + '/', import.meta.url);
   const reply = await fetch(new URL('manifest.json', base));
-  if (!reply.ok) throw new Error('The library has no City scene.');
+  if (!reply.ok) throw new Error('The library has no scene manifest for ' + model + '.');
   const manifest = await reply.json();
-  const {scene: city} = await new GLTFLoader().loadAsync(new URL(manifest.scene, base).href);
+  if (manifest.ground) addGround(scene, manifest.ground);
+  if (manifest.fog) scene.fog = new T.Fog(scene.background, manifest.fog.near, manifest.fog.far);
+  const signals = (manifest.signalOutputs ?? []).map(signal=>({...signal, materials:aspects.map(()=>[])}));
+  const city = manifest.scene ? (await new GLTFLoader().loadAsync(new URL(manifest.scene, base).href)).scene : new T.Group();
   scene.add(city);
-  // Each signal lens is its own mesh, named for its street and aspect.
-  const lenses = {NS: [[], [], []], EW: [[], [], []]};
-  city.traverse(node => {
-    const match = /^CitySignal_(NS|EW)_(Red|Amber|Green)_/.exec(node.name);
-    if (!match || !node.isMesh) return;
-    node.material = node.material.clone();
-    node.material.emissive = node.material.color.clone();
-    lenses[match[1]][['Red', 'Amber', 'Green'].indexOf(match[2])].push(node.material);
-  });
-  return {city, lenses};
+  city.traverse(node=>attachSignalMaterials(node,signals));
+  return {city, signals};
+}
+
+function addGround(scene, {size,color,grid}) {
+  const ground = new T.Mesh(new T.PlaneGeometry(size,size), new T.MeshStandardMaterial({color}));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -.012;
+  scene.add(ground);
+  if(grid)scene.add(new T.GridHelper(grid.size,grid.size/grid.spacing,grid.center,grid.color));
+}
+
+function attachSignalMaterials(node, signals) {
+  if (!node.isMesh) return;
+  const signal = signals.find(entry=>node.name.startsWith(entry.meshPrefix));
+  if (!signal) return;
+  const aspect = aspects.findIndex(value=>node.name.startsWith(signal.meshPrefix+value+'_'));
+  if (aspect<0) return;
+  node.material = node.material.clone();
+  node.material.emissive = node.material.color.clone();
+  signal.materials[aspect].push(node.material);
 }
 
 // The followed entity's Rendered rows as a peer frame (peers.mjs renderFrame).
@@ -113,14 +127,13 @@ export const oceanOnly = Object.freeze(['raceSidebar', 'hudRaceClock', 'hudRaceS
 const keys = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ['Shift', 'Boost'], ['R', 'Reverse'], ['P', 'Pause or resume']];
 
 // The shared HUD, for City's vehicle. Returns the pause state its Pause button keeps.
-function mountHud(system) {
+function mountHud(system, name) {
   // Each is marked, so a check can tell what City hides from what it lacks.
   const hide = node => { node.hidden = true; node.dataset.worldHidden = ''; };
   for (const id of oceanOnly) hide($(id));
   // The page marks what only a boat uses; City has no compass either.
   for (const node of document.querySelectorAll('[data-boat], #showCompass')) hide(node);
-  document.querySelector('body > header h1').textContent = system === 'agibot' ?
-    'AgiBot A3 Ultra' : worlds.city.systems[system].split('.').pop().replace(/(\d+)$/, ' $1');
+  document.querySelector('body > header h1').textContent = name;
   $('readout').textContent = 'Starting vehicle…';
   const controls = $('vehicleControls');
   for (const child of controls.children) child.hidden = true;
@@ -174,11 +187,13 @@ function createRenderer(canvas, address, controls, signal) {
 }
 
 async function run() {
-  if (world !== 'city') throw new Error('This page presents City.');
+  if (world !== 'city' && world !== 'empty') throw new Error('This page needs a driving world.');
   const address = new URL(location.href);
   const requested = address.searchParams.get('system') ?? 'defender';
-  if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
-  const hud = mountHud(requested);
+  if (!Object.hasOwn(worlds[world].entities, requested)) throw new Error('This entity is unavailable in this world.');
+  const entity = worlds[world].entities[requested];
+  const name = await modelDisplayName('Entities.'+entity+'.Plant').catch(()=>entity.split('.').at(-1));
+  const hud = mountHud(requested, name);
   if (document.body.dataset.bevyHud === 'true') $('vehicleControls').append($('guiControl'));
   const cameraMenu = $('cameraDepth');
   mountBrowserBevyHud({select: $('guiManager'), address, signal: hud.signal,
@@ -209,7 +224,7 @@ async function run() {
     return;
   }
 
-  const [{session, index}, {lenses}] = await Promise.all([openRuntime(), loadScene(scene)]);
+  const [{session, index}, {signals}] = await Promise.all([openRuntime(world), loadScene(scene)]);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
   const scalars = scalarOutputs(index.variables);
   const written = session.bind_inputs(JSON.stringify(inputs));
@@ -222,7 +237,7 @@ async function run() {
   const frame = renderFrame(layout.maxLinks);
   const peerLayout = renderedLayout([{name: 'render.id', dimensions: [1]}, {name: 'render.pose', dimensions: [1, 7]},
     ...(layout.maxLinks ? [{name: 'render.nLinks', dimensions: [1]}, {name: 'render.linkPose', dimensions: [1, layout.maxLinks, 7]}] : [])]);
-  const invitation = requestedRoom(location.href);
+  const invitation = world === 'city' ? requestedRoom(location.href) : null;
   const others = new Map();
   const room = invitation && await joinCity(invitation, {
     host: new URL(location.href).searchParams.get('host') === '1',
@@ -247,13 +262,12 @@ async function run() {
 
   const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
-  const aspects = ['', 'Red', 'Amber', 'Green'];
   const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
   function draw(elapsed = Infinity) {
     drawn.update(values);
-    for (const [street, name] of signals) {
-      lenses[street].forEach((materials, aspect) => {
-        for (const material of materials) material.emissiveIntensity = values[scalarAt[name]] === aspect + 1 ? 3 : 0.02;
+    for (const {output,materials} of signals) {
+      materials.forEach((group, aspect) => {
+        for (const material of group) material.emissiveIntensity = values[scalarAt[output]] === aspect + 1 ? 3 : 0.02;
       });
     }
     // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
@@ -282,10 +296,10 @@ async function run() {
     Object.assign(readout.dataset, {
       time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yawOf(q).toFixed(4),
       ...Object.fromEntries(scalars.map(name => [name, number(values[scalarAt[name]])])),
-      northSouth: aspects[values[scalarAt.northSouthSignal]], eastWest: aspects[values[scalarAt.eastWestSignal]],
+      ...Object.fromEntries(signals.map(({output,label})=>[label,aspects[values[scalarAt[output]]-1]??''])),
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
-    const shown = scalars.filter(name => !signals.some(([, signal]) => signal === name));
+    const shown = scalars.filter(name => !signals.some(signal => signal.output === name));
     const line = shown.map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
     readout.textContent = line + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
     // The header's one line on a small screen.

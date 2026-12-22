@@ -18,7 +18,7 @@ model ManualGuidanceDynamics
     LieGroups.SO3.EulerB321.to_Quat({relativeHeading_rad, 0.0, 0.0}))
     "The transform G relating the two stationary vehicles. Its velocity block
      is zero because a rigid transform of the world does not add speed.";
-  Systems.Multirotor.Rdd2.ScriptedTransmitter transmitter(
+  Entities.Multirotor.Rdd2.ScriptedTransmitter transmitter(
     eventCount = 9,
     eventTime_s = {0.0, 3.0, 4.0, 4.1, 5.0, 6.0, 6.5, 7.0, 8.0},
     channelPwm_us = [
@@ -31,18 +31,18 @@ model ManualGuidanceDynamics
       1500.0, 1500.0, 1500.0, 1500.0,  700.0;
       1500.0, 1500.0, 1500.0, 1500.0, 1170.0;
       1500.0, 1500.0, 1500.0, 1500.0, 1900.0]);
-  Systems.Multirotor.Rdd2.FlightModeSelector selector(samplePeriod = samplePeriod);
-  Systems.Multirotor.Rdd2.ManualTrajectorySource held(
+  Entities.Multirotor.Rdd2.FlightModeSelector selector(samplePeriod = samplePeriod);
+  Entities.Multirotor.Rdd2.ManualTrajectorySource held(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)
     "Flown against a vehicle that cannot move at all";
-  Systems.Multirotor.Rdd2.ManualTrajectorySource transformed(
+  Entities.Multirotor.Rdd2.ManualTrajectorySource transformed(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)
     "The same sticks flown against the transformed vehicle";
-  Systems.Multirotor.Rdd2.ManualTrajectorySource entered(
+  Entities.Multirotor.Rdd2.ManualTrajectorySource entered(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)

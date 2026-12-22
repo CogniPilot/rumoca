@@ -1,48 +1,74 @@
-# Rumoca content packs
+# Rumoca simulation content
 
-The core library in `modelica/Rumoca` owns reusable interfaces, math, physics,
-and examples such as the unit cube mesh. Content sources live here.
+The core library in [modelica/Rumoca](../modelica/Rumoca) owns reusable
+interfaces, math, physics, and small examples. Simulation content lives here.
 
 | Folder | Owns |
 | --- | --- |
-| `worlds/` | Terrain, roads, placed instances, scenes, and world definitions |
-| `entities/` | Spawnable vehicles, actors, and their model and asset sources |
-| `shared/` | Assets reused by packs. The shared audio catalog is in `shared/audio/`. |
+| [worlds](worlds/) | World definitions and their terrain, scenes, roads, and placements |
+| [entities](entities/) | Vehicles, actors, and other models that can be placed in worlds |
+| [shared](shared/) | Reusable assets, including [audio](shared/audio/) and [wreck meshes](shared/wrecks/) |
+| [tests](tests/) | Modelica tests that require particular worlds or entities |
 
-World and entity folders are a catalog. A pack is a unit that can be built and
-published. Put reusable building sets, vegetation kits, props, and materials in
-their own shared packs when they have multiple consumers. Keep placement data
-with the world and entity-specific audio with the entity.
+[City](worlds/Outdoor/City/), [Ocean](worlds/Outdoor/Ocean/), [Empty World](worlds/Utility/Empty/),
+and [Coastal Drive](worlds/Outdoor/coastal-drive/) are worlds. A published asset pack
+can contain any combination of worlds, entities, and shared assets. Put
+reusable building sets, vegetation, props, or materials in `shared/` when
+more than one world uses them. Each world owns the placement of those assets.
 
-The repository checkout keeps the existing `Rumoca.Worlds`,
-`Rumoca.Systems` and resource paths through directory links. The assembler
-creates conventional Modelica package directories for a portable installation.
+Both catalogs use the same folder structure. Put a model in
+`worlds/<Category>/<World>/` or `entities/<Category>/<Entity>/`.
+Auckland and IIHR are in `worlds/Labs/`. Defender is in
+`entities/GroundVehicle/`. The category groups entries in the Model Browser.
+Define a custom display name in the model folder's `model.json`. The
+assembler preserves the Modelica class names declared by the packages.
+
+## Assemble Modelica sources
+
+The checkout has no links under `modelica/Rumoca` to simulation content.
+Use the source folders above for authoring and the assembler for tools that
+require a standard Modelica package tree. The assembled library uses
+`Rumoca.Worlds` for worlds and `Rumoca.Entities` for authored entities.
+The library's reusable ECS systems are collected in
+[`Rumoca.Simulation.Systems`](../modelica/Rumoca/Simulation/Systems/).
 
 ```sh
 node content/assemble-library.mjs /tmp/rumoca-core
-node content/assemble-library.mjs /tmp/rumoca-with-content \
-  content/entities/source-pack.json content/worlds/source-pack.json \
-  content/worlds/coastal-drive/source-pack.json
+node content/assemble-library.mjs /tmp/rumoca-library --builtin
+node content/assemble-library.mjs /tmp/rumoca-coastal --builtin \
+  content/worlds/Outdoor/coastal-drive/source-pack.json
 ```
 
-An authored source pack lists its Modelica package directories in
-`source-pack.json`. Package targets are relative to the assembled source root.
-Optional resources can be listed in the same manifest. A pack can name the
-source pack IDs it requires and can live outside this repository.
+Pass the assembled directory as the compiler's `--source-root`. The core
+export contains the reusable library. The built-in assembly adds the worlds
+and entities in the corresponding `package.order` files, shared resources,
+and content tests under the assembled `Rumoca.Tests`. The vendor-independent
+release archive uses this built-in assembly. Coastal Drive is an additional
+world with its own source manifest.
 
-## Launch from an asset server
+A source manifest identifies its build inputs and their dependencies.
+Package targets are relative to the assembled source root. The same manifest
+can list resources. To select manifests individually, pass
+`content/entities/source-pack.json`, `content/worlds/source-pack.json`, and
+`content/shared/source-pack.json` as needed. A manifest can also live outside
+this repository.
 
-The [Coastal Drive pack](worlds/coastal-drive/README.md) exercises the browser
-manifest. Stage a pack and serve its output over HTTP. At launch, pass the
-address of its `pack.json` and select the world and entity.
+## Launch published content
+
+Use Rumoca Sim's world and compatible entity picker. Empty World supplies
+level ground and still air for the Defender 110 without any scenery.
+[Coastal Drive's build](worlds/Outdoor/coastal-drive/README.md) shows how to stage a
+world so the same picker can discover it.
+
+The HTTP preview accepts additional published packs at launch. Serve the
+build over HTTP and provide the address of its `pack.json` manifest. Select
+the world and entity by ID.
 
 ```text
 index.html?pack=https%3A%2F%2Fassets.example.org%2Fpines%2Fpack.json&world=pines&entity=rover
 ```
 
-Repeat `pack=` to add more catalogs. Assets resolve relative to the manifest
-that declares them. Tile paths resolve relative to the world's map. Unique
-world and entity IDs let the launcher pair a world with the entity's compiled
-runtime for that world. For a different host, enable CORS on the files it
-serves. The same HTTP manifest can describe resources for a future native
-loader.
+Repeat `pack=` to add more catalogs. Asset addresses resolve relative to the
+manifest that declares them. Tile paths resolve relative to the world's map.
+The launcher pairs a world with the entity's compiled runtime for that world.
+Hosts serving assets across origins must enable CORS.

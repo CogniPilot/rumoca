@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 model PollenImplicitSolve "Tree solve for the MicroDuck implicit integration matrix"
-  import Microduck = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+  import Microduck = Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics;
   import Tree = Rumoca.MultiBodyLie.TreeInertia;
 
   input Real matrix[Microduck.inertiaEntries] = Tree.packLower(identity(Microduck.dofs),

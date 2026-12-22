@@ -156,8 +156,8 @@ pub fn save_policy(output: &Path, result: &TrainingRow) -> io::Result<()> {
         "actuator_delay_ticks": 1,
         "observation_order": observation_order,
         "action_order": JOINTS,
-        "observation_model": "Rumoca.Systems.Humanoid.Microduck.FlatWalking.observe",
-        "actuator_model": "Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics.servoEffort"
+        "observation_model": "Rumoca.Entities.Humanoid.Microduck.FlatWalking.observe",
+        "actuator_model": "Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics.servoEffort"
     });
     fs::write(
         output.join("policy.json"),

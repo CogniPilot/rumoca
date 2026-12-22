@@ -1,9 +1,9 @@
 model MicroDuckSparseEuler
-  extends Rumoca.Systems.Humanoid.Microduck.ArticulatedPlant(
+  extends Rumoca.Entities.Humanoid.Microduck.ArticulatedPlant(
     final useSparseInertia=true,
     contactCount(min=0,max=contactCapacity),
-    contactBody(each min=1,each max=Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics.bodies),
-    final rig=Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics.geometry(),
+    contactBody(each min=1,each max=Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics.bodies),
+    final rig=Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics.geometry(),
     usePolicyPosition=false,
     final useConstraintDryFriction=false,
     final useConstraintJointLimits=false,

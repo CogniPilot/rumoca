@@ -4,6 +4,8 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
+import {withBuiltinLibrary} from '../../content/assemble-library.mjs';
+import {modelMetadata} from '../../content/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
 // description and the static build writes it out as files, so the two cannot
@@ -92,12 +94,14 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // panels and startup screen, running City's module in place of the Ocean
 // scene's. The HUD's markup has one home, the viewer page, until it becomes a
 // module of its own.
-export async function cityPage(viewer) {
+export async function cityPage(viewer, world = 'city') {
+  const folder = world === 'empty' ? 'Utility/Empty' : 'Outdoor/City';
+  const title = modelMetadata(join(packageDir, '../../content/worlds', folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
-  page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>City · Rumoca Sim</title>', 'title');
-  page = replaceOnce(page, '<body>', '<body data-world="city">', 'body');
+  page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
+  page = replaceOnce(page, '<body>', '<body data-world="' + world + '">', 'body');
   page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
-  page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="City simulation"', 'canvas label');
+  page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
   return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>', '<script type="module" src="./worlds/city/city.mjs"></script>', 'module');
 }
@@ -209,6 +213,7 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
   add('index.html', {source: 'sim', text: () => entryPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
+  add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
@@ -219,13 +224,15 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   }
 
   const repository = join(packageDir, '..', '..');
-  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await librarySourceDigest(join(repository, 'modelica'))};
+  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await withBuiltinLibrary(librarySourceDigest)};
   const libraryRuntime = async (folder, published) => {
     const manifest = JSON.parse(await readFile(join(resolve(folder), 'manifest.json'), 'utf8'));
     requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
     for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
   };
   await libraryRuntime(runtime, 'runtime/');
+  requireBuiltFrom(JSON.parse(await readFile(join(resolve(runtime), 'empty/manifest.json'), 'utf8')),
+    built, 'The Empty World runtime');
   for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
   await libraryRuntime(microduck, libraryMicroduckRollers);
   const staged = [];

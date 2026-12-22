@@ -1,31 +1,39 @@
 import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Asset} from '../../modelica/Rumoca/Systems/Actors/Resources/Source/gltf-source.mjs';
+import {Asset} from '../../content/entities/Actors/Resources/Source/gltf-source.mjs';
 import {BoxGeometry,BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,ConeGeometry,Vector3} from './viewer/vendor/three.module.mjs';
-import {shoreEast,terrainHeight} from '../../content/worlds/coastal-drive/web/terrain.mjs';
-import {palmGeometry} from '../../content/worlds/coastal-drive/palms.mjs';
+import {palmGeometry} from '../../content/worlds/Outdoor/coastal-drive/palms.mjs';
+import {modelMetadata} from '../../content/model-metadata.mjs';
+import {openCoastalSurface} from './sample-coastal-surface.mjs';
 
-const [runtime,output]=process.argv.slice(2);
-if (!runtime || !output) throw Error('Usage: node stage-coastal-preview.mjs RUNTIME OUTPUT');
+const [runtime,output,surfaceRuntime]=process.argv.slice(2);
+if (!surfaceRuntime) throw Error('Usage: node stage-coastal-preview.mjs RUNTIME OUTPUT SURFACE_RUNTIME');
 const here=fileURLToPath(new URL('.',import.meta.url)),out=resolve(output);
-const library=resolve(here,'../../modelica/Rumoca/Worlds');
-const pack=resolve(here,'../../content/worlds/coastal-drive');
-const layoutSource=await readFile(join(pack,'modelica/CoastalDrive/Layout.mo'),'utf8');
-const citySource=await readFile(join(library,'City/Layout.mo'),'utf8');
-const layout={};
-for (const [key,body] of [[['coastBase','coastAmplitude','coastWavelength','hillStart','hillRamp','hillHeight',
-  'beachWidth','beachSlope','seaLevel'],layoutSource],[['avenueHalfSpan','sideStreetHalfSpan','curbOffset','sidewalkRise'],citySource]]) {
-  for (const name of key) {
-    const match=body.match(new RegExp(`constant Real ${name}(?:\\([^)]*\\))?=([-+.\\d]+)`));
-    if (!match) throw Error('Missing Coastal terrain constant '+name);
-    layout[name]=Number(match[1]);
-  }
-}
+const content=resolve(here,'../../content');
+const city=join(content,'worlds/Outdoor/City');
+const pack=resolve(here,'../../content/worlds/Outdoor/coastal-drive');
+const citySource=await readFile(join(city,'Layout.mo'),'utf8');
 const {tileSize,tileBounds,routes,signs}=JSON.parse(await readFile(join(pack,'routes.json'),'utf8'));
 await mkdir(join(out,'tiles'),{recursive:true});
 
-const roadbed=(x,z)=>terrainHeight(layout,x,-z);
+const surface=await openCoastalSurface(surfaceRuntime);
+const [,,seaLevel,beachSlope]=surface.sample(0,0);
+const layout={seaLevel,beachSlope};
+for (const name of ['avenueHalfSpan','sideStreetHalfSpan']) {
+  const match=citySource.match(new RegExp(`constant Real ${name}(?:\\([^)]*\\))?=([-+.\\d]+)`));
+  if (!match) throw Error('Missing City terrain constant '+name);
+  layout[name]=Number(match[1]);
+}
+const start=-(tileBounds[3]+.5)*tileSize-96,end=-(tileBounds[2]-.5)*tileSize+96,step=2;
+const shore={start,step,samples:Array.from({length:Math.ceil((end-start)/step)+1},
+  (_,i)=>surface.sample(0,start+i*step)[1])};
+const samples=new Map();
+function roadbed(x,z) {
+  const key=x+'/'+z;
+  if(!samples.has(key))samples.set(key,surface.sample(x,-z)[0]);
+  return samples.get(key);
+}
 const color=value=>new Color(value).toArray();
 const unit=(x,z)=>{const v=Math.sin(x*127.1+z*311.7)*43758.5453;return v-Math.floor(v);};
 function writeScene(name,file,batches) {
@@ -124,9 +132,9 @@ writeScene('Coastal roads',join(out,'roads.glb'),[roads]);
 
 const grass=new Color(0x526348),sand=new Color(0xe4ce9e),seaFloor=new Color(0x507d77);
 function landSample(x,z) {
-  const shore=shoreEast(layout,-z);
-  const beach=Math.max(0,Math.min(1,(x-shore+30)/19));
-  const submerged=Math.max(0,Math.min(1,(x-shore)/15));
+  const coast=surface.sample(0,-z)[1];
+  const beach=Math.max(0,Math.min(1,(x-coast+30)/19));
+  const submerged=Math.max(0,Math.min(1,(x-coast)/15));
   const tint=grass.clone().lerp(sand,beach).lerp(seaFloor,submerged).multiplyScalar(.91+.16*unit(x,z)).toArray();
   const y=roadbed(x,z)-(Math.abs(x)<=layout.avenueHalfSpan && Math.abs(z)<=layout.sideStreetHalfSpan ? .22 : .015);
   return [y,...tint];
@@ -178,7 +186,7 @@ function skyline(tile,near) {
 function homesAndPalms(tile,near) {
   const batch=new Batch(),foliage=new Batch('Palm fronds',true);
   for(let x=Math.ceil(tile.minX/17)*17;x<tile.maxX;x+=17) for(let z=Math.ceil(tile.minZ/19)*19;z<tile.maxZ;z+=19) {
-    const random=unit(x,z),north=-z,shore=shoreEast(layout,north);
+    const random=unit(x,z),north=-z,shore=surface.sample(0,north)[1];
     if(x<-94 && x>-234 && z<-478 && z>-756 && random>.30 &&
         paths[1].points.every(([px,pz])=>Math.hypot(px-x,pz-z)>12)) {
       const y=roadbed(x,z),w=7+random*3,d=8,h=3.1+random*.5;
@@ -204,9 +212,14 @@ for(let col=tileBounds[0];col<=tileBounds[1];col++) for(let row=tileBounds[2];ro
   }
   tiles.push(tile);
 }
-await writeFile(join(out,'map.json'),JSON.stringify({layout,tiles,paths,signs}));
-await cp(join(pack,'pack.json'),join(out,'pack.json'));
-await cp(join(library,'City/Resources/Visualization/City.glb'),join(out,'City.glb'));
+for(const sign of signs)sign.height=roadbed(sign.x,sign.z);
+surface.close();
+await writeFile(join(out,'map.json'),JSON.stringify({layout,shore,tiles,paths,signs}));
+const catalog=JSON.parse(await readFile(join(pack,'pack.json'),'utf8'));
+catalog.worlds[0].name=modelMetadata(pack).name;
+catalog.entities[0].name=modelMetadata(join(content,'entities/GroundVehicle/Defender110')).name;
+await writeFile(join(out,'pack.json'),JSON.stringify(catalog));
+await cp(join(city,'Resources/Visualization/City.glb'),join(out,'City.glb'));
 await cp(runtime,join(out,'runtime'),{recursive:true});
 const viewer=join(here,'viewer');
 await cp(join(pack,'web'),out,{recursive:true});
@@ -216,5 +229,5 @@ for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-sess
   await cp(join(viewer,name),join(out,name));
 }
 for(const name of ['city-interiors.mjs','city-tree-wind.mjs']) {
-  await cp(join(library,'../Systems/Actors/Resources/Preview',name),join(out,name));
+  await cp(join(content,'entities/Actors/Resources/Preview',name),join(out,name));
 }

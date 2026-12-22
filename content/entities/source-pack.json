@@ -1,4 +1,4 @@
 {
   "id": "rumoca-entities",
-  "packages": [{"source":"Systems","target":"Rumoca/Systems"}]
+  "packages": [{"source":".","target":"Rumoca/Entities","orderedPackage":true}]
 }

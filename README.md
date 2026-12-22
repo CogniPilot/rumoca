@@ -112,7 +112,8 @@ cargo xtask verify quick
 ## License
 
 Rumoca is licensed under the [Apache License 2.0](LICENSE).
-Modelica library source and visual-asset attributions are in the [library README](modelica/Rumoca/README.md) and [NOTICE](NOTICE). The [shared audio credits](modelica/Rumoca/Worlds/Resources/Audio/README.md) identify the creator, source and license of every recording.
+Worlds, entities, and shared assets live in [simulation content](content/README.md).
+Modelica library source and visual-asset attributions are in the [library README](modelica/Rumoca/README.md) and [NOTICE](NOTICE). The [shared audio credits](content/shared/audio/README.md) identify the creator, source and license of every recording.
 
 The published `rumoca` and `rumoca-lsp` binaries are statically linked and
 embed their Rust dependencies, so they ship under those dependencies' licenses

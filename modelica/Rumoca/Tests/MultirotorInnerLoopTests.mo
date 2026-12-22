@@ -15,7 +15,7 @@ model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
     Real combinedRotorThrust[4];
     Real saturatedWrench[4];
     Real combinedWrench[4];
-    Systems.Multirotor.Rdd2.RotorGeometry rotorGeometry;
+    Entities.Multirotor.Rdd2.RotorGeometry rotorGeometry;
   algorithm
     // A pure roll-rate error drives a single-axis moment via I * k * error.
     moment := Control.Multirotor.RateLoop.bodyMoment(

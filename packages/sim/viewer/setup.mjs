@@ -23,12 +23,12 @@ async function loadWorlds() {
   });
   const coastal = await stagedCoastalWorld();
   if (coastal) {
-    const {id,name,model,systems,labels}=coastal;
-    worlds.push({id,name,model,bindings:new Map(Object.entries(systems)
-      .map(([key,value])=>[key,'Rumoca.Systems.'+value+'.System'])),labels:new Map(Object.entries(labels))});
+    const {id,name,model,entities,labels}=coastal;
+    worlds.push({id,name,model,bindings:new Map(Object.entries(entities)
+      .map(([key,value])=>[key,'Rumoca.Entities.'+value+'.System'])),labels:new Map(Object.entries(labels))});
   }
   if (!worlds.some(candidate => candidate.id === world.value)) {
-    throw new Error('No compatible systems were found for this world.');
+    throw new Error('No compatible entities were found for this world.');
   }
   return worlds;
 }
@@ -65,7 +65,7 @@ dialog.querySelector('.mode-switch').before(
   Object.assign(document.createElement('p'), {className: 'sim-mode-label', textContent: 'Mode'}),
 );
 $('entryChoice').hidden = true;
-systemLabel.textContent = 'Compatible system';
+systemLabel.textContent = 'Compatible entity';
 
 const selection = document.createElement('div');
 selection.className = 'sim-selection';
@@ -157,7 +157,7 @@ function initialize(worlds) {
     if (selected().bindings.has(vehicles.value)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    $('fleetLaunchStatus').textContent = 'Choose a compatible system before launching.';
+    $('fleetLaunchStatus').textContent = 'Choose a compatible entity before launching.';
   }, {capture: true});
 
   download.disabled = load.disabled = false;

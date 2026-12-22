@@ -740,17 +740,18 @@ root of the Modelica Standard Library source tree.
 
 ```sh
 fixture=infra/modelica_models/tools/collision_bench/mujoco
-world=modelica/Rumoca/Worlds/Ocean
+node content/assemble-library.mjs /tmp/rumoca-boardwalk-library --builtin
+world=/tmp/rumoca-boardwalk-library/Rumoca/Worlds/Ocean
 exports=/tmp/rumoca-ocean-boardwalk-fmu
 
 rumoca compile "$world/MicroDuckSolidBoardwalkSystem.mo" \
   --model Rumoca.Worlds.Ocean.MicroDuckSolidBoardwalkSystem \
-  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 rumoca compile "$world/MicroDuckWalkingSignals.mo" \
   --model Rumoca.Worlds.Ocean.MicroDuckWalkingSignals \
-  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 rumoca compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
-  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 
 taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
   --glb "$BOARDWALK_GLB" --pollen-mjlab "$POLLEN_MJLAB" --reference "$POLLEN_REFERENCE_MJB" \
@@ -854,7 +855,7 @@ Restricting MuJoCo to deck contacts produced the same trajectory comparison
 on this walk.
 
 `MicroDuckBoardwalkJointStictionProbe.mo` isolates the first 5 ms of that
-comparison using `Rumoca.Systems.Humanoid.Microduck.ArticulatedPlant`. This
+comparison using `Rumoca.Entities.Humanoid.Microduck.ArticulatedPlant`. This
 robot accepts contacts from its environment at each 5 ms physics step. Supply
 the world-space point, unit normal from the surface toward the robot, signed
 distance (negative for overlap), and one-based robot body index for each

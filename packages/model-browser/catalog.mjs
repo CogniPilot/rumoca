@@ -35,8 +35,8 @@ function render(){
   }
 }
 function tab(){
-  kind = location.hash==='#worlds' ? 'Worlds' : 'Systems';
-  for(const name of ['Systems','Worlds']){const a=$(name.toLowerCase());if(kind===name)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
+  kind = location.hash==='#worlds' ? 'Worlds' : 'Entities';
+  for(const name of ['Entities','Worlds']){const a=$(name.toLowerCase());if(kind===name)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
   $('heading').textContent=kind;
   $('category').replaceChildren(new Option('All categories',''),...Array.from(new Set(items.filter(i=>i.kind===kind).map(i=>i.category))).sort().map(c=>new Option(c,c)));
   render();

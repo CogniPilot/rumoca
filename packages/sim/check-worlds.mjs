@@ -3,7 +3,7 @@ import {joinFleetRoom} from './viewer/fleet-room.mjs';
 import {heldVessel, launchAddress, pageWorld, worldChannel, worldRooms, worlds} from './viewer/worlds.mjs';
 
 // A second world, as the table will hold one: its own page and systems.
-const table = {...worlds, quarry: {model: 'Rumoca.Worlds.Quarry.World', page: './worlds/quarry/', systems: {drone: 'Multirotor.Rdd2'}}};
+const table = {...worlds, quarry: {model: 'Rumoca.Worlds.Quarry.World', page: './worlds/quarry/', entities: {drone: 'Multirotor.Rdd2'}}};
 const sim = new URL('./viewer/', import.meta.url).href;
 
 // A page presents the world whose page it is, and no other page presents one.
@@ -24,7 +24,7 @@ assert.throws(() => worldChannel(undefined, 'regatta', table), /does not present
 assert.throws(() => worldChannel('tunnel', 'regatta', table), /does not present a world/);
 assert.throws(() => worldChannel('toString', 'regatta', table), /does not present a world/);
 // A world that holds its vessel has no rooms.
-assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['coastal-drive', 'basin']);
+assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['empty', 'coastal-drive', 'basin']);
 assert.throws(() => worldChannel('basin', 'regatta', table), /no multiplayer rooms/);
 assert.throws(() => worldChannel('ocean', '', table), /needs a name/);
 
@@ -58,15 +58,16 @@ assert.equal(launchAddress('quarry', 'drone', '', {room: 'regatta', fleet: 3}, s
 assert.equal(launchAddress('quarry', 'drone', '', {room: 'n-abc', fleet: 1, name: 'Pit lane', host: true}, sim, table),
   sim + 'worlds/quarry/?system=drone&room=n-abc&join=1&fleet=1&fleetName=Pit+lane&host=1');
 assert.equal(launchAddress('quarry', 'drone', '', undefined, sim + 'index.html', table), sim + 'worlds/quarry/?system=drone');
+assert.equal(launchAddress('empty', 'defender', '', undefined, sim, table), sim + 'empty.html?system=defender');
 assert.equal(launchAddress('coastal-drive', 'defender-110', '', undefined, sim + 'index.html?pack=extra.json', table),
   sim + 'coastal-drive/index.html?world=coastal-drive&entity=defender-110&pack='+encodeURIComponent(sim+'extra.json'));
 assert.throws(() => launchAddress('coastal-drive', 'defender-110', '', {room: 'regatta', fleet: 1}, sim, table), /no multiplayer rooms/);
-assert.throws(() => launchAddress('quarry', 'hobie', '', undefined, sim, table), /system is unavailable/);
+assert.throws(() => launchAddress('quarry', 'hobie', '', undefined, sim, table), /entity is unavailable/);
 assert.throws(() => launchAddress('tunnel', 'model', '', undefined, sim, table), /does not present a world/);
 // A world that holds its vessel starts on its page as it is, alone.
 assert.equal(launchAddress('basin', heldVessel, '', undefined, sim, table), sim + 'onrt.html');
 assert.equal(launchAddress('basin', heldVessel, '', undefined, sim + 'onrt.html', table), null);
-assert.throws(() => launchAddress('basin', 'hobie', '', undefined, sim, table), /system is unavailable/);
+assert.throws(() => launchAddress('basin', 'hobie', '', undefined, sim, table), /entity is unavailable/);
 assert.throws(() => launchAddress('basin', heldVessel, '', {room: 'regatta', fleet: 1}, sim, table), /no multiplayer rooms/);
 
 console.log('Worlds passed: pages, room names and launch addresses for ' + Object.keys(table).join(' and ') + '.');

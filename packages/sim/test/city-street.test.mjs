@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 
-const resources=new URL('../../../modelica/Rumoca/Worlds/City/',import.meta.url);
+const resources=new URL('../../../content/worlds/Outdoor/City/',import.meta.url);
 const sceneData=Promise.all([
   readFile(new URL('Resources/Visualization/City.glb',resources)),
   readFile(new URL('Layout.mo',resources),'utf8'),

@@ -1102,14 +1102,17 @@ jobs:
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
           work="${RUNNER_TEMP:?}/sim-runtime"
+          library="$work/library"
+          mkdir -p "$work"
+          node content/assemble-library.mjs "$library" --builtin
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
-          "$rumoca" compile modelica/Rumoca/package.mo --source-root modelica \
+          "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
-            --built-from "$(git rev-parse HEAD)" --library modelica
-          node packages/sim/check-runtime.mjs "$rumoca" modelica "$work/city-runtime"
+            --built-from "$(git rev-parse HEAD)" --library "$library"
+          node packages/sim/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
           node packages/sim/check-worlds.mjs
           node packages/sim/check-viewer-provenance.mjs
           node packages/sim/check-co-simulation.mjs
@@ -3173,7 +3176,7 @@ jobs:
         shell: bash
         run: .github/scripts/ensure-msl-release-zip.sh
 
-      - name: Check library Scenarios and build City and MicroDuck runtimes
+      - name: Check library scenarios and build City, Empty World, and MicroDuck runtimes
         # The same commands the Template Runtime (wasm) job checks the runtime
         # with: /sim publishes what was built from this commit's Modelica.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
@@ -3186,21 +3189,26 @@ jobs:
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f packages/sim/check-library-scenarios.mjs ]]; then
-            node packages/sim/check-library-scenarios.mjs target/release/rumoca
-          fi
           work="${RUNNER_TEMP:?}/sim-runtime"
-          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+          library="$work/library"
+          mkdir -p "$work"
+          node content/assemble-library.mjs "$library" --builtin
+          node packages/sim/check-library-scenarios.mjs target/release/rumoca "$library"
+          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
-          node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco"
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
+            -m Rumoca.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
+          node packages/sim/build-runtime.mjs "$work/empty/Rumoca_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
+          node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
-          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+          target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
             -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
           node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
-            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           EOS
 
       - name: Build Model Browser and Modelica reference into the Pages tree
@@ -3366,7 +3374,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/Rumoca/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|modelica/Rumoca/|content/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
             echo "assemble=true" >> "$GITHUB_OUTPUT"
           else
             echo "assemble=false" >> "$GITHUB_OUTPUT"

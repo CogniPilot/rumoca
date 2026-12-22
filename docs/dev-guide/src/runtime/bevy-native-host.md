@@ -7,7 +7,7 @@ with Three.js and Web Audio. World-specific code supplies the scene and spawn
 locations.
 
 The sample imports a native FMI 3 Co-Simulation FMU and binds the
-`Rumoca.Simulation.Core.Systems.Render` entity table once. The table has
+`Rumoca.Simulation.Systems.Render` entity table once. The table has
 `id[n]`, `meshId[n]`, and `pose[n,7]` Float64 arrays. Pose rows contain metres in
 east, north, up order, followed by a scalar-first quaternion. The host reads
 the three value references in a single call into a retained numeric buffer.
@@ -81,10 +81,10 @@ same native SONIC runner and binds the output poses to the rig's mesh table.
 The model's presentation file supplies the camera anchors and keys to both viewers.
 
 ```sh
-presentation=modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/presentation.json
+presentation=content/entities/Humanoid/AgibotA3Ultra/Resources/presentation.json
 cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
   --features desktop --bin rumoca-bevy-desktop -- \
-  --city modelica/Rumoca/Worlds/City/Resources/Visualization \
+  --city content/worlds/Outdoor/City/Resources/Visualization \
   "$preview" "$presentation" "$runner"
 ```
 
@@ -135,12 +135,12 @@ provide effects such as scene reflections and refraction.
 
 ## Ocean with Bevy ECS
 
-The Ocean Bevy ECS viewer uses the same `Rumoca.Simulation.Core.Systems.Render`
+The Ocean Bevy ECS viewer uses the same `Rumoca.Simulation.Systems.Render`
 pose format as the desktop host. The Whaler and regatta models publish the
 entity IDs, mesh IDs and ENU poses for the boat, committee launch and deployed
 marks through the Ocean FMU. The Bevy ECS viewer owns the scenery and GPU
 resources and loads the GLBs with Bevy's glTF loader. The manifest in
-`modelica/Rumoca/Worlds/Ocean/Resources/Visualization` maps the model's mesh IDs
+`content/worlds/Outdoor/Ocean/Resources/Visualization` maps the model's mesh IDs
 to the GLB filenames. AgiBot receives body poses from the SONIC walking runner.
 
 Set `OCEAN_URL` to a running Ocean preview with the scenery assets and the

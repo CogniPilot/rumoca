@@ -1,4 +1,4 @@
-import {launchAddress,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
+import {launchAddress,modelDisplayName,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
 import {createNamedRoom,namedRoomChannel,namedRoomId,observeDirectory,privateRoom,publicRoom,validFleetRoom} from './fleet-directory.mjs';
 import {optionalFleetSeat} from './fleet-seat.mjs';
 import {fleetNetworkChanges,legacyFleetService,multiplayerUnavailable} from './fleet-network.mjs';
@@ -11,19 +11,26 @@ export async function chooseVehicle(url){
   const dialog=$('vehiclePicker'),form=dialog.querySelector('form'),vehicles=$('vehicleType');
   const world=$('worldType'),protocols={},pickers={};
   for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
-  const coastal=await stagedCoastalWorld();
   const hasSetup=Boolean($('scenario-status'));
-  if(coastal&&![...world.options].some(option=>option.value===coastal.id))world.add(new Option(coastal.name,coastal.id));
-  if(coastal&&!hasSetup){
+  const empty = modelDisplayName('Worlds.Empty.World').then(async name => ({
+    id:'empty', name, labels:{defender:await modelDisplayName('Entities.'+worlds.empty.entities.defender+'.Plant')}
+  })).catch(()=>null);
+  const singlePlayerWorlds = (await Promise.all([empty,stagedCoastalWorld()])).filter(Boolean);
+  for(const entry of singlePlayerWorlds){
+    if(![...world.options].some(option=>option.value===entry.id))world.add(new Option(entry.name,entry.id));
+  }
+  if(!hasSetup){
     const worldLabel=dialog.querySelector('label[for="worldType"]');
     dialog.querySelector('label[for="vehicleType"]').before(worldLabel,world);
   }
   const localVehicles=[...vehicles.options];
+  let singlePlayerSelection = false;
   function switchVehicles(){
-    if(hasSetup||!coastal)return;
-    if(world.value===coastal.id){
-      vehicles.replaceChildren(...Object.entries(coastal.labels).map(([id,label])=>new Option(label,id)));
-    }else if(vehicles.options[0]?.value==='defender-110')vehicles.replaceChildren(...localVehicles);
+    if(hasSetup)return;
+    const entry = singlePlayerWorlds.find(entry=>entry.id===world.value);
+    if(entry)vehicles.replaceChildren(...Object.entries(entry.labels).map(([id,label])=>new Option(label,id)));
+    else if(singlePlayerSelection)vehicles.replaceChildren(...localVehicles);
+    singlePlayerSelection = Boolean(entry);
   }
   const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,
     elsewhere=()=>pageWorld()!==world.value;
@@ -233,7 +240,8 @@ export async function chooseVehicle(url){
     }finally{busy=false;update();}
   };
   dialog.oncancel=e=>e.preventDefault();
-  if(coastal&&url.searchParams.get('choose')===coastal.id)world.value=coastal.id;
+  const chosenWorld = url.searchParams.get('choose');
+  if(singlePlayerWorlds.some(entry=>entry.id===chosenWorld))world.value=chosenWorld;
   switchVehicles();
   mode(invited||url.searchParams.get('menu')==='fleet');
   dialog.showModal();

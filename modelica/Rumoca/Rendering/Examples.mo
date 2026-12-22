@@ -36,7 +36,7 @@ package Examples "Native Modelica rendering of ECS entity data"
   partial model Display "Scene facts read from the Core Render system"
     parameter Integer width(min=1)=40;
     parameter Integer height(min=1)=30;
-    Core.Systems.Render render(nEntities=2,maxLinks=7);
+    Rumoca.Simulation.Systems.Render render(nEntities=2,maxLinks=7);
     ArticulatedFigure figure;
     Ground ground;
   protected

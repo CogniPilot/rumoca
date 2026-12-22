@@ -7,7 +7,7 @@ import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
 import {createAudioSystem} from '../viewer/audio-system.mjs';
 
 const presentation = JSON.parse(await readFile(new URL(
-  '../../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
+  '../../../content/entities/Humanoid/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
 
 test('one AgiBot camera definition works with both world bases', () => {
   const ocean = new THREE.Group();

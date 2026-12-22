@@ -24,11 +24,11 @@ model OpticalFlowPlaneTests
   algorithm
     inclinedNormal := {0.2, -0.1, sqrt(0.95)};
     (flatLos, flatRange, flatVisible) :=
-      Systems.Multirotor.Rdd2.simulateOpticalFlowPlane(
+      Entities.Multirotor.Rdd2.simulateOpticalFlowPlane(
         {0.0, 0.0, 2.0}, {1.0, -0.5, 0.2}, identity(3),
         {0.1, -0.2, 0.3}, {0.0, 0.0, 1.0}, 0.0, 0.01, 0.35);
     (inclinedLos, inclinedRange, inclinedVisible) :=
-      Systems.Multirotor.Rdd2.simulateOpticalFlowPlane(
+      Entities.Multirotor.Rdd2.simulateOpticalFlowPlane(
         {0.0, 0.0, 2.0}, {1.0, -0.5, 0.2}, identity(3),
         {0.1, -0.2, 0.3}, inclinedNormal, 0.0, 0.01, 0.35);
     assert(flatVisible > 0.5 and inclinedVisible > 0.5,

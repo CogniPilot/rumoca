@@ -173,7 +173,7 @@ def probe(recording, out, dynamic, packed, direct_packed, dynamics):
         inertia_variables, inertia = inertia_equations(dt, gravity, storage, packed, direct_packed)
         inertia_variables += common_variables
     source = f"""model PollenWalkInertiaProbe
-  import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+  import A = Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics;
   import Quat = Rumoca.LieGroups.SO3.Quat;
   {initial_values}
   constant Real mountingOrientation[15,4] = {modelica(model.body_quat[body_ids[1:]])};

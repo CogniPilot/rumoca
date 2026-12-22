@@ -1,6 +1,6 @@
 within Rumoca.Marine.Sailing;
 model FleetCollision "Sampled hull contacts against peer vessels and the shared fleet"
-  extends Rumoca.Simulation.Robotics.Systems.Collision;
+  extends Rumoca.Simulation.Systems.Collision;
   parameter Real kind;
   input Real pose[7],tilt[2],traffic[4,9],trafficTilt[4,2],sceneTraffic[6,9],sceneTilt[6,2],collisionRank;
   discrete output Real peerForce[3](each start=0,each fixed=true),peerContact[4](each start=0,each fixed=true);

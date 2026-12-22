@@ -51,7 +51,7 @@ export async function loadBoat(read=fetch){
 let sailAppearance;
 
 function applySailAppearance(material,sail,raceNumber){
- const url=new URL('../../library/models/Systems.Sailboat.Hobie16.Plant/sail-appearance.json',import.meta.url);
+ const url=new URL('../../library/models/Entities.Sailboat.Hobie16.Plant/sail-appearance.json',import.meta.url);
  sailAppearance??=fetch(url).then(response=>{
    if(!response.ok)throw new Error('Sail appearance unavailable');
    return response.json();

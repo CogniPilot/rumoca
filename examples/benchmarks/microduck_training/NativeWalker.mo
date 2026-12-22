@@ -2,8 +2,8 @@
 package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tracking"
   import RL = Rumoca.ReinforcementLearning;
   import PPO = Rumoca.ReinforcementLearning.PPO;
-  import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
-  import Task = Rumoca.Systems.Humanoid.Microduck.FlatWalking;
+  import A = Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics;
+  import Task = Rumoca.Entities.Humanoid.Microduck.FlatWalking;
 
   constant Integer positionEnd = A.positions;
   constant Integer velocityEnd = positionEnd+A.dofs;
@@ -56,8 +56,8 @@ package NativeWalker "Native PPO training for flat-ground MicroDuck velocity tra
     parameter Real command[3] = walkingCommand;
     final parameter A.Geometry rig = A.geometry();
     final parameter A.ReferenceInertia reference = A.referenceInertia(rig);
-    output Real weights[hiddenCount*(Rumoca.Systems.Humanoid.Microduck.FlatWalking.observations+1)
-      +(Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics.hinges+1)*(hiddenCount+1)];
+    output Real weights[hiddenCount*(Rumoca.Entities.Humanoid.Microduck.FlatWalking.observations+1)
+      +(Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics.hinges+1)*(hiddenCount+1)];
     output Real meanReward[updates];
     output Real meanLoss[updates];
     output Real weightChange;

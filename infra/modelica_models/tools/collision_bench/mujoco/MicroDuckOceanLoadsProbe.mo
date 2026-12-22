@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 model MicroDuckOceanLoadsProbe "Check Ocean MicroDuck telemetry and applied generalized loads"
-  import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+  import A = Rumoca.Entities.Humanoid.Microduck.ArticulatedMechanics;
   import Loads = Rumoca.Worlds.Ocean.MicroDuckLoads;
   parameter A.Geometry rig = A.geometry();
   input Real position[A.positions] = cat(1,{0,0,0.11812345278128612,1,0,0,0},A.home);

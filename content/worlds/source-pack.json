@@ -1,6 +1,5 @@
 {
   "id": "rumoca-worlds",
   "requires": ["rumoca-entities"],
-  "packages": [{"source":"Worlds","target":"Rumoca/Worlds"}],
-  "resources": [{"source":"wrecks","target":"Rumoca/Marine/Resources/Wrecks"}]
+  "packages": [{"source":".","target":"Rumoca/Worlds","orderedPackage":true,"categorized":true}]
 }

@@ -23,13 +23,13 @@ options (`Visualization.writeView`, or the `style`, `optionNames` and
 | `river3d` | The river in 3D: concentric shells of free-falling space (latitude/longitude nets joined by radial lines) stream inward, stretch radially, cross the horizon at c and twist with frame dragging; a wedge is cut away | slice |
 | `clocks` | Time-contracting grid: a sheet that sinks by the time each static clock has lost, `(1 - alpha)(t - t0)`; ticking clock faces; each body's own proper-time clock | slice |
 | `spacetime` | 2+1 spacetime diagram: worldlines against coordinate time; light cones on the "now" plane that narrow and tilt with the metric | tracks; cones need the slice |
-| `twins` | Twin paradox: Minkowski diagram with sliders for speed, turnaround distance and acceleration; worldlines, proper-time ticks, yearly light signals and the traveller's line of simultaneity recomputed live, with the simulated worldlines overlaid | a twin-paradox scene (`Rumoca.Systems.TwinParadox`) |
-| `lensing` | Gravitational lensing like a deep telescope image: background galaxies seen through a foreground galaxy (isothermal ellipse with external shear) or point mass; sliders for mass, shape and redshifts; critical curves, a source-plane inset with caustics, convergence and magnification maps; drag to move the lens, scroll to zoom | a `lens` record (`Visualization.writeLens`, `Rumoca.Systems.GalaxyLensing`) |
-| `lensfit` | Lens inversion, one case or a library: a gallery of cases with thumbnails and how close each fit came to the truth; for the chosen case its key numbers (mass with error, ring-radius estimate, truth, Einstein radius, fit quality), the observed image, the simulation of the first radius-based estimate, the fitted simulation and the residual in units of the noise, each with a colour bar and the fitted critical curve; the cost and mass per iteration; a table of every parameter before and after the fit with its error and the truth. Hover an image for pixel values; arrow keys step through cases. Drawn as HTML over the view | `lensImage` records and `lensFit` records, tagged with a case (`Visualization.writeLensInversion`; `Rumoca.Systems.LensInversion`, `LensInversionLibrary`, `LensInversionFromFile`) |
+| `twins` | Twin paradox: Minkowski diagram with sliders for speed, turnaround distance and acceleration; worldlines, proper-time ticks, yearly light signals and the traveller's line of simultaneity recomputed live, with the simulated worldlines overlaid | a twin-paradox scene (`Rumoca.Entities.TwinParadox`) |
+| `lensing` | Gravitational lensing like a deep telescope image: background galaxies seen through a foreground galaxy (isothermal ellipse with external shear) or point mass; sliders for mass, shape and redshifts; critical curves, a source-plane inset with caustics, convergence and magnification maps; drag to move the lens, scroll to zoom | a `lens` record (`Visualization.writeLens`, `Rumoca.Entities.GalaxyLensing`) |
+| `lensfit` | Lens inversion, one case or a library: a gallery of cases with thumbnails and how close each fit came to the truth; for the chosen case its key numbers (mass with error, ring-radius estimate, truth, Einstein radius, fit quality), the observed image, the simulation of the first radius-based estimate, the fitted simulation and the residual in units of the noise, each with a colour bar and the fitted critical curve; the cost and mass per iteration; a table of every parameter before and after the fit with its error and the truth. Hover an image for pixel values; arrow keys step through cases. Drawn as HTML over the view | `lensImage` records and `lensFit` records, tagged with a case (`Visualization.writeLensInversion`; `Rumoca.Entities.LensInversion`, `LensInversionLibrary`, `LensInversionFromFile`) |
 | `raytrace` | GPU ray tracer of null geodesics in Kerr-Schild form: shadow, photon ring, lensed sky, a thin accretion disk glowing as a blackbody (temperature from the hole's mass and accretion rate) with streaks and rings, Doppler and gravitational shifts, ray-traced bodies; orbit or ride along with a body | `metric` record of a known family (`writeMetric`) |
-| `cosmos` | The expanding universe in 3D: comoving galaxies carried apart by a(t), coloured by whether their light has reached us and whether our light can still reach them; the Hubble sphere, the particle and event horizons and the last-scattering sphere; an inset with a(t) and the energy budget; proper or comoving coordinates; log-time clock | an `expansion` record (`Rumoca.Systems.CosmicExpansion`) |
+| `cosmos` | The expanding universe in 3D: comoving galaxies carried apart by a(t), coloured by whether their light has reached us and whether our light can still reach them; the Hubble sphere, the particle and event horizons and the last-scattering sphere; an inset with a(t) and the energy budget; proper or comoving coordinates; log-time clock | an `expansion` record (`Rumoca.Entities.CosmicExpansion`) |
 | `horizons` | Spacetime diagram of the expanding universe (after Davis and Lineweaver 2004): our past light cone (the teardrop), the Hubble sphere, particle and event horizons, comoving galaxies; proper or comoving distance against cosmic or conformal time | an `expansion` record |
-| `cmb` | The cosmic microwave background: the model's temperature power spectrum against the Planck 2018 data and best fit, with residuals; a random sky with the model spectrum (Mollweide map or sphere, with an l range); the sound waves of the plasma in real space (the expanding acoustic shell) and in k; recombination | a `cmbSpectrum` record (`Rumoca.Systems.CosmicMicrowaveBackground`) |
+| `cmb` | The cosmic microwave background: the model's temperature power spectrum against the Planck 2018 data and best fit, with residuals; a random sky with the model spectrum (Mollweide map or sphere, with an l range); the sound waves of the plasma in real space (the expanding acoustic shell) and in k; recombination | a `cmbSpectrum` record (`Rumoca.Entities.CosmicMicrowaveBackground`) |
 
 Both river styles run on free-fall time `T = t + (1/c) int (v / c_r) dr` (`v` the
 river speed, `c_r` the outward radial speed of light, both from the slice); for
@@ -129,7 +129,7 @@ and the efficiency `eta = 1 - E_isco` of the spin. It scales as
 tenth of Eddington (X-rays), 30 000 K for 10^8 M☉ (ultraviolet). The default,
 M87*'s 6.3 × 10^9 M☉ at 10^-4.5 of Eddington, peaks at 4200 K. Flows that faint
 are thought to be hot, thick and optically thin in reality, so take the
-default as a thin-disk what-if. Scenes from `Rumoca.Systems.BinaryMerger` start from
+default as a thin-disk what-if. Scenes from `Rumoca.Entities.BinaryMerger` start from
 the binary's own mass. *Set the peak* takes the temperature directly. The side
 panel gives the peak temperature and where its spectrum peaks.
 
@@ -273,7 +273,7 @@ default.
 
 ### Binary metric family
 
-`binary` (`Rumoca.Systems.BinaryMerger`, `p = {m1, m2, R1, R2, tMerge, Mf, aF, Rremnant}`)
+`binary` (`Rumoca.Entities.BinaryMerger`, `p = {m1, m2, R1, R2, tMerge, Mf, aF, Rremnant}`)
 is a compact binary whose two bodies are the scene's first two tracks. Before
 `tMerge` (in `ct`) the metric is the superposed Kerr-Schild metric of the two
 masses at their current positions, `g = eta + sum (2 m_a / r_a) k_a k_a` with
@@ -356,7 +356,7 @@ phases follow each other without jumps:
 None of it is a fluid simulation: the shapes are Newtonian equipotentials
 and the gas is test particles with a dissipation rule, a sketch of what
 merger simulations show.
-`Rumoca.Systems.BinaryMerger` records 500 M after a neutron-star merger so the torus
+`Rumoca.Entities.BinaryMerger` records 500 M after a neutron-star merger so the torus
 has time to form. The disk is suppressed before the merger, so a black-hole
 binary with the disk on gets its disk at the merger. The side panel names the
 phase: inspiral, shedding or contact, closing up, collapsing (with its
@@ -369,7 +369,7 @@ slider and the Render dialog use that range.
 
 ## The sound of a merger
 
-For a scene whose tracks carry `h+` and `hx` scalars (`Rumoca.Systems.BinaryMerger`),
+For a scene whose tracks carry `h+` and `hx` scalars (`Rumoca.Entities.BinaryMerger`),
 the side panel adds **Gravitational-wave sound**:
 
 - **Sound profile:** the face-on strain `h+` and the gravitational-wave
@@ -389,8 +389,8 @@ the side panel adds **Gravitational-wave sound**:
 
 ## Cosmology
 
-`Rumoca.Systems.CosmicExpansion` (`cosmic_expansion.ndjson`, opens in `cosmos`) and
-`Rumoca.Systems.CosmicMicrowaveBackground` (`cmb.ndjson`, opens in `cmb`) write these
+`Rumoca.Entities.CosmicExpansion` (`cosmic_expansion.ndjson`, opens in `cosmos`) and
+`Rumoca.Entities.CosmicMicrowaveBackground` (`cmb.ndjson`, opens in `cmb`) write these
 records:
 
 - `cosmology`: parameters and derived numbers;

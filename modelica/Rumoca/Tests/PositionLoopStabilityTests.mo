@@ -49,7 +49,7 @@ model PositionLoopStabilityTests
     "Coefficients of s^3 + a2 s^2 + a1 s + a0 for the closed east loop"
     output Real coefficient[3] "a2, a1, a0";
   protected
-    // RDD2 parameterization, matching Systems.Multirotor.Rdd2.LogLinearController.
+    // RDD2 parameterization, matching Entities.Multirotor.Rdd2.LogLinearController.
     constant Real mass = 2.0;
     constant Real gravity = 9.8;
     constant Real thrustTrim = 19.6;

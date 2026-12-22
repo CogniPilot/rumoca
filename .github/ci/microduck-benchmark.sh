@@ -76,9 +76,11 @@ arena_intervals() {
 }
 
 compile() {
+  local library="$bench/library"
+  node content/assemble-library.mjs "$library" --builtin
   if boardwalk; then
     node --test "$fixture/ocean-boardwalk-gate.test.mjs"
-    local msl="$bench/msl" world=modelica/Rumoca/Worlds/Ocean
+    local msl="$bench/msl" world="$library/Rumoca/Worlds/Ocean"
     local raw=https://raw.githubusercontent.com/CogniPilot/ocean_web/82a929b913b6f5538ced096d5da0ccd8c28f29d0
     curl --fail --silent --show-error --location "$raw/viewer/assets/island/boardwalk.glb" -o "$bench/boardwalk.glb"
     curl --fail --silent --show-error --location \
@@ -94,10 +96,10 @@ HASHES
     unzip -q "$bench/msl.zip" -d "$msl"
     for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
       "$RUMOCA_BIN" compile "$world/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
-        --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+        --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
     done
     "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
-      --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+      --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
     if [[ -n "${BASELINE_BIN:-}" ]]; then
       local baseline=.deps/winning-rumoca/modelica
       for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
@@ -113,7 +115,7 @@ HASHES
     MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
     MicroDuckPrimalStepProbe MicroDuckGroundStepProbe "${interval_models[@]}" MicroDuckArenaPolicyProbe; do
     "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
-      --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
+      --source-root "$library" --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
   done
 }
 

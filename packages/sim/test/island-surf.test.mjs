@@ -23,7 +23,7 @@ test('the surf follows the beach on both sides of the island as the tide moves',
 });
 
 test('the library publishes the two Opus loops with recording-specific credits', async () => {
-  const base = new URL('../../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url);
+  const base = new URL('../../../content/shared/audio/', import.meta.url);
   const catalog = JSON.parse(await readFile(new URL('index.json', base), 'utf8'));
   for (const [name, license] of [['beach-ocean-waves', 'CC0-1.0'], ['bilge-pump', 'CC-BY-3.0']]) {
     const file = 'Effects/' + name + '.opus';

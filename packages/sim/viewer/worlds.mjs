@@ -6,7 +6,7 @@
 // room.
 //
 // A world whose own model holds its vessel names that vessel instead of
-// systems: its page offers no choice of system, and it has no multiplayer
+// entities: its page offers no choice of system, and it has no multiplayer
 // rooms.
 export const worlds = Object.freeze({
   ocean: {
@@ -14,7 +14,7 @@ export const worlds = Object.freeze({
     page: './',
     protocol: './fleet-protocol.mjs',
     picker: './ocean-picker.mjs',
-    systems: {
+    entities: {
       hobie: 'Sailboat.Hobie16',
       sloop: 'Sailboat.PilothouseSloop',
       diver: 'Diver.ScubaDiver',
@@ -33,18 +33,23 @@ export const worlds = Object.freeze({
     model: 'Rumoca.Worlds.City.World',
     page: './city.html',
     protocol: './worlds/city/protocol.mjs',
-    systems: {
+    previewOnly: ['agibot'],
+    entities: {
       defender: 'GroundVehicle.Defender110',
       agibot: 'Humanoid.AgibotA3Ultra',
     },
+  },
+  empty: {
+    model: 'Rumoca.Worlds.Empty.World',
+    page: './empty.html',
+    entities: {defender: 'GroundVehicle.Defender110'},
+    solo: true,
   },
   'coastal-drive': {
     model: 'CoastalDrive.World',
     page: './coastal-drive/index.html',
     manifest: './coastal-drive/pack.json',
-    name: 'Coastal Drive',
-    systems: {'defender-110': 'GroundVehicle.Defender110'},
-    labels: {'defender-110': 'Defender 110'},
+    entities: {'defender-110': 'GroundVehicle.Defender110'},
     solo: true,
   },
   basin: {
@@ -88,10 +93,22 @@ export function stagedCoastalWorld() {
   const id='coastal-drive', entry=worlds[id];
   return coastalCatalog ??= read('./packs.json')
     .then(staged=>staged.includes(id)?read(entry.manifest):null)
-    .then(pack=>pack?.schema===1&&pack.worlds?.some(world=>world.id===id)
-      && pack.entities?.some(entity=>Object.hasOwn(entry.systems,entity.id)&&entity.drives?.some(drive=>drive.world===id))
-      ? {id,...entry} : null)
+    .then(pack=>{
+      const model=pack?.schema===1&&pack.worlds?.find(world=>world.id===id);
+      const entities=pack?.entities?.filter(entity=>Object.hasOwn(entry.entities,entity.id)
+        && entity.drives?.some(drive=>drive.world===id))??[];
+      if(!model||!entities.length)return null;
+      const labels=Object.fromEntries(entities.map(entity=>[entity.id,entity.name??entity.id]));
+      return {id,...entry,name:model.name??model.id,labels};
+    })
     .catch(()=>null);
+}
+
+export async function modelDisplayName(id) {
+  const path = new URL('../library/models/' + id + '/model.json', root);
+  const response = await fetch(path);
+  if (!response.ok) throw new Error('Missing display name for ' + id);
+  return (await response.json()).name;
 }
 
 function withRooms(world, table) {
@@ -127,7 +144,7 @@ export async function worldPicker(world, table = worlds) {
 // vessel starts on its page as it is.
 export function launchAddress(world, system, spawnPoint, room, here = globalThis.location?.href, table = worlds) {
   const entry = table[known(world, table)];
-  if (!(entry.vessel ? system === heldVessel : Object.hasOwn(entry.systems, system))) throw new Error('This system is unavailable in this world.');
+  if (!(entry.vessel ? system === heldVessel : Object.hasOwn(entry.entities, system))) throw new Error('This entity is unavailable in this world.');
   if (room) withRooms(world, table);
   if (pageWorld(here, table) === world) return null;
   const address = new URL(entry.page, new URL('./', here));

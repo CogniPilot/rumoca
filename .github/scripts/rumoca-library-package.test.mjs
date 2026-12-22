@@ -9,25 +9,45 @@ import test from 'node:test';
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const ci = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
 
-test('the release zip holds modelica/ and opens with the vendor-independent line', () => {
+test('the release zip holds a portable library with world, entity, and shared content', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-library-'));
   try {
     execFileSync(process.execPath, [join(repo, 'infra/modelica_models/package-library.mjs'), '1.2.3', out]);
     assert.deepEqual(readdirSync(out), ['rumoca-library-1.2.3.zip']);
     execFileSync('unzip', ['-q', join(out, 'rumoca-library-1.2.3.zip'), '-d', out]);
     const library = join(out, 'rumoca-library-1.2.3');
-    const committed = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD:modelica'],
-      { cwd: repo, encoding: 'utf8' }).trim().split('\n').concat(['LICENSE', 'NOTICE']).sort();
-    const packaged = readdirSync(library, { recursive: true, withFileTypes: true })
-      .filter(entry => !entry.isDirectory())
-      .map(entry => join(entry.parentPath, entry.name).slice(library.length + 1)).sort();
-    assert.deepEqual(packaged, committed);
+    const entries = readdirSync(library, {recursive: true, withFileTypes: true});
+    assert.equal(entries.some(entry => entry.isSymbolicLink()), false);
+    for (const [source, target] of [
+      ['content/worlds/Utility/Empty/World.mo', 'Rumoca/Worlds/Empty/World.mo'],
+      ['content/entities/GroundVehicle/Defender110/Drive.mo', 'Rumoca/Entities/GroundVehicle/Defender110/Drive.mo'],
+      ['content/shared/audio/index.json', 'Rumoca/Worlds/Resources/Audio/index.json'],
+      ['content/shared/wrecks/yatush/dive.glb', 'Rumoca/Marine/Resources/Wrecks/yatush/dive.glb'],
+      ['content/tests/CityWall.mo', 'Rumoca/Tests/CityWall.mo'],
+    ]) assert.deepEqual(readFileSync(join(library, target)), readFileSync(join(repo, source)));
+    assert.equal(entries.some(entry => entry.name === 'coastal-drive'), false);
     const [title, blank, line] = readFileSync(join(library, 'Rumoca', 'README.md'), 'utf8').split('\n');
     assert.match(title, /^# Rumoca Library$/);
     assert.equal(blank, '');
     assert.match(line, /^Vendor independent/);
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the core assembles without optional content and the checkout has no aliases', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-core-'));
+  try {
+    const assembled = join(out, 'modelica');
+    const core = join(repo, 'modelica/Rumoca');
+    execFileSync(process.execPath, [join(repo, 'content/assemble-library.mjs'), assembled]);
+    for (const name of ['Worlds', 'Entities', 'Marine/Resources/Wrecks']) {
+      assert.throws(() => readFileSync(join(core, name)), {code: 'ENOENT'});
+      assert.throws(() => readFileSync(join(assembled, 'Rumoca', name)), {code: 'ENOENT'});
+    }
+    assert.doesNotMatch(readFileSync(join(assembled, 'Rumoca/package.order'), 'utf8'), /^(Worlds|Entities|Tests)$/m);
+  } finally {
+    rmSync(out, {recursive: true, force: true});
   }
 });
 

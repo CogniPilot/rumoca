@@ -189,10 +189,17 @@ the manifest targets.
 
 ## Measure cold export
 
+Assemble the built-in content once from the repository root. The commands
+below use that directory as the Modelica source root.
+
+```sh
+node content/assemble-library.mjs target/microduck-library --builtin
+```
+
 ```sh
 python3 examples/benchmarks/microduck_training/cold_export.py \
   path/to/MicroDuck.mo target/microduck-cold-export \
-  --model MicroDuck --compiler path/to/rumoca --source-root modelica
+  --model MicroDuck --compiler path/to/rumoca --source-root target/microduck-library
 ```
 
 The export runs with an empty compiler cache. `export.json` records the
@@ -215,7 +222,7 @@ rollout=target/microduck-walk/Mjlab-Velocity-Flat-MicroDuck/rollout
 "$py" "$bench/prepare_walk_probe.py" "$rollout" target/walk-flight --dynamic
 "$py" "$bench/cold_export.py" target/walk-flight/PollenWalkInertiaProbe.mo \
   target/walk-flight-cuda --model PollenWalkInertiaProbe \
-  --source-root modelica --source-root path/to/ModelicaStandardLibrary-4.1.0
+  --source-root target/microduck-library --source-root path/to/ModelicaStandardLibrary-4.1.0
 nvcc -arch="${CUDA_ARCH:-sm_86}" -cubin target/walk-flight-cuda/generated/PollenWalkInertiaProbe_ode.cu \
   -o target/walk-flight-cuda/probe.cubin
 "$py" "$bench/bench_flight.py" target/walk-flight-cuda "$rollout/scene.mjb" \
@@ -250,7 +257,7 @@ Modelica Standard Library on the source path.
 
 ```sh
 rumoca sim examples/benchmarks/microduck_training/NativeWalker.mo \
-  --model NativeWalker.Train --source-root modelica --source-root /path/to/MSL \
+  --model NativeWalker.Train --source-root target/microduck-library --source-root /path/to/MSL \
   --t-end 0 --output microduck-training.csv
 ```
 
@@ -319,11 +326,11 @@ Run the native checks for generalized advantage estimation, PPO clipping,
 and Adam with the Rumoca executable:
 
 ```sh
-rumoca sim modelica/Rumoca/package.mo --source-root modelica --source-root /path/to/MSL \
+rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
   --model Rumoca.Tests.ReinforcementLearningTests.Smoke \
   --t-end 0.01 --dt 0.01 -o target/microduck-ppo-smoke.csv
 
-rumoca sim modelica/Rumoca/package.mo --source-root modelica --source-root /path/to/MSL \
+rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
   --model Rumoca.Tests.ReinforcementLearningTests.LossSlope \
   --solver rk-like --t-end 0.01 --dt 0.01 \
   --inspect objective-gradient --terminal integratedLoss \

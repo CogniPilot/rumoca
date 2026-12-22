@@ -16,11 +16,11 @@ export async function simWorlds(catalog, readSource, table = presented) {
   const worlds = await Promise.all(catalog.map(async entry => {
     const id = entry.kind === 'Worlds' && Object.keys(table).find(world => table[world].model === entry.model);
     if (!id) return [];
-    const {vessel} = table[id];
+    const {vessel, previewOnly} = table[id];
     // No library system stands behind a held vessel.
-    const bindings = vessel ? new Map([[heldVessel, null]]) : new Map(Object.entries(table[id].systems).flatMap(([system, library]) => {
-      const model = 'Rumoca.Systems.' + library + '.System';
-      return variants.has(model) ? [[system, model]] : [];
+    const bindings = vessel ? new Map([[heldVessel, null]]) : new Map(Object.entries(table[id].entities).flatMap(([system, library]) => {
+      const model = 'Rumoca.Entities.' + library + '.System';
+      return variants.has(model) && !previewOnly?.includes(system) ? [[system, model]] : [];
     }));
     if (!bindings.size || !environmentContract.test(await readSource(entry))) return [];
     const labels = new Map([...bindings].map(([system, model]) => [system, vessel ?? variants.get(model)]));
@@ -35,7 +35,7 @@ const scenario = /^model\s+RumocaSimScenario\s+extends\s+Rumoca\.Simulation\.Rob
 export function writeScenario(world, system, multiplayer, spawnPoint) {
   const model = world?.bindings.get(system);
   if (model === null) throw new Error('This world holds its own vessel, so it has no scenario file.');
-  if (!model || !spawnId.test(spawnPoint)) throw new Error('Choose a world, a compatible system and a spawn point.');
+  if (!model || !spawnId.test(spawnPoint)) throw new Error('Choose a world, a compatible entity and a spawn point.');
   return [
     'model RumocaSimScenario',
     '  extends Rumoca.Simulation.Robotics.Scenario(',
@@ -57,5 +57,5 @@ export function readScenario(source, worlds) {
   for (const [system, boundModel] of world.bindings) {
     if (model === boundModel) return {world: world.id, system, multiplayer: multiplayer === 'true', spawnPoint};
   }
-  throw new Error('This scenario’s system is unavailable in this world.');
+  throw new Error('This scenario’s entity is unavailable in this world.');
 }

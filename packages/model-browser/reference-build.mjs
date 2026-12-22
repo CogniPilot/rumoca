@@ -65,9 +65,9 @@ function collectClasses(classes, parent, path, entries) {
   }
 }
 
-export function buildReference({repo, library, out, revision, compiler, browserSource}) {
+export function buildReference({repo, roots, out, revision, compiler, browserSource}) {
   const entries = new Map();
-  for (const file of modelicaFiles(library)) {
+  for (const file of roots.flatMap(root => [...modelicaFiles(root)])) {
     let ast;
     try {
       ast = JSON.parse(execFileSync(compiler, ['compile', file, '--emit', 'ast-json'], {
