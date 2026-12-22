@@ -7,8 +7,14 @@ const vertex=`
   varying vec3 point,sectionNormal;
   varying vec4 surf;
   varying vec2 flow;
-  float breakingAt(vec2 p){
-    return texture2D(whitecapMap,foamPatchUV(p-whitecapBounds.xy)).r;
+  // Integrate across a short arc of the crest. A maximum of isolated
+  // texels creates a plateau with walls wherever a tap leaves the spill.
+  float breakingAt(vec2 p,vec2 tangent){
+    vec2 uv=foamPatchUV(p-whitecapBounds.xy);
+    vec2 metres=foamPatchNearWidth+2.*foamPatchCurvature*abs(uv-.5);
+    vec2 stepUV=.44*tangent/metres;
+    return .50*textureLod(whitecapMap,uv,1.).r
+      +.25*(textureLod(whitecapMap,uv-stepUV,1.).r+textureLod(whitecapMap,uv+stepUV,1.).r);
   }
   void main(){
     gl_Position=vec4(2.,2.,2.,1.);
@@ -39,33 +45,38 @@ const vertex=`
     float along=(cell.y+v)*spacing.y;
     vec2 p=center+axes[1]*((v-.5)*spacing.y);
     float fade=1.-smoothstep(.58,1.,distance(cameraPosition,vec3(p,tide))/radius);
-    // Five taps find the line of maximum breaking. Taper at the midpoint
-    // between strips to keep neighboring folds from doubling the same lip.
-    float a=breakingAt(p-.80*wind),b=breakingAt(p-.40*wind),c=breakingAt(p);
-    float d=breakingAt(p+.40*wind),e=breakingAt(p+.80*wind);
-    float source=max(c,max(max(a,b),max(d,e)));
-    float shift=.40*(2.*(e-a)+d-b)/max(.001,a+b+c+d+e);
+    // Track the centroid in overlapping windows. Weight the ends
+    // lightly so an approaching neighbour cannot pull the ridge sideways.
+    float a=.28*breakingAt(p-.80*wind,axes[1]),b=.79*breakingAt(p-.40*wind,axes[1]);
+    float c=breakingAt(p,axes[1]);
+    float d=.79*breakingAt(p+.40*wind,axes[1]),e=.28*breakingAt(p+.80*wind,axes[1]);
+    float energy=a+b+c+d+e;
+    float source=energy/1.72;
+    float shift=.52*(2.*(e-a)+d-b)/(.018+energy);
     p+=wind*shift;
     vec4 sea=texture2D(whitecapMap,foamPatchUV(p-whitecapBounds.xy));
     float slope=dot(sea.ba-vec2(128./255.),wind);
     vec2 bedUV=(p-islandBedBounds.xy)/islandBedBounds.zw;
     float depth=tide+13.7-18.*texture2D(islandBedMap,bedUV).r;
-    float power=smoothstep(.012,.174,source)*smoothstep(.6,2.4,depth);
-    power*=smoothstep(2.65,4.3,distance(p,boat.xy))*(1.-smoothstep(.45,.83,abs(shift)));
+    float power=1.32*source/(.089+source)*smoothstep(.65,2.65,depth);
+    power*=smoothstep(2.65,4.3,distance(p,boat.xy))*(1.-smoothstep(.23,.81,abs(shift)));
     // A steepening front folds over as the fast foam overtakes its peak.
     // The spent lip falls back onto its slower bubble trail.
     float spent=smoothstep(.04,.24,sea.g)*(1.-smoothstep(.04,.32,sea.r));
-    float frame=clamp(.34+.13*smoothstep(.025,.27,source)-.39*slope+.24*spent,.12,.88);
+    float frame=clamp(.28+.20*power-.25*slope+.21*spent,.15,.79);
     float weight=fade*power;
     vec2 texel=1./vec2(textureSize(breakerMotion,0));
     vec4 pose=texture2D(breakerMotion,mix(.5*texel,1.-.5*texel,vec2(u,frame)));
     float breeze=smoothstep(4.,13.,referenceWind);
-    float size=mix(.06,.22,breeze)*weight;
+    float size=mix(.055,.184,breeze)*weight;
     float ripple=sin(8.*along+3.*tm+2.*sin(3.2*along-1.4*tm));
     float breakup=sin(4.5*along+1.3*tm+2.3*ripple);
-    size*=1.+.14*breakup;
-    vec2 q=p+wind*size*(pose.x-.24+.095*ripple);
-    float rise=size*pose.y*(1.+.16*ripple);
+    // The shoulders lose height before they lose width. Carry a
+    // shorter spilling tongue along the crest as the stronger part curls.
+    float breadth=mix(.085,.19,breeze)*sqrt(weight);
+    float pitch=.16*breakup+.12*ripple;
+    vec2 q=p+wind*breadth*(pose.x-.24+pitch);
+    float rise=size*pose.y*(1.+pitch+.074*sin(17.*along+1.8*ripple-4.*tm));
     #ifdef DROPS
     // Short ballistic flights off the downwind shoulder of a breaking crest.
     float timeOfFlight=age*.32;
@@ -80,8 +91,8 @@ const vertex=`
     vec2 launch=lipOrigin(q,p+.09*wind,jet*smoothstep(0.,.25,weight),frame);
     float lift=breakerRise(launch);
     point=vec3(q,heightAt(launch)+windSeaHeight(launch)+lift+rise);
-    sectionNormal=vec3(-wind*pose.w,pose.z);
-    surf=vec4(u,frame,pose.y,weight);
+    sectionNormal=vec3(-wind*pose.w*size*(1.+pitch),pose.z*breadth);
+    surf=vec4(u,frame,pose.y,smoothstep(.02,.86,weight));
     flow=vec2(along*.86+.13*cell.x,u*1.6-.58*frame-.19*tm);
     #ifdef DROPS
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);

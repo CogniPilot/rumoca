@@ -83,10 +83,12 @@ export const breakingSurfaceGLSL=packetGLSL+`
     vec2 p=point-whitecapBounds.xy;
     // Advect the ridge onto its downwind shoulder. Draw the trough
     // immediately in front of it from the same active crest history.
-    float activity=textureLod(whitecapMap,foamPatchUV(p-.09*wind),0.).r;
-    float behind=textureLod(whitecapMap,foamPatchUV(p-.56*wind),0.).r;
-    float ridge=smoothstep(.014,.24,activity)-.36*smoothstep(.014,.24,behind);
-    float rise=mix(.055,.175,smoothstep(3.4,13.,referenceWind));
+    // The broad shoulder carries the overturning tip. Keep amplitude
+    // continuous above the onset instead of clipping the crest flat.
+    float activity=textureLod(whitecapMap,foamPatchUV(p-.09*wind),.92).r;
+    float behind=textureLod(whitecapMap,foamPatchUV(p-.61*wind),.92).r;
+    float ridge=activity/(.19+activity)-.34*behind/(.19+behind);
+    float rise=mix(.045,.138,smoothstep(3.4,13.,referenceWind));
     return beach+rise*ridge*(1.-smoothstep(10.,24.,range));
   }
 `;

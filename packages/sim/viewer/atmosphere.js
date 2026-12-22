@@ -1064,7 +1064,9 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float wash=smoothstep(.12,.39,u)*(1.-smoothstep(.64,.86,u));
    float fill=jet*(.14+.23*smoothstep(.26,.47,age)+.32*grain.x)+wash*.26*spill;
    #ifdef WIND_SEA
-   fill+=.11*wash;
+   float strands=texture2D(swimmerFoam,flow*vec2(.39,.76)+.18*grain).r;
+   fill=fill*(.54+.92*strands)+wash*.065;
+   cells+=.19*(strands-.38);
    #else
    float froth=texture2D(swimmerFoam,vec2(1.93*flow.x,2.6*(wp.z-tide)-u+age)+.19*grain.yx).r;
    cells=.69*cells+.34*froth;
@@ -1142,12 +1144,15 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float visibleRipple=1.-smoothstep(.27,.83,length(fwidth(wp.xy)));
    // Cross the longest visible ridges before they turn into parallel
    // bands at a shallow viewing angle.
-   float crossChop=smoothstep(10.,42.,eyeDistance)*visibleRipple*windChop*rippleScale;
+   float crossChop=mix(.40,1.,smoothstep(10.,42.,eyeDistance))*visibleRipple*windChop*rippleScale;
    d+=crossChop*(.24*ripples.x*baseDir+.23*ripples.y*vec2(-baseDir.y,baseDir.x));
    #endif
    vec3 n=normalize(vec3(-d,1.));
    #ifdef ROLLING_SURFACE
    float turn=smoothstep(.14,.40,surf.x)*(1.-smoothstep(.65,.86,surf.x));
+   #ifdef WIND_SEA
+   turn*=smoothstep(.04,.51,surf.w);
+   #endif
    vec3 fold=normalize(sectionNormal+vec3(-.15*d,0.));
    n=normalize(mix(n,faceforward(fold,-eye,fold),turn));
    #endif
@@ -1413,7 +1418,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      float core=texture2D(foamTexture,lipUV).g;
      float density=1.-exp(-6.0*whitecap.x);
      float fresh=density*mix(.52,.22+.60*core,detail);
-     float film=1.-exp(-1.82*whitecap.y);
+     float film=1.-exp(-(1.82+1.48*windChop)*whitecap.y);
      float residue=film*(.06+.74*trace.r);
      #if OCEAN_DETAIL > 0
      // History supplies coverage on a coarser grid. Resolve the thin spilling
@@ -1470,7 +1475,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      hollow*=smoothstep(.32,.42,surf.y)*(1.-smoothstep(.49,.60,surf.y));
      color*=1.-.42*hollow;
      #ifdef WIND_SEA
-     foam=max(foam*(1.-turn),aeratedCrest());
+     foam=max(foam*(1.-.45*turn),aeratedCrest());
      #else
      float cover=smoothstep(.06,.24,surf.x)*(1.-smoothstep(.78,.96,surf.x));
      foam=max(foam*(1.-cover),aeratedCrest());
