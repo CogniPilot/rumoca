@@ -62,25 +62,35 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     reversed:=1+reversed;
   end reverseIndex;
 
-  function transformLine "One gather per butterfly stage"
+  function transformLine "In-place radix-two butterflies in digit-reversed order"
     input Real sourceR[n],sourceI[n],cosine[n],sine[n];
     input Integer order[n];
     output Real a[n],b[n];
   protected
-    Real oldR[n],oldI[n];
-    Integer halfSpan,lo[n],hi[n],phase[n];
+    Real lowerReal,lowerImaginary,upperReal,upperImaginary;
+    Integer halfSpan,span,stride,lower,upper,phase,oppositePhase;
   algorithm
     a:={sourceR[order[j]] for j in 1:n};
     b:={sourceI[order[j]] for j in 1:n};
     halfSpan:=1;
     while halfSpan<n loop
-      oldR:=a; oldI:=b;
-      lo:={1+2*halfSpan*div(j,2*halfSpan)+mod(j,halfSpan) for j in 0:n-1};
-      hi:=lo+fill(halfSpan,n);
-      phase:={1+mod(j,2*halfSpan)*div(n,2*halfSpan) for j in 0:n-1};
-      a:={oldR[lo[j]]+oldR[hi[j]]*cosine[phase[j]]-oldI[hi[j]]*sine[phase[j]] for j in 1:n};
-      b:={oldI[lo[j]]+oldR[hi[j]]*sine[phase[j]]+oldI[hi[j]]*cosine[phase[j]] for j in 1:n};
-      halfSpan:=2*halfSpan;
+      span:=2*halfSpan;
+      stride:=div(n,span);
+      for group in 0:stride-1 loop
+        for offset in 0:halfSpan-1 loop
+          lower:=1+span*group+offset;
+          upper:=lower+halfSpan;
+          phase:=1+offset*stride;
+          oppositePhase:=phase+halfSpan*stride;
+          lowerReal:=a[lower]; lowerImaginary:=b[lower];
+          upperReal:=a[upper]; upperImaginary:=b[upper];
+          a[lower]:=lowerReal+upperReal*cosine[phase]-upperImaginary*sine[phase];
+          b[lower]:=lowerImaginary+upperReal*sine[phase]+upperImaginary*cosine[phase];
+          a[upper]:=lowerReal+upperReal*cosine[oppositePhase]-upperImaginary*sine[oppositePhase];
+          b[upper]:=lowerImaginary+upperReal*sine[oppositePhase]+upperImaginary*cosine[oppositePhase];
+        end for;
+      end for;
+      halfSpan:=span;
     end while;
   end transformLine;
 
