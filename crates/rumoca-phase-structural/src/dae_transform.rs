@@ -1772,10 +1772,25 @@ fn holonomic_candidates(
     source: &ReductionSource<'_>,
     differentiated_owners: &BTreeSet<HolonomicOwnerKey>,
     perturb_enumeration: &mut impl FnMut(&mut Vec<HolonomicConstraint>),
+    screen: Option<&demotion_screen::DemotionScreen<'_>>,
 ) -> Result<Vec<HolonomicConstraint>, StructuralError> {
     let (mut candidates, incident) = source.inspect(|view, facts| {
         let candidates = index_reduction_constraints(view, facts);
-        let incident = crate::overdetermined_block_variables(view)?;
+        // The over-determined block is the same for every maximum matching,
+        // so the pass's base matching serves when the screen has one.
+        let incident =
+            match screen.and_then(demotion_screen::DemotionScreen::overdetermined_variables) {
+                Some(carried) => {
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        carried,
+                        crate::overdetermined_block_variables(view)?,
+                        "the base matching's over-determined block is the fresh one"
+                    );
+                    carried
+                }
+                None => crate::overdetermined_block_variables(view)?,
+            };
         Ok::<_, StructuralError>((candidates, incident))
     })?;
     perturb_enumeration(&mut candidates);
@@ -1821,7 +1836,15 @@ fn holonomic_pass_with_observer(
         .is_none()
         .then(|| structural_analysis_capturing(model, None, None).1);
     let base = carried.or(built.as_ref().and_then(Option::as_ref));
-    let candidates = holonomic_candidates(source, differentiated_owners, perturb_enumeration)?;
+    let residue_screen = base
+        .filter(|_| residue > 0)
+        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
+    let candidates = holonomic_candidates(
+        source,
+        differentiated_owners,
+        perturb_enumeration,
+        residue_screen.as_ref(),
+    )?;
     observer.observe(ReductionEvent::Candidates {
         lane: Lane::Holonomic,
         group: CandidateGroup::Holonomic,
@@ -1832,9 +1855,6 @@ fn holonomic_pass_with_observer(
     // blocked candidate, so only a sorting one could still change the choice.
     let mut unsortable = Vec::new();
     let mut screen = None;
-    let residue_screen = base
-        .filter(|_| residue > 0)
-        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
     for (index, constraint) in candidates.into_iter().enumerate() {
         if choice.reduced()
             && let Some(base) = base

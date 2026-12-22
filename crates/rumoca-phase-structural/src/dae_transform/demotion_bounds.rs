@@ -110,6 +110,22 @@ impl DemotionRowBounds {
             .flatten()
     }
 
+    /// The variables with at least one column flagged in `columns`.
+    pub(super) fn variables_with_columns(
+        &self,
+        columns: &[bool],
+    ) -> std::collections::HashSet<u32> {
+        (0u32..)
+            .zip(&self.variable_columns)
+            .filter(|(_, range)| {
+                range
+                    .as_ref()
+                    .is_some_and(|range| range.clone().any(|column| columns[column]))
+            })
+            .map(|(variable, _)| variable)
+            .collect()
+    }
+
     /// The total unknown column count.
     pub(super) const fn unknown_count(&self) -> usize {
         self.unknown_count

@@ -63,9 +63,9 @@ pub(super) struct DemotionScreen<'a> {
     bounds: &'a DemotionRowBounds,
     /// A maximum matching of the base rows, built on the first bound.
     base_matching: std::cell::OnceCell<Vec<Option<usize>>>,
-    /// Per base row, whether it lies in the over-determined part; `None` if
-    /// the matching it was searched from proved not maximum.
-    overdetermined: std::cell::OnceCell<Option<Vec<bool>>>,
+    /// The base rows and columns of the over-determined part; `None` if the
+    /// matching it was searched from proved not maximum.
+    overdetermined: std::cell::OnceCell<Option<OverdeterminedPart>>,
 }
 
 impl<'a> DemotionScreen<'a> {
@@ -241,18 +241,7 @@ impl<'a> DemotionScreen<'a> {
     /// over-determined part: no replacement of those rows can lower it (see
     /// the module documentation).
     pub(super) fn outside_overdetermined_bound(&self, owner: usize) -> Option<usize> {
-        let overdetermined = self
-            .overdetermined
-            .get_or_init(|| {
-                let rows = overdetermined_rows(
-                    self.bounds.unknown_count(),
-                    self.base.rows(),
-                    self.base_matching(),
-                );
-                debug_assert!(rows.is_some(), "the base matching is maximum");
-                rows
-            })
-            .as_ref()?;
+        let overdetermined = &self.overdetermined_part()?.rows;
         if !self.base.owner_rows(owner)?.all(|row| !overdetermined[row]) {
             return None;
         }
@@ -260,6 +249,27 @@ impl<'a> DemotionScreen<'a> {
         let n_var = self.bounds.unknown_count();
         let matched = self.base_matching().iter().flatten().count();
         Some((n_eq - matched) + (n_var - matched))
+    }
+
+    /// The variables with an unknown column in the over-determined part.
+    pub(super) fn overdetermined_variables(&self) -> Option<std::collections::HashSet<u32>> {
+        let columns = &self.overdetermined_part()?.columns;
+        Some(self.bounds.variables_with_columns(columns))
+    }
+
+    /// The over-determined part of the base rows, searched once.
+    fn overdetermined_part(&self) -> Option<&OverdeterminedPart> {
+        self.overdetermined
+            .get_or_init(|| {
+                let part = overdetermined_part(
+                    self.bounds.unknown_count(),
+                    self.base.rows(),
+                    self.base_matching(),
+                );
+                debug_assert!(part.is_some(), "the base matching is maximum");
+                part
+            })
+            .as_ref()
     }
 
     /// A maximum matching of the base rows, built once.
@@ -616,16 +626,24 @@ pub(super) fn screen_direct_candidate(
     }
 }
 
-/// Per row of `rows`, whether it is reachable by alternating paths from the
-/// rows `matching` leaves unmatched: the over-determined part when `matching`
-/// is maximum. `None` when the search reaches a column `matching` leaves
+/// The rows and columns reachable by alternating paths from the rows a
+/// matching leaves unmatched, each as a per-index flag.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OverdeterminedPart {
+    pub(super) rows: Vec<bool>,
+    pub(super) columns: Vec<bool>,
+}
+
+/// The rows and columns reachable by alternating paths from the rows
+/// `matching` leaves unmatched: the over-determined part when `matching` is
+/// maximum. `None` when the search reaches a column `matching` leaves
 /// unmatched, an augmenting path, which proves `matching` is not maximum
-/// (Berge) and the set would be too small.
-pub(super) fn overdetermined_rows(
+/// (Berge) and the part would be too small.
+pub(super) fn overdetermined_part(
     n_var: usize,
     rows: &crate::incidence::rows::IncidenceRows,
     matching: &[Option<usize>],
-) -> Option<Vec<bool>> {
+) -> Option<OverdeterminedPart> {
     let mut row_of = vec![None; n_var];
     for (row, column) in matching.iter().enumerate() {
         if let Some(column) = column {
@@ -651,5 +669,8 @@ pub(super) fn overdetermined_rows(
             }
         }
     }
-    Some(reached)
+    Some(OverdeterminedPart {
+        rows: reached,
+        columns: seen,
+    })
 }

@@ -479,7 +479,7 @@ fn a_deferred_candidate_stays_the_held_fallback_over_a_later_one() {
 /// the unmatched rows, and a matching with an augmenting path is refused
 /// rather than searched: its set would be too small.
 #[test]
-fn overdetermined_rows_follow_alternating_paths_and_refuse_a_non_maximum_matching() {
+fn the_overdetermined_part_follows_alternating_paths_and_refuses_a_non_maximum_matching() {
     // r0 and r1 read c0 only, r2 reads c1: one of r0, r1 stays unmatched.
     let mut rows = crate::incidence::rows::IncidenceRowsBuilder::with_row_capacity(3);
     for columns in [[0].as_slice(), &[0], &[1]] {
@@ -488,13 +488,16 @@ fn overdetermined_rows_follow_alternating_paths_and_refuse_a_non_maximum_matchin
     let rows = rows.finish();
     let maximum = [Some(0), None, Some(1)];
     assert_eq!(
-        demotion_screen::overdetermined_rows(2, &rows, &maximum),
-        Some(vec![true, true, false]),
-        "r1 is unmatched, reaches r0 through c0, and r2 is outside",
+        demotion_screen::overdetermined_part(2, &rows, &maximum),
+        Some(demotion_screen::OverdeterminedPart {
+            rows: vec![true, true, false],
+            columns: vec![true, false],
+        }),
+        "r1 is unmatched, reaches r0 through c0, and r2 and c1 are outside",
     );
     let not_maximum = [Some(0), None, None];
     assert_eq!(
-        demotion_screen::overdetermined_rows(2, &rows, &not_maximum),
+        demotion_screen::overdetermined_part(2, &rows, &not_maximum),
         None,
         "r2 reaches the unmatched c1: an augmenting path",
     );
