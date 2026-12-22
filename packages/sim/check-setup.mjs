@@ -50,7 +50,7 @@ try {
   // A saved Ocean scenario names its world and system, and loads back.
   await page.selectOption('#vehicleType', 'drone');
   const ocean = await save();
-  assert.match(ocean, /redeclare model Environment = RumPakStd\.Worlds\.Outdoor\.Ocean\.World,\n    redeclare model PlatformType = RumPakStd\.Entities\.Multirotor\.Rdd2\.System\);/);
+  assert.match(ocean, /redeclare model Environment = RumPakStd\.Worlds\.Ocean\.World,\n    redeclare model PlatformType = RumPakStd\.Entities\.Rdd2\.System\);/);
   await page.selectOption('#vehicleType', 'hobie');
   await load('Ocean.mo', ocean);
   await status(/^Scenario loaded/);
@@ -68,7 +68,7 @@ try {
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual((await state()).systems, [['defender', false]]);
   const city = await save();
-  assert.match(city, /redeclare model Environment = RumPakStd\.Worlds\.Outdoor\.City\.World,\n    redeclare model PlatformType = RumPakStd\.Entities\.GroundVehicle\.Defender110\.System\);/);
+  assert.match(city, /redeclare model Environment = RumPakStd\.Worlds\.City\.World,\n    redeclare model PlatformType = RumPakStd\.Entities\.Defender110\.System\);/);
   await page.selectOption('#worldType', 'ocean');
   await page.waitForFunction(() => document.getElementById('vehicleType').options.length >= 12);
   assert.ok((await state()).systems.every(([system, disabled]) => system !== 'defender' && !disabled), 'Ocean lists its own systems again');

@@ -15,7 +15,7 @@ if (!compiler || (mode && mode !== '--matrix')) {
   throw Error('Usage: node packages/sim/check-ecs-scenarios.mjs RUMOCA [--matrix]');
 }
 const compile = promisify(execFile);
-const missingField = /Fields\.No(Air|Water|Surface|Terrain)\b/g;
+const missingField = /"String": "this world provides no (air field|water field|water surface|terrain)"/g;
 const scratch = mkdtempSync(join(tmpdir(), 'rumoca-ecs-'));
 try {
   const library = join(scratch, 'library');

@@ -103,20 +103,17 @@ test('the model browser links the release zip of the workspace version and holds
   }
 });
 
-test('the model browser catalogs every system folder that declares a system', () => {
+test('the model browser catalogs every standard entity folder that declares a system', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-systems-'));
   try {
     execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
     const catalog = new Set(JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8')).map(item => item.id));
-    const systems = join(repo, 'modelica/Rumoca/Systems');
-    const packages = path => readdirSync(path, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && readdirSync(join(path, entry.name)).includes('package.mo'))
-      .map(entry => entry.name);
-    const declared = packages(systems).flatMap(category => packages(join(systems, category))
-      .filter(folder => readdirSync(join(systems, category, folder))
-        .some(file => file.endsWith('.mo') && /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/
-          .test(readFileSync(join(systems, category, folder, file), 'utf8'))))
-      .map(folder => `Systems.${category}.${folder}`));
+    const entities = join(repo, 'modelica/packs/RumPakStd/Entities');
+    const declared = readdirSync(entities, { withFileTypes: true }).filter(folder => folder.isDirectory()
+      && readdirSync(join(entities, folder.name)).some(file => file.endsWith('.mo')
+        && /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/
+          .test(readFileSync(join(entities, folder.name, file), 'utf8'))))
+      .map(folder => `Entities.${folder.name}`);
     assert.ok(declared.length > 0);
     // A folder with a system variant is a system: it must not drop out of the
     // catalog because its entry model went missing.
@@ -132,7 +129,7 @@ test('the model browser publishes the library recordings as files, byte for byte
   const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-audio-'));
   try {
     execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
-    const audio = join(repo, 'modelica/Rumoca/Worlds/Resources/Audio');
+    const audio = join(repo, 'modelica/packs/RumPakStd/Resources/Audio');
     const files = readdirSync(audio, { recursive: true }).filter(file => !lstatSync(join(audio, file)).isDirectory());
     assert.ok(files.some(file => file.endsWith('.mp3')));
     assert.ok(!lstatSync(join(out, 'audio')).isSymbolicLink());
@@ -143,5 +140,30 @@ test('the model browser publishes the library recordings as files, byte for byte
     }
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the reference indexes Git source revisions and the catalog browses flat pack classes', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-model-reference-'));
+  try {
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out]);
+    const versions = JSON.parse(readFileSync(join(out, 'versions.json'), 'utf8'));
+    assert.equal(versions[0].name, 'main');
+    for (const {name,revision} of versions) {
+      const ref = name === 'main' ? process.env.RUMOCA_DOCS_MAIN_REF ?? 'HEAD' : 'refs/tags/' + name;
+      assert.equal(revision, execFileSync('git', ['rev-parse', ref+'^{commit}'], {cwd:repo,encoding:'utf8'}).trim());
+      const sources = JSON.parse(readFileSync(join(out,'ref',revision+'.json'),'utf8'));
+      assert.ok(sources.includes('modelica/Rumoca/package.mo'));
+    }
+    const items = JSON.parse(readFileSync(join(out,'catalog.json'),'utf8'));
+    const traffic = items.find(item=>item.model==='RumPakStd.Systems.TrafficLights');
+    assert.deepEqual(traffic.tags,['World']);
+    const labs = items.filter(item=>item.kind==='Worlds' && item.tags.includes('Labs'));
+    assert.deepEqual(labs.map(item=>item.model),[
+      'RumPakStd.Worlds.AucklandTwistedWindTunnel.World',
+      'RumPakStd.Worlds.IihrWaveBasin.World',
+    ]);
+  } finally {
+    rmSync(out, {recursive:true,force:true});
   }
 });

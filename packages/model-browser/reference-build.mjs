@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export function buildReference({repo, out, browserSource, mainRef = 'HEAD'}) {
   const git = (...args) => execFileSync('git', args, {cwd: repo, encoding: 'utf8'});
-  const tags = git('tag', '--sort=-version:refname', 'v*').trim().split('\n').filter(Boolean);
+  const tags = git('tag', '--list', '--sort=-version:refname', 'v*').trim().split('\n').filter(Boolean);
   const candidates = [
     {name: 'main', ref: mainRef},
     ...tags.map(name => ({name, ref: 'refs/tags/' + name})),

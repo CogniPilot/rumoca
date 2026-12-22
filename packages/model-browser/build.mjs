@@ -8,11 +8,10 @@ import { modelPackages, modelMetadata } from '../../modelica/packs/model-metadat
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
 const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
-const library = join(repo, 'modelica/Rumoca');
 const standard = join(repo, 'modelica/packs/RumPakStd');
-const referenceRoots = [library, ...readdirSync(join(repo,'modelica/packs'),{withFileTypes:true})
+const packRoots = readdirSync(join(repo,'modelica/packs'),{withFileTypes:true})
   .filter(entry => entry.isDirectory() && existsSync(join(repo,'modelica/packs',entry.name,'source-pack.json')))
-  .map(entry => join(repo,'modelica/packs',entry.name))];
+  .map(entry => join(repo,'modelica/packs',entry.name));
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
 const items = [];
 const title = id => id.replace(/([a-z])([A-Z0-9])/g, '$1 $2');
@@ -56,7 +55,7 @@ function add(pack, kind, dir, parts, entry, metadata) {
     resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
 }
 
-for (const root of referenceRoots.slice(1)) {
+for (const root of packRoots) {
   const {package:pack} = JSON.parse(readFileSync(join(root,'source-pack.json'),'utf8'));
   for (const kind of ['Entities','Worlds']) {
     const directory = join(root,kind);

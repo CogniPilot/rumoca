@@ -57,11 +57,10 @@ function fail(error) {
 }
 
 async function loadScene(scene) {
-  const [, kind, , name, modelName] = worlds[world].model.split('.');
+  const [, kind, name, modelName] = worlds[world].model.split('.');
   const model = [kind, name, modelName].join('.');
-  const base = new URL('../../../library/models/' + model + '/', import.meta.url);
   const [reply, metadata] = await Promise.all([
-    fetch(new URL('manifest.json', base)),
+    fetch(modelAssetUrl(model, 'manifest.json')),
     modelMetadata(model).catch(() => ({name})),
   ]);
   if (!reply.ok) throw new Error('The library has no scene manifest for ' + model + '.');
@@ -69,7 +68,7 @@ async function loadScene(scene) {
   if (manifest.ground) addGround(scene, manifest.ground);
   if (manifest.fog) scene.fog = new T.Fog(scene.background, manifest.fog.near, manifest.fog.far);
   const signals = manifest.signalOutputs ?? [];
-  const city = manifest.scene ? (await new GLTFLoader().loadAsync(new URL(manifest.scene, base).href)).scene : new T.Group();
+  const city = manifest.scene ? (await new GLTFLoader().loadAsync(modelAssetUrl(model, manifest.scene).href)).scene : new T.Group();
   scene.add(city);
   setStreetlights(city, manifest.streetlights === true);
   return {city, signals, updateTraffic: bindTrafficLights(city, signals), name: metadata.name};
