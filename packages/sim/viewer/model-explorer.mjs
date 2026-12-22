@@ -1,8 +1,10 @@
+import {mountEntityPicker} from './entity-picker.mjs';
+
 function element(name, text, className) {
   return Object.assign(document.createElement(name), {textContent: text, className});
 }
 
-export function mountModelExplorer(parent, entities, {open = false} = {}) {
+export function mountModelExplorer(parent, entities, {open = false, add} = {}) {
   const panel = element('details', '', 'model-explorer');
   panel.open = open && !matchMedia('(max-width: 700px)').matches;
   const summary = element('summary', 'Model Explorer', '');
@@ -70,11 +72,17 @@ export function mountModelExplorer(parent, entities, {open = false} = {}) {
     }
   }
 
-  entities.forEach((entity, index) => {
+  function addRow(entity, index) {
     const button = element('button', entity.label, entity.depth ? 'explorer-child' : '');
     button.type = 'button';
     button.addEventListener('click', () => select(index, true));
     tree.append(button);
-  });
+  }
+  entities.forEach(addRow);
   if (entities.length) select(0, false);
+  if (add) mountEntityPicker(panel, add, entity => {
+    const index = entities.push(entity) - 1;
+    addRow(entity, index);
+    select(index, true);
+  });
 }

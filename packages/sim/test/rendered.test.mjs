@@ -179,3 +179,16 @@ test('the one Render System is found by its shape, wherever the world puts it', 
 test('the readout lists top-level scalar outputs only', () => {
   assert.deepEqual(scalarOutputs(variables), ['speed', 'gear']);
 });
+
+test('Defender lights follow the lighting switch, brake and engaged gear', async () => {
+  const {lampState}=await import('../viewer/vehicle-lights.mjs');
+  assert.deepEqual(lampState('auto', false, 0, 1),
+    {beam: 0, position: false, daytime: true, stop: false, reverse: false});
+  assert.deepEqual(lampState('auto', true, 0, 1),
+    {beam: 1, position: true, daytime: false, stop: false, reverse: false});
+  assert.deepEqual(lampState('off', true, 1, -1),
+    {beam: 0, position: false, daytime: false, stop: true, reverse: true});
+  assert.equal(lampState('high', true, .001, 1).stop, false);
+  assert.equal(lampState('high', true, 0, 1).beam, 2);
+  assert.equal(lampState('position', true, 0, 1).beam, 0);
+});

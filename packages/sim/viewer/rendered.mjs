@@ -57,7 +57,7 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
         body.add(object);
       }, () => {});
     };
-    return {body, links, mesh};
+    return {body, links, mesh, lights: visual?.lights};
   });
   return {
     update(values) {
@@ -74,6 +74,9 @@ export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x
     /** Entity `index`'s placed body, for a camera to follow. */
     body(index) {
       return entities[index].body;
+    },
+    lights(index, state) {
+      entities[index].lights?.(state);
     },
     remove() {
       for (const {body, links} of entities) scene.remove(body, ...links);

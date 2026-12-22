@@ -36,8 +36,11 @@ tunable parameter. Other exported parameters appear as read-only values.
 
 `packages/sim/check-empty-world.mjs SIM_URL` exercises camera focus, grid
 spacing, mobile collapse, and the Defender's response to live changes. Pass
-`--core-only` for the standalone build. The portable composition description
-and the corresponding Bevy inspector remain part of this milestone.
+`--core-only` for the standalone build. The browser explorer can also add
+compatible models from the bundled pack and additional launcher `pack` URLs.
+Each addition opens a live instance in the current scene. The portable
+composition description and the corresponding
+Bevy inspector remain part of this milestone.
 
 - Add a pack-independent scene to the simulator shell with flat terrain, a
   visible grid, and camera controls. Keep this entry point available from

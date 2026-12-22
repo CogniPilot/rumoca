@@ -12,6 +12,8 @@ import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
 import {renderedScene} from '../../rendered.mjs';
 import {loadLinkedVisual} from '../../linked-visual.mjs';
+import {spawnChoices, spawnedModels} from '../../spawned-models.mjs';
+import {lampState, mountLightsMenu} from '../../vehicle-lights.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the world's entities driven in
@@ -270,6 +272,7 @@ async function run() {
   });
   addEventListener('keyup', event => held.delete(event.code));
   addEventListener('blur', () => held.clear());
+  const neutral = new Float64Array(inputs.length);
   const pressed = (...codes) => codes.some(code => held.has(code)) ? 1 : 0;
   const driver = () => Float64Array.of(
     pressed('KeyW', 'ArrowUp'), pressed('KeyS', 'ArrowDown'),
@@ -278,17 +281,24 @@ async function run() {
 
   const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
-  let cameraEntity = followed;
+  let cameraBody = drawn.body(followed);
+  const lightMode = mountLightsMenu($('vehicleControls'));
+  const spawned = spawnedModels(scene, {
+    clock: session.time, occupied: () => [[values[layout.offsets.pose], values[layout.offsets.pose + 1]]],
+    focus: body => { cameraBody = body; }, redraw: draw, signal: hud.signal,
+  });
   const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
   function draw(elapsed = Infinity) {
     drawn.update(values);
+    drawn.lights(followed, lampState(lightMode(), false, values[scalarAt.braking], values[scalarAt.gear]));
+    spawned.update(lightMode(), false);
     for (const {output,materials} of signals) {
       materials.forEach((group, aspect) => {
         for (const material of group) material.emissiveIntensity = values[scalarAt[output]] === aspect + 1 ? 3 : 0.02;
       });
     }
     // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
-    const body = drawn.body(cameraEntity);
+    const body = cameraBody;
     forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
     eye.copy(body.position).addScaledVector(forward, -9).setY(body.position.y + 4.2);
     camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
@@ -323,21 +333,30 @@ async function run() {
     $('hudCompactReadout').textContent = shown.slice(0, 2).map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
   }
 
+  function focusLocal(slot) {
+    spawned.deselect();
+    cameraBody = drawn.body(slot);
+    draw();
+  }
+
   mountModelExplorer(document.body, [
-    {label: worldName, focus: () => { cameraEntity = followed; draw(); },
-      properties: [{label:'Entities', read: () => layout.count}],
+    {label: worldName, focus: () => focusLocal(followed),
+      properties: [{label:'Entities', read: () => layout.count + spawned.count}],
       fixed: inspectParameters(session, index, 'world').fixed},
     ...layout.entities.map((_, slot) => {
       const id = values[layout.offsets.id + slot];
       const fields = slot === followed ? inspectParameters(session, index, 'system', metadata.liveParameters) : {};
       return {
         label: slot === followed ? name : 'Entity ' + id, depth: 1,
-        focus: () => { cameraEntity = slot; draw(); },
+        focus: () => focusLocal(slot),
         properties: [{label:'Entity ID', read: () => id}, ...(fields.properties ?? [])],
         fixed: fields.fixed,
       };
     }),
-  ]);
+  ], {add: {
+    list: () => spawnChoices(world, new URL('../../spawn-pack.json', import.meta.url)),
+    spawn: spawned.spawn,
+  }});
 
   function resize() {
     const {clientWidth: width, clientHeight: height} = $('view');
@@ -363,8 +382,10 @@ async function run() {
     }
     while (owed >= step) {
       simulated += step;
-      session.write_bound(written, driver());
+      const commands = driver();
+      session.write_bound(written, spawned.controlled ? neutral : commands);
       session.step(step);
+      spawned.step(step, commands);
       owed -= step;
     }
     values = session.read_bound(read);

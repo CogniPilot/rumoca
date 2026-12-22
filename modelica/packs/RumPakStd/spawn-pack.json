@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "rumoca-standard",
+  "entities": [
+    {
+      "id": "defender-110",
+      "name": "Defender 110",
+      "model": "RumPakStd.Entities.GroundVehicle.Defender110.System",
+      "metadata": "../library/models/Entities.GroundVehicle.Defender110.Plant/model.json",
+      "drives": [
+        {
+          "world": "empty",
+          "runtime": "runtime/empty/manifest.json",
+          "model": "RumPakStd_Worlds_Utility_Empty_DefenderDrive",
+          "spawn": {"origin": [0, 0, 0], "spacing": [6, 0]}
+        },
+        {
+          "world": "city",
+          "runtime": "runtime/manifest.json",
+          "model": "RumPakStd_Worlds_Outdoor_City_DefenderDrive",
+          "spawn": {"origin": [1.5, -14, 0], "spacing": [0, -7]}
+        }
+      ]
+    }
+  ]
+}

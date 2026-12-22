@@ -29,10 +29,33 @@ export function openEmptyWorld(canvas, reset) {
   const lifetime = new AbortController();
   const {signal} = lifetime;
   let {distance, inclination, azimuth} = home;
-  let frame;
+  let frame, actors, focused, last, elapsed = 0, time = 0, reverse = false;
+  const keys = new Set(), driverKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight']);
+  const commands = new Float64Array(5);
+  let lightMode = () => 'auto';
 
-  function draw() {
+  function stepActors(now) {
+    if (!actors?.count) return;
+    elapsed = Math.min(.15, elapsed + (now - (last ?? now)) / 1000);
+    last = now;
+    commands.set([
+      Number(keys.has('KeyW')), Number(keys.has('KeyS')), Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
+      Number(keys.has('ShiftLeft') || keys.has('ShiftRight')), Number(reverse),
+    ]);
+    const previous = focused?.position.clone();
+    while (elapsed >= .02) {
+      actors.step(.02, commands);
+      time += .02;
+      elapsed -= .02;
+    }
+    actors.update(lightMode(), false);
+    if (previous) target.add(focused.position).sub(previous);
+    redraw();
+  }
+
+  function draw(now) {
     frame = undefined;
+    stepActors(now);
     const {clientWidth: width, clientHeight: height} = canvas;
     if (!width || !height) return;
     const ratio = Math.min(devicePixelRatio, 2);
@@ -84,18 +107,55 @@ export function openEmptyWorld(canvas, reset) {
   }, {signal});
   function resetCamera() {
     ({distance, inclination, azimuth} = home);
+    focused = undefined;
+    actors?.deselect();
     target.set(0, 0, 0);
     redraw();
   }
   reset.addEventListener("click", resetCamera, {signal});
+  addEventListener('keydown', event => {
+    if (!focused || !driverKeys.has(event.code) ||
+        event.target.closest?.('dialog, input, select, textarea, [contenteditable]')) return;
+    if (event.code === 'KeyR' && !event.repeat) reverse = !reverse;
+    keys.add(event.code);
+  }, {signal});
+  addEventListener('keyup', event => keys.delete(event.code), {signal});
+  addEventListener('blur', () => keys.clear(), {signal});
+
+  const add = document.body.hasAttribute('data-core-only') ? undefined : {
+    async list() {
+      const {spawnChoices} = await import('./spawned-models.mjs');
+      return spawnChoices('empty', new URL('./spawn-pack.json', import.meta.url));
+    },
+    async spawn(choice) {
+      if (!actors) {
+        const [{spawnedModels}, {mountLightsMenu}] = await Promise.all([
+          import('./spawned-models.mjs'), import('./vehicle-lights.mjs'),
+        ]);
+        actors = spawnedModels(scene, {
+          clock: () => time, occupied: () => [], signal, redraw,
+          focus(body) {
+            focused = body;
+            reverse = false;
+            target.copy(body.position).add(new T.Vector3(0, .9, 0));
+            distance = 11;
+          },
+        });
+        scene.add(new T.HemisphereLight(0xf0f4ff, 0x747160, 2.1));
+        lightMode = mountLightsMenu(document.querySelector('.camera'));
+        document.getElementById('cameraHelp').textContent = 'W/S drive · A/D steer · R reverse · Drag to orbit';
+      }
+      return actors.spawn(choice);
+    },
+  };
 
   mountModelExplorer(document.querySelector("main"), [
-    {label: "Empty World", focus: resetCamera, properties: [{label: "Entities", read: () => 0}]},
+    {label: "Empty World", focus: resetCamera, properties: [{label: "Entities", read: () => actors?.count ?? 0}]},
     {label: "Ground grid", depth: 1, focus: resetCamera, properties: [
       {label: "Grid spacing (m)", read: () => spacing, range: {min: 1, max: 8, step: 1},
         write: value => { sizeGrid(value); redraw(); }},
     ]},
-  ], {open: true});
+  ], {open: true, add});
 
   const observer = new ResizeObserver(redraw);
   observer.observe(canvas);

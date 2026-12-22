@@ -1,4 +1,4 @@
-function address(value,base) {
+export function assetAddress(value,base) {
   if(typeof value!=='string' || value.length===0)throw Error('Asset pack is missing an asset address');
   const url=new URL(value,base);
   if(!['http:','https:'].includes(url.protocol))throw Error('Asset pack addresses must use HTTP or HTTPS');
@@ -15,7 +15,7 @@ function register(entries,rows,base,builtFrom) {
 
 export async function launchAssets(location,defaultManifest,readJSON,defaults={}) {
   const launch=new URL(location),worlds=new Map(),entities=new Map();
-  const manifests=[address(defaultManifest,launch),...launch.searchParams.getAll('pack').map(value=>address(value,launch))];
+  const manifests=[assetAddress(defaultManifest,launch),...launch.searchParams.getAll('pack').map(value=>assetAddress(value,launch))];
   const catalogs=await Promise.all(manifests.map(async base=>{
     const pack=await readJSON(base);
     if(pack?.schema!==1)throw Error('Unsupported asset pack schema at '+base.href);
@@ -33,11 +33,12 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
   if(!drive)throw Error(entityName+' has no runtime for '+worldName);
   const visual = entity.row.visualization;
   return {
-    map:address(world.row.map,world.base),
-    roads:address(world.row.roads,world.base),
-    runtime:address(drive.runtime,entity.base),
+    map:assetAddress(world.row.map,world.base),
+    roads:assetAddress(world.row.roads,world.base),
+    runtime:assetAddress(drive.runtime,entity.base),
     model:drive.model,
-    ...(visual ? {visual: {...visual, url: address(visual.glb, entity.base)}} : {}),
+    name:entity.row.name ?? entity.row.id,
+    ...(visual ? {visual: {...visual, url: assetAddress(visual.glb, entity.base)}} : {}),
     ...(world.builtFrom ? {builtFrom:world.builtFrom} : {})
   };
 }

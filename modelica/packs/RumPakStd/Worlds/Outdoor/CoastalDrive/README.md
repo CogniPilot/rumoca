@@ -52,3 +52,18 @@ The downtown GLB reuses the [City assets and credits](../City/Resources/README.m
 The terrain, procedural houses and palms, signs, and roadside props are original
 to this world. For the next scale test, add a region outside the current
 corridor and measure load latency at highway speed before expanding the grid.
+
+## Add a model
+
+**Model Explorer → +** lists pack entities with a compatible drive product
+for this world. A drive entry can opt in by declaring `spawn.origin`
+(east, north and heading in metres and radians) and `spawn.spacing` (east
+and north increments for additional instances). The entity's `metadata`
+address supplies the origin parameters, optional driver inputs and GLB.
+Drive products expose one entity through the Render System. Relative
+addresses resolve against the manifest that declares them.
+
+The selected vehicle receives the driving controls. Each spawned vehicle
+interacts with the authored terrain and static obstacles through its runtime.
+Cross-vehicle collision and multiplayer replication of spawned instances
+remain outside this browser implementation.

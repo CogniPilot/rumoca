@@ -1,5 +1,6 @@
 import {Group} from './vendor/three.module.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
+import {vehicleLamps} from './vehicle-lights.mjs';
 
 // Modelica's body and link frames use +X forward in the Three.js scene.
 // The source asset uses -Z forward with Y up. Keep the import correction
@@ -21,7 +22,10 @@ export function linkedVisual(scene, {body, links}) {
   }
   const chassis = find(body);
   const wheels = links.map(find);
-  return () => ({body: part(chassis, false), links: wheels.map(wheel => part(wheel, true))});
+  return () => {
+    const body = part(chassis, false);
+    return {body, links: wheels.map(wheel => part(wheel, true)), lights: vehicleLamps(body.children[0])};
+  };
 }
 
 export async function loadLinkedVisual({url, ...parts}) {

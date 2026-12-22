@@ -86,6 +86,7 @@ async function entry(path) {
   if (path.startsWith(microduckAssets)) return fileIn(system, path.slice(microduckAssets.length));
   if (!path.startsWith('/sim/')) return null;
   const relative = path.slice('/sim/'.length) || 'index.html';
+  if (relative === 'spawn-pack.json') return fileIn(content, relative);
   if (!published(relative)) return null;
   const rollerPath = 'microduck/rollers/';
   if (relative.startsWith(rollerPath)) {

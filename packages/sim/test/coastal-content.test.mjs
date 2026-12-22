@@ -55,3 +55,24 @@ test('LOD replacement keeps the current scene visible and releases stale loads',
   assert.deepEqual(released,['far asset','near asset','late asset']);
   assert.deepEqual(stream.stats(),{near:0,far:0,loading:0});
 });
+
+test('the explorer offers compatible runtimes from the built-in and configured packs',async t=>{
+  const {spawnChoices}=await import('../viewer/spawned-models.mjs');
+  const local='https://sim.test/spawn-pack.json', remote='https://packs.test/cars/pack.json';
+  const drive=(world,runtime)=>({world,runtime,model:'Drive',spawn:{origin:[0,0,0],spacing:[6,0]}});
+  const entity=(id,drives)=>({id,metadata:'model.json',drives});
+  const packs={
+    [local]:{schema:1,id:'std',entities:[entity('defender',[drive('city','runtime/manifest.json')])]},
+    [remote]:{schema:1,id:'roads',entities:[entity('delivery',[drive('city','delivery.json')]),
+      entity('other-world',[drive('empty','empty.json')])]},
+  };
+  t.mock.method(globalThis,'fetch',async url=>packs[url.href] ? Response.json(packs[url.href]) : new Response(null,{status:404}));
+  const launch=new URL('https://sim.test/');
+  launch.searchParams.append('pack',remote);
+  launch.searchParams.append('pack','https://packs.test/unavailable.json');
+  const choices=await spawnChoices('city',new URL(local),launch.href);
+  assert.deepEqual(choices.map(({name,pack,runtime})=>[name,pack,runtime.href]),[
+    ['defender','std','https://sim.test/runtime/manifest.json'],
+    ['delivery','roads','https://packs.test/cars/delivery.json'],
+  ]);
+});

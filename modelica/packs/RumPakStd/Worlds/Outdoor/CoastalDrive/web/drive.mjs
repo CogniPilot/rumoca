@@ -10,6 +10,9 @@ import {loadLinkedVisual} from './linked-visual.mjs';
 import {renderedLayout, renderedScene} from './rendered.mjs';
 import {launchAssets} from './asset-pack-catalog.mjs';
 import {coastalGround} from './coastal-ground.mjs';
+import {mountModelExplorer} from './model-explorer.mjs';
+import {spawnChoices, spawnedModels} from './spawned-models.mjs';
+import {lampState, mountLightsMenu} from './vehicle-lights.mjs';
 
 const canvas=document.querySelector('#scene'),readout=document.querySelector('#drive-state');
 const renderer=new T.WebGLRenderer({canvas,antialias:true});
@@ -56,7 +59,7 @@ function controls() {
     'ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
   let reverse=false;
   addEventListener('keydown',event=>{
-    if(!valid.includes(event.code))return;
+    if(!valid.includes(event.code) || event.target.closest?.('dialog, input, select, textarea, [contenteditable]')) return;
     event.preventDefault();
     if(event.code==='KeyR'&&!event.repeat)reverse=!reverse;
     pressed.add(event.code);
@@ -89,14 +92,26 @@ async function start() {
   const sim=await openFmuSession({index,base,instanceName:'coastal-drive'});
   const inputs=new Float64Array(5),input=sim.bind_inputs('["drive","brake","steering","boost","reverseRequest"]');
   const layout = renderedLayout(index.variables);
-  const output = sim.bind_outputs(JSON.stringify([...layout.names, 'attitude[1]', 'speed']));
+  const output = sim.bind_outputs(JSON.stringify([...layout.names, 'attitude[1]', 'speed', 'braking', 'gear']));
   const steer = controls(), vehicle = renderedScene(scene, layout, {visuals: [createVisual]});
   const driveState = values => ({
     east: values[layout.offsets.pose],
     north: values[layout.offsets.pose + 1],
     heading: values[layout.names.length],
     speed: values[layout.names.length + 1],
+    braking: values[layout.names.length + 2],
+    gear: values[layout.names.length + 3],
   });
+  const lightMode = mountLightsMenu(document.querySelector('.drive-controls'));
+  const lifetime = new AbortController();
+  const spawned = spawnedModels(scene, {
+    clock: sim.time,
+    occupied: () => [[vehicle.body(0).position.x, -vehicle.body(0).position.z]],
+    focus: () => { viewingSurf = false; showMode(); },
+    redraw: () => {},
+    signal: lifetime.signal,
+  });
+  function focusDriver() { spawned.deselect(); viewingSurf = false; showMode(); }
   scene.add(roads);
   const surf=coastalScenery(scene,map);
   let wind;
@@ -126,7 +141,7 @@ async function start() {
   }
   resize();
   addEventListener('resize',resize);
-  addEventListener('pagehide',()=>{renderer.setAnimationLoop(null);tiles.close();surf.dispose();sim.free();renderer.dispose();},{once:true});
+  addEventListener('pagehide',()=>{lifetime.abort();renderer.setAnimationLoop(null);tiles.close();surf.dispose();sim.free();renderer.dispose();},{once:true});
   document.querySelector('#reset').onclick=()=>location.reload();
   const nav=drawRoute(document.querySelector('#map'),map.paths);
   const forward=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3();
@@ -141,10 +156,14 @@ async function start() {
   }
   beach.onclick=()=>{viewingSurf=!viewingSurf;showMode();};
   showMode();
-  const step=.02;
+  mountModelExplorer(document.body, [
+    {label: 'Coastal Drive', focus: focusDriver, properties: [{label: 'Entities', read: () => 1 + spawned.count}]},
+    {label: assets.name ?? 'Driver', depth: 1, focus: focusDriver},
+  ], {add: { list: () => spawnChoices('coastal-drive', new URL('pack.json', world)), spawn: spawned.spawn }});
+  const step=.02, neutral = new Float64Array(inputs.length);
   renderer.setAnimationLoop(now=>{
     if(ticks===0||ticks%6===0) {
-      const {east,north,heading,speed}=driveState(sim.read_bound(output));
+      const {east,north,heading,speed}=spawned.active() ?? driveState(sim.read_bound(output));
       const ahead=Math.min(240,Math.max(70,Math.abs(speed)*5));
       if(viewingSurf)tiles.update(beachEast,-beachNorth,beachEast+45,-beachNorth-60);
       else tiles.update(east,-north,east+Math.sin(heading)*ahead,-north-Math.cos(heading)*ahead);
@@ -152,11 +171,21 @@ async function start() {
     const ready=tiles.stats().near>0,dt=Math.min(.075,(now-previous)/1000);
     previous=now;
     if(ready&&!viewingSurf)accumulator+=dt;
-    while(accumulator>=step){steer(inputs);sim.write_bound(input,inputs);sim.step(step);accumulator-=step;}
+    while (accumulator >= step) {
+      steer(inputs);
+      sim.write_bound(input, spawned.controlled ? neutral : inputs);
+      sim.step(step);
+      spawned.step(step, inputs);
+      accumulator -= step;
+    }
     const values=sim.read_bound(output);
-    const {east,north,heading,speed}=driveState(values);
+    const drive = driveState(values);
     vehicle.update(values);
-    const position = vehicle.body(0).position;
+    vehicle.lights(0, lampState(lightMode(), true, drive.braking, drive.gear));
+    spawned.update(lightMode(), true);
+    const active = spawned.active();
+    const {east,north,heading,speed}=active ?? drive;
+    const position = active?.body.position ?? vehicle.body(0).position;
     forward.set(Math.sin(heading),0,-Math.cos(heading));
     eye.copy(position).addScaledVector(forward,-10-Math.min(7,Math.abs(speed)*.22));
     eye.y=position.y+4.8;

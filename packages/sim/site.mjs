@@ -75,7 +75,7 @@ function replaceOnce(text, from, to, what) {
 }
 
 export const starterFiles = Object.freeze(['starter.css', 'starter.mjs', 'empty-world.mjs',
-  'training-camera.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
+  'training-camera.mjs', 'entity-picker.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
 
 export async function starterPage({coreOnly = false} = {}) {
   const html = await readFile(join(packageDir, 'starter.html'), 'utf8');
@@ -219,6 +219,7 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
+  add('spawn-pack.json', {source: 'sim', file: join(packageDir, '../../modelica/packs/RumPakStd/spawn-pack.json')});
   add('index.html', {source: 'sim', text: () => starterPage()});
   add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});

@@ -30,6 +30,7 @@ canvas:focus-visible { outline: 2px solid #8dd3c6; outline-offset: -3px; }
 .heading div, .camera p { font-size: .875rem; color: #b5c7c8; }
 h1 { margin: .2rem 0 0; font-size: 1.35rem; font-weight: 600; }
 .camera p { margin: 0; }
+.camera .vehicle-light-control { pointer-events: auto; background: #172326; border-radius: .5rem; padding: .65rem; }
 a, button {
   pointer-events: auto;
   font: inherit;

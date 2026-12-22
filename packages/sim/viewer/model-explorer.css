@@ -46,3 +46,27 @@
   .model-explorer { top: auto; bottom: .65rem; right: .65rem; max-height: 46dvh; }
   .model-explorer[open] { left: .65rem; width: auto; }
 }
+.explorer-add {
+  display: block;
+  margin: .45rem .6rem 0 auto;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: .1rem .5rem;
+  border: 1px solid #536c6e;
+  border-radius: .25rem;
+  background: #26363a;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.entity-picker {
+  width: min(21rem, calc(100vw - 3rem));
+  border: 1px solid #536c6e;
+  border-radius: .5rem;
+  background: #172326;
+  color: #e9eeec;
+  font: .9rem system-ui, sans-serif;
+}
+.entity-picker form { display: flex; flex-wrap: wrap; gap: .65rem; }
+.entity-picker label, .entity-picker output { width: 100%; }
+.entity-picker select { display: block; margin-top: .3rem; width: 100%; color: inherit; background: #26363a; }

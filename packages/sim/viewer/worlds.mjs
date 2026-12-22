@@ -165,13 +165,15 @@ export function launchAddress(world, system, spawnPoint, room, here = globalThis
   if (room) withRooms(world, table);
   const address = new URL(isEmpty ? entry.emptyPage : entry.page, new URL('./', here));
   if (pagePath(here) === pagePath(address)) return null;
-  if (isEmpty) return address.href;
-  if (entry.vessel) return address.href;
+  if (isEmpty || entry.vessel) {
+    for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
+    return address.href;
+  }
   if (entry.manifest) {
     address.searchParams.set('world', world);
     address.searchParams.set('entity', system);
-    for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
   } else address.searchParams.set('system', system);
+  for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
   if (spawnPoint) address.searchParams.set('spawn', spawnPoint);
   if (room) {
     address.searchParams.set('room', room.room);

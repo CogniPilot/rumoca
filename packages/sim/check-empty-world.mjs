@@ -62,6 +62,21 @@ async function mobileExplorer() {
   }
 }
 
+async function addModels(page) {
+  for (let i = 1; i <= 2; i++) {
+    await page.getByRole('button', {name: 'Add model'}).click();
+    const picker = page.getByRole('dialog', {name: 'Add model'});
+    await picker.locator('option').filter({hasText: 'Defender 110'}).waitFor({state: 'attached'});
+    await picker.getByRole('button', {name: 'Add', exact: true}).click();
+    const model = page.getByRole('button', {name: 'Defender 110 ' + i});
+    await model.waitFor();
+    assert.equal(await model.getAttribute('aria-current'), 'true');
+    assert.equal(page.url(), base.href);
+  }
+  await page.getByRole('button', {name: 'Empty World', exact: true}).click();
+  assert.match(await page.locator('.explorer-properties').innerText(), /Entities\s+2/);
+}
+
 async function drive(page) {
   await page.getByRole('link', {name: 'Choose world'}).click();
   await page.waitForSelector('#vehiclePicker[open]');
@@ -118,6 +133,7 @@ try {
   await mobileExplorer();
   if (mode === '--core-only') assert.equal(await page.locator('#worldPicker').isVisible(), false);
   else {
+    await addModels(page);
     await drive(page);
     await unavailableCatalog(page);
   }

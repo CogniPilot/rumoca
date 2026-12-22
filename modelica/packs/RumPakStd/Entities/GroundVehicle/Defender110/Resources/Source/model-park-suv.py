@@ -71,7 +71,9 @@ MATERIALS = [
     material("CabinTrim", 0x2E353A, .6),
     material("CabinDisplay", 0x1C3444, .36, emission=0x233E50),
     material("CabinInstruments", 0x6BADBC, .42, emission=0x58828E),
-    material("Headlights", 0xC7DBE4, .25, .15, emission=0xFFF0D1),
+    material("Headlights", 0xA8BEC8, .25, .15, emission=0xFFF0D1),
+    material("DaytimeRunningLights", 0xC7DBE4, .25, .15, emission=0xF1FAFF),
+    material("ReverseLights", 0x9EAAB1, .26, emission=0xFFF4E7),
     material("TailLights", 0x9D2733, .26, emission=0xE31B2C),
     material("BrakeLights", 0x97313A, .26, emission=0xFF1611),
     material("LeftIndicators", 0xAD641B, .33, emission=0xFF9812),
@@ -81,6 +83,9 @@ MATERIALS = [
     material("BrakeSteel", 0x697074, .63, .38),
 ]
 MATERIAL_INDEX = {surface["name"]: index for index, surface in enumerate(MATERIALS)}
+for name in ("Headlights", "DaytimeRunningLights", "ReverseLights", "TailLights",
+             "BrakeLights", "LeftIndicators", "RightIndicators", "CabinDome"):
+    MATERIALS[MATERIAL_INDEX[name]].setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": 0}
 for name in ("BodyPaint", "RoofPaint"):
     MATERIALS[MATERIAL_INDEX[name]]["extensions"] = {
         "KHR_materials_clearcoat": {"clearcoatFactor": .46, "clearcoatRoughnessFactor": .2},
@@ -361,7 +366,7 @@ def lamps(chassis, body):
         lens(f"Square headlamp pocket {side}", "LampBacking", x, 1051, 301, 177, 1, 11)
         arc = [(x + 65 * math.cos(math.radians(a)), 1060 + 62 * math.sin(math.radians(a)))
                for a in range(180, 361, 15)]
-        chassis.add(f"U-shaped running light {side}", "Headlights", stroke(fitted(arc, 1, 24), 7))
+        chassis.add(f"U-shaped running light {side}", "DaytimeRunningLights", stroke(fitted(arc, 1, 24), 7))
         lens(f"Projector {side}", "Headlights", x, 1065, 67, 33, 1, 26)
         lens(f"Front marker {side}", indicator, side * 776, 1069, 31, 49, 1, 22)
         Assembly("LeftHeadlampOrigin" if side < 0 else "RightHeadlampOrigin",
@@ -371,6 +376,7 @@ def lamps(chassis, body):
         lens(f"Running tail light {side}", "TailLights", x, 1099, 76, 72, -1, 19)
         lens(f"Rear stop lamp {side}", "BrakeLights", x, 1004, 72, 68, -1, 18)
         lens(f"Rear amber marker {side}", indicator, x, 897, 48, 48, -1, 18)
+        lens(f"Reverse lamp {side}", "ReverseLights", x, 816, 48, 32, -1, 18)
     chassis.add("High mounted stop bar", "BrakeLights", face([
         (-170, -2196, 1844), (170, -2196, 1844), (170, -2195, 1863), (-170, -2195, 1863),
     ], (0, -1, 0)), False)
@@ -556,7 +562,7 @@ def triangles(shape, smooth, assembly, painted):
 def export_gltf(roots, destination):
     geometry = bytearray()
     gltf = {"asset": {"version": "2.0", "generator": "FreeCAD / OpenCASCADE"}, "scene": 0,
-            "extensionsUsed": ["KHR_materials_clearcoat"],
+            "extensionsUsed": ["KHR_materials_clearcoat", "KHR_materials_emissive_strength"],
             "scenes": [{"nodes": []}], "nodes": [], "meshes": [], "materials": MATERIALS,
             "buffers": [{}], "bufferViews": [], "accessors": []}
 
