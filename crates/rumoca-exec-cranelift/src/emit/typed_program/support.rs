@@ -85,6 +85,7 @@ impl NativeOwnerSupport {
 }
 
 /// One form of an owner while admission is being decided.
+#[derive(Clone)]
 enum Form {
     Absent,
     Admitted,
@@ -113,16 +114,24 @@ impl Form {
 }
 
 /// Decide every owner's admission by lowering each form in a scratch module.
+/// An owner that is an earlier owner's program (`shared_forms`) takes that
+/// owner's admission instead of lowering the same body again.
 pub(super) fn decide(
     table_id: usize,
     table: &solve::SolvePureCallTable,
 ) -> Result<Vec<NativeOwnerSupport>, CompileError> {
     let all = NativeOwnerSupport::all_native(table);
     let mut probe = TableCompiler::new(table_id, table, Emission::Probe, &all)?;
-    let mut primal = Vec::with_capacity(table.owners().len());
-    let mut directional = Vec::with_capacity(table.owners().len());
-    let mut observation = Vec::with_capacity(table.owners().len());
+    let mut primal: Vec<Form> = Vec::with_capacity(table.owners().len());
+    let mut directional: Vec<Form> = Vec::with_capacity(table.owners().len());
+    let mut observation: Vec<Form> = Vec::with_capacity(table.owners().len());
     for owner in table.owners() {
+        if let Some(source) = probe.reused_forms[owner.id().index() as usize].program {
+            primal.push(primal[source].clone());
+            directional.push(directional[source].clone());
+            observation.push(observation[source].clone());
+            continue;
+        }
         let primal_form = Form::lowered(probe.lower_primal(table, owner));
         directional.push(match owner.directional() {
             None => Form::Absent,

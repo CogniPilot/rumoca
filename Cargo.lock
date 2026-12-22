@@ -4613,6 +4613,7 @@ dependencies = [
  "rumoca-eval-solve",
  "rumoca-ir-solve",
  "rumoca-pass-workspace",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]
