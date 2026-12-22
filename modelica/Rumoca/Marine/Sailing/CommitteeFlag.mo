@@ -6,7 +6,7 @@ model CommitteeFlag "Mast-mounted cloth in east, north and up axes relative to t
   constant Real step=.01;
   discrete Real state[n,6](each start=0,each fixed=true);
   output Real vertex[n,3]=state[:,1:3];
-  function advance
+  function advanceCloth
     input Real prior[n,6],mast[3],base[3],air[2],t;
     output Real nextState[n,6];
   protected
@@ -80,7 +80,7 @@ model CommitteeFlag "Mast-mounted cloth in east, north and up axes relative to t
       end for;
     end for;
     nextState:=cat(2,p,v);
-  end advance;
+  end advanceCloth;
 protected
   Real rotation[3,3],mastVelocity[3];
 equation
@@ -88,6 +88,6 @@ equation
   rotation=Rumoca.LieGroups.SO3.EulerB321.to_DCM({deck[4],-deck[6],deck[5]});
   mastVelocity=deck[7:9]+cross(deck[10:12],rotation*offset);
   when sample(0,.01) then
-    state=advance(pre(state),rotation[:,3],mastVelocity,wind,time);
+    state=advanceCloth(pre(state),rotation[:,3],mastVelocity,wind,time);
   end when;
 end CommitteeFlag;
