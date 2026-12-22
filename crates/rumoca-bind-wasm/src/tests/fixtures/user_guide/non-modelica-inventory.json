@@ -177,6 +177,7 @@
     {"page": "simulation/cartpole.md", "language": "bash", "source_sha256": "649e3fbb5fe407780eefc2bce3c19225e3c20a1a8919d0bfb83287d0a03e5047", "profile": "executable-rl-command-bash", "source_line_count": 2},
     {"page": "simulation/cartpole.md", "language": "python", "source_sha256": "62eeb11bf4e56e3e886918b934373bf2a6dacbc56c767e29aeba11438a1d0633", "profile": "executable-rl-context-python", "source_line_count": 2},
     {"page": "simulation/cartpole.md", "language": "python", "source_sha256": "e91225b648a9a5ae2bc45995b3e9590e364030a3cc371b251c935209ac6cbb51", "profile": "executable-rl-context-python", "source_line_count": 1},
+    {"page": "simulation/ecs-worlds.md", "language": "bash", "source_sha256": "d80ad57c92047ba15d914a5c4205efad73e489cf17cd28c97173a63e9cc66524", "profile": "project-template-bash", "source_line_count": 3},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "0cc19194a61d3c0e061198d89bf921896d35182ea0739dce55b7fcd296b53cf7", "profile": "project-template-bash", "source_line_count": 2},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "c87f863f2fce12ccc32b803bc7432ee897b7b3f23fdf74b678f8f5fdb0806e40", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "simulation/inspect.md", "language": "xml", "source_sha256": "c7e68f979f0b2d0ceaba041ec3908f5d75cb64e26133702fe48ad41355933a50", "profile": "explanatory-output-xml", "source_line_count": 4},
