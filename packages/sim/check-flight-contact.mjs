@@ -145,3 +145,25 @@ assert.ok(breeze.buoy > calm.buoy + .06 && breeze.pitch > calm.pitch + .08, 'buo
 assert.ok(breeze.drift > calm.drift + .1 && breeze.tension > calm.tension, 'buoy must pull against its rode');
 assert.ok(breeze.force > 50 && breeze.moment > 20, 'missing aerodynamic force or moment');
 assert.ok(calm.flyUp < -.3 && breeze.flyEast > .5, 'cloth should hang in calm air and stream downwind');
+
+async function checkWaveEntries() {
+  const session = await openFmuSession({index, base, fetch, parameters: {}});
+  try {
+    session.set_inputs(JSON.stringify([['useFleetCourse', 0], ['motorCut', 1], ['seaState', 1.5],
+      ['windSpeed', 12.6], ['windBearing', .38], ['epoch', 1780000000]]));
+    const read = session.bind_outputs(JSON.stringify(Array.from({length: 40}, (_, i) =>
+      'race.impacts.events[' + (i + 1) + ',4]')));
+    session.step(.01);
+    assert.ok(session.read_bound(read).every(speed => speed === 0), 'no impact on initialization');
+    for (let i = 0; i < 200; i++) session.step(.01);
+    const speed = session.read_bound(read);
+    assert.ok(speed.slice(0, 24).some(v => v > 0), 'jetty');
+    assert.ok(speed.slice(24, 30).some(v => v > 0), 'committee launch');
+    assert.ok(speed.slice(32, 35).some(v => v > 0), 'deployed marks');
+    assert.ok(speed.slice(30, 32).every(v => v === 0), 'no player hull in drone mode');
+    assert.ok(speed.slice(35).every(v => v === 0), 'unused marks');
+  } finally {
+    session.free();
+  }
+}
+await checkWaveEntries();

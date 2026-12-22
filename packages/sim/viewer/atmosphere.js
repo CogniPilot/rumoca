@@ -318,7 +318,8 @@ function whitecapField(T,U,contacts,facetNoise){
    vertexShader:'varying vec2 uvPatch;void main(){uvPatch=uv;gl_Position=vec4(position.xy,0.,1.);}',
    fragmentShader:oceanHeightGLSL+foamPatchGLSL+facetNoise+`
      uniform sampler2D windMap,history;
-     uniform vec4 shortModes[12],committeeWash[6];
+     uniform vec4 shortModes[12],waveWash[24];
+     uniform int waveWashCount;
      ${contacts?`
      // Deposit aerated water from the measured V contact out to the
      // detachment line. History subsequently follows the surface current.
@@ -450,11 +451,12 @@ function whitecapField(T,U,contacts,facetNoise){
          if(bowFoamAvailable>.5)entrained=max(entrained,bowFoamCoverage(bowLocal(world)));
          residual=max(residual,.88*entrained);
        }`:''}
-       // Air entrained along the launch travels with the other residual foam.
-       if(distance(world,committeeWash[0].xy)<5.){
+       // Air entrained at water entries travels with the other residual foam.
+       if(waveWashCount>0){
          float deposit=0.;
-         for(int i=0;i<6;i++){
-           vec4 hit=committeeWash[i];
+         for(int i=0;i<24;i++){
+           if(i>=waveWashCount)break;
+           vec4 hit=waveWash[i];
            vec2 d=world-hit.xy;
            deposit=max(deposit,hit.z*(1.-smoothstep(.01,.08+.36*hit.z,dot(d,d))));
          }
@@ -751,7 +753,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    phaseTime=time;
  }
  const updateWhalers=whalerWater(THREE,U);
- U.committeeWash={value:Array.from({length:6},()=>new THREE.Vector4(0,0,0,0))};
+ U.waveWashCount={value:0};
+ U.waveWash={value:Array.from({length:24},()=>new THREE.Vector4(0,0,0,0))};
  const whitecaps=whitecapField(THREE,U,spray?.contacts,oceanSurface.facetNoise);
  U.whitecapMap=whitecaps.map;U.whitecapBounds=whitecaps.bounds;
  const lightField={glsl:foamPatchGLSL+oceanSurface.waveLight,uniforms:{
@@ -1089,7 +1092,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    vec3 color;
    float bendLimit=1.;
    float span=pierSpan(wp.xy);
-   if(span<=0.&&wp.z>=soffit)discard;
+   if(span<=0.&&wp.z>=soffit&&wp.z<=pierDeckZ)discard;
    if(cruiserWaterExcluded(wp,eye,opacity,bendLimit)||subWaterExcluded(wp)||whalerWaterExcluded(wp))discard;
    vec4 air=texture2D(windMap,wp.xy/windPeriod+.5/48.);
    vec2 baseDir=vec2(cos(bearing),sin(bearing));
@@ -1498,13 +1501,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      foam=max(foam*(1.-cover),aeratedCrest());
      #endif
      #endif
-     if(span<.65){
-       vec2 post=pileOffset(wp.xy);
-       float ring=1.-smoothstep(.10,.31+.13*scum,length(post));
-       float surge=smoothstep(.025,.27,wp.z-tide);
-       float impact=smoothstep(soffit-.13,soffit+.06,wp.z)*(1.-smoothstep(.0,.41,abs(span)));
-       foam=max(foam,(.27+.71*trace.r)*max(ring*surge,impact));
-     }
+     if(span<=0.&&wp.z>pierDeckZ&&planarCapture<1.5)
+       opacity*=mix(.28,1.,max(clamp(foam,0.,1.),smoothstep(0.,.32,wp.z-pierDeckZ)));
      if(planarCapture<1.5&&span<1.2)
        opacity*=1.-fenderTransmission(wp,eye)*(1.-fres)*(1.-clamp(foam,0.,1.));
      float foamLight=day*(1.-.51*storm);

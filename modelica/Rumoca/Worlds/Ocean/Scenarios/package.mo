@@ -85,7 +85,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
   end PiccardDive;
 
   model WhalerCruise "Boston Whaler driveable in the Ocean Web harbor"
-    extends Mission(race(racerState={1,boat.yaw,boat.roll,-boat.pitch,boat.z,
+    extends Mission(race(bowSites=[1.39,.72,-.28;1.39,-.72,-.28],racerState={1,boat.yaw,boat.roll,-boat.pitch,boat.z,
       boat.velocityENU[1],boat.velocityENU[2],boat.yawRate,boat.vertical,boat.rollRate,-boat.pitchRate},
       hullStations=boat.hullStations,hullWidths=2*boat.halfStripBeam),world(localHull=true,hullHeading=boat.yaw,hullHeel=boat.roll,hullPitch=boat.pitch,
       stations=boat.hullStations,hullBeam=boat.halfStripBeam,hullSeparation=.50,hullVolume=boat.stripVolume));
@@ -120,7 +120,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
   end WhalerCruise;
 
   model SeaRayCruise "2025 Sea Ray Sundancer 320 with twin sterndrives"
-    extends Mission(race(racerState={1,boat.yaw,boat.roll,boat.pitch,boat.z,der(boat.east),der(boat.north),boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
+    extends Mission(race(bowSites=[1.65,.62,-.46;1.65,-.62,-.46],racerState={1,boat.yaw,boat.roll,boat.pitch,boat.z,der(boat.east),der(boat.north),boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
       hullStations=boat.cruiserStations,hullWidths=2*boat.halfStripBeam),world(localHull=true,hullHeading=boat.yaw,hullHeel=boat.roll,hullPitch=boat.pitch,
       waves(pressureLoad=boat.planingLift),
       stations=boat.cruiserStations,hullBeam=boat.halfStripBeam,hullSeparation=boat.stripOffset,hullVolume=boat.stripVolume));
@@ -291,6 +291,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       courseBuoyCount=courseBuoyCount,courseLayout=courseLayout,courseLength=courseLength,
       courseRoute=courseRoute,courseFinish=courseFinish,
       mooringWind=windSpeed*{cos(windBearing),sin(windBearing)},mooringCurrent=world.boatWater.meanFlow[1:2],racerState={1,boat.heading,boat.heel,boat.pitch,boat.heave,boat.ve,boat.vn,boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
+      bowSites=if hobie then [1.52,1.02,-.31;1.52,-1.02,-.31] else [.64,.36,-.1;.64,-.36,-.1],
       racerBowRig=cat(1,boat.rigContactCapsules[21:22,:],boat.rigContactCapsules[12:13,:]),
       hullStations=boat.stationX,hullWidths=boat.beamHalf,hullOffset=boat.halfSpacing,seaClockOffset=seaClockOffset,swellK=world.swellK,swellBearing=world.swellBearing,swellOmega=world.swellOmega,landingReaction=committeeLandingWrench+{boat.committeeReaction[1],boat.committeeReaction[2],0,0,0,boat.committeeReaction[3]},driftEast=world.waves.driftE,driftNorth=world.waves.driftN,
       tide=world.boatWater.tide,swellHeight=boat.swellAmplitude,windBearing=prevailingBearing,utc=epoch+time,raceStart=raceStart,finishAllowed=finishAllowed,east=boat.east,north=boat.north,

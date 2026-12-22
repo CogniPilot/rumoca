@@ -21,7 +21,7 @@ export function pierPosts(ground){
 const [walk,head]=pierDecks,axis=(head[0]+head[1])/2;
 const piles=tops.filter(([x])=>x>axis).map(([x,y])=>'vec2('+(x-axis).toFixed(3)+','+y+')');
 export const pierWater=`
-  const float pierAxis=${axis.toFixed(1)},soffit=${(head[4]-deckDepth).toFixed(3)};
+  const float pierAxis=${axis.toFixed(1)},soffit=${(head[4]-deckDepth).toFixed(3)},pierDeckZ=${head[4]};
   float pierSpan(vec2 p){
     float x=abs(p.x-pierAxis);
     return min(max(x-${(head[1]-axis).toFixed(3)},max(${head[2]}-p.y,p.y-${head[3]})),
@@ -39,7 +39,7 @@ export const pierWater=`
     return nearest;
   }
   // Crests run up on the incident side and scatter back from the pile.
-  // Pass troughs freely under the jetty. Compress the crest against its underside.
+  // As in Harbor.jettySurface, the edge stops scattering once submerged.
   float pierHeight(vec3 p,float level,float heading,float clock){
     float span=pierSpan(p.xy);
     if(span>1.35)return p.z;
@@ -50,9 +50,8 @@ export const pierWater=`
     float response=(1.-smoothstep(.09,1.1,r))*(.5-.48*facing);
     float runup=response*(.38*incident+.11*abs(incident)*sin(14.*r-11.7*clock));
     float height=p.z+runup;
-    float impact=max(0.,height-soffit+.06);
-    float ridge=.17*min(.4,impact)*exp(-7.*abs(span-.24));
-    return mix(min(soffit-.012,height),height+ridge,smoothstep(0.,.23,span));
+    float impact=smoothstep(soffit-.10,soffit+.13,height)*(1.-smoothstep(pierDeckZ,pierDeckZ+.50,height));
+    return height+.105*impact*exp(-7.*abs(span-.12))*smoothstep(0.,.12,span);
   }
   // If the performance budget disables the underwater capture, trace the
   // short path to the rubber and let its already drawn colour through.

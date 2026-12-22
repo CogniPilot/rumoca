@@ -58,7 +58,7 @@ import {compassReading,compassWaypoint,drawMiniCompass,drawRaceDial,raceClock,ra
 import {forceDisplay,firstPersonInstruments} from './instrumentation.mjs?hud=2';
 import {mastCamera} from "./mast-camera.mjs";
 import {cameraCones} from './camera-cones.mjs';
-import {classicBuoyFrameSize,courseScene,raceBuoyFrameSize,raceBuoyPositions,raceCourseFrame,raceCourseNotice,raceCoursePoints,raceGateEnds,raceAudio,underwaterMix,raceTargetPoint,surfaceSlap} from "./regatta.mjs";
+import {classicBuoyFrameSize,courseScene,raceBuoyFrameSize,raceBuoyPositions,raceCourseFrame,raceCourseNotice,raceCoursePoints,raceGateEnds,raceAudio,underwaterMix,raceTargetPoint} from "./regatta.mjs";
 import {courseExamples,courseInputs,courseMarkName,describeRaceCourse,formatRaceCourse,parseRaceCourse} from './race-course.mjs';
 import {sha256Hex} from './vendor/sha256.mjs';
 import {raceRules} from './race-rules.mjs';
@@ -70,6 +70,7 @@ import {abyssCaveScenery} from './abyss-cave.mjs';
 import {fringingReef} from './coral-reef.mjs';
 import {marineSnow,waterParticleLighting} from './marine-snow.mjs';
 import {dispatchTaxis} from './rdd2-patrol.mjs';
+import {waveEntries,legacyWaveEntries} from './wave-entries.mjs';
 import {waterStreaks,emitReentrySpray,surfaceSpray} from './water-spray.mjs';
 import {wildlifeWater} from './wildlife-wake.mjs';
 import {cabinCruiser,cruiserUnderwaterViews,hullLamps,hullGlowLobes,cruiserBeamGLSL,cruiserHullGLSL} from './motorboat.mjs';
@@ -1915,44 +1916,11 @@ async function run(saved=readReset(),carried){
     return {wind,windGradient,gust:[gullWind.x-wind[0],gullWind.y-wind[1]],seaLevel,waterSlope};
   }
   const whaleDirection=new T.Vector3(),listenerRight=new T.Vector3();
-  const slapSections=motor?[[1.65,.62,-.46],[1.65,-.62,-.46]]:tender?[[1.39,.72,-.28],[1.39,-.72,-.28]]:
-    cat?[[1.52,1.02,-.31],[1.52,-1.02,-.31]]:[[.64,0,-.10]];
-  function hullEntries(sections,committee=false){
-    const probes=sections.map(()=>committee?surfaceSlap(.025,.22,.38):surfaceSlap(.07,.65,.46));
-    const point=new T.Vector3(),impact=new T.Vector3();
-    let lastSlap=-Infinity,lastTime;
-    return (group,time,wet)=>{
-      const dt=time-lastTime;
-      lastTime=time;
-      if(dt<0)lastSlap=-Infinity;
-      group.updateWorldMatrix(true,false);
-      let strongest=0;
-      for(let i=0;i<sections.length;i++){
-        point.fromArray(sections[i]).applyMatrix4(group.matrixWorld);
-        const elevation=committee?ocean.sampleHullWater(point.x,point.y):ocean.sampleSurface(point.x,point.y,true);
-        const speed=probes[i](time,point.z-elevation);
-        if(committee){
-          const wash=ocean.U.committeeWash.value[i];
-          const remnant=dt>=0&&dt<.24?wash.z*Math.exp(-dt/.22):0;
-          wash.set(point.x,point.y,Math.max(remnant,Math.min(1,speed/1.25)),0);
-        }
-        if(speed>strongest){strongest=speed;impact.set(point.x,point.y,elevation);}
-      }
-      if(!audio.audible||!strongest||time-lastSlap<.22)return;
-      lastSlap=time;
-      impact.sub(camera.position);
-      const distance=impact.length(),balance=impact.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/Math.max(1,distance);
-      audio.waterSlap(distance,balance,wet,strongest/(committee?1:1.8),cat&&group===boat?.group?'hobie':'hull');
-    };
-  }
-  const listenHullSlap=hullEntries(slapSections);
-  // Intersect the three central CAD sections with the loaded waterline.
-  const launchHull=race.has('committeeContactVertices')?race.get('committeeContactVertices'):null;
-  const committeeEntries=launchHull&&hullEntries([1,2,3].flatMap(station=>[0,6].map(side=>{
-    const sheer=3*(7*station+side),chine=sheer+(side?-3:3),level=.21;
-    const f=(level-launchHull[chine+2])/(launchHull[sheer+2]-launchHull[chine+2]);
-    return [0,1,2].map(axis=>(1-f)*launchHull[chine+axis]+f*launchHull[sheer+axis]);
-  })),true);
+  const impactDrops=waterStreaks(T,scene,'Wave impact spray',3072,true,{sunDir:ocean.U.sunDir,storm:ocean.U.storm});
+  cleanup(()=>impactDrops.dispose());
+  const presentEntries=waveEntries(camera,audio,ocean.U,impactDrops);
+  // Standalone and previously built course runtimes lack the ECS event stream.
+  const legacyEntries=race.has('impacts.events')?null:legacyWaveEntries(T,race,ocean,motor,tender,boat,cat);
   const wildlifeBed=(east,north)=>harborBed.surfaceHeight(east,north);
   const fishWaterLimits=fishObstacles(wildlifeBed,harborBed,signal);
   const visitors=harborTraffic(T,scene,remote,(x,y)=>ocean.sampleSurface(x,y),(kind,position,strength)=>{
@@ -6834,7 +6802,10 @@ async function run(saved=readReset(),carried){
       cave.update(camera.position);
       updateWreckSites(camera.position,eyeSurface,collisionToggle.checked);
       probe?.mark('environment effects');
-      if(running&&!document.hidden)committeeEntries?.(course.committee,opticalTime,underwaterMix(eyeHeight));
+      if(running&&!document.hidden){
+        const entries=legacyEntries?legacyEntries(course.committee,opticalTime):race.get('impacts.events');
+        presentEntries(entries,opticalTime,underwaterMix(eyeHeight),wind,profile.spray);
+      }
       if(drawOcean&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,eyeX,eyeY,
         model?.get('currentEast')??.2,model?.get('currentNorth')??.04);
       if(drawOcean)caustics.update(opticalTime,profile.detail>0);
@@ -6897,8 +6868,6 @@ async function run(saved=readReset(),carried){
         }else audio.whaleSong(Infinity,0,0,false);
       }
       if(audio.audible){
-        const localHull=motor?.group??tender?.group??boat?.group;
-        if(running&&!document.hidden&&localHull?.visible)listenHullSlap(localHull,opticalTime,wetSound);
         const sailLuff=running&&cat&&s&&targetSelect.value==='boat'?model.get('sailLuff'):null;
         audio.update(model?.get('cupSpeed')??Math.hypot(...wind),storm,eyeHeight,
           sailLuff,s,t,playbackRate);

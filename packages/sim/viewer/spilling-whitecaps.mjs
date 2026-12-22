@@ -95,7 +95,7 @@ const vertex=`
     surf=vec4(u,frame,pose.y,smoothstep(.02,.86,weight));
     flow=vec2(along*.86+.13*cell.x,u*1.6-.58*frame-.19*tm);
     #ifdef DROPS
-    if(pierSpan(point.xy)<=0.&&point.z>=soffit)surf.w=0.;
+    if(pierSpan(point.xy)<=0.&&point.z>=soffit&&point.z<=pierDeckZ)surf.w=0.;
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     // Dense, slower spray stays in the aerated lip. The highest drops
     // thin out into smaller flecks downwind.
