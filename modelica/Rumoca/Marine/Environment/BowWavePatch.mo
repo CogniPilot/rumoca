@@ -27,6 +27,7 @@ protected
     weight:=p*p*(3-2*p);
   end ramp;
 
+public
   function bowEntries
     input Real velocity[2],sources[14,6],enabled,singleBow;
     output Real entry[2,6] "Water-entry position, half width, diverted head, breaking fraction, lateral speed";
@@ -74,7 +75,7 @@ protected
     input Boolean foam=false;
     output Real signal;
   protected
-    Real down,run,center,width,offset,pulse,ridge;
+    Real down,run,center,width,offset,pulse,ridge,spread;
   algorithm
     signal:=0;
     for hull in 1:2 loop
@@ -85,7 +86,11 @@ protected
           center:=entry[hull,2]-leeway*run;
           // In the hull frame the diverted sheet advects aft while spreading
           // sideways. The two shoulders merge into the entry at the tip.
-          offset:=abs(y-center)-(entry[hull,3]+.46*run);
+          // The spray leaves the crest. The slower surface ridge turns
+          // back along a fine bow as the intercepted section fills out.
+          spread:=if singleBow>.5 then .46*run else
+            min(.26,2.6*entry[hull,3])*run/(.53+run);
+          offset:=abs(y-center)-(entry[hull,3]+spread);
           width:=((if singleBow>.5 then .17 else .105)+.065*run)*(if foam then 1.45 else 1);
           ridge:=max(0,1-(offset/width)^2)^2;
           pulse:=ramp((down+.13)/.42)*(1-ramp((down-.48)/1.24));
@@ -116,7 +121,30 @@ protected
     end for;
   end sprayAtShoulder;
 
-public
+  function sheetProfile "Longitudinal stations of a breaking sheet in the local water frame"
+    input Real speed,lift,sideWind;
+    input Boolean fineBow;
+    output Real profile[25,4] "Aft distance, outward span, crest height and fractional overturn";
+  protected
+    Real length,u,age,rise,turn,spread,limit;
+  algorithm
+    profile:=zeros(25,4);
+    length:=if fineBow then min(3.45,1.65+.25*speed) else min(8,1.35+.5*speed+.37*lift);
+    for i in 1:25 loop
+      u:=(i-1)/24;
+      age:=length*u/max(2,.69*speed);
+      rise:=max(0,age*(.86*lift-.5*9.80665*age))*(1-.82*u);
+      // Once the sheet is steep, divert the lip outboard. Wind acts
+      // on the airborne part during its short flight.
+      limit:=if fineBow then .135 else .88;
+      turn:=min(1,lift/2.6)*sin(pi*sqrt(u));
+      spread:=if fineBow then .046+.27*u+.16*sin(3*u) else .46+2.25*u+.74*sin(2.8*u);
+      spread:=spread+max(-.3*spread,min(.3*spread,.06*sideWind*age*turn));
+      profile[i,:]:={length*(if fineBow then u-.052 else u),spread,
+        if fineBow then .05+limit*tanh(rise/limit) else (.12+.85*min(limit,rise))*(.24+.76*ramp(u/.26)),
+        turn*(if fineBow then 1+.28*ramp(rise/limit) else 1)};
+    end for;
+  end sheetProfile;
 
   function lineFlow
     input Real x,y,low,high,core2,velocity[2];

@@ -24,7 +24,7 @@ const version = Date.now().toString(16);
 const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
   '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
-  '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.wav':'audio/wav'};
+  '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.opus':'audio/ogg','.wav':'audio/wav'};
 
 async function fileIn(root, path) {
   const file = resolve(root, path);

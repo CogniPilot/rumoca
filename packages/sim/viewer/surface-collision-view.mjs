@@ -1,3 +1,4 @@
+// Modified by Rumoca for island survey dimensions.
 import {forEachGridEdge} from './physics-geometry.mjs';
 
 const colors={
@@ -39,10 +40,10 @@ function sloopProbes({stations,widths}){
   return points;
 }
 
-function sandWire(height){
-  const nx=74,ny=62,points=[];
+function sandWire({height,shelf}){
+  const {columns:nx,rows:ny,width,height:span}=shelf,points=[];
   for(let iy=0;iy<=ny;iy++)for(let ix=0;ix<=nx;ix++){
-    const x=-29+58*ix/nx,y=-23+46*iy/ny;
+    const x=width*(ix/nx-.5),y=span*(iy/ny-.5);
     points.push([x,y,height(x,y)]);
   }
   const edges=[];
@@ -75,7 +76,7 @@ function rockWires(T,island){
 
 export function surfaceCollisionShapes(T,island,committeeGroup,markGroups){
   island.updateWorldMatrix(true,true);
-  const sand=sandWire(island.userData.chartTerrain.height),rocks=rockWires(T,island);
+  const sand=sandWire(island.userData.chartTerrain),rocks=rockWires(T,island);
   const sailProbes=new WeakMap(),prepared=new WeakSet();
   return {draw(painter,boatGroup,hull,motorGroup,droneGroup,cruiserMesh,committeeMesh,droneMesh){
     if(!prepared.has(painter)){

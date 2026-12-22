@@ -8,4 +8,13 @@ model Plant "Automated full-size Hobie 16 with a 60 kg two-axis ballast carriage
     footX={.44,2.26},footZ={.97,.75},yawInertia=315,rollInertia=187,pitchInertia=292,
     foilX={.15,-2.42,.15,-2.42},foilY={1.02,1.02,-1.02,-1.02},
     foilArea={.62,.11,.62,.11},aspect={.65,3.4,.65,3.4});
+  discrete output Real bowSources[14,6](each start=0,each fixed=true);
+  discrete output Real bowProfile[4,25,4](each start=0,each fixed=true);
+protected
+  Real hullStrips[12,3];
+equation
+  hullStrips=Rumoca.Marine.Environment.WakeSpectrum.hullSource(0,0,0,heel,pitch,stationX,halfSpacing,sectionVolume);
+  when sample(0,.1) then
+    (bowSources,bowProfile)=BowWave({surge,sway},hullStrips,stationX,beamHalf,awy);
+  end when;
 end Plant;

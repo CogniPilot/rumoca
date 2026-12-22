@@ -1,3 +1,4 @@
+// Modified by Rumoca to keep the optional courses clear of the island.
 // The start pin and committee boat occupy coordinates 0 and 1.
 export const courseBuoyCapacity=8;
 export const courseLegCapacity=32;
@@ -10,12 +11,12 @@ export const courseExamples={
   },
   olympic:{
     designation:'X2',
-    coordinates:[pin,committee,windward,[163.2,-106.5],[-10,53.5]],
+    coordinates:[pin,committee,windward,[163.2,-106.5],[-22,53.5]],
     sequence:[[2,'port'],[3,'port'],[4,'port'],[2,'port'],[1,0]]
   },
   outerTrapezoid:{
     designation:'OR2',
-    coordinates:[pin,committee,windward,[123,-165],[105,15],[141,15],[51,44],[37,20]],
+    coordinates:[pin,committee,windward,[123,-165],[105,15],[141,15],[51,6],[37,-18]],
     sequence:[[2,'port'],[3,'port'],[4,5],[3,'port'],[4,'port'],[7,6]]
   }
 };

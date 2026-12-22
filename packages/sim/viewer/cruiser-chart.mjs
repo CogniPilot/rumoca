@@ -1,12 +1,14 @@
+// Modified by Rumoca for the island survey limits.
 import {wreckSites} from './red-sea-sites.mjs';
 import {sonarHalfBearing,sonarMount} from './cruiser-sonar-view.mjs';
 
 // The same terrain profile is used to build the island mesh. Search radially
 // for its land and depth contours at the model's mean water level.
-export function contour({center,height},level){
-  return Array.from({length:96},(_,i)=>{
-    const angle=2*Math.PI*i/96,x=17*Math.cos(angle),y=11*Math.sin(angle);
-    let lo=0,hi=Math.min(29/Math.abs(x),23/Math.abs(y));
+export function contour({center,height,shelf},level){
+  const count=shelf?288:96;
+  return Array.from({length:count},(_,i)=>{
+    const angle=2*Math.PI*i/count,x=17*Math.cos(angle),y=11*Math.sin(angle);
+    let lo=0,hi=shelf?Math.min(shelf.width/Math.abs(x),shelf.height/Math.abs(y))/2:3;
     for(let j=0;j<14;j++){
       const mid=(lo+hi)/2;
       if(height(mid*x,mid*y)>=level)lo=mid;else hi=mid;
@@ -52,7 +54,7 @@ export function cruiserChart(canvas,fitButton,terrain){
       c.closePath();c.fillStyle=fill;c.fill();
       c.strokeStyle=level===0?'#786d4f':'#557e83';c.stroke();
       if(level<0&&scale>1){
-        const [e,n]=points[level===-3?60:level===-6?71:82];
+        const [e,n]=points[Math.floor(points.length*(level===-3?60:level===-6?71:82)/96)];
         c.font='600 13px system-ui';c.fillStyle='#284e5b';c.fillText(String(-level),px(e)+4,py(n)+5);
       }
     }

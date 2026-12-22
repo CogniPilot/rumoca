@@ -1,9 +1,10 @@
+import {sailFabric} from "./sail-fabric.mjs";
 import {attachHobieBattenTips} from './hobie-batten-tips.mjs';
 import {sailTelltales} from './sail-telltale.mjs';
 import {battenTexturePaths,clothTopology,sailTelltalePockets,sailPanelTexture,sailTopology} from './sail-battens.mjs';
 import {vehicleShell} from '../vehicle-assets.mjs';
 import {showInLowWaterCapture} from '../render-layers.mjs';
-import {hobieTrampoline,forwardTravelerSeat,keepFallsAboveTrampoline} from './trampoline.mjs';
+import {hobieTrampoline,forwardTravelerSeat,keepFallsAboveTrampoline,settleMainFalls} from './trampoline.mjs';
 import {routeMastSheet} from './mast-sheet-route.mjs';
 import {loadInstance} from '../fmi3/instance.mjs?api=3';
 export function advanceHullWake(model,wake){
@@ -51,7 +52,18 @@ function sailclothLighting(shader){
  shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
    // The transparent inspection windows are smoother than woven polyester.
    float fabricCoverage = smoothstep( 0.43, 0.92, diffuseColor.a );
-   roughnessFactor = mix( 0.23, roughnessFactor, fabricCoverage );`);
+   float dacron = texture2D(bumpMap,vBumpMapUv).r;
+   diffuseColor.rgb *= 1.0 + fabricCoverage * clamp((dacron - .87)*1.85,-.5,.24);
+   roughnessFactor = mix( 0.23, roughnessFactor, fabricCoverage );`)
+ .replace('#include <opaque_fragment>',`
+   // The far face transmits a little sunlight through a single ply.
+   // Doubled fabric along the pockets and printed numbers stays darker.
+   #if NUM_DIR_LIGHTS > 0
+     float backlight=max(0.,-dot(normal,directionalLights[0].direction));
+     float windowLight=fabricCoverage*smoothstep(.57,.91,dacron);
+     outgoingLight+=.095*windowLight*backlight*diffuseColor.rgb*directionalLights[0].color;
+   #endif
+   #include <opaque_fragment>`);
 }
 
 function sailStitches(context,path,width,height,color='rgba(255,241,225,.45)'){
@@ -206,31 +218,14 @@ function sailMaterial(T,cat,sail,panelTexture,windows,numbers){
    // The vinyl inspection windows sit below the lowest batten on both sails.
    g.clearRect(110,963,124,34);g.fillStyle='rgba(155,184,185,.28)';g.fillRect(110,963,124,34);
    g.strokeStyle='#d8d6cb';g.lineWidth=3;g.strokeRect(110,963,124,34);
-   const relief=document.createElement('canvas');relief.width=256;relief.height=512;
-   const height=relief.getContext('2d'),weave=height.createImageData(256,512);
-   const yarn=[-.80,.15,.75,.15],over=[1,.80,-1,-.80];
-   for(let y=0;y<weave.height;y++)for(let x=0;x<weave.width;x++){
-     const k=4*(y*weave.width+x);
-     const warp=yarn[x%4]*(1+.32*over[Math.floor(y/2)%4]);
-     const weft=yarn[y%4]*(1+.32*over[Math.floor(x/2+2)%4]);
-     const raised=128+6.5*(warp+weft);
-     weave.data[k]=weave.data[k+1]=weave.data[k+2]=raised;
-     weave.data[k+3]=255;
-   }
-   height.putImageData(weave,0,0);
+   pocketRelief=sailFabric(T,sail,pockets);
    for(const path of pockets){
-     function trace(context,sx,sy,offset=0){
-       const [first,...rest]=path;
-       context.beginPath();context.moveTo(first[0]*sx,first[1]*sy+offset);
-       for(const [u,v] of rest)context.lineTo(u*sx,v*sy+offset);
-       context.stroke();
-     }
-     for(const [width,gray] of [[4,146],[2.8,171],[1.5,193]]){
-       height.strokeStyle='rgb('+gray+' '+gray+' '+gray+')';height.lineWidth=width;
-       trace(height,256,512);
-     }
      function pocket(color,width,offset=0){
-       g.strokeStyle=color;g.lineWidth=width;trace(g,512,1024,offset);
+       const [first,...rest]=path;
+       g.strokeStyle=color;g.lineWidth=width;
+       g.beginPath();g.moveTo(first[0]*512,first[1]*1024+offset);
+       for(const [u,v] of rest)g.lineTo(u*512,v*1024+offset);
+       g.stroke();
      }
      // Shallow relief of a sewn cloth pocket over the fiberglass.
      if(!classic)pocket('rgba(248,250,250,.93)',7);
@@ -242,13 +237,13 @@ function sailMaterial(T,cat,sail,panelTexture,windows,numbers){
      g.fillStyle='rgba(53,42,36,.5)';g.fillRect(508,y1-2,4,4);
    }
    if(sail===1)stitchClewReinforcement(g,panelTexture?.uv,c.width,c.height);
-   pocketRelief=new T.CanvasTexture(relief);pocketRelief.anisotropy=4;
+
  }
  const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;
  if(!cat)return new T.MeshStandardMaterial({map:tex,roughness:.74,side:T.DoubleSide,forceSinglePass:true});
  tex.anisotropy=4;
- const material=new T.MeshPhysicalMaterial({name:'Woven sailcloth and vinyl windows',map:tex,bumpMap:pocketRelief,bumpScale:.001,
-   roughness:.46,clearcoat:.22,clearcoatRoughness:.36,sheen:.20,sheenColor:0xcfc3b7,
+ const material=new T.MeshPhysicalMaterial({name:'Woven sailcloth and vinyl windows',map:tex,bumpMap:pocketRelief,bumpScale:.0018,
+   roughness:.67,clearcoat:.06,clearcoatRoughness:.36,sheen:.20,sheenColor:0xcfc3b7,
    sheenRoughness:.58,side:T.DoubleSide,transparent:true,forceSinglePass:true});
  material.onBeforeCompile=shader=>{
    sailclothLighting(shader);
@@ -264,6 +259,53 @@ function sailMaterial(T,cat,sail,panelTexture,windows,numbers){
  };
  material.customProgramCacheKey=()=>`hobie-race-number-${sail}`;
  return material;
+}
+
+// The original two UV islands allocate only 18 texels to the class
+// number's height. Draw the same marks at print resolution on both sides.
+let livery;
+function hullLivery(T,material){
+ if(!livery){
+   const canvas=document.createElement('canvas');canvas.width=4096;canvas.height=512;
+   const g=canvas.getContext('2d');
+   g.scale(4,4);g.fillStyle='#e3e8e0';g.fillRect(0,0,1024,128);
+   for(const side of [-1,1]){
+     g.save();g.translate(0,side===1?0:151);g.scale(1,side);
+     // The UV island compresses the longitudinal axis. Work in print
+     // coordinates for circular dots and a uniform keyline on the hull.
+     g.translate(254,52);g.scale(2.65,1);
+     function stripe(color,path){
+       g.save();
+       const band=new Path2D(path);
+       g.fillStyle=color;g.fill(band);
+       g.save();g.clip(band);
+       g.fillStyle='#e0e3e4';
+       for(let row=-10;row<=11;row++)for(let col=-55;col<=70;col++){
+         g.beginPath();g.arc(col*1.48+(row&1)*.74,row*1.25,.32,0,2*Math.PI);g.fill();
+       }
+       g.restore();
+       g.strokeStyle='#27292d';g.lineWidth=.38;g.stroke(band);
+       g.restore();
+     }
+     // A square end follows the transom. Leave a white margin along the
+     // rising keel, including the lower edge of the forward grey panel.
+     stripe('#33353b','M-72 -12 L-11 -12 Q-8 -1 -11 11 L-45 7 L-72 4Z');
+     stripe('#383a41','M11 -12 L40 -12 L31 13 L11 12 Q14 0 11 -12Z');
+     stripe('#696d73','M43 -12 L62 -12 L53 13.5 L34 13Z');
+     stripe('#999da3','M65 -12 L84 -12 L75 14 L56 13.5Z');
+     g.scale(-side*.57,1);g.rotate(-.045);
+     g.fillStyle='#202126';
+     g.fill(new Path2D('M-15 -4 L-9 -11 H-4.8 V11 H-9 V-6 L-12.6 -1.5Z'));
+     g.fill(new Path2D('M14 -5 H10 C10 -8 9 -8 6 -8 Q2 -8 2 -4 V-1 Q3.4 -3 8 -3 Q15 -3 15 3 V5 Q15 11 9 11 H4 Q-2 11 -2 5 V-5 Q-2 -11 5 -11 H8 Q14 -11 14 -5 Z M2 4 Q2 7.6 5 7.6 H8 Q11 7.6 11 5 V3 Q11 .4 8 .4 H5 Q2 .4 2 3Z'),'evenodd');
+     g.restore();
+   }
+   livery=new T.CanvasTexture(canvas);
+   livery.colorSpace=T.SRGBColorSpace;livery.flipY=false;livery.anisotropy=8;
+ }
+ // The GLB is double-sided. Casting the sunlit face onto itself
+ // produces moving bands as the curved pontoon crosses shadow texels.
+ material.shadowSide=T.BackSide;
+ material.map=livery;
 }
 
 let bowNumberTemplate;
@@ -493,13 +535,14 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
  const group=new T.Group();
  let numberCanvas,numberMap,sailNumber;
  if(cat){
-   numberCanvas=document.createElement('canvas');numberCanvas.width=256;numberCanvas.height=128;
-   numberMap=new T.CanvasTexture(numberCanvas);numberMap.colorSpace=T.SRGBColorSpace;numberMap.anisotropy=4;
+   numberCanvas=document.createElement('canvas');numberCanvas.width=512;numberCanvas.height=256;
+   numberMap=new T.CanvasTexture(numberCanvas);numberMap.colorSpace=T.SRGBColorSpace;numberMap.anisotropy=8;
  }
  function setSailNumber(number){
    if(!cat||number===sailNumber)return;
    sailNumber=number;
    const context=numberCanvas.getContext('2d');
+   context.setTransform(2,0,0,2,0,0);
    context.clearRect(0,0,256,128);
    if(Number.isInteger(number)){
      context.fillStyle='#1d2022';context.font='bold 124px Georgia, serif';
@@ -553,8 +596,8 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    braid.wrapS=braid.wrapT=T.RepeatWrapping;braids.set(color,braid);return braid;
  }
  const ropeSides=6,ropeRings=9;
- const jibRings=17,jibRoute=new Float64Array(3*jibRings);
- const sheetCurve=new Float64Array(3*jibRings);
+ const mainRings=25,jibRings=17,jibRoute=new Float64Array(3*jibRings);
+ const sheetCurve=new Float64Array(3*Math.max(mainRings,jibRings));
  const tailStations=Array.from({length:33},(_,i)=>(1-Math.cos(Math.PI*i/32))/2);
  const coilTailCurve=new Float64Array(3*tailStations.length);
  const tailControlStart=new T.Vector3(),tailControlEnd=new T.Vector3(),outletDirection=new T.Vector3();
@@ -715,7 +758,18 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
      return base[axis]+paths[offset+3*node+axis]+offsetAtNode;
    }
    function slope(before,after){return before*after>0?2*before*after/(before+after):0;}
-   for(let i=0;i<rings;i++){
+   const parabolic=!sheet&&count===3;
+   if(parabolic){
+     // A single parabola through both sheaves and the weighted midpoint
+     // keeps a continuous tangent even when the slack folds back in x.
+     for(let axis=0;axis<3;axis++){
+       const bow=point(1,axis)-.5*(start[axis]+end[axis]);
+       for(let i=0;i<rings;i++){
+         const u=i/(rings-1);
+         sheetCurve[3*i+axis]=T.MathUtils.lerp(start[axis],end[axis],u)+4*u*(1-u)*bow;
+       }
+     }
+   }else for(let i=0;i<rings;i++){
      const sample=last*i/(rings-1),low=Math.min(last-1,Math.floor(sample)),fraction=sample-low;
      const crossfade=fraction*(1-fraction);
      for(let axis=0;axis<3;axis++){
@@ -727,7 +781,8 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    }
    // Fall offsets and the spline can move a strand below its supported
    // physics centerline. Keep the visible line clear of the rails as well.
-   keepFallsAboveTrampoline(sheetCurve,rings,sheet?jibLineRadius:.005);
+   if(!sheet&&!parabolic)settleMainFalls(sheetCurve,rings,.005);
+   else keepFallsAboveTrampoline(sheetCurve,rings,sheet?jibLineRadius:.005,parabolic);
    drawRope(rope,from,to,0,sheetCurve.subarray(0,3*rings));
  }
  if(cat){
@@ -832,7 +887,12 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    const hulls=vehicleShell('hobie-hulls');
    hulls.traverse(showInLowWaterCapture);
    group.add(hulls);
-   const identifiers=new T.MeshStandardMaterial({map:numberMap,roughness:.72,side:T.DoubleSide,alphaTest:.42});
+   hulls.traverse(node=>{
+     if(node.material?.name==='Ivory fiberglass gelcoat')hullLivery(T,node.material);
+   });
+   // Preserve filtered coverage at the edge of each glyph, even without MSAA.
+   const identifiers=new T.MeshStandardMaterial({map:numberMap,roughness:.72,side:T.DoubleSide,
+     transparent:true,depthWrite:false,forceSinglePass:true});
    showInLowWaterCapture(mesh(bowNumbers(T,hulls),identifiers)).name='Bow race numbers';
    const cheek=new T.Shape();
    cheek.moveTo(-.054,.128);
@@ -1059,7 +1119,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
      eye.rotation.x=Math.PI/2;eye.position.z=jibSwivelLength-.004;cheeks.push(eye);
      mergeFittings(T,block,cheeks,stainless);
    }
-   const mainRopes=ropeBatch(mainSheetColor,[...Array(10).fill(ropeRings),tailStations.length,tailStations.length,ropeRings]);
+   const mainRopes=ropeBatch(mainSheetColor,[...Array(6).fill(mainRings),...Array(4).fill(ropeRings),tailStations.length,tailStations.length,ropeRings]);
    const jibRopes=ropeBatch(sheetColor,Array(10).fill(jibRings));
    mainRopes[0].batch.name='Mainsheet and traveler line';jibRopes[0].batch.name='Jib sheets';
    sheets.push(...mainRopes.slice(0,6),...jibRopes.slice(0,4));

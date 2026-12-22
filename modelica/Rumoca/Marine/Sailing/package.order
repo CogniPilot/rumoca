@@ -2,6 +2,8 @@ Shore
 SailMembrane
 SailVortexLattice
 RigContact
+FleetCollision
+SailingCollision
 Sailboat
 RegattaBase
 Regatta

@@ -22,7 +22,7 @@ const root = resolve(sitePath);
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
   '.gz': 'application/gzip',
 };
 // Requests for a plain module: there is none to serve, and the worker never asks for one.

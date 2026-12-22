@@ -3,6 +3,8 @@ Body
 MountedEntity
 SensedPort
 SensedSlot
+ShellPort
+ShellSlot
 CollidablePort
 CollidableSlot
 Fields

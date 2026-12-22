@@ -2,7 +2,7 @@ import {loadInstance} from './fmi3/instance.mjs';
 
 // Each quad represents a small volume of water released at a particular time.
 // Its endpoints span a short exposure of a ballistic trajectory in world space.
-export function waterStreaks(T,scene,name,capacity,bow=false){
+export function waterStreaks(T,scene,name,capacity,bow=false,light){
   const geometry=new T.InstancedBufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute([-1,0,0,1,0,0,-1,1,0,1,1,0],3));
   geometry.setIndex([0,1,2,2,1,3]);
@@ -12,9 +12,13 @@ export function waterStreaks(T,scene,name,capacity,bow=false){
   }
   const origin=attribute('origin',4),launch=attribute('launch',4),water=attribute('water',2);
   const clock={value:0},pixels={value:600};
-  const material=new T.ShaderMaterial({defines:bow?{BOW_DROPLETS:1}:{},uniforms:{clock,pixels},transparent:true,depthWrite:false,side:T.DoubleSide,
+  const material=new T.ShaderMaterial({defines:bow?{BOW_DROPLETS:1}:{},uniforms:{clock,pixels,...light},transparent:true,depthWrite:false,side:T.DoubleSide,
     vertexShader:`
       uniform float clock,pixels;
+      #ifdef BOW_DROPLETS
+      varying vec3 lighting,parcel;
+      uniform vec3 sunDir;uniform float storm;
+      #endif
       attribute vec4 origin,launch;
       attribute vec2 water;
       varying vec2 uvDrop;
@@ -29,10 +33,21 @@ export function waterStreaks(T,scene,name,capacity,bow=false){
         if(tip.z<water.x)return;
         vec3 p=(viewMatrix*vec4(tip,1.)).xyz;
         float pixel=max(.0001,-p.z/(pixels*projectionMatrix[1][1]));
-        float radius=max(launch.w,pixel*.8);
-        p.xy+=radius*vec2(position.x,2.*position.y-1.);
+        float mist=smoothstep(.01,.023,launch.w);
+        parcel=vec3(launch.xy*12.,mist);
+        float radius=max(launch.w*(1.+mist*age*1.8),pixel*.72);
+        // Integrate a short exposure along the instantaneous velocity.
+        // Droplets streak while suspended mist expands and thins.
+        vec3 velocity=launch.xyz-vec3(0.,0.,9.81*age);
+        vec2 shutter=(mat3(viewMatrix)*velocity).xy*min(age,.004);
+        vec2 axis=normalize(shutter+vec2(.000001,0.));
+        float stretch=radius+.5*length(shutter);
+        p.xy+=axis*stretch*(2.*position.y-1.)+vec2(-axis.y,axis.x)*radius*position.x;
         gl_Position=projectionMatrix*vec4(p,1.);
-        alpha=.62*min(1.,launch.w/radius)*exp(-1.6*age);
+        float day=smoothstep(-.12,.22,sunDir.z);
+        float rim=pow(max(0.,dot(normalize(tip-cameraPosition),sunDir)),5.);
+        lighting=mix(vec3(.054,.094,.15),mix(vec3(1.,.58,.32),vec3(1.26,1.21,1.11),smoothstep(0.,.36,sunDir.z))*(1.+.62*rim),day*(1.-.56*storm));
+        alpha=mix(.96,.44,mist)*min(1.,launch.w/radius)*sqrt(radius/stretch)*exp(-1.21*age);
         #else
         vec3 base=path(max(0.,age-water.y));
         if(max(tip.z,base.z)<water.x-.015)return;
@@ -49,16 +64,27 @@ export function waterStreaks(T,scene,name,capacity,bow=false){
       }`,
     fragmentShader:`
       varying vec2 uvDrop;varying float alpha;
+      #ifdef BOW_DROPLETS
+      varying vec3 lighting,parcel;
+      #endif
       void main(){
         #ifdef BOW_DROPLETS
         float r=length(vec2(uvDrop.x,2.*uvDrop.y-1.));
-        float a=alpha*(1.-smoothstep(.12,1.,r));
+        float a=alpha*(1.-smoothstep(.0,1.,r));
+        // Break up the silhouette of a mist parcel in its own moving frame.
+        // Filter away the grain when a parcel is smaller than a few pixels.
+        vec2 seed=floor(uvDrop*vec2(7.,14.)+parcel.xy);
+        float grain=fract(52.9829189*fract(dot(seed,vec2(.06711056,.00583715))));
+        a*=mix(1.,.26+1.48*grain,parcel.z*(1.-smoothstep(.14,.60,fwidth(r))));
         #else
         float width=mix(.56,1.,uvDrop.y);
         float a=alpha*(1.-smoothstep(.08,width,abs(uvDrop.x)))*smoothstep(0.,.12,uvDrop.y)*(1.-smoothstep(.86,1.,uvDrop.y));
         #endif
         if(a<.008)discard;
         gl_FragColor=vec4(mix(vec3(.54,.72,.77),vec3(.92,.97,1.),1.-abs(uvDrop.x)),a);
+        #ifdef BOW_DROPLETS
+        gl_FragColor.rgb*=lighting;
+        #endif
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`});
@@ -89,8 +115,8 @@ export function emitReentrySpray(drops,{x,y,z,time,yaw,eastSpeed,northSpeed,down
   }
 }
 
-export function surfaceSpray(T,scene,name,count,surface,{bow=false}={}){
-  const drops=waterStreaks(T,scene,name,bow?768:2048,bow),positions=Array.from({length:count},()=>new T.Vector3());
+export function surfaceSpray(T,scene,name,count,surface,{bow=false,light}={}){
+  const drops=waterStreaks(T,scene,name,bow?768:2048,bow,light),positions=Array.from({length:count},()=>new T.Vector3());
   const before=positions.map(p=>p.clone()),wetAt=new Float64Array(count).fill(-Infinity);
   const sections=new Float64Array(80),lastArea=new Float64Array(count),carry=new Float64Array(count);
   let previous,shoulderTime,model,seed=7561;

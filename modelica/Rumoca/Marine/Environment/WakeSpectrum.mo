@@ -11,6 +11,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
   parameter Boolean localHull=true "Compute radiation and reaction for an immersed local hull";
   parameter Boolean separatePeerSurface=false "Recover the incoming peer wake separately when the wind sea is supplied externally";
   input Real east,north,heading,heel,pitch,stations[7],separation,volume[2,6],beamHalf[7];
+  input Real pressureLoad[2,6]=zeros(2,6) "Downward planing reaction at each strip [N]";
   input Real currentEast,currentNorth,windEast,windNorth,seaAmplitude;
   input Real peers[4,38]=zeros(4,38) "Source token, sample time, then east/north/immersed volume for twelve strips";
   discrete Real priorPeers[4,38](each start=0,each fixed=true),priorDrift[4,2](each start=0,each fixed=true);
@@ -266,12 +267,14 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     input Real peerR[n,n],peerI[n,n];
     input Boolean active=true,localHull=true;
     input Real edgeDamping=0;
+    input Real loadN[2,6]=zeros(2,6);
     output Real wr[n,n],wi[n,n],displacedR[n,n],displacedI[n,n],tile[n,n],probe[3],load[3],wake[n,n];
   protected
     Real rowR[n],rowI[n],windR[n],windI[n],sourceR[n],sourceI[n],dx,kx,ky,k,omega,c,s,atten,along,across,ex,ny,a,b,amplitude,phase,slope;
     Integer mx,my,wetStrips,oppositeRow,oppositeColumn,opposite[n];
     Real km,peak,windSpeed,directional,seed,trial,gainX[n],gainY[n],rowGain[n];
     Real modeR,modeI,windModeR,windModeI;
+    Real pressureR[div(n,2),n],pressureI[div(n,2),n],pr,piLoad,headVolume[12],kernel;
     Real sr,si,mr,mi,stripR,stripI,momentArm,crossTerm,forceScale;
     Real cx[12,n],sx[12,n],cy[12,n],sy[12,n],ka,kb,weight;
     Real armAlong[12],armAcross[12],stripLength[12],stripWidth[12],stripDraft[12],sectionVolume[12];
@@ -291,7 +294,8 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     dx:=L/n;probe:=zeros(3);load:=zeros(3);forceScale:=1025*9.80665*dx^2/n^2;
     // A dry hull strip gives exactly zero forcing and reaction. Pack the
     // wet strips once in hull order before evaluating the spectral modes.
-    wetStrips:=0;
+    wetStrips:=0;headVolume:=zeros(12);
+    pressureR:=zeros(div(n,2),n);pressureI:=zeros(div(n,2),n);
     waveNumber:={2*pi*(if i<=div(n,2) then i-1 else i-1-n)/L for i in 1:n};
     cosHeading:=cos(bearing);sinHeading:=sin(bearing);
     cosPitch:=cos(pitch);sinPitch:=sin(pitch);cosHeel:=cos(heel);sinHeel:=sin(heel);
@@ -301,7 +305,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     if active and localHull then
       for hull in 1:2 loop
         for panel in 1:6 loop
-          if vol[hull,panel]<>0 then
+          if vol[hull,panel]<>0 or loadN[hull,panel]<>0 then
             wetStrips:=wetStrips+1;
             along:=.5*(xs[panel]+xs[panel+1])*cosPitch+(3-2*hull)*sep*sinHeel*sinPitch;
             across:=(3-2*hull)*sep*cosHeel;
@@ -310,6 +314,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
             stripWidth[wetStrips]:=max(.001,beams[panel]+beams[panel+1]);
             stripDraft[wetStrips]:=vol[hull,panel]/(stripLength[wetStrips]*stripWidth[wetStrips]);
             sectionVolume[wetStrips]:=vol[hull,panel];
+            headVolume[wetStrips]:=loadN[hull,panel]/(1025*9.80665);
             ex:=x+along*cosHeading-across*sinHeading;
             ny:=y+along*sinHeading+across*cosHeading;
             cx[wetStrips,:]:={cos(waveNumber[i]*ex) for i in 1:n};
@@ -333,7 +338,7 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
       for i in 1:n loop
         mx:=if i<=div(n,2) then i-1 else i-1-n;
         kx:=waveNumber[i];ky:=waveNumber[j];k:=sqrt(kx^2+ky^2);
-        sr:=0;si:=0;mr:=0;mi:=0;
+        sr:=0;si:=0;mr:=0;mi:=0;pr:=0;piLoad:=0;
         omega:=sqrt(9.80665*k*tanh(k*h));
         if active then
           // A Nyquist component has no signed direction on this even grid.
@@ -342,22 +347,32 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
               // Real displacement gives conjugate sources at opposite wave vectors.
               // The yaw moment also includes an odd lever arm.
               oppositeColumn:=opposite[i];
+              pr:=pressureR[oppositeRow,oppositeColumn];
+              piLoad:=-pressureI[oppositeRow,oppositeColumn];
               sr:=displacedR[oppositeRow,oppositeColumn];
               si:=-displacedI[oppositeRow,oppositeColumn];
               mr:=-momentReal[oppositeRow,oppositeColumn];
               mi:=momentImaginary[oppositeRow,oppositeColumn];
             else
               ka:=kx*cosHeading+ky*sinHeading;kb:=-kx*sinHeading+ky*cosHeading;
-              for strip in 1:wetStrips loop
-                // Match each strip's volume and rectangular second moments.
-                // Submerged sources radiate less energy at short wavelengths.
-                weight:=sectionVolume[strip]/dx^2*exp(-.5*k*stripDraft[strip]-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24);
-                stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
-                stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
-                sr:=sr+stripR;si:=si+stripI;
-                momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
-                mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
+              for strip in 1:12 loop
+                if strip<=wetStrips then
+                  // Match each strip's volume and rectangular second moments.
+                  // Submerged sources radiate less energy at short wavelengths.
+                  kernel:=exp(-((ka*stripLength[strip])^2+(kb*stripWidth[strip])^2)/24)/dx^2;
+                  weight:=sectionVolume[strip]*kernel*exp(-.5*k*stripDraft[strip]);
+                  if headVolume[strip]>0 then
+                    pr:=pr+headVolume[strip]*kernel*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
+                    piLoad:=piLoad-headVolume[strip]*kernel*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                  end if;
+                  stripR:=weight*(cx[strip,i]*cy[strip,j]-sx[strip,i]*sy[strip,j]);
+                  stripI:=-weight*(sx[strip,i]*cy[strip,j]+cx[strip,i]*sy[strip,j]);
+                  sr:=sr+stripR;si:=si+stripI;
+                  momentArm:=armAlong[strip]*kb-armAcross[strip]*ka;
+                  mr:=mr+momentArm*stripR;mi:=mi+momentArm*stripI;
+                end if;
               end for;
+              pressureR[j,i]:=pr;pressureI[j,i]:=piLoad;
               momentRowReal[i]:=mr;
               momentRowImaginary[i]:=mi;
             end if;
@@ -370,6 +385,11 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
           modeI:=atten*(c*prevI[j,i]-s*prevR[j,i])+(if first or k==0 then 0 else si-oldI[j,i])+(if k>0 and abs(mx)<div(n,2) and abs(my)<div(n,2) then peerI[j,i] else 0);
 
           if localHull then
+            // For a constant pressure head P over dt, the linear wave
+            // oscillator has equilibrium -P. Integrate its contribution
+            // (exp(-i*omega*dt)-1)*P, leaving the mean level unchanged.
+            modeR:=modeR+(c-1)*pr+s*piLoad;
+            modeI:=modeI+(c-1)*piLoad-s*pr;
             // Integral of -rho*g*displacement*grad(elevation), evaluated by
             // Parseval on the same modes used to reconstruct the displayed wake.
             crossTerm:=forceScale*(modeI*sr-modeR*si);
@@ -481,7 +501,7 @@ equation
       pre(modesR),pre(modesI),pre(displacementR),pre(displacementI),pre(volume),stations,beamHalf,separation,
       pre(east)-driftE,pre(north)-driftN,pre(heading),pre(heel),pre(pitch),windEast,windNorth,seaAmplitude,
       period,depth,dt,decay,time+seaClockOffset,time<dt/2 or not pre(wakeActive),
-      peerForcingR,peerForcingI,radiationActive,localHull,edgeDamping);
+      peerForcingR,peerForcingI,radiationActive,localHull,edgeDamping,pre(pressureLoad));
     // Retain the total radiation for rendering and wave pressure. Only the
     // independently incident peer response is fed back into local buoyancy.
     (peerModesR,peerModesI,peerHeight,peerWakeActive)=peerResponse(pre(peerModesR),pre(peerModesI),

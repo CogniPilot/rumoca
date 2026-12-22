@@ -151,5 +151,23 @@
     "source": "https://opengameart.org/content/magic-smite",
     "changes": "MP3 encoded",
     "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/magic-smite.mp3"
+  },
+  {
+    "title": "Beach Ocean Waves",
+    "file": "Effects/beach-ocean-waves.opus",
+    "artist": "jasinski",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/beach-ocean-waves",
+    "changes": "All four Alki Beach excerpts submitted by qubodup, crossfaded into a stereo loop, gain raised 7 dB and encoded as Opus",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/beach-ocean-waves.opus"
+  },
+  {
+    "title": "Pump",
+    "file": "Effects/bilge-pump.opus",
+    "artist": "MidFag",
+    "license": "CC-BY-3.0",
+    "source": "https://opengameart.org/content/pump",
+    "changes": "WAV encoded as Opus with a crossfade during playback",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/bilge-pump.opus"
   }
 ]

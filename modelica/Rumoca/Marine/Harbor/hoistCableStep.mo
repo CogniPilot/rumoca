@@ -26,16 +26,19 @@ algorithm
   if initialize then next:=cat(1,eye,velocity,zeros(7),{if level>=1 then 1 else 0});end if;
   if dt<=1e-7 then return;end if;
 
-  bodyPosition:=eye-PortLift.bridleHeight*up;
+  // The tip, cradle and waterline are sampled at the end of the step.
+  // Predict the eye to that same instant before evaluating relative geometry.
+  point:=eye+dt*velocity;
+  bodyPosition:=point-PortLift.bridleHeight*up;
   wet:=max(0,min(1,(waterline-bodyPosition[3]+Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)/(2*Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)));
-  hookWet:=max(0,min(1,(waterline-eye[3]+.035)/.07));
+  hookWet:=max(0,min(1,(waterline-point[3]+.035)/.07));
   mass:=hookMass+(if occupied then Rumoca.Marine.Wreck.piccardDryMass+2*Rumoca.Marine.Wreck.rho*Rumoca.Marine.Wreck.piccardInitialTankVolume else 0);
   waterMass:=Rumoca.Marine.Wreck.rho*(hookVolume*hookWet+(if occupied then Rumoca.Marine.Wreck.piccardDisplacement*wet else 0));
   fluidMass:=mass+(if occupied then 6*wet else .08*hookWet);
 
-  offset:=eye-tip;length:=sqrt(offset*offset);
+  offset:=point-tip;length:=sqrt(offset*offset);
   unit:=offset/max(1e-8,length);
-  depthA:=waterline-tip[3];depthB:=waterline-eye[3];
+  depthA:=waterline-tip[3];depthB:=waterline-point[3];
   wetLine:=if min(depthA,depthB)>=0 then 1 elseif max(depthA,depthB)<=0 then 0 else
     max(depthA,depthB)/max(1e-8,abs(depthA-depthB));
   // A single span with distributed weight and transverse water drag. Split
@@ -53,7 +56,7 @@ algorithm
 
   // Cradle pads act only within their footprint. Low side guides center
   // the sled as it settles. A parked load can then follow the rigid cradle.
-  r:=transpose(frame)*(eye-cradleEye);
+  r:=transpose(frame)*(point-cradleEye);
   // The empty magnetic head parks at the deck receiver when stowed.
   overCradle:=(occupied or level>.98) and level>.72 and abs(r[1])<.43 and abs(r[2])<.24;
   gap:=r[3];relative:=velocity-cradleVelocity;guide:=zeros(3);

@@ -110,7 +110,9 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
       initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,
       initialRoll=initialRoll,initialPitch=initialPitch,initialBilgeLitres=initialBilgeLitres,
       throttleLever=throttleLever,helmLever=helmLever,bilgePump=bilgePump,lowerAnchor=lowerAnchor,omitWake=omitWake);
+    Rumoca.Worlds.Ocean.Harbor.ShellCollision collision(nSites=42,sites=cat(2,boat.hull,fill(280.0,42,1)));
   equation
+    connect(boat.collider,collision.shell);
     focus=boat.boatPose[1:3];
     committeeLoad=zeros(6);
     anchorHolding={boat.anchor.embedment,boat.anchor.tension};
@@ -120,6 +122,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
   model SeaRayCruise "2025 Sea Ray Sundancer 320 with twin sterndrives"
     extends Mission(race(racerState={1,boat.yaw,boat.roll,boat.pitch,boat.z,der(boat.east),der(boat.north),boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
       hullStations=boat.cruiserStations,hullWidths=2*boat.halfStripBeam),world(localHull=true,hullHeading=boat.yaw,hullHeel=boat.roll,hullPitch=boat.pitch,
+      waves(pressureLoad=boat.planingLift),
       stations=boat.cruiserStations,hullBeam=boat.halfStripBeam,hullSeparation=boat.stripOffset,hullVolume=boat.stripVolume));
     // Brochure displacement is 6,890 kg water-ready, including both drives.
     parameter Real referenceMass=6890;
@@ -134,6 +137,10 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     output Real sternFoamTrail[44,4]=boat.sternFoamTrail;
     input Real throttleLever(start=0) "Astern -1 through neutral to ahead 1";
     input Real helmLever(start=0) "Positive port helm";
+    input Real driveMode(start=0) "Linked, opposing screws, joystick";
+    input Real autoTabs(start=1),tabCommand[2](each start=0);
+    output Real driveState[9]=boat.driveState;
+    output Real dynamicSupport=boat.dynamicSupport;
     input Real startEncounter(start=0);
     input Real lowerAnchor(start=0),wiperSwitch(start=0);
     input Real peerSubs[9,14](each start=0) "Nearby free-swimming Piccard poses and twists";
@@ -193,10 +200,13 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     output Real committeeReaction[3]=boat.committeeReaction;
     output Real shoreWrench[6]=boat.shoreWrench;
     Rumoca.Worlds.Ocean.SeaRay boat(omitWake=omitWake,raceLoad=race.racerLoad,
+      driveMode=driveMode,autoTabs=autoTabs,tabCommand=tabCommand,
       committeeVessel={1,race.committeeEast,race.committeeNorth,race.deckState[4],race.deckState[7],race.deckState[8],race.deckState[12],race.launchPose[1],3},
       committeeTilt={race.launchPose[2],-race.launchPose[3]},
       referenceMass=referenceMass,cruiserStations=cruiserStations,halfStripBeam=halfStripBeam,displacementFraction=displacementFraction,addedHeaveMass=addedHeaveMass,rollInertia=rollInertia,pitchInertia=pitchInertia,initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,throttleLever=throttleLever,helmLever=helmLever,startEncounter=startEncounter,lowerAnchor=lowerAnchor,wiperSwitch=wiperSwitch,peerSubs=peerSubs,droneLandingLoad=droneLandingLoad,initialHoistLevel=initialHoistLevel,sternLiftGoal=sternLiftGoal,sternLiftOccupied=sternLiftOccupied,liftFormCd=liftFormCd,liftForkExposure=liftForkExposure,bilgePump=bilgePump,encounterTargets=encounterTargets,traffic=traffic,trafficTilt=trafficTilt,npcTilt=npcTilt,npcVessels=npcVessels,swimmerWater=swimmerWater,animalJoints=animalJoints,animalTraffic=animalTraffic,animals=animals,engineOffAfter=engineOffAfter,engineCrankTime=engineCrankTime,shaftRpmAhead=shaftRpmAhead,shaftRpmAstern=shaftRpmAstern);
+    Rumoca.Worlds.Ocean.Harbor.ShellCollision collision(nSites=368,sites=boat.contactSites);
   equation
+    connect(boat.collider,collision.shell);
     focus=boat.focus; committeeLoad={boat.committeeReaction[1],boat.committeeReaction[2],0,0,0,boat.committeeReaction[3]};
   end SeaRayCruise;
 

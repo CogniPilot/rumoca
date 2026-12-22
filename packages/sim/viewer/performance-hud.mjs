@@ -3,7 +3,7 @@ const refreshMs=500;
 const networkSampleMs=250;
 const ms=value=>Number.isFinite(value)?value.toFixed(1)+' ms':'—';
 const frameCategories={
-  'simulation and inputs':'input','audio updates':'audio','foam and caustics':'waves','water captures':'waves','HUD':'graphics',
+  'simulation and inputs':'input','audio updates':'audio','bow spray':'waves','foam and caustics':'waves','water captures':'waves','HUD':'graphics',
 };
 
 function perFrame(duration,span,target){
@@ -62,6 +62,7 @@ const panelMarkup=`<div class="performance-heading"><button type="button" data-m
 <section class="frame-budget" aria-label="Selected frame time breakdown">
   <header><strong>Main thread · frame time</strong><span data-frame-total>Waiting for a completed draw</span></header>
   <div class="frame-segments" aria-hidden="true"></div>
+  <small data-frame-stages></small>
 </section>
 <div data-worker-rows tabindex="0" role="region" aria-label="Worker task timings"></div>
 <div class="performance-actions"><button type="button" data-freeze>Freeze</button><button type="button" data-clear>Clear</button></div>`;
@@ -84,6 +85,7 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
   const freeze=panel.querySelector('[data-freeze]');
   const move=panel.querySelector('[data-move]');
   const frameTotal=panel.querySelector('[data-frame-total]');
+  const frameStages=panel.querySelector('[data-frame-stages]');
   const legend=panel.querySelector('.frame-legend');
   for(const [category,label] of [...Object.entries(timingCategories),['idle','Unused budget']]){
     const swatch=document.createElement('span');
@@ -246,6 +248,10 @@ export function performanceHud(panel,{signal,buttons,targetMs,mode,primaryFmu,st
       (frame&&!frame.onDemand?' · '+ms(frame.gapMs)+' interval':''):'Waiting for a completed draw';
     frameTotal.closest('.frame-budget').classList.toggle('at-deadline',work>=targetMs);
     if(frameTotal.textContent!==label)frameTotal.textContent=label;
+    const stages=draw?.stages.filter(stage=>stage.wallMs>=.1)
+      .sort((a,b)=>b.wallMs-a.wallMs).slice(0,3)
+      .map(stage=>stage.name+' '+ms(stage.wallMs)).join(' · ')??'';
+    if(frameStages.textContent!==stages)frameStages.textContent=stages;
     drawSegments(frameSegments,breakdown??{},Math.max(work??0,targetMs));
   }
 

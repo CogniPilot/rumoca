@@ -174,6 +174,49 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
     end for;
     arm:=a+max(0,min(1,(t0+t1)/2))*ab-radius*normal;
   end wireMarkContact;
+  function pontoonMarkLoad "Continuous vertical sections of a Hobie hull against the inflated mark"
+    input Real delta[3],boatAxes[3,3],markAxes[3,3],y;
+    input Real v[3],w[3],markVelocity[3],omega[3];
+    output Real load[12];
+  protected
+    constant Real shell=.035 "Allowance for the belly of the inflated vinyl near the waterline [m]";
+    Real section[3],base[3],axis[3],arm[3],normal[3],hit[3],n[3],lever[3],boatLoad[6],reaction[3];
+    Real gap,best,radius,x,force,along;
+    constant Integer samples=52;
+    .Rumoca.Collision.ContactPoint point;
+  algorithm
+    load:=zeros(12);
+    if abs(delta*boatAxes[2,:]+y)>2.1 then return;end if;
+    along:=-delta*boatAxes[1,:];
+    axis:=markAxes*boatAxes[3,:];
+    best:=.12;hit:=zeros(3);n:=zeros(3);
+    // A single keel probe can select the bottom face while the topside
+    // still bears on the side of the mark. Test the full keel-to-deck
+    // span together, following the same tapered sections as shore contact.
+    for i in 0:samples loop
+      x:=Shore.pontoon[1,1]+(Shore.pontoon[12,1]-Shore.pontoon[1,1])*i/samples;
+      if abs(x-along)<2.1 then
+        section:=Shore.pontoonSection(x);
+        radius:=min(section[1],.5*(section[2]-section[3]));
+        base:=markAxes*(delta+x*boatAxes[1,:]+y*boatAxes[2,:]);
+        (gap,normal,arm):=wireMarkContact(base+(section[3]+radius)*axis,
+          base+(section[2]-radius)*axis,radius+shell);
+        if gap<best then
+          best:=gap;hit:=arm+shell*normal;n:=normal;
+        end if;
+      end if;
+    end for;
+    if best<.12 then
+      arm:=transpose(markAxes)*hit-delta;
+      normal:=transpose(markAxes)*n;
+      lever:=arm-.5*best*normal;
+      point:=.Rumoca.Collision.ContactPoint(gap=best,n=normal,armA=arm,armB=arm-best*normal);
+      (boatLoad,force):=.Rumoca.Collision.predictedLinearContact(point,-delta,v,markVelocity,w,omega,
+        .01,60000,2400,.18,.06,.25,.12,.03);
+      reaction:=-boatLoad[1:3];
+      load:=cat(1,boatLoad,reaction,cross(delta+lever,reaction));
+    end if;
+  end pontoonMarkLoad;
   function markContact "Racer hull and trampoline against the four faces of a triangular buoy"
     input Real delta[3],state[11],stations[7],widths[7],offset;
     input Real markRoll,markPitch,markVelocity[3],markRates[2],bowRig[4,7],wireK,wireD;
@@ -201,36 +244,40 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
       boatCenterX:=-delta*boatAxes[1,:]; boatCenterY:=-delta*boatAxes[2,:];
       // Bounding radius of the whole tilted buoy for rejecting distant sections.
       margin:=2.13;
-      for body in 1:(if offset>0 then 3 else 1) loop
-        best:=0;bestArm:=zeros(3);bestFace:=1;
-        for j in 0:24 loop
-          panel:=min(6,1+div(j,4));alpha:=(j-4*(panel-1))/4;
-          x:=(1-alpha)*stations[panel]+alpha*stations[panel+1];
-          width:=(1-alpha)*widths[panel]+alpha*widths[panel+1];
-          if body==3 then x:=-1.4+(1.95/24)*j;end if;
-          if abs(x-boatCenterX)<margin and (body==3 or abs((3-2*body)*offset-boatCenterY)<width+margin) then
-            for k in 0:(if body==3 then 8 else 5) loop
-              if body==3 then
-                y:=offset*(k/4-1);z:=.40;
-              else
-                side:=mod(k,3)-1;
-                y:=(3-2*body)*offset+side*width;
-                z:=if k<3 then -.06 else (if offset>0 then .24 else .07);
-              end if;
-              arm:=x*boatAxes[1,:]+y*boatAxes[2,:]+z*boatAxes[3,:];
-              p:=markAxes*(delta+arm);
-              (gap,face):=pyramidFace(p);
-              if gap<best then best:=gap;bestArm:=arm;bestFace:=face;end if;
-            end for;
-          end if;
+      if offset>0 then
+        for h in 1:2 loop
+          load:=load+pontoonMarkLoad(delta,boatAxes,markAxes,(3-2*h)*offset,v,w,markVelocity,omega);
         end for;
-        if best<0 then
-          n:=transpose(markAxes)*faces[bestFace,:];
-          point:=.Rumoca.Collision.ContactPoint(gap=best,n=n,armA=bestArm,armB=delta+bestArm-best*n);
-          (f,m,fb,mb):=.Rumoca.Collision.pairWrenches(point,v,w,markVelocity,omega,inflatable);
-          load:=load+cat(1,f,m,fb,mb);
+      end if;
+      // The open span between the pontoons has only the raised trampoline.
+      best:=0;bestArm:=zeros(3);bestFace:=1;
+      for j in 0:24 loop
+        panel:=min(6,1+div(j,4));alpha:=(j-4*(panel-1))/4;
+        x:=(1-alpha)*stations[panel]+alpha*stations[panel+1];
+        width:=(1-alpha)*widths[panel]+alpha*widths[panel+1];
+        if offset>0 then x:=-1.4+(1.95/24)*j;end if;
+        if abs(x-boatCenterX)<margin and (offset>0 or abs(boatCenterY)<width+margin) then
+          for k in 0:(if offset>0 then 8 else 5) loop
+            if offset>0 then
+              y:=offset*(k/4-1);z:=.40;
+            else
+              side:=mod(k,3)-1;
+              y:=side*width;
+              z:=if k<3 then -.06 else .07;
+            end if;
+            arm:=x*boatAxes[1,:]+y*boatAxes[2,:]+z*boatAxes[3,:];
+            p:=markAxes*(delta+arm);
+            (gap,face):=pyramidFace(p);
+            if gap<best then best:=gap;bestArm:=arm;bestFace:=face;end if;
+          end for;
         end if;
       end for;
+      if best<0 then
+        n:=transpose(markAxes)*faces[bestFace,:];
+        point:=.Rumoca.Collision.ContactPoint(gap=best,n=n,armA=bestArm,armB=delta+bestArm-best*n);
+        (f,m,fb,mb):=.Rumoca.Collision.pairWrenches(point,v,w,markVelocity,omega,inflatable);
+        load:=load+cat(1,f,m,fb,mb);
+      end if;
       if offset>0 then
         rig[1:4,:]:=bowRig;
         // The bow adjusters connect the bridle pin to the foot of the live forestay.
@@ -495,8 +542,7 @@ equation
   buoyNorth=useFleetCourse*fleetBuoys[:,2]+(1-useFleetCourse)*localBuoyNorth;
   markPose=(useFleetCourse*(fleetBuoys[:,3:5])+(1-useFleetCourse)*(buoyState));
   racerLoad={sum(markWrench[:,k]) for k in 1:6};
-  // Contact shares the existing 20 Hz race clock and is held through the
-  // integrator stages, including both sides of each action/reaction pair.
+  // Hold both sides of each contact through the same 10 ms integration step.
   when sample(0,.01) then
     markWrench=markContacts(east,north,racerState,hullStations,hullWidths,hullOffset,
       buoyEast,buoyNorth,markPose,

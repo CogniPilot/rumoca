@@ -1,3 +1,4 @@
+// Modified by Rumoca for coastal dune grass.
 // Original mesh geometry. The bark and ground surfaces use local photoscans.
 const islandTextureRoot=new URL('./assets/island/',document.currentScript.src);
 const islandTextureVersion=new URL(document.currentScript.src).search;
@@ -104,13 +105,19 @@ function islandScrub(T,land,boardwalk){
     indices.push(i,i+1,i+3,i,i+3,i+2,i+3,i+1,i+4,i+3,i+4,i+2);
     for(const s of [.67,.91,1,1.10,.98])colors.push(tone.r*s,tone.g*s,tone.b*s);
   }
-  for(let i=0;i<54;i++){
-    const x=-13+26*random(),y=.6+7.6*random()-1.6*(x/13)**2,z=terrain(x,y);
-    if(z<1.0)continue;
-    const radius=.60+.58*random(),height=.40+.87*random();
+  const shrubs=land.userData.chartTerrain.shrubs=[];
+  const groves=[[-36,-18],[-35,-13],[-30,-10],[-24,-10],[-18,-10],[-14,-13],[-12,-18],[-16,-21],
+    [-31,-21],[-24,-16],[-17,8],[-18,13],[-12,4],[-10,0],[-5,-4],[1,-7],[0,3],[2,18],
+    [7,16],[13,13],[18,10],[22,6],[25,-4],[17,-3],[12,-8],[9,-13],[5,-16],[-2,-8],[-7,-18]];
+  for(let i=0;i<290;i++){
+    const [cx,cy]=groves[i%groves.length],a=random()*Math.PI*2,r=5.4*Math.sqrt(random());
+    const x=cx+r*Math.cos(a),y=cy+.76*r*Math.sin(a),z=terrain(x,y);
+    if(z<.84)continue;
+    const radius=.93+1.09*random(),height=.97+1.93*random();
     // Keep whole shrubs outside the walk, including outer branches and leaves.
-    const extent=1.06*radius+.085+.34*(.7+.3*height);
-    const clear=!overlapsDeck(center[0]+x,center[1]+y,extent);
+    const extent=1.06*radius+.085+.63*(.7+.3*height);
+    if(overlapsDeck(center[0]+x,center[1]+y,extent))continue;
+    shrubs.push([center[0]+x,center[1]+y,radius]);
     for(let branch=0;branch<10;branch++){
       const az=branch*2.39996+random(),reach=radius*(.52+.54*random());
       const dx=Math.cos(az)*reach,dy=Math.sin(az)*reach;
@@ -119,24 +126,37 @@ function islandScrub(T,land,boardwalk){
       let previous=branchPoint(0);
       for(let segment=1;segment<=5;segment++){
         const point=branchPoint(segment/5);
-        if(clear)stem(previous,point,.017-.0029*(segment-1),.017-.0029*segment,bark);
+        stem(previous,point,.017-.0029*(segment-1),.017-.0029*segment,bark);
         previous=point;
       }
       for(let j=0;j<11;j++){
         const u=.16+.82*(j+.7*random())/11,angle=az+(j%2?1:-1)*(.3+1.48*random());
-        const size=(.13+.21*random())*(.7+.3*height);
+        const size=(.31+.32*random())*(.7+.3*height);
         const tone=olive.clone().lerp(u>.7?growth:leaves,.26+.62*random());
         // Attach to the same straight segments that are visible up close.
         const segment=Math.floor(5*u),fraction=5*u-segment;
         const base=branchPoint(segment/5).map((value,k)=>value+fraction*(branchPoint((segment+1)/5)[k]-value));
         const length=.02+.065*random();
-        const attach=[base[0]+length*Math.cos(angle),base[1]+length*Math.sin(angle),base[2]+.024*random()];
         const width=size*(.25+.16*random()),tilt=size*(random()-.47);
-        if(clear){
-          stem(base,attach,.0037,.0018,olive);
-          leaf(...attach,angle,size,width,tilt,tone);
-        }
+        leaf(...base,angle,size+length,width,tilt,tone);
       }
+    }
+  }
+  // Root wind-combed grass in irregular clumps on the upper dune.
+  const straw=new T.Color(0xb1a361);
+  for(let i=0;i<720;i++){
+    const x=64*random()-36,y=45*random()-23;
+    if(terrain(x,y)<1.1||overlapsDeck(center[0]+x,center[1]+y,.62))continue;
+    const color=olive.clone().lerp(straw,random()*.8);
+    const height=.13+.24*random();
+    for(let j=0;j<54;j++){
+      const angle=random()*2*Math.PI,r=.58*Math.sqrt(random());
+      const east=x+r*Math.cos(angle),north=y+r*Math.sin(angle),z=terrain(east,north)-.03;
+      const h=height*(1.25-r)*(.55+.72*random());
+      const dx=Math.cos(angle)*.012,dy=Math.sin(angle)*.012,k=positions.length/3;
+      positions.push(east-dx,north-dy,z,east+dx,north+dy,z,east+10*dy+.21*h,north-10*dx,z+h);
+      indices.push(k,k+1,k+2);
+      for(const shade of [.35,.58,1.25])colors.push(shade*color.r,shade*color.g,shade*color.b);
     }
   }
   const geometry=new T.BufferGeometry();

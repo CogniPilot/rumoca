@@ -2,6 +2,9 @@ import {worldContactCapsules} from './model-contacts.mjs';
 import {createProfiledWorker} from './worker-profile.mjs';
 const inputsPerSphere=7,sphereCount=52;
 
+// Scale the 164 mm reference tumbler to a one-foot rim height.
+export const cocktailScale=.3048/.164;
+
 export function loadCocktail(anchor,surfaceHeight,onImpact){
   const port=createProfiledWorker(new URL('./boardwalk-contact.mjs',import.meta.url),'Boardwalk cocktail','Boardwalk cocktail');
   const spheres=new Float64Array(sphereCount*inputsPerSphere);
@@ -20,7 +23,7 @@ export function loadCocktail(anchor,surfaceHeight,onImpact){
   };
   port.onerror=event=>fail(event.message);
   port.onmessageerror=()=>fail("Invalid contact frame");
-  port.postMessage({anchor});
+  port.postMessage({anchor,scale:cocktailScale});
 
   function setColliders(neighbors,time){
     if(!neighbors.size&&!hadContacts)return false;

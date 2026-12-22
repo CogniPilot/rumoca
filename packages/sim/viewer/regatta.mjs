@@ -1,6 +1,6 @@
 import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
-import {inboardMixer} from './inboard-audio.mjs';
+import {inboardMixer,seamlessLoop} from './inboard-audio.mjs';
 import {droneMixer} from './drone-audio.mjs';
 import {agibotServoMixer} from './agibot-audio.mjs';
 import {piccardImpactDetector,piccardKnock,piccardMixer} from './piccard-audio.mjs';
@@ -86,6 +86,41 @@ export function raceTargetPoint(race,stage,course,legNumber){
   }else return null;
   return {label,x,y};
 }
+function markVinyl(T){
+  const vinyl=new T.MeshPhysicalMaterial({color:0xff601d,vertexColors:true,roughness:.36,clearcoat:.42,clearcoatRoughness:.21});
+  if(typeof document==='undefined')return vinyl;
+  const url=new URL('./assets/race-mark-vinyl.webp',import.meta.url);
+  new T.ImageLoader().load(url.href,image=>{
+    // The red channel clips on safety orange. Use the green variation
+    // across the folds for relief and the gloss of the stretched coating.
+    const canvas=document.createElement('canvas');
+    const {width,height}=image;
+    canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(image,0,0);
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    const {data}=ctx.getImageData(0,0,width,height);
+    for(let i=0;i<data.length;i+=4){
+      const fold=data[i+1]-86;
+      data[i]=128+2*fold;
+      data[i+1]=105-.55*fold;
+    }
+    const surface=new T.DataTexture(new Uint8Array(data.buffer),width,height);
+    surface.flipY=true;surface.generateMipmaps=true;
+    surface.minFilter=T.LinearMipmapLinearFilter;surface.magFilter=T.LinearFilter;
+    surface.needsUpdate=true;
+    for(const texture of [map,surface]){
+      texture.wrapS=T.RepeatWrapping;
+      texture.anisotropy=8;
+    }
+    vinyl.color.set(0xffffff);
+    vinyl.map=map;vinyl.roughnessMap=surface;vinyl.roughness=1;
+    vinyl.bumpMap=surface;vinyl.bumpScale=.005;
+    vinyl.needsUpdate=true;
+  });
+  return vinyl;
+}
 function inflatableMark(T){
   const body=new T.Group();
   body.name='Inflatable race mark';
@@ -105,19 +140,23 @@ function inflatableMark(T){
         bulge:0,seam:1-Math.min(1,Math.abs(t-.5)*2),phase:side*2*Math.PI/3});
     }
     const edgeEnd=next.clone().lerp(corner,.065);
-    for(let j=0;j<14;j++){
-      const t=j/14;
+    for(let j=0;j<42;j++){
+      const t=j/42;
       rim.push({point:end.clone().lerp(edgeEnd,t),bulge:Math.sin(Math.PI*t)**2,seam:0,phase:(side+t)*2*Math.PI/3});
     }
   }
-  const positions=[],colors=[],faces=[];
-  const steps=[0,.012,.032,.06,.095,.15,.22,.3,.38,.46,.54,.62,.7,.78,.85,.91,.96,.986,.996,1];
-  const belly=u=>.080*Math.sin(Math.PI*u);
+  // Unwrap one full sheet per face with its edges on the corner welds.
+  const ring=[...rim.slice(3),...rim.slice(0,4)];
+  const positions=[],colors=[],faces=[],uv=[];
+  const steps=[0,.012,.032,.06,.076,.09,.106,.13,.16,.2,.25,.3,.38,.46,.54,.62,.7,.78,.85,.91,.96,.986,.996,1];
+  const belly=u=>.10*Math.sin(Math.PI*u);
   const ringScale=u=>Math.max(.011,1-u)*(1-.12*Math.exp(-u/.025));
   for(const u of steps){
-    for(const {point,bulge,seam,phase} of rim){
+    for(let j=0;j<ring.length;j++){
+      const {point,bulge,seam,phase}=ring[j];
+      uv.push(3*j/(ring.length-1),u);
       // The vinyl puckers at its lower welds. Keep the top panels under tension.
-      const crease=(.010*Math.sin(23*phase+12*u)+.006*Math.sin(35*phase-17*u))
+      const crease=(.015*Math.sin(23*phase+12*u)+.010*Math.sin(35*phase-17*u)+.012*Math.cos(13*phase-8*u))
         *Math.exp(-((u-.12)**2)/.018)*bulge;
       const bulged=point.clone().multiplyScalar(ringScale(u)).addScaledVector(point,(belly(u)*bulge+crease)/point.length());
       const tuck=.082*bulge*Math.exp(-u/.056);
@@ -127,20 +166,21 @@ function inflatableMark(T){
       colors.push(shade,shade*(1-.025*seam),shade*(1-.055*seam));
     }
   }
-  const n=rim.length;
-  for(let i=0;i<steps.length-1;i++)for(let j=0;j<n;j++){
-    const a=i*n+j,b=i*n+(j+1)%n;
+  const n=ring.length;
+  for(let i=0;i<steps.length-1;i++)for(let j=0;j<n-1;j++){
+    const a=i*n+j,b=a+1;
     faces.push(a,b,b+n,a,b+n,a+n);
   }
-  for(let i=1;i<n-1;i++){
+  for(let i=1;i<n-2;i++){
     const a=(steps.length-1)*n;
     faces.push(0,i+1,i,a,a+i,a+i+1);
   }
   const shell=new T.BufferGeometry();
   shell.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   shell.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  shell.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   shell.setIndex(faces);shell.computeVertexNormals();
-  const vinyl=new T.MeshPhysicalMaterial({color:0xff601d,vertexColors:true,roughness:.29,clearcoat:.52,clearcoatRoughness:.25});
+  const vinyl=markVinyl(T);
   const plainVinyl=new T.MeshPhysicalMaterial({color:0xff641b,roughness:.47,clearcoat:.2});
   const rubber=new T.MeshStandardMaterial({color:0x292825,roughness:.72});
   const fittings=new T.MeshStandardMaterial({color:0x666764,roughness:.35,metalness:.58});
@@ -164,7 +204,7 @@ function inflatableMark(T){
     const u=(z-bottom)/height;
     const panel=new T.Group();
     panel.position.set(x,radius*.5*ringScale(u)+belly(u)+.005,z);
-    panel.rotation.set(Math.PI/2-Math.atan(radius/(2*height)),0,Math.PI,'ZYX');
+    panel.rotation.set(Math.PI/2-Math.atan((radius*.5-.10*Math.PI*Math.cos(Math.PI*u))/height),0,Math.PI,'ZYX');
     body.add(panel);return panel;
   }
   // A dark circular reinforced valve patch follows the inclined vinyl panel.
@@ -614,7 +654,38 @@ export function surfaceSlap(clearanceToArm,speedToTrigger,quietTime){
   };
 }
 
-export function raceAudio(T){
+// Interpolate the tide crossings of the island mesh. Sample only when the
+// tide has moved a few centimetres. The sound belongs to the entire beach.
+export function islandSurfGain(shelf){
+  const coast=[];
+  let lastTide;
+  function trace(tide){
+    const {columns,rows,width,height,samples}=shelf;
+    const dx=width/columns,dy=height/rows;
+    coast.length=0;
+    for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++){
+      const k=j*(columns+1)+i,z=samples[k],x=i*dx-width/2,y=j*dy-height/2;
+      if(i<columns&&(z<tide)!==(samples[k+1]<tide))
+        coast.push(x+dx*(tide-z)/(samples[k+1]-z),y);
+      if(j<rows&&(z<tide)!==(samples[k+columns+1]<tide))
+        coast.push(x,y+dy*(tide-z)/(samples[k+columns+1]-z));
+    }
+    lastTide=tide;
+  }
+  return (east,north,tide)=>{
+    if(!shelf?.samples)return 0;
+    const x=east-shelf.center[0],y=north-shelf.center[1];
+    if(Math.abs(x)>shelf.width/2+45||Math.abs(y)>shelf.height/2+45)return 0;
+    if(lastTide===undefined||Math.abs(lastTide-tide)>.025)trace(tide);
+    let r2=45**2;
+    for(let k=0;k<coast.length;k+=2)r2=Math.min(r2,(coast[k]-x)**2+(coast[k+1]-y)**2);
+    return (1-r2/45**2)**2/(1+r2/12**2);
+  };
+}
+
+export function raceAudio(T,shelf){
+  const beachGain=islandSurfGain(shelf);
+  let surf;
   let engines,audio,wind,filter,noise,rain,weather,enabled=false,lastMix=-Infinity;
   let submerged,effects,luffGain,flapOscillator,flapRate,level=1;
   let rainPlaying=false,lastWet=-Infinity;
@@ -662,6 +733,7 @@ export function raceAudio(T){
   function silenceWaves(){
     if(!wavesActive)return;
     wavesActive=false;
+    surf?.gain.setTargetAtTime(0,audio.currentTime,.18);
     hullLapping?.gain.setTargetAtTime(0,audio.currentTime,.16);
     waves?.reset();
     for(const gain of hullWash??[])gain.gain.setTargetAtTime(0,audio.currentTime,.20);
@@ -765,13 +837,13 @@ export function raceAudio(T){
       if(audio)void decodeRecording(file).catch(error=>console.warn('Water recording unavailable',file,error));
     }
   }
-  function startAmbience(file,destination,fadeIn=false,onSource){
+  function startAmbience(file,destination,fadeIn=false,onSource,splice=false){
     if(loading.has(file))return;
     loading.add(file);
     decodeRecording(file)
       .then(buffer=>{
         const source=audio.createBufferSource();
-        source.buffer=buffer;source.loop=true;
+        source.buffer=splice?seamlessLoop(audio,buffer):buffer;source.loop=true;
         if(fadeIn){
           const entrance=audio.createGain();
           entrance.gain.value=0;entrance.gain.setTargetAtTime(1,audio.currentTime,.16);
@@ -823,7 +895,7 @@ export function raceAudio(T){
       }
     }
     else{
-      enabled=false;stopRain();
+      enabled=false;stopRain();bilgeSound(false);
       try{silenceLuff();silenceWaves();silencePiccard();}
       finally{if(audio.state!=='closed')await audio.suspend();}
     }
@@ -904,6 +976,12 @@ export function raceAudio(T){
     waves??=waveAmbience();
     const {swell,crest,wake}=waves.sample(surface,time,east,north,tide,includeWake);
     const exposure=(1-underwaterMix(height))/(1+Math.max(0,height)/16);
+    const surfLevel=beachGain(east,north,tide)*exposure*(.32+.65*swell+.4*crest);
+    if(!surf&&surfLevel>.003){
+      surf=audio.createGain();surf.gain.value=0;surf.connect(effects);
+      startAmbience(new URL('../library/audio/Effects/beach-ocean-waves.opus',import.meta.url).href,surf);
+    }
+    surf?.gain.setTargetAtTime(surfLevel,wall,.35);
     if(waveGains||swell+crest+wake>=.002){
       waveGains??=startWaves();
       waveGains[0].gain.setTargetAtTime(.76*swell*exposure,wall,.22);
@@ -1207,6 +1285,17 @@ export function raceAudio(T){
     servos??=agibotServoMixer(audio,effects,servoRecording);
     servos.update(level&&running?motion.channels():[],camera,wet);
   }
+  let pumpGain,pumpLevel=0;
+  function bilgeSound(active,belowDeck){
+    const target=active&&enabled?(belowDeck?.54:.22):0;
+    if(target===pumpLevel)return;
+    pumpLevel=target;
+    if(!pumpGain){
+      pumpGain=audio.createGain();pumpGain.gain.value=0;pumpGain.connect(effects);
+      startAmbience(new URL('../library/audio/Effects/bilge-pump.opus',import.meta.url).href,pumpGain,false,null,true);
+    }
+    pumpGain.gain.setTargetAtTime(target,audio.currentTime,target?.055:.028);
+  }
   function motorSound(local,peers,camera,underwater,running,throttle,simulationRate){
     if(!enabled||(!engines&&!local&&!peers.length))return;
     engines??=inboardMixer(audio,effects,decodeRecording);
@@ -1268,7 +1357,7 @@ export function raceAudio(T){
       if(audio&&audio.state!=='closed')void audio.close().catch(()=>{});
     }};
   let outputFailed=false;
-  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,droneSound,agibotSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
+  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,agibotSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
   for(const [name,mix] of Object.entries(effectsMethods)){
     mixer[name]=(...args)=>{
       if(outputFailed)return;

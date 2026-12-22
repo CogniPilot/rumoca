@@ -1,3 +1,4 @@
+import {guardSampler} from './island-obstacles.mjs';
 import {addMultibodyToScene, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses} from './multibody-visuals.mjs';
 import {validateScene, validateTrace} from './render-contract.mjs';
 import {agibotServoMotion} from './agibot-audio.mjs';
@@ -30,7 +31,8 @@ function stlGeometry(THREE, bytes) {
     .setAttribute('normal', new THREE.BufferAttribute(normals, 3));
 }
 
-function supportPlanes(site, heading, heightAt) {
+export function supportPlanes(site, heading, heightAt, guards) {
+  const sampleGuard = guards && guardSampler(guards), normal = [0, 0, 0];
   const c = Math.cos(heading), s = Math.sin(heading);
   const slope = [0, 0], planes = [];
   return (centers, positions, bodyCenters) => {
@@ -39,13 +41,23 @@ function supportPlanes(site, heading, heightAt) {
       const point = index < 26 ? centers : index === 26 ? positions : bodyCenters;
       const k = index < 26 ? 3 * index : 3 * Math.max(0, index - 27);
       const x = point[k], y = point[k + 1], z = point[k + 2];
-      const surface = heightAt(site[0] + c*x - s*y, site[1] + s*x + c*y, site[2] + z, slope) - site[2];
-      const nx = -(c*slope[0] + s*slope[1]), ny = s*slope[0] - c*slope[1];
-      const normalLength = Math.hypot(nx, ny, 1), out = 4 * index;
-      planes[out] = nx / normalLength;
-      planes[out + 1] = ny / normalLength;
-      planes[out + 2] = 1 / normalLength;
-      planes[out + 3] = -(nx*x + ny*y + surface) / normalLength;
+      const east = site[0] + c*x - s*y, north = site[1] + s*x + c*y;
+      const surface = heightAt(east, north, site[2] + z, slope) - site[2];
+      const length = Math.hypot(slope[0], slope[1], 1);
+      const groundGap = (z - surface) / length;
+      // Sample 26 measures pelvis height for the fall detector. It must
+      // always reference the ground, even when a hand touches a rope.
+      const railGap = index === 26 ? undefined : sampleGuard?.(east, north, site[2] + z, groundGap, normal);
+      if (railGap === undefined) {
+        normal[0] = -slope[0] / length;
+        normal[1] = -slope[1] / length;
+        normal[2] = 1 / length;
+      }
+      const out = 4 * index;
+      planes[out] = c*normal[0] + s*normal[1];
+      planes[out + 1] = -s*normal[0] + c*normal[1];
+      planes[out + 2] = normal[2];
+      planes[out + 3] = (railGap ?? groundGap) - planes[out]*x - planes[out + 1]*y - normal[2]*z;
     }
     planes.length = 4 * count;
     return JSON.stringify(planes);
@@ -125,7 +137,7 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion)
   };
 }
 
-export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, report} = {}) {
+export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, guards, report} = {}) {
   const [manifest, trajectory] = await Promise.all([
     readAsset('./agibot-preview/scene.json', signal).then(response => response.json()).then(validateScene),
     walking ? null : readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
@@ -178,7 +190,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
       if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
     });
     const servoMotion = agibotServoMotion(THREE, bodies);
-    const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt), servoMotion);
+    const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt, guards), servoMotion);
     return {...controller, group, eye, servoMotion, source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
   }
   const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);

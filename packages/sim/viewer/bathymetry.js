@@ -1,3 +1,4 @@
+// Modified by Rumoca for the broad sand apron in Marine.Sailing.Shore.terrain.
 // Local ENU metres. Heights are millimetre-rounded grid samples about the harbor datum.
 const harborBed = {
   abyss:{east:-30,north:-30,eastRadius:15,northRadius:12},
@@ -29,11 +30,21 @@ const harborBed = {
 // The continuous terrain retains this native island grid. Cache its Float32
 // elevations and sample the rendered diagonals for physics and cameras.
 harborBed.shelf={
-  center:[36,40],width:58,height:46,columns:74,rows:62,
+  center:[60,56],width:156,height:140,columns:78,rows:70,
   vertex(x,y){
-    const smooth=t=>{const u=Math.max(0,Math.min(1,t));return u*u*(3-2*u);};
-    const h=17.3-4.2*((x/17)**2+(y/11)**2)+.34*Math.sin(x*.64)*Math.cos(y*.55)+.37*Math.cos(.34*x-.51*y);
-    return -13.7+Math.max(0,h)*smooth(h/.8)*smooth((29-Math.abs(x))/7)*smooth((23-Math.abs(y))/7);
+    const u=x+24,v=y+16;
+    const dune=3.6-4.2*((u/17)**2+(v/11)**2)+.34*Math.sin(u*.64)*Math.cos(v*.55)+.37*Math.cos(.34*u-.51*v);
+    // Preserve the southwest headland and extend the sand bank northeast.
+    const r=Math.sqrt((u/21.5)**2+(v/14.8)**2);
+    const head=(r-1)*(r<1?17:Math.sqrt(u*u+v*v)/r);
+    const bank=33*(Math.sqrt((x/37.5)**2+(y/32)**2)-1);
+    const coast=Math.min(bank,head);
+    const d=coast-Math.max(0,1-Math.max(0,coast)/18)*(.57*Math.sin(.25*u+.17*v)+.41*Math.cos(.29*v-.13*u));
+    // Match the beach slope at zero and flatten into the harbor at depth.
+    const t=Math.min(32,Math.max(0,d));
+    const apron=-13.7*(t+.04*Math.max(0,5-t)**2-Math.max(0,t-26)**2/12-1)/28;
+    const beach=2.2*(1-Math.exp(.125*Math.min(0,d)));
+    return Math.max(dune,apron+beach);
   },
   plane(east,north){
     const {columns,rows,width,height,center}=this,dx=width/columns,dy=height/rows;
@@ -42,15 +53,15 @@ harborBed.shelf={
     if(!this.samples){
       this.samples=new Float32Array((columns+1)*(rows+1));
       for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++)
-        this.samples[j*(columns+1)+i]=this.vertex(Math.fround(i*dx-width/2),Math.fround(j*dy-height/2));
+        this.samples[j*(columns+1)+i]=this.vertex(i*dx-width/2,j*dy-height/2);
     }
     const i=Math.min(columns-1,Math.floor(x)),j=Math.min(rows-1,Math.floor(y)),u=x-i,v=y-j;
     const k=j*(columns+1)+i,a=this.samples[k],d=this.samples[k+columns+2];
     const b=this.samples[k+1],c=this.samples[k+columns+1];
-    // PlaneGeometry indexes SW to NE along the diagonal (its rows run north to south).
-    const gx=u>=v?b-a:d-c,gy=u>=v?d-b:c-a;
+    // The island triangles share the SE to NW edge in Shore.seabed.
+    const sw=u+v<=1,gx=sw?b-a:d-c,gy=sw?c-a:d-b;
     const nx=-gx/dx,ny=-gy/dy,length=Math.hypot(nx,ny,1);
-    return {height:a+gx*u+gy*v,normal:[nx/length,ny/length,1/length]};
+    return {height:sw?a+gx*u+gy*v:d+gx*(u-1)+gy*(v-1),normal:[nx/length,ny/length,1/length]};
   }
 };
 harborBed.surfaceHeight=function(east,north,slope){

@@ -2,7 +2,7 @@ import {registerModelContacts,visitNearbyModelContacts} from './model-contacts.m
 import {towelOrigin,towelRise,towelWidth,towelLength,towelColumns,towelRows,towelPositions,towelYaw} from './boardwalk-towel.mjs';
 import {mistCloud} from './whale-effects.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
-import {loadCocktail} from './microduck-cocktail.mjs';
+import {loadCocktail,cocktailScale} from './microduck-cocktail.mjs';
 
 function place(T,parent,geometry,material,x=0,y=0,z=0){
   const mesh=new T.Mesh(geometry,material);
@@ -124,7 +124,8 @@ function towel(T,parent,origin,z){
   const relief=new T.CanvasTexture(pile);
   relief.wrapS=relief.wrapT=T.RepeatWrapping;relief.repeat.set(width/.032,length/.032);
   relief.anisotropy=4;
-  place(T,group,geometry,new T.MeshStandardMaterial({map:texture,vertexColors:true,bumpMap:relief,bumpScale:.00035,roughness:1,side:T.DoubleSide}));
+  const towelMesh=place(T,group,geometry,new T.MeshStandardMaterial({map:texture,vertexColors:true,bumpMap:relief,bumpScale:.00035,roughness:1,side:T.DoubleSide}));
+  towelMesh.receiveShadow=true;
   return (px,py)=>z+towelRise(origin,px,py);
 }
 
@@ -155,7 +156,7 @@ function floorSpill(T,parent,clothHeight){
     const [x,y,z,fraction]=values;
     if(prior&&(fraction<.015&&prior[3]<.015||values.every((value,i)=>Math.abs(value-prior[i])<.0001)))return;
     prior=values;
-    const radius=.15*Math.sqrt(fraction);
+    const radius=.15*cocktailScale*Math.sqrt(fraction);
     patches.forEach(({mesh,p,rest,dx,dy,size},i)=>{
       mesh.visible=fraction>(i?.21+i*.08:.015);
       if(!mesh.visible)return;
@@ -172,9 +173,11 @@ function floorSpill(T,parent,clothHeight){
 }
 
 function cocktail(T,parent,x,y,z,mouthHeight,clothHeight){
-  const glass=new T.Group();glass.position.set(x,y,z);glass.name='Tropical cocktail with straw';parent.add(glass);
-  const shell=new T.MeshPhongMaterial({color:0xe1f5f7,specular:0xffffff,shininess:140,transparent:true,opacity:.16,depthWrite:false});
-  const thickGlass=shell.clone();thickGlass.opacity=.26;
+  const pose=new T.Group(),glass=new T.Group();
+  pose.position.set(x,y,z);pose.name='Tropical cocktail with straw';parent.add(pose);
+  glass.scale.setScalar(cocktailScale);pose.add(glass);
+  const shell=new T.MeshPhongMaterial({color:0xe1f5f7,specular:0xffffff,shininess:140,transparent:true,opacity:.24,depthWrite:false});
+  const thickGlass=shell.clone();thickGlass.opacity=.48;
   const standard=(color,roughness=.64)=>new T.MeshStandardMaterial({color,roughness});
   function lathe(profile,material){
     const mesh=place(T,glass,new T.LatheGeometry(profile.map(p=>new T.Vector2(...p)),32),material);
@@ -216,7 +219,7 @@ function cocktail(T,parent,x,y,z,mouthHeight,clothHeight){
   place(T,glass,new T.TubeGeometry(cherryStem,10,.00085,6,false),standard(0x59512a,.50));
   const strawPath=new T.CatmullRomCurve3([new T.Vector3(-.010,.004,.077),new T.Vector3(-.013,.005,.158),
     new T.Vector3(-.014,.011,mouthHeight-.028),new T.Vector3(-.025,.048,mouthHeight)]);
-  place(T,glass,new T.TubeGeometry(strawPath,16,.0025,7,false),standard(0xf4499e,.37)).name='Straw at MicroDuck mouth height';
+  place(T,glass,new T.TubeGeometry(strawPath,16,.0025,7,false),standard(0xf4499e,.37)).name='Cocktail straw';
   const umbrella=paperCanopy(T,glass,standard),pieces=[...cubes.map(cube=>cube.mesh),umbrella];
   const stream=place(T,parent,new T.CylinderGeometry(.004,.010,1,9),
     new T.MeshStandardMaterial({color:0xffa552,transparent:true,opacity:.58,roughness:.25}));
@@ -243,11 +246,11 @@ function cocktail(T,parent,x,y,z,mouthHeight,clothHeight){
     }
     if(!frame)return;
     const [w,qx,qy,qz]=frame.quaternion;
-    glass.position.fromArray(frame.position);glass.quaternion.set(qx,qy,qz,w);
+    pose.position.fromArray(frame.position);pose.quaternion.set(qx,qy,qz,w);
     for(let i=0;i<pieces.length;i++){
       const k=i*7,piece=pieces[i];
       if(frame.pieces[k+6]<.5)continue;
-      if(piece.parent!==parent)parent.add(piece);
+      if(piece.parent!==parent){parent.add(piece);piece.scale.multiplyScalar(cocktailScale);}
       piece.position.fromArray(frame.pieces,k);
       piece.rotation.set(frame.pieces[k+3],frame.pieces[k+4],frame.pieces[k+5],'ZYX');
     }
@@ -257,7 +260,7 @@ function cocktail(T,parent,x,y,z,mouthHeight,clothHeight){
       spillDirection.normalize();
       stream.position.fromArray(frame.spill).addScaledVector(spillDirection,length*.5);
       stream.quaternion.setFromUnitVectors(vertical,spillDirection);
-      stream.scale.setScalar(Math.min(1,Math.sqrt(frame.spill[6])));stream.scale.y=length;
+      stream.scale.setScalar(cocktailScale*Math.min(1,Math.sqrt(frame.spill[6])));stream.scale.y=length;
     }
     drawSpill(frame.puddle);
   }
@@ -275,17 +278,17 @@ function cocktail(T,parent,x,y,z,mouthHeight,clothHeight){
   }
   function colliders(painter,shapes){
     if(!shapes)return;
-    glass.updateWorldMatrix(true,false);
-    painter.rigCapsules(glass,capsuleAxes(shapes),'#ffc067');
-    for(let i=0;i<shapes.foot.length;i+=4)painter.sphere(glass,shapes.foot.slice(i,i+3),shapes.foot[i+3],'#ffc067');
-    painter.points(glass,shapes.lip,'#ffc067');
+    pose.updateWorldMatrix(true,false);
+    painter.rigCapsules(pose,capsuleAxes(shapes),'#ffc067');
+    for(let i=0;i<shapes.foot.length;i+=4)painter.sphere(pose,shapes.foot.slice(i,i+3),shapes.foot[i+3],'#ffc067');
+    painter.points(pose,shapes.lip,'#ffc067');
     for(const [i,piece] of pieces.entries()){
       piece.updateWorldMatrix(true,false);
       const center=new T.Vector3().setFromMatrixPosition(piece.matrixWorld).toArray();
       painter.sphere(null,center,shapes.pieces[i],'#81e9d6');
     }
   }
-  return {draw,colliders,glass,capsuleAxes};
+  return {draw,colliders,glass:pose,capsuleAxes};
 }
 
 function tikiBurner(T,torch,height,metal,wickMaterial,cane){
@@ -384,7 +387,7 @@ export function boardwalkProps(T,scene,site,deck,ground,floor,onGlassImpact){
   const drink=cocktail(T,group,...glassStart,.235,clothHeight);
   const simulation=loadCocktail(glassStart,floor,onGlassImpact);
   const glass=drink.glass;
-  const unregister=registerModelContacts(scene,glass,{frame:glass,center:glass.position,radius:.22,
+  const unregister=registerModelContacts(scene,glass,{frame:glass,center:glass.position,radius:.22*cocktailScale,
     capsules:()=>drink.capsuleAxes(simulation.shapes),spheres:()=>simulation.shapes?.foot});
   const neighbors=new Map();
   const cane=new T.MeshStandardMaterial({color:0xa47f48,roughness:.84});
@@ -419,7 +422,7 @@ export function boardwalkProps(T,scene,site,deck,ground,floor,onGlassImpact){
     const visible=Math.hypot(eye.x-site.x,eye.y-site.y)<80;
     if(time!==cocktailTime){
       neighbors.clear();
-      visitNearbyModelContacts(scene,glass,glass.position,.25,(body,source)=>neighbors.set(body,source));
+      visitNearbyModelContacts(scene,glass,glass.position,.25*cocktailScale,(body,source)=>neighbors.set(body,source));
       if(neighbors.size||eye.distanceToSquared(deckCenter)<36)drink.draw(time,simulation.advance(time,neighbors));
       cocktailTime=time;
     }

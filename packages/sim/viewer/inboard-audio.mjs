@@ -1,4 +1,4 @@
-function seamlessLoop(context,recording){
+export function seamlessLoop(context,recording){
   const crossfade=Math.round(recording.sampleRate*.035),length=recording.length-crossfade;
   const loop=context.createBuffer(1,length,recording.sampleRate),input=recording.getChannelData(0);
   const samples=loop.getChannelData(0);

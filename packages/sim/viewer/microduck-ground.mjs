@@ -1,3 +1,5 @@
+// Modified by Rumoca to include the south jetty in the walking surface.
+import {pierDecks} from './ocean-pier.mjs';
 import {towelRise} from './boardwalk-towel.mjs';
 export function boardwalkSurfaceFromLayout(layout,roof){
   const {deckHeight,halfWidth,helipadSpurBounds}=layout,points=JSON.parse(layout.centerline);
@@ -22,10 +24,12 @@ export function boardwalkSurfaceFromLayout(layout,roof){
   function rectangle(west,east,south,north,z){
     wire.push(west,south,z,east,south,z,east,south,z,east,north,z,east,north,z,west,north,z,west,north,z,west,south,z);
   }
+  for(const deck of pierDecks)rectangle(...deck);
   if(helipadSpurBounds)rectangle(...helipadSpurBounds,deckHeight);
   if(roof)rectangle(roof.x-roof.width/2,roof.x+roof.width/2,roof.y-roof.length/2,roof.y+roof.length/2,roof.height);
   function deckAt(x,y,slope){
     if(slope)slope.fill(0);
+    for(const [west,east,south,north,z] of pierDecks)if(x>=west&&x<=east&&y>=south&&y<=north)return z;
     if(roof&&Math.abs(x-roof.x)<=roof.width/2&&Math.abs(y-roof.y)<=roof.length/2)return roof.height;
     if(helipadSpurBounds){
       const [west,east,south,north]=helipadSpurBounds;

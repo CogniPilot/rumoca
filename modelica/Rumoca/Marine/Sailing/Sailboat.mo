@@ -153,46 +153,6 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
     end for;
   end rigCapsules;
 
-  function rigTerrainContact "Terrain reaction of the standing rig and rudders"
-    input Real pos[3],heading,rotation[3,3],velocity[3],spin[3],shapes[19,7];
-    output Real wrench[6];
-  protected
-    Real cs,sn,arm[3],p[3],delta[3],contact[5],force[3],lever[3],peak;
-    Real start[3],finish[3],center[3],extent[3],radius;
-    Integer intervals;
-  algorithm
-    wrench:=zeros(6);
-    if Shore.aboveFlatBottom(pos[1],pos[2],pos[3],8.7) then return;end if;
-    cs:=cos(heading);sn:=sin(heading);
-    for i in 1:19 loop
-      start:=rotation*shapes[i,1:3];
-      finish:=rotation*shapes[i,4:6];
-      center:=(start+finish)/2;
-      extent:=(finish-start)/2;
-      radius:=shapes[i,7];
-      // skinContact measures distance along the normal. Sand grid slopes are
-      // bounded by 7 east and 9 north, so 12 radii cover the vertical offset.
-      if not Shore.clearOfShore(pos[1]+cs*center[1]-sn*center[2],pos[2]+sn*center[1]+cs*center[2],
-        pos[3]+min(start[3],finish[3])-12*radius-1e-8,sqrt(extent[1]^2+extent[2]^2)+radius+1e-8) then
-        delta:=shapes[i,4:6]-shapes[i,1:3];
-        intervals:=if i<=7 then 5 elseif i<=13 then 9 else 3;
-        peak:=0;force:=zeros(3);lever:=zeros(3);
-        for j in 0:9 loop
-          if j>intervals then break;end if;
-          arm:=rotation*(shapes[i,1:3]+j/intervals*delta);
-          p:=pos+{cs*arm[1]-sn*arm[2],sn*arm[1]+cs*arm[2],arm[3]};
-          if not Shore.aboveFlatBottom(p[1],p[2],p[3],radius) then
-            contact:=Shore.skinContact(p,cs,sn,velocity+cross(spin,arm),if i<=13 then 16 else 85,radius);
-            if contact[4]>peak then
-              peak:=contact[4];force:=contact[1:3];lever:=arm;
-            end if;
-          end if;
-        end for;
-        wrench:=wrench+cat(1,force,cross(lever,force));
-      end if;
-    end for;
-  end rigTerrainContact;
-
   function mastDeflection "Displacement of a luff station from the unloaded mast centreline"
     input Real fraction,support,tip,slope,tangLean[2],lowerBow;
     output Real displacement[3];
@@ -284,228 +244,6 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
     end for;
     localWind:={windEast,windNorth}-loss/max(1,total/.65);
   end shadowWind;
-  function contactSection "Circle centre and radius in the hull's waterline plane"
-    input Real kind;
-    input Integer hull,station;
-    output Real centerRadius[3];
-  protected
-    constant Real sloop[7,2]=[-.93,.18;-.68,.26;-.31,.335;.12,.321;.52,.258;.83,.19;1.10,.11];
-  algorithm
-    centerRadius:=if kind>.5 then {.95*(station-3),(3-2*hull)*1.02,.49}
-      else {sloop[station,1],0,sloop[station,2]};
-  end contactSection;
-
-  function frameToWorld
-    input Real yaw,heel,pitch;
-    output Real R[3,3];
-  protected
-    import Rumoca.MultiBodyLie.Frames.axisRotationT;
-  algorithm
-    R:=transpose(axisRotationT(1,heel)*axisRotationT(2,pitch)*axisRotationT(3,yaw));
-  end frameToWorld;
-
-  function againstHull "Contact witnesses on a triangulated hull"
-    input Real meshPose[7],meshTilt[2],meshKind,otherPose[7],otherTilt[2],otherKind,scale;
-    output Real force[2],momentMesh,momentOther,peak;
-  protected
-    final parameter Real pontoon[96,3]=Shore.pontoonVertices(),cruiser[96,3]=Shore.cruiserVertices();
-    final parameter Integer faces[188,3]=Shore.pontoonFaces();
-    final parameter Real launch[42,3]=Shore.committeeVertices();
-    final parameter Integer launchFaces[80,3]=Shore.committeeFaces();
-    Real a[3,3],b[3,3],shift[3],test[3],sample[3],point[3],rel[3],intersect[4],n[3],drag[2];
-    Real candidateForce[2],candidateA,candidateB;
-    Real disk[3],depth,strongest,horizontal,rate,f,armA[3],armB[3],leverA[2],leverB[2],radius;
-  algorithm
-    force:=zeros(2);momentMesh:=0;momentOther:=0;peak:=0;
-    a:=frameToWorld(meshPose[3],meshTilt[1],meshTilt[2]);
-    b:=frameToWorld(otherPose[3],otherTilt[1],otherTilt[2]);
-    shift:={otherPose[1]-meshPose[1],otherPose[2]-meshPose[2],otherPose[7]-meshPose[7]};
-    for h in 1:(if meshKind<1.5 then 2 else 1) loop
-      strongest:=0;candidateForce:=zeros(2);candidateA:=0;candidateB:=0;
-      for k in 1:(if otherKind>.5 and otherKind<1.5 then 2 else 1) loop
-        for i in 1:(if otherKind>2.5 then 42 elseif otherKind>.5 then 96 else 7) loop
-          if otherKind>.5 and otherKind<1.5 then
-            sample:=pontoon[i,:]+{0,(3-2*k)*1.02,0};
-            radius:=.026;
-          elseif otherKind>=1.5 and otherKind<2.5 then
-            sample:=cruiser[i,:];
-            radius:=.026;
-          elseif otherKind>2.5 then
-            sample:=launch[i,:];
-            radius:=.018;
-          else
-            disk:=contactSection(otherKind,1,i);
-            sample:={disk[1],disk[2],-.07};
-            radius:=disk[3];
-          end if;
-          point:=b*sample;
-          rel:=shift+point;
-          test:=transpose(a)*rel;
-          intersect:=if meshKind<1.5 then Shore.pontoonGap(test-{0,(3-2*h)*1.02,0},pontoon,radius,faces,true)
-            elseif meshKind<2.5 then Shore.cruiserGap(test,cruiser,radius,faces)
-            else Shore.committeeGap(test,launch,radius,launchFaces);
-          depth:=radius-intersect[1];
-          if depth>0 then
-            n:=a*intersect[2:4];
-            horizontal:=sqrt(n[1]^2+n[2]^2);
-            depth:=depth*horizontal;
-            if horizontal>1e-5 then
-              drag:={n[1],n[2]}/horizontal;
-              armB:=point;armA:=rel-intersect[1]*n;
-              leverA:={-armA[2],armA[1]};leverB:={-armB[2],armB[1]};
-              rate:=drag*({otherPose[4]-meshPose[4],otherPose[5]-meshPose[5]}+otherPose[6]*leverB-meshPose[6]*leverA);
-              f:=scale*max(0,22000*min(.24,depth)-680*min(1,depth/.012)*rate);
-              if f>strongest then
-                strongest:=f;
-                candidateForce:=-f*drag;candidateA:=-f*(drag*leverA);candidateB:=f*(drag*leverB);
-              end if;
-            end if;
-          end if;
-        end for;
-      end for;
-      force:=force+candidateForce;momentMesh:=momentMesh+candidateA;momentOther:=momentOther+candidateB;
-      peak:=max(peak,strongest);
-    end for;
-  end againstHull;
-
-  function contactHeightRange "Conservative vertical bounds of the contact geometry in world axes"
-    input Real kind,tilt[2];
-    output Real bounds[2];
-  protected
-    Real extents[4],vertical,side;
-  algorithm
-    // The longitudinal/lateral bounds cover the whole hull, including both
-    // pontoons on the Hobie. The sloop witnesses include their radius.
-    extents:=if kind>2.5 then {3.2,1.10,-.30,1.044}
-      elseif kind>1.5 then {3.83,1.40,-.83,1.35}
-      elseif kind>.5 then {2.55,1.25,-.41,.27}
-      else {1.46,.34,-.41,.27};
-    vertical:=cos(tilt[1])*cos(tilt[2]);
-    side:=extents[1]*abs(sin(tilt[2]))+extents[2]*abs(sin(tilt[1])*cos(tilt[2]));
-    bounds:={min(extents[3]*vertical,extents[4]*vertical)-side,
-      max(extents[3]*vertical,extents[4]*vertical)+side};
-  end contactHeightRange;
-
-  function pontoonPenetration "Confirm deep crossings even when the hull surface samples miss each other"
-    input Real separation[3],axesA[3,3],axesB[3,3];
-    output Real depth;
-  protected
-    // Inner boxes follow the measured Shore.pontoonVertices loft. The inset
-    // trapezoidal shell around them continues to drive first-touch contact.
-    constant Real sections[5,5]=[-2.00,.088,.45,.068,.080;
-      -1.175,-.005,.375,.125,.120; -.04,-.06,.76,.132,.130;
-      1.135,-.044,.415,.100,.130; 1.84,.035,.29,.057,.085];
-    Real centresA[10,3],centresB[10,3],half[10,3];
-    Real centre[3];
-    Integer section;
-  algorithm
-    centresA:=zeros(10,3);centresB:=zeros(10,3);half:=zeros(10,3);
-    for hull in 1:10 loop
-      section:=1+mod(hull-1,5);
-      centre:={sections[section,1],if hull<=5 then 1.02 else -1.02,sections[section,2]};
-      half[hull,:]:=sections[section,3:5];
-      centresA[hull,:]:=axesA*centre;
-      centresB[hull,:]:=separation+axesB*centre;
-    end for;
-    depth:=Rumoca.Collision.boxSetOverlapDepth(centresA,half,transpose(axesA),centresB,half,transpose(axesB),.015);
-  end pontoonPenetration;
-
-  function hullRecovery "A bounded, centre-to-centre separating force for already intersecting pontoons"
-    input Real a[7],b[7],tiltA[2],tiltB[2],meshForce[2],rankDifference;
-    output Real added[2];
-  protected
-    Real depth,delta[2],axis[2],displacement,speed;
-  algorithm
-    added:=zeros(2);
-    delta:=a[1:2]-b[1:2];
-    if delta*delta<40 then
-      depth:=pontoonPenetration({-delta[1],-delta[2],b[7]-a[7]},
-        frameToWorld(a[3],tiltA[1],tiltA[2]),frameToWorld(b[3],tiltB[1],tiltB[2]));
-      if depth>.025 then
-        // Once initial mesh witnesses cancel or point into a crossing,
-        // move the two centres apart without choosing a different hull face.
-        axis:=if delta*delta>1e-12 then delta elseif abs(sin((a[3]-b[3])/2))>1e-6
-          then {cos(a[3])-cos(b[3]),sin(a[3])-sin(b[3])}
-          else sign(rankDifference)*{-sin(a[3]),cos(a[3])};
-        displacement:=sqrt(axis*axis);
-        if displacement>1e-8 then
-          axis:=axis/displacement;
-          speed:=(a[4:5]-b[4:5])*axis;
-          added:=Rumoca.Collision.boundedRecoveryLoad(depth,speed,meshForce*axis,.025,11,1.9,930,950,.055)*axis;
-        end if;
-      end if;
-    end if;
-  end hullRecovery;
-
-  function contactWrench "Horizontal compliant vessel contact at sampled hull surfaces"
-    input Real pose[7],traffic[:,9],kind;
-    input Real tilt[2]=zeros(2),trafficTilt[size(traffic,1),2]=zeros(size(traffic,1),2);
-    input Real collisionRank=0 "Distinct only for exactly coincident boats";
-    output Real wrench[3],contact[size(traffic,1)],committeeReaction[3];
-  protected
-    Real otherPose[7],fa[2],fb[2],ma,mb,qa,qb,pa,pb;
-    Real sliceA[3],sliceB[3],x,y,u,v,dx,dy,d,r,rate,f,armX,armY,otherX,otherY,mass,otherMass,scale;
-    Real localHeight[2],peerHeight[2],recovery[2],meshForce[2];
-  algorithm
-    wrench:=zeros(3);contact:=zeros(size(traffic,1));committeeReaction:=zeros(3);
-    mass:=if kind>1.5 then 3250 elseif kind>.5 then 206 else 64;
-    localHeight:=contactHeightRange(kind,tilt)+fill(pose[7],2);
-    for p in 1:size(traffic,1) loop
-      if traffic[p,1]>.5 and (pose[1]-traffic[p,2])^2+(pose[2]-traffic[p,3])^2<100 then
-        peerHeight:=contactHeightRange(traffic[p,9],trafficTilt[p,:])+fill(traffic[p,8],2);
-        if min(localHeight[2],peerHeight[2])>=max(localHeight[1],peerHeight[1]) then
-          otherMass:=if traffic[p,9]>2.5 then 1150 elseif traffic[p,9]>1.5 then 3250 elseif traffic[p,9]>.5 then 206 else 64;
-          scale:=max(1,mass*otherMass/((mass+otherMass)*103));
-          otherPose:=traffic[p,2:8];
-          if kind>.5 then
-            (fa,ma,qa,pa):=againstHull(pose,tilt,kind,otherPose,trafficTilt[p,:],traffic[p,9],scale);
-            if traffic[p,9]>.5 then
-              (fb,mb,qb,pb):=againstHull(otherPose,trafficTilt[p,:],traffic[p,9],pose,tilt,kind,scale);
-              meshForce:=.5*(fa-fb);
-              recovery:=if kind<1.5 and traffic[p,9]<1.5 then hullRecovery(pose,otherPose,tilt,
-                trafficTilt[p,:],meshForce,collisionRank-max(0,traffic[p,1]-1)) else zeros(2);
-              wrench:=wrench+cat(1,meshForce+recovery,{.5*(ma+qb)});
-              contact[p]:=max(max(pa,pb),sqrt(recovery*recovery));
-              if traffic[p,9]>2.5 then committeeReaction:=.5*cat(1,fb-fa,{qa+mb});end if;
-            else
-              wrench:=wrench+cat(1,fa,{ma});
-              contact[p]:=pa;
-            end if;
-          elseif traffic[p,9]>.5 then
-            (fb,mb,qb,pb):=againstHull(otherPose,trafficTilt[p,:],traffic[p,9],pose,tilt,kind,scale);
-            wrench:=wrench+cat(1,-fb,{qb});
-            contact[p]:=pb;
-            if traffic[p,9]>2.5 then committeeReaction:=cat(1,fb,{mb});end if;
-          else
-            for i in 1:1 loop
-              for j in 1:1 loop
-                for k in 1:7 loop
-                  sliceA:=contactSection(kind,i,k);
-                  armX:=sliceA[1]*cos(pose[3])-sliceA[2]*sin(pose[3]);
-                  armY:=sliceA[1]*sin(pose[3])+sliceA[2]*cos(pose[3]);
-                  for l in 1:7 loop
-                    sliceB:=contactSection(traffic[p,9],j,l);
-                    otherX:=sliceB[1]*cos(traffic[p,4])-sliceB[2]*sin(traffic[p,4]);
-                    otherY:=sliceB[1]*sin(traffic[p,4])+sliceB[2]*cos(traffic[p,4]);
-                    dx:=pose[1]+armX-traffic[p,2]-otherX;dy:=pose[2]+armY-traffic[p,3]-otherY;
-                    d:=sqrt(dx*dx+dy*dy);r:=sliceA[3]+sliceB[3];
-                    if d<r and d>.0001 then
-                      x:=dx/d;y:=dy/d;
-                      u:=pose[4]-pose[6]*armY-traffic[p,5]+traffic[p,7]*otherY;
-                      v:=pose[5]+pose[6]*armX-traffic[p,6]-traffic[p,7]*otherX;
-                      rate:=u*x+v*y;f:=scale*max(0,850*(r-d)-55*rate);
-                      wrench:=wrench+f*{x,y,armX*y-armY*x};
-                      contact[p]:=max(contact[p],f);
-                    end if;
-                  end for;
-                end for;
-              end for;
-            end for;
-          end if;
-        end if;
-      end if;
-    end for;
-  end contactWrench;
   function forestayAdjusterPin "Quasistatic pin position of the second forestay adjuster"
     input Real tack[3],head[3],cordAnchor[3],plateLength,wireLength,EA,wireLoad[3],pinLoad[3];
     output Real pin[3];
@@ -615,17 +353,20 @@ model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
   input Real trafficRigCapsules[4,28,7]=zeros(4,28,7),trafficRigVertices[4,64,3]=zeros(4,64,3),trafficRigRates[4,3]=zeros(4,3);
   input Real sceneRigCapsules[6,28,7]=zeros(6,28,7),sceneRigVertices[6,64,3]=zeros(6,64,3),sceneRigRates[6,3]=zeros(6,3);
   input Real collisionRank=0 "Fleet ordering key for exactly coincident boats";
-  discrete output Real rigPeerContact[4](each start=0,each fixed=true),rigSceneContact[6](each start=0,each fixed=true);
-  discrete Real rigPeerWrench[6](each start=0,each fixed=true),rigSceneWrench[6](each start=0,each fixed=true);
+  output Real rigPeerContact[4],rigSceneContact[6];
+  Real rigPeerWrench[6],rigSceneWrench[6];
+  Rumoca.Marine.Environment.HullWindage windage(
+    dragArea=if catamaran then {.42,1.65} else {1.6,4.5},
+    center=if catamaran then {.12,0,.19} else {-.18,0,.48},
+    attitude=[cos(heading),-sin(heading),0;sin(heading),cos(heading),0;0,0,1]*rotation,
+    heading=heading,wind={windEast,windNorth},velocity=landingDeck[7:9],
+    omega=landingDeck[10:12],waterLevel=waveHeight-heave);
   Real surfaceContactWrench[6];
-  final parameter Real platformContactCorners[32,4,3]=Shore.hobiePlatform();
-  final parameter Real pontoonContactVertices[96,3]=Shore.pontoonVertices();
-  final parameter Integer pontoonContactFaces[188,3]=Shore.pontoonFaces();
   input Real sceneTraffic[6,9]=zeros(6,9) "Five shared NPCs and the anchored launch";
   input Real navigationMarks[8,9]=zeros(8,9) "Course marks supplied to the navigator as stationary obstacles";
-  discrete output Real sceneForce[3](each start=0,each fixed=true),sceneContact[6](each start=0,each fixed=true),committeeReaction[3](each start=0,each fixed=true);
-  discrete output Real peerForce[3](each start=0,each fixed=true) "World east/north force and yaw moment";
-  discrete output Real peerContact[4](each start=0,each fixed=true) "Maximum normal contact force against each peer [N]";
+  output Real sceneForce[3],sceneContact[6],committeeReaction[3];
+  output Real peerForce[3] "World east/north force and yaw moment";
+  output Real peerContact[4] "Maximum normal contact force against each peer [N]";
   input Real wakeEast,wakeNorth,wakeYaw "Free-surface pressure reaction from the local wave FMU";
   input Real useSectionWater,sectionWater[2,6],previousWater[2,6],waterStamp;
   parameter Boolean useRefinedSectionWater=false "Supply water at the native hull integration stations";
@@ -728,11 +469,9 @@ public
   output Real rigContactCapsules[28,7] "Rig capsule endpoints and radii in hull axes";
   output Real rigContactVertices[64,3] "Native main (40) and jib (24) collision vertices in hull axes";
   output Real rigContactRates[3] "Up velocity, roll rate and pitch rate";
-  discrete Real rockShoreWrench[6](each start=0,each fixed=true);
-  discrete Real rigShoreWrench[6](each start=0,each fixed=true);
   output Real mainGooseneck[3] "Actual main boom hinge in hull axes";
   output Real mainBlockPins[2,3] "Lower and upper mainsheet tackle pins in hull axes";
-  final constant Integer sheetSamples=3;
+  final constant Integer sheetSamples=5;
   output Real sheetPath[3,sheetSamples,3] "Material samples of the elastic sheets, relative to each lower lead in hull axes";
   output Real boomDeckClearance(unit="m") "Vertical clearance under the aft end of the boom relative to the aft crossbar";
   final parameter Real boomTailOverhang=.13,boomSectionBottom=.064;
@@ -877,7 +616,6 @@ public
   Real east(start=launchEast,fixed=true), north(start=launchNorth,fixed=true), heading(start=launchHeading,fixed=true);
   output Real shoreWrench[6];
   output Real sandShoreWrench[6];
-  discrete Real sandManifold[6,7](each start=0,each fixed=true);
   Real surge(start=launchSpeed,fixed=true), sway(start=0,fixed=true), yawRate(start=0,fixed=true);
   // Effective inertia of the water entrained by the submerged part of each sail.
   // Chord and span mean-square arms use a triangular planform approximation.
@@ -1265,7 +1003,45 @@ public
     end if;
   end sheetDeckContact;
 
-  function hobieSheetGeometry "Two weighted links with unilateral support on the Hobie platform"
+  function hangingMain "Sample a gravity catenary at equal lengths along the fall"
+    input Real span[3],up[3],paid;
+    output Real points[sheetSamples,3];
+  protected
+    Real rise,horizontal[3],run,projected,lo,hi,q,a,s0,s,u,along,drop;
+  algorithm
+    rise:=span*up;
+    horizontal:=span-rise*up;
+    run:=sqrt(horizontal*horizontal);
+    projected:=sqrt(max(0,paid^2-rise^2));
+    points[1,:]:=zeros(3);
+    points[sheetSamples,:]:=span;
+    if projected<=run+.00001 then
+      for i in 2:sheetSamples-1 loop
+        points[i,:]:=((i-1)/(sheetSamples-1))*span;
+      end for;
+      return;
+    end if;
+    // Solve sinh(q)/q = sqrt(L^2 - rise^2)/run, q = run/(2a).
+    lo:=0;hi:=16;
+    for iteration in 1:18 loop
+      q:=.5*(lo+hi);
+      if run*sinh(q)<projected*q then lo:=q;else hi:=q;end if;
+    end for;
+    a:=run/(2*q);
+    s0:=.5*(rise/tanh(q)-paid);
+    for i in 2:sheetSamples-1 loop
+      u:=(i-1)/(sheetSamples-1);
+      s:=s0+u*paid;
+      // Signed arc length s from the low point. The vertical limit
+      // folds back on itself and has no preferred horizontal direction.
+      along:=if run<.00001 then u else
+        (sign(s)*log((abs(s)+sqrt(a^2+s^2))/a)-sign(s0)*log((abs(s0)+sqrt(a^2+s0^2))/a))/(2*q);
+      drop:=sqrt(a^2+s^2)-sqrt(a^2+s0^2);
+      points[i,:]:=along*horizontal+drop*up;
+    end for;
+  end hangingMain;
+
+  function hobieSheetGeometry "Weighted sheets with unilateral support on the Hobie platform"
     input Real lead[3,3],offset[3,3],up[3],length[3],stiffness[3],density[3];
     input Boolean enabled;
     output Real correction[3,3],path[3,sheetSamples,3],contact[3,3];
@@ -1280,20 +1056,31 @@ public
       weight:=density[j]*9.80665*length[j];
       elasticLoad:=stiffness[j]*max(0,chord-length[j]);
       sag:=.5*sqrt(max(0,length[j]^2-chord^2));
-      freePath[1,:]:=zeros(3);
-      freePath[2,:]:=.5*offset[j,:]+sag*down;
-      freePath[3,:]:=offset[j,:];
+      if j==1 then
+        freePath:=hangingMain(offset[j,:],up,length[j]);
+      else
+        for i in 1:sheetSamples loop
+          freePath[i,:]:=((i-1)*offset[j,:]+2*min(i-1,sheetSamples-i)*sag*down)/(sheetSamples-1);
+        end for;
+      end if;
       (path[j,:,:],contact[j,:]):=sheetDeckContact(freePath,lead[j,:],density[j],length[j],chord);
-      // The two links carry half the weight at the center and a quarter
-      // at each end. Cap geometric tension at the elastic transition.
+      // Use the final span for load direction. Cap geometric tension at the elastic transition.
       sagLimit:=(.0625*weight*max(1e-6,chord^2)/stiffness[j])^(1/3);
       force:=min(.125*weight*chord/max(.001,sagLimit),.125*weight*chord/max(.001,sag)-elasticLoad);
-      mid:=path[j,2,:]-offset[j,:];
+      mid:=path[j,sheetSamples-1,:]-offset[j,:];
       correction[j,:]:=if contact[j,:]*contact[j,:]>0 then contact[j,:] elseif sag>0 then
         -.5*weight*up+max(0,force)*mid/max(.001,sqrt(mid*mid)) else -.5*weight*up;
     end for;
   end hobieSheetGeometry;
 
+  parameter Real obstacles[:,7]=zeros(0,7);
+  SailingCollision contacts(catamaran=catamaran,obstacles=obstacles,stationX=stationX,beamHalf=beamHalf,halfSpacing=halfSpacing,
+    east=east,north=north,heave=heave,heading=heading,heel=heel,pitch=pitch,rotation=rotation,
+    ve=ve,vn=vn,vertical=vertical,surge=surge,sway=sway,spin=spin,yawRate=yawRate,rollRate=rollRate,pitchRate=pitchRate,
+    traffic=traffic,trafficTilt=trafficTilt,sceneTraffic=sceneTraffic,sceneTilt=sceneTilt,collisionRank=collisionRank,
+    rigCollision=rigCollision,rigContactCapsules=rigContactCapsules,rigContactVertices=rigContactVertices,
+    trafficRigCapsules=trafficRigCapsules,trafficRigVertices=trafficRigVertices,trafficRigRates=trafficRigRates,
+    sceneRigCapsules=sceneRigCapsules,sceneRigVertices=sceneRigVertices,sceneRigRates=sceneRigRates);
 equation
   // Sample the local flow on the first physics tick, after the gust and shadow
   // fields initialize. Subsequent cup and vane motion uses the sensor dynamics.
@@ -1927,32 +1714,18 @@ equation
   rigContactVertices=if catamaran then Rumoca.Marine.Sailing.RigContact.sailVertices(cloth[1].vertex,cloth[2].vertex,
     sheetRotation,[footX[1],0,footZ[1];footX[2],0,footZ[2]]) else zeros(64,3);
   rigContactRates={vertical,rollRate,pitchRate};
-  sandShoreWrench=if catamaran then Shore.sandManifoldWrench({east,north,heave},heading,rotation,{surge,sway,vertical},spin,sandManifold) else zeros(6);
-  shoreWrench=(if catamaran then sandShoreWrench else Shore.contact({east,north,heave},heading,rotation,{surge,sway,vertical},spin,stationX,beamHalf,halfSpacing,true))+rigShoreWrench+rockShoreWrench;
-  when sample(0,.02) then
-    sandManifold=if catamaran then Shore.hobieSandManifold({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),
-      halfSpacing,pontoonContactVertices,pontoonContactFaces) else zeros(6,7);
-    rockShoreWrench=if catamaran and abs(pre(east)-36)<31 and abs(pre(north)-40)<26 then
-      Shore.hobieRockContact({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),{pre(surge),pre(sway),pre(vertical)},pre(spin),
-        halfSpacing,platformContactCorners,pontoonContactVertices,pontoonContactFaces,Shore.rocks,Shore.planes)
-      else zeros(6);
-    rigShoreWrench=if catamaran then rigTerrainContact({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),
-      {pre(surge),pre(sway),pre(vertical)},pre(spin),pre(rigCollision)) else zeros(6);
-    (sceneForce,sceneContact,committeeReaction)=contactWrench({pre(east),pre(north),pre(heading),pre(ve),pre(vn),pre(yawRate),pre(heave)},sceneTraffic,if catamaran then 1 else 0,{pre(heel),pre(pitch)},sceneTilt,collisionRank);
-    (peerForce,peerContact)=contactWrench({pre(east),pre(north),pre(heading),pre(ve),pre(vn),pre(yawRate),pre(heave)},traffic,if catamaran then 1 else 0,{pre(heel),pre(pitch)},trafficTilt,collisionRank);
-    if catamaran then
-      (rigPeerWrench,rigPeerContact)=Rumoca.Marine.Sailing.RigContact.rigLoads({pre(east),pre(north),pre(heave)},Rumoca.Marine.Sailing.RigContact.bodyRotation(pre(heading),pre(heel),pre(pitch)),
-        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),.02,
-        traffic,trafficTilt,trafficRigRates,trafficRigCapsules,trafficRigVertices);
-      (rigSceneWrench,rigSceneContact)=Rumoca.Marine.Sailing.RigContact.rigLoads({pre(east),pre(north),pre(heave)},Rumoca.Marine.Sailing.RigContact.bodyRotation(pre(heading),pre(heel),pre(pitch)),
-        {pre(ve),pre(vn),pre(vertical)},Rumoca.Marine.Sailing.RigContact.angularVelocity(pre(heading),pre(pitch),pre(yawRate),pre(rollRate),pre(pitchRate)),pre(rigContactCapsules),pre(rigContactVertices),.02,
-        sceneTraffic,sceneTilt,sceneRigRates,sceneRigCapsules,sceneRigVertices);
-    else
-      rigPeerWrench=zeros(6);rigPeerContact=zeros(4);
-      rigSceneWrench=zeros(6);rigSceneContact=zeros(6);
-    end if;
-  end when;
-  surfaceContactWrench=droneLoad+rigPeerWrench+rigSceneWrench;
+  sandShoreWrench=contacts.sandShoreWrench;
+  shoreWrench=contacts.shoreWrench;
+  rigPeerWrench=contacts.rigPeerWrench;
+  rigPeerContact=contacts.rigPeerContact;
+  rigSceneWrench=contacts.rigSceneWrench;
+  rigSceneContact=contacts.rigSceneContact;
+  peerForce=contacts.peerForce;
+  peerContact=contacts.peerContact;
+  sceneForce=contacts.sceneForce;
+  sceneContact=contacts.sceneContact;
+  committeeReaction=contacts.committeeReaction;
+  surfaceContactWrench=windage.wrench+droneLoad+rigPeerWrench+rigSceneWrench;
   swellForce=hullSwellForce[1,:]+(if catamaran then hullSwellForce[2,:] else zeros(2));
   der(surge)=((wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*cos(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*sin(heading)+fx+shoreWrench[1]+sum(foilAxial)+skinDrag+swellForce[1])/totalMass+yawRate*sway;
   der(sway)=(-(wakeEast+surfaceContactWrench[1]+peerForce[1]+sceneForce[1])*sin(heading)+(wakeNorth+surfaceContactWrench[2]+peerForce[2]+sceneForce[2])*cos(heading)+fy+shoreWrench[2]+sum(foilSide)+swellForce[2]-80*sway*abs(sway)-40*sway)/totalMass-yawRate*surge;

@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- Modified by Rumoca for ocean graphics settings. -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml"><meta name="ocean-lobby-endpoint" content=""><meta name="ocean-turn-endpoint" content=""><meta name="ocean-electrode-url" content=""><title>Rumoca Sim</title><style>
 :root{--hud-gutter:14px}
 *{box-sizing:border-box}body{margin:0;background:#092f39;color:#f0f8f6;font:15px system-ui,sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}body>header,footer{position:fixed;left:max(var(--hud-gutter),env(safe-area-inset-left));padding:15px 20px}body>header{top:20px;pointer-events:none}h1{font:normal clamp(23px,3vw,36px) Georgia,serif;margin:.12em 0}small,output{font:12px ui-monospace,monospace;color:#a4e4d9}footer{bottom:18px;max-width:calc(100% - 24px)}select,button{background:#103540;color:#effdf9;border:1px solid #659995;border-radius:5px;padding:7px}button[aria-pressed=true]{background:#2c655d}label{font-size:13px}p{margin:8px 0 0;color:#c7dcdf;font-size:13px}nav{margin-top:8px;display:flex;gap:5px}button{touch-action:none}a{color:#c5eee5}
@@ -295,6 +296,11 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 #vehiclePicker select,#launchFleet{width:100%;min-height:44px}
 #fleetDirectoryStatus,#fleetLaunchStatus{display:block;margin-top:5px}
 #launchFleet{margin-top:14px;background:#9adbd2;color:#102b35;font-weight:650}
+#seaReport{font-size:12px;line-height:1.6;color:#b9d9de}
+#seaReport summary{cursor:pointer;color:#eefcff}
+#seaReport dl{display:grid;grid-template-columns:1fr auto;margin:.4rem 0}
+#seaReport dd{margin:0;text-align:right}
+#seaReport .selected{color:#ffca76;font-weight:bold}
 </style><link rel="stylesheet" href="harbor-hud.css?v=47b0c91b988ee2da"><link rel="stylesheet" href="harbor-aux.css"><link rel="stylesheet" href="performance-timeline.css"><link rel="stylesheet" href="music-radio.css"><script type="importmap">{"imports":{"./harbor-hud.mjs":"./harbor-hud.mjs?v=019f3590171ef166"}}</script></head><body><section id="startupScreen" aria-labelledby="startupTitle">
   <div><h2 id="startupTitle">Rumoca Sim</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
     <progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
@@ -461,6 +467,18 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <button id="bilgeSwitch" type="button" aria-pressed="false" hidden>Bilge pump</button>
 <output id="bilgeReadout" hidden></output>
 <button id="lampCenter" type="button" data-cruiser-control>Center searchlight</button>
+</div>
+<div id="cruiserDrives" hidden>
+<label class="control-select"><span>Steering</span><select id="driveMode"><option value="0">Linked drives</option><option value="1">Twin-screw pivot</option><option value="2">Joystick twist</option></select></label>
+<p id="pivotHint" hidden>Neutral below 3 kn · A/D turns using opposing thrust</p>
+<label class="control-check"><input id="autoTabs" type="checkbox" checked><span>Automatic trim tabs</span></label>
+<div id="manualTabs" hidden>
+<label class="control-slider">Port tab<input id="portTab" type="range" min="0" max="12" step=".5" value="0"></label>
+<label class="control-slider">Starboard tab<input id="starboardTab" type="range" min="0" max="12" step=".5" value="0"></label>
+</div>
+<output id="driveReadout"></output>
+</div>
+<div class="control-row">
 <label class="control-check" id="wiperControl" hidden><input id="wiperSwitch" type="checkbox"><span>Windshield wipers</span></label>
 </div>
 <div class="control-grid" data-cruiser-control>
@@ -480,9 +498,11 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <div class="control-grid">
 <div class="control-slider"><div class="control-label"><label for="wind">Wind speed</label><output id="windOut" for="wind">10.0 kn</output></div>
 <input type="range" id="wind" min="0" max="12.86" step=".01" value="5.14" aria-valuetext="10.0 kn" aria-describedby="windScale"><div class="control-scale" id="windScale"><span>Calm</span><span>25.0 kn</span></div></div>
-<label class="control-select"><span>Sea state</span><select id="seaState"><option value="0" selected>Calm</option><option value=".45">Swell</option><option value="1.1">Steep swell</option><option value="1.5">Long swell</option></select></label>
+<label class="control-select"><span>Wave preset</span><select id="seaState"><option value="0" selected>Calm</option><option value=".45">Swell</option><option value="1.1">Steep swell</option><option value="1.5">Long swell</option></select></label>
 <label class="control-select"><span>Time of day</span><select id="sky"><option>Day</option><option>Sunset</option><option>Moonlit</option><option>Cycle</option></select></label>
 </div>
+<details id="seaReport"><summary>Sea state · sampling waves</summary>
+<span></span><dl></dl>WMO codes by wave height. Estimated significant height combines wind waves and swell and excludes boat wakes.</details>
 <div class="control-row">
 <label class="control-check"><input id="storm" type="checkbox"><span>Rain and storm</span></label>
 </div>
@@ -491,7 +511,7 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <div class="control-fields">
 <div class="control-row">
 <label class="control-check"><input type="checkbox" id="showForces" aria-describedby="loadLegend"><span>Forces and moments</span></label>
-<label class="control-check"><input type="checkbox" id="crtFilter" checked><span>CRT filter</span></label>
+<label class="control-check"><input type="checkbox" id="crtFilter"><span>CRT filter</span></label>
 <label class="control-check"><input type="checkbox" id="cameraCones"><span>Camera view cones</span></label>
 </div>
 <div class="control-row">
@@ -524,8 +544,17 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <details class="control-pane"><summary>Graphics &amp; performance</summary>
 <div class="control-fields">
 <div class="control-grid">
-<label class="control-select"><span>Graphics quality</span><select id="quality"><option value="fast">Fast (simplified water)</option><option value="low">Low (wakes off)</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
+<label class="control-select"><span>Graphics quality</span><select id="quality" aria-describedby="qualityDescription"><option value="low">Low</option><option value="balanced">Medium</option><option value="high">High</option></select></label>
 <label class="control-select"><span>Offline simulation speed</span><select id="simulationSpeed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="10">10×</option><option value="16">16×</option><option value="20">20×</option></select></label>
+</div>
+<output id="qualityDescription" aria-live="polite"></output>
+<div class="control-grid" id="qualityEffects">
+<label class="control-check"><input type="checkbox" value="reflections"><span>Scene reflections</span></label>
+<label class="control-check"><input type="checkbox" value="refraction"><span>Water refraction</span></label>
+<label class="control-check"><input type="checkbox" value="shadows"><span>Sun shadows</span></label>
+<label class="control-check"><input type="checkbox" value="spray"><span>Boat and surf spray</span></label>
+<label class="control-check"><input type="checkbox" value="breakers"><span>Breaking crests</span></label>
+<label class="control-check"><input type="checkbox" value="shafts"><span>Underwater sunbeams</span></label>
 </div>
 <div class="control-row">
 <button type="button" id="measureFrames" disabled>Test frame rate (15 s)</button>

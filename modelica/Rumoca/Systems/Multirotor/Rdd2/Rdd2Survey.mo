@@ -113,7 +113,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-.10-bedHeight,groundAltitude=bedHeight,
     startQuaternion=airborneStartQuaternion,startBodyVelocity=transpose(initialRotation)*airborneStartVelocity,
     startBodyRate=transpose(initialRotation)*airborneStartAngularVelocity,
-    release=launchRise>=launchClearance,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
+    release=spoolTime>=spoolDuration,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
     releaseVelocity=transpose(carrierAttitude)*carrierVelocity,releaseQuaternion=carrierQuaternion,
     releaseRate=transpose(carrierAttitude)*deckState[10:12],
     windWorld=windENU+rotorWakeWind,exposedFraction=1-immersed,
@@ -130,14 +130,18 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   parameter Real airborneStartAngularVelocity[3]=zeros(3) "Free-flight starting angular velocity in ENU rad/s";
   final parameter Real initialAltitude=if islandLaunch then islandPad[3]+.10 else airborneStartAltitude;
   final parameter Real initialRotation[3,3]=Rumoca.LieGroups.SO3.Quat.to_DCM(airborneStartQuaternion);
-  parameter Real launchClearance=.90 "Deck-normal distance flown before release";
-  output Real onCarrier=if noEvent(launchRise>=0 and launchRise<launchClearance) then 1.0 else 0.0;
-  Real launchRise(start=if carrierLaunch then 0 else -1,fixed=true),launchSpeed;
+  constant Real spoolDuration(unit="s")=.075 "Six motor spin-up time constants";
+  Real spoolTime(unit="s",start=if carrierLaunch then 0 else -1,fixed=true);
+  Boolean launchRequested;
+  output Real onCarrier=if noEvent(spoolTime>=0 and spoolTime<spoolDuration) then 1.0 else 0.0;
   Real carrierFrame[3,3],carrierAttitude[3,3],carrierArm[3],carrierPosition[3],carrierVelocity[3];
   Real deckQuaternion[4],carrierQuaternion[4],carrierWeight[3],deckLocal[3],deckRelativeVelocity[3];
-  final parameter Real padRest[3]=Rumoca.Marine.Sailing.Shore.committeePadCenter+{0,0,.10};
+  final parameter Real padRest[3]=Rumoca.Marine.Sailing.Shore.committeePadCenter+{0,0,-min(droneContactParts[6:9,:,3])};
   Real deckTouchTime(start=0,fixed=true),dockedOffset[3](start=padRest,each fixed=true),dockedYaw(start=0,fixed=true);
   Real velocityENU[3];
+  Real roofWrench[12],roofFootShearRate[4,2];
+  Real roofFootShear[4,2](each start=0,each fixed=true)
+    "Tangential deflection of the four landing feet in the moving roof frame [m]";
   Real islandPadWrench[12];
   Real islandFootShear[4,2](each start=0,each fixed=true)
     "Elastic tangential deflection of each foot on the island pad [m]";
@@ -158,6 +162,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
     "World-space capsule endpoints and radius for each palm trunk section";
   Real landingWrench[6],minimumVesselHeight[4],nearbySand;
   output Real sailWrench[12] "Contact on aircraft then sailboat in ENU";
+  discrete Real committeeImpact[12](each start=0,each fixed=true);
   output Real deckWrench[12] "World force and torque on drone then launch";
   final parameter Real droneContactParts[13,8,3]=Rumoca.Marine.Sailing.Shore.droneParts(aircraft.rotorGeometry.positionBodyFlu_m,propellerRadius);
   final parameter Real droneContactRadius=sqrt(max({sum(droneContactParts[part,i,:].^2) for part in 1:13, i in 1:8}));
@@ -318,8 +323,9 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
     end for;
   end terrainContact;
 
-  function islandShapeLoads "Apply the deepest load for each convex airframe hull"
+  function shapeLoads "Apply the deepest load for each convex airframe hull"
     input Real v[3],w[3],best[13,7];
+    input Real relativeOrigin[3]=zeros(3),surfaceVelocity[3]=zeros(3),surfaceSpin[3]=zeros(3);
     output Real wrench[6];
   protected
     Real arm[3];
@@ -332,11 +338,11 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
         hit:=Geometry.ContactPoint(best[part,1],best[part,2:4],arm,arm);
         // Use the linear, capped penetration law for loads held over a 10 ms
         // step. Its damping is in N.s/m and does not multiply the spring load.
-        wrench:=wrench+Geometry.predictedLinearContact(hit,zeros(3),v,zeros(3),w,zeros(3),
+        wrench:=wrench+Geometry.predictedLinearContact(hit,relativeOrigin,v,surfaceVelocity,w,surfaceSpin,
           .01,900,4,.55,.08,.06,.012,.015);
       end if;
     end for;
-  end islandShapeLoads;
+  end shapeLoads;
 
   function structureContact "Convex solid contact against boardwalk decks and posts"
     input Real p[3],quat[4],v[3],bodyRate[3],parts[13,8,3];
@@ -402,7 +408,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
         end if;
       end if;
     end for;
-    wrench:=islandShapeLoads(v,w,best);
+    wrench:=shapeLoads(v,w,best);
   end structureContact;
 
   function trunkContact "Contact between palm trunk capsules and the airframe's oriented bounds"
@@ -445,7 +451,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
         end if;
       end if;
     end for;
-    wrench:=islandShapeLoads(v,w,best);
+    wrench:=shapeLoads(v,w,best);
   end trunkContact;
 
   function cruiserDeckGap "Contact with walkable surfaces of the modeled cabin cruiser"
@@ -477,19 +483,17 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
 
   function committeeObstacleContact "Convex contact against the launch fittings and wind flag"
     input Real frame[3,3],airframe[3,3],center[3],v[3],w[3],deck[12],parts[13,8,3],flagYaw;
-    output Real result[12];
+    output Real result[6];
   protected
     final parameter Integer n=Rumoca.Marine.Sailing.Shore.committeeFittingCount;
     final parameter Real fittings[n,8,3]=Rumoca.Marine.Sailing.Shore.committeeFittings();
     final parameter Integer faces[12,3]=Rumoca.Marine.Sailing.Shore.boxFaces();
     Real obstacle[8,3],vertices[8,3],bounds[2,3],body[3,3],gap[4],best[4],normal[3],contact[3],arm[3];
-    Real f[3],m[3],fb[3],mb[3],flagFrame[3,3],origin[3],lower[3],upper[3],penetration;
+    Real flagFrame[3,3],origin[3],lower[3],upper[3];
     Boolean nearby[n+1];
-    Geometry.Material hard(k=2400,d=7,mu=.45,eps=.0003,v_eps=.08);
-    Geometry.Material fabric(k=260,d=5,mu=.22,eps=.0003,v_eps=.08);
     Geometry.ContactPoint pt;
   algorithm
-    result:=zeros(12);
+    result:=zeros(6);
     for obstacleIndex in 1:n loop
       nearby[obstacleIndex]:=Geometry.aabbOverlap(center-fill(.36,3),center+fill(.36,3),
         fittings[obstacleIndex,1,:],fittings[obstacleIndex,8,:]);
@@ -532,26 +536,83 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
         if best[1]<0 then
           normal:=transpose(frame)*best[2:4];contact:=transpose(frame)*origin;
           arm:=contact-transpose(frame)*center;
-          penetration:=max(-.06,best[1]);
-          pt:=Geometry.ContactPoint(penetration,normal,arm+.5*penetration*normal,contact-.5*penetration*normal);
-          (f,m,fb,mb):=Geometry.pairWrenches(pt,v,w,deck[7:9],deck[10:12],
-            if obstacleIndex<=n then hard else fabric);
-          result:=result+cat(1,f,m,fb,mb);
+          pt:=Geometry.ContactPoint(best[1],normal,arm,arm);
+          result:=result+Geometry.predictedLinearContact(pt,-transpose(frame)*center,v,deck[7:9],w,deck[10:12],
+            .01,if obstacleIndex<=n then 2400 else 260,if obstacleIndex<=n then 7 else 5,
+            if obstacleIndex<=n then .45 else .22,.08,.06,.012,.015);
         end if;
       end if;
     end for;
   end committeeObstacleContact;
 
-  function landingContact "Vertex-to-face contact from the drone's convex mesh components"
-    input Real enabled,deck[12],p[3],quat[4],v[3],bodyRate[3],parts[13,8,3];
-    input Real surfaceKind "0 committee launch, 1 trampoline, 2 sloop hatch, 3 cabin cruiser, 4 island pad";
-    input Real wind[2]=zeros(2);
-    input Real footShear[4,2]=zeros(4,2) "Elastic deflection on the fixed island pad [m]";
-    output Real result[12];
-    output Real footShearRate[4,2];
+  function committeeHullGap "Use the deck plane inside a panel and the closed mesh at the sides"
+    input Real site[3];
+    output Real gap[4];
   protected
     final parameter Real launch[42,3]=Rumoca.Marine.Sailing.Shore.committeeVertices();
     final parameter Integer launchFaces[80,3]=Rumoca.Marine.Sailing.Shore.committeeFaces();
+    Real dx,slope,top,width,d;
+  algorithm
+    gap:={1,0,0,1};
+    // The first vertex of each seven-vertex station is on the sheer.
+    for i in 1:7:29 loop
+      if site[1]>=launch[i,1] and site[1]<=launch[i+7,1] then
+        dx:=launch[i+7,1]-launch[i,1];
+        slope:=(launch[i+7,3]-launch[i,3])/dx;
+        top:=launch[i,3]+slope*(site[1]-launch[i,1]);
+        width:=launch[i,2]+(launch[i+7,2]-launch[i,2])*(site[1]-launch[i,1])/dx;
+        if site[3]>top+.013 then
+          gap:={1,0,0,1};
+          return;
+        elseif abs(site[2])<width-.12 and site[1]>launch[1,1]+.12 and site[3]>top-.06 then
+          d:=sqrt(1+slope^2);
+          gap:={(site[3]-top)/d,-slope/d,0,1/d};
+          return;
+        end if;
+      end if;
+    end for;
+    gap:=Rumoca.Marine.Sailing.Shore.committeeGap(site,launch,.012,launchFaces);
+  end committeeHullGap;
+
+  function committeeMeshContact "Sample hull and fitting impacts separately from continuous pad support"
+    input Real B[3,3],deck[12],p[3],quat[4],v[3],bodyRate[3],parts[13,8,3],wind[2];
+    output Real result[12];
+  protected
+    Real A[3,3],delta[3],center[3],w[3],r[3],normal[3],gap[4],best[13,7],load[6];
+  algorithm
+    result:=zeros(12);
+    delta:=p-deck[1:3];
+    center:=B*delta;
+    if delta*delta>=21 or center[3]>=4.35 or center[3]<=-.6 or abs(center[2])>=1.55 then return; end if;
+    A:=transpose(Rumoca.MultiBodyLie.Math.quaternionToT(quat));
+    w:=A*bodyRate;
+    load:=committeeObstacleContact(B,A,center,v,w,deck,parts,atan2(wind[2],wind[1])-deck[4]);
+    if center[3]<=1.409 then
+      best:=zeros(13,7);
+      for part in 1:13 loop
+        best[part,1]:=.012;
+        for i in 1:8 loop
+          r:=A*parts[part,i,:];
+          gap:=committeeHullGap(center+B*r);
+          if gap[1]<best[part,1] then
+            normal:=transpose(B)*gap[2:4];
+            best[part,:]:=cat(1,{gap[1]},normal,r-.5*gap[1]*normal);
+          end if;
+        end for;
+      end for;
+      load:=load+shapeLoads(v,w,best,-delta,deck[7:9],deck[10:12]);
+    end if;
+    // Shift the opposite moment from the drone origin to the boat origin.
+    result:=cat(1,load,-load[1:3],-load[4:6]-cross(delta,load[1:3]));
+  end committeeMeshContact;
+
+  function landingContact "Vertex-to-face contact from the drone's convex mesh components"
+    input Real enabled,deck[12],p[3],quat[4],v[3],bodyRate[3],parts[13,8,3];
+    input Real surfaceKind "0 committee launch, 1 trampoline, 2 sloop hatch, 3 cabin cruiser, 4 island pad";
+    input Real footShear[4,2]=zeros(4,2) "Elastic deflection in pad axes [m]";
+    output Real result[12];
+    output Real footShearRate[4,2];
+  protected
     Real A[3,3],B[3,3],r[3],delta[3],w[3],f[3],m[3],fb[3],mb[3],y,a,b;
     Real local[3],center[3],gap[4],deckBox[8,3],roofTop[3],roofOffset[3];
     Boolean aboveDeck,nearRoof;
@@ -562,10 +623,11 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
     constant Real releaseRate(unit="1/s")=40;
     Boolean padFoot;
     Real partLoad[13],partMomentArm[13,3],arm[3],siteVelocity[3],shearForce[2],limit;
-    Real elasticRadius,offsetLength;
+    Real elasticRadius,offsetLength,normalLoad;
   algorithm
     result:=zeros(12);delta:=p-deck[1:3];
     footShearRate:=-releaseRate*footShear;
+    B:=identity(3);
     partLoad:=zeros(13);partMomentArm:=zeros(13,3);w:=zeros(3);
     if enabled>.5 and delta*delta<(if surfaceKind>2.5 then 24 elseif surfaceKind<.5 then 21 else 17) then
       y:=deck[4];a:=deck[5];b:=-deck[6];
@@ -577,68 +639,54 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
       roofOffset:=center-roofTop;
       nearRoof:=(surfaceKind<.5 or surfaceKind>3.5) and abs(roofOffset[3]+Rumoca.Marine.Sailing.Shore.landingRoofThickness/2)<.35 and
         max(abs(roofOffset[1:2])-Rumoca.Marine.Sailing.Shore.landingRoofHalf)<.31;
-      if nearRoof or (surfaceKind<.5 and center[3]<4.35 and center[3]>-.6 and abs(center[2])<1.55) or
+      if nearRoof or
          (surfaceKind>=.5 and surfaceKind<2.5 and abs(center[3]-(if surfaceKind<1.5 then .40 else .154))<.39) or
          (surfaceKind>=2.5 and surfaceKind<3.5 and center[3]>.15 and center[3]<2.58 and abs(center[2])<1.45) then
         A:=transpose(Rumoca.MultiBodyLie.Math.quaternionToT(quat));
         w:=A*bodyRate;
-        if surfaceKind<.5 then
-          result:=committeeObstacleContact(B,A,center,v,w,deck,parts,atan2(wind[2],wind[1])-y);
-        end if;
-        // Above the hull crown plus the airframe radius, only fittings can touch.
-        if surfaceKind>=.5 or center[3]<=1.409 or nearRoof then
-          deckBox:=if nearRoof then Rumoca.Marine.Sailing.Shore.landingRoofVertices(roofTop)
-            elseif surfaceKind<1.5 then Rumoca.Marine.Sailing.Shore.boxVertices({-.425,0,.40},{.975,.97,.014})
-            else Rumoca.Marine.Sailing.Shore.boxVertices({-.27,0,.154},{.37,.20,.0045});
-          aboveDeck:=center[3]>deckBox[8,3];
-          for part in 1:13 loop
-            for i in 1:8 loop
-              r:=A*parts[part,i,:];
-              local:=B*(delta+r);
-              if surfaceKind<.5 and not nearRoof then
-                if local[3]>.784+.12*max(0,local[1]-1) then
-                  gap:={1,0,0,1};
-                elseif local[1]>=-2.75 and local[1]<=.9 and abs(local[2])<=.80 and local[3]>=.70 then
-                  // In the interior of the flat deck, its triangle plane is
-                  // the closest hull feature. The edges are farther away.
-                  gap:={local[3]-.78,0,0,1};
-                else
-                  gap:=Rumoca.Marine.Sailing.Shore.committeeGap(local,launch,.004,launchFaces);
-                end if;
-              elseif surfaceKind>2.5 and surfaceKind<3.5 then
-                gap:=cruiserDeckGap(local,center);
-              else
-                // Use the upper triangle while descending onto a thin deck.
-                // Its underside must not reverse the landing force after overlap.
-                gap:=if aboveDeck and local[1]>=deckBox[1,1] and local[1]<=deckBox[8,1] and
-                  local[2]>=deckBox[1,2] and local[2]<=deckBox[8,2] then {local[3]-deckBox[8,3],0,0,1}
-                  else pointBoxGap(local,deckBox[1,:],deckBox[8,:]);
+        deckBox:=if nearRoof then Rumoca.Marine.Sailing.Shore.landingRoofVertices(roofTop)
+          elseif surfaceKind<1.5 then Rumoca.Marine.Sailing.Shore.boxVertices({-.425,0,.40},{.975,.97,.014})
+          else Rumoca.Marine.Sailing.Shore.boxVertices({-.27,0,.154},{.37,.20,.0045});
+        aboveDeck:=center[3]>deckBox[8,3];
+        for part in 1:13 loop
+          for i in 1:8 loop
+            r:=A*parts[part,i,:];
+            local:=B*(delta+r);
+            if surfaceKind>2.5 and surfaceKind<3.5 then
+              gap:=cruiserDeckGap(local,center);
+            else
+              // Use the upper triangle while descending onto a thin deck.
+              // Its underside must not reverse the landing force after overlap.
+              gap:=if aboveDeck and local[1]>=deckBox[1,1] and local[1]<=deckBox[8,1] and
+                local[2]>=deckBox[1,2] and local[2]<=deckBox[8,2] then {local[3]-deckBox[8,3],0,0,1}
+                else pointBoxGap(local,deckBox[1,:],deckBox[8,:]);
+            end if;
+            if gap[1]<.0024 then
+              // Four corners of a landing foot share its original support stiffness.
+              pt.gap:=gap[1];
+              pt.armA:=r;
+              pt.n:=transpose(B)*gap[2:4];
+              pt.armB:=delta+r-pt.gap*pt.n;
+              padFoot:=nearRoof and part>=6 and part<=9 and gap[4]>.99;
+              (f,m,fb,mb):=Geometry.pairWrenches(pt,v,w,deck[7:9],deck[10:12],
+                if padFoot then footNormal else rubber);
+              result:=result+cat(1,f,m,fb,mb);
+              if padFoot then
+                normalLoad:=f*pt.n;
+                partLoad[part]:=partLoad[part]+normalLoad;
+                partMomentArm[part,:]:=partMomentArm[part,:]+normalLoad*(r-.5*pt.gap*pt.n);
               end if;
-              if gap[1]<.0024 then
-                // Four corners of a landing foot share its original support stiffness.
-                pt.gap:=gap[1];
-                pt.armA:=r;
-                pt.n:=transpose(B)*gap[2:4];
-                pt.armB:=delta+r-pt.gap*pt.n;
-                padFoot:=surfaceKind>3.5 and part>=6 and part<=9 and gap[4]>.99;
-                (f,m,fb,mb):=Geometry.pairWrenches(pt,v,w,deck[7:9],deck[10:12],
-                  if padFoot then footNormal else rubber);
-                result:=result+cat(1,f,m,fb,mb);
-                if padFoot then
-                  partLoad[part]:=partLoad[part]+f[3];
-                  partMomentArm[part,:]:=partMomentArm[part,:]+f[3]*(r-.5*pt.gap*pt.n);
-                end if;
-              end if;
-            end for;
+            end if;
           end for;
-        end if;
+        end for;
       end if;
     end if;
-    if surfaceKind>3.5 then
+    if surfaceKind<.5 or surfaceKind>3.5 then
       for k in 1:4 loop
         if partLoad[k+5]>.01 then
           arm:=partMomentArm[k+5,:]/partLoad[k+5];
-          siteVelocity:=v+cross(w,arm);
+          // Compare both bodies at the same point, including deck rotation.
+          siteVelocity:=B*(v+cross(w,arm)-deck[7:9]-cross(deck[10:12],delta+arm));
           limit:=rubber.mu*partLoad[k+5];
           elasticRadius:=limit/shearStiffness;
           offsetLength:=sqrt(footShear[k,:]*footShear[k,:]+1e-20);
@@ -648,7 +696,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
             (1-elasticRadius/max(elasticRadius,offsetLength))*footShear[k,:];
           shearForce:=-shearStiffness*footShear[k,:]-shearDamping*siteVelocity[1:2];
           shearForce:=shearForce*(limit/max(limit,sqrt(shearForce*shearForce+1e-20)));
-          f:=cat(1,shearForce,{0});
+          f:=transpose(B)*cat(1,shearForce,{0});
           result:=result+cat(1,f,cross(arm,f),-f,cross(delta+arm,-f));
         end if;
       end for;
@@ -839,9 +887,11 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
 equation
   nearbySand=if noEvent(max(abs(position[1:2]-islandPad[1:2])-Rumoca.Marine.Sailing.Shore.landingRoofHalf)<0) then islandPad[3]
     else Rumoca.Marine.Sailing.Shore.seabed(position[1],position[2]);
-  launchSpeed=if deckEnabled>.5 and motorCut<=.5 then max(0,min(1,climb)) else 0;
-  der(launchRise)=if onCarrier>.5 then launchSpeed else 0;
-  when launchRise>=launchClearance then
+  // Spool up on the pad. All motion above it belongs to the free airframe,
+  // including an interrupted takeoff before the drone has cleared the roof.
+  launchRequested=deckEnabled>.5 and motorCut<=.5 and climb>0;
+  der(spoolTime)=if onCarrier<.5 then 0 elseif launchRequested then 1 else -40*spoolTime;
+  when spoolTime>=spoolDuration then
     reinit(gyroQ,carrierQuaternion);
     reinit(target,carrierPosition);
     reinit(yawTarget,deckState[4]+dockedYaw);
@@ -851,10 +901,10 @@ equation
   carrierQuaternion=Rumoca.LieGroups.SO3.Quat.product(deckQuaternion,Rumoca.LieGroups.SO3.EulerB321.to_Quat({dockedYaw,0,0}));
   carrierFrame=Rumoca.LieGroups.SO3.Quat.to_DCM(deckQuaternion);
   carrierAttitude=Rumoca.LieGroups.SO3.Quat.to_DCM(carrierQuaternion);
-  carrierArm=carrierFrame*(dockedOffset+{0,0,launchRise});
+  carrierArm=carrierFrame*dockedOffset;
   carrierPosition=deckState[1:3]+carrierArm;
-  carrierVelocity=deckState[7:9]+cross(deckState[10:12],carrierArm)+launchSpeed*carrierFrame[:,3];
-  carrierWeight={0,0,-aircraft.vehicleMass_kg*9.80665};
+  carrierVelocity=deckState[7:9]+cross(deckState[10:12],carrierArm);
+  carrierWeight={0,0,-aircraft.vehicleMass_kg*9.80665}+rotorForce*carrierFrame[:,3];
   velocityENU=if onCarrier>.5 then carrierVelocity else aircraft.truth.velocityWorldEnu_m_s;
   deckLocal=transpose(carrierFrame)*(aircraft.truth.positionWorldEnu_m+{activeOrigin[1],activeOrigin[2],0}-deckState[1:3]);
   deckRelativeVelocity=velocityENU-deckState[7:9]-cross(deckState[10:12],carrierFrame*deckLocal);
@@ -864,7 +914,7 @@ equation
       abs(deckLocal[2])<.32 and abs(deckLocal[3]-padRest[3])<.12 and deckWrench[1:3]*carrierFrame[:,3]>3 and
       deckRelativeVelocity*deckRelativeVelocity<.22^2 and (autoLand>.5 or motorCut>.5)) then 1 else -6*deckTouchTime;
   when deckTouchTime>=.24 then
-    reinit(launchRise,0);
+    reinit(spoolTime,0);
     reinit(dockedOffset,{deckLocal[1],deckLocal[2],padRest[3]});
     reinit(dockedYaw,aircraft.truth.eulerRpy_rad[3]-deckState[4]);
   end when;
@@ -880,11 +930,18 @@ equation
   for axis in 1:6 loop
     landingWrench[axis]=deckWrench[axis]+sailWrench[axis]+terrainWrench[axis]+islandPadWrench[axis]+sum(vesselDeckWrenches[:,axis]);
   end for;
-  deckWrench=if onCarrier>.5 then cat(1,zeros(6),(if launchRise<=0 then cat(1,carrierWeight,cross(carrierArm,carrierWeight)) else zeros(6)))
-    else landingContact(deckEnabled,deckState,position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,0,windENU[1:2]);
+  (roofWrench,roofFootShearRate)=landingContact(if onCarrier>.5 then 0 else deckEnabled,
+    deckState,position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,
+    droneContactParts,0,footShear=roofFootShear);
+  der(roofFootShear)=roofFootShearRate;
+  deckWrench=if onCarrier>.5 then cat(1,zeros(6),carrierWeight,cross(carrierArm,carrierWeight))
+    else committeeImpact+roofWrench;
   sailWrench=landingContact(sailDeckEnabled,sailDeckState,position,quaternion,aircraft.truth.velocityWorldEnu_m_s,aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,if isCatamaran>.5 then 1 else 2);
   // Hold discrete mesh contact loads between the 100 Hz contact ticks.
   when sample(0,.01) then
+    committeeImpact=if noEvent(onCarrier<.5 and deckEnabled>.5) then
+      committeeMeshContact(transpose(carrierFrame),deckState,position,quaternion,velocityENU,
+        aircraft.truth.angularVelocityBodyFlu_rad_s,droneContactParts,windENU[1:2]) else zeros(12);
     terrainWrench=(if noEvent(onCarrier<.5 and abs(position[1]-36)<29+droneContactRadius and abs(position[2]-40)<23+droneContactRadius)
       then terrainContact(position,quaternion,velocityENU,aircraft.truth.angularVelocityBodyFlu_rad_s,
         droneContactParts,droneContactRadius,droneContactLower,droneContactUpper)
@@ -1013,7 +1070,7 @@ equation
     // The RDD2 effectiveness matrix has orthogonal rows. Use its actual motor order.
     motorThrust[k]=collective/4+sum(aircraft.rotorEffectiveness[j+1,k]*torque[j]/
       (aircraft.rotorEffectiveness[j+1,:]*aircraft.rotorEffectiveness[j+1,:]) for j in 1:3);
-    aircraft.commands.motor[k]=if motorCut>.5 or immersed>.5 or (landing and landingDwell>.30) or (onCarrier>.5 and launchSpeed<=0) then 0
+    aircraft.commands.motor[k]=if motorCut>.5 or immersed>.5 or (landing and landingDwell>.30) or (onCarrier>.5 and not launchRequested) then 0
       elseif onCarrier>.5 then aircraft.hoverRotorSpeed_rad_s/aircraft.omegaMax
       else sqrt(max(0,min(aircraft.omegaMax^2,motorThrust[k]/aircraft.thrustCoefficient_N_s2)))/aircraft.omegaMax;
   end for;

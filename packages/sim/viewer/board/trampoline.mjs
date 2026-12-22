@@ -52,7 +52,34 @@ export function forwardTravelerSeat(y){
 const sheetSupports=[[-1.37,.39,-.99,.99,.425],[-1.475,-1.325,-1.075,1.075,.470],
   [.38,.49,-1.075,1.075,.481],[-1.43,.44,.977,1.075,.446],[-1.43,.44,-1.075,-.977,.446]];
 
-export function keepFallsAboveTrampoline(points,count,radius){
+// A free span cannot have an upward hump between two supports. A coarse
+// contact sample can lift several centimetres of line on either side of a
+// narrow rail. Settle that excess over the actual mesh, pinning both ends.
+export function settleMainFalls(points,count,radius){
+  keepFallsAboveTrampoline(points,count,radius);
+  for(let pass=0;pass<16;pass++){
+    let excess=0;
+    for(let j=1;j<count-1;j++){
+      const i=3*(pass%2?count-1-j:j);
+      const left=Math.hypot(points[i]-points[i-3],points[i+1]-points[i-2]);
+      const right=Math.hypot(points[i+3]-points[i],points[i+4]-points[i+1]);
+      if(left+right<1e-6)continue;
+      const level=(right*points[i-1]+left*points[i+5])/(left+right);
+      const drop=.85*Math.max(0,points[i+2]-level);
+      points[i+2]-=drop;
+      excess=Math.max(excess,drop);
+    }
+    if(excess<.00001)break;
+    keepFallsAboveTrampoline(points,count,radius);
+  }
+  keepFallsAboveTrampoline(points,count,radius);
+}
+
+export function keepFallsAboveTrampoline(points,count,radius,parabolic=false){
+  // For a free fall, reduce sag just enough to clear the most restrictive
+  // support. Interpolate the weights on the actual straight mesh segments.
+  const weightAt=i=>4*i*(count-1-i)/((count-1)*(count-1));
+  let lift=0;
   for(let i=0;i<count-1;i++){
     const a=3*i,b=a+3;
     if(Math.min(points[a+2],points[b+2])>=.481+radius)continue;
@@ -67,6 +94,11 @@ export function keepFallsAboveTrampoline(points,count,radius){
       for(const t of [first,last]){
         const from=i===0?0:1-t,to=i===count-2?0:t;
         const delta=top+radius-points[a+2]*(1-t)-points[b+2]*t;
+        if(parabolic){
+          const weight=(1-t)*weightAt(i)+t*weightAt(i+1);
+          if(weight>1e-6)lift=Math.max(lift,delta/weight);
+          continue;
+        }
         const weight=from*from+to*to;
         if(delta>0&&weight>1e-6){
           points[a+2]+=from*delta/weight;
@@ -75,6 +107,7 @@ export function keepFallsAboveTrampoline(points,count,radius){
       }
     }
   }
+  if(lift>0)for(let i=1;i<count-1;i++)points[3*i+2]+=lift*weightAt(i);
 }
 
 export function hobieTrampoline(T){

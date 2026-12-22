@@ -62,11 +62,19 @@ export async function loadTrainingRig(T,id){
     }};
   }
   if(id==='motorboat'){
-    const {cabinCruiser}=await import('./motorboat.mjs'),boat=cabinCruiser(T);
+    const {cabinCruiser,preloadSundancer}=await import('./motorboat.mjs');
+    await preloadSundancer();
+    const boat=cabinCruiser(T);
     boat.setElectricalPower(false);
-    const helm=boat.group.getObjectByName('Steering rudder');
-    const screw=boat.group.getObjectByName('Bronze propeller');
-    return {group:boat.group,pose:([rudder,phase])=>{helm.rotation.z=rudder;screw.rotation.x=phase;},dispose:boat.dispose};
+    const rotors=['Port','Starboard'].map(side=>boat.group.getObjectByName(side+' propeller disk'));
+    return {group:boat.group,pose:([rudder,phase])=>{
+      boat.setHelmControls(0,rudder);
+      for(const disk of rotors){
+        disk.parent.rotation.z=rudder;
+        disk.children[0].rotation.x=phase;
+        disk.children[1].rotation.x=-phase;
+      }
+    },dispose:boat.dispose};
   }
   if(id==='whaler'){
     const {loadVehicleShell,vehicleShell}=await import('./vehicle-assets.mjs');

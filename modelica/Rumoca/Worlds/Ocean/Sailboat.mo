@@ -1,6 +1,7 @@
 within Rumoca.Worlds.Ocean;
 model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-water sampling, bow wave, wildlife contact and race tactics"
   extends Rumoca.Marine.Sailing.Sailboat(seaClockOffset=world.seaClockOffset,
+    obstacles=world.obstacles,
     catamaran=hobie,
     hobie16=hobie,
     mass=if hobie then 205 else 64,
@@ -57,6 +58,7 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
   Real fleetTraffic[10,9],penaltyTarget[2],tacticalUpwind;
   Real clearingPenalty,penaltyTurning;
   discrete Real animalWrench[6](each start=0,each fixed=true);
+  discrete output Real bowProfile[4,25,4](each start=0,each fixed=true);
   discrete output Real bowSources[14,6](each start=0,each fixed=true) "Bound near-hull flow from immersed cross sections";
   discrete output Real bowSpeed[2](each start=0,each fixed=true) "Water-relative boat velocity in the moving frame";
   discrete output Real bowFrame[4](each start=0,each fixed=true) "East, north, cosine and sine of heading, or zeros when disabled";
@@ -122,8 +124,15 @@ equation
     bowSpeed=if omitWake<.5 then
       {bowFrame[3]*(ve-world.waves.currentEast)+bowFrame[4]*(vn-world.waves.currentNorth),
        bowFrame[3]*(vn-world.waves.currentNorth)-bowFrame[4]*(ve-world.waves.currentEast)} else zeros(2);
-    bowSources=if omitWake<.5 then Rumoca.Marine.Environment.BowWavePatch.hullSources(
-      bowSpeed,Rumoca.Marine.Environment.BowWavePatch.localStrips(world.waves.sourceStrips,bowFrame),stationX,beamHalf,separatedStern=hobie) else zeros(14,6);
+    if hobie then
+      (bowSources,bowProfile)=Rumoca.Systems.Sailboat.Hobie16.BowWave(bowSpeed,
+        Rumoca.Marine.Environment.BowWavePatch.localStrips(world.waves.sourceStrips,bowFrame),
+        stationX,beamHalf,-bowFrame[4]*(windEast-ve)+bowFrame[3]*(windNorth-vn));
+    else
+      bowSources=if omitWake<.5 then Rumoca.Marine.Environment.BowWavePatch.hullSources(
+        bowSpeed,Rumoca.Marine.Environment.BowWavePatch.localStrips(world.waves.sourceStrips,bowFrame),stationX,beamHalf) else zeros(14,6);
+      bowProfile=zeros(4,25,4);
+    end if;
     for hull in 1:2 loop
       for panel in 1:6 loop
         surfaceSections[hull,panel]=swimmerWater[(hull-1)*6+panel]+world.waves.sectionHeight[hull,panel]+world.boatWater.tide+

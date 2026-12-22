@@ -20,6 +20,7 @@ model BreakwaterEncounter "Cruiser encounter, sampled swimmer dynamics and conta
   input Real boat[6] "Position and ZYX roll, pitch and yaw";
   input Real vesselVelocity[3],angularVelocity[3] "ENU velocities at hull frame origin";
   input Real vesselMass;
+  input Real rimSurface[2,3] "Exterior water relative to hull origin at aft, middle and forward rims";
   input Real panelSurface[6] "Instantaneous exterior water levels at the damage panels";
   input Real targets[targetCount,7] "Stable ID, type (1 surface vessel, 2 swimmer, 3 gull/drone, 4 sub), ENU position, contact radius, mass";
   discrete output Real shark[10](each start=0,each fixed=true)
@@ -40,9 +41,12 @@ model BreakwaterEncounter "Cruiser encounter, sampled swimmer dynamics and conta
 protected
   discrete Real memory[8](each start=0,each fixed=true)
     "Start time, retreat deadline, panel, contact deadline, east/north/up impulse, bite deadline";
-  Real R[3,3],openingDepth[6],deckOvertop[6],cabinOvertop[6],interiorHead[6],head[6],jetFlow[6],opening[6],floodMassArm[3],gravityArm[3,3];
-  Real pumpFlow,totalWater;
-  Real dz,offset[3],portRange,starboardRange,oscillation,cockpitHead;
+  Real R[3,3],openingDepth[6],interiorHead[6],head[6],jetFlow[6],opening[6],floodMassArm[3],gravityArm[3,3];
+  Rumoca.Marine.Powerboats.CruiserDownflooding deck(outside=rimSurface,up=R[3,:],
+    cabinRoom={floodCapacity[3]-waterVolume[3],floodCapacity[6]-waterVolume[6]},
+    cabinLevel={soleZ+waterVolume[3]/floodedArea[3],soleZ+waterVolume[6]/floodedArea[6]});
+  Real pumpFlow,totalWater,belowDeck,pump[6],cabinFlow[6],zoneWater[3],zonePump[3];
+  Real dz,offset[3],portRange,starboardRange,oscillation;
   function hullRotation
     input Real roll,pitch,yaw;
     output Real R[3,3];
@@ -254,10 +258,16 @@ equation
       (if boat[3]<tide-1.10 and waterMass>2100 then 2 else 0),sharkLength,sharkMass,firstPass,openingWork,targets,pre(shark),pre(memory),pre(impact),pre(integrity),pre(victimHealth),
       hullVertices,cabinVertices,hullFaces,cabinFaces);
   end when;
-  // The cockpit is open across the centreline. Water spilling over the low
-  // gunwale reaches both sides through the open floor and damaged partitions.
-  cockpitHead=max(0,.5*(panelSurface[2]+panelSurface[5])-boat[3]-
-    R[3,:]*{-1.35,0,.47}+.90*abs(R[3,2])-.055);
+  // Switch-controlled nameplate US gal/h converted to m3/s. Taper
+  // over the last ten litres to avoid overdrawing a shallow pickup.
+  for j in 1:3 loop
+    zoneWater[j]=max(0,waterVolume[j])+max(0,waterVolume[j+3]);
+    zonePump[j]=if bilgePump>.5 then .003785411784/3600*(if j==1 then 3400 else 1100)*
+      noEvent(min(1,zoneWater[j]/.01)) else 0;
+  end for;
+  // The two forward zones share the midship high-water pickup.
+  pumpFlow=zonePump[1]+max(zonePump[2],zonePump[3]);
+  cabinFlow={0,0,deck.intoCabin[1],0,0,deck.intoCabin[2]};
   for i in 1:6 loop
     bodyPoints[i,:]={panelX[i],panelY[i],holeZ};
     openingDepth[i]=panelSurface[i]-boat[3]-R[3,:]*bodyPoints[i,:];
@@ -265,39 +275,29 @@ equation
       .012+.28*((91-integrity[i])/91)^2;
     interiorHead[i]=max(0,soleZ+waterVolume[i]/floodedArea[i]-holeZ);
     head[i]=max(0,openingDepth[i])-interiorHead[i];
-    // A flooded opening equalizes both hydrostatic heads. Deck downflooding
-    // becomes possible once the damaged panel's upper edge is under water.
-    // At large list the open cockpit can downflood over the deck edge.
-    // It provides a second path into the damaged hull, including unbreached bays.
-    deckOvertop[i]=if noEvent(hullHealth<70 or sinkState>1.5) then
-      max(.55*cockpitHead,panelSurface[i]-boat[3]-R[3,:]*{-1.35,panelY[i],.47}-.055) else 0;
-    // Once the companionway submerges, water reaches both forward bays as
-    // the remaining air vents. Their water mass then includes the cabin.
-    cabinOvertop[i]=if mod(i,3)==0 and noEvent(sinkState>1.5) then
-      max(0,panelSurface[i]-boat[3]-R[3,:]*{1.24,0,.92}) else 0;
+    pump[i]=max(0,waterVolume[i])*(if mod(i,3)==1 then zonePump[1]/max(1e-8,zoneWater[1])
+      else (pumpFlow-zonePump[1])/max(1e-8,zoneWater[2]+zoneWater[3]));
     jetFlow[i]=(opening[i]+(if noEvent(openingDepth[i]>1.20 and integrity[i]<98) then .12 else 0))*
       (if noEvent(head[i]>=0) then .62*sqrt(2*g*head[i])*max(0,min(1,(floodCapacity[i]-waterVolume[i])/.025))
-       else -.62*sqrt(-2*g*head[i])*max(0,min(1,waterVolume[i]/.025)))+
-       (.48*deckOvertop[i]*sqrt(2*g*deckOvertop[i])+.075*sqrt(2*g*cabinOvertop[i]))*
-       max(0,min(1,(floodCapacity[i]-waterVolume[i])/.025));
-    der(waterVolume[i])=jetFlow[i]-pumpFlow*max(0,waterVolume[i])/max(1e-8,totalWater);
+       else -.62*sqrt(-2*g*head[i])*max(0,min(1,waterVolume[i]/.025)));
+    der(waterVolume[i])=jetFlow[i]+cabinFlow[i]-pump[i];
     flooding[i,:]={waterVolume[i],der(waterVolume[i]),opening[i],soleZ+waterVolume[i]/floodedArea[i],openingDepth[i]};
   end for;
   hullHealth=sum(integrity)/6;
-  totalWater=sum(waterVolume);
-  pumpFlow=noEvent(if bilgePump>.5 then .0012*max(0,min(1,totalWater/.006)) else 0);
-  bilgeState=1000*{totalWater,sum(max(0,jetFlow[i]) for i in 1:6),pumpFlow,
-    sum(max(0,-jetFlow[i]) for i in 1:6)};
+  belowDeck=sum(waterVolume);
+  totalWater=belowDeck+deck.bow+deck.cockpit;
+  bilgeState=1000*{totalWater,deck.boarded+sum(max(0,jetFlow[i]) for i in 1:6),pumpFlow,
+    deck.overboard+sum(max(0,-jetFlow[i]) for i in 1:6)};
   waterMass=rho*totalWater;
-  sinkState=noEvent(if boat[3]<tide-1.10 and waterMass>2100 then 2 elseif sum(opening)>0 then 1 else 0);
+  sinkState=noEvent(if boat[3]<tide-1.10 and waterMass>2100 then 2 elseif sum(opening)>0 or belowDeck>.005 then 1 else 0);
   collisionForce=if noEvent(shark[1]>0 and time<memory[4]) then memory[5:7]/.125 else zeros(3);
   collisionMoment=cross({impact[7],impact[8],impact[6]-boat[3]},collisionForce);
   // Rotate the floodwater's centre of mass into level heading axes before
   // applying its weight. The restoring moment changes sign after rollover.
   gravityArm=hullRotation(boat[4],boat[5],0);
-  floodMassArm=gravityArm*{sum({waterVolume[i]*panelX[i] for i in 1:6}),
+  floodMassArm=gravityArm*{sum({waterVolume[i]*panelX[i] for i in 1:6})+3.5*deck.bow-1.35*deck.cockpit,
     sum({waterVolume[i]*.57*panelY[i] for i in 1:6}),
-    sum({waterVolume[i]*(soleZ+.5*waterVolume[i]/floodedArea[i]) for i in 1:6})};
+    sum({waterVolume[i]*(soleZ+.5*waterVolume[i]/floodedArea[i]) for i in 1:6})+1.02*deck.bow+.55*deck.cockpit};
   rollMoment=-rho*g*floodMassArm[2];
   pitchMoment=rho*g*floodMassArm[1];
   // Reduced-order pressure head from the displaced swimmer. The wave signal

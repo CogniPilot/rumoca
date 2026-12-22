@@ -109,6 +109,8 @@ CityCurbTurn
 BodyContactTests
 MeshContactTests
 MarinePhysicsTests
+HullWindageTests
+CruiserDownfloodingTests
 SailingTacticsTests
 SailVortexLatticeTests
 UnsteadyVortexLatticeTests
