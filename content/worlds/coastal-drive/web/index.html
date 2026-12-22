@@ -13,7 +13,8 @@
   h1{font:600 25px Georgia,serif;margin:0 0 5px}
   p{margin:.4em 0;color:#cbd1d9}
   output{display:block;font-variant-numeric:tabular-nums}
-  button{font:inherit;color:inherit;background:#394752;border:1px solid #838a91;padding:5px 10px;border-radius:5px;cursor:pointer}
+  button,.switch-world{font:inherit;color:inherit;background:#394752;border:1px solid #838a91;padding:5px 10px;border-radius:5px;cursor:pointer}
+  .switch-world{display:inline-block;text-decoration:none}
   #route{right:18px;bottom:18px;padding:8px}
   #route canvas{width:146px;height:224px;display:block}
   @media(max-width:560px){#route{right:8px;bottom:8px}#route canvas{width:105px;height:158px}section{left:8px;top:8px}}
@@ -24,6 +25,8 @@
   <output id="drive-state" aria-live="off">Loading downtown…</output>
   <p>W accelerate · S brake · A/D steer · R reverse</p>
   <button id="reset" type="button">Reset drive</button>
+  <button id="beach-view" type="button">View the surf</button>
+  <a class="switch-world" href="../index.html?menu=1&amp;choose=coastal-drive">Change world or entity</a>
 </section>
 <aside id="route"><canvas id="map" width="180" height="275" aria-label="Route map"></canvas></aside>
 <script type="module" src="./drive.mjs"></script>

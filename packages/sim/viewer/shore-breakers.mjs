@@ -1,44 +1,9 @@
 import {spillingWhitecaps} from './spilling-whitecaps.mjs';
 import {fitSwash,washVertex,washFragment} from './beach-swash.mjs';
 import {rockSurf} from './rock-surf.mjs';
-import {motion} from './shore-motion.mjs';
+import {motionDimensions, motionTexture, stations} from './breaker-motion.mjs';
 
-// Interpolate the Blender control strip once. Adjacent texels store the
-// displacement and the unit tangent through the returning face of the curl.
-const stations=motion[0].length-1;
-const samples=stations*4+1;
-function crossSection(row,t){
-  const i=Math.floor(t),u=t-i;
-  return [0,1].map(axis=>{
-    const at=j=>row[Math.max(0,Math.min(stations,j))][axis];
-    const a=at(i-1),b=at(i),c=at(i+1),d=at(i+2);
-    return b+.5*u*(c-a+u*(2*a-5*b+4*c-d+u*(3*(b-c)+d-a)));
-  });
-}
-
-function motionTexture(T){
-  const data=new Uint16Array(samples*motion.length*4);
-  for(const [j,row] of motion.entries()){
-    // Extend the jet only while the tip projects past the returning face.
-    // Form the tangents afterwards so the light turns with the overhang.
-    const overhang=Math.max(0,row[8][0]-row[12][0]);
-    const points=Array.from({length:samples},(_,i)=>{
-      const [x,z]=crossSection(row,i/4);
-      const jet=Math.max(0,1-((i/(samples-1)-.49)/.235)**2)**2;
-      const thickness=jet*overhang*Math.sin((.52-i/(samples-1))*16);
-      return [x+.61*overhang*jet,z+.11*thickness];
-    });
-    for(const [i,[x,z]] of points.entries()){
-      const [a,b]=points[Math.max(0,i-1)],[c,d]=points[Math.min(samples-1,i+1)];
-      const length=Math.max(.0001,Math.hypot(c-a,d-b));
-      data.set([x,z,(c-a)/length,(d-b)/length].map(T.DataUtils.toHalfFloat),4*(j*samples+i));
-    }
-  }
-  const map=new T.DataTexture(data,samples,motion.length,T.RGBAFormat,T.HalfFloatType);
-  map.magFilter=map.minFilter=T.LinearFilter;
-  map.needsUpdate=true;
-  return map;
-}
+const [samples, frames] = motionDimensions;
 
 // Find the first depth-limited breaking line from the island centre.
 // Stop at the inner beach before a ray can reach the opposite headland.
@@ -137,7 +102,7 @@ const vertex=`
     float age=fract(position.y+2.25*progress);
     u=.46+.08*position.z;
     #endif
-    vec2 texel=vec2(1./${samples}.,1./${motion.length}.);
+    vec2 texel=vec2(1./${samples}.,1./${frames}.);
     vec4 pose=texture2D(breakerMotion,mix(.5*texel,1.-.5*texel,vec2(u,frame)));
     float lip=smoothstep(.18,.38,u)*(1.-smoothstep(.58,.76,u));
     float x=pose.x;

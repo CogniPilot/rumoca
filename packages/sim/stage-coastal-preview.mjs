@@ -2,8 +2,9 @@ import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Asset} from '../../modelica/Rumoca/Systems/Actors/Resources/Source/gltf-source.mjs';
-import {BoxGeometry,BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,ConeGeometry,CylinderGeometry,Vector3} from './viewer/vendor/three.module.mjs';
+import {BoxGeometry,BufferAttribute,BufferGeometry,CatmullRomCurve3,Color,ConeGeometry,Vector3} from './viewer/vendor/three.module.mjs';
 import {shoreEast,terrainHeight} from '../../content/worlds/coastal-drive/web/terrain.mjs';
+import {palmGeometry} from '../../content/worlds/coastal-drive/palms.mjs';
 
 const [runtime,output]=process.argv.slice(2);
 if (!runtime || !output) throw Error('Usage: node stage-coastal-preview.mjs RUNTIME OUTPUT');
@@ -32,7 +33,8 @@ function writeScene(name,file,batches) {
   for (const batch of batches) {
     if (!batch.positions.length) continue;
     const {positions,normals,colors,indices}=batch;
-    const material=asset.doc.materials.push({name,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.94}})-1;
+    const material=asset.doc.materials.push({name:batch.name??name,doubleSided:batch.doubleSided,
+      pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.94}})-1;
     const geometry={attributes:{POSITION:asset.add(positions,'VEC3',5126,true),
       NORMAL:asset.add(normals,'VEC3'),COLOR_0:asset.add(colors,'VEC3')},
     indices:asset.add(indices,'SCALAR',positions.length>65535?5125:5123),material};
@@ -47,6 +49,11 @@ class Batch {
   normals=[];
   colors=[];
   indices=[];
+
+  constructor(name, doubleSided=false) {
+    this.name=name;
+    this.doubleSided=doubleSided;
+  }
 
   append(geometry,rgb) {
     const {position,normal}=geometry.attributes,first=this.positions.length;
@@ -141,14 +148,13 @@ function terrainTile(tile,near) {
     const i=row*(pieces+1)+col;
     if(row && col) indices.push(i,i-pieces-1,i-1,i-1,i-pieces-1,i-pieces-2);
   }
-  const land=new Batch();
+  const land=new Batch('Coastal ground');
   land.surface(positions,colors,indices);
   return land;
 }
 
 const wallColors=[0xc9b798,0xa6a29b,0xd2bdae,0x959ba4].map(color);
 const roof=color(0x614c50), glass=color(0x535767), litGlass=color(0xf0b875);
-const bark=color(0x735340),leaves=color(0x475f38);
 function box(batch,x,y,z,w,h,d,rgb) {
   batch.append(new BoxGeometry(w,h,d).translate(x,y,z),rgb);
 }
@@ -170,7 +176,7 @@ function skyline(tile,near) {
 }
 
 function homesAndPalms(tile,near) {
-  const batch=new Batch();
+  const batch=new Batch(),foliage=new Batch('Palm fronds',true);
   for(let x=Math.ceil(tile.minX/17)*17;x<tile.maxX;x+=17) for(let z=Math.ceil(tile.minZ/19)*19;z<tile.maxZ;z+=19) {
     const random=unit(x,z),north=-z,shore=shoreEast(layout,north);
     if(x<-94 && x>-234 && z<-478 && z>-756 && random>.30 &&
@@ -181,17 +187,10 @@ function homesAndPalms(tile,near) {
       if(near) for(const side of [-1,1])box(batch,x+side*w*.26,y+1.6,z+d/2+.017,1.6,1.25,.035,glass);
     }
     if(x>shore-31 && x<shore-11 && north>640 && random>.40) {
-      const y=roadbed(x,z),h=3.7+3.8*random;
-      batch.append(new CylinderGeometry(.10,.24,h,near?8:5).translate(x,y+h/2,z),bark);
-      const count=near?8:5;
-      for(let i=0;i<count;i++) {
-        const a=i*Math.PI*2/count;
-        batch.append(new ConeGeometry(.26,2.2,3).rotateZ(-1.26).rotateY(a)
-          .translate(x+Math.cos(a)*.8,y+h+.15,z-Math.sin(a)*.8),leaves);
-      }
+      palmGeometry(batch,foliage,{x,y:roadbed(x,z),z,height:4.3+3.9*random,variant:random},near);
     }
   }
-  return batch;
+  return [batch,foliage];
 }
 
 const tiles=[];
@@ -201,7 +200,7 @@ for(let col=tileBounds[0];col<=tileBounds[1];col++) for(let row=tileBounds[2];ro
   if(col===0 && row===0)tile.detail='City.glb';
   for(const level of ['far','near']) {
     const near=level==='near';
-    writeScene('Coastal tile '+id,join(out,tile[level]),[terrainTile(tile,near),skyline(tile,near),homesAndPalms(tile,near)]);
+    writeScene('Coastal tile '+id,join(out,tile[level]),[terrainTile(tile,near),skyline(tile,near),...homesAndPalms(tile,near)]);
   }
   tiles.push(tile);
 }
@@ -212,7 +211,8 @@ await cp(runtime,join(out,'runtime'),{recursive:true});
 const viewer=join(here,'viewer');
 await cp(join(pack,'web'),out,{recursive:true});
 await mkdir(join(out,'vendor'),{recursive:true});
-for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-session.mjs','vendor/three.module.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
+for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-session.mjs','breaker-motion.mjs','shore-motion.mjs',
+  'shore-cycle.mjs','vendor/three.module.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
   await cp(join(viewer,name),join(out,name));
 }
 for(const name of ['city-interiors.mjs','city-tree-wind.mjs']) {

@@ -1,5 +1,7 @@
 import * as T from './vendor/three.module.mjs';
 import {terrainHeight} from './terrain.mjs';
+import {coastalSurf} from './coastal-surf.mjs';
+import {skyColorGLSL} from './coastal-surf-shaders.mjs';
 
 function sky(scene) {
   const material=new T.ShaderMaterial({
@@ -10,14 +12,10 @@ function sky(scene) {
       vec4 clip=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
       gl_Position=clip.xyww;
     }`,
-    fragmentShader:`varying vec3 ray;
+    fragmentShader:skyColorGLSL+`varying vec3 ray;
     void main(){
-      vec3 d=normalize(ray);
-      float up=smoothstep(-.04,.62,d.y);
-      float sunset=pow(max(0.,dot(d,normalize(vec3(.57,.12,-.81)))),5.);
-      vec3 horizon=mix(vec3(.64,.43,.55),vec3(.96,.59,.37),sunset);
-      vec3 col=mix(horizon,vec3(.22,.25,.53),up);
-      gl_FragColor=vec4(col,1.);
+      gl_FragColor=vec4(coastalSky(normalize(ray)),1.);
+      #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`
   });
@@ -25,31 +23,6 @@ function sky(scene) {
   sphere.frustumCulled=false;
   sphere.renderOrder=-10;
   scene.add(sphere);
-}
-
-function water(scene,level) {
-  const time={value:0};
-  const material=new T.ShaderMaterial({
-    uniforms:{time},
-    vertexShader:`varying vec2 worldXZ;
-    void main(){
-      worldXZ=(modelMatrix*vec4(position,1.)).xz;
-      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-    }`,
-    fragmentShader:`uniform float time; varying vec2 worldXZ;
-    void main(){
-      float swell=sin(worldXZ.x*.33-worldXZ.y*.16+time*.95);
-      float ripple=sin(worldXZ.x*.78+worldXZ.y*.37-time*1.4);
-      vec3 col=mix(vec3(.066,.19,.25),vec3(.21,.37,.43),.49+.2*swell+.08*ripple);
-      gl_FragColor=vec4(col,1.);
-      #include <colorspace_fragment>
-    }`
-  });
-  const mesh=new T.Mesh(new T.PlaneGeometry(720,2370),material);
-  mesh.rotation.x=-Math.PI/2;
-  mesh.position.set(467,level,-832);
-  scene.add(mesh);
-  return time;
 }
 
 function roadSign(scene,layout,{x,z,heading,label,detail}) {
@@ -85,14 +58,14 @@ function roadSign(scene,layout,{x,z,heading,label,detail}) {
   scene.add(group);
 }
 
-export function coastalScenery(scene,{layout,signs}) {
+export function coastalScenery(scene,{layout,signs,tiles}) {
   sky(scene);
   scene.add(new T.HemisphereLight(0xcac7ff,0xb0858a,1.5));
   const sun=new T.DirectionalLight(0xffba89,2.25);
   sun.position.set(160,64,-230);
   scene.add(sun);
   for(const sign of signs)roadSign(scene,layout,sign);
-  return water(scene,layout.seaLevel);
+  return coastalSurf(scene,layout,tiles);
 }
 
 export function coastalVehicle(scene) {

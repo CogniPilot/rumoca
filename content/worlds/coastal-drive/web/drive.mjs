@@ -4,9 +4,10 @@ import {loadFmuIndex,openFmuSession} from './fmu-session.mjs';
 import {cityInteriors} from './city-interiors.mjs';
 import {cityTreeWind} from './city-tree-wind.mjs';
 import {streamTiles} from './world-tile-streaming.mjs';
-import {terrainHeight} from './terrain.mjs';
+import {shoreEast,terrainHeight} from './terrain.mjs';
 import {coastalScenery,coastalVehicle,drawRoute} from './scenery.mjs';
 import {launchAssets} from './asset-pack-catalog.mjs';
+import {coastalGround} from './coastal-ground.mjs';
 
 const canvas=document.querySelector('#scene'),readout=document.querySelector('#drive-state');
 const renderer=new T.WebGLRenderer({canvas,antialias:true});
@@ -87,12 +88,15 @@ async function start() {
     ...wheelCoords,...coords('wheelSteer',2),...coords('wheelSpin',4)]));
   const steer=controls(),vehicle=coastalVehicle(scene);
   scene.add(roads);
-  const timeUniform=coastalScenery(scene,map);
+  const surf=coastalScenery(scene,map);
   let wind;
   const tiles=streamTiles(map.tiles,{
     async load(tile,level,signal) {
       const terrain=await fetchScene(new URL(tile[level],assets.map),signal);
       try {
+        terrain.traverse(node=>{
+          if(node.isMesh&&node.material.name==='Coastal ground')coastalGround(node.material,map.layout);
+        });
         if(tile.detail&&level==='near'){
           const downtown=await fetchScene(new URL(tile.detail,assets.map),signal);
           cityInteriors(downtown);
@@ -112,21 +116,32 @@ async function start() {
   }
   resize();
   addEventListener('resize',resize);
-  addEventListener('pagehide',()=>{renderer.setAnimationLoop(null);tiles.close();sim.free();renderer.dispose();},{once:true});
+  addEventListener('pagehide',()=>{renderer.setAnimationLoop(null);tiles.close();surf.dispose();sim.free();renderer.dispose();},{once:true});
   document.querySelector('#reset').onclick=()=>location.reload();
   const nav=drawRoute(document.querySelector('#map'),map.paths);
   const forward=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3();
   let previous=performance.now(),accumulator=0,ticks=0,lastStatus='';
+  const beach=document.querySelector('#beach-view');
+  const beachNorth=1432,beachEast=shoreEast(map.layout,beachNorth);
+  let viewingSurf=new URL(location.href).searchParams.get('view')==='beach';
+  function showMode(){
+    beach.textContent=viewingSurf?'Return to the drive':'View the surf';
+    beach.setAttribute('aria-pressed',String(viewingSurf));
+    ticks=0;
+  }
+  beach.onclick=()=>{viewingSurf=!viewingSurf;showMode();};
+  showMode();
   const step=.02;
   renderer.setAnimationLoop(now=>{
     if(ticks===0||ticks%6===0) {
       const [east,north,,heading,,,speed]=sim.read_bound(output);
       const ahead=Math.min(240,Math.max(70,Math.abs(speed)*5));
-      tiles.update(east,-north,east+Math.sin(heading)*ahead,-north-Math.cos(heading)*ahead);
+      if(viewingSurf)tiles.update(beachEast,-beachNorth,beachEast+45,-beachNorth-60);
+      else tiles.update(east,-north,east+Math.sin(heading)*ahead,-north-Math.cos(heading)*ahead);
     }
     const ready=tiles.stats().near>0,dt=Math.min(.075,(now-previous)/1000);
     previous=now;
-    if(ready)accumulator+=dt;
+    if(ready&&!viewingSurf)accumulator+=dt;
     while(accumulator>=step){steer(inputs);sim.write_bound(input,inputs);sim.step(step);accumulator-=step;}
     const values=sim.read_bound(output);
     const [east,north,height,heading,,,speed]=values;
@@ -137,15 +152,20 @@ async function start() {
     camera.position.lerp(eye,ticks===0?1:Math.min(1,dt*7));
     look.copy(vehicle.body.position).addScaledVector(forward,12);
     look.y+=1.25;
+    if(viewingSurf){
+      eye.set(beachEast-1,map.layout.seaLevel+2.95,-beachNorth+9);
+      look.set(beachEast+28,map.layout.seaLevel+.08,-beachNorth-35);
+      camera.position.copy(eye);
+    }
     camera.lookAt(look);
-    timeUniform.value=now/1000;
+    surf.update(camera,now/1000);
     wind?.(now/1000);
     renderer.render(scene,camera);
     if(ticks%10===0){
       nav(east,-north,heading);
       const place=north<85?'Downtown':east<-75?'Pine Ridge':north<740?'Coast Highway':'South Beach';
       const {near,far,loading}=tiles.stats();
-      const status=ready?place+' · '+Math.round(Math.abs(speed)*3.6)+' km/h · '+near+'/'+far+' tiles'+(loading?' · Loading…':'')
+      const status=viewingSurf?'South Beach':ready?place+' · '+Math.round(Math.abs(speed)*3.6)+' km/h · '+near+'/'+far+' tiles'+(loading?' · Loading…':'')
         :'Loading downtown…';
       if(status!==lastStatus){readout.textContent=status;lastStatus=status;}
     }
