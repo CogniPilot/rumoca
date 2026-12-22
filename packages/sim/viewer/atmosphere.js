@@ -12,7 +12,7 @@ const oceanHeightGLSL=`
  // The descending face along the wind is sheltered. Crosswind swells
  // leave the short waves exposed on both faces.
  float harborGain(vec2 p){
-   return .32+.68*smoothstep(.45,1.1,length((p-vec2(41.,19.))/vec2(17.,13.)));
+   return .32+.68*smoothstep(.45,1.1,length((p-vec2(46.,17.))/vec2(27.,16.)));
  }
  float swellExposure(vec2 p,vec2 windDirection){
    float phase=swell.y+dot(p-swellCenter,swell.zw);
@@ -1659,7 +1659,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      }
      h+=(packed-32768)/8192;
    }
-   const f=Math.max(0,Math.min(1,(Math.hypot((east-41)/17,(north-19)/13)-.45)/.65));
+   const f=Math.max(0,Math.min(1,(Math.hypot((east-46)/27,(north-17)/16)-.45)/.65));
    h=U.tide.value+(.32+.68*f*f*(3-2*f))*(h-U.tide.value);
    if(optical)h+=swimmerWater.elevation(east,north);
    return h;

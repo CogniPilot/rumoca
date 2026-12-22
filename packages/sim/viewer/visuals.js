@@ -661,8 +661,8 @@ const shorePlacements={
 // Only the full boulders participate in hull and diver contact.
 function beachRubble(T,rocks,terrain){
  const patches=[...Object.values(shorePlacements),[-40,-33],[-44,-31],[-50,-27],[18,-33],[26,30]];
- const ridges=[[-33,-34],[-35,-31],[-30,-36],[-21,-47],[-18,-50],[-14,-51],[-8,-51],
-    [-5,-48],[0,-46],[2,-42],[3,-38],[4,-34],[-9,-43],[-12,-44],[-18,-44],[-9,-38]];
+ const ridges=[[-37,-31],[-36,-28],[-35,-25],[-34,-22],[1,-51],[5,-52],[10,-51],
+    [14,-48],[16,-45],[18,-41],[15,-37],[12,-33],[10,-45],[7,-48],[3,-48]];
  const stones=new T.InstancedMesh(rocks.geometry,rocks.material,(patches.length+ridges.length)*19);
  stones.name='Beach pebbles and reef rubble';
  let seed=311,k=0;
@@ -712,7 +712,7 @@ function graniteShore(T,land,terrain){
     sets.push(mesh);land.add(mesh);
   }
   for(let j=0;j<23000;j++){
-    const x=-49+rand()*89,y=-53+rand()*88;
+    const x=-50+rand()*90,y=-57+rand()*92;
     if(x>25&&Math.abs(y)<13+rand()*4)continue;
     const h=terrain(x,y),cape=y< -28&&x> -38;
     if(h< -1.58||h>(cape?2.68:1.56))continue;

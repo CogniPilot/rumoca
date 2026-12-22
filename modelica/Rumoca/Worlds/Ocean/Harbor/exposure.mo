@@ -4,5 +4,5 @@ function exposure "Approximate incident wave transmission inside the southern co
   output Real gain;
 algorithm
   gain:=.32+.68*Rumoca.Marine.Sailing.Shore.smoothStep(
-    (sqrt(((east-41)/17)^2+((north-19)/13)^2)-.45)/.65);
+    (sqrt(((east-46)/27)^2+((north-17)/16)^2)-.45)/.65);
 end exposure;

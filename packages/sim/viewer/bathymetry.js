@@ -45,15 +45,15 @@ harborBed.shelf={
     const apron=-13.7*(t+.04*Math.max(0,5-t)**2-Math.max(0,t-26)**2/12-1)/28;
     const beach=2.2*(1-Math.exp(.125*Math.min(0,d)));
     const sand=Math.max(dune,apron+beach);
-    if(y>=0||x>=30)return sand;
+    if(y>=0)return sand;
     function spur(ax,ay,bx,by,radius){
       const u=bx-ax,v=by-ay,t=Math.min(1,Math.max(0,((x-ax)*u+(y-ay)*v)/(u*u+v*v)));
       const d=Math.hypot(x-ax-u*t,y-ay-v*t);
       return Math.min(2.55,.76*(radius-d))+.28*Math.sin(.8*x-.4*y)+.19*Math.cos(.95*y+.3*x)
         -.3*Math.max(0,-y-59);
     }
-    return Math.max(sand,spur(-1,-24,-4,-43,6.1),spur(-4,-43,-11,-48,4.78),
-      spur(-11,-48,-18,-47,3.7),spur(-33,-25,-32,-34,4.35));
+    return Math.max(sand,spur(10,-24,15,-40,6.1),spur(15,-40,11,-49,4.78),
+      spur(11,-49,2,-51,3.7),spur(-34,-20,-37,-31,4.35));
   },
   plane(east,north){
     const {columns,rows,width,height,center}=this,dx=width/columns,dy=height/rows;

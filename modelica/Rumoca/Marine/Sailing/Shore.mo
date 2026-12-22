@@ -497,9 +497,9 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     d:=coast-max(0,1-max(0,coast)/18)*(.57*sin(.25*u+.17*v)+.41*cos(.29*v-.13*u));
     beach:=2.2*(1-exp(.125*min(0,d)));
     z:=max(dune,apronHeight(d)+beach);
-    if y<0 and x<30 then
-      z:=max(z,max({spur(x,y,-1,-24,-4,-43,6.1),spur(x,y,-4,-43,-11,-48,4.78),
-        spur(x,y,-11,-48,-18,-47,3.7),spur(x,y,-33,-25,-32,-34,4.35)}));
+    if y<0 then
+      z:=max(z,max({spur(x,y,10,-24,15,-40,6.1),spur(x,y,15,-40,11,-49,4.78),
+        spur(x,y,11,-49,2,-51,3.7),spur(x,y,-34,-20,-37,-31,4.35)}));
     end if;
   end terrain;
 

@@ -12,14 +12,13 @@ test('the surf follows the beach on both sides of the island as the tide moves',
   const [x, y] = shelf.center;
   shelf.plane(x, y);
   const gain = islandSurfGain(shelf);
-  const south = y - 30;
-  const beach = x + 14;
-  assert.ok(gain(beach, south, 0) > .99);
+  const eastBeach = x + 37.5;
+  assert.ok(gain(eastBeach, y, 0) > .99);
   assert.ok(gain(x, y + 32, 0) > .95);
   assert.ok(gain(x, y, 0) < .5);
-  assert.ok(gain(beach, south - 12, 0) < .5);
-  assert.equal(gain(beach, south - 65, 0), 0);
-  assert.ok(gain(beach, south + 2, .6) > gain(beach, south + 2, -.6));
+  assert.ok(gain(eastBeach + 15, y, 0) < .5);
+  assert.equal(gain(eastBeach + 65, y, 0), 0);
+  assert.ok(gain(eastBeach - 2, y, .6) > gain(eastBeach - 2, y, -.6));
   assert.equal(islandSurfGain()(x, y, 0), 0);
 });
 
@@ -93,8 +92,19 @@ test('race marks, course legs, finish lines and the jetty approach stay navigabl
       from = to;
     }
   }
+  // Survey a 20 m approach from open water, a 24 m turning circle south
+  // of the pontoon, and the water along its seaward boarding face.
+  for (let y = -18; y <= 5; y += .5) {
+    for (let x = 32; x <= 52; x += .5) check([x, y]);
+  }
+  for (let y = -12; y <= 12; y += .5) {
+    for (let x = -12; x <= 12; x += .5) {
+      if (x*x + y*y <= 144) check([43 + x, 5 + y]);
+    }
+  }
+  for (let x = 33; x <= 47; x += .5) check([x, 17]);
   for(let i=0;i<=50;i++)check([29+11*i/50,5+11*i/50]);
-  for(const [x,y] of [[28,22],[42,9],[51,10],[57,17],[60,27]])
+  for(const [x,y] of [[23,25],[62,5],[71,7],[75,16],[71,29]])
     assert.ok(shelf.plane(x,y).height>0,'exposed headland at '+[x,y]);
 });
 
