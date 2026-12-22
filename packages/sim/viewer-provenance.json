@@ -44,7 +44,10 @@
   "bathymetry.js": "extended the sand apron to match the Modelica terrain",
   "board/trampoline.mjs": "smooth clearance for slack mainsheet falls",
   "island-landscape.js": "coastal dune grass and clusters of broadleaf scrub",
-  "microduck-ground.mjs": "added the jetty to the walking surface",
+  "microduck-ground.mjs": "added the jetty, access ramp and stairs to the walking surface",
+  "microduck-physics.mjs": "bind local air velocity on supported plants",
+  "microduck-play.mjs": "send beach access geometry and sampled wind to the worker",
+  "microduck-worker.mjs": "resolve sampled wind in the active equipment frame",
   "sub-lamp.mjs": "depth-limited underwater sunlight scattering",
   "waterline.mjs": "shared short wave displacement and camera port clipping"
  },

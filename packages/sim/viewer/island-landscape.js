@@ -163,6 +163,7 @@ function islandScrub(T,land,boardwalk){
   const points=JSON.parse(survey.centerline);
   const [west,east,south,north]=survey.helipadSpurBounds;
   function overlapsDeck(x,y,radius){
+    if(survey.beachRamp?.patches.some(p=>x>=p.x0-radius&&x<=p.x1+radius&&y>=p.y0-radius&&y<=p.y1+radius))return true;
     if(Math.hypot(Math.max(west-x,0,x-east),Math.max(south-y,0,y-north))<=radius)return true;
     const clearance=survey.halfWidth+radius+.02; // Include the irregular plank ends.
     return points.some(([ax,ay],i)=>{

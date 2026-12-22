@@ -44,7 +44,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     input Real peerDeck[14] "Active, catamaran flag, then ENU deck state";
     input Real rotorWakeTraffic[4,12]=zeros(4,12),droneTraffic[4,14]=zeros(4,14);
     input Real vesselDecks[4,14]=zeros(4,14) "Nearby surface vessel deck pose and twist";
-    input Real islandStructures[256,13]=zeros(256,13),islandTrunks[40,7]=zeros(40,7);
+    input Real islandStructures[320,13]=zeros(320,13),islandTrunks[40,7]=zeros(40,7);
     Rumoca.Systems.Multirotor.Rdd2.Rdd2Survey drone(autoLand=autoLand,landingCue=landingCue,landingRange=landingRange,vesselDecks=vesselDecks,rotorWakeTraffic=rotorWakeTraffic,droneTraffic=droneTraffic,flightMode=flightMode,gpsDropout=0,sailDeckEnabled=peerDeck[1],isCatamaran=peerDeck[2],sailDeckState=peerDeck[3:14],
       islandStructures=islandStructures,islandTrunks=islandTrunks,
       deckEnabled=1,deckState=race.deckState,windENU=world.wind.droneWind,currentENU=world.boatWater.velocity,
@@ -310,7 +310,7 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     input Real stationUp=5 "Autonomous waypoint altitude in ENU metres";
     input Real droneStationHold=0 "Use the selected station instead of escorting the survey submarine";
     input Real autoLand=0,landingCue[6]=zeros(6),landingRange[2]=zeros(2);
-    input Real islandStructures[256,13]=zeros(256,13),islandTrunks[40,7]=zeros(40,7);
+    input Real islandStructures[320,13]=zeros(320,13),islandTrunks[40,7]=zeros(40,7);
     input Real peerCruisers[9,14](each start=0),peerLiftStates[9,2](each start=0);
     input Real mappedCurrent[4](each start=0) "Coverage and local mean ENU current at Piccard";
     input Real stationCurrent[6,4](each start=0) "Coverage and ENU mean velocity at six hull stations";

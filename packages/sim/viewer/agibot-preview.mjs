@@ -32,6 +32,14 @@ function stlGeometry(THREE, bytes) {
     .setAttribute('normal', new THREE.BufferAttribute(normals, 3));
 }
 
+export function walkingWind(site, heading, windAt) {
+  const c = Math.cos(heading), s = Math.sin(heading);
+  return (x, y) => {
+    const [e, n, up] = windAt(site[0] + c*x - s*y, site[1] + s*x + c*y);
+    return [c*e + s*n, -s*e + c*n, up];
+  };
+}
+
 export function supportPlanes(site, heading, heightAt, guards) {
   const sampleGuard = guards && guardSampler(guards), normal = [0, 0, 0];
   const c = Math.cos(heading), s = Math.sin(heading);
@@ -65,9 +73,9 @@ export function supportPlanes(site, heading, heightAt, guards) {
   };
 }
 
-function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion) {
+function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion, sampleWind) {
   let command = 'reset';
-  let support;
+  let support, wind;
   let simulationTime, paused = false;
 
   const controls = 'W/S walk · A/D turn · V camera';
@@ -89,6 +97,7 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion)
     try {
       const url = new URL('./agibot-preview/walk', import.meta.url);
       url.searchParams.set('command', action);
+      if (wind && action !== 'reset') wind.forEach((v, i) => url.searchParams.set('wind' + 'XYZ'[i], v));
       const response = await fetch(url, {method: 'POST', signal, body: action === 'reset' ? undefined : support});
       if (response.status === 503) {
         if (command === 'idle') command = action;
@@ -104,6 +113,7 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion)
         const bodyCenters = Array.isArray(bodyContactCenters) && bodyContactCenters.length <= 37 * 3 &&
           bodyContactCenters.length % 3 === 0 && bodyContactCenters.every(Number.isFinite) ? bodyContactCenters : [];
         support = sampleSupport(soleCenters, positions, bodyCenters);
+        wind = sampleWind?.(positions[0], positions[1]);
       }
       for (let index = 0; index < bodies.length; index++) {
         const r = index * 9, p = index * 3, out = index * 7;
@@ -138,7 +148,7 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion)
   };
 }
 
-export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, guards, report} = {}) {
+export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, guards, windAt, report} = {}) {
   const [manifest, trajectory, presentation] = await Promise.all([
     readAsset('./agibot-preview/scene.json', signal).then(response => response.json()).then(validateScene),
     walking ? null : readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
@@ -202,7 +212,8 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
       if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
     });
     const servoMotion = agibotServoMotion(THREE, bodies, presentation.audio);
-    const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt, guards), servoMotion);
+    const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt, guards), servoMotion,
+      windAt && walkingWind(site, heading, windAt));
     return {...controller, ...components, group, eye, audio: servoMotion.audio,
       source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
   }

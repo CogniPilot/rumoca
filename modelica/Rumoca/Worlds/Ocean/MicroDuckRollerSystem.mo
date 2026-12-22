@@ -4,6 +4,9 @@ model MicroDuckRollerSystem "Island MicroDuck on passive inline skates, with the
   import M = Rumoca.Systems.Humanoid.Microduck;
   input Real gripActive=0, gripTarget[3]=zeros(3), gripVelocity[3]=zeros(3);
   input Real waterHeight=-1000 "Free surface in plant coordinates";
+  input Real windENU[3]=zeros(3) "Local air velocity in plant axes [m/s]";
+  Real airEffort[6]=M.airLoad(windENU,plant.trunk.v_0,plant.bodyRotation[1,:,:],
+    plant.trunk.frame_a.R.w,immersedFraction);
   input Real waterVelocity[3]=zeros(3) "Local current in the plant frame";
   output Real gripForce[3] "Rope force on the beak in world axes";
   Real gripTorque[3], waterForce[3], waterTorque[3];
@@ -129,7 +132,8 @@ model MicroDuckRollerSystem "Island MicroDuck on passive inline skates, with the
     leftSoleContact(groundHeight=groundHeight[1], k=0, d=10.7, mu=1, v_eps=0.09),
     rightSoleContact(groundHeight=groundHeight[2], k=0, d=10.7, mu=1, v_eps=0.09),
     trunkContact(sphereCentres={{-.018,0,.015},{-.035,0,-.018}}, radiusValue=.022,
-      additionalForce=selfWrenches[1,1:3]+waterForce, additionalMoment=selfWrenches[1,4:6]+waterTorque, groundHeight=groundHeight[3], k=510, d=10.7, mu=1, v_eps=0.09),
+      additionalForce=selfWrenches[1,1:3]+waterForce+airEffort[1:3],
+      additionalMoment=selfWrenches[1,4:6]+waterTorque+plant.bodyRotation[1,:,:]*airEffort[4:6], groundHeight=groundHeight[3], k=510, d=10.7, mu=1, v_eps=0.09),
     leftHipYawLinkContact(groundHeight=groundHeight[4], k=510, d=10.7, mu=1, v_eps=0.09),
     leftHipRollLinkContact(groundHeight=groundHeight[5], k=510, d=10.7, mu=1, v_eps=0.09),
     leftUpperLegContact(additionalForce=selfWrenches[2,1:3], additionalMoment=selfWrenches[2,4:6], groundHeight=groundHeight[6], k=510, d=10.7, mu=1, v_eps=0.09),

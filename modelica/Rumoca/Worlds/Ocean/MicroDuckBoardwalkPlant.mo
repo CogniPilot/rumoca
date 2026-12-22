@@ -34,6 +34,7 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   input Real gripTarget[3] = zeros(3) "Rope grip point in plant ENU";
   input Real gripVelocity[3] = zeros(3) "Grip-point velocity in plant ENU";
   input Real waterHeight = -1000 "Local water surface elevation in plant ENU";
+  input Real windENU[3]=zeros(3) "Local air velocity in plant axes [m/s]";
   input Real waterVelocity[3] = zeros(3) "Local current in plant ENU";
 
 protected
@@ -72,7 +73,7 @@ protected
     input Real gripTarget[3];
     input Real gripVelocity[3];
     input Real waterHeight;
-    input Real waterVelocity[3];
+    input Real waterVelocity[3], windENU[3];
     input Real externalEffort[A.dofs];
     input Boolean useSparseInertia;
     input Rumoca.Collision.UnilateralSolver.Solve constraintSolver;
@@ -114,11 +115,8 @@ protected
       (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,damping) := A.motionSystem(
         rig, position, velocity, action, usePolicyPosition, policyPosition, gravity,
         smoothDryFriction = not useConstraintDryFriction, penaltyStops = not useConstraintJointLimits);
-      environment := zeros(A.dofs);
-      if gripActive > 0.5 or waterHeight - position[3] + 0.09 > 0 then
-        (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
-          velocity, gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, false);
-      end if;
+      (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
+        velocity, gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, false, windENU);
       if useSolidPlankContacts then
         (point,normal,gap,body,contactCount,complete) := Solid.contacts(
           solidDeck,solidRobot,bodyPosition,bodyRotation,origin,slots);
@@ -160,7 +158,7 @@ equation
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
       action, usePolicyPosition, policyPosition, gravity,
-      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort, useSparseInertia,
+      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, windENU, externalEffort, useSparseInertia,
       function solveConstraints(),function integrateVelocity());
   end when;
 end MicroDuckBoardwalkPlant;

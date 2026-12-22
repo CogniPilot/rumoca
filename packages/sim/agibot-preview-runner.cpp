@@ -18,6 +18,7 @@
 #include <iostream>
 #include <stdexcept>
 
+extern "C" void attachPlantWorkspace();
 extern "C" const char* const AgibotPolicyPlant_y_names[];
 extern "C" void AgibotPolicyPlant_load_starts_batch(double*,double*,int,int,int);
 extern "C" void AgibotPolicyPlant_initialize_batch(double,double*,double*,int*,int,int,int);
@@ -213,6 +214,7 @@ int main(int argc,char** argv) {
     const auto meshes=dir.parent_path()/"vendor/a3_ultra_p1d0/meshes";
     std::vector<BodyHull> hulls;
     for (const auto& [body,mesh]:hullAssets) hulls.emplace_back(body,meshes/mesh);
+    attachPlantWorkspace();
     Plant plant(hulls);
     a3_deploy::A3ObsBuilder obs;
     int active=0, queued=0, settle=0;
@@ -253,6 +255,14 @@ int main(int argc,char** argv) {
                 plane=sample;
             }
         }
+        // A tagged suffix leaves the plane-only protocol intact for recorded walks.
+        input.clear();
+        std::string tag;
+        Point wind{};
+        if (input>>tag && tag=="wind") {
+            for (auto& v:wind) if (!(input>>v) || !std::isfinite(v)) v=0;
+        }
+        for (int i=0;i<3;++i) plant.p[slot::windENU+i]=wind[i];
         for (int i=1;i<5;++i) if (command==commands[i]) queued=i;
         if (settle==0 && active==0 && queued!=0) {
             active=queued;

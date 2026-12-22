@@ -25,6 +25,7 @@ model MicroDuckBoardwalkSystem "Articulated Ocean boardwalk walker with the Poll
   input Real gripTarget[3](each unit="m") = zeros(3);
   input Real gripVelocity[3](each unit="m/s") = zeros(3);
   input Real waterHeight(unit="m") = -1000;
+  input Real windENU[3]=zeros(3) "Local air velocity in plant axes [m/s]";
   input Real waterVelocity[3](each unit="m/s") = zeros(3);
   input Real lidarRange[8,8](each unit="m") = fill(4,8,8);
   input Boolean lidarValid[8,8] = fill(false,8,8);
@@ -33,7 +34,7 @@ model MicroDuckBoardwalkSystem "Articulated Ocean boardwalk walker with the Poll
     boardwalkOrigin=Deck.origin-localOrigin,
     initialPosition=cat(1,spawnSurface-localOrigin+{0,0,standingHeight},{1,0,0,0},A.home),
     gripActive=gripActive, gripTarget=gripTarget, gripVelocity=gripVelocity,
-    waterHeight=waterHeight, waterVelocity=waterVelocity,
+    waterHeight=waterHeight, waterVelocity=waterVelocity, windENU=windENU,
     policyPosition=if usePolicyController then signals.positionCommand else policyPosition);
   WalkingSignals signals(rig=plant.rig, position=plant.position, velocity=plant.velocity,
     standingHeight=standingHeight, spawnElevation=spawnSurface[3]-localOrigin[3],
@@ -70,5 +71,5 @@ equation
   (linkPosition,linkRotation,jointAxis) = A.pose(plant.rig,plant.position);
   (environmentEffort,gripForce,gripUtilization,beakVelocity,gripCapacity,,,,) = Loads.evaluate(
     plant.rig.jawLength, linkPosition, linkRotation, jointAxis, plant.velocity,
-    gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity);
+    gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, true, windENU);
 end MicroDuckBoardwalkSystem;

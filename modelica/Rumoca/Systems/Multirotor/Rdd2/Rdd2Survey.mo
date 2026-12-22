@@ -156,7 +156,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   output Real vesselDeckWrenches[4,12] "Contact on aircraft then each vessel, in ENU";
   discrete output Real terrainWrench[6](each start=0,each fixed=true)
     "Sampled static island contact on aircraft, including terrain, boardwalk and trees, in ENU";
-  input Real islandStructures[256,13]=zeros(256,13)
+  input Real islandStructures[320,13]=zeros(320,13)
     "Four upper corners in box order, then the downward thickness of each world solid";
   input Real islandTrunks[40,7]=zeros(40,7)
     "World-space capsule endpoints and radius for each palm trunk section";
@@ -346,7 +346,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
 
   function structureContact "Convex solid contact against boardwalk decks and posts"
     input Real p[3],quat[4],v[3],bodyRate[3],parts[13,8,3];
-    input Real structures[256,13];
+    input Real structures[320,13];
     input Integer faces[12,3];
     output Real wrench[6];
   protected

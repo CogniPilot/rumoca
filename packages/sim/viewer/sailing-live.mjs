@@ -26,6 +26,7 @@ import {WaterReflectionBudget,waterReflectionTiers} from './water-reflection-bud
 import {createPerformancePanel,performanceHud} from './performance-hud.mjs';
 import {createMusicRadio} from './music-radio.mjs';
 import {fixedSpawnPoints,entryPose,islandPad,committeePad,islandWalk} from './spawn-sites.mjs';
+import {surveyBoardwalk} from './island-boardwalk.mjs';
 import {guardMeshes} from './boardwalk-guards.mjs';
 import {boardwalkGuards,boardwalkSolids,islandSolidWire} from './island-obstacles.mjs';
 import {boardwalkSurfaceFromLayout} from './microduck-ground.mjs';
@@ -381,6 +382,7 @@ async function run(saved=readReset(),carried){
     const shell=vehicleShell('island/boardwalk');
     let layout;
     shell.traverse(object=>{if(object.userData.centerline)layout=object.userData;});
+    Object.assign(layout,surveyBoardwalk(layout,islandGround));
     const surface=boardwalkSurfaceFromLayout(layout);
     const guards=boardwalkGuards(surface,layout.helipadSpurBounds,
       {...islandPad.roof,x:islandPad.x,y:islandPad.y,height:layout.deckHeight},islandGround);
@@ -693,6 +695,7 @@ async function run(saved=readReset(),carried){
     for(const [input,field] of [['hullStations','stationX'],['hullWidths','beamHalf'],['hullOffset','halfSpacing']])race.set(input,model.get(field));
   }
   const course=courseScene(T,scene,race),tender=mode==='whaler'?course.createWhaler():null,audio=cruiserRuntime?.audio??raceAudio(T,harborBed.shelf);
+  const launchHull=race.get('committeeContactVertices');
   const poweredHull=motor??tender,buoyancyPoint=new T.Vector3();
   const hasHullWake=Boolean(vesselCapabilities.wake||hasBoat);
   const islandTop=world?.get('drone.islandPad')?.[2]??island.userData.islandPadTop;
@@ -718,7 +721,7 @@ async function run(saved=readReset(),carried){
       }));
       boardwalkMesh=shell;
       island.userData.chartTerrain.boardwalk={centerline:surface.centerline,
-        width:2*layout.halfWidth,spur:layout.helipadSpurBounds};
+        width:2*layout.halfWidth,spur:layout.helipadSpurBounds,paths:layout.beachRamp.patches};
       shell.traverse(showInLowWaterCapture);scene.add(shell);
       scrub=islandScrub(T,island,shell);
       cleanup(()=>scrub.dispose());
@@ -852,11 +855,18 @@ async function run(saved=readReset(),carried){
     audio.waterSlap(d,(dx*right[0]+dy*right[1]+dz*right[2])/Math.max(.1,d),0,Math.min(1,speed/2));
   }
   signal.addEventListener('abort',()=>duckSpray?.dispose(),{once:true});
+  let ocean;
+  const pedestrianWind=new T.Vector3();
+  function windAtPedestrian(x,y){
+    if(!ocean)return [0,0,0];
+    ocean.sampleWind(x,y,pedestrianWind);
+    return [pedestrianWind.x,pedestrianWind.y,0];
+  }
   const attachLocalDuck=duck=>{
     registeredDucks.add(duck);
     offlineProgress.add(duck,duck.clock(),worldClock.time);
     duck.setClockRate(frameTest?.headroom?Infinity:playbackRate);
-    duck.attachView({scene,current:()=>[model?.get('currentEast')??.2,model?.get('currentNorth')??.04,0],water:(x,y)=>ocean.sampleSurface(x,y),
+    duck.attachView({scene,windAt:windAtPedestrian,current:()=>[model?.get('currentEast')??.2,model?.get('currentNorth')??.04,0],water:(x,y)=>ocean.sampleSurface(x,y),
       waterSnapshot:(x,y)=>ocean.waterSnapshot(x,y),splash:(x,y,z,speed)=>{
         splashDuck(x,y,z,speed);
         if(duck===microduck)duck.presentation.effect('splash',{x,y,worldHeight:z},speed);
@@ -919,10 +929,10 @@ async function run(saved=readReset(),carried){
       const [x,y]=agibotWalking?walk.centerline[0]:[islandWalk.x+.7,islandWalk.y+.25];
       const [nextX,nextY]=walk.centerline[1];
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
-        guards,heading:agibotWalking?Math.atan2(nextY-y,nextX-x):0,
+        guards,windAt:windAtPedestrian,heading:agibotWalking?Math.atan2(nextY-y,nextX-x):0,
         heightAt:(east,north,up,slope)=>{
           const deck=walk.heightAt(east,north,slope);
-          return deck!==null&&up>=deck-.1?deck:harborBed.surfaceHeight(east,north,slope);
+          return deck!==null&&up>=deck-.2?deck:harborBed.surfaceHeight(east,north,slope);
         },
         wristCameras:url.searchParams.get('agibotWristCameras')==='1',
         walking:agibotWalking,report:message=>{if(status.textContent!==message)status.textContent=message;},
@@ -1843,7 +1853,7 @@ async function run(saved=readReset(),carried){
   scene.traverse(node=>{if(node.isLight&&node.layers.isEnabled(0))showInLowWaterCapture(node);});
   const makeWater=(T,u)=>wildlifeWater(T,u,undefined,renderer.capabilities.isWebGL2);
   const sprayFactory=motor?planingSpray:cat&&world?pontoonSpray:null;
-  const ocean=atmosphere(scene,{
+  ocean=atmosphere(scene,{
     oceanSurface,sun,hasHullWake,waterCaptureLayer,objectDrawRange,
     planing:sprayFactory&&((surface,light)=>sprayFactory(T,scene,surface,waterStreaks,light)),
     cruiserSurface:Boolean(poweredHull),hobieSurface:cat,bowFoamGrid,
@@ -2177,6 +2187,7 @@ async function run(saved=readReset(),carried){
   cameraMenu.add(new Option('Beach towel','islandTowel'));
   // Camera and aim in island coordinates. The beach views ride the tide.
   const islandViews={
+    boardwalk:['Island boardwalk',-22,-42,24,-23,-16,2],
     surf:['Beach surf',-28.7,-29.25,1.22,-34,-30.45,.16],
     swash:['Beach wash',-27,-35,4.15,-29,-29.4,.5],
     rocks:['Rock pools',-30.6,-33,1.32,-33.3,-29.7,.13],

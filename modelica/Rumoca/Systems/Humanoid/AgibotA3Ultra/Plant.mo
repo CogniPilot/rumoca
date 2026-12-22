@@ -21,6 +21,10 @@ partial model Plant "Continuous floating-base dynamics with coupled finger joint
   replaceable function solveInertia = Tree.solveChecked constrainedby Tree.SolveChecked
     "Selected sparse inertia solver";
 
+  input Real windENU[3](each unit="m/s")=zeros(3);
+  parameter Real dragArea[3]={.68,.42,.19} "Estimated whole-body Cd A in the standing pose [m2]";
+  parameter Real pressureCenter[3]={0,0,.24} "Estimated center above the pelvis [m]";
+  output Real airLoad[6] "Air force in world axes and torque about the pelvis in body axes";
   input Real effort[dofs] = zeros(dofs)
     "World force, local base torque, and independent joint torques";
   input Real gravity[3](each unit="m/s2") = {0,0,-9.80665};
@@ -185,7 +189,9 @@ equation
   (packed,reducedEffort) = reducedDynamics(
     mass, fullEffort, row, column, rig.coordinate, rig.multiplier, rig.targetSlot, rig.multiplicity,
     dofs, rig.entries);
-  freeAcceleration = solveInertia(packed,effort+reducedEffort,rig.rowStart,rig.column);
+  airLoad = Rumoca.RigidBody.Aerodynamics.baseLoad(windENU,velocity[1:3],bodyRotation[1,:,:],
+    velocity[4:6],pressureCenter,dragArea);
+  freeAcceleration = solveInertia(packed,effort+reducedEffort+cat(1,airLoad,zeros(dofs-6)),rig.rowStart,rig.column);
   acceleration = if useCoupledContact then ContactDynamics.acceleration(
     packed,freeAcceleration,rig.rowStart,rig.column,Tree.rowIndices(rig.rowStart,rig.entries),
     rig.coordinate,rig.multiplier,rig.parent,firstDof,dofCount,hinge,bodyPosition,bodyRotation,

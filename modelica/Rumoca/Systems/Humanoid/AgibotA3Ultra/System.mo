@@ -9,6 +9,7 @@ partial model System "World-coupled AGIBOT A3 Ultra with terrain contact and lin
     final contactNormal=fill({0,0,1},rig.spheres),
     final contactPoint=solePoint,
     final contactGap={solePoint[i,3]-world.terrain(solePoint[i,:],time,worldData) for i in 1:rig.spheres},
+    windENU=world.air(position[1:3],time,worldData),
     gravity={0,0,-world.g});
   extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=rig.spheres);
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=rig.bodies));

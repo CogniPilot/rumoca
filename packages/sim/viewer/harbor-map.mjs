@@ -68,6 +68,7 @@ function drawLandmarks(ctx,terrain,px,py,scale,symbols){
     ctx.closePath();ctx.lineWidth=walk.width+.2;ctx.stroke();
     ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=walk.width;ctx.stroke();ctx.strokeStyle='#53432f';
     if(walk.spur)rect(walk.spur);
+    for(const p of walk.paths??[])ctx.fillRect(p.x0,p.y0,p.x1-p.x0,p.y1-p.y0);
     const {x,y,roof}=islandPad;
     rect([x-roof.width/2,x+roof.width/2,y-roof.length/2,y+roof.length/2]);
   }

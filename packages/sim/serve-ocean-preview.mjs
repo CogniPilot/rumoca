@@ -114,10 +114,13 @@ async function walkAgibot(request, response, command) {
       return response.writeHead(400).end('Invalid AgiBot contact sample');
     }
   }
+  const query = new URL(request.url, 'http://localhost').searchParams;
+  const wind = ['windX', 'windY', 'windZ'].map(key => Number(query.get(key) ?? 0));
+  if (wind.some(v => !Number.isFinite(v) || Math.abs(v) > 150)) return response.writeHead(400).end('Invalid wind');
   if (walkingResponse) return response.writeHead(503).end('AgiBot is processing a step');
   walkingResponse = response;
   walkingProcess ??= openWalkingProcess();
-  walkingProcess.stdin.write([command, ...support].join(' ') + '\n');
+  walkingProcess.stdin.write([command, ...support, 'wind', ...wind].join(' ') + '\n');
 }
 
 const server = createServer(async (request, response) => {

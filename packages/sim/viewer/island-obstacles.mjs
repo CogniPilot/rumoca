@@ -1,10 +1,25 @@
+import {rampSolids} from './island-boardwalk.mjs';
 // Modified by Rumoca for footbridge joints and guard contacts.
 export const islandObstacleSlots=6;
 
 // Serialize the same deck sections and posts used by the harbor scene.
 // The FMU owns broad-phase tests, contact witnesses and forces.
 export function boardwalkSolids(layout,sections,posts){
-  const solids=sections.map(([a,b],i)=>[...a,...b,...sections[(i+1)%sections.length].flat(),.05]);
+  // Straight runs can share a single solid between supports. Shorter
+  // chords keep the rounded corners close to the visible plank ends.
+  const ramp=layout.beachRamp;
+  const solids=ramp?rampSolids(ramp.patches):[];
+  for(let i=0;i<sections.length;){
+    const first=sections[i],limit=first[0][0]===first[1][0]||first[0][1]===first[1][1]?1.65:.88;
+    let next=i+1;
+    while(ramp&&next<sections.length){
+      const a=first[1],b=sections[(next+1)%sections.length][1];
+      if(Math.hypot(a[0]-b[0],a[1]-b[1])>limit)break;
+      next++;
+    }
+    solids.push([...first.flat(),...sections[next%sections.length].flat(),.05]);
+    i=next;
+  }
   const spur=layout.helipadSpurBounds;
   if(spur){
     const [west,east,south,north]=spur,z=layout.deckHeight;
@@ -136,13 +151,13 @@ function ropeSpan(ropes,a,b){
   }
 }
 
-export function boardwalkGuards({sections,deckHeight},spur,roof,ground){
+export function boardwalkGuards({sections,deckHeight,ramp},spur,roof,ground){
   const boards=[],posts=[],ropes=[];
   function post([x,y,z]){
     const bottom=Math.min(z-.12,ground(x,y)-.1),top=z+1.11;
     posts.push([x,y,(bottom+top)/2,.05,.05,(top-bottom)/2,0]);
   }
-  function run(points,guard=true){
+  function run(points,guard=true,joined=false){
     const lengths=[0];
     for(let i=1;i<points.length;i++){
       const a=points[i-1],b=points[i];
@@ -152,7 +167,7 @@ export function boardwalkGuards({sections,deckHeight},spur,roof,ground){
     if(!guard)return;
     const total=lengths.at(-1),bays=Math.ceil(total/1.55);
     let last=points[0],i=1;
-    post(last);
+    if(!joined)post(last);
     for(let bay=1;bay<=bays;bay++){
       const distance=total*(bay/bays);
       while(lengths[i]<distance)i++;
@@ -163,7 +178,21 @@ export function boardwalkGuards({sections,deckHeight},spur,roof,ground){
       last=next;
     }
   }
-  for(const side of [0,1])run(edgeRun(sections.map(section=>section[side]),spur));
+  run(edgeRun(sections.map(section=>section[0]),spur));
+  const outer=edgeRun(sections.map(section=>section[1]),spur);
+  if(ramp){
+    let start=0;
+    for(const [first,last] of ramp.exits.map(rails=>rails.map(([p])=>
+      outer.findIndex(q=>p[0]===q[0]&&p[1]===q[1]))).sort((a,b)=>a[0]-b[0])){
+      run(outer.slice(start,first+1));
+      start=last;
+    }
+    run(outer.slice(start));
+    for(const rail of ramp.exits.flat())for(let i=1;i<rail.length;i++){
+      const a=rail[i-1],b=rail[i],n=Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/.16);
+      run(Array.from({length:n+1},(_,j)=>a.map((v,k)=>v+(b[k]-v)*j/n)),true,true);
+    }
+  }else run(outer);
   if(spur){
     const [w,e,s,n]=spur;
     for(const x of [w,e]){
@@ -178,7 +207,7 @@ export function boardwalkGuards({sections,deckHeight},spur,roof,ground){
       run([[w,s,z],[l,s,z],[l,lower,z],[r,lower,z],[r,s,z],[e,s,z]],false);
     }
   }
-  return {boards,posts,ropes};
+  return {boards,posts,ropes,ramp,sections};
 }
 
 // The walking solver accepts one tangent plane per contact shape. Index

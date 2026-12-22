@@ -12,7 +12,7 @@ model HullWindage "Horizontal aerodynamic drag on exposed hull and deckhouse"
   output Real wrench[6] "ENU force [N] and moment about the hull origin [N.m]";
 protected
   Real arm[3],pointVelocity[3],relativeAir[2],forward[2],port[2],exposed;
-  Real force[3];
+  Real force[3],dragForce[3];
 equation
   arm=attitude*center;
   pointVelocity=velocity+cross(omega,arm);
@@ -21,8 +21,9 @@ equation
   port={-forward[2],forward[1]};
   // Approximate the exposed profile as a rectangle centered at the load point.
   exposed=noEvent(max(0,min(1,.5+.5*(arm[3]-waterLevel)/max(.01,center[3]))));
-  force[1:2]=.5*airDensity*exposed*sqrt(relativeAir*relativeAir)*
-    (dragArea[1]*(relativeAir*forward)*forward+dragArea[2]*(relativeAir*port)*port);
+  dragForce=Rumoca.RigidBody.Aerodynamics.drag({relativeAir*forward,relativeAir*port,0},
+    {dragArea[1],dragArea[2],0},airDensity);
+  force[1:2]=exposed*(dragForce[1]*forward+dragForce[2]*port);
   force[3]=0;
   wrench=cat(1,force,cross(arm,force));
 end HullWindage;

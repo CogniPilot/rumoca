@@ -140,7 +140,7 @@ equation
 
   airVelocity_b = v_b - transpose(R)*windWorld;
   V = sqrt(airVelocity_b*airVelocity_b + 1e-12);
-  drag_b = -0.5*rho*V*(CdA .* airVelocity_b) - linear_drag .* airVelocity_b;
+  drag_b = Rumoca.RigidBody.Aerodynamics.drag(-airVelocity_b,CdA,rho,linear_drag);
 
   M_rotor = motor_moment_map * F_m;
   M_rate = rate_damping .* omega;

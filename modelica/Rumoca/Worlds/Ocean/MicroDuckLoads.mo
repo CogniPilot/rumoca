@@ -55,6 +55,7 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
     input Real waterHeight(unit="m")=-1000 "Free surface in plant coordinates";
     input Real waterVelocity[3](each unit="m/s")=zeros(3) "Local current in plant coordinates";
     input Boolean observeGrip=true "Also evaluate beak telemetry while the rope is inactive";
+    input Real windENU[3]=zeros(3);
     output Real effort[A.dofs] "World force, trunk-local torque, then hinge torques";
     output Real gripForce[3](each unit="N") "Rope force applied to the upper beak in world axes";
     output Real gripUtilization "Demand divided by the estimated grip capacity";
@@ -90,6 +91,8 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
       effort[4:6] := transpose(bodyRotation[1,:,:]) * waterTorque;
     end if;
 
+    effort[1:6] := effort[1:6]+Rumoca.Systems.Humanoid.Microduck.airLoad(
+      windENU,velocity[1:3],bodyRotation[1,:,:],velocity[4:6],immersedFraction);
     if gripActive > 0.5 or observeGrip then
       beakPosition := bodyPosition[A.headBody,:] + bodyRotation[A.headBody,:,:] * A.beakInHead;
       (linearJacobian,) := Contact.pointJacobians(A.headBody, A.dofs, A.parent,
@@ -102,6 +105,6 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
         effort := effort + transpose(linearJacobian) * gripForce;
       end if;
     end if;
-    annotation(Documentation(info="<html><p>These are the Ocean MicroDuck's existing flooded-chassis and rope-grip models. The water load acts at the trunk, while the rope loads the upper beak and the joints that carry it. The moving lower jaw has no direct rope torque in this model. Provide a positive calibrated jaw length. A dry robot with the rope inactive has zero environmental effort. For telemetry, leave <code>observeGrip</code> enabled so the rope controller receives a grasp point velocity and estimated capacity while the robot is approaching the rope.</p></html>"));
+    annotation(Documentation(info="<html><p>These are the Ocean MicroDuck's existing flooded-chassis and rope-grip models. The water load acts at the trunk, while the rope loads the upper beak and the joints that carry it. The moving lower jaw has no direct rope torque in this model. Provide a positive calibrated jaw length. The exposed chassis experiences drag relative to the local air. For telemetry, leave <code>observeGrip</code> enabled so the rope controller receives a grasp point velocity and estimated capacity while the robot is approaching the rope.</p></html>"));
   end evaluate;
 end MicroDuckLoads;

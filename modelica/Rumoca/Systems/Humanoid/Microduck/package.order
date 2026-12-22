@@ -23,6 +23,7 @@ JawLocked
 RollerSkates
 PolicyInterface
 WalkingSignals
+airLoad
 System
 ObstacleContact
 SelfContact

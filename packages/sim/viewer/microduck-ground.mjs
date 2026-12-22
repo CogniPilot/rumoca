@@ -1,3 +1,4 @@
+import {rampHeight,rampSolids} from './island-boardwalk.mjs';
 // Modified by Rumoca to include the south jetty in the walking surface.
 import {pierDecks} from './ocean-pier.mjs';
 import {towelRise} from './boardwalk-towel.mjs';
@@ -27,8 +28,15 @@ export function boardwalkSurfaceFromLayout(layout,roof){
   for(const deck of pierDecks)rectangle(...deck);
   if(helipadSpurBounds)rectangle(...helipadSpurBounds,deckHeight);
   if(roof)rectangle(roof.x-roof.width/2,roof.x+roof.width/2,roof.y-roof.length/2,roof.y+roof.length/2,roof.height);
+  const ramp=layout.beachRamp;
+  if(ramp)for(const row of rampSolids(ramp.patches)){
+    for(const i of [0,9])wire.push(...row.slice(i,i+3),...row.slice(3,6),...row.slice(i,i+3),...row.slice(6,9));
+  }
   function deckAt(x,y,slope){
     if(slope)slope.fill(0);
+    if(ramp)for(const p of ramp.patches){
+      if(x>=p.x0&&x<=p.x1&&y>=p.y0&&y<=p.y1)return rampHeight(p,x,y,slope);
+    }
     for(const [west,east,south,north,z] of pierDecks)if(x>=west&&x<=east&&y>=south&&y<=north)return z;
     if(roof&&Math.abs(x-roof.x)<=roof.width/2&&Math.abs(y-roof.y)<=roof.length/2)return roof.height;
     if(helipadSpurBounds){
@@ -55,7 +63,7 @@ export function boardwalkSurfaceFromLayout(layout,roof){
     const deck=deckAt(x,y,slope);
     return deck===null||!layout.towel?deck:deck+towelRise(layout.towel,x,y,slope);
   }
-  return {deckHeight,heightAt,centerline:points,sections,wire,contains:(x,y)=>heightAt(x,y)!==null};
+  return {deckHeight,heightAt,centerline:points,sections,ramp,wire,contains:(x,y)=>heightAt(x,y)!==null};
 }
 
 export function microduckSurface(walk,ground,site,start,top,localX,localY,localZ,slope){

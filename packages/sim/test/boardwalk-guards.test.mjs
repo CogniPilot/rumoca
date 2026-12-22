@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {supportPlanes} from '../viewer/agibot-preview.mjs';
-import {boardwalkGuards, curbHeight, guardSampler, islandObstacleInput, islandObstacleSlots} from '../viewer/island-obstacles.mjs';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {surveyBoardwalk} from '../viewer/island-boardwalk.mjs';
+import {boardwalkSurfaceFromLayout} from '../viewer/microduck-ground.mjs';
+import {pierSolids} from '../viewer/ocean-pier.mjs';
+import {supportPlanes, walkingWind} from '../viewer/agibot-preview.mjs';
+import {boardwalkGuards, boardwalkSolids, curbHeight, guardSampler, islandObstacleInput, islandObstacleSlots} from '../viewer/island-obstacles.mjs';
 import {cocktailScale} from '../viewer/microduck-cocktail.mjs';
 
 test('the bridge joins both toe boards with a clear opening between the posts', () => {
@@ -52,4 +57,55 @@ test('nearby guard contacts survive moving objects entering and leaving a cell',
   assert.deepEqual(sample(point).slice(offset), first);
   assert.equal(sample(point), undefined);
   assert.ok(sample({...point, x: 5}).every(value => value === 0));
+});
+
+test('the widened loop has open exits, level handrails and fits the flight contact inventory', () => {
+  const source = readFileSync(new URL('../viewer/bathymetry.js', import.meta.url), 'utf8');
+  const bed = runInNewContext(source + '\nharborBed');
+  const ground = (x, y) => bed.surfaceHeight(x, y);
+  const spur = [35.575, 36.425, 34.725, 36.2463];
+  const layout = surveyBoardwalk({halfWidth: .66, deckHeight: 3.869, helipadSpurBounds: spur}, ground);
+  const walk = boardwalkSurfaceFromLayout(layout);
+  const {posts, boards} = boardwalkGuards(walk, spur, null, ground);
+  assert.equal(layout.halfWidth * 2, 2.64);
+  const length = walk.centerline.reduce((sum, [x,y], i, path) => {
+    const [a,b] = path.at(i-1);
+    return sum + Math.hypot(a-x,b-y);
+  }, 0);
+  assert.ok(length > 64 && length < 68);
+  assert.ok(walk.sections.flat().every(([x,y,z]) => z > ground(x,y)));
+  assert.ok(Math.abs(posts[0][2] + posts[0][5] - layout.deckHeight - 1.11) < 1e-8);
+  assert.ok(boardwalkSolids(layout, walk.sections, posts).length + pierSolids(ground).length <= 320);
+  assert.equal(walk.ramp.exits.length, 4);
+  for (const [left,right] of walk.ramp.exits) {
+    const x = (left[0][0]+right[0][0])/2, y = (left[0][1]+right[0][1])/2;
+    assert.ok(!boards.some(([u,v,,half]) => Math.hypot(u-x,v-y) < half+.35));
+  }
+  for (const [left,right] of walk.ramp.exits.slice(1)) {
+    let prev = walk.deckHeight;
+    for (let i = 1; i <= 100; i++) {
+      const [x,y] = [0,1].map(k => (left[0][k]+right[0][k])/2 + (left[1][k]-left[0][k])*i/100);
+      const z = walk.heightAt(x,y) ?? ground(x,y);
+      assert.ok(prev-z >= -1e-8 && prev-z <= .16);
+      prev = z;
+      if (i === 100) assert.ok(Math.abs(z-ground(x,y)) < .16);
+    }
+  }
+  const path = [[38.75,36.5], [38.75,35.5], [48.85,35.5], [48.85,31.15], [40.6,31.15]];
+  let last = layout.deckHeight;
+  for (let i = 1; i < path.length; i++) {
+    for (let j = 0; j <= 240; j++) {
+      const [x,y] = path[i].map((v,k) => path[i-1][k]+(v-path[i-1][k])*j/240);
+      const z = walk.heightAt(x,y);
+      assert.ok(z !== null && Math.abs(z-last) < .01);
+      last = z;
+    }
+  }
+  assert.ok(Math.abs(last-ground(...path.at(-1))) < .02);
+});
+
+test('the walking frame samples wind at the moving robot and rotates it into plant axes', () => {
+  const wind = walkingWind([40,30,0], Math.PI/2, (x,y) => [x,y,0]);
+  const [forward,left] = wind(1,2);
+  assert.ok(Math.abs(forward-31) < 1e-8 && Math.abs(left+38) < 1e-8);
 });

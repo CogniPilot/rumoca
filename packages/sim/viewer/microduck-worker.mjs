@@ -120,6 +120,10 @@ async function handle(data){
     }
     if(data.twist){
       terrain?.place(data.transport);
+      if(data.wind){
+        equipment?.vectorToLocal(data.wind);
+        session.setWind(data.wind);
+      }
       const recoveryWater=data.recovery?data.environment[7]:undefined;
       const probe=Boolean(data.waterSnapshot&&data.environment&&terrain&&!equipment&&!taxiPort&&session.hasWaterProbe);
       let sampledWater;
