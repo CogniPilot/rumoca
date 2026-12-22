@@ -17,7 +17,8 @@ pub(super) use linear_map::derive_state_blocks;
 #[cfg(test)]
 pub(super) use linear_map::relevance_report;
 pub(super) use reconstruction::{
-    AuxiliaryExpression, AuxiliaryFunctions, create_functions, create_source_functions,
+    AuxiliaryExpression, AuxiliaryFunctions, LinearSolveHelper, create_functions,
+    create_source_functions,
 };
 use tensor_expression::{SourceValue, TensorExpression};
 
