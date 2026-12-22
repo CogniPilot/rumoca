@@ -127,9 +127,10 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 .control-fields{display:grid;gap:10px;padding:10px}
 .quick-controls .control-grid,.control-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px 14px}
 .quick-controls .control-grid{gap:8px}
-body[data-gui=bevy] > header{visibility:hidden}
-#bevyHud{position:fixed;top:4px;left:4px;z-index:3;width:min(420px,calc(100vw - 8px));height:160px}
-#bevyHudCanvas{position:absolute;inset:0;width:100%;height:100%}
+body[data-gui=bevy] > header [data-bevy-label]{opacity:0}
+#bevyHud{position:absolute;inset:0;pointer-events:none;overflow:hidden;opacity:0}
+body[data-gui=bevy] #bevyHud{opacity:1}
+#bevyHudCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;outline:0}
 .renderer-status{position:fixed;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);padding:12px 16px;max-width:calc(100% - 36px)}
 .control-select{display:grid;min-width:0;gap:4px;color:#d4e9e8}
 .control-select select,.control-select input{min-width:0;width:100%}

@@ -1,72 +1,109 @@
-// One Bevy event loop per document. World respawns attach a new host to it.
+// The card, its accessible controls and instrument layout are shared by both HUDs.
+// Paint the same title and telemetry with Bevy in the bounds reserved by the host.
 let backend;
-
-function loadBevyHud() {
-  backend ??= (async () => {
-    const url = new URL('./assets/bevy-hud/bevy_hud.js', import.meta.url);
-    const {default: initialize, start_hud, set_hud_status, take_hud_actions} = await import(url.href);
-    await initialize();
-    const panel = document.createElement('div');
-    panel.id = 'bevyHud';
-    const canvas = document.createElement('canvas');
-    canvas.id = 'bevyHudCanvas';
-    canvas.setAttribute('aria-label', 'Bevy simulation HUD');
-    panel.append(canvas);
-    document.body.append(panel);
-    start_hud('#bevyHudCanvas');
-    return {panel, set_hud_status, take_hud_actions};
-  })().catch(error => { backend = undefined; throw error; });
-  return backend;
+async function loadHud(header) {
+  const url = new URL('./assets/bevy-hud/bevy_hud.js', import.meta.url);
+  const api = await import(url.href);
+  await api.default();
+  if (!api.set_hud_labels) throw Error('Rebuild the Bevy HUD for this viewer.');
+  const panel = document.createElement('div');
+  panel.id = 'bevyHud';
+  panel.setAttribute('aria-hidden', 'true');
+  panel.inert = true;
+  const canvas = document.createElement('canvas');
+  canvas.id = 'bevyHudCanvas';
+  panel.append(canvas);
+  header.append(panel);
+  try {
+    api.start_hud('#bevyHudCanvas');
+    canvas.tabIndex = -1;
+    return {panel, api};
+  } catch (error) {
+    panel.remove();
+    throw error;
+  }
 }
 
-export function mountBrowserBevyHud({select, address, signal, onAction}) {
+function instrumentLabels(header, panel) {
+  const origin = panel.getBoundingClientRect();
+  const labels = [];
+  for (const element of header.querySelectorAll('h1, #hudReadouts > output, #hudCompactReadout')) {
+    // Nested spans can carry independent colors or icons. Keep their native markup.
+    if (element.children.length || !element.textContent.trim()) continue;
+    const rect = element.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const style = getComputedStyle(element);
+    const size = parseFloat(style.fontSize);
+    labels.push({element, row: {
+      text: element.textContent.trim(), x: rect.x-origin.x, y: rect.y-origin.y,
+      width: rect.width+1, size, leading: parseFloat(style.lineHeight) || size*1.2,
+      color: style.color.match(/\d+/g).slice(0,3).map(Number), title: element.tagName === 'H1',
+    }});
+  }
+  return labels;
+}
+
+export function mountBrowserBevyHud({select, address, signal}) {
   if (document.body.dataset.bevyHud !== 'true') return;
   select.closest('label').hidden = false;
   select.value = address.searchParams.get('gui') === 'bevy' ? 'bevy' : 'html';
-  const title = document.querySelector('body > header h1');
-  const readout = document.getElementById('readout');
-  let hud, frame, status;
+  const header = document.querySelector('body > header');
+  let hud, frame, lastTime = -Infinity, previous;
   const chosen = () => !signal.aborted && select.value === 'bevy';
-  function sync() {
-    frame = undefined;
-    if (!chosen() || !hud) return;
-    const next = [title.textContent, readout.textContent].join(' · ');
-    if (status !== next) hud.set_hud_status(status = next);
-    for (const action of hud.take_hud_actions()) onAction[action]?.();
-    if (chosen()) frame = requestAnimationFrame(sync);
+  function restore() {
+    cancelAnimationFrame(frame);
+    previous = undefined;
+    lastTime = -Infinity;
+    document.body.dataset.gui = 'html';
+    header.querySelectorAll('[data-bevy-label]').forEach(el => el.removeAttribute('data-bevy-label'));
+    if (hud) hud.panel.hidden = true;
   }
-
-  function show(bevy) {
-    document.body.dataset.gui = bevy ? 'bevy' : 'html';
-    if (hud) hud.panel.hidden = !bevy;
-    if (!bevy && frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
+  function sync(time) {
+    if (!chosen()) return;
+    if (time-lastTime >= 80) {
+      lastTime = time;
+      const labels = instrumentLabels(header, hud.panel);
+      const serialized = JSON.stringify(labels.map(label => label.row));
+      if (serialized !== previous) {
+        hud.api.set_hud_labels(serialized);
+        previous = serialized;
+      }
+      if (hud.api.hud_ready()) {
+        const active = new Set(labels.map(label => label.element));
+        for (const el of header.querySelectorAll('[data-bevy-label]')) {
+          if (!active.has(el)) el.removeAttribute('data-bevy-label');
+        }
+        for (const el of active) el.setAttribute('data-bevy-label','');
+        document.body.dataset.gui = 'bevy';
+      }
+    }
+    frame = requestAnimationFrame(sync);
   }
-
   async function update() {
-    if (!chosen()) return show(false);
+    restore();
+    if (!chosen()) return;
     try {
-      if (!navigator.gpu) throw new Error('WebGPU is unavailable');
-      const result = await loadBevyHud();
-      if (signal.aborted) return;
-      hud = result;
-      show(chosen());
-      if (chosen()) sync();
+      if (!navigator.gpu) throw Error('WebGPU is unavailable');
+      backend ??= loadHud(header).catch(error => { backend = undefined; throw error; });
+      hud = await backend;
+      if (!chosen()) return;
+      hud.panel.hidden = false;
+      cancelAnimationFrame(frame);
+      sync(performance.now());
     } catch (error) {
-      if (signal.aborted) return;
+      if (!chosen()) return;
       console.warn('Bevy HUD unavailable:', error);
       select.value = 'html';
       address.searchParams.set('gui', 'html');
       history.replaceState(history.state, '', address);
-      show(false);
+      restore();
     }
   }
-
   select.addEventListener('change', () => {
     address.searchParams.set('gui', select.value);
     history.replaceState(history.state, '', address);
     void update();
   }, {signal});
-  signal.addEventListener('abort', () => show(false), {once: true});
+  signal.addEventListener('abort', restore, {once:true});
   void update();
 }

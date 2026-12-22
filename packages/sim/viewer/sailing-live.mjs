@@ -5110,8 +5110,7 @@ async function run(saved=readReset(),carried){
     if(!running)world?.clearQueued();
     $('play').textContent=running?'Pause':'Resume';
   };
-  mountBrowserBevyHud({select:$('guiManager'),address:url,signal,
-    onAction:[()=>$('play').click(),cycleCamera,openRespawn]});
+  mountBrowserBevyHud({select:$('guiManager'),address:url,signal});
   function applyWind(){const w=+$('wind').value;if(world){world.set('windSpeed',w);world.set('windBearing',ocean.U.bearing.value);}else{windField.set('meanEast',w*Math.cos(ocean.U.bearing.value));windField.set('meanNorth',w*Math.sin(ocean.U.bearing.value));}ocean.U.wind.value=w;ocean.U.referenceWind.value=w;
     const knots=(w*knotsPerMetrePerSecond).toFixed(1)+' kn';
     $('windOut').value=knots;$('wind').setAttribute('aria-valuetext',knots);}
