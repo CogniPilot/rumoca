@@ -751,17 +751,35 @@ public
   final parameter Real hydroStationBounds[hydroPanelCount+1]=splitStations(stationX,hydroSubdivisions);
   final parameter Real hydroStationGeometry[hydroPanelCount,6]=hullStations(hydroStationBounds,
     splitStations(beamHalf,hydroSubdivisions),deckZ,if catamaran then 2.65 else 1);
+  function rigidHydroStrips "Rigid transverse quadrature for each longitudinal station"
+    input Real xs[:],stations[size(xs,1)-1,6],fractions[4];
+    output Real strips[size(xs,1)-1,3,3] "Strip midpoint height, plan area, and skin area";
+  protected
+    Real stationLength,width;
+  algorithm
+    for station in 1:size(xs,1)-1 loop
+      stationLength:=xs[station+1]-xs[station];
+      for strip in 1:3 loop
+        width:=stations[station,2]*(fractions[strip+1]-fractions[strip]);
+        strips[station,strip,:]:={(stations[station,strip+2]+stations[station,strip+3])/2,
+          stationLength*width,stationLength*sqrt(width^2+(stations[station,strip+3]-stations[station,strip+2])^2)};
+      end for;
+    end for;
+  end rigidHydroStrips;
+  final parameter Real hydroStripGeometry[hydroPanelCount,3,3]=
+    rigidHydroStrips(hydroStationBounds,hydroStationGeometry,beamFraction);
   function hullHydrostatics
     input Real xs[:],stations[size(xs,1)-1,6],fractions[4],rot[3,3],surface[3],waterLevel,yOffset,depthScale;
     input Real sections[size(xs,1)-1],useSections;
     input Real amp,kDir[2],phase,waveNumber,frequency,translation[3],spinRate[3];
     input Real radiationTime,shortWaveUp;
+    input Real strips[size(xs,1)-1,3,3]=rigidHydroStrips(xs,stations,fractions);
     output Real lift,pitchTorque,rollTorque,dynamicForce[3],dynamicPitch,dynamicRoll,radiation[3];
     output Real maxForedeckDepth,volume[size(xs,1)-1],skin,swellForce[2];
   protected
     Real stationDeck,stationLevel,stationDepth,stationPhase,stationVolume,center[3],x,y,w,bottom,localZ,area,wetDepth,lever[3];
     Real sectionZ[4],localLift,crestPhase,crestSin,deckWet,wetFraction,normalV,waterV[3],velocity[3],panelForce[3];
-    Real deckPressure,entryPressure,edgeDepth[2,4],depthA,depthB,wetLength,stripWidth,skinLength,sideSign;
+    Real deckPressure,entryPressure,edgeDepth[2,4],depthA,depthB,wetLength,skinLength,sideSign;
     Real verticalProjection,normalY,waveY,waveZ,depthScaleInv,rotY[3],rotZ[3],waveSpeed;
     Real stationWave,waveSpread,upperWater,lowerWater,sideY,outerFraction;
     Boolean hasSwell,dryColumn;
@@ -799,12 +817,10 @@ public
         end for;
       end for;
       for strip in 1:3 loop
-        bottom:=(sectionZ[strip]+sectionZ[strip+1])/2;
+        bottom:=strips[station,strip,1];
         localZ:=if verticalProjection<=0 then bottom else stationDeck;
-        stripWidth:=w*(fractions[strip+1]-fractions[strip]);
-        area:=(xs[station+1]-xs[station])*stripWidth;
-        // Rigid rotation preserves the cross-sectional edge length.
-        skinLength:=(xs[station+1]-xs[station])*sqrt(stripWidth^2+(sectionZ[strip+1]-sectionZ[strip])^2);
+        area:=strips[station,strip,2];
+        skinLength:=strips[station,strip,3];
         for side in 1:2 loop
           y:=(if side==1 then 1 else -1)*w*(fractions[strip+1]+fractions[strip])/2;
           depthA:=edgeDepth[side,strip];depthB:=edgeDepth[side,strip+1];
@@ -892,6 +908,7 @@ public
     input Real sections[2,size(xs,1)-1],useSections;
     input Real amp,kDir[2],phase,waveNumber,frequency,translation[3],spinRate[3];
     input Real radiationTime,shortWaveUp;
+    input Real strips[size(xs,1)-1,3,3]=rigidHydroStrips(xs,stations,fractions);
     output Real lift[2];
     output Real pitchTorque[2];
     output Real rollTorque[2];
@@ -907,7 +924,7 @@ public
     (lift[1],pitchTorque[1],rollTorque[1],dynamicForce[1,:],dynamicPitch[1],dynamicRoll[1],radiation[1,:],
       maxForedeckDepth[1],volume[1,:],skin[1],swellForce[1,:]):=
       hullHydrostatics(xs,stations,fractions,rot,surface,waterLevel,halfSpacing,depthScale,sections[1,:],useSections,
-        amp,kDir,phase,waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp);
+        amp,kDir,phase,waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp,strips);
     // Coincident hull lines sample the same water on a centered monohull.
     if halfSpacing==0 and (useSections<=.5 or max(abs(sections[1,:]-sections[2,:]))==0) then
       lift[2]:=lift[1];
@@ -925,7 +942,7 @@ public
       (lift[2],pitchTorque[2],rollTorque[2],dynamicForce[2,:],dynamicPitch[2],dynamicRoll[2],radiation[2,:],
       maxForedeckDepth[2],volume[2,:],skin[2],swellForce[2,:]):=
       hullHydrostatics(xs,stations,fractions,rot,surface,waterLevel,-halfSpacing,depthScale,sections[2,:],useSections,
-        amp,kDir,phase,waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp);
+        amp,kDir,phase,waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp,strips);
     end if;
   end hullPairHydrostatics;
 
@@ -934,6 +951,7 @@ public
     input Real sections[2,size(xs,1)-1],useSections;
     input Real amp,kDir[2],phase,waveNumber,frequency,translation[3],spinRate[3];
     input Real radiationTime,shortWaveUp;
+    input Real strips[size(xs,1)-1,3,3]=rigidHydroStrips(xs,stations,fractions);
     output Real loads[2,size(xs,1)+14];
   protected
     Real lift[2];
@@ -951,7 +969,7 @@ public
     (lift,pitchTorque,rollTorque,dynamicForce,dynamicPitch,dynamicRoll,radiation,
       maxForedeckDepth,volume,skin,swellForce) := hullPairHydrostatics(
       xs,stations,fractions,rot,surface,waterLevel,halfSpacing,depthScale,sections,useSections,amp,kDir,phase,
-      waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp);
+      waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp,strips);
     for hull in 1:2 loop
       loads[hull,:] := cat(1,{lift[hull],pitchTorque[hull],rollTorque[hull]},dynamicForce[hull,:],
         {dynamicPitch[hull],dynamicRoll[hull]},radiation[hull,:],{maxForedeckDepth[hull]},
@@ -1813,7 +1831,7 @@ equation
       (if useSectionWater>.5 then 0 else waveHeight)-heave,halfSpacing,
       if catamaran then 2.65 else 1,hydroSectionWater,useSectionWater,
       swellAmplitude,swellLocal,swellPhase,swellK,swellOmega,{surge,sway,vertical},spin,
-      if hobie16 then hobie16RadiationTime else 0,orbitalUp);
+      if hobie16 then hobie16RadiationTime else 0,orbitalUp,hydroStripGeometry);
   hullLift=hydroLoads[:,1];
   hullPitch=hydroLoads[:,2];
   hullRoll=hydroLoads[:,3];
