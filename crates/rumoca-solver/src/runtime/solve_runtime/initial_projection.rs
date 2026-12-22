@@ -2,6 +2,8 @@
 mod admitted_tests;
 #[cfg(test)]
 mod execution_read_tests;
+#[cfg(test)]
+mod settled_view_tests;
 
 use crate::RuntimeSolveError;
 use crate::runtime::projection::{
@@ -383,6 +385,13 @@ impl InitialProjectionModel<'_> {
     /// outside it that is undefined at the point (an enthalpy `h` of
     /// `H = m*h` at a startless zero mass `m`, before the block that projects
     /// `m` has run) never fails their evaluation.
+    ///
+    /// The view is a function of `(y, p)`, so its algebraics are refreshed
+    /// certified (`converged_correction`). A refresh that settles a block once
+    /// its residual meets tolerance keeps the warm start for every input change
+    /// that stays inside the tolerance band, so the outer Newton would see a
+    /// residual that does not move with its step (as wide as the outer `tol`)
+    /// while the tangent below assumes the algebraics follow it.
     fn settled_initial_coordinates(
         &self,
         y: &[f64],
@@ -409,12 +418,11 @@ impl InitialProjectionModel<'_> {
                     &settled_p,
                     (self.tol, self.max_iters),
                 )?,
-                None => self.runtime.refresh_algebraic_and_output_slots(
+                None => self.runtime.refresh_settled_initial_algebraics(
                     t,
                     &mut settled_y,
                     &settled_p,
-                    self.tol,
-                    self.max_iters,
+                    (self.tol, self.max_iters),
                 )?,
             }
             if pass > 0 && !changed {
@@ -674,9 +682,25 @@ impl ScalarExecutionView<'_> {
         (plan, indices)
     }
 
+    /// Reconstruct every algebraic of the settled initialization view in
+    /// `solver_y`, the complete view a residual row or a delayed value reads.
+    /// Certified, so the view is a function of the point
+    /// ([`InitialProjectionModel::settled_initial_coordinates`]).
+    pub(super) fn refresh_settled_initial_algebraics(
+        &self,
+        t: f64,
+        solver_y: &mut [f64],
+        params: &[f64],
+        (tol, max_iters): (f64, usize),
+    ) -> Result<(), RuntimeSolveError> {
+        self.refresh_algebraic_and_output_slots_certified(t, solver_y, params, tol, max_iters)
+    }
+
     /// Reconstruct the coordinates of a subset of the algebraic refresh
     /// ([`Self::refresh_block_subset`]) in `solver_y`, by projecting its blocks
     /// in plan order; coordinates outside the subset keep their values.
+    /// Certified, as the complete view is
+    /// ([`Self::refresh_settled_initial_algebraics`]).
     fn refresh_algebraic_block_subset(
         &self,
         (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
@@ -696,7 +720,7 @@ impl ScalarExecutionView<'_> {
                 &self.scalar.implicit_projection_scalar_jacobian_v,
             ),
         };
-        crate::runtime::projection::project_algebraics_with_plan(
+        crate::runtime::projection::project_algebraics_with_plan_certified(
             &projection_model,
             plan,
             solver_y,
@@ -1185,7 +1209,8 @@ impl SolveRuntime {
             return Ok(());
         }
         let mut settled = y.to_vec();
-        self.refresh_algebraic_and_output_slots(t, &mut settled, p, tol, max_iters)?;
+        self.scalar_execution()?
+            .refresh_settled_initial_algebraics(t, &mut settled, p, (tol, max_iters))?;
         self.refresh_delay_values(t, &settled, p)?;
         Ok(())
     }

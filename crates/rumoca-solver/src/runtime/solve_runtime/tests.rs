@@ -64,7 +64,7 @@ fn mirror_scalar_implicit_jvp(model: &mut solve::SolveModel) {
 
 /// A fixture's explicitly declared affine derivative; this does not inspect
 /// or differentiate a primal program.
-fn affine_seed_row(terms: &[(usize, f64)]) -> Vec<solve::LinearOp> {
+pub(super) fn affine_seed_row(terms: &[(usize, f64)]) -> Vec<solve::LinearOp> {
     use solve::LinearOp::{Binary, Const, LoadSeed, StoreOutput};
     let mut ops = vec![Const { dst: 0, value: 0.0 }];
     for &(index, coefficient) in terms {
@@ -92,7 +92,7 @@ fn affine_seed_row(terms: &[(usize, f64)]) -> Vec<solve::LinearOp> {
     ops
 }
 
-fn set_test_implicit_jvp(
+pub(super) fn set_test_implicit_jvp(
     model: &mut solve::SolveModel,
     rows: Vec<Vec<solve::LinearOp>>,
     name: &'static str,
@@ -1753,7 +1753,7 @@ fn nonfinite_assignment_residual_row(target: usize) -> Vec<solve::LinearOp> {
     ]
 }
 
-fn shifted_variable_residual_row(index: usize, value: f64) -> Vec<solve::LinearOp> {
+pub(super) fn shifted_variable_residual_row(index: usize, value: f64) -> Vec<solve::LinearOp> {
     vec![
         solve::LinearOp::LoadY { dst: 0, index },
         solve::LinearOp::Const { dst: 1, value },
@@ -1941,7 +1941,7 @@ fn nonlinear_target_residual_row(target: usize, source: usize) -> Vec<solve::Lin
     ]
 }
 
-fn derivative_placeholder_row(y_index: usize) -> Vec<solve::LinearOp> {
+pub(super) fn derivative_placeholder_row(y_index: usize) -> Vec<solve::LinearOp> {
     vec![
         solve::LinearOp::LoadY {
             dst: 0,
