@@ -421,9 +421,9 @@ impl InitialProjectionModel<'_> {
                 return Ok((settled_y, settled_p));
             }
         }
-        Err(RuntimeSolveError::solve_ir(format!(
-            "initial residual evaluation view did not converge at t={t}"
-        )))
+        Err(RuntimeSolveError::ProjectionNotConverged {
+            message: format!("initial residual evaluation view did not converge at t={t}"),
+        })
     }
 
     /// Total directional derivative of the initialization residual after the

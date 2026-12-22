@@ -98,7 +98,8 @@ impl ScalarExecutionView<'_> {
             self.event_schedule().stalled_settle(),
         )
         .map_err(|error| match error {
-            RuntimeSolveError::SolveIr { .. } => {
+            RuntimeSolveError::SolveIr { .. }
+            | RuntimeSolveError::ProjectionNotConverged { .. } => {
                 coupled_recovery_error(input.t, &error.to_string())
             }
             error => error,
