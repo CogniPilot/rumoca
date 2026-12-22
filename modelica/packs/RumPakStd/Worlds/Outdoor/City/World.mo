@@ -13,7 +13,7 @@ model World "A downtown junction with two-way streets and marked crossings"
   algorithm
     v := data[1:3];
   end wind;
-  SignalController signals "Traffic signals for the central junction";
+  RumPakStd.Systems.TrafficLights signals "Traffic signals for the central junction";
   function ground "The road, and the sidewalks and blocks raised by the curb height"
     extends Rumoca.Simulation.Core.Fields.ScalarField;
   algorithm

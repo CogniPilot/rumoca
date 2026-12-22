@@ -9,6 +9,7 @@ import {spawnEditor} from './spawn-person.mjs';
 import {cityInteriors} from './city-interiors.mjs';
 import {cityTreeWind} from './city-tree-wind.mjs';
 import {citySky} from './city-sky.mjs';
+import {setStreetlights} from './street-lighting.mjs';
 
 const help = document.getElementById('help');
 
@@ -19,6 +20,7 @@ async function start() {
   const loader = new GLTFLoader();
   const city = await loader.loadAsync('City.glb');
   cityInteriors(city.scene);
+  setStreetlights(city.scene, false);
   const windTrees=cityTreeWind(city.scene);
   const scene = new T.Scene();
   scene.background = new T.Color(0xb4cfdf);

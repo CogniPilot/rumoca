@@ -4,7 +4,7 @@ const [input, output] = process.argv.slice(2);
 if (!input || !output) throw new Error('Usage: node build-signal-cycle.mjs <trace.csv> <signal-cycle.json>');
 
 const [header, ...records] = (await readFile(input, 'utf8')).trim().split(/\r?\n/);
-if (header !== 'time,northSouth,eastWest,cycleTime') throw new Error('Expected a SignalController trace');
+if (header !== 'time,northSouth,eastWest,cycleTime') throw new Error('Expected a TrafficLights trace');
 
 const aspects = [null, 'Red', 'Amber', 'Green'];
 // Phase changes are events, so the trace holds the values just before and

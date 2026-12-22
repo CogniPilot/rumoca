@@ -18,7 +18,7 @@ await stageMomentum(actors,join(out,'Momentum','Person.glb'));
 await cp(surfaceRuntime??join(dirname(runtime),'actor-surface'),join(out,'actor-surface'),{recursive:true});
 await cp(join(content,'Worlds/Outdoor/City/Resources/Visualization/City.glb'),join(out,'City.glb'));
 for(const name of ['rendered.mjs','render-system.mjs','frames.mjs','fmu-session.mjs','vendor/three.module.mjs',
-  'vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
+  'street-lighting.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
   await cp(join(viewer,name),join(out,name));
 }
 const appearance = await readFile(join(actors,'../Appearance.mo'),'utf8');

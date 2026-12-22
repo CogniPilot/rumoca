@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { BoxGeometry, CubicBezierCurve3, CylinderGeometry, PlaneGeometry, SphereGeometry, TubeGeometry, Vector3 } = require('three');
+const { BoxGeometry, CubicBezierCurve3, CylinderGeometry, PlaneGeometry, Quaternion, SphereGeometry, TubeGeometry, Vector3 } = require('three');
 const { RoundedBoxGeometry } = require('three/addons/geometries/RoundedBoxGeometry.js');
 const sharp = require('sharp');
 
@@ -12,7 +12,7 @@ const signals = [
 ];
 
 export async function addStreetFixtures(document, scene, buffer, {
-  ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan,
+  ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan, lights,
 }) {
   function material(name, color, metal, roughness) {
     return document.createMaterial(name).setBaseColorFactor([...color, 1])
@@ -24,7 +24,8 @@ export async function addStreetFixtures(document, scene, buffer, {
   const yellow = material('Signal yellow enamel', [0.62, 0.26, 0.028], 0.13, 0.34);
   const bezel = material('Blackened signal louvers', [0.026, 0.029, 0.025], 0.1, 0.49)
     .setDoubleSided(true);
-  const diffuser = material('Frosted streetlight diffuser', [0.67, 0.72, 0.75], 0, 0.28);
+  const diffuser = material('Frosted streetlight diffuser', [0.67, 0.72, 0.75], 0, 0.28)
+    .setEmissiveFactor([0.92, 0.73, 0.52]);
   const lenses = signals.map(({ name, color }) => material('Signal lens ' + name, color, 0.1, 0.2));
 
   function mesh(name, geometry, surface) {
@@ -158,6 +159,10 @@ export async function addStreetFixtures(document, scene, buffer, {
   const lampArm = mesh('Rolled streetlight arm', new TubeGeometry(armCurve, 24, 0.041, 10, false), dark);
   const lampHead = mesh('Cast streetlight head', roundBox(0.57, 0.139, 0.282, 0.058), dark);
   const lampLens = mesh('Inset streetlight diffuser', roundBox(0.42, 0.033, 0.208, 0.015), diffuser);
+  const beam = lights.createLight('Warm LED streetlight').setType('spot').setColor([1, .78, .58])
+    .setIntensity(650).setRange(22).setInnerConeAngle(.47).setOuterConeAngle(.88);
+  const beamRotation = new Quaternion().setFromUnitVectors(new Vector3(0, 0, -1),
+    new Vector3(-.38, -1, 0).normalize()).toArray();
   for (let direction = 0; direction < 4; direction++) {
     const yaw = direction * Math.PI / 2;
     const end = direction % 2 === 0 ? sideStreetHalfSpan : avenueHalfSpan;
@@ -171,6 +176,9 @@ export async function addStreetFixtures(document, scene, buffer, {
       insert(lamp, 'Streetlight arm', lampArm, [0, 0, 0]);
       insert(lamp, 'Streetlight head', lampHead, [-1.45, 6.44, 0]);
       insert(lamp, 'Streetlight diffuser', lampLens, [-1.49, 6.35, 0]);
+      lamp.addChild(document.createNode('StreetlightBeam_' + direction + '_' + z)
+        .setTranslation([-1.49, 6.31, 0]).setRotation(beamRotation)
+        .setExtension('KHR_lights_punctual', beam));
     }
   }
 }

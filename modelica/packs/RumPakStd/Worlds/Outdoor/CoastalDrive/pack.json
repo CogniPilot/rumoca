@@ -6,7 +6,8 @@
       "id": "coastal-drive",
       "model": "RumPakStd.Worlds.Outdoor.CoastalDrive.World",
       "map": "map.json",
-      "roads": "roads.glb"
+      "roads": "roads.glb",
+      "streetlights": true
     }
   ],
   "entities": [

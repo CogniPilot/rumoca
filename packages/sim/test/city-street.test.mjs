@@ -89,3 +89,22 @@ test('the side window draws one mapped room surface',async()=>{
   assert.ok(material(room).pbrMetallicRoughness.baseColorTexture);
   assert.ok(panes.every(pane=>material(pane).name!=='City window glass'));
 });
+
+test('the City GLB places a road-facing emitter under every streetlight diffuser', async () => {
+  const {city} = await sceneData;
+  const lamps = city.nodes.filter(node => node.name.startsWith('Streetlight assembly '));
+  assert.ok(lamps.length > 0);
+  for (const lamp of lamps) {
+    const children = lamp.children.map(index => city.nodes[index]);
+    const lens = children.find(node => node.name === 'Streetlight diffuser');
+    const beam = children.find(node => node.name.startsWith('StreetlightBeam_'));
+    const {light} = beam.extensions.KHR_lights_punctual;
+    const fixture = city.extensions.KHR_lights_punctual.lights[light];
+    assert.equal(fixture.type, 'spot');
+    assert.ok(fixture.intensity > 0 && fixture.range > lens.translation[1]);
+    assert.ok(beam.translation[1] < lens.translation[1]);
+    const [x,y,z,w] = beam.rotation;
+    const direction = [-2*(x*z+w*y), -2*(y*z-w*x), -1+2*(x*x+y*y)];
+    assert.ok(direction[0] < 0 && direction[1] < -.8, 'the beam aims down and in toward the street');
+  }
+});

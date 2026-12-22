@@ -49,6 +49,8 @@ runtime. Staging samples the Modelica surface runtime for the terrain mesh,
 shoreline, and sign elevations.
 
 The downtown GLB reuses the [City assets and credits](../City/Resources/README.md).
+The world manifest turns on its streetlights at dusk. Its central traffic
+signals follow the world’s `RumPakStd.Systems.TrafficLights` instance.
 The terrain, procedural houses and palms, signs, and roadside props are original
 to this world. For the next scale test, add a region outside the current
 corridor and measure load latency at highway speed before expanding the grid.

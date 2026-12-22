@@ -13,6 +13,7 @@ import {coastalGround} from './coastal-ground.mjs';
 import {mountModelExplorer} from './model-explorer.mjs';
 import {spawnChoices, spawnedModels} from './spawned-models.mjs';
 import {lampState, mountLightsMenu} from './vehicle-lights.mjs';
+import {bindTrafficLights, setStreetlights} from './street-lighting.mjs';
 
 const canvas=document.querySelector('#scene'),readout=document.querySelector('#drive-state');
 const renderer=new T.WebGLRenderer({canvas,antialias:true});
@@ -92,7 +93,11 @@ async function start() {
   const sim=await openFmuSession({index,base,instanceName:'coastal-drive'});
   const inputs=new Float64Array(5),input=sim.bind_inputs('["drive","brake","steering","boost","reverseRequest"]');
   const layout = renderedLayout(index.variables);
-  const output = sim.bind_outputs(JSON.stringify([...layout.names, 'attitude[1]', 'speed', 'braking', 'gear']));
+  const signalOutputs = map.signalOutputs ?? [];
+  const signalOffsets = new Map(signalOutputs.map(({output}, i) => [output, layout.names.length + 4 + i]));
+  const output = sim.bind_outputs(JSON.stringify([
+    ...layout.names, 'attitude[1]', 'speed', 'braking', 'gear', ...signalOffsets.keys(),
+  ]));
   const steer = controls(), vehicle = renderedScene(scene, layout, {visuals: [createVisual]});
   const driveState = values => ({
     east: values[layout.offsets.pose],
@@ -114,7 +119,7 @@ async function start() {
   function focusDriver() { spawned.deselect(); viewingSurf = false; showMode(); }
   scene.add(roads);
   const surf=coastalScenery(scene,map);
-  let wind;
+  let downtownTile;
   const tiles=streamTiles(map.tiles,{
     async load(tile,level,signal) {
       const terrain=await fetchScene(new URL(tile[level],assets.map),signal);
@@ -125,14 +130,26 @@ async function start() {
         if(tile.detail&&level==='near'){
           const downtown=await fetchScene(new URL(tile.detail,assets.map),signal);
           cityInteriors(downtown);
-          wind=cityTreeWind(downtown);
+          setStreetlights(downtown, assets.streetlights);
+          const updateTraffic = bindTrafficLights(downtown, signalOutputs);
+          const wind = cityTreeWind(downtown);
+          terrain.userData.updateDowntown = (now, values) => {
+            wind(now);
+            updateTraffic(output => values[signalOffsets.get(output)]);
+          };
           terrain.add(downtown);
         }
         return terrain;
       }catch(error){dispose(terrain);throw error;}
     },
-    mount:payload=>scene.add(payload),
-    release:dispose
+    mount(payload) {
+      if (payload.userData.updateDowntown) downtownTile = payload;
+      scene.add(payload);
+    },
+    release(payload) {
+      if (downtownTile === payload) downtownTile = undefined;
+      dispose(payload);
+    }
   });
   function resize(){
     renderer.setSize(innerWidth,innerHeight,false);
@@ -199,7 +216,7 @@ async function start() {
     }
     camera.lookAt(look);
     surf.update(camera,now/1000);
-    wind?.(now/1000);
+    downtownTile?.userData.updateDowntown(now / 1000, values);
     renderer.render(scene,camera);
     if(ticks%10===0){
       nav(east,-north,heading);

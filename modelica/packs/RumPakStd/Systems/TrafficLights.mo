@@ -1,5 +1,5 @@
-within RumPakStd.Worlds.Outdoor.City;
-model SignalController "Fixed-time traffic phases for the downtown junction"
+within RumPakStd.Systems;
+model TrafficLights "Fixed-time traffic phases for a two-axis junction"
   type Aspect = enumeration(Red, Amber, Green);
   parameter Real clearance(unit="s", min=0.1)=2 "All-red clearance before each green";
   parameter Real greenDuration(unit="s", min=0.1)=20;
@@ -16,4 +16,4 @@ equation
   eastWest=if cycleTime < halfCycle+clearance then Aspect.Red
     else if cycleTime < halfCycle+clearance+greenDuration then Aspect.Green else Aspect.Amber;
   annotation(experiment(Interval=0.25));
-end SignalController;
+end TrafficLights;

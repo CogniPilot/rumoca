@@ -215,7 +215,8 @@ for(let col=tileBounds[0];col<=tileBounds[1];col++) for(let row=tileBounds[2];ro
 }
 for(const sign of signs)sign.height=roadbed(sign.x,sign.z);
 surface.close();
-await writeFile(join(out,'map.json'),JSON.stringify({layout,shore,tiles,paths,signs}));
+const cityScene = JSON.parse(await readFile(join(city, 'Resources/Visualization/manifest.json'), 'utf8'));
+await writeFile(join(out,'map.json'),JSON.stringify({layout,shore,tiles,paths,signs,signalOutputs:cityScene.signalOutputs}));
 const catalog=JSON.parse(await readFile(join(pack,'pack.json'),'utf8'));
 catalog.worlds[0].name=modelMetadata(pack).name;
 const defender = join(content, 'Entities/GroundVehicle/Defender110');
@@ -232,7 +233,7 @@ const viewer=join(here,'viewer');
 await cp(join(pack,'web'),out,{recursive:true});
 await mkdir(join(out,'vendor'),{recursive:true});
 for(const name of ['asset-pack-catalog.mjs','world-tile-streaming.mjs','fmu-session.mjs','breaker-motion.mjs','shore-motion.mjs',
-  'shore-cycle.mjs','vehicle-lights.mjs','model-explorer.mjs','model-explorer.css','entity-picker.mjs','spawned-models.mjs','runtime-inspector.mjs','linked-visual.mjs','rendered.mjs','render-system.mjs','frames.mjs','vendor/three.module.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
+  'shore-cycle.mjs','vehicle-lights.mjs','street-lighting.mjs','model-explorer.mjs','model-explorer.css','entity-picker.mjs','spawned-models.mjs','runtime-inspector.mjs','linked-visual.mjs','rendered.mjs','render-system.mjs','frames.mjs','vendor/three.module.mjs','vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){
   await cp(join(viewer,name),join(out,name));
 }
 for(const name of ['city-interiors.mjs','city-tree-wind.mjs']) {

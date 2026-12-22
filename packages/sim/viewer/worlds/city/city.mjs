@@ -14,6 +14,7 @@ import {renderedScene} from '../../rendered.mjs';
 import {loadLinkedVisual} from '../../linked-visual.mjs';
 import {spawnChoices, spawnedModels} from '../../spawned-models.mjs';
 import {lampState, mountLightsMenu} from '../../vehicle-lights.mjs';
+import {bindTrafficLights, setStreetlights, trafficAspects} from '../../street-lighting.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the world's entities driven in
@@ -27,7 +28,6 @@ const $ = id => document.getElementById(id);
 const world = pageWorld();
 const step = 0.02;
 const inputs = ['drive', 'brake', 'steering', 'boost', 'reverseRequest'];
-const aspects = ['Red', 'Amber', 'Green'];
 // The entity the camera follows and this page sends to other players.
 const followed = 0;
 
@@ -68,11 +68,11 @@ async function loadScene(scene) {
   const manifest = await reply.json();
   if (manifest.ground) addGround(scene, manifest.ground);
   if (manifest.fog) scene.fog = new T.Fog(scene.background, manifest.fog.near, manifest.fog.far);
-  const signals = (manifest.signalOutputs ?? []).map(signal=>({...signal, materials:aspects.map(()=>[])}));
+  const signals = manifest.signalOutputs ?? [];
   const city = manifest.scene ? (await new GLTFLoader().loadAsync(new URL(manifest.scene, base).href)).scene : new T.Group();
   scene.add(city);
-  city.traverse(node=>attachSignalMaterials(node,signals));
-  return {city, signals, name: metadata.name};
+  setStreetlights(city, manifest.streetlights === true);
+  return {city, signals, updateTraffic: bindTrafficLights(city, signals), name: metadata.name};
 }
 
 function addGround(scene, {size,color,grid}) {
@@ -81,17 +81,6 @@ function addGround(scene, {size,color,grid}) {
   ground.position.y = -.012;
   scene.add(ground);
   if(grid)scene.add(new T.GridHelper(grid.size,grid.size/grid.spacing,grid.center,grid.color));
-}
-
-function attachSignalMaterials(node, signals) {
-  if (!node.isMesh) return;
-  const signal = signals.find(entry=>node.name.startsWith(entry.meshPrefix));
-  if (!signal) return;
-  const aspect = aspects.findIndex(value=>node.name.startsWith(signal.meshPrefix+value+'_'));
-  if (aspect<0) return;
-  node.material = node.material.clone();
-  node.material.emissive = node.material.color.clone();
-  signal.materials[aspect].push(node.material);
 }
 
 // The followed entity's Rendered rows as a peer frame (peers.mjs renderFrame).
@@ -236,7 +225,7 @@ async function run() {
   }
 
   const visual = metadata.visualization;
-  const [{session, index}, {signals, name: worldName}, createVisual] = await Promise.all([
+  const [{session, index}, {signals, updateTraffic, name: worldName}, createVisual] = await Promise.all([
     openRuntime(world),
     loadScene(scene),
     visual && loadLinkedVisual({...visual, url: modelAssetUrl(modelId, visual.glb)}),
@@ -292,11 +281,7 @@ async function run() {
     drawn.update(values);
     drawn.lights(followed, lampState(lightMode(), false, values[scalarAt.braking], values[scalarAt.gear]));
     spawned.update(lightMode(), false);
-    for (const {output,materials} of signals) {
-      materials.forEach((group, aspect) => {
-        for (const material of group) material.emissiveIntensity = values[scalarAt[output]] === aspect + 1 ? 3 : 0.02;
-      });
-    }
+    updateTraffic(output => values[scalarAt[output]]);
     // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
     const body = cameraBody;
     forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
@@ -323,7 +308,7 @@ async function run() {
     Object.assign(readout.dataset, {
       time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yawOf(q).toFixed(4),
       ...Object.fromEntries(scalars.map(name => [name, number(values[scalarAt[name]])])),
-      ...Object.fromEntries(signals.map(({output,label})=>[label,aspects[values[scalarAt[output]]-1]??''])),
+      ...Object.fromEntries(signals.map(({output,label})=>[label,trafficAspects[values[scalarAt[output]]-1]??''])),
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
     const shown = scalars.filter(name => !signals.some(signal => signal.output === name));

@@ -35,6 +35,7 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
   return {
     map:assetAddress(world.row.map,world.base),
     roads:assetAddress(world.row.roads,world.base),
+    streetlights: world.row.streetlights === true,
     runtime:assetAddress(drive.runtime,entity.base),
     model:drive.model,
     name:entity.row.name ?? entity.row.id,

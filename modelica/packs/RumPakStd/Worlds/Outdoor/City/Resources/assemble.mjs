@@ -7,7 +7,7 @@ import { addFireEscape } from './fire-escape.mjs';
 
 const require = createRequire(import.meta.url);
 const { Document, NodeIO, getBounds } = require('@gltf-transform/core');
-const { EXTTextureWebP } = require('@gltf-transform/extensions');
+const { EXTTextureWebP, KHRLightsPunctual } = require('@gltf-transform/extensions');
 const { dedup, mergeDocuments, prune, textureCompress, unpartition } = require('@gltf-transform/functions');
 const sharp = require('sharp');
 
@@ -49,7 +49,7 @@ if ([avenueHalfSpan, sideStreetHalfSpan].some(span => (span - junctionHalfSpan) 
   throw new Error('City layout must align with the authored four-lane junction and approach tiles');
 }
 
-const io = new NodeIO().registerExtensions([EXTTextureWebP]);
+const io = new NodeIO().registerExtensions([EXTTextureWebP, KHRLightsPunctual]);
 const city = new Document();
 const scene = city.createScene('City');
 city.getRoot().setDefaultScene(scene);
@@ -315,7 +315,8 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
     index * .8, [.52,.42,.52]);
 }
 
-await addStreetFixtures(city, scene, buffer, {ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan});
+const lights = city.createExtension(KHRLightsPunctual);
+await addStreetFixtures(city, scene, buffer, {ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan, lights});
 
 for (const sourceScene of city.getRoot().listScenes()) {
   if (sourceScene !== scene) sourceScene.dispose();

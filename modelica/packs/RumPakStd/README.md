@@ -11,6 +11,7 @@ distinct Modelica package name.
 | --- | --- |
 | [Worlds](Worlds/) | World definitions, terrain, roads, and scene placement |
 | [Entities](Entities/) | Vehicles, characters, sensors, and their world adapters |
+| [Systems](Systems/) | Reusable behavior shared by standard worlds or entities |
 | [Resources](Resources/) | Shared assets such as [audio](Resources/Audio/) and [wreck meshes](Resources/Wrecks/) |
 | [Tests](Tests/) | Tests that exercise the pack |
 
