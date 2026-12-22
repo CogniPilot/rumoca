@@ -434,10 +434,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/rumoca-library
-          node infra/modelica_models/package-library.mjs check target/rumoca-library
-          unzip -q target/rumoca-library/rumoca-library-check.zip -d target/rumoca-library
+          node infra/modelica_models/package-library.mjs 0.0.0 target/rumoca-library --standard
+          unzip -q target/rumoca-library/rumoca-standard-0.0.0.zip -d target/rumoca-library
           nix develop .#full --command infra/modelica_models/check_with_rumoca.sh \
-            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0 target/rumoca-library/rumoca-library-check
+            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0 target/rumoca-library/rumoca-standard-0.0.0
 
   kani:
     if: github.event.action != 'closed'
@@ -1104,13 +1104,13 @@ jobs:
           work="${RUNNER_TEMP:?}/sim-runtime"
           library="$work/library"
           mkdir -p "$work"
-          node content/assemble-library.mjs "$library" --builtin
+          node modelica/packs/assemble-library.mjs "$library" --builtin
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
           node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs packages/sim/test/site-version.test.mjs
           "$rumoca" compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
-          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
+            -m RumPakStd.Worlds.Outdoor.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_Outdoor_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
             --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/check-runtime.mjs "$rumoca" "$library" "$work/city-runtime"
           node packages/sim/check-worlds.mjs
@@ -3192,22 +3192,22 @@ jobs:
           work="${RUNNER_TEMP:?}/sim-runtime"
           library="$work/library"
           mkdir -p "$work"
-          node content/assemble-library.mjs "$library" --builtin
+          node modelica/packs/assemble-library.mjs "$library" --builtin
           node packages/sim/check-library-scenarios.mjs target/release/rumoca "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+            -m RumPakStd.Worlds.Outdoor.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
-          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
+          node packages/sim/build-runtime.mjs "$work/city/RumPakStd_Worlds_Outdoor_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m Rumoca.Worlds.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
-          node packages/sim/build-runtime.mjs "$work/empty/Rumoca_Worlds_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
+            -m RumPakStd.Worlds.Utility.Empty.DefenderDrive --target fmi-ls-wasm -o "$work/empty"
+          node packages/sim/build-runtime.mjs "$work/empty/RumPakStd_Worlds_Utility_Empty_DefenderDrive.fmu" "$work/city-runtime/empty" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           node packages/sim/build-wind-vane.mjs target/release/rumoca "$work" "$jco" "$library"
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
           target/release/rumoca compile "$library/Rumoca/package.mo" --source-root "$library" \
-            -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
-          node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
+            -m RumPakStd.Worlds.Outdoor.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+          node packages/sim/build-runtime.mjs "$work/microduck/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library "$library"
           EOS
 
@@ -4376,6 +4376,7 @@ jobs:
           if [ "${{ github.event_name }}" = push ]; then
             tag="${{ steps.tag.outputs.name }}"
             node infra/modelica_models/package-library.mjs "${tag#v}" release-assets
+            node infra/modelica_models/package-library.mjs "${tag#v}" release-assets --standard
           fi
 
           echo "=== Downloaded structure ==="
@@ -4470,7 +4471,7 @@ jobs:
           else
             gh release create ${{ steps.tag.outputs.name }} \
               --title "Release ${{ steps.tag.outputs.name }}" \
-              --notes "The Rumoca Library is vendor independent: plain standard Modelica for any tool (rumoca-library-${RELEASE_TAG#v}.zip)." \
+              --notes "Download rumoca-library-${RELEASE_TAG#v}.zip for the reusable Modelica library, or rumoca-standard-${RELEASE_TAG#v}.zip for the Standard Pack and matching library." \
               --generate-notes
           fi
         env:

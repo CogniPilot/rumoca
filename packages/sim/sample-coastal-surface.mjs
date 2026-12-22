@@ -3,13 +3,17 @@ import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {loadFmuIndex, openFmuSession} from './viewer/fmu-session.mjs';
 
-export async function openCoastalSurface(directory) {
+import {requireBuiltFrom} from './runtime-provenance.mjs';
+
+export async function openCoastalSurface(directory, builtFrom) {
   const manifest = pathToFileURL(join(resolve(directory), 'manifest.json'));
   const base = new URL('.', manifest);
   const {index: indexPath, sha256} = JSON.parse(await readFile(manifest, 'utf8'));
+  if (!builtFrom) throw Error('The drive runtime has no build provenance.');
   const fetch = async url => new Response(await readFile(new URL(url)));
   const index = await loadFmuIndex(new URL(indexPath, base), sha256, {fetch});
-  if (index.modelName !== 'CoastalDrive_Surface') throw Error('Expected the CoastalDrive.Surface runtime.');
+  requireBuiltFrom(index, builtFrom, 'The Coastal Drive surface runtime');
+  if (index.modelName !== 'RumPakStd_Worlds_Outdoor_CoastalDrive_Surface') throw Error('Expected the RumPakStd.Worlds.Outdoor.CoastalDrive.Surface runtime.');
   const session = await openFmuSession({index, base, fetch, instanceName:'coastal-surface'});
   const input = session.bind_inputs('["east","north"]');
   const output = session.bind_outputs('["elevation","shorelineEast","meanWaterHeight","beachSlope"]');

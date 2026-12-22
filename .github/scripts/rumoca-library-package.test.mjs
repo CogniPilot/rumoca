@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,38 +9,60 @@ import test from 'node:test';
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const ci = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
 
-test('the release zip holds a portable library with world, entity, and shared content', () => {
+test('the core and Standard Pack release zips each install independently', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-library-'));
   try {
-    execFileSync(process.execPath, [join(repo, 'infra/modelica_models/package-library.mjs'), '1.2.3', out]);
-    assert.deepEqual(readdirSync(out), ['rumoca-library-1.2.3.zip']);
-    execFileSync('unzip', ['-q', join(out, 'rumoca-library-1.2.3.zip'), '-d', out]);
-    const library = join(out, 'rumoca-library-1.2.3');
-    const entries = readdirSync(library, {recursive: true, withFileTypes: true});
-    assert.equal(entries.some(entry => entry.isSymbolicLink()), false);
-    for (const [source, target] of [
-      ['content/worlds/Utility/Empty/World.mo', 'Rumoca/Worlds/Empty/World.mo'],
-      ['content/entities/GroundVehicle/Defender110/Drive.mo', 'Rumoca/Entities/GroundVehicle/Defender110/Drive.mo'],
-      ['content/shared/audio/index.json', 'Rumoca/Worlds/Resources/Audio/index.json'],
-      ['content/shared/wrecks/yatush/dive.glb', 'Rumoca/Marine/Resources/Wrecks/yatush/dive.glb'],
-      ['content/tests/CityWall.mo', 'Rumoca/Tests/CityWall.mo'],
-    ]) assert.deepEqual(readFileSync(join(library, target)), readFileSync(join(repo, source)));
-    assert.equal(entries.some(entry => entry.name === 'coastal-drive'), false);
-    const [title, blank, line] = readFileSync(join(library, 'Rumoca', 'README.md'), 'utf8').split('\n');
-    assert.match(title, /^# Rumoca Library$/);
-    assert.equal(blank, '');
-    assert.match(line, /^Vendor independent/);
+    const script = join(repo, 'infra/modelica_models/package-library.mjs');
+    execFileSync(process.execPath, [script, '1.2.3', out]);
+    execFileSync(process.execPath, [script, '1.2.3', out, '--standard']);
+    assert.deepEqual(readdirSync(out), ['rumoca-library-1.2.3.zip', 'rumoca-standard-1.2.3.zip']);
+    for (const name of ['library', 'standard'])
+      execFileSync('unzip', ['-q', join(out, 'rumoca-' + name + '-1.2.3.zip'), '-d', out]);
+    const core = join(out, 'rumoca-library-1.2.3');
+    const bundle = join(out, 'rumoca-standard-1.2.3');
+    assert.deepEqual(readdirSync(core).sort(), ['LICENSE','NOTICE','Rumoca']);
+    assert.ok(readFileSync(join(core, 'Rumoca/FFT/package.mo')).length > 0);
+    const standard = join(bundle, 'RumPakStd');
+    const source = join(repo, 'modelica/packs/RumPakStd');
+    for (const name of ['Worlds/Utility/Empty/World.mo', 'Worlds/Outdoor/CoastalDrive/Drive.mo',
+      'Entities/GroundVehicle/Defender110/Drive.mo', 'Resources/Audio/index.json',
+      'Resources/Wrecks/yatush/dive.glb', 'Tests/CityWall.mo']) {
+      assert.deepEqual(readFileSync(join(standard, name)), readFileSync(join(source, name)));
+    }
+    assert.equal(readdirSync(bundle, {recursive: true, withFileTypes: true}).some(entry => entry.isSymbolicLink()), false);
+    const declaration = readFileSync(join(bundle, 'Rumoca/package.mo'), 'utf8');
+    assert.match(declaration, /version="1\.2\.3"/);
+    assert.equal(declaration, readFileSync(join(core, 'Rumoca/package.mo'), 'utf8'));
+    assert.equal(JSON.parse(readFileSync(join(standard, 'source-pack.json'), 'utf8')).requiresRumoca, '1.2.3');
   } finally {
-    rmSync(out, { recursive: true, force: true });
+    rmSync(out, {recursive: true, force: true});
   }
 });
 
+test('the assembler refuses an incompatible core version and colliding namespaces', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-pack-validation-'));
+  const script = join(repo, 'modelica/packs/assemble-library.mjs');
+  try {
+    const pack = join(out, 'RumPakStd');
+    mkdirSync(pack);
+    const manifest = join(pack, 'source-pack.json');
+    writeFileSync(manifest, JSON.stringify({id:'test', package:'RumPakStd', requiresRumoca:'999.9.9'}));
+    writeFileSync(join(pack, 'package.mo'), 'within; package RumPakStd end RumPakStd;');
+    assert.throws(() => execFileSync(process.execPath, [script, join(out, 'mismatch'), manifest], {stdio:'pipe'}),
+      error => /requires Rumoca 999\.9\.9/.test(String(error.stderr)));
+    writeFileSync(manifest, JSON.stringify({id:'test', package:'RumPakStd'}));
+    assert.throws(() => execFileSync(process.execPath, [script, join(out, 'duplicate'), '--builtin', manifest], {stdio:'pipe'}),
+      error => /Duplicate Modelica package: RumPakStd/.test(String(error.stderr)));
+  } finally {
+    rmSync(out, {recursive: true, force: true});
+  }
+});
 test('the core assembles without optional content and the checkout has no aliases', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-core-'));
   try {
     const assembled = join(out, 'modelica');
     const core = join(repo, 'modelica/Rumoca');
-    execFileSync(process.execPath, [join(repo, 'content/assemble-library.mjs'), assembled]);
+    execFileSync(process.execPath, [join(repo, 'modelica/packs/assemble-library.mjs'), assembled]);
     for (const name of ['Worlds', 'Entities', 'Marine/Resources/Wrecks']) {
       assert.throws(() => readFileSync(join(core, name)), {code: 'ENOENT'});
       assert.throws(() => readFileSync(join(assembled, 'Rumoca', name)), {code: 'ENOENT'});
@@ -54,10 +76,9 @@ test('the core assembles without optional content and the checkout has no aliase
 test('the release attaches the zip, and the library checks run on its contents', () => {
   const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
   assert.match(deploy, /infra\/modelica_models\/package-library\.mjs "\$\{tag#v\}" release-assets/);
-  assert.match(deploy, /--notes "The Rumoca Library is vendor independent/);
   const checks = ci.slice(ci.indexOf('\n  modelica-library:\n'), ci.indexOf('\n  kani:\n'));
-  assert.match(checks, /package-library\.mjs check target\/rumoca-library\n/);
-  assert.match(checks, /ModelicaStandardLibrary-4\.1\.0 target\/rumoca-library\/rumoca-library-check\n/);
+  assert.match(checks, /package-library\.mjs 0\.0\.0 target\/rumoca-library --standard\n/);
+  assert.match(checks, /ModelicaStandardLibrary-4\.1\.0 target\/rumoca-library\/rumoca-standard-0\.0\.0\n/);
 });
 
 test('the model browser links the release zip of the workspace version and holds no copy of it', () => {
@@ -70,13 +91,13 @@ test('the model browser links the release zip of the workspace version and holds
     assert.deepEqual(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')), {
       version,
       archive: `https://github.com/CogniPilot/rumoca/releases/download/v${version}/rumoca-library-${version}.zip`,
+      standardArchive: `https://github.com/CogniPilot/rumoca/releases/download/v${version}/rumoca-standard-${version}.zip`,
     });
     // The release job attaches a file of exactly that name to the release of that tag.
     const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
     assert.match(deploy, /package-library\.mjs "\$\{tag#v\}" release-assets/);
-    assert.match(readFileSync(join(repo, 'infra/modelica_models/package-library.mjs'), 'utf8'), /const name = 'rumoca-library-' \+ version;/);
     const page = readFileSync(join(out, 'catalog.mjs'), 'utf8');
-    assert.match(page, /\$\("download"\)\.href=release\.archive;\$\("download"\)\.textContent='Download release '\+release\.version;/);
+    assert.match(page, /\$\("download"\)\.href=release\.archive;\$\("download"\)\.textContent='Download library '\+release\.version;/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

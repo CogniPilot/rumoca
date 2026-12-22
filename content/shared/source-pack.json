@@ -1,7 +1,0 @@
-{
-  "id": "rumoca-shared",
-  "resources": [
-    {"source":"audio","target":"Rumoca/Worlds/Resources/Audio"},
-    {"source":"wrecks","target":"Rumoca/Marine/Resources/Wrecks"}
-  ]
-}

@@ -22,10 +22,10 @@ Find the reusable ECS systems together in `Rumoca.Simulation.Systems`.
 | `Altimetry` | Uses `Robotics.SensedSlot` poses and the world's terrain field to report height above ground. |
 | `Collision` | Computes pairwise sphere contacts for connected `Robotics.CollidableSlot` bodies. |
 
-The authored worlds and spawnable entities are in `content/worlds/` and
-`content/entities/`. Empty World is a flat test scene with still air.
-The assembled library exposes these models as `Rumoca.Worlds` and `Rumoca.Entities`.
-[Content layout and assembly](https://github.com/CogniPilot/rumoca/blob/main/content/README.md)
+The authored worlds and spawnable entities are in `modelica/packs/RumPakStd/Worlds/` and
+`modelica/packs/RumPakStd/Entities/`. Empty World is a flat test scene with still air.
+The assembled library exposes these models as `RumPakStd.Worlds` and `RumPakStd.Entities`.
+[Content layout and assembly](https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/README.md)
 
 An authored world can also define a system for its own scene. Ocean's harbor
 extends the library collision system with its own surface contacts. A world

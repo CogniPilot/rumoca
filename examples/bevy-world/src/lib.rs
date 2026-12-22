@@ -233,5 +233,5 @@ pub fn mount_presentation(
 }
 
 pub const AGIBOT_PRESENTATION: &str = include_str!(
-    "../../../content/entities/Humanoid/AgibotA3Ultra/Resources/presentation.json"
+    "../../../modelica/packs/RumPakStd/Entities/Humanoid/AgibotA3Ultra/Resources/presentation.json"
 );

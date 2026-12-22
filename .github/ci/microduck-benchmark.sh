@@ -77,10 +77,10 @@ arena_intervals() {
 
 compile() {
   local library="$bench/library"
-  node content/assemble-library.mjs "$library" --builtin
+  node modelica/packs/assemble-library.mjs "$library" --builtin
   if boardwalk; then
     node --test "$fixture/ocean-boardwalk-gate.test.mjs"
-    local msl="$bench/msl" world="$library/Rumoca/Worlds/Ocean"
+    local msl="$bench/msl" world="$library/RumPakStd/Worlds/Outdoor/Ocean"
     local raw=https://raw.githubusercontent.com/CogniPilot/ocean_web/82a929b913b6f5538ced096d5da0ccd8c28f29d0
     curl --fail --silent --show-error --location "$raw/viewer/assets/island/boardwalk.glb" -o "$bench/boardwalk.glb"
     curl --fail --silent --show-error --location \
@@ -95,15 +95,21 @@ HASHES
     )
     unzip -q "$bench/msl.zip" -d "$msl"
     for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
-      "$RUMOCA_BIN" compile "$world/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+      "$RUMOCA_BIN" compile "$world/$model.mo" --model "RumPakStd.Worlds.Outdoor.Ocean.$model" \
         --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
     done
     "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
       --source-root "$library" --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
     if [[ -n "${BASELINE_BIN:-}" ]]; then
-      local baseline=.deps/winning-rumoca/modelica
+      local baseline=.deps/winning-rumoca/modelica source package
       for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
-        "$BASELINE_BIN" compile "$baseline/Rumoca/Worlds/Ocean/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+        source=$(find -L "$baseline" -name "$model.mo" -print -quit)
+        if [[ -z "$source" ]]; then
+          echo "Pinned baseline has no source for $model" >&2
+          return 1
+        fi
+        package=$(sed -n 's/^within \([[:alnum:]_.]*\);.*/\1/p' "$source")
+        "$BASELINE_BIN" compile "$source" --model "${package:+$package.}$model" \
           --source-root "$baseline" --source-root "$msl" --target fmi-ls-wasm -o "$bench/baseline"
       done
     fi
@@ -126,8 +132,14 @@ compare() {
     cpu=${cpus%%[,-]*}
     local solver_flags=(--solid-planks --constraint-dry-friction --constraint-joint-limits)
     if [[ -n "${BASELINE_BIN:-}" ]]; then
-      solver_flags+=(--baseline-system "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu"
-        --baseline-signals "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu")
+      local baseline_system baseline_signals
+      baseline_system=$(find "$bench/baseline" -maxdepth 1 -name "*MicroDuckSolidBoardwalkSystem.fmu" -print -quit)
+      baseline_signals=$(find "$bench/baseline" -maxdepth 1 -name "*MicroDuckWalkingSignals.fmu" -print -quit)
+      if [[ -z "$baseline_system" || -z "$baseline_signals" ]]; then
+        echo "Pinned baseline FMUs are missing" >&2
+        return 1
+      fi
+      solver_flags+=(--baseline-system "$baseline_system" --baseline-signals "$baseline_signals")
     fi
     if [[ "$SPARSE_INERTIA" = true ]]; then
       solver_flags+=(--sparse-inertia)
@@ -136,8 +148,8 @@ compare() {
       --glb "$bench/boardwalk.glb" --pollen-mjlab "$pollen/app/public/robot/mjlab" \
       --reference "$bench/reference.mjb" --mujoco "$deps/node_modules/@mujoco/mujoco" \
       --microduck-web "$web" --jco "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
-      --system "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
-      --signals "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
+      --system "$bench/fmu/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
+      --signals "$bench/fmu/RumPakStd_Worlds_Outdoor_Ocean_MicroDuckWalkingSignals.fmu" \
       --single-step "$bench/fmu/MicroDuckSolidBoardwalkOneStep.fmu" \
       --ort "$web/site/vendor/onnxruntime-1.31.1" --policy "$web/site/policies/velstand.onnx" \
       --output "$bench/boardwalk" --gate "${BENCHMARK_SUITE#boardwalk-}" "${solver_flags[@]}"

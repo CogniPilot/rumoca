@@ -10,7 +10,7 @@
 // rooms.
 export const worlds = Object.freeze({
   ocean: {
-    model: 'Rumoca.Worlds.Ocean.World',
+    model: 'RumPakStd.Worlds.Outdoor.Ocean.World',
     page: './',
     protocol: './fleet-protocol.mjs',
     picker: './ocean-picker.mjs',
@@ -30,7 +30,7 @@ export const worlds = Object.freeze({
     },
   },
   city: {
-    model: 'Rumoca.Worlds.City.World',
+    model: 'RumPakStd.Worlds.Outdoor.City.World',
     page: './city.html',
     protocol: './worlds/city/protocol.mjs',
     previewOnly: ['agibot'],
@@ -40,20 +40,20 @@ export const worlds = Object.freeze({
     },
   },
   empty: {
-    model: 'Rumoca.Worlds.Empty.World',
+    model: 'RumPakStd.Worlds.Utility.Empty.World',
     page: './empty.html',
     entities: {defender: 'GroundVehicle.Defender110'},
     solo: true,
   },
   'coastal-drive': {
-    model: 'CoastalDrive.World',
+    model: 'RumPakStd.Worlds.Outdoor.CoastalDrive.World',
     page: './coastal-drive/index.html',
     manifest: './coastal-drive/pack.json',
     entities: {'defender-110': 'GroundVehicle.Defender110'},
     solo: true,
   },
   basin: {
-    model: 'Rumoca.Worlds.IihrWaveBasin.World',
+    model: 'RumPakStd.Worlds.Labs.IihrWaveBasin.World',
     page: './onrt.html',
     vessel: 'ONR Tumblehome',
   },

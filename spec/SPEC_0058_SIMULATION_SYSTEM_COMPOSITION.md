@@ -25,7 +25,7 @@ composition diagnostics, and inspection of one compiled scenario.
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
-| Define reusable component interfaces, systems, and mathematical operations in `modelica/Rumoca`. Put world- or entity-specific Modelica implementations and adapters in their owning content folders. | Library and content | Shared behavior has one implementation. |
+| Define reusable component interfaces, systems, and mathematical operations in `modelica/Rumoca`. Put world- or entity-specific Modelica implementations and adapters in their owning Modelica pack. | Library and content | Shared behavior has one implementation. |
 | Scope each system instance to a world or an entity. A world-owned system may operate on an explicitly connected set of entities. | Composed Modelica model | Scope and participants are visible in source. |
 | Declare participants and provider selection using Modelica instances, `connect`, and `redeclare`. Resolve the selected packs and all structural choices before compiling the scenario. | Source assembly and Modelica elaboration | The solver receives a closed model. |
 | Describe public ports by semantic role, type, shape, and units and coordinate frame where applicable. Declare the interface revision, required providers, and optional bindings with explicit defaults. | Modelica interfaces and checked metadata | Compatibility can be checked before launch. |
@@ -39,6 +39,10 @@ composition diagnostics, and inspection of one compiled scenario.
 | Solve continuous equations, event equations, and clocked partitions according to Modelica and the selected target's capabilities. Keep adapter metadata descriptive of the compiled execution. | Compiler and simulation runtime | Execution follows model semantics. |
 | Exchange commands and observables at the target's supported time boundaries. A presentation host consumes a time-stamped snapshot of committed values through declared bindings. | Runtime boundary and host | Frame pacing cannot change the model. |
 | Publish one versioned description of the compiled scenario with source and instance identity, system scope, actual bindings, required host capabilities, and exposed I/O. Derive it from elaborated declarations and export metadata. | Build and export | Inspectors and hosts can use the same description. |
+| Keep a pack in its own top-level Modelica namespace and validate its dependency on the core. Build the standard pack and its compatible core from one monorepo revision. | Source packaging and releases | Names and dependencies resolve consistently. |
+| Open a built-in Empty World without packs. Discover installed manifests from configured directories and available offers from configured catalogs. Delay asset downloads until a user selects content. | Simulator launch and asset loading | Startup and installed packs work offline. |
+| Apply the same generated runtime compatibility check to local and online offers and before opening a runtime. Reuse verified asset files across installs. | Catalog, runtime loader, and cache | Compatibility follows the installed runtime. |
+| Keep older installed pack revisions usable with their compatible simulator releases. Widen accepted runtime IDs only after cross-release tests pass. Keep asset reuse independent of executable compatibility. | Releases, launcher, and asset cache | Updates preserve usable installations. |
 | Report each system's owner, inputs, outputs, and timing where known. Show availability and connection diagnostics before running the model. | Shared launcher and inspector | Authors can see what their scenario will run. |
 | Select distinct structural compositions by loading their own compiled products. Any future in-run activation uses model-defined events over predeclared capacity and explicit entity lifetimes. | Launcher and Modelica model | Running topology remains well defined across hosts. |
 | Stream and change the detail of presentation assets independently of physics. Author transitions that change simulated behavior as explicit model events or supported runtime coupling boundaries. | Asset host and simulation runtime | Camera motion leaves physical results invariant. |
@@ -81,6 +85,7 @@ The first increment can use existing connectors and exporters.
 
 ## References
 
+- [Simulation pack roadmap](../docs/dev-guide/src/runtime/simulation-pack-roadmap.md)
 - [Simulation system composition literature review](../docs/dev-guide/src/runtime/system-composition-review.md)
 - [Modelica 3.6 connectors and connections](https://specification.modelica.org/maint/3.6/connectors-and-connections.html)
 - [Modelica 3.6 synchronous language elements](https://specification.modelica.org/maint/3.6/synchronous-language-elements.html)

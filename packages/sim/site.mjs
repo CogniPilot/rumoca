@@ -4,8 +4,8 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
-import {withBuiltinLibrary} from '../../content/assemble-library.mjs';
-import {modelMetadata} from '../../content/model-metadata.mjs';
+import {withBuiltinLibrary} from '../../modelica/packs/assemble-library.mjs';
+import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
 // description and the static build writes it out as files, so the two cannot
@@ -96,7 +96,7 @@ const oceanSceneScripts = '<script src="propulsion.js"></script><script src="sub
 // module of its own.
 export async function cityPage(viewer, world = 'city') {
   const folder = world === 'empty' ? 'Utility/Empty' : 'Outdoor/City';
-  const title = modelMetadata(join(packageDir, '../../content/worlds', folder)).name;
+  const title = modelMetadata(join(packageDir, '../../modelica/packs/RumPakStd/Worlds', folder)).name;
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
   page = replaceOnce(page, '<body>', '<body data-world="' + world + '">', 'body');
@@ -164,7 +164,7 @@ async function filesUnder(root, prefix = '') {
 }
 
 // The library MicroDuck's roller runtime, built by build-runtime.mjs from
-// Rumoca.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
+// RumPakStd.Worlds.Outdoor.Ocean.MicroDuckRollerSystem, takes the place of the pinned
 // archive's folder of the same name. The archive's island and flat MicroDuck
 // stay until the library has its own geometry for them.
 export const libraryMicroduckRollers = 'microduck/rollers/';

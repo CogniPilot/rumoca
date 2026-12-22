@@ -1,8 +1,8 @@
 // Rumoca.Tests.HorizonPredictorTests, Rumoca.Tests.HorizonInterfaceTests,
 // Rumoca.Tests.HorizonResetTests and Rumoca.Tests.HorizonBiasSupervisionTests are simulated
 // AS TOP-LEVEL MODELS, not through
-// Rumoca.Tests.All. The first is entirely constant-foldable, so instantiating it as a
-// component of Rumoca.Tests.All lets OpenModelica evaluate it away at translation and
+// RumPakStd.Tests.All. The first is entirely constant-foldable, so instantiating it as a
+// component of RumPakStd.Tests.All lets OpenModelica evaluate it away at translation and
 // none of its assertion messages reach the generated code; the same argument is
 // recorded in Tests/run-position-loop.mos. The other two carry several full
 // output predictors each and are too expensive to run inside the smoke suite.

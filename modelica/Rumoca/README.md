@@ -63,10 +63,8 @@ end Example;
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
 | `Simulation` | Entities, Components, Systems and Resources: a domain-neutral core and a robotics layer |
-| `Entities` | Authored vehicles and actors in the built-in content assembly |
 | `Tests` | Assertion-based tests for the reusable Modelica libraries |
 | `Vision` | Calibrated visual acquisition, matching and registration |
-| `Worlds` | Simulation environments in the built-in content assembly |
 
 Each package documents its own classes.
 
@@ -84,21 +82,21 @@ Originally developed as CogniPilot/modelica_models.
 
 ## Composing entities and worlds
 
-World and entity sources live in [content](../../content/README.md). Assemble the built-in content to load the `Rumoca.Worlds` and `Rumoca.Entities` classes in a Modelica tool.
+Authored worlds and entities live in the independent [Standard Pack](../packs/RumPakStd/README.md). The core release contains `Rumoca` for users of reusable packages such as `Rumoca.FFT`. The Standard Pack release includes both Modelica packages at matching versions.
 
 Select the world and entity independently in a Modelica scenario. Each platform's `System.mo` adapts its native plant to the common world interface. Controllers and physical parameters can be modified on the plant. Reusable ECS systems are in `Rumoca.Simulation.Systems`.
 
-For a working example, fly the RDD2 over the Ocean world. The world instantiates `Rumoca.Entities.Multirotor.Rdd2.Rdd2Survey`, supplies the wind at the drone and the pose and velocity of the landing deck, and returns the drone’s contact forces and moments to the boat. You can follow both directions of the coupling in the world model. [Ocean world source](../../content/worlds/Outdoor/Ocean/World.mo) · [Interactive examples](../../README.md#learning-across-domains)
+For a working example, fly the RDD2 over the Ocean world. The world instantiates `RumPakStd.Entities.Multirotor.Rdd2.Rdd2Survey`, supplies the wind at the drone and the pose and velocity of the landing deck, and returns the drone’s contact forces and moments to the boat. You can follow both directions of the coupling in the world model. [Ocean world source](../../modelica/packs/RumPakStd/Worlds/Outdoor/Ocean/World.mo) · [Interactive examples](../../README.md#learning-across-domains)
 
 The system supplies ENU station positions. The world returns wind, water velocity, free-surface height and terrain height at each station. The Ocean world exposes a per-station fitted-flow correction. The basin currently provides mean current and wave elevation, and the tunnel provides the commanded open jet. These fields have different fidelity. A platform package can also supply alternative dynamics, such as `Cubs2.Kinematic` for prescribed-airspeed route studies.
 
 ## Licenses and attribution
 
-McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](../../content/worlds/Outdoor/McAllisterPark/Resources/README.md) · [Farm sources](../../content/worlds/Outdoor/Farm/Resources/README.md).
+McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](../../modelica/packs/RumPakStd/Worlds/Outdoor/McAllisterPark/Resources/README.md) · [Farm sources](../../modelica/packs/RumPakStd/Worlds/Outdoor/Farm/Resources/README.md).
 
 The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](../../LICENSE). See [NOTICE](../../NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
 
-Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](../../content/shared/audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](../../NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
+Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](../../modelica/packs/RumPakStd/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](../../NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
 
 The Hobie race predictor and planner are adapted from the Apache-2.0 Ocean Web NPC controller. Sailing tactics own the VMG course selection. The three-knot Hobie predictor owns the sail polar, wind scenarios, heading limits and mark-approach cost. The reusable sampling update and coordinate-search step are in [Control.Mpc](Control/Mpc).
 

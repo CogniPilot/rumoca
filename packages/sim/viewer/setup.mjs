@@ -25,7 +25,7 @@ async function loadWorlds() {
   if (coastal) {
     const {id,name,model,entities,labels}=coastal;
     worlds.push({id,name,model,bindings:new Map(Object.entries(entities)
-      .map(([key,value])=>[key,'Rumoca.Entities.'+value+'.System'])),labels:new Map(Object.entries(labels))});
+      .map(([key,value])=>[key,'RumPakStd.Entities.'+value+'.System'])),labels:new Map(Object.entries(labels))});
   }
   if (!worlds.some(candidate => candidate.id === world.value)) {
     throw new Error('No compatible entities were found for this world.');

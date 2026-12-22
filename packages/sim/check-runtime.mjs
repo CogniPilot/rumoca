@@ -15,7 +15,7 @@ const [cli, librarySource, runtimePath, trial] = process.argv.slice(2);
 if (!cli || !librarySource || !runtimePath) {
   throw new Error('Usage: node packages/sim/check-runtime.mjs RUMOCA_CLI MODELICA_SOURCE_ROOT RUNTIME_BUILD [SIM_URL]');
 }
-const model = 'Rumoca.Worlds.City.DefenderDrive';
+const model = 'RumPakStd.Worlds.Outdoor.City.DefenderDrive';
 const plan = {
   step: 0.02,
   inputs: ['drive', 'brake', 'steering', 'boost', 'reverseRequest'],

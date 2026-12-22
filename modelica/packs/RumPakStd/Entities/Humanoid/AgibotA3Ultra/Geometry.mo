@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+within RumPakStd.Entities.Humanoid.AgibotA3Ultra;
+record Geometry "Imported rigid tree and its independent-coordinate projection"
+  parameter Integer bodies(min=2) annotation(Evaluate=true);
+  parameter Integer joints(min=1) "Independent joint coordinates" annotation(Evaluate=true);
+  parameter Integer physicalEntries(min=1) "Stored entries before applying the mimic constraints"
+    annotation(Evaluate=true);
+  parameter Integer entries(min=1) "Stored entries in the reduced lower triangle" annotation(Evaluate=true);
+  parameter Integer spheres(min=1) "Sole collision spheres" annotation(Evaluate=true);
+  parameter Integer parent[bodies] "Parent-first body tree after merging fixed links" annotation(Evaluate=true);
+  parameter Real offset[bodies-1,3](each unit="m");
+  parameter Real mount[bodies-1,3,3] "Joint mount to parent rotation";
+  parameter Real axis[bodies-1,3] "Joint axes in mount coordinates";
+  parameter Real inertia[bodies,6,6] "Spatial inertia about each body origin";
+  parameter Real armature[bodies-1](each min=0);
+  parameter Real damping[bodies-1](each min=0);
+  parameter Integer coordinate[bodies+5] "Independent coordinate for each full velocity coordinate"
+    annotation(Evaluate=true);
+  parameter Real multiplier[bodies+5] "Scale for each full velocity coordinate";
+  parameter Real angleOffset[bodies-1](each unit="rad") "Offset of each full hinge coordinate";
+  parameter Integer rowStart[joints+7] "Reduced packed row starts and end sentinel" annotation(Evaluate=true);
+  parameter Integer column[entries] "Reduced packed column indices" annotation(Evaluate=true);
+  parameter Integer targetSlot[physicalEntries] "Reduced slot for each stored physical inertia entry"
+    annotation(Evaluate=true);
+  parameter Real multiplicity[physicalEntries] "Two for an off-diagonal physical entry condensed to a diagonal";
+  parameter Real initialPosition[joints+7] "Floating pose and independent angles";
+  parameter Integer sphereBody[spheres] annotation(Evaluate=true);
+  parameter Real sphereCentre[spheres,3](each unit="m");
+  parameter Real sphereRadius[spheres](each min=0, each unit="m");
+end Geometry;

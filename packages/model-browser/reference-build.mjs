@@ -41,7 +41,7 @@ function collectClasses(classes, parent, path, entries) {
   for (const definition of Object.values(classes)) {
     if (definition.is_protected) continue;
     const id = [parent, definition.name.text].filter(Boolean).join('.');
-    if (id !== 'Rumoca' && !id.startsWith('Rumoca.')) continue;
+    if (!/^(Rumoca|RumPakStd)(\.|$)/.test(id)) continue;
     if (entries.has(id)) throw Error('Duplicate Modelica class ' + id);
     const members = Object.values(definition.components).flatMap(component => {
       if (component.is_protected) return [];

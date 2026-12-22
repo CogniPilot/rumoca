@@ -3,13 +3,14 @@ import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync,
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildReference } from './reference-build.mjs';
-import { categorizedWorlds, modelMetadata } from '../../content/model-metadata.mjs';
+import { categorizedWorlds, modelMetadata } from '../../modelica/packs/model-metadata.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repo = resolve(here, '../..');
 const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
 const library = join(repo, 'modelica/Rumoca');
-const content = {Worlds: join(repo, 'content/worlds'), Entities: join(repo, 'content/entities')};
+const standard = join(repo, 'modelica/packs/RumPakStd');
+const content = {Worlds: join(standard, 'Worlds'), Entities: join(standard, 'Entities')};
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
 const items = [];
 const title = id => id.replace(/([a-z])([A-Z0-9])/g, '$1 $2');
@@ -24,6 +25,7 @@ function add(kind, category, folder, entry) {
     .match(/(?:package|model)\s+\w+\s+"([^"]+)"/)?.[1] || title(folder);
   const parts = kind === 'Worlds' ? [kind, folder] : [kind, category, folder];
   const id = [...parts, entry].join('.');
+  const qualified = ['RumPakStd', kind, category, folder, entry];
   const vis = join(dir, 'Resources/Visualization');
   const assets = existsSync(vis) ? readdirSync(vis, {withFileTypes: true}).filter(f => f.isFile()).map(f => f.name) : [];
   const destination = join(out, 'models', id);
@@ -46,11 +48,11 @@ function add(kind, category, folder, entry) {
     !/^\s*partial\s+model\b/m.test(text);
   const variants = kind === 'Entities' ? readdirSync(dir).filter(file => file.endsWith('.mo') &&
     variant(readFileSync(join(dir,file),'utf8'))).map(file => ({
-      name:file.slice(0,-3), model:'Rumoca.'+parts.concat(file.slice(0,-3)).join('.'), url:repository+'/'+file
+      name:file.slice(0,-3), model:qualified.slice(0,-1).concat(file.slice(0,-3)).join('.'), url:repository+'/'+file
     })) : [];
   items.push({id, variants, kind, category: metadata.category ?? title(category),
     name: metadata.name ?? title(folder || category), description,
-    model: 'Rumoca.' + id, source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
+    model: qualified.join('.'), source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
     repository, components, credits,
     resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
 }
@@ -65,7 +67,7 @@ for (const {category, name, folder} of categorizedWorlds(content.Worlds))
   if (existsSync(join(folder, 'World.mo'))) add('Worlds', category, name, 'World');
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
 for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
-cpSync(join(repo,'content/shared/audio'),join(out,'audio'),{recursive:true});
+cpSync(join(repo,'modelica/packs/RumPakStd/Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 // The download is the release's archive, which the release job attaches to the
@@ -74,13 +76,14 @@ for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out
 const version = readFileSync(join(repo,'Cargo.toml'),'utf8').match(/^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([\w.-]+)"/m)?.[1];
 if (!version) throw Error('The workspace states no version');
 writeFileSync(join(out,'release.json'),JSON.stringify({version,
-  archive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-library-'+version+'.zip'}));
+  archive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-library-'+version+'.zip',
+  standardArchive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-standard-'+version+'.zip'}));
 writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
 console.log('Built '+items.length+' catalog entries in '+out);
 // Packaging the static catalog does not require a native compiler. The
 // complete site also builds the API reference from the compiler's AST.
 if (process.argv[3] !== '--catalog-only') {
   const compiler = resolve(process.argv[3] || join(repo, 'target/release/rumoca'));
-  buildReference({repo, roots: [library, ...Object.values(content), join(repo, 'content/tests')],
+  buildReference({repo, roots: [library, standard],
     out, revision, compiler, browserSource: here});
 }

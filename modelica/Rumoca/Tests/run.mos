@@ -16,6 +16,11 @@ if not loadModel(Rumoca) then
   exit(1);
 end if;
 
+if not loadModel(RumPakStd) then
+  print(getErrorString());
+  exit(1);
+end if;
+
 testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 
@@ -38,7 +43,7 @@ print("MSL_ROTATIONAL_SMOKE_OK\n");
 // The Microduck assembly is checked at its start pose only: the rest-tree start
 // height must put the lowest sole sphere 1 mm above the ground.
 microduck := simulate(
-  Rumoca.Tests.MicroduckTests.InitialPose,
+  RumPakStd.Tests.MicroduckTests.InitialPose,
   startTime=0.0,
   stopTime=0.0,
   tolerance=1.0e-8,
@@ -61,12 +66,12 @@ if meshingResultFile == "" then
   exit(1);
 end if;
 
-check := checkModel(Rumoca.Tests.All);
+check := checkModel(RumPakStd.Tests.All);
 print(check);
 print(getErrorString());
 
 res := simulate(
-  Rumoca.Tests.All,
+  RumPakStd.Tests.All,
   startTime=0.0,
   stopTime=1.0,
   numberOfIntervals=1000,

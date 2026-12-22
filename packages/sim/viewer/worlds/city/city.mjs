@@ -52,7 +52,8 @@ function fail(error) {
 }
 
 async function loadScene(scene) {
-  const model = worlds[world].model.slice('Rumoca.'.length);
+  const [, kind, , name, modelName] = worlds[world].model.split('.');
+  const model = [kind, name, modelName].join('.');
   const base = new URL('../../../library/models/' + model + '/', import.meta.url);
   const reply = await fetch(new URL('manifest.json', base));
   if (!reply.ok) throw new Error('The library has no scene manifest for ' + model + '.');

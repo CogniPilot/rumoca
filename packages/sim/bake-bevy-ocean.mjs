@@ -15,7 +15,7 @@ const simplifier = resolve(require.resolve('meshoptimizer'), '../meshopt_simplif
 const bake = fileURLToPath(new URL('./ocean-assets/bake.mjs', import.meta.url));
 const output = resolve(destination);
 await mkdir(output, {recursive: true});
-const manifest = new URL('../../content/worlds/Outdoor/Ocean/Resources/Visualization/manifest.json',import.meta.url);
+const manifest = new URL('../../modelica/packs/RumPakStd/Worlds/Outdoor/Ocean/Resources/Visualization/manifest.json',import.meta.url);
 await writeFile(resolve(output,'manifest.json'),await readFile(manifest));
 const browser = await chromium.launch({executablePath, args: ['--use-angle=gl','--disable-dev-shm-usage','--mute-audio']});
 try {

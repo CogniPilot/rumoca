@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .common import ToolError
@@ -26,19 +27,7 @@ def modelica_files(root: Path) -> list[Path]:
 
 def check(root: Path) -> None:
     errors: list[str] = []
-    packages = library_files(root, "package.mo")
-    for package_file in packages:
-        directory = package_file.parent
-        children = sorted(
-            path for path in directory.glob("*.mo") if path.name != "package.mo"
-        )
-        order_file = directory / "package.order"
-        if children and not order_file.is_file():
-            errors.append(
-                f"{directory.relative_to(root)} has {len(children)} child classes "
-                "but no package.order"
-            )
-
+    namespace_root = root.parent if (root / "package.mo").is_file() else root
     order_files = library_files(root, "package.order")
     for order_file in order_files:
         entries = order_file.read_text(encoding="utf-8").splitlines()
@@ -63,13 +52,14 @@ def check(root: Path) -> None:
                 errors.append(f"{relative_order} does not list {child.stem}")
 
     for modelica_file in modelica_files(root):
-        relative = modelica_file.relative_to(root)
+        relative = modelica_file.relative_to(namespace_root)
         directory = relative.parent
         expected_directory = directory.parent if modelica_file.name == "package.mo" else directory
         expected_package = ".".join(expected_directory.parts)
-        lines = modelica_file.read_text(encoding="utf-8").splitlines()
-        first_line = lines[0] if lines else ""
-        actual = "".join(first_line.split())
+        source = modelica_file.read_text(encoding="utf-8-sig")
+        source = re.sub(r"\A(?:\s+|//[^\n]*|/\*.*?\*/)*", "", source, flags=re.DOTALL)
+        within, separator, _ = source.partition(";")
+        actual = "".join(within.split()) + separator
         expected = "within;" if not expected_package else f"within{expected_package};"
         if actual != expected:
             display_expected = (

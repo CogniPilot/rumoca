@@ -1,19 +1,34 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assembleLibrary, builtinSourcePacks } from '../../content/assemble-library.mjs';
+import { assembleLibrary, builtinSourcePacks } from '../../modelica/packs/assemble-library.mjs';
 
-const [version, directory] = process.argv.slice(2);
-if (!directory || !/^[\w.-]+$/.test(version)) throw Error('Expected a version and an output directory');
-const name = 'rumoca-library-' + version;
+const [version, directory, option] = process.argv.slice(2);
+if (!directory || !/^[\w.-]+$/.test(version) || (option && option !== '--standard'))
+  throw Error('Usage: node package-library.mjs VERSION OUTPUT_DIRECTORY [--standard]');
+const standard = option === '--standard';
+const name = (standard ? 'rumoca-standard-' : 'rumoca-library-') + version;
 const output = resolve(directory, name + '.zip');
 const repository = fileURLToPath(new URL('../../', import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), 'rumoca-release-'));
 try {
   const packageRoot = join(scratch, name);
-  await assembleLibrary(packageRoot, builtinSourcePacks, {includeTests: true});
+  await assembleLibrary(packageRoot, standard ? builtinSourcePacks : [], {includeTests: standard});
+  for (const packageName of standard ? ['Rumoca', 'RumPakStd'] : ['Rumoca']) {
+    const path = join(packageRoot, packageName, 'package.mo');
+    const source = await readFile(path, 'utf8');
+    const released = source.replace('annotation(uses(', 'annotation(version="' + version + '", uses(')
+      .replace('uses(Rumoca,', 'uses(Rumoca(version="' + version + '"),');
+    if (released === source) throw Error('Missing package annotation in ' + path);
+    await writeFile(path, released);
+  }
+  if (standard) {
+    const manifest = join(packageRoot, 'RumPakStd/source-pack.json');
+    const pack = JSON.parse(await readFile(manifest, 'utf8'));
+    await writeFile(manifest, JSON.stringify({...pack, requiresRumoca: version}, null, 2) + '\n');
+  }
   for (const file of ['LICENSE', 'NOTICE']) await copyFile(join(repository, file), join(packageRoot, file));
   await mkdir(resolve(directory), {recursive: true});
   const archive = join(scratch, name + '.zip');

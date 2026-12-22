@@ -22,7 +22,7 @@ if [[ $# -ge 3 ]]; then
   root=$(realpath "$3")
 else
   root="$out/library"
-  node "$repo/content/assemble-library.mjs" "$root" --builtin
+  node "$repo/modelica/packs/assemble-library.mjs" "$root" --builtin
 fi
 export MODELICAPATH=$msl
 failed=0

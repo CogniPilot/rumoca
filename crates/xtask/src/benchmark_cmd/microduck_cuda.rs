@@ -394,7 +394,7 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
     let bench = Benchmark {
         compiler: args.compiler.canonicalize()?,
         msl: args.modelica_standard_library.canonicalize()?,
-        library: root.join("modelica/Rumoca"),
+        library: root.join("modelica"),
         gate: benchmarks.join("microduck_gate"),
         free_fixture: benchmarks.join("microduck_gpu"),
         training: benchmarks.join("microduck_training"),

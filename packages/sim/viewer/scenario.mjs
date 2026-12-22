@@ -19,7 +19,7 @@ export async function simWorlds(catalog, readSource, table = presented) {
     const {vessel, previewOnly} = table[id];
     // No library system stands behind a held vessel.
     const bindings = vessel ? new Map([[heldVessel, null]]) : new Map(Object.entries(table[id].entities).flatMap(([system, library]) => {
-      const model = 'Rumoca.Entities.' + library + '.System';
+      const model = 'RumPakStd.Entities.' + library + '.System';
       return variants.has(model) && !previewOnly?.includes(system) ? [[system, model]] : [];
     }));
     if (!bindings.size || !environmentContract.test(await readSource(entry))) return [];

@@ -193,7 +193,7 @@ Assemble the built-in content once from the repository root. The commands
 below use that directory as the Modelica source root.
 
 ```sh
-node content/assemble-library.mjs target/microduck-library --builtin
+node modelica/packs/assemble-library.mjs target/microduck-library --builtin
 ```
 
 ```sh
@@ -327,11 +327,11 @@ and Adam with the Rumoca executable:
 
 ```sh
 rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
-  --model Rumoca.Tests.ReinforcementLearningTests.Smoke \
+  --model RumPakStd.Tests.ReinforcementLearningTests.Smoke \
   --t-end 0.01 --dt 0.01 -o target/microduck-ppo-smoke.csv
 
 rumoca sim target/microduck-library/Rumoca/package.mo --source-root target/microduck-library --source-root /path/to/MSL \
-  --model Rumoca.Tests.ReinforcementLearningTests.LossSlope \
+  --model RumPakStd.Tests.ReinforcementLearningTests.LossSlope \
   --solver rk-like --t-end 0.01 --dt 0.01 \
   --inspect objective-gradient --terminal integratedLoss \
   --grad-mode adjoint --wrt logProbability --format json

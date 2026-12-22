@@ -15,6 +15,7 @@
 
 - [Simulation Runtime](./runtime/simulation-runtime.md)
 - [Simulation System Composition Review](./runtime/system-composition-review.md)
+- [Simulation Pack Roadmap](./runtime/simulation-pack-roadmap.md)
 - [Bevy Native Host](./runtime/bevy-native-host.md)
 - [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)

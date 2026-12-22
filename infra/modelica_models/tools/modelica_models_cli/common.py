@@ -21,14 +21,16 @@ def repository_root(start: Path | None = None) -> Path:
     location = (start or Path.cwd()).resolve()
     candidates.extend((location, *location.parents))
     for candidate in candidates:
-        if (
-            (candidate / "Tests/package.mo").is_file()
-            and (candidate / "Entities/package.mo").is_file()
-            and (candidate / "README.md").is_file()
-        ):
+        core, standard = package_roots(candidate)
+        if (core / "package.mo").is_file() and (standard / "package.mo").is_file():
             return candidate.resolve()
-    raise ToolError(f"could not find the modelica_models checkout above {location}")
+    raise ToolError(f"could not find the Rumoca library and Standard Pack above {location}")
 
+
+def package_roots(root: Path) -> tuple[Path, Path]:
+    if (root / "modelica/Rumoca/package.mo").is_file():
+        return root / "modelica/Rumoca", root / "modelica/packs/RumPakStd"
+    return root / "Rumoca", root / "RumPakStd"
 
 def executable(environment_name: str, fallback: str) -> str:
     return os.environ.get(environment_name) or fallback
@@ -54,11 +56,12 @@ def require_executable(environment_name: str, fallback: str, label: str) -> Path
 
 def repository_environment(root: Path) -> dict[str, str]:
     environment = os.environ.copy()
-    environment["MODELICA_MODELS_ROOT"] = str(root)
+    core, standard = package_roots(root)
+    environment["MODELICA_MODELS_ROOT"] = str(standard)
     for name in ("MODELICAPATH", "OPENMODELICALIBRARY"):
         inherited = environment.get(name)
         environment[name] = os.pathsep.join(
-            part for part in (str(root), inherited) if part
+            part for part in (str(core.parent), str(standard.parent), inherited) if part
         )
     return environment
 

@@ -5,11 +5,11 @@ function address(value,base) {
   return url;
 }
 
-function register(entries,rows,base) {
+function register(entries,rows,base,builtFrom) {
   for(const row of rows??[]) {
     if(typeof row?.id!=='string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id))throw Error('Invalid asset pack entry id');
     if(entries.has(row.id))throw Error('Duplicate asset pack entry '+row.id);
-    entries.set(row.id,{row,base});
+    entries.set(row.id,{row,base,builtFrom});
   }
 }
 
@@ -22,8 +22,8 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
     return {base,pack};
   }));
   for(const {base,pack} of catalogs){
-    register(worlds,pack.worlds,base);
-    register(entities,pack.entities,base);
+    register(worlds,pack.worlds,base,pack.builtFrom);
+    register(entities,pack.entities,base,pack.builtFrom);
   }
   const worldName=launch.searchParams.get('world')??defaults.world;
   const entityName=launch.searchParams.get('entity')??defaults.entity;
@@ -35,6 +35,7 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
     map:address(world.row.map,world.base),
     roads:address(world.row.roads,world.base),
     runtime:address(drive.runtime,entity.base),
-    model:drive.model
+    model:drive.model,
+    ...(world.builtFrom ? {builtFrom:world.builtFrom} : {})
   };
 }

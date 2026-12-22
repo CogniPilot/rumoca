@@ -207,7 +207,7 @@ mod tests {
     fn city_textures_keep_their_original_images_and_binary_payload() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bytes =
-            fs::read(root.join("content/worlds/Outdoor/City/Resources/Visualization/City.glb"))?;
+            fs::read(root.join("modelica/packs/RumPakStd/Worlds/Outdoor/City/Resources/Visualization/City.glb"))?;
         let converted = native_glb(&bytes)?;
         let end = |glb: &[u8]| 20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let original: Value = serde_json::from_slice(&bytes[20..end(&bytes)])?;
