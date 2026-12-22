@@ -4,7 +4,8 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import * as T from '../viewer/vendor/three.module.mjs';
-import {committeeCloth} from '../viewer/committee-flag.mjs';
+import {finishWhaler} from '../viewer/marine-finishes.mjs';
+import {committeeCloth, flagFabric} from '../viewer/committee-flag.mjs';
 import {bowFoamGrid} from '../viewer/bow-grid.mjs';
 import {WaterReflectionBudget} from '../viewer/water-reflection-budget.mjs';
 import {harborShadows, oceanProfiles, oceanProfile, oceanQuality, oceanPixelRatio, OceanResolution} from '../viewer/ocean-graphics.mjs';
@@ -647,4 +648,37 @@ test('the committee cloth keeps ENU displacements on a pitching, turning launch'
   assert.ok(cloth.flagOutline().some(x => Math.abs(x - .7) < 1e-6));
   cloth.flag.geometry.dispose();
   cloth.flag.material.dispose();
+});
+
+test('the Whaler shares textured finishes on its CAD shell and the flag uses separate linear relief', async () => {
+  const file = new URL('../../../modelica/Rumoca/Systems/Powerboat/BostonWhaler190/Resources/Visualization/boston-whaler-190.glb', import.meta.url);
+  const data = await readFile(file);
+  const {scene} = await loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), '');
+  const tiles = new Map();
+  const images = {load(url) {
+    assert.ok(!tiles.has(url), 'load each material tile once');
+    const texture = new T.Texture();
+    tiles.set(url, texture);
+    return texture;
+  }};
+  finishWhaler(T, scene, images);
+  const mapped = new Set();
+  scene.traverse(({material, geometry}) => {
+    if (!material?.map) return;
+    mapped.add(material.name);
+    assert.equal(geometry.attributes.uv.count, geometry.attributes.position.count);
+    assert.ok(geometry.attributes.uv.array.every(Number.isFinite));
+    assert.ok(material.bumpMap && material.roughnessMap);
+  });
+  for (const name of ['Gelcoat', 'Cockpit sole', 'Seat upholstery', 'Stainless steel', 'T-top canvas']) {
+    assert.ok(mapped.has(name), name);
+  }
+  const fabric = flagFabric(T, images);
+  assert.equal(fabric.map.colorSpace, T.SRGBColorSpace);
+  assert.equal(fabric.bumpMap.colorSpace, T.NoColorSpace);
+  assert.equal(fabric.roughnessMap, fabric.bumpMap);
+  assert.equal(fabric.metalnessMap, fabric.bumpMap);
+  for (const url of tiles.keys()) {
+    assert.equal((await readFile(new URL(url))).toString('ascii', 8, 12), 'WEBP');
+  }
 });

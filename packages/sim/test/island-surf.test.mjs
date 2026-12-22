@@ -124,6 +124,7 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   const referenceWind = {value: 0}, foamTravel = {value: new T.Vector4()};
   const surf = shoreBreakers(T, terrain, {water, U: {swell, tide, referenceWind, foamTravel}, heightShader: '', foamPatchGLSL: ''});
   const [lip, spray, wash, caps, spindrift] = water.children;
+  const {shoreLine, surfControl} = lip.material.uniforms;
   surf.update(camera, 2);
   assert.ok(lip.visible, 'calm water retains the small beach spill');
   assert.ok(wash.visible && !caps.visible);
@@ -153,11 +154,21 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
     assert.ok(shore.array.every(Number.isFinite));
     assert.equal(lip.material.uniforms.breakerMotion.value, motion);
     assert.equal(lip.material.uniforms.swell, swell);
+    const profile = shoreLine.value.image;
+    assert.equal(profile.width, 240 * detail);
+    const stride = shore.count / (profile.width + 1);
+    for (let i = 0; i < profile.width; i++) {
+      const [dx, dy, nx, ny] = Array.from(profile.data.subarray(4*i, 4*i+4), T.DataUtils.fromHalfFloat);
+      assert.ok(Math.abs(dx + terrain.center[0] - shore.getX(i*stride)) < .04);
+      assert.ok(Math.abs(dy + terrain.center[1] - shore.getY(i*stride)) < .04);
+      assert.ok(Math.hypot(nx - shore.getZ(i*stride), ny - shore.getW(i*stride)) < .002);
+    }
     const version = shore.version;
     swell.value.y -= .5;
     surf.update(camera, detail);
     assert.equal(lip.geometry.attributes.shore, shore);
     assert.equal(shore.version, version);
+    assert.equal(shoreLine.value.image, profile);
     tide.value += .1;
     surf.update(camera, detail);
     assert.ok(shore.version > version);
@@ -165,6 +176,7 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   surf.setEffects({breakers:false,spray:true});
   surf.update(camera, 3);
   assert.ok(!lip.visible && !wash.visible && !caps.visible && !spray.visible);
+  assert.deepEqual(surfControl.value.toArray().slice(2), [0, 0]);
   surf.setEffects({breakers:true,spray:false});
   surf.update(camera, 3);
   assert.ok(lip.visible && wash.visible && !spray.visible);
@@ -181,6 +193,7 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   surf.update(camera, 2);
   const medium = caps.geometry.instanceCount;
   assert.ok(caps.visible && medium > 0 && !lip.visible && !spindrift.visible);
+  assert.deepEqual(surfControl.value.toArray().slice(2), [0, 1]);
   assert.equal(caps.material.uniforms.breakerMotion.value, motion);
   surf.update(camera, 3);
   assert.ok(caps.geometry.instanceCount > medium);
@@ -200,6 +213,7 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   surf.update(camera, 3);
   assert.ok(!caps.visible && !spindrift.visible);
   surf.dispose();
+  assert.equal(shoreLine.value, null);
   assert.equal(water.children.length, 0);
 });
 

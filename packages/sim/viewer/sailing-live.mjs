@@ -1,3 +1,4 @@
+import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
 import {duckListening} from './microduck-listening.mjs';
 import {registerModelContacts} from './model-contacts.mjs';
@@ -1854,6 +1855,7 @@ async function run(saved=readReset(),carried){
   const surf=shoreBreakers(T,island.userData.chartTerrain,ocean);
   cleanup(surf.dispose);
   motor?.setSkyReflection(ocean.U.skyMap);
+  reflectWhaler(course.committee,ocean.U.skyMap);
   cleanup(()=>ocean.dispose());
   const sea={tile:new Float32Array(1024),wind:Math.hypot(inputs.windEast,inputs.windNorth),tide:0};
   ocean.U.windPeriod.value=windField.get('period');

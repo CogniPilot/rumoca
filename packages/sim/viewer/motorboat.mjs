@@ -1,3 +1,4 @@
+import {deckReflection} from './marine-finishes.mjs';
 import {compartmentWater} from './compartment-water.mjs';
 import {boatAnchorView} from './boat-anchor.mjs';
 import {liftMechanism,liftX,hingeY,davitReach,tipZ,bridleHeight} from './stern-lift.mjs';
@@ -445,24 +446,7 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry,interior=ve
   const solid=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.62}),
     metal=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.33,metalness:.35});
   let sky;
-  function deckReflection(finish){
-    finish.customProgramCacheKey=()=>finish.type+(sky?'-cruiser-sky':'-cruiser');
-    finish.onBeforeCompile=shader=>{
-      if(!sky)return;
-      shader.uniforms.deckSky=sky;
-      shader.fragmentShader='uniform sampler2D deckSky;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
-        vec3 ray=normalize(vViewPosition);
-        vec3 r=inverseTransformDirection(reflect(-ray,normal),viewMatrix);
-        float fresnel=pow(1.-clamp(dot(ray,normal),0.,1.),5.);
-        vec2 coord=vec2(.5+atan(r.y,r.x)/6.2831853,(asin(clamp(r.z,0.,1.))+.09)/1.66079633);
-        vec3 skyLight=textureLod(deckSky,coord,3.).rgb;
-        vec3 incident=mix(skyLight*vec3(.08,.24,.34),skyLight,smoothstep(-.14,.11,r.z));
-        vec3 steel=mix(incident,vec3(dot(incident,vec3(.2126,.7152,.0722))),.62);
-        outgoingLight+=incident*(.028+.28*fresnel)+steel*metalnessFactor*.68;
-        #include <opaque_fragment>`);
-    };
-  }
-  deckReflection(metal);deckReflection(solid);
+  deckReflection(metal,()=>sky);deckReflection(solid,()=>sky);
   function reflectGlass(glazing,hullWindow){
     glazing.customProgramCacheKey=()=>sky?(hullWindow?'cruiser-acrylic':'cruiser-glass-sky'):'cruiser-glass';
     glazing.onBeforeCompile=shader=>{
@@ -671,7 +655,7 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry,interior=ve
       if(source.transparent)reflectGlass(local,mesh.name==='HullWindows');
       else if(!source.emissive.getHex()){
         if(below)cabinReflection(local);
-        else deckReflection(local);
+        else deckReflection(local,()=>sky);
       }
       finishes.set(key,local);
     }

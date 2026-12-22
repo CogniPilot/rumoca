@@ -1,9 +1,8 @@
 // Follow the active (red) channel of the wind sea atlas at its crest speed.
 // Residual bubbles and hull wakes in green must never spawn another wave.
 const vertex=`
-  uniform sampler2D whitecapMap,breakerMotion,islandBedMap;
+  uniform sampler2D breakerMotion,islandBedMap;
   uniform vec4 islandBedBounds,foamTravel;
-  uniform vec3 whitecapBounds;
   uniform vec2 lattice;
   varying vec3 point,sectionNormal;
   varying vec4 surf;
@@ -61,7 +60,7 @@ const vertex=`
     vec2 texel=1./vec2(textureSize(breakerMotion,0));
     vec4 pose=texture2D(breakerMotion,mix(.5*texel,1.-.5*texel,vec2(u,frame)));
     float breeze=smoothstep(4.,13.,referenceWind);
-    float size=mix(.071,.18,breeze)*weight;
+    float size=mix(.05,.12,breeze)*weight;
     float ripple=sin(8.*along+3.*tm+2.*sin(3.2*along-1.4*tm));
     float breakup=sin(4.5*along+1.3*tm+2.3*ripple);
     size*=1.+.14*breakup;
@@ -99,7 +98,7 @@ export function spillingWhitecaps(T,ocean,uniforms,fragment,grid,drops){
   const lattice=new T.Vector2();
   function batch(geometry,spray){
     const material=new T.ShaderMaterial({uniforms:{...uniforms,lattice:{value:lattice}},
-      vertexShader:ocean.heightShader+ocean.foamPatchGLSL+vertex,fragmentShader:fragment,
+      vertexShader:ocean.heightShader+vertex,fragmentShader:fragment,
       defines:spray?{DROPS:1}:{WIND_SEA:1},
       side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true});
     const mesh=spray?new T.Points(geometry,material):new T.Mesh(geometry,material);

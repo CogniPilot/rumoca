@@ -1,5 +1,5 @@
 import {spillingWhitecaps} from './spilling-whitecaps.mjs';
-import {packetGLSL,fitSwash,washVertex,washFragment} from './beach-swash.mjs';
+import {fitSwash,washVertex,washFragment} from './beach-swash.mjs';
 import {rockSurf} from './rock-surf.mjs';
 import {motion} from './shore-motion.mjs';
 
@@ -92,7 +92,7 @@ function fitRibbon(mesh,line,steps){
   attr.needsUpdate=true;
 }
 
-const vertex=packetGLSL+`
+const vertex=`
   attribute vec4 shore;
   uniform sampler2D breakerMotion;
   varying vec3 point,sectionNormal;
@@ -112,14 +112,12 @@ const vertex=packetGLSL+`
       return;
     }
     float beat=smoothstep(.04,.32,swell.x);
-    float size=clamp(.105+.64*swell.x,.105,.68)*mix(.35,1.,facing);
-    size*=mix(.48,1.16,strength);
+    float size=breakerSize(packet);
     float frame=clamp((progress+1.2)*.375,0.,1.);
     float weight=smoothstep(0.,.21,frame)*(1.-smoothstep(.78,1.,frame));
     weight*=mix(.09,1.,strength)*mix(.48,1.,facing);
     float strike=smoothstep(.39,.56,frame);
-    float spent=smoothstep(.57,.86,frame);
-    float run=mix(.96,1.96,beat)*progress*(1.-.49*spent);
+    float run=shoreRun(progress,beat);
     float u=position.x;
     #ifdef DROPS
     float age=fract(position.y+1.55*progress);
@@ -146,7 +144,7 @@ const vertex=packetGLSL+`
     xy+=vec2(-inward.y,inward.x)*.21*(position.z-.5);
     #endif
     float base=heightAt(xy)+shortWaveHeight(xy);
-    point=vec3(xy,base+size*z);
+    point=vec3(xy,base+.62*size*z);
     sectionNormal=vec3(-inward*pose.w,pose.z);
     surf=vec4(u,frame,z,weight);
     // Follow the material around the fold. World-space planar projection
@@ -226,6 +224,8 @@ function droplets(T,count,instanced=false){
 
 export function shoreBreakers(T,terrain,ocean){
   const {water,heightShader}=ocean;
+  const control=ocean.U.surfControl??={value:new T.Vector4()};
+  const shoreLine=ocean.U.shoreLine??={value:null};
   const rocks=terrain.rocks?.length?rockSurf(T,terrain,ocean):null;
   const map=motionTexture(T);
   const uniforms={...ocean.U,breakerMotion:{value:map},beachCenter:{value:new T.Vector2(...terrain.center)}};
@@ -263,6 +263,7 @@ export function shoreBreakers(T,terrain,ocean){
     const {swell,tide}=uniforms,a=swell.value.x;
     const [x,y]=terrain.center;
     mesh.visible=enabled&&Math.hypot(camera.position.x-x,camera.position.y-y,camera.position.z)<135;
+    control.value.set(x,y,Number(mesh.visible),Number(enabled&&detail>=2));
     caps.update(camera.position,enabled?detail:0,sprayEnabled);
     wash.visible=mesh.visible;
     spray.visible=mesh.visible&&sprayEnabled&&detail>1;
@@ -284,6 +285,23 @@ export function shoreBreakers(T,terrain,ocean){
     amplitude=a;lastTide=tide.value;
     const line=crestPath(breakingLine(terrain,lastTide,a,segments));
     fitRibbon(mesh.geometry,line,steps);
+    // Index the exact same transects by angle on the main water grid.
+    if(shoreLine.value?.image.width!==segments){
+      shoreLine.value?.dispose();
+      const texture=new T.DataTexture(new Uint16Array(segments*4),segments,1,T.RGBAFormat,T.HalfFloatType);
+      texture.wrapS=T.RepeatWrapping;
+      texture.magFilter=texture.minFilter=T.LinearFilter;
+      shoreLine.value=texture;
+    }
+    const data=shoreLine.value.image.data,shore=mesh.geometry.attributes.shore;
+    for(let i=0;i<segments;i++){
+      const k=i*(steps+1);
+      data[4*i]=T.DataUtils.toHalfFloat(shore.getX(k)-x);
+      data[4*i+1]=T.DataUtils.toHalfFloat(shore.getY(k)-y);
+      data[4*i+2]=T.DataUtils.toHalfFloat(shore.getZ(k));
+      data[4*i+3]=T.DataUtils.toHalfFloat(shore.getW(k));
+    }
+    shoreLine.value.needsUpdate=true;
     fitSwash(wash.geometry,line,terrain,lastTide,washSteps);
     if(detail>1)fitRibbon(spray.geometry,line,drops-1);
   }
@@ -292,6 +310,8 @@ export function shoreBreakers(T,terrain,ocean){
     rocks?.dispose();
     water.remove(mesh,spray,wash);
     map.dispose();
+    control.value.set(0,0,0,0);
+    shoreLine.value?.dispose();shoreLine.value=null;
     for(const obj of [mesh,spray,wash]){
       obj.geometry.dispose();
       obj.material.dispose();

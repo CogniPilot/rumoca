@@ -1,4 +1,4 @@
-import {committeeCloth} from './committee-flag.mjs';
+import {committeeCloth,flagFabric} from './committee-flag.mjs';
 import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {inboardMixer,seamlessLoop} from './inboard-audio.mjs';
@@ -309,8 +309,7 @@ export function courseScene(T,scene,race){
   committeeHelipad.position.set(padX,padY,padZ);
   batchScenery(T,boat);
   boat.traverse(showInLowWaterCapture);
-  const flagMaterial=mat(0xff671a);flagMaterial.side=T.DoubleSide;
-  const cloth=committeeCloth(T,boat,flagMaterial,mastX);
+  const cloth=committeeCloth(T,boat,flagFabric(T),mastX);
   showInLowWaterCapture(cloth.flag);
   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=168;
   const ctx=canvas.getContext('2d'),texture=new T.CanvasTexture(canvas);

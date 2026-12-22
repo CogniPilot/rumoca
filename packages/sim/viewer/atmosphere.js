@@ -354,7 +354,11 @@ function whitecapField(T,U,contacts,facetNoise){
        vec2 group=local-vec2(.5*${crestSpeed}*tm,0.);
        vec2 packet=facetNoise(group*vec2(.055,.075));
        vec2 detail=facetNoise(group*vec2(.14,.20)+packet*.55);
-       vec2 bend=distant*(2.15*packet+.82*detail);
+       // Keep the resolved wave phase at the hull. Scatter the optical
+       // short-wave tail gradually as it leaves the contact region.
+       float spread=smoothstep(4.,22.,length(world-patchCenter));
+       vec2 bend=spread*(.92*packet+.51*detail)+distant*(1.23*packet+.31*detail);
+       vec2 crossing=facetNoise(group*vec2(.38,.32)+detail*.53);
        vec3 strain=vec3(0.);
        vec2 gradient=vec2(0.);
        // Reconstruct the slope and compression from the same Modelica
@@ -368,7 +372,9 @@ function whitecapField(T,U,contacts,facetNoise){
          // full variance after filtering erased distant and medium-tier caps.
          float resolved=1.-smoothstep(1.,3.14,fwidth(angle));
          angle+=dot(mode.xy,bend);
-         float steepness=resolved*k*mode.z;
+         // Crossing wave trains pass through the patch at different times.
+         float envelope=dot(direction,vec2(detail.x,crossing.y))+packet.y;
+         float steepness=resolved*k*mode.z*clamp(1.+.65*envelope,.42,1.52);
          float compression=steepness*cos(angle);
          strain+=compression*vec3(direction.x*direction.x,direction.y*direction.y,direction.x*direction.y);
          gradient-=steepness*sin(angle)*direction;
@@ -400,7 +406,7 @@ function whitecapField(T,U,contacts,facetNoise){
        float front=1.-smoothstep(.026,.088+lipAA,lipDistance);
        float source=smoothstep(3.4,5.0,wind10)*spilling*front;
        float groupEnergy=smoothstep(-.16,.49,packet.y+.51*detail.x);
-       source*=mix(1.,.012+.66*groupEnergy,distant);
+       source*=mix(.36+.96*groupEnergy,.012+.66*groupEnergy,distant);
        // Semi-Lagrangian advection. Foam moves with the water and wind
        // drift while the dispersive crest moves away at phase speed.
        vec2 drift=surfaceCurrent+${windFraction}*wind10*downwind;
@@ -447,8 +453,8 @@ function whitecapField(T,U,contacts,facetNoise){
          residual=1.-(1.-residual)*exp(-elapsed*9.*deposit);
        }
        // Unbiased rounding preserves the decay of thin foam in an 8-bit map.
-       float rounding=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))
-                             +.61803399*floor(tm*28.)));
+       float rounding=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))
+                            +fract(37.082039*tm));
        residual=floor(255.*residual+rounding)/255.;
        freshSource=floor(255.*freshSource+rounding)/255.;
        // Cox & Munk's measured slope variance rises with wind speed.
@@ -738,10 +744,13 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  // Share the short crests with the camera port at the air-water interface.
  U.shortWaveRange={value:new THREE.Vector2()};
  U.cameraPort={value:new THREE.Vector4(0,0,0,0)};
- const shortWaves=`
+ U.surfControl={value:new THREE.Vector4(0,0,0,0)};
+ U.shoreLine={value:null};
+ const shortWaves=foamPatchGLSL+`
  uniform float tm,bearing,referenceWind;
  uniform vec4 shortModes[12];uniform vec2 shortWaveRange;uniform vec3 meshCenter;
- float shortWaveHeight(vec2 point){
+ ${oceanSurface.breakingSurfaceGLSL}
+ float windSeaHeight(vec2 point){
    vec2 offset=abs(point-meshCenter.xy);
    float detail=1.-smoothstep(shortWaveRange.x,shortWaveRange.y,max(offset.x,offset.y));
    ${hasHullWake?'detail*=smoothstep(2.8,5.,distance(point,boat.xy));':''}
@@ -758,10 +767,14 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float crest=max(0.,height);
    float lift=3.1*crest*crest;
    return detail*swellExposure(point,along)*(height+.17*lift/(.17+lift)*smoothstep(4.,12.,referenceWind));
+ }
+ float shortWaveHeight(vec2 point){
+   return windSeaHeight(point)+breakerRise(point);
  }`;
  const water=new THREE.Mesh(waterMesh(waterMeshKey),new THREE.ShaderMaterial({uniforms:U,side:THREE.DoubleSide,
- vertexShader:oceanSurface.meshMorph+oceanSurface.sunShadow+field+shortWaves+foamPatchGLSL+`varying vec3 wp;
+ vertexShader:oceanSurface.meshMorph+oceanSurface.sunShadow+field+shortWaves+`varying vec3 wp;varying float breakingLift;
  void main(){
+ breakingLift=0.;
  wp=vec3(waterVertex(position.xy,meshCenter.xy),tide);
  vec2 offset=abs(wp.xy-meshCenter.xy);
  float detail=1.-smoothstep(420.,550.,max(offset.x,offset.y));
@@ -770,7 +783,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  #endif
  if(detail>0.){
    wp.z+=detail*(swell.x*sin(swell.y+dot(wp.xy-swellCenter,swell.zw))+sampledHeightsAt(wp.xy).x+bowElevation(wp.xy)+wildlifeWave(wp.xy).x);
-   wp.z+=shortWaveHeight(wp.xy);
+   breakingLift=breakerRise(wp.xy);
+   wp.z+=windSeaHeight(wp.xy)+breakingLift;
    #ifdef VERTEX_SLOPE
    resolvedSlope=surfaceSlope(wp.xy)*detail;
    #endif
@@ -782,7 +796,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  #endif
  gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`,
  fragmentShader:lookup+skyNoiseGLSL+field+foamPatchGLSL+`
- varying float directSun;
+ varying float directSun,breakingLift;
  uniform vec4 foamTravel;
  uniform sampler2D windMap,foamTexture,whitecapMap,swimmerFoam; uniform vec3 whitecapBounds; uniform float windFieldActive,windBlend,referenceWind,windPeriod,rippleScale;
  uniform vec3 underwaterFogColor;uniform float underwaterFogDensity;
@@ -992,6 +1006,10 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    #else
    vec2 d=surfaceSlope(wp.xy);
    #endif
+   // The new face bends reflected and transmitted rays, even with foam hidden.
+   vec3 face=vec3(wp.xy,breakingLift);
+   vec3 tilt=cross(dFdx(face),dFdy(face));
+   d-=clamp(tilt.xy*sign(tilt.z)/max(1e-9,abs(tilt.z)),vec2(-1.2),vec2(1.2));
    vec4 swimmer=wildlifeWave(wp.xy);
    d+=swimmer.zw;
    vec2 displacementSlope=d;
@@ -1016,16 +1034,22 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    vec2 whitecap=vec2(0.),seaSlope=vec2(0.);
    if(whitecapBounds.z>0.&&atlasWeight>0.){
      vec4 seaFoam=texture2D(whitecapMap,atlas);
-     whitecap=seaFoam.rg*atlasWeight;
+     // Bilinear advection of 8-bit coverage can strand a few counts
+     // across clear water. Suppress this floor before amplifying the lip.
+     whitecap=seaFoam.rg*smoothstep(vec2(2./255.),vec2(6./255.),seaFoam.rg)*atlasWeight;
      seaSlope=atlasWeight*(seaFoam.ba-vec2(128./255.));
      d+=seaSlope*mix(1.,.32,lull)*(1.+.65*windChop);
    }
    float distant=smoothstep(24.,98.,eyeDistance);
    #if OCEAN_DETAIL > 0
    // Preserve a range of slopes as the fine wind facets drop below a pixel.
-   vec2 ripples=facetNoise((p-vec2(.64*tm,0.))*vec2(1.55,.94));
+   vec2 oblique=mat2(.87,.49,-.49,.87)*(p-vec2(.64*tm,.08*tm));
+   vec2 ripples=facetNoise(oblique*vec2(1.34,1.06));
    float visibleRipple=1.-smoothstep(.27,.83,length(fwidth(wp.xy)));
-   d+=distant*visibleRipple*windChop*rippleScale*(.25*ripples.x*baseDir+.17*ripples.y*vec2(-baseDir.y,baseDir.x));
+   // Cross the longest visible ridges before they turn into parallel
+   // bands at a shallow viewing angle.
+   float crossChop=smoothstep(10.,42.,eyeDistance)*visibleRipple*windChop*rippleScale;
+   d+=crossChop*(.24*ripples.x*baseDir+.23*ripples.y*vec2(-baseDir.y,baseDir.x));
    #endif
    vec3 n=normalize(vec3(-d,1.));vec3 ref=reflect(-eye,n);
    if(under>.5){
@@ -1296,7 +1320,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      // edge at crest speed and carry its broken trails with the slower drift.
      if(density>.006){
        vec2 lipGrain=texture2D(foamTexture,lip*vec2(.24,.15)).rb;
-       vec2 crestUV=lip*vec2(1.29,.41)+.13*lipGrain+.065*seaSlope;
+       vec2 curl=facetNoise(lip*vec2(.82,.56)+.32*lipGrain);
+       vec2 crestUV=lip*vec2(1.29,.41)+.26*curl+.13*lipGrain+.065*seaSlope;
        float crestLace=texture2D(swimmerFoam,crestUV).r;
        float line=abs(slope+.028+.068*(crestLace-.5)+.055*(lipGrain.x-.5));
        float shoulder=1.-smoothstep(.007,.114+.04*subpixel,line);

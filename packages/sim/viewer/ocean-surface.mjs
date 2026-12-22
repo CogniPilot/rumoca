@@ -1,4 +1,5 @@
-// Shading detail only. The worker and surface probes own the elevation field.
+import {breakingSurfaceGLSL} from './beach-swash.mjs';
+
 const facetNoise=`
 // Irregular microfacet normals only. These do not move the waterline.
 vec2 facetSeed(vec2 cell){
@@ -240,4 +241,4 @@ const meshMorph=`
    return world-blend*mod(world,2.*stepSize);
  }`;
 
-export const oceanSurface={waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
+export const oceanSurface={breakingSurfaceGLSL,waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
