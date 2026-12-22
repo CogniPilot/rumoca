@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
+import {cp, mkdtemp, mkdir, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -29,6 +29,24 @@ test('the library digest covers every Modelica file by path and bytes, and nothi
   const empty = await mkdtemp(path.join(tmpdir(), 'rumoca-provenance-empty-'));
   await assert.rejects(librarySourceDigest(empty), /holds no Modelica source/);
   await rm(empty, {recursive: true, force: true});
+});
+
+test('content mounts have the same digest as materialized packages', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rumoca-provenance-mounts-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const checkout = path.join(root, 'checkout', 'Rumoca');
+  const mountedPack = path.join(root, 'world-pack');
+  const assembled = path.join(root, 'assembled', 'Rumoca');
+  await mkdir(checkout, {recursive: true});
+  await mkdir(mountedPack);
+  const world = 'within Rumoca; package Worlds end Worlds;\n';
+  await writeFile(path.join(mountedPack, 'package.mo'), world);
+  await writeFile(path.join(checkout, 'package.mo'), 'package Rumoca end Rumoca;\n');
+  await symlink(mountedPack, path.join(checkout, 'Worlds'), 'dir');
+  await cp(checkout, assembled, {recursive: true, dereference: true});
+  assert.equal(await librarySourceDigest(checkout), await librarySourceDigest(assembled));
+  await writeFile(path.join(mountedPack, 'package.mo'), world + '\n');
+  assert.notEqual(await librarySourceDigest(checkout), await librarySourceDigest(assembled));
 });
 
 test('a record names a model, a full commit and a sha256 digest', () => {

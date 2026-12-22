@@ -1,0 +1,40 @@
+function address(value,base) {
+  if(typeof value!=='string' || value.length===0)throw Error('Asset pack is missing an asset address');
+  const url=new URL(value,base);
+  if(!['http:','https:'].includes(url.protocol))throw Error('Asset pack addresses must use HTTP or HTTPS');
+  return url;
+}
+
+function register(entries,rows,base) {
+  for(const row of rows??[]) {
+    if(typeof row?.id!=='string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.id))throw Error('Invalid asset pack entry id');
+    if(entries.has(row.id))throw Error('Duplicate asset pack entry '+row.id);
+    entries.set(row.id,{row,base});
+  }
+}
+
+export async function launchAssets(location,defaultManifest,readJSON,defaults={}) {
+  const launch=new URL(location),worlds=new Map(),entities=new Map();
+  const manifests=[address(defaultManifest,launch),...launch.searchParams.getAll('pack').map(value=>address(value,launch))];
+  const catalogs=await Promise.all(manifests.map(async base=>{
+    const pack=await readJSON(base);
+    if(pack?.schema!==1)throw Error('Unsupported asset pack schema at '+base.href);
+    return {base,pack};
+  }));
+  for(const {base,pack} of catalogs){
+    register(worlds,pack.worlds,base);
+    register(entities,pack.entities,base);
+  }
+  const worldName=launch.searchParams.get('world')??defaults.world;
+  const entityName=launch.searchParams.get('entity')??defaults.entity;
+  const world=worlds.get(worldName),entity=entities.get(entityName);
+  if(!world || !entity)throw Error('Unknown world or entity in the launch address');
+  const drive=entity.row.drives?.find(choice=>choice.world===worldName);
+  if(!drive)throw Error(entityName+' has no runtime for '+worldName);
+  return {
+    map:address(world.row.map,world.base),
+    roads:address(world.row.roads,world.base),
+    runtime:address(drive.runtime,entity.base),
+    model:drive.model
+  };
+}
