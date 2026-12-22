@@ -11,7 +11,7 @@ pub(crate) struct FunctionSignature {
     pub(crate) outputs: Vec<(String, Component)>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CallTypeOverrides {
     by_alias: HashMap<String, HashMap<DefId, DefId>>,
     by_alias_def_id: HashMap<DefId, HashMap<DefId, DefId>>,
@@ -106,7 +106,102 @@ pub(crate) fn build_function_signatures(tree: &ClassTree) -> HashMap<DefId, Func
     signatures
 }
 
-pub(crate) fn build_call_type_overrides(
+/// Every input [`build_call_type_overrides`] reads: the class and, in map
+/// order, each instance override's key, alias and target. Order is part of the
+/// key because a later override of the same alias replaces an earlier one.
+#[derive(Clone, PartialEq, Eq)]
+struct CallTypeOverridesKey {
+    class_def_id: DefId,
+    instance_overrides: Option<Vec<(DefId, String, DefId)>>,
+}
+
+/// Hashes the ids and only the length of each alias; equality still compares
+/// the alias text, so keys whose aliases differ land in one bucket and stay
+/// distinct.
+impl std::hash::Hash for CallTypeOverridesKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.class_def_id.hash(state);
+        self.instance_overrides.is_some().hash(state);
+        for (alias_def_id, alias, target_def_id) in self.instance_overrides.iter().flatten() {
+            alias_def_id.hash(state);
+            alias.len().hash(state);
+            target_def_id.hash(state);
+        }
+    }
+}
+
+impl CallTypeOverridesKey {
+    fn new(class_def_id: DefId, instance_overrides: Option<&ClassOverrideMap>) -> Self {
+        Self {
+            class_def_id,
+            instance_overrides: instance_overrides.map(|overrides| {
+                overrides
+                    .iter()
+                    .map(|(&alias_def_id, class_override)| {
+                        (
+                            alias_def_id,
+                            class_override.alias.clone(),
+                            class_override.target_def_id,
+                        )
+                    })
+                    .collect()
+            }),
+        }
+    }
+}
+
+/// Call type overrides for one class tree, built once per distinct input.
+///
+/// Typechecking asks for the overrides of the same class instance once per
+/// binding, class body and overlay specialization; the result depends only on
+/// the tree and the key, so each distinct key is built once and handed out by
+/// value (callers extend their copy with call substitutions). The owner resets
+/// it whenever it switches to another tree.
+#[derive(Default)]
+pub(crate) struct CallTypeOverridesMemo {
+    built: HashMap<CallTypeOverridesKey, CallTypeOverrides>,
+    #[cfg(test)]
+    builds: usize,
+}
+
+impl CallTypeOverridesMemo {
+    pub(crate) fn get(
+        &mut self,
+        tree: &ClassTree,
+        class_def_id: DefId,
+        instance_overrides: Option<&ClassOverrideMap>,
+    ) -> CallTypeOverrides {
+        let key = CallTypeOverridesKey::new(class_def_id, instance_overrides);
+        let overrides = match self.built.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                #[cfg(test)]
+                {
+                    self.builds += 1;
+                }
+                entry.insert(build_call_type_overrides(
+                    tree,
+                    class_def_id,
+                    instance_overrides,
+                ))
+            }
+        };
+        debug_assert_eq!(
+            *overrides,
+            build_call_type_overrides(tree, class_def_id, instance_overrides),
+            "a memoized call type override must equal a fresh build"
+        );
+        overrides.clone()
+    }
+
+    /// How many times an override set has been built.
+    #[cfg(test)]
+    pub(crate) fn built_count(&self) -> usize {
+        self.builds
+    }
+}
+
+fn build_call_type_overrides(
     tree: &ClassTree,
     class_def_id: DefId,
     instance_overrides: Option<&ClassOverrideMap>,

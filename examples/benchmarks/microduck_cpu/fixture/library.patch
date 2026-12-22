@@ -1,3 +1,10 @@
+--- a/modelica/Rumoca/Benchmarks/MuJoCo/Native/Primal.mo
++++ b/modelica/Rumoca/Benchmarks/MuJoCo/Native/Primal.mo
+@@ -201,3 +201 @@
+-            for column in 1:axis loop
+-              H[axis, column] := H[axis, column] + jacobian[row, column]*weighted;
+-            end for;
++            H[axis, :] := H[axis, :] + jacobian[row, :]*weighted;
 --- /dev/null
 +++ b/modelica/Rumoca/MultiBodyLie/CenterOfMassFrame.mo
 @@ -0,0 +1,240 @@

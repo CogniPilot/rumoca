@@ -234,3 +234,23 @@ fn a_tunable_zero_factor_leaves_an_ordinary_state_that_solves() {
     let result = simulate(&source).unwrap_or_else(|error| panic!("{error}"));
     assert_solved(&result, "tunable k");
 }
+
+/// An inert derivative has an empty source column, yet index reduction can
+/// still match it: differentiating `4*im = 3*w` gives a row that reads
+/// `der(im)`, so the reducer prepares the system with `im` still a state, and
+/// the demotion applies only to a system the reducer leaves singular.
+#[test]
+fn index_reduction_can_match_an_inert_derivative_through_a_differentiated_row() {
+    let compiled = Compiler::new()
+        .model("InertState")
+        .compile_str(SOURCE, "inert_state.mo")
+        .unwrap();
+    let lowered = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &SimOptions::default())
+        .expect("InertState lowers through Solve IR");
+    let states = lowered.state_scalar_count();
+    let slot = lowered.problem.layout.binding("im");
+    assert!(
+        matches!(slot, Some(rumoca_ir_solve::ScalarSlot::Y { index, .. }) if index < states),
+        "`im` stays a state: {slot:?} with {states} state scalars"
+    );
+}

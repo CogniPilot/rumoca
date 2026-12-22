@@ -461,16 +461,11 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         {
             return self.differentiate_component(&definition, order, provenance);
         }
-        let anchor = match (self.derivative_anchors, self.candidate) {
-            (DerivativeAnchors::Affine, Some(candidate)) => self
-                .facts
-                .equalities
-                .anchor_for_demotion(algebraic.index(), candidate.state),
-            (anchors, _) => self
-                .facts
-                .equalities
-                .derivative_anchor(algebraic.index(), anchors),
-        };
+        let anchor = self.facts.equalities.reconstruction_anchor(
+            algebraic.index(),
+            self.derivative_anchors,
+            self.candidate.map(|candidate| candidate.state),
+        );
         let Some((anchor, sign)) = anchor else {
             let definition = self
                 .facts

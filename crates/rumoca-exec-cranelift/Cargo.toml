@@ -23,6 +23,7 @@ tracing.workspace = true
 [dev-dependencies]
 tracing-subscriber.workspace = true
 rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
+serde_json.workspace = true
 # The AArch64 backend, to compile for it on any host (#699).
 cranelift-codegen = { version = "0.125", features = ["arm64"] }
 

@@ -9,8 +9,8 @@
 //! shares it without a per-container walk. In memory the resolved sites share
 //! the owner's immutable interface storage.
 
-use super::SolvePureCallTable;
 use super::{SolvePureCallDirectionalSite, SolvePureCallOwnerId, SolvePureCallSite};
+use super::{SolvePureCallTable, SolvePureCallTableWire};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -83,8 +83,8 @@ impl SolvePureCallTable {
     }
 }
 
-/// An owner table read from the wire that stays current for the sites that
-/// follow it in the same document.
+/// An owner table read from its wire form that stays current for the sites
+/// that follow it in the same document.
 pub struct ScopedSolvePureCallTable {
     table: SolvePureCallTable,
     scope: SolvePureCallWireScope,
@@ -101,7 +101,8 @@ impl ScopedSolvePureCallTable {
 
 impl<'de> Deserialize<'de> for ScopedSolvePureCallTable {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let table = SolvePureCallTable::deserialize(deserializer)?;
+        let table =
+            SolvePureCallTable::from_wire(SolvePureCallTableWire::deserialize(deserializer)?);
         let scope = table.enter_wire_scope();
         Ok(Self { table, scope })
     }

@@ -52,6 +52,11 @@ fn a_range_valued_rate_retains_real_tensor_derivatives() {
             .expect("the slice has a position constraint")
     });
     assert_eq!(constraint.proof.maximum_order, 2);
+    let (_, second_order) = super::demotion_bounds::assert_holonomic_bounds_sound(&model);
+    assert!(
+        second_order > 0,
+        "the position constraint is left unbounded"
+    );
     let (rebuilt, manifold) =
         rebuild_holonomic_constraint(&ReductionSource::new(&model), &constraint, &[]).unwrap();
     assert_eq!(manifold.len(), 2);

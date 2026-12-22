@@ -238,9 +238,11 @@ fn prepare_source<'source>(
         // independent basis for exactly those coordinates, so route a singular
         // system through it before surfacing the reducer's failure. Nothing that
         // the reducer already accepts changes: this branch is reached only when
-        // it fails. A state derivative no equation reads (STRUCT-T04) is never
-        // matched, so such a system is always singular here; it is prepared
-        // again with those states declared algebraic before the formal path.
+        // it fails. A state derivative no equation reads (STRUCT-T04) has an
+        // empty source column, though index reduction can still match it
+        // through a differentiated row that reads the state; a system the
+        // reducer leaves singular is prepared again with those states declared
+        // algebraic before the formal path.
         Err(error) if matches!(error, StructuralError::Singular { .. }) => {
             if let Some(demoted) = demote_inert_states(model)? {
                 return prepare_quotient(demoted, overrides, input_policy);

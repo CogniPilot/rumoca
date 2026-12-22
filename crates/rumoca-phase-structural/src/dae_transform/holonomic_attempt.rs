@@ -193,29 +193,30 @@ pub(super) fn attempt_holonomic_candidate(
         });
         return Ok(HolonomicAttempt::Rejected);
     }
-    let (next, retained_error, structural) =
-        match holonomic_analysis(&rebuilt, &constraint, reuse, &source.demotion_rows) {
-            Ok(structural) => (None, None, Some(structural)),
-            Err(error) => match unmatched_residue(&error) {
-                Some(next) if next <= residue => (Some(next), Some(error), None),
-                Some(next) => {
-                    observer.observe(ReductionEvent::Attempt {
-                        lane: Lane::Holonomic,
-                        identity,
-                        outcome: refused_holonomic_outcome(next, residue),
-                    });
-                    return Ok(HolonomicAttempt::Rejected);
-                }
-                None => {
-                    observer.observe(ReductionEvent::Attempt {
-                        lane: Lane::Holonomic,
-                        identity,
-                        outcome: AttemptOutcome::NonSingularFailure { error: &error },
-                    });
-                    return Ok(HolonomicAttempt::Rejected);
-                }
-            },
-        };
+    let (analysis, reusable) =
+        holonomic_analysis(&rebuilt, &constraint, reuse, &source.demotion_rows);
+    let (next, retained_error, structural) = match analysis {
+        Ok(structural) => (None, None, Some(structural)),
+        Err(error) => match unmatched_residue(&error) {
+            Some(next) if next <= residue => (Some(next), Some(error), None),
+            Some(next) => {
+                observer.observe(ReductionEvent::Attempt {
+                    lane: Lane::Holonomic,
+                    identity,
+                    outcome: refused_holonomic_outcome(next, residue),
+                });
+                return Ok(HolonomicAttempt::Rejected);
+            }
+            None => {
+                observer.observe(ReductionEvent::Attempt {
+                    lane: Lane::Holonomic,
+                    identity,
+                    outcome: AttemptOutcome::NonSingularFailure { error: &error },
+                });
+                return Ok(HolonomicAttempt::Rejected);
+            }
+        },
+    };
     let discarded = discarded_initial_after_attempt(
         model,
         &rebuilt,
@@ -263,6 +264,7 @@ pub(super) fn attempt_holonomic_candidate(
             manifold,
             residue: next,
             error: retained_error.expect("reduced candidate retains its proving error"),
+            reusable,
         }),
     })
 }

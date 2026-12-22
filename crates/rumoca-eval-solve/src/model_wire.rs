@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 /// Current canonical `SolveModel` wire schema.
 ///
 /// The model schema is distinct from `SOLVE_SCHEMA_VERSION`, which versions
-/// the nested canonical `SolveProblem`.
-pub const SOLVE_MODEL_SCHEMA_VERSION: u16 = 5;
+/// the nested canonical `SolveProblem`. 6 embeds a pure-call table whose
+/// independent invocations write no body (Solve schema 105).
+pub const SOLVE_MODEL_SCHEMA_VERSION: u16 = 6;
 
 /// Borrowed canonical construction inputs for one solver model.
 ///
@@ -21,7 +22,7 @@ pub const SOLVE_MODEL_SCHEMA_VERSION: u16 = 5;
 #[derive(Debug, Serialize)]
 pub struct SolveModelWireRef<'model> {
     schema_version: u16,
-    pure_calls: &'model solve::SolvePureCallTable,
+    pure_calls: solve::SolvePureCallTableWire,
     problem: &'model solve::SolveProblem,
     initial_y: &'model solve::SolveInitialValues,
     solver_nominals: &'model [f64],
@@ -56,7 +57,7 @@ pub fn solve_model_wire(
     })?;
     Ok(SolveModelWireRef {
         schema_version: SOLVE_MODEL_SCHEMA_VERSION,
-        pure_calls: &model.pure_calls,
+        pure_calls: model.pure_calls.to_wire(),
         problem: &model.problem,
         initial_y: &model.initial_y,
         solver_nominals: &model.solver_nominals,

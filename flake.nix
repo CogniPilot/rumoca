@@ -471,9 +471,13 @@
         ];
         juliaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ ciJulia ]);
         modelicaShell = templateRuntimeShell (pkgs.lib.optionals pkgs.stdenv.isLinux [ openModelicaCli ]);
+        # The FMI job's Python is a venv holding only FMPy (installed by pip), so the
+        # shell needs a bare interpreter: ciPython's packages are not visible in the
+        # venv and only made the shell build jax and a TeX distribution (via casadi).
+        # OpenModelica is used by the modelica group alone, which has its own shell.
         fmiShell = templateRuntimeShell (
           [
-            ciPython
+            pkgs.python312
             pkgs.cmake
             pkgs.curl
             pkgs.jre_headless
@@ -481,7 +485,6 @@
             pkgs.nodejs_22
             pkgs.unzip
           ]
-          ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ openModelicaCli ]
         );
         docsShell = mkDevShell (
           [

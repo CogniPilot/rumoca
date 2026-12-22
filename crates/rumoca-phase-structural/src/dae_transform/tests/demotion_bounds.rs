@@ -49,7 +49,7 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
     };
     let residue = unmatched_residue(&error).expect("a singular system has a residue");
     let mut threaded = HolonomicReductionState::new(residue, error.clone());
-    threaded.reusable = reusable;
+    threaded.model = current_model::CurrentModel::new(None, reusable);
     let mut fresh = HolonomicReductionState::new(residue, error);
     for _ in 0..3 {
         let Some(step @ DemotionStep::Reduced { .. }) =
@@ -59,8 +59,8 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
         };
         threaded.accept_demotion(step);
         assert!(
-            threaded.reusable.is_some(),
-            "a demotion without a manifold hands its incidence to the next round"
+            threaded.model.incidence().is_some(),
+            "a demotion hands its incidence to the next round"
         );
         let Some(step @ DemotionStep::Reduced { .. }) =
             fresh.direct_step(&model, true, &mut ()).unwrap()
@@ -68,7 +68,8 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
             panic!("an independent block reduces");
         };
         fresh.accept_demotion(step);
-        fresh.reusable = None;
+        let reduced = fresh.model.take_reduced().expect("a demotion reduces");
+        fresh.model.replace(reduced, None);
         assert_eq!(threaded.residue, fresh.residue);
         assert_eq!(
             serde_json::to_vec(threaded.current(&model)).unwrap(),
@@ -266,13 +267,15 @@ fn demotion_residue_bound_is_a_lower_bound_on_the_rebuilt_residue() {
     ];
     for model in &models {
         let (analysis, reusable) = structural_analysis_capturing(model, None, None);
-        let residue = unmatched_residue(&analysis.err().expect("the fixture is singular"))
-            .expect("a singular fixture has a residue");
+        let singular = analysis.err().expect("the fixture is singular");
+        assert!(
+            unmatched_residue(&singular).is_some(),
+            "a singular fixture has a residue"
+        );
         let reusable = reusable.expect("the fixture builds its incidence");
         let source = ReductionSource::new(model);
         let candidates = source.inspect(direct_state_constraints);
-        let screen =
-            demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows, residue);
+        let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
         for candidate in candidates.admissible.iter().chain(&candidates.conditional) {
             let Some(bound) =
                 source.inspect(|view, facts| screen.residue_bound(view, facts, candidate))
@@ -361,7 +364,7 @@ fn a_definition_reading_an_anchored_algebraic_is_bounded_soundly() {
         Some(2),
         "the demotion leaves der(x) and der(s) competing"
     );
-    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows, 1);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
     let bound = source
         .inspect(|view, facts| screen.residue_bound(view, facts, &candidate))
         .expect("the closure follows w through its state anchor");
@@ -443,7 +446,7 @@ fn causal_definition_bound_is_sound(operator: dae::BinaryOperator) {
         .err()
         .and_then(|error| unmatched_residue(&error))
         .unwrap_or(0);
-    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows, 1);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
     let bound = source
         .inspect(|view, facts| screen.residue_bound(view, facts, &candidate))
         .expect("the closure follows w through its causal definition");
@@ -514,7 +517,7 @@ fn a_definition_reading_a_defined_state_is_bounded_soundly() {
         source.inspect(|_, facts| facts.derivative_definitions.iter().any(Option::is_some)),
         "der(s) = w is an explicit derivative definition"
     );
-    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows, 1);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
     let bound = source
         .inspect(|view, facts| screen.residue_bound(view, facts, &candidate))
         .expect("the closure reads the definition's own columns");
@@ -582,7 +585,7 @@ fn a_definition_reading_a_state_defined_by_a_state_is_bounded_soundly() {
     let reusable = reusable.expect("the fixture builds its incidence");
     let source = ReductionSource::new(&model);
     let candidate = defined.expect("the fixture defines x by s");
-    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows, 1);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
     let bound = source
         .inspect(|view, facts| screen.residue_bound(view, facts, &candidate))
         .expect("a definition read through a state-valued rate is bounded");
@@ -595,4 +598,95 @@ fn a_definition_reading_a_state_defined_by_a_state_is_bounded_soundly() {
         bound <= actual,
         "bound {bound} exceeds rebuilt residue {actual}"
     );
+}
+
+/// Once a candidate reduces, a later one is skipped only when its residue bound
+/// proves it cannot sort: a positive bound skips it, and a zero bound (it may
+/// sort) leaves it to be reconstructed.
+#[test]
+fn after_a_reduction_only_a_positive_residue_bound_skips_a_candidate() {
+    let mut zero = 0;
+    let mut positive = 0;
+    // One pinned block sorts when its state is demoted (bound 0); with two,
+    // either demotion leaves the other block's residue (bound 2), which the
+    // row count alone does not exclude.
+    for model in [
+        pinned_blocks(1, vec![]),
+        pinned_blocks(2, vec![]),
+        pinned_blocks(2, vec![3]),
+        mixed_width_constraint().0,
+    ] {
+        let (analysis, reusable) = structural_analysis_capturing(&model, None, None);
+        let residue = unmatched_residue(&analysis.err().expect("the fixture is singular"))
+            .expect("a singular fixture has a residue");
+        let reusable = reusable.expect("the fixture builds its incidence");
+        let source = ReductionSource::new(&model);
+        let candidates = source.inspect(direct_state_constraints);
+        let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+        for candidate in candidates.admissible.iter().chain(&candidates.conditional) {
+            let Some(bound) =
+                source.inspect(|view, facts| screen.residue_bound(view, facts, candidate))
+            else {
+                continue;
+            };
+            if source
+                .demotion_rows
+                .cannot_sort(candidate.state, residue, &[])
+            {
+                continue;
+            }
+            let screened = screen_direct_candidate(
+                &source,
+                Some(&screen),
+                candidate,
+                (residue, &[], true),
+                &mut (),
+            );
+            if bound == 0 {
+                zero += 1;
+                assert_eq!(screened, Screening::Attempt, "a candidate that may sort");
+            } else {
+                positive += 1;
+                assert_eq!(screened, Screening::BoundCannotSort, "bound {bound}");
+            }
+        }
+    }
+    assert!(zero > 0 && positive > 0, "zero {zero}, positive {positive}");
+}
+
+/// Check the holonomic residue bound of every index-reduction candidate of
+/// `model` against the system its reconstruction actually builds: a bound
+/// never exceeds the rebuilt residue, and a second-order proof, which
+/// differentiates past what the closure follows, is never bounded. Returns
+/// how many candidates were bounded and how many second-order ones were seen.
+pub(super) fn assert_holonomic_bounds_sound(model: &dae::Dae) -> (usize, usize) {
+    let (_, reusable) = structural_analysis_capturing(model, None, None);
+    let reusable = reusable.expect("the fixture builds its incidence");
+    let source = ReductionSource::new(model);
+    let screen = demotion_screen::DemotionScreen::new(&reusable, &source.demotion_rows);
+    let candidates = source.inspect(constraints::index_reduction_constraints);
+    let (mut bounded, mut second_order) = (0, 0);
+    for constraint in &candidates {
+        let bound =
+            source.inspect(|view, facts| screen.holonomic_residue_bound(view, facts, constraint));
+        if constraint.proof.maximum_order == 2 {
+            assert_eq!(bound, None, "a second-order proof is never bounded");
+            second_order += 1;
+            continue;
+        }
+        let Some(bound) = bound else {
+            continue;
+        };
+        let (rebuilt, _) = rebuild_holonomic_constraint(&source, constraint, &[]).unwrap();
+        let actual = match structural_analysis(&rebuilt) {
+            Ok(_) => 0,
+            Err(error) => unmatched_residue(&error).expect("an ordinary singularity"),
+        };
+        assert!(
+            bound <= actual,
+            "holonomic bound {bound} exceeds rebuilt residue {actual}"
+        );
+        bounded += 1;
+    }
+    (bounded, second_order)
 }

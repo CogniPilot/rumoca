@@ -4,6 +4,7 @@
 
 use super::super::owned_jit_module::OwnedJitModule;
 use super::super::to_backend_err;
+use super::symbols::observation_owner_symbol;
 use super::{
     CompileError, CompiledPureCallTable, NativeOwnerSupport, PureCallSymbol, checked_cells,
 };
@@ -20,13 +21,6 @@ pub(super) fn publishes_predicates(owner: &solve::SolvePureCallOwner) -> bool {
         .outputs()
         .iter()
         .any(|output| output.assertion_level().is_some())
-}
-
-pub(super) fn observation_owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {
-    format!(
-        "rumoca_typed_pure_call_observation_{table}_{}",
-        owner.index()
-    )
 }
 
 /// The owner-output cell of each predicate output, by output index.

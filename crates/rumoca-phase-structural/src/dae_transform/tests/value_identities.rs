@@ -467,3 +467,28 @@ fn connector_value<'dae>(view: dae::DaeView<'dae>, expression: dae::ExprId<'dae>
         _ => panic!("fixture expression uses no other operations"),
     }
 }
+
+/// A lift through an additive value proof differentiates the proof's source
+/// nodes, so the holonomic residue bound follows those and stays below every
+/// rebuilt residue.
+#[test]
+fn a_lifted_value_is_bounded_through_its_sources() {
+    for dimensions in [vec![], vec![1], vec![3]] {
+        let model = connector_with_return_equation(dimensions, false, true, true);
+        let (bounded, _) = super::demotion_bounds::assert_holonomic_bounds_sound(&model);
+        assert!(bounded > 0, "the fixture exercises the bound");
+        let lift = model.inspect(|view| {
+            let facts = constraints::DifferentiationFacts::collect(view);
+            constraints::index_reduction_constraints(view, &facts)
+                .into_iter()
+                .find(|candidate| {
+                    candidate.owner_ordinal == 3 && candidate.lifted_algebraic.is_some()
+                })
+                .expect("the independent s=L-q equation provides a lift definition")
+        });
+        assert!(
+            lift.proof.lifted_value.is_some(),
+            "the lift carries a value proof"
+        );
+    }
+}

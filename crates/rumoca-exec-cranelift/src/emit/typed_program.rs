@@ -42,7 +42,11 @@ mod reduction_maximum_tests;
 mod scalar_forwarding;
 #[cfg(test)]
 mod scalar_lifetime_tests;
+mod shared_forms;
+#[cfg(test)]
+mod shared_forms_tests;
 mod support;
+mod symbols;
 mod tensor;
 #[cfg(test)]
 mod tensor_product_tests;
@@ -61,8 +65,7 @@ use cranelift_module::{FuncId, Linkage, Module};
 use input_results::InputResults;
 use layout::{IssuedHomes, ProgramLayout};
 use observation::{
-    ObservationLowering, declare_observation, observation_cells, observation_owner_symbol,
-    publishes_predicates,
+    ObservationLowering, declare_observation, observation_cells, publishes_predicates,
 };
 use operators::{map_binary, map_float_compare, map_int_compare, map_unary};
 use rumoca_ir_solve as solve;
@@ -70,6 +73,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 pub use support::{NativeFormDecline, NativeFormSupport, NativeOwnerSupport};
+use symbols::{
+    directional_owner_symbol, observation_owner_symbol, owner_symbol, recursive_owner_symbol,
+};
 
 const CELL_BYTES: usize = std::mem::size_of::<u64>();
 
@@ -438,6 +444,8 @@ struct TableCompiler {
     recursive_functions: Vec<Option<FuncId>>,
     input_results: Vec<InputResults>,
     bound_bodies: BoundBodies,
+    /// The earlier owner whose forms each owner reuses (`shared_forms`).
+    reused_forms: Vec<shared_forms::ReusedForms>,
 }
 
 impl TableCompiler {
@@ -464,7 +472,8 @@ impl TableCompiler {
         let mut directional_functions = Vec::with_capacity(table.owners().len());
         let mut recursive_functions = Vec::with_capacity(table.owners().len());
         let mut observation_functions = Vec::with_capacity(table.owners().len());
-        for (owner, admitted) in table.owners().iter().zip(support) {
+        let reused_forms = shared_forms::reused_forms(table);
+        for ((owner, admitted), reused) in table.owners().iter().zip(support).zip(&reused_forms) {
             if !admitted.primal_is_native() {
                 functions.push(None);
                 observation_functions.push(None);
@@ -484,19 +493,22 @@ impl TableCompiler {
                 ),
                 None => None,
             });
-            observation_functions.push(declare_observation(
-                &mut module,
-                (table_id, owner),
-                admitted,
-                &signature,
-            )?);
+            observation_functions.push(match reused.program {
+                Some(source) => observation_functions[source],
+                None => declare_observation(&mut module, (table_id, owner), admitted, &signature)?,
+            });
             let name = owner_symbol(table_id, owner.id());
-            functions.push(Some(
-                module
-                    .declare_function(&name, Linkage::Export, &signature)
-                    .map_err(to_backend_err)?,
-            ));
-            let directional_function = if admitted.directional_is_native() {
+            functions.push(match reused.primal {
+                Some(source) => functions[source],
+                None => Some(
+                    module
+                        .declare_function(&name, Linkage::Export, &signature)
+                        .map_err(to_backend_err)?,
+                ),
+            });
+            let directional_function = if let Some(source) = reused.program {
+                directional_functions[source]
+            } else if admitted.directional_is_native() {
                 Some(
                     module
                         .declare_function(
@@ -523,6 +535,7 @@ impl TableCompiler {
             recursive_functions,
             input_results: Vec::new(),
             bound_bodies: BoundBodies::new(),
+            reused_forms,
         })
     }
 
@@ -532,16 +545,18 @@ impl TableCompiler {
         support: &[NativeOwnerSupport],
     ) -> Result<(), CompileError> {
         for (owner, admitted) in table.owners().iter().zip(support) {
-            if admitted.primal_is_native() {
+            let reused = self.reused_forms[owner.id().index() as usize];
+            if admitted.primal_is_native() && reused.primal.is_none() {
                 self.lower_primal(table, owner)?;
             }
             if admitted.primal_is_native()
                 && publishes_predicates(owner)
                 && admitted.observation_is_native()
+                && reused.program.is_none()
             {
                 self.lower_observation(owner)?;
             }
-            if admitted.directional_is_native() {
+            if admitted.directional_is_native() && reused.program.is_none() {
                 self.lower_directional(table, owner)?;
             }
         }
@@ -943,21 +958,6 @@ impl TableCompiler {
             _module: self.module,
         })
     }
-}
-
-fn owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {
-    format!("rumoca_typed_pure_call_{table}_{}", owner.index())
-}
-
-fn recursive_owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {
-    format!("rumoca_typed_recursive_call_{table}_{}", owner.index())
-}
-
-fn directional_owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {
-    format!(
-        "rumoca_typed_pure_call_directional_{table}_{}",
-        owner.index()
-    )
 }
 
 fn validate_finalized_address(

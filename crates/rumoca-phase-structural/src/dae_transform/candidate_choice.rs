@@ -89,7 +89,10 @@ pub(super) fn holonomic_analysis(
     constraint: &HolonomicConstraint,
     reuse: Option<&crate::incidence::ReusableIncidence>,
     bounds: &super::demotion_bounds::DemotionRowBounds,
-) -> Result<PreparedStructuralAnalysis, StructuralError> {
+) -> (
+    Result<PreparedStructuralAnalysis, StructuralError>,
+    Option<crate::incidence::ReusableIncidence>,
+) {
     let touched = reuse.map(|base| {
         let mut mask = vec![false; base.owner_count()];
         let promoted = constraint
@@ -103,8 +106,8 @@ pub(super) fn holonomic_analysis(
         mask
     });
     match touched {
-        Some(touched) => structural_analysis_capturing(rebuilt, reuse, Some(&touched)).0,
-        None => structural_analysis(rebuilt),
+        Some(touched) => structural_analysis_capturing(rebuilt, reuse, Some(&touched)),
+        None => (structural_analysis(rebuilt), None),
     }
 }
 
@@ -139,10 +142,11 @@ pub(super) fn check_unsortable(
     Ok(())
 }
 
-/// Debug builds reconstruct every candidate the residue bound deferred and
-/// check the bound: none of them may reduce the residue.
+/// Debug builds reconstruct every candidate the residue bound screened out
+/// and check the bound: none deferred may reduce the residue, and none skipped
+/// after a reduction may sort.
 #[cfg(debug_assertions)]
-pub(super) fn check_deferred(
+pub(super) fn check_screened(
     source: &ReductionSource<'_>,
     (residue, stated, prior_manifold, reuse): (
         usize,
@@ -151,8 +155,23 @@ pub(super) fn check_deferred(
         Option<&crate::incidence::ReusableIncidence>,
     ),
     candidates: &[DirectStateConstraint],
-    deferred: &[usize],
+    (deferred, unsortable): (&[usize], &[usize]),
 ) -> Result<(), StructuralError> {
+    for &index in unsortable {
+        let attempt = attempt_direct_candidate(
+            source,
+            residue,
+            stated,
+            &candidates[index],
+            prior_manifold,
+            reuse,
+            &mut (),
+        )?;
+        assert!(
+            !matches!(attempt, DirectAttempt::Sorted { .. }),
+            "a direct candidate with a positive residue bound cannot sort"
+        );
+    }
     for &index in deferred {
         let attempt = attempt_direct_candidate(
             source,

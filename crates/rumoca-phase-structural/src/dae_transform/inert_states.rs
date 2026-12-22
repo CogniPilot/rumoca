@@ -4,10 +4,12 @@
 //! The SPEC_0032 zero-coefficient proof omits from structural incidence a
 //! factor multiplied by a coefficient proven exactly zero, and Solve lowering
 //! omits the same product term. A state each of whose derivative scalars is
-//! read only through such omitted terms has a derivative no equation
-//! determines, so the system stays structurally singular for as long as the
-//! variable stays a state, while the remaining equations determine its value
-//! exactly as they determine an algebraic declaration's. One checked
+//! read only through such omitted terms has a derivative no source equation
+//! determines, while the remaining equations determine its value exactly as
+//! they determine an algebraic declaration's. Index reduction can still give
+//! the derivative a reader by differentiating a row that reads the state
+//! (`4*im = 3*w` differentiates to one reading `der(im)`), so this applies to
+//! a system the reducer leaves singular. One checked
 //! reconstruction declares it algebraic and rebuilds each derivative
 //! occurrence as the zero of its shape, the value its omitted product term
 //! already contributed.

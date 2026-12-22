@@ -7,11 +7,15 @@ use std::cell::Cell;
 /// Stable interior-mutable cells referenced only by this table's native code.
 /// `Cell` makes the table !Sync, so its shared compiled callers cannot cross
 /// threads. Moving an exclusively owned table preserves the boxed addresses.
-/// Distinct owners and primal/directional forms have distinct storage. A
-/// SOLVE-C62 group member re-enters its own owner: each invocation clears the
-/// flag on a miss and publishes one complete input/output pair after its body
-/// returns, and invocations nest without interleaving, so the cells always
-/// hold either no result or a pure result for exactly the inputs they name.
+/// Distinct forms have distinct storage; owners that reuse one compiled form
+/// (`shared_forms`) share its storage, which is sound because they are one
+/// body at one profile, so a result is a function of the input cells alone,
+/// and none is in a recursive group, so a shared form is never re-entered
+/// mid-call. A SOLVE-C62 group member re-enters its own owner: each
+/// invocation clears the flag on a miss and publishes one complete
+/// input/output pair after its body returns, and invocations nest without
+/// interleaving, so the cells always hold either no result or a pure result
+/// for exactly the inputs they name.
 pub(super) struct InputResults {
     cells: Box<[Cell<u64>]>,
     input_cells: u32,

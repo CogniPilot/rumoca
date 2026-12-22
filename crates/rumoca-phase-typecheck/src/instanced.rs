@@ -155,6 +155,7 @@ impl TypeChecker {
         self.populate_nominal_class_context(tree);
         self.populate_operator_record_capabilities(tree);
         self.function_signatures = function_signatures::build_function_signatures(tree);
+        self.call_type_overrides = function_signatures::CallTypeOverridesMemo::default();
         self.eval_ctx = rumoca_eval_ast::eval::TypeCheckEvalContext::new();
         self.eval_ctx.declared_constants = rumoca_ir_ast::DeclaredConstants::from_tree(tree);
         let (type_table, type_ids_by_def_id) = match self.build_type_context(tree) {
@@ -492,11 +493,8 @@ impl TypeChecker {
         self.current_call_type_overrides = class_data
             .class_def_id
             .map(|class_def_id| {
-                function_signatures::build_call_type_overrides(
-                    tree,
-                    class_def_id,
-                    Some(&class_data.class_overrides),
-                )
+                self.call_type_overrides
+                    .get(tree, class_def_id, Some(&class_data.class_overrides))
             })
             .unwrap_or_default();
 
@@ -623,8 +621,7 @@ impl TypeChecker {
 
         let previous_scope = self.current_instance_scope.replace(instance_scope.clone());
         let previous_call_type_overrides = std::mem::take(&mut self.current_call_type_overrides);
-        self.current_call_type_overrides =
-            function_signatures::build_call_type_overrides(tree, class_def_id, None);
+        self.current_call_type_overrides = self.call_type_overrides.get(tree, class_def_id, None);
         self.check_instanced_class_declaration(class, None, type_table);
         walk_equations(self, &class.equations, type_table);
         walk_equations(self, &class.initial_equations, type_table);
@@ -823,6 +820,7 @@ impl TypeChecker {
                 std::mem::take(&mut self.current_call_type_overrides);
             self.current_call_type_overrides = call_type_overrides_for_instance_scope(
                 tree,
+                &mut self.call_type_overrides,
                 &first_class_by_path,
                 &self.current_instance_scope,
             );
@@ -862,6 +860,7 @@ fn intern_effective_type(
 
 pub(super) fn overlay_component_type_specializations(
     tree: &ClassTree,
+    memo: &mut function_signatures::CallTypeOverridesMemo,
     overlay: &InstanceOverlay,
 ) -> HashMap<ComponentPath, function_signatures::CallTypeOverrides> {
     overlay
@@ -870,11 +869,7 @@ pub(super) fn overlay_component_type_specializations(
         .filter(|class_data| !class_data.class_overrides.is_empty())
         .filter_map(|class_data| {
             let class_def_id = class_data.class_def_id?;
-            let overrides = function_signatures::build_call_type_overrides(
-                tree,
-                class_def_id,
-                Some(&class_data.class_overrides),
-            );
+            let overrides = memo.get(tree, class_def_id, Some(&class_data.class_overrides));
             Some((class_data.qualified_name.to_component_path(), overrides))
         })
         .collect()
@@ -904,6 +899,7 @@ pub(super) fn specialized_instance_type_def_id(
 /// when that instance has no class definition.
 fn call_type_overrides_for_instance_scope(
     tree: &ClassTree,
+    memo: &mut function_signatures::CallTypeOverridesMemo,
     first_class_by_path: &HashMap<ComponentPath, &rumoca_ir_ast::ClassInstanceData>,
     scope: &Option<ComponentPath>,
 ) -> function_signatures::CallTypeOverrides {
@@ -915,11 +911,7 @@ fn call_type_overrides_for_instance_scope(
         if let Some(class_data) = first_class_by_path.get(&path)
             && let Some(class_def_id) = class_data.class_def_id
         {
-            return function_signatures::build_call_type_overrides(
-                tree,
-                class_def_id,
-                Some(&class_data.class_overrides),
-            );
+            return memo.get(tree, class_def_id, Some(&class_data.class_overrides));
         }
         candidate = path.parent();
     }

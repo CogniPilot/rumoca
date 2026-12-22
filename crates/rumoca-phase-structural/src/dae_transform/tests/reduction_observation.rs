@@ -319,3 +319,158 @@ fn failed_inspection_retains_the_exact_stalled_dae_without_changing_failure() {
         serde_json::to_vec(snapshot.as_dae()).expect("snapshot serializes")
     );
 }
+
+/// `der(x) + der(y) = 3; der(x) - der(y) = 1` already determines both
+/// derivatives, so each state constraint (`x*y = 1`, and with `circle` also
+/// `x*x + y*y = 2`) holds the residue when replaced by its derivative. No
+/// constraint defines a state, so no demotion preempts them, and no derivative
+/// is defined explicitly, so a replacement keeps its unknowns.
+fn rate_constrained_model(circle: bool) -> dae::Dae {
+    let text = "Real x; Real y; equation der(x)+der(y)=3; der(x)-der(y)=1; x*y=1; x*x+y*y=2;";
+    let mut sources = SourceMap::new();
+    let source = sources.add("rate_constrained.mo", text);
+    let at = source_provenance(source, text, text);
+    dae::Dae::construct(sources, |model| {
+        let scalar = model
+            .types(|types| types.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
+        let (x, y) = model.variables(|variables| {
+            Ok((
+                variables.state(VarName::new("x"), scalar, at, Default::default())?,
+                variables.state(VarName::new("y"), scalar, at, Default::default())?,
+            ))
+        })?;
+        let residuals = model.expressions(|e| {
+            let xv = e.at(at).coordinate(dae::CoordinateInput::State(x))?;
+            let yv = e.at(at).coordinate(dae::CoordinateInput::State(y))?;
+            let dx = e.at(at).coordinate(dae::CoordinateInput::Derivative(x))?;
+            let dy = e.at(at).coordinate(dae::CoordinateInput::Derivative(y))?;
+            let one = e.at(at).literal(dae::DaeLiteral::Real(1.0))?;
+            let two = e.at(at).literal(dae::DaeLiteral::Real(2.0))?;
+            let three = e.at(at).literal(dae::DaeLiteral::Real(3.0))?;
+            let sum = e.at(at).binary(dae::BinaryOperator::Add, dx, dy)?;
+            let difference = e.at(at).binary(dae::BinaryOperator::Subtract, dx, dy)?;
+            let product = e.at(at).binary(dae::BinaryOperator::Multiply, xv, yv)?;
+            let mut residuals = vec![
+                e.at(at).binary(dae::BinaryOperator::Subtract, sum, three)?,
+                e.at(at)
+                    .binary(dae::BinaryOperator::Subtract, difference, one)?,
+                e.at(at)
+                    .binary(dae::BinaryOperator::Subtract, product, one)?,
+            ];
+            if circle {
+                let xx = e.at(at).binary(dae::BinaryOperator::Multiply, xv, xv)?;
+                let yy = e.at(at).binary(dae::BinaryOperator::Multiply, yv, yv)?;
+                let squares = e.at(at).binary(dae::BinaryOperator::Add, xx, yy)?;
+                residuals.push(
+                    e.at(at)
+                        .binary(dae::BinaryOperator::Subtract, squares, two)?,
+                );
+            }
+            Ok(residuals)
+        })?;
+        model.continuous(|continuous| {
+            for residual in residuals {
+                continuous.value_equation(at, residual)?;
+            }
+            Ok(())
+        })
+    })
+    .unwrap()
+}
+
+/// `x*y = 1`'s holonomic residue bound proves it cannot reduce before any
+/// rebuild, so the pass defers it and rebuilds it only to find the held
+/// fallback: the report records the deferral before the held attempt.
+#[test]
+fn holonomic_pass_defers_a_candidate_its_residue_bound_proves_cannot_reduce() {
+    let (_, report) = inspect_prepare_for_solve(&rate_constrained_model(false));
+    let holonomic = |record: &ReductionRecord| match record {
+        ReductionRecord::Attempt {
+            lane: ReductionLane::Holonomic,
+            outcome,
+            ..
+        } => Some(outcome.clone()),
+        _ => None,
+    };
+    let outcomes: Vec<_> = report.records.iter().filter_map(holonomic).collect();
+    let deferred = outcomes
+        .iter()
+        .position(|outcome| matches!(outcome, ReductionOutcome::CannotReduce { .. }))
+        .expect("the residue bound defers the holding candidate");
+    assert!(
+        outcomes[deferred..]
+            .iter()
+            .any(|outcome| matches!(outcome, ReductionOutcome::Held { .. })),
+        "the deferred candidate is rebuilt only as the held fallback"
+    );
+}
+
+/// The held fallback is the first holding candidate in order: when both are
+/// attempted in the loop, and when the earlier one was deferred and the later
+/// one held first, so that `finish` rebuilds the deferred one and keeps it.
+#[test]
+fn a_deferred_candidate_stays_the_held_fallback_over_a_later_one() {
+    let model = rate_constrained_model(true);
+    let source = ReductionSource::new(&model);
+    let (error, base) = structural_analysis_capturing(&model, None, None);
+    let base = base.expect("the fixture builds its incidence");
+    let Err(error) = error else {
+        panic!("the constraints are singular");
+    };
+    let residue = unmatched_residue(&error).expect("an ordinary singularity");
+    let screen = demotion_screen::DemotionScreen::new(&base, &source.demotion_rows);
+    let stated = model.inspect(stated_initial_variables);
+    let [first, later] = <[HolonomicConstraint; 2]>::try_from(
+        source.inspect(constraints::index_reduction_constraints),
+    )
+    .unwrap_or_else(|candidates| panic!("expected two candidates, got {}", candidates.len()));
+    let first_residual = first.proof.residual;
+    let attempt = |constraint: &HolonomicConstraint| {
+        attempt_holonomic_candidate(
+            &source,
+            residue,
+            &[],
+            &stated,
+            constraint.clone(),
+            Some(&base),
+            &mut (),
+        )
+        .unwrap()
+    };
+    let finish = |choice: holonomic_choice::HolonomicChoice| {
+        let pass = choice
+            .finish(
+                &source,
+                (residue, &[], &stated, Some(&base)),
+                &mut BTreeSet::new(),
+                &mut (),
+            )
+            .unwrap();
+        let (held, ..) = pass.held.expect("a holding candidate is the fallback");
+        held.proof.residual
+    };
+
+    let mut attempted = holonomic_choice::HolonomicChoice::default();
+    assert!(attempted.record(0, residue, attempt(&first)).is_none());
+    assert!(attempted.record(1, residue, attempt(&later)).is_none());
+    assert_eq!(
+        finish(attempted),
+        first_residual,
+        "of two attempted holding candidates, the first in order is the fallback"
+    );
+
+    let mut choice = holonomic_choice::HolonomicChoice::default();
+    let deferred = choice.defer_if_bounded((&source, Some(&screen)), (0, first), residue, &mut ());
+    assert!(deferred.is_none(), "the earlier candidate is deferred");
+    let later = attempt(&later);
+    assert!(
+        matches!(later, HolonomicAttempt::Accepted { residue: next, .. } if next >= residue),
+        "the later candidate holds"
+    );
+    assert!(choice.record(1, residue, later).is_none());
+    assert_eq!(
+        finish(choice),
+        first_residual,
+        "a deferred earlier holding candidate stays the fallback"
+    );
+}

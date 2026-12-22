@@ -17,13 +17,84 @@ pub(in crate::dae_transform) struct AuxiliaryExpression<'dae> {
 #[derive(Default)]
 pub(in crate::dae_transform) struct AuxiliaryFunctions<'dae> {
     by_variable: Vec<Option<dae::FunctionId<'dae>>>,
-    by_extent: std::collections::BTreeMap<u32, dae::FunctionId<'dae>>,
+    by_extent: std::collections::BTreeMap<u32, LinearSolveHelper<'dae>>,
+}
+
+/// The one `q := linear_solve(A, b)` helper a rebuild issues for an extent,
+/// with every identity a source copy of that helper maps onto.
+#[derive(Clone, Copy)]
+pub(in crate::dae_transform) struct LinearSolveHelper<'dae> {
+    pub(in crate::dae_transform) function: dae::FunctionId<'dae>,
+    /// `A` and `b`, by ordinal.
+    pub(in crate::dae_transform) parameters: [dae::FunctionParameterId<'dae>; 2],
+    pub(in crate::dae_transform) output: dae::FunctionValueId<'dae>,
+    pub(in crate::dae_transform) definition: dae::FunctionDefinitionId<'dae>,
+    /// The reads of `A` and `b`, and `linear_solve(A, b)`.
+    pub(in crate::dae_transform) body: [dae::ExprId<'dae>; 3],
 }
 
 impl<'dae> AuxiliaryFunctions<'dae> {
     pub(in crate::dae_transform) fn linear_solve(&self, extent: u32) -> dae::FunctionId<'dae> {
-        self.by_extent[&extent]
+        self.by_extent[&extent].function
     }
+
+    /// The helper this rebuild issued for the extent `function` solves, when
+    /// `function` is itself an index-reduction `linear_solve` helper: a
+    /// rebuild issues one helper per extent, so a source copy of one maps onto
+    /// it instead of being rebuilt beside it.
+    pub(in crate::dae_transform) fn source_helper<'source>(
+        &self,
+        source: dae::DaeView<'source>,
+        function: dae::FunctionView<'source>,
+    ) -> Option<LinearSolveHelper<'dae>> {
+        self.by_extent
+            .get(&linear_solve_helper_extent(source, function)?)
+            .copied()
+    }
+}
+
+/// The extent of an index-reduction helper whose whole body is
+/// `q := linear_solve(A, b)` over its two parameters, as [`create_function`]
+/// issues it; `None` for any other function.
+fn linear_solve_helper_extent<'source>(
+    source: dae::DaeView<'source>,
+    function: dae::FunctionView<'source>,
+) -> Option<u32> {
+    if function.declaration().origin()
+        != dae::DaeProvenanceOrigin::Generated(dae::DaeGeneration::IndexReduction)
+        || function.is_external()
+        || function.derivatives().len() != 0
+        || function.parameters().len() != 2
+        || function.values().len() != 1
+        || function.result_types().len() != 1
+        || function.definition_count() != 1
+        || function.construction_expression_range().len() != 3
+    {
+        return None;
+    }
+    let results = function.result_values();
+    let solve = source.expression(results.rhs(0)?)?;
+    let dae::ExpressionOperation::Builtin {
+        builtin: dae::PureBuiltin::LinearSolve,
+        arguments,
+    } = solve.operation()
+    else {
+        return None;
+    };
+    let reads_parameter = |position: usize| {
+        arguments.get(position).and_then(|argument| source.expression(argument)).is_some_and(
+            |argument| {
+                matches!(
+                    argument.operation(),
+                    dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(parameter))
+                        if parameter.function() == function.id() && parameter.ordinal() as usize == position
+                )
+            },
+        )
+    };
+    (arguments.len() == 2 && reads_parameter(0) && reads_parameter(1))
+        .then(|| solve.value_type().dimensions().first().copied())
+        .flatten()
 }
 
 pub(in crate::dae_transform) fn create_functions<'target>(
@@ -92,20 +163,20 @@ fn insert_function<'target>(
     extent: u32,
     source: dae::DaeProvenance,
 ) -> Result<dae::FunctionId<'target>, dae::DaeConstructionError> {
-    if let Some(&function) = functions.by_extent.get(&extent) {
-        return Ok(function);
+    if let Some(helper) = functions.by_extent.get(&extent) {
+        return Ok(helper.function);
     }
     let at = dae::DaeProvenance::generated(dae::DaeGeneration::IndexReduction, source.span())?;
-    let function = create_function(target, extent, at)?;
-    functions.by_extent.insert(extent, function);
-    Ok(function)
+    let helper = create_function(target, extent, at)?;
+    functions.by_extent.insert(extent, helper);
+    Ok(helper.function)
 }
 
 fn create_function<'target>(
     target: &mut dae::DaeConstruction<'target>,
     extent: u32,
     at: dae::DaeProvenance,
-) -> Result<dae::FunctionId<'target>, dae::DaeConstructionError> {
+) -> Result<LinearSolveHelper<'target>, dae::DaeConstructionError> {
     let (matrix_type, vector_type) = target.types(|types| {
         Ok((
             types.derived(
@@ -115,7 +186,7 @@ fn create_function<'target>(
             types.derived(dae::ValueType::array(dae::ScalarType::Real, [extent]), at)?,
         ))
     })?;
-    let (function, ()) = target.function(
+    let (function, (parameters, output, definition, body)) = target.function(
         dae::FunctionSignature::new(
             VarName::new(format!("$linear_solve_{extent}")),
             [matrix_type, vector_type],
@@ -123,26 +194,41 @@ fn create_function<'target>(
             at,
         ),
         |model, reservation| {
-            let (matrix, rhs, output) = model.functions(|functions| {
+            let (matrix_parameter, rhs_parameter, output) = model.functions(|functions| {
                 Ok((
                     functions.parameter(&reservation, VarName::new("A"), 0, at)?,
                     functions.parameter(&reservation, VarName::new("b"), 1, at)?,
                     functions.output(&reservation, VarName::new("q"), 0, at)?,
                 ))
             })?;
-            let value = model.expressions(|expressions| {
-                let matrix = expressions.at(at).function_parameter(matrix)?;
-                let rhs = expressions.at(at).function_parameter(rhs)?;
-                expressions
+            let (matrix, rhs, value) = model.expressions(|expressions| {
+                let matrix = expressions.at(at).function_parameter(matrix_parameter)?;
+                let rhs = expressions.at(at).function_parameter(rhs_parameter)?;
+                let value = expressions
                     .at(at)
-                    .builtin(dae::PureBuiltin::LinearSolve, [matrix, rhs])
+                    .builtin(dae::PureBuiltin::LinearSolve, [matrix, rhs])?;
+                Ok((matrix, rhs, value))
             })?;
             let mut body = model.functions(|functions| functions.begin(reservation, at))?;
             model.functions(|functions| functions.assign(&mut body, output, value, at))?;
-            model.functions(|functions| functions.define(body, at))
+            let definition =
+                model.functions(|functions| functions.current_definition_id(&body, output, at))?;
+            model.functions(|functions| functions.define(body, at))?;
+            Ok((
+                [matrix_parameter, rhs_parameter],
+                output,
+                definition,
+                [matrix, rhs, value],
+            ))
         },
     )?;
-    Ok(function)
+    Ok(LinearSolveHelper {
+        function,
+        parameters,
+        output,
+        definition,
+        body,
+    })
 }
 
 impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {

@@ -390,6 +390,12 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
         for component in function_components(self.source) {
             if component.recursive {
                 self.rebuild_recursive_component(target, &component.members)?;
+            } else if let Some(helper) = self
+                .identities
+                .auxiliary_functions
+                .source_helper(self.source, self.source_function(component.members[0]))
+            {
+                self.map_onto_linear_solve_helper(component.members[0], helper)?;
             } else {
                 self.rebuild_acyclic_function(target, component.members[0])?;
             }
@@ -403,6 +409,61 @@ impl<'source, 'target> FunctionRebuilder<'source, '_, 'target> {
         }
         self.expect_all_definitions_mapped()?;
         self.expect_all_scoped_expressions_mapped()
+    }
+
+    /// Map a source copy of an index-reduction `linear_solve` helper onto the
+    /// one helper this rebuild issued for its extent: its parameters, output,
+    /// definition and three body expressions take that helper's identities, so
+    /// every use of the copy reaches the single helper and no second copy is
+    /// issued.
+    fn map_onto_linear_solve_helper(
+        &mut self,
+        index: usize,
+        helper: super::auxiliary_blocks::LinearSolveHelper<'target>,
+    ) -> Result<(), dae::DaeConstructionError> {
+        self.expect_next_function(index);
+        let function = self.source_function(index);
+        self.functions.push(RebuiltFunction {
+            id: helper.function,
+            parameters: helper.parameters.to_vec(),
+            values: vec![helper.output],
+            derivatives: Vec::new(),
+        });
+        let definition = function
+            .result_values()
+            .get(0)
+            .expect("a linear_solve helper defines its one result");
+        self.record_definition_mapping(
+            definition.id(),
+            helper.definition,
+            definition.provenance(),
+        )?;
+        for raw in function.construction_expression_range() {
+            let source_id = self
+                .source
+                .expression_id(raw as usize)
+                .expect("finalized expression ordinal resolves");
+            let expression = self
+                .source
+                .expression(source_id)
+                .expect("finalized expression identity resolves");
+            let target = match expression.operation() {
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(
+                    parameter,
+                )) => helper.body[parameter.ordinal() as usize],
+                dae::ExpressionOperation::Builtin {
+                    builtin: dae::PureBuiltin::LinearSolve,
+                    ..
+                } => helper.body[2],
+                _ => {
+                    return Err(dae::DaeConstructionError::ShapeMismatch {
+                        span: expression.provenance().span(),
+                    });
+                }
+            };
+            self.seed(source_id, target, expression.provenance())?;
+        }
+        Ok(())
     }
 
     fn rebuild_acyclic_function(

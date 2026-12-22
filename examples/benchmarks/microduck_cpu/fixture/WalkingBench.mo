@@ -51,6 +51,18 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
   constant Integer massEntries = 145;
   constant Integer massColumn[massEntries] = {1,1,2,1,2,3,1,2,3,4,1,2,3,4,5,1,2,3,4,5,6,1,2,3,4,5,6,7,1,2,3,4,5,6,7,8,1,2,3,4,5,6,7,8,9,1,2,3,4,5,6,7,8,9,10,1,2,3,4,5,6,7,8,9,10,11,1,2,3,4,5,6,12,1,2,3,4,5,6,12,13,1,2,3,4,5,6,12,13,14,1,2,3,4,5,6,12,13,14,15,1,2,3,4,5,6,16,1,2,3,4,5,6,16,17,1,2,3,4,5,6,16,17,18,1,2,3,4,5,6,16,17,18,19,1,2,3,4,5,6,16,17,18,19,20};
   constant Integer massEnd[dofs] = {1,3,6,10,15,21,28,36,45,55,66,73,81,90,100,107,115,124,134,145};
+  constant Integer massRow[massEntries] = TreeInertia.rowIndices(massStart, massEntries);
+
+  function denseMass "Symmetric generalized inertia from its packed lower triangle"
+    input Real packed[massEntries];
+    output Real mass[dofs,dofs];
+  algorithm
+    mass := zeros(dofs,dofs);
+    for k in 1:massEntries loop
+      mass[massRow[k],massColumn[k]] := packed[k];
+      mass[massColumn[k],massRow[k]] := packed[k];
+    end for;
+  end denseMass;
 
   function nativeNewton
     input Real packedMass[145], packedFactor[145], inverseDiagonal[20];
@@ -73,7 +85,7 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
     input Real effort[hinges];
     input Real warm[dofs];
     output Real acceleration[dofs];
-    output Real mass[dofs,dofs];
+    output Real packedMass[massEntries];
     output Real force[dofs];
     output Integer count;
     output Boolean converged;
@@ -91,7 +103,7 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
     Real contactImpedance[slots,5];
     Real bias[dofs];
     Real free[dofs];
-    Real packedMass[massEntries], packedFactor[massEntries], inverseDiagonal[dofs];
+    Real packedFactor[massEntries], inverseDiagonal[dofs];
     Real nativeInverseRegularization[rows], nativeResidual[rows], nativeForce[dofs];
     Integer acceptedIterations;
     Real jacobian[rows,dofs];
@@ -105,10 +117,9 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
       axes,q[8:positions],q[1:3],Quat.to_DCM(q[4:7]),
       {Tree.axisRotation(axes[i,:],q[7+i]) for i in 1:hinges});
     axis := {rotation[i+1,:,:] * axes[i,:] for i in 1:hinges};
-    (mass,bias) := Rumoca.MultiBodyLie.CenterOfMassFrame.massAndBias(parent,
-      origin,rotation,axis,inertia,armature,v,gravity);
+    (packedMass,bias) := Rumoca.MultiBodyLie.CenterOfMassFrame.packedMassAndBias(parent,
+      origin,rotation,axis,inertia,armature,v,gravity,massRow,massColumn);
     force := cat(1,zeros(6),effort) - bias - damping .* v;
-    packedMass := TreeInertia.packLower(mass, massStart, massColumn);
     (packedFactor, inverseDiagonal, free) :=
       NativeRigidBody.smoothAcceleration(packedMass, massStart, massColumn, force);
     count := 0;
@@ -164,10 +175,10 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
     output Integer count;
     output Boolean converged;
   protected
-    Real mass[dofs,dofs];
+    Real packedMass[massEntries];
     Real force[dofs];
   equation
-    (acceleration,mass,force,count,converged) =
+    (acceleration,packedMass,force,count,converged) =
       walkingDynamics(q,v,effort,warm);
     der(q[1:3]) = v[1:3];
     der(q[4:7]) = 0.5*Quat.product(q[4:7],cat(1,{0},v[4:6]));
@@ -186,12 +197,12 @@ package WalkingBench "Matched rigid-tree and sphere/plane walking replay fixture
     output Integer count;
     output Boolean converged;
   protected
-    Real mass[dofs,dofs];
+    Real packedMass[massEntries];
     Real force[dofs];
   algorithm
-    (acceleration,mass,force,count,converged) := walkingDynamics(q,v,effort,warm);
+    (acceleration,packedMass,force,count,converged) := walkingDynamics(q,v,effort,warm);
     nextV := if max(damping) == 0 then v + step*acceleration
-      else Integration.dampedVelocity(mass,v,force,damping,step,solveAccelerationFirst=true);
+      else Integration.dampedVelocity(denseMass(packedMass),v,force,damping,step,solveAccelerationFirst=true);
     nextQ := Integration.floatingPositionStep(q,nextV,step);
   end walkingEulerStep;
 
