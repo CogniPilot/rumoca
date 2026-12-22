@@ -1,6 +1,6 @@
 # City
 
-The scene contains a 126-metre avenue, a 90-metre cross street, and four blocks with continuous street-facing frontage. Both roads have two lanes, dashed dividers, crossings and sidewalks. `Layout.mo` sets the road extents. The Modelica world represents dry road elevations with optional uniform wind. The origin is the center of the intersection. The mapping from Modelica ENU to glTF is east, up, negative north.
+The scene contains a 126-metre avenue, a 90-metre cross street, and four blocks with continuous street-facing frontage. The four-lane road and junction tiles share the same curb and sidewalk cross-section. `Layout.mo` sets the road extents. The Modelica world represents dry road elevations with optional uniform wind. The origin is the center of the intersection. The mapping from Modelica ENU to glTF is east, up, negative north.
 
 [Open the GLB](Visualization/City.glb) · [Scene manifest](Visualization/manifest.json)
 

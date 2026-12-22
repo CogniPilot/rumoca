@@ -40,11 +40,13 @@ const avenueHalfSpan = dimension('avenueHalfSpan');
 const sideStreetHalfSpan = dimension('sideStreetHalfSpan');
 const roadElevation = dimension('roadElevation');
 const sidewalkRise = dimension('sidewalkRise');
+const curbOffset = dimension('curbOffset');
+const frontage = dimension('frontageOffset');
 const tileLength = 2 * laneWidth;
 const authoredScale = laneWidth / 3;
 if ([avenueHalfSpan, sideStreetHalfSpan].some(span => (span - junctionHalfSpan) % tileLength !== 0) ||
-    junctionHalfSpan !== 9 * authoredScale) {
-  throw new Error('City road lengths must align with the authored junction and approach tiles');
+    junctionHalfSpan !== 9 * authoredScale || curbOffset !== 6 * authoredScale || frontage !== 9 * authoredScale) {
+  throw new Error('City layout must align with the authored four-lane junction and approach tiles');
 }
 
 const io = new NodeIO().registerExtensions([EXTTextureWebP]);
@@ -99,9 +101,8 @@ function place(mesh, name, x, y, z, heading = 0, scale = [1, 1, 1]) {
 }
 
 const junction = await importMesh('Street_4WayIntersection');
-const street = await importMesh('Street_2Lane');
+const street = await importMesh('Street_4Lane');
 const laneDivider = await importMesh('Decal_BrokenLine_Straight');
-const pavement = await importMesh('Sidewalk_NoCurb_3m');
 const ground = roadElevation + sidewalkRise;
 const roadScale = [authoredScale, sidewalkRise / 0.15, authoredScale];
 place(junction.mesh, 'Central junction', 0, ground, 0, 0, roadScale);
@@ -191,9 +192,7 @@ const storefront = storefronts && {
 };
 const trees = nature ? [await importMesh('CommonTree_1', nature), await importMesh('CommonTree_3', nature)] : [];
 const bush = nature && await importMesh('Bush_Common', nature);
-const frontage = dimension('frontageOffset');
-// The junction already contains the rounded sidewalks. Fill only the block
-// behind the sidewalk strips so a square slab cannot cover the roadway.
+// Both street tiles and junctions include their sidewalks up to the frontage.
 const lotHalfWidth = (avenueHalfSpan - frontage) / 2;
 const lotHalfDepth = (sideStreetHalfSpan - frontage) / 2;
 const blockPaving = flatPatch('Block paving', lotHalfWidth, lotHalfDepth, [0.4, 0.38, 0.34, 1]);
@@ -264,20 +263,14 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
       }
     }
   }
-  const apron = frontage - laneWidth / 2;
-  for (let position = frontage + laneWidth / 2; position < avenueHalfSpan; position += laneWidth) {
-    place(pavement.mesh, 'Storefront apron', east * position, ground, south * apron, 0, roadScale);
-  }
-  for (let position = frontage + laneWidth / 2; position < sideStreetHalfSpan; position += laneWidth) {
-    place(pavement.mesh, 'Side street apron', east * apron, ground, south * position, 0, roadScale);
-  }
   place(planter.mesh, `Block ${index + 1} planter`, east * 11, ground, south * 6.8);
-  place(bollard.mesh, 'Corner bollard', east * 5.7, ground, south * 5.7);
-  place(drain.mesh, 'Curb drain', east * 5.63, roadElevation - .009, south * 9.6);
+  const bollardOffset = (curbOffset + frontage) / 2;
+  place(bollard.mesh, 'Corner bollard', east * bollardOffset, ground, south * bollardOffset);
+  place(drain.mesh, 'Curb drain', east * (curbOffset - .3), roadElevation - .009, south * (junctionHalfSpan + 5.2));
   if (index % 2 === 0) place(manhole.mesh, 'Street manhole', east * 2.25, roadElevation - .014, south * 15);
   if (trees.length === 0) continue;
   const treeLocations = [];
-  const curbTree = (dimension('curbOffset') + frontage) / 2;
+  const curbTree = (curbOffset + frontage) / 2;
   for (let site = junctionHalfSpan + 4.2; site < avenueHalfSpan - 2; site += 9.6) {
     treeLocations.push([east * site, south * curbTree]);
   }
@@ -296,7 +289,7 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
     index * .8, [.52,.42,.52]);
 }
 
-await addStreetFixtures(city, scene, buffer, {ground, laneWidth, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan});
+await addStreetFixtures(city, scene, buffer, {ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan});
 
 for (const sourceScene of city.getRoot().listScenes()) {
   if (sourceScene !== scene) sourceScene.dispose();

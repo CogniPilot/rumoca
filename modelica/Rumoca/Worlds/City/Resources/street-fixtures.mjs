@@ -12,7 +12,7 @@ const signals = [
 ];
 
 export async function addStreetFixtures(document, scene, buffer, {
-  ground, laneWidth, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan,
+  ground, curbOffset, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan,
 }) {
   function material(name, color, metal, roughness) {
     return document.createMaterial(name).setBaseColorFactor([...color, 1])
@@ -120,7 +120,7 @@ export async function addStreetFixtures(document, scene, buffer, {
       const yaw = direction * Math.PI / 2;
       const axis = direction % 2 === 0 ? 'NS' : 'EW';
       const placement = document.createNode('Signal assembly ' + direction)
-        .setTranslation(junctionPoint(laneWidth * 1.7, 0, -junctionHalfSpan + 1.05, yaw))
+        .setTranslation(junctionPoint(curbOffset + .9, 0, -junctionHalfSpan + 1.05, yaw))
         .setRotation([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
       scene.addChild(placement);
       insert(placement, 'Foundation plate', anchor, [0, 0.03, 0]);
@@ -143,7 +143,7 @@ export async function addStreetFixtures(document, scene, buffer, {
             lensShapes[row], [x, y, 0.329]);
         }
       }
-      legendPost(laneWidth * 1.64, junctionHalfSpan + 1.4, yaw, direction);
+      legendPost(curbOffset + .55, junctionHalfSpan + 1.4, yaw, direction);
     }
   }
 
@@ -163,7 +163,7 @@ export async function addStreetFixtures(document, scene, buffer, {
     const end = direction % 2 === 0 ? sideStreetHalfSpan : avenueHalfSpan;
     for (let z = junctionHalfSpan + 9.3; z < end - 3; z += 19.2) {
       const lamp = document.createNode('Streetlight assembly ' + direction + ' at ' + z)
-        .setTranslation(junctionPoint(laneWidth * 1.58, 0, z, yaw))
+        .setTranslation(junctionPoint(curbOffset + .63, 0, z, yaw))
         .setRotation([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
       scene.addChild(lamp);
       insert(lamp, 'Foundation plate', anchor, [0, 0.03, 0]);
