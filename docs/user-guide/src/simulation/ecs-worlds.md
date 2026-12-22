@@ -115,6 +115,11 @@ coordinates. The fixed marker stays at `(3, 2, -1)`.
 When the preview includes the generated shader, choose **Modelica (WebGPU
 preview)** under **Settings → Graphics & performance** in Ocean, or choose
 **Modelica (WebGPU)** in City's controls. The browser needs a WebGPU adapter.
+If the preview also includes the Ocean environment shader, **Modelica
+(standalone Ocean)** uses a single WebGPU depth buffer for the live meshes and
+Modelica-generated water and sky. Its water uses analytic waves and a simple
+reflection model. It does not reproduce the standard Ocean effects yet.
+
 Changes to the camera, controls, and model poses go through the same viewer
 interface with either renderer.
 

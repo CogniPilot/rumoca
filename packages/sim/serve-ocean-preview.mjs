@@ -9,12 +9,12 @@ import {parseArgs} from 'node:util';
 import {cityPage, published, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
-  'modelica-shader': modelicaShader}} = parseArgs({
+  'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader}} = parseArgs({
   allowPositionals: true,
   options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
-    'modelica-shader': {type: 'string'}},
+    'modelica-shader': {type: 'string'}, 'modelica-ocean-shader': {type: 'string'}},
 });
-if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE]');
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE] [--modelica-ocean-shader FILE]');
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
@@ -28,6 +28,9 @@ const version = Date.now().toString(16);
 const shaderFile = modelicaShader && resolve(modelicaShader);
 const shaderInfo = shaderFile && await stat(shaderFile);
 if (shaderInfo && !shaderInfo.isFile()) throw new Error('The Modelica shader path must be a file.');
+const oceanShaderFile = modelicaOceanShader && resolve(modelicaOceanShader);
+const oceanShaderInfo = oceanShaderFile && await stat(oceanShaderFile);
+if (oceanShaderInfo && !oceanShaderInfo.isFile()) throw new Error('The Modelica Ocean shader path must be a file.');
 const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
   '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
@@ -42,6 +45,8 @@ async function fileIn(root, path) {
 }
 
 async function entry(path) {
+  if (path === '/sim/assets/modelica-render/ocean.wgsl' && oceanShaderInfo)
+    return {file: oceanShaderFile, size: oceanShaderInfo.size};
   if (path === '/sim/assets/modelica-render/surface.wgsl' && shaderInfo)
     return {file: shaderFile, size: shaderInfo.size};
   if (path.startsWith('/sim/agibot-preview/')) {
@@ -147,7 +152,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store'};
     if (path === '/sim/' || path === '/sim/index.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}>`);
+      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${shaderFile && oceanShaderFile ? ' data-modelica-ocean="true"' : ''}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
     }
     response.writeHead(200, {...headers, 'Content-Length': asset.size});

@@ -1,0 +1,35 @@
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic %}
+{{ fail("Ocean shading requires checked scalar algebraic assignments") }}
+{%- endif %}
+{%- set slots = solve.layout.bindings %}
+{%- set body %}
+fn rumoca_ocean(eye: vec3<f32>, ray: vec3<f32>, sun: vec3<f32>, tide: f32, wave_time: f32) -> vec4<f32> {
+    var p: array<f32, {{ solve.layout.p_scalars }}>;
+    var y: array<f32, {{ solve.layout.y_scalars }}>;
+{%- for k in range(3) %}
+    p[{{ slots.eye.P.index + k }}] = eye[{{ k }}];
+    p[{{ slots.ray.P.index + k }}] = ray[{{ k }}];
+    p[{{ slots.sun.P.index + k }}] = sun[{{ k }}];
+{%- endfor %}
+    p[{{ slots.tide.P.index }}] = tide;
+    p[{{ slots.waveTime.P.index }}] = wave_time;
+{%- set cfg = {"time": "0.0", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+    {
+{%- for target in program.output_indices %}
+        let next_{{ loop.index0 }} = {{ render_solve_row_output_wgsl(ops, loop.index0, cfg) }};
+{%- endfor %}
+{%- for target in program.output_indices %}
+        y[{{ target }}] = next_{{ loop.index0 }};
+{%- endfor %}
+    }
+{%- endfor %}
+    return vec4<f32>(y[{{ slots.rgb.Y.index }}], y[{{ slots.rgb.Y.index + 1 }}],
+        y[{{ slots.rgb.Y.index + 2 }}], y[{{ slots.distance.Y.index }}]);
+}
+{%- endset %}
+{{ real_extremum_prelude("wgsl") }}
+{{ wgsl_real_power_prelude() }}
+{{ body }}

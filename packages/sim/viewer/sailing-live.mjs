@@ -5316,7 +5316,7 @@ async function run(saved=readReset(),carried){
     if(online)acc=onlineBudget(acc,0,step,'World worker');
   }
   let lastEnvironment,lastThunder,padNightIntensity=0;
-  function updateLight(time,roomTime){
+  function updateLight(time,roomTime,drawSky){
     const sky=$('sky').value,storm=$('storm').checked,environment=sky+'-'+storm;
     const phase=sky==='Cycle'?roomTime/240:sky==='Sunset'?.055:sky==='Moonlit'?-1:.9;
     if(environment!==lastEnvironment||sky==='Cycle'){
@@ -5338,7 +5338,7 @@ async function run(saved=readReset(),carried){
       for(const row of npcTraffic?.droneWakes??[])aircraft.push(row.slice(1,4));
     }
     course.setPadIllumination(padNightIntensity,aircraft);
-    ocean.updateSky(renderer,time,environment);
+    if(drawSky)ocean.updateSky(renderer,time,environment);
   }
   const noGo=model?.get('noGo');
   const waterStamp=()=>model?model.get('waterStamp'):world.get('waterStamp');
@@ -6767,10 +6767,7 @@ async function run(saved=readReset(),carried){
       surf.update(camera,profile.detail);
       scrub?.update(camera,profile.detail);
       const waterCenter=Object.hasOwn(islandViews,view)?camera.position:subject?.position??(sub?.active?sub.mesh.position:boat?.group.position??poweredHull?.group.position);
-      ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);updateLight(t,roomTime);
-      const walking=closeDuck||towelView||Boolean(modelCamera);
-      shadows.update(ocean.U.sunDir.value,camera.position,waterCenter??ocean.water.position,
-        Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null);
+      ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);
       particleLighting.update(null,Math.min(1,hemi.intensity)*T.MathUtils.smoothstep(ocean.U.sunDir.value.z,-.10,.025));
       // The dome port can straddle the interface. The extra margin
       // covers neighbouring wave slopes and the local vessel's pressure wave.
@@ -6784,6 +6781,14 @@ async function run(saved=readReset(),carried){
       const eyeSurface=ocean.sampleSurface(eyeX,eyeY,true);
       if(inCabin)motor.group.worldToLocal(cabinEye.copy(camera.position));
       const eyeHeight=inCabin?cabinEye.z-motor.cabinSurfaceAt(cabinEye.x,cabinEye.y):camera.position.z-eyeSurface;
+      const standaloneOcean=modelicaViewport?.standalone&&eyeHeight>surfaceBand;
+      const legacyEffects=!standaloneOcean||drone?.active;
+      updateLight(t,roomTime,legacyEffects);
+      if(legacyEffects){
+        const walking=closeDuck||towelView||Boolean(modelCamera);
+        shadows.update(ocean.U.sunDir.value,camera.position,waterCenter??ocean.water.position,
+          Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null);
+      }
       // A free camera can cross the sea far outside the fine grid around the hull.
       if(Math.abs(eyeHeight)<surfaceBand&&hullDistance>9)ocean.water.position.set(eyeX,eyeY,0);
       if(eyeHeight<0){
@@ -6801,9 +6806,9 @@ async function run(saved=readReset(),carried){
         const entries=legacyEntries?legacyEntries(course.committee,opticalTime):race.get('impacts.events');
         presentEntries(entries,opticalTime,underwaterMix(eyeHeight),wind,profile.spray);
       }
-      if(drawOcean&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,eyeX,eyeY,
+      if(drawOcean&&legacyEffects&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,eyeX,eyeY,
         model?.get('currentEast')??.2,model?.get('currentNorth')??.04);
-      if(drawOcean)caustics.update(opticalTime,profile.detail>0);
+      if(drawOcean&&legacyEffects)caustics.update(opticalTime,profile.detail>0);
       probe?.mark('foam and caustics');
       const storm=$('storm').checked;
       const cloudFog=clouds(ocean.U.cloudTravel.value,camera.position,storm,ocean.U);
@@ -6821,7 +6826,7 @@ async function run(saved=readReset(),carried){
       }
       // At the split waterline the mirror near plane can pass behind the
       // eye. Use sky radiance there and avoid another full scene traversal.
-      if(drawOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand){
+      if(drawOcean&&!standaloneOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand){
         let reason;
         if(reflectionCrowded!==denseFleet){
           reflectionCrowded=denseFleet;
@@ -6881,26 +6886,23 @@ async function run(saved=readReset(),carried){
       probe?.mark('view state');
       const programsBefore=probe?renderer.info.programs?.length:undefined;
       const texturesBefore=probe?renderer.info.memory.textures:undefined;
-      if(drawOcean){
-        const surfaceOnly=eyeHeight>surfaceBand&&ocean.U.tide.value>=0;
-        const range=surfaceOnly&&bottom.geometry.userData.reflectionRange;
-        const visible=submergedScenery.visible;
-        if(surfaceOnly)submergedScenery.visible=false;
-        if(range)bottom.geometry.setDrawRange(range.start,range.count);
-        try{
-          drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
-            band:surfaceBand,physicalPort:subFpv?opticalPort:null});
-        }finally{
-          submergedScenery.visible=visible;
-          if(range)bottom.geometry.setDrawRange(0,Infinity);
-        }
-      }
-      probe?.mark('main scene render');
+      const surfaceOnly=drawOcean&&eyeHeight>surfaceBand&&ocean.U.tide.value>=0;
+      const terrainDrawRange=surfaceOnly&&bottom.geometry.userData.reflectionRange;
+      const submergedVisible=submergedScenery.visible;
+      if(surfaceOnly)submergedScenery.visible=false;
+      if(terrainDrawRange)bottom.geometry.setDrawRange(terrainDrawRange.start,terrainDrawRange.count);
       try{
-        modelicaViewport?.draw(camera,drawOcean&&eyeHeight>surfaceBand,ocean.U.tide.value,
-          ocean.U.sunDir.value,island,boardwalkMesh,agibotPreview?.group);
+        if(drawOcean&&!standaloneOcean)drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
+          band:surfaceBand,physicalPort:subFpv?opticalPort:null});
+        probe?.mark('main scene render');
+        modelicaViewport?.draw(scene,camera,drawOcean,eyeHeight>surfaceBand,ocean.U.tide.value,
+          ocean.U.sunDir.value,opticalTime,island,boardwalkMesh,agibotPreview?.group);
         if(modelicaViewport)probe?.mark('Modelica viewport');
-      }finally{if(face)face.visible=true;}
+      }finally{
+        submergedScenery.visible=submergedVisible;
+        if(terrainDrawRange)bottom.geometry.setDrawRange(0,Infinity);
+        if(face)face.visible=true;
+      }
       if(probe&&drawOcean){
         const {calls,triangles}=renderer.info.render;
         renderContext={camera:viewMode,eyeHeight,hullDistance,reflection:reflectionLabel(),disabledEffects,

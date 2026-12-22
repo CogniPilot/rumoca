@@ -1,0 +1,16 @@
+version = 1
+name = "wgsl-ocean-environment"
+description = "Modelica ocean camera-ray shading for WebGPU"
+ir = "solve"
+reads = ["solve"]
+execution_mode = "jit"
+deployment_class = "gpu"
+readiness_level = 0
+
+[capabilities]
+exact_algebraic_assignments = true
+scalar_fallback = true
+
+[[files]]
+path = "ocean.wgsl"
+template = "ocean.wgsl.jinja"
