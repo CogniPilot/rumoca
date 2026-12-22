@@ -24,7 +24,7 @@ export async function spawnChoices(world, manifest, location = globalThis.locati
       return [{
         name: entity.name ?? entity.id, pack: pack.id,
         metadata: assetAddress(entity.metadata, url), runtime: assetAddress(drive.runtime, url),
-        model: drive.model, spawn: drive.spawn, builtFrom: pack.builtFrom,
+        model: drive.model, spawn: drive.spawn, notice: drive.notice, builtFrom: pack.builtFrom,
       }];
     });
   }));
@@ -93,7 +93,9 @@ export function spawnedModels(scene, {clock, occupied, focus, redraw, signal}) {
       return {
         label: choice.name + ' ' + id, depth: 1,
         focus() { selected = model; focus(body); redraw(); },
-        properties: fields.properties,
+        properties: choice.notice
+          ? [{label:'Placement',read: () => choice.notice}, ...fields.properties]
+          : fields.properties,
         fixed: fields.fixed,
       };
     } catch (error) {

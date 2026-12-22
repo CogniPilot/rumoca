@@ -62,7 +62,8 @@ test('the explorer offers compatible runtimes from the built-in and configured p
   const drive=(world,runtime)=>({world,runtime,model:'Drive',spawn:{origin:[0,0,0],spacing:[6,0]}});
   const entity=(id,drives)=>({id,metadata:'model.json',drives});
   const packs={
-    [local]:{schema:1,id:'std',entities:[entity('defender',[drive('city','runtime/manifest.json')])]},
+    [local]:{schema:1,id:'std',entities:[entity('defender',[drive('city','runtime/manifest.json')]),
+      entity('boat',[{...drive('city','boat.json'),notice:'Sailing dynamics are inactive.'}])]},
     [remote]:{schema:1,id:'roads',entities:[entity('delivery',[drive('city','delivery.json')]),
       entity('other-world',[drive('empty','empty.json')])]},
   };
@@ -73,6 +74,8 @@ test('the explorer offers compatible runtimes from the built-in and configured p
   const choices=await spawnChoices('city',new URL(local),launch.href);
   assert.deepEqual(choices.map(({name,pack,runtime})=>[name,pack,runtime.href]),[
     ['defender','std','https://sim.test/runtime/manifest.json'],
+    ['boat','std','https://sim.test/boat.json'],
     ['delivery','roads','https://packs.test/cars/delivery.json'],
   ]);
+  assert.equal(choices.find(choice=>choice.name==='boat').notice,'Sailing dynamics are inactive.');
 });

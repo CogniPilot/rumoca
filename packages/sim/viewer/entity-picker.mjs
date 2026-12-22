@@ -28,6 +28,8 @@ export function mountEntityPicker(panel, {list, spawn}, inserted) {
   panel.querySelector('summary').after(button);
 
   let choices = [], revision = 0;
+  const selectedChoice = () => choices[Number(models.value)];
+  models.onchange = () => { status.textContent = selectedChoice()?.notice ?? ''; };
   button.onclick = async () => {
     const request = ++revision;
     models.replaceChildren();
@@ -40,14 +42,16 @@ export function mountEntityPicker(panel, {list, spawn}, inserted) {
       choices = available;
       models.replaceChildren(...choices.map(({name, pack}, index) => new Option(pack ? name + ' · ' + pack : name, index)));
       submit.disabled = !choices.length;
-      status.textContent = choices.length ? '' : 'No compatible models are available in the known packs.';
+      status.textContent = choices.length
+        ? selectedChoice()?.notice ?? ''
+        : 'No compatible models are available in the known packs.';
     } catch (error) {
       if (request === revision && dialog.open) status.textContent = error.message;
     }
   };
   form.onsubmit = async event => {
     event.preventDefault();
-    const choice = choices[Number(models.value)];
+    const choice = selectedChoice();
     if (submit.disabled || !choice) return;
     status.textContent = 'Adding ' + choice.name + '…';
     submit.disabled = models.disabled = cancel.disabled = true;

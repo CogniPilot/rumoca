@@ -20,6 +20,7 @@ sim RumPakStd.Entities.Rdd2.Test.UkfWaypointMission 0.0
 sim RumPakStd.Entities.Rdd2.Test.UkfGlobalWaypointMission 0.0
 sim RumPakStd.Entities.Defender110.Test.LevelGroundDrive 18.5
 sim RumPakStd.Entities.Defender110.Test.ScenarioDrive 3.5
+sim RumPakStd.Worlds.City.HobiePlacement 3.0
 sim RumPakStd.Tests.CityWall 4.5
 sim RumPakStd.Tests.CityCurbTurn 12.5
 sim RumPakStd.Tests.BodyContactTests.Contract 0.0

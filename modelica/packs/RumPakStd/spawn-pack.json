@@ -21,6 +21,21 @@
           "spawn": {"origin": [1.5, -14, 0], "spacing": [0, -7]}
         }
       ]
+    },
+    {
+      "id": "hobie-16",
+      "name": "Hobie 16",
+      "model": "RumPakStd.Entities.Hobie16.Grounded",
+      "metadata": "../library/models/Entities.Hobie16.Plant/model.json",
+      "drives": [
+        {
+          "world": "city",
+          "runtime": "runtime/hobie-on-land/manifest.json",
+          "model": "RumPakStd_Worlds_City_HobiePlacement",
+          "spawn": {"origin": [0, -7, 0], "spacing": [0, -7]},
+          "notice": "No water at this spawn point. Sailing dynamics are inactive."
+        }
+      ]
     }
   ]
 }

@@ -30,5 +30,6 @@ export function linkedVisual(scene, {body, links}) {
 
 export async function loadLinkedVisual({url, ...parts}) {
   const {scene} = await new GLTFLoader().loadAsync(url.href);
+  if (parts.body === undefined) return () => ({body:scene.clone(true), links:[]});
   return linkedVisual(scene, parts);
 }
