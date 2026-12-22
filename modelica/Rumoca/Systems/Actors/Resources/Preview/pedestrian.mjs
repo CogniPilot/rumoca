@@ -6,6 +6,9 @@ import {loadFmuIndex} from './fmu-session.mjs';
 import {cityPopulation} from './population.mjs';
 import {actorControls} from './actor-controls.mjs';
 import {spawnEditor} from './spawn-person.mjs';
+import {cityInteriors} from './city-interiors.mjs';
+import {cityTreeWind} from './city-tree-wind.mjs';
+import {citySky} from './city-sky.mjs';
 
 const help = document.getElementById('help');
 
@@ -15,15 +18,18 @@ async function start() {
   const index = await loadFmuIndex(new URL(manifest.index,base),manifest.sha256);
   const loader = new GLTFLoader();
   const city = await loader.loadAsync('City.glb');
+  cityInteriors(city.scene);
+  const windTrees=cityTreeWind(city.scene);
   const scene = new T.Scene();
   scene.background = new T.Color(0xb4cfdf);
   scene.fog = new T.FogExp2(0xb4cfdf,.009);
+  scene.add(citySky());
   scene.add(city.scene,new T.HemisphereLight(0xfffff1,0x88796b,2.2));
   city.scene.traverse(obj => { if (obj.isMesh) obj.receiveShadow=true; });
   const sun = new T.DirectionalLight(0xffefce,2.5);
   sun.castShadow=true;
-  sun.shadow.mapSize.set(1024,1024);
-  Object.assign(sun.shadow.camera,{left:-5,right:5,top:5,bottom:-5});
+  sun.shadow.mapSize.set(2048,2048);
+  Object.assign(sun.shadow.camera,{left:-22,right:22,top:22,bottom:-22,far:68});
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias=-.0003;
   scene.add(sun,sun.target);
@@ -59,6 +65,7 @@ async function start() {
     last=now;
     const editing = document.querySelector('dialog').open;
     if (editing) controls.clear();
+    windTrees(now/1000);
     while(carry>=.02){population.step(controls.move(.02));carry-=.02;}
     population.update(seconds);
     const root=population.root;

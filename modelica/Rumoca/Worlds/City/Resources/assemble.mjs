@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { addStreetFixtures } from './street-fixtures.mjs';
+import { addFireEscape } from './fire-escape.mjs';
 
 const require = createRequire(import.meta.url);
 const { Document, NodeIO, getBounds } = require('@gltf-transform/core');
@@ -20,8 +21,7 @@ for (let index = 0; index < options.length; index += 2) {
   optional.set(flag, value);
 }
 // The Source edition adds façades, storefront signs and a fire escape; the
-// nature kit adds street trees. Without them the frontage uses the Standard
-// buildings and the sidewalks have no trees.
+// nature kit adds street trees and hedges.
 const storefronts = optional.get('--source');
 const nature = optional.get('--nature');
 
@@ -176,6 +176,10 @@ const buildings = [
 ];
 const planter = await importMesh('Prop_Planter_Single');
 const bollard = await importMesh('Prop_Bollard');
+const treeGuard = await importMesh('Sidewalk_Planter');
+const sideWindow = await importMesh('Metal_FullWindow');
+const manhole = await importMesh('Prop_ManholeCover');
+const drain = await importMesh('Prop_Drain');
 const storefront = storefronts && {
   jadeSign: await importMesh('Prop_Sign_JadeGarden', storefronts),
   jadeBlade: await importMesh('Prop_Sign_JadeGarden_Vertical', storefronts),
@@ -184,15 +188,15 @@ const storefront = storefronts && {
   escapeBottom: await importMesh('Prop_FireEscape_Bottom', storefronts),
   escapeCenter: await importMesh('Prop_FireEscape_Center', storefronts),
   escapeTop: await importMesh('Prop_FireEscape_Top', storefronts),
-  sideWindow: await importMesh('Metal_FullWindow', storefronts),
 };
-const trees = nature ? [await importMesh('Birch_1', nature), await importMesh('Birch_2', nature)] : [];
-const treePit = flatPatch('Square tree pit', 0.57, 0.57, [0.096, 0.079, 0.055, 1]);
-const curbOffset = dimension('curbOffset');
-const lotHalfWidth = (avenueHalfSpan - curbOffset) / 2;
-const lotHalfDepth = (sideStreetHalfSpan - curbOffset) / 2;
-const blockPaving = flatPatch('Block paving', lotHalfWidth, lotHalfDepth, [0.4, 0.38, 0.34, 1]);
+const trees = nature ? [await importMesh('CommonTree_1', nature), await importMesh('CommonTree_3', nature)] : [];
+const bush = nature && await importMesh('Bush_Common', nature);
 const frontage = dimension('frontageOffset');
+// The junction already contains the rounded sidewalks. Fill only the block
+// behind the sidewalk strips so a square slab cannot cover the roadway.
+const lotHalfWidth = (avenueHalfSpan - frontage) / 2;
+const lotHalfDepth = (sideStreetHalfSpan - frontage) / 2;
+const blockPaving = flatPatch('Block paving', lotHalfWidth, lotHalfDepth, [0.4, 0.38, 0.34, 1]);
 
 function facadeWidth({bounds: {min, max}}) {
   return max[0] - min[0];
@@ -235,7 +239,7 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
     offset => [east * frontage, south * offset], -east * Math.PI / 2, `Block ${index + 1} side street`);
   const wall = south * (frontage + max[2] - 0.045);
   if (storefront && index === 0) {
-    const {jadeSign, jadeBlade, escapeBottom, escapeCenter, escapeTop, sideWindow} = storefront;
+    const {jadeSign, jadeBlade, escapeBottom, escapeCenter, escapeTop} = storefront;
     const side = buildingCenter + buildingHalfWidth;
     place(jadeSign.mesh, 'Jade Garden storefront', buildingCenter + 1.7, ground + 3.67, wall);
     place(jadeBlade.mesh, 'Jade Garden projecting sign', side - 2.1, ground + 9.25, wall);
@@ -246,16 +250,19 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
       place(escapeCenter.mesh, 'Fire escape landing', escapeX, ground + level, escapeZ, Math.PI / 2);
     }
     place(escapeTop.mesh, 'Fire escape upper landing', escapeX, ground + 22.5, escapeZ, Math.PI / 2);
-    for (let floor = 0; floor < 8; floor++) {
-      for (const inset of [2.35, 4.55, 8.2, 10.4, 12.6]) {
-        place(sideWindow.mesh, 'Corner building side window', side + 0.255,
-          ground + 4.18 + 2.94 * floor, wall - inset, Math.PI / 2);
-      }
-    }
   } else if (storefront && index === 2) {
     const {bakerySign, bakeryAwning} = storefront;
     place(bakerySign.mesh, 'Bakery storefront', buildingCenter, ground + 3.6, wall, heading, [0.72, 0.72, 0.72]);
     place(bakeryAwning.mesh, 'Bakery awning', buildingCenter, ground - 0.65, wall, heading);
+  }
+  if (index === 0) {
+    if(!storefront)addFireEscape(city,scene,buffer,[buildingCenter+buildingHalfWidth+.15,ground+4.3,wall-7.35],7);
+    for (let floor = 0; floor < 7; floor++) {
+      for (const inset of [2.35, 4.55, 8.2, 10.4, 12.6]) {
+        place(sideWindow.mesh, 'Corner building side window', buildingCenter + buildingHalfWidth + 0.255,
+          ground + 4.18 + 2.94 * floor, wall - inset, Math.PI / 2);
+      }
+    }
   }
   const apron = frontage - laneWidth / 2;
   for (let position = frontage + laneWidth / 2; position < avenueHalfSpan; position += laneWidth) {
@@ -266,23 +273,27 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
   }
   place(planter.mesh, `Block ${index + 1} planter`, east * 11, ground, south * 6.8);
   place(bollard.mesh, 'Corner bollard', east * 5.7, ground, south * 5.7);
+  place(drain.mesh, 'Curb drain', east * 5.63, roadElevation - .009, south * 9.6);
+  if (index % 2 === 0) place(manhole.mesh, 'Street manhole', east * 2.25, roadElevation - .014, south * 15);
   if (trees.length === 0) continue;
   const treeLocations = [];
-  const curbTree = laneWidth * 1.72;
-  for (let site = junctionHalfSpan + 5.6; site < avenueHalfSpan - 2; site += 9.6) {
+  const curbTree = (dimension('curbOffset') + frontage) / 2;
+  for (let site = junctionHalfSpan + 4.2; site < avenueHalfSpan - 2; site += 9.6) {
     treeLocations.push([east * site, south * curbTree]);
   }
-  for (let site = junctionHalfSpan + 5.6; site < sideStreetHalfSpan - 2; site += 9.6) {
+  for (let site = junctionHalfSpan + 4.2; site < sideStreetHalfSpan - 2; site += 9.6) {
     treeLocations.push([east * curbTree, south * site]);
   }
   for (const [i, [treeX, treeZ]] of treeLocations.entries()) {
     const tree = trees[(index + i) % trees.length];
-    const heightScale = tree === trees[0] ? 0.42 : 0.40;
-    const widthScale = 0.36;
-    place(treePit, 'Square tree pit', treeX, ground + 0.004, treeZ);
-    place(tree.mesh, 'Sidewalk birch', treeX, ground - tree.bounds.min[1] * heightScale,
+    const heightScale = tree === trees[0] ? .88 : .72;
+    const widthScale = .68;
+    place(treeGuard.mesh, 'Sidewalk tree guard', treeX, ground, treeZ, 0, [.73, .70, .73]);
+    place(tree.mesh, 'Sidewalk street tree', treeX, ground + .055 - tree.bounds.min[1] * heightScale,
       treeZ, (index + i) * 0.83, [widthScale, heightScale, widthScale]);
   }
+  place(bush.mesh, 'Planter foliage', east * 11, ground + .25 - .42 * bush.bounds.min[1], south * 6.8,
+    index * .8, [.52,.42,.52]);
 }
 
 await addStreetFixtures(city, scene, buffer, {ground, laneWidth, junctionHalfSpan, avenueHalfSpan, sideStreetHalfSpan});
