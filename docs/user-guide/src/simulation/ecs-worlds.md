@@ -1,0 +1,125 @@
+# Entity-Component-System Worlds and Viewers
+
+Use Rumoca's Modelica entity-component-system (ECS) library to assemble a world
+from reusable models. The Modelica equations define how the world and its
+entities evolve. A viewer can read the resulting poses, attach meshes and
+cameras, and send commands back to the simulation.
+
+## Compose a world in Modelica
+
+| Concept | How it works in Rumoca |
+| --- | --- |
+| Entity | A model that extends `Rumoca.Simulation.Core.Entity` publishes a stable scenario ID and a `rendered` connector. Examples include a vehicle, a robot, or an object attached to a moving body. |
+| Component | A named pair of Modelica connectors describes what data crosses a connection. `RenderedPort` publishes poses, `CommandedSlot` accepts commands, and the robotics package provides sensing and collision connectors. |
+| System | A Modelica model consumes connected components and supplies equations or outputs. For example, an altimetry system samples the terrain at each connected sensor. `Core.Systems.Render` collects render data into arrays. |
+| World | An enclosing model provides shared data and the field functions relevant to its environment. A scenario declares an `inner` world, and models can refer to it through `outer` when they need fields at a position and time. |
+
+`Core.World` holds the data that field functions read. The
+`Simulation.Robotics.EarthWorld` layer adds Earth-oriented interfaces such as
+gravity, air, water, surface height, and terrain. A concrete world implements
+the fields its systems need. City supplies road and sidewalk heights and
+static obstacles. Ocean supplies wind and sea state, which the regatta system
+samples at boats, marks, and the jetty.
+
+Modelica uses explicit `connect` equations to select which components a system
+receives. The compiler knows the sizes of these connections when it builds a
+scenario. A host can create or remove its own visual entities as poses arrive.
+Changing the structure of a compiled Modelica scenario requires a new
+composition or a model that reserves slots for objects that become active during
+a run.
+
+## Publish a scene
+
+The Bevy sample connects two markers to one render system. One marker moves
+according to the numerical input `drive`.
+
+```modelica
+model BevyWorld
+  import ECS = Rumoca.Simulation.Core;
+
+  model Marker
+    extends ECS.Entity;
+    input Real offset;
+  equation
+    rendered.pose.r = {offset, 1, 2};
+    rendered.pose.q = {1, 0, 0, 0};
+    rendered.nLinks = 0;
+  end Marker;
+
+  input Real drive(unit="m/s") = 1;
+  Real distance(unit="m", start=0, fixed=true);
+  Marker moving(id=1, meshId=1, offset=distance);
+  Marker fixedMarker(id=2, meshId=1, offset=3);
+  ECS.Systems.Render render(nEntities=2);
+equation
+  der(distance) = drive;
+  connect(moving.rendered, render.entities[1]);
+  connect(fixedMarker.rendered, render.entities[2]);
+end BevyWorld;
+```
+
+In an Earth world, a pose row is `{east, north, up, qw, qx, qy, qz}`. Positions
+are in metres. The scalar-first unit quaternion rotates the body's
+forward-left-up axes into the east-north-up frame. `render.id[n]` identifies
+each entity across frames. `render.meshId[n]` selects a visual asset, with
+zero reserved for a placeholder. An articulated entity can also publish
+`render.nLinks[n]` and `render.linkPose[n, maxLinks, 7]` so a viewer can draw
+its links at their individual poses.
+For a MultiBodyLie model, these poses come from its body frames. Visual meshes,
+collision shapes, and inertia diagnostics can each attach to those frames.
+
+The render system publishes this data for the viewer to consume. It can feed a
+desktop window at display cadence while physics advances on its own time step.
+A model that uses an image as a sensor also defines when the image is sampled
+and when it becomes available to the controller.
+
+## Use Modelica models in Bevy
+
+The native Bevy sample loads an FMI 3 Co-Simulation FMU built for the host
+platform. Bevy owns the application and its ECS schedule. At each
+communication point, the adapter writes model inputs, advances the FMU, and
+reads `id`, `meshId`, and `pose` in one batched call. It converts the ENU
+poses into Bevy's Y-up frame and updates the Bevy entity associated with each
+stable Modelica ID. A Bevy system can then use the transforms for meshes,
+cameras, or other presentation tasks.
+
+The sample's generic FMI adapter reads the root pose table. Reuse it for another
+compatible FMU by exposing a `Core.Systems.Render` instance, supplying distinct
+entity IDs, and mapping Bevy controls to the model's documented inputs and
+units. The AgiBot City example takes a separate integration path for the
+articulated rig. It reads link poses from the native walking runner and loads
+the model's camera and action definitions. The Bevy interface test also mounts
+its audio descriptors as components.
+
+For the Linux example and FMU build instructions, see the
+[Bevy Native Host](https://cognipilot.github.io/rumoca/dev-guide/runtime/bevy-native-host.html)
+chapter. After building the sample FMU, run it from the repository root.
+
+```sh
+cargo run --locked --manifest-path examples/bevy-world/Cargo.toml \
+  --bin rumoca-bevy-world -- \
+  path/to/BevyWorld-native.fmu drive 1.25
+```
+
+At 0.2 simulated seconds, the moving marker reaches `(0.25, 2, -1)` in Bevy
+coordinates. The fixed marker stays at `(3, 2, -1)`.
+
+## Choose a renderer
+
+| Renderer | What it does today |
+| --- | --- |
+| Three.js | Draws the interactive browser scenes in Rumoca Sim. The viewer resolves scene assets and applies the published poses to meshes. Camera controls, audio playback, and browser input live in the host. |
+| Bevy | Draws a native desktop scene. The FMI sample shows the root poses as markers, and the AgiBot City sample binds an articulated rig to the walking runner. |
+| Native Modelica renderer | Provides experimental image formation in `Rumoca.Rendering`. The CPU reference produces a small RGB frame from primitive geometry and ECS poses. The GPU proof compiles Modelica pixel equations to WGSL and evaluates them in a WebGPU compute pass. |
+
+The experimental browser renderer replays a recorded AgiBot trace as simple
+shapes. In preview builds that include the generated shader and trace, select
+**Modelica native** in the renderer settings. Use Three.js for the full
+interactive browser scene. The Modelica prototype is being developed for
+simulated cameras and differentiable computer vision. Full mesh rendering and
+gradients through changes in visibility are future work.
+
+The AgiBot viewers share model-owned camera mounts and keyboard actions. An
+orbit view follows a body anchor, while a first-person view follows the
+camera's mount. This lets each host apply its own display and input loop to
+the same model definitions.
