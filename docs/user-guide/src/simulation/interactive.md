@@ -5,6 +5,8 @@ The scenario still owns the model, solver, and output/viewer panels; `[sim]`
 chooses the clock policy, `[input]` maps devices into local state, and
 `[signals.model_inputs]` routes that state into Modelica `input` variables.
 External browser scenes are just one presentation surface for that same run.
+The [ECS worlds and viewers](./ecs-worlds.md) chapter shows how to publish the
+same scene state to Three.js, the Modelica renderer prototype, or a Bevy host.
 Interactive runs are operator-terminated: they continue until you press `Q`,
 use the viewer's **Stop** control, or interrupt the native process.
 `[sim].t_end` is a batch/results-panel horizon and does not stop a live run.

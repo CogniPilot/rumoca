@@ -1,8 +1,9 @@
+import {committeeCloth,flagFabric} from './committee-flag.mjs';
 import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
-import {inboardMixer} from './inboard-audio.mjs';
+import {inboardMixer,seamlessLoop} from './inboard-audio.mjs';
 import {droneMixer} from './drone-audio.mjs';
-import {agibotServoMixer} from './agibot-audio.mjs';
+import {createAudioSystem} from './audio-system.mjs';
 import {piccardImpactDetector,piccardKnock,piccardMixer} from './piccard-audio.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {committeePad} from './spawn-sites.mjs';
@@ -10,6 +11,8 @@ import {padLayout,padMaterial} from './landing-tags.mjs';
 import {vehicleShell} from './vehicle-assets.mjs';
 import {boatAnchorView} from './boat-anchor.mjs';
 import {courseBuoyCapacity,courseMarkName,isCourseGate} from './race-course.mjs';
+import {courseRenderFrame,raceBuoyPositions} from './regatta-render-system.mjs';
+export {raceBuoyPositions} from './regatta-render-system.mjs';
 
 // Compass bearing clockwise from true north in the east/north world frame.
 export function trueBearing(east,north){
@@ -31,13 +34,9 @@ export function firstLeg(race){
   return trueBearing(e,n);
 }
 const shortMark=index=>index===0?'Pin':index===1?'RC':String(index);
-export function raceBuoyPositions(race){
-  if(!race.has('activeBuoys')){
-    const [east,north]=race.getMany(['markEast','markNorth']);
-    return [[race.get('pinEast'),race.get('pinNorth')],...Array.from(east,(x,i)=>[x,north[i]])];
-  }
-  const [east,north,count]=race.getMany(['buoyEast','buoyNorth','activeBuoys']);
-  return Array.from(east.slice(0,count),(x,i)=>[x,north[i]]);
+function placeRaceEntity(object,{r,q:[w,x,y,z]}){
+  object.position.set(...r);
+  object.quaternion.set(x,y,z,w);
 }
 
 function finishMidpoint(race){
@@ -86,6 +85,41 @@ export function raceTargetPoint(race,stage,course,legNumber){
   }else return null;
   return {label,x,y};
 }
+function markVinyl(T){
+  const vinyl=new T.MeshPhysicalMaterial({color:0xff601d,vertexColors:true,roughness:.36,clearcoat:.42,clearcoatRoughness:.21});
+  if(typeof document==='undefined')return vinyl;
+  const url=new URL('./assets/race-mark-vinyl.webp',import.meta.url);
+  new T.ImageLoader().load(url.href,image=>{
+    // The red channel clips on safety orange. Use the green variation
+    // across the folds for relief and the gloss of the stretched coating.
+    const canvas=document.createElement('canvas');
+    const {width,height}=image;
+    canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(image,0,0);
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    const {data}=ctx.getImageData(0,0,width,height);
+    for(let i=0;i<data.length;i+=4){
+      const fold=data[i+1]-86;
+      data[i]=128+2*fold;
+      data[i+1]=105-.55*fold;
+    }
+    const surface=new T.DataTexture(new Uint8Array(data.buffer),width,height);
+    surface.flipY=true;surface.generateMipmaps=true;
+    surface.minFilter=T.LinearMipmapLinearFilter;surface.magFilter=T.LinearFilter;
+    surface.needsUpdate=true;
+    for(const texture of [map,surface]){
+      texture.wrapS=T.RepeatWrapping;
+      texture.anisotropy=8;
+    }
+    vinyl.color.set(0xffffff);
+    vinyl.map=map;vinyl.roughnessMap=surface;vinyl.roughness=1;
+    vinyl.bumpMap=surface;vinyl.bumpScale=.005;
+    vinyl.needsUpdate=true;
+  });
+  return vinyl;
+}
 function inflatableMark(T){
   const body=new T.Group();
   body.name='Inflatable race mark';
@@ -105,19 +139,23 @@ function inflatableMark(T){
         bulge:0,seam:1-Math.min(1,Math.abs(t-.5)*2),phase:side*2*Math.PI/3});
     }
     const edgeEnd=next.clone().lerp(corner,.065);
-    for(let j=0;j<14;j++){
-      const t=j/14;
+    for(let j=0;j<42;j++){
+      const t=j/42;
       rim.push({point:end.clone().lerp(edgeEnd,t),bulge:Math.sin(Math.PI*t)**2,seam:0,phase:(side+t)*2*Math.PI/3});
     }
   }
-  const positions=[],colors=[],faces=[];
-  const steps=[0,.012,.032,.06,.095,.15,.22,.3,.38,.46,.54,.62,.7,.78,.85,.91,.96,.986,.996,1];
-  const belly=u=>.080*Math.sin(Math.PI*u);
+  // Unwrap one full sheet per face with its edges on the corner welds.
+  const ring=[...rim.slice(3),...rim.slice(0,4)];
+  const positions=[],colors=[],faces=[],uv=[];
+  const steps=[0,.012,.032,.06,.076,.09,.106,.13,.16,.2,.25,.3,.38,.46,.54,.62,.7,.78,.85,.91,.96,.986,.996,1];
+  const belly=u=>.10*Math.sin(Math.PI*u);
   const ringScale=u=>Math.max(.011,1-u)*(1-.12*Math.exp(-u/.025));
   for(const u of steps){
-    for(const {point,bulge,seam,phase} of rim){
+    for(let j=0;j<ring.length;j++){
+      const {point,bulge,seam,phase}=ring[j];
+      uv.push(3*j/(ring.length-1),u);
       // The vinyl puckers at its lower welds. Keep the top panels under tension.
-      const crease=(.010*Math.sin(23*phase+12*u)+.006*Math.sin(35*phase-17*u))
+      const crease=(.015*Math.sin(23*phase+12*u)+.010*Math.sin(35*phase-17*u)+.012*Math.cos(13*phase-8*u))
         *Math.exp(-((u-.12)**2)/.018)*bulge;
       const bulged=point.clone().multiplyScalar(ringScale(u)).addScaledVector(point,(belly(u)*bulge+crease)/point.length());
       const tuck=.082*bulge*Math.exp(-u/.056);
@@ -127,20 +165,21 @@ function inflatableMark(T){
       colors.push(shade,shade*(1-.025*seam),shade*(1-.055*seam));
     }
   }
-  const n=rim.length;
-  for(let i=0;i<steps.length-1;i++)for(let j=0;j<n;j++){
-    const a=i*n+j,b=i*n+(j+1)%n;
+  const n=ring.length;
+  for(let i=0;i<steps.length-1;i++)for(let j=0;j<n-1;j++){
+    const a=i*n+j,b=a+1;
     faces.push(a,b,b+n,a,b+n,a+n);
   }
-  for(let i=1;i<n-1;i++){
+  for(let i=1;i<n-2;i++){
     const a=(steps.length-1)*n;
     faces.push(0,i+1,i,a,a+i,a+i+1);
   }
   const shell=new T.BufferGeometry();
   shell.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   shell.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  shell.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   shell.setIndex(faces);shell.computeVertexNormals();
-  const vinyl=new T.MeshPhysicalMaterial({color:0xff601d,vertexColors:true,roughness:.29,clearcoat:.52,clearcoatRoughness:.25});
+  const vinyl=markVinyl(T);
   const plainVinyl=new T.MeshPhysicalMaterial({color:0xff641b,roughness:.47,clearcoat:.2});
   const rubber=new T.MeshStandardMaterial({color:0x292825,roughness:.72});
   const fittings=new T.MeshStandardMaterial({color:0x666764,roughness:.35,metalness:.58});
@@ -164,7 +203,7 @@ function inflatableMark(T){
     const u=(z-bottom)/height;
     const panel=new T.Group();
     panel.position.set(x,radius*.5*ringScale(u)+belly(u)+.005,z);
-    panel.rotation.set(Math.PI/2-Math.atan(radius/(2*height)),0,Math.PI,'ZYX');
+    panel.rotation.set(Math.PI/2-Math.atan((radius*.5-.10*Math.PI*Math.cos(Math.PI*u))/height),0,Math.PI,'ZYX');
     body.add(panel);return panel;
   }
   // A dark circular reinforced valve patch follows the inclined vinyl panel.
@@ -268,11 +307,8 @@ export function courseScene(T,scene,race){
   committeeHelipad.position.set(padX,padY,padZ);
   batchScenery(T,boat);
   boat.traverse(showInLowWaterCapture);
-  // Keep the hoist attached to the mast while the free edge streams downwind.
-  const cloth=new T.PlaneGeometry(.98,.72,12,3),flagMaterial=mat(0xff671a);flagMaterial.side=T.DoubleSide;
-  const flag=mesh(boat,cloth,flagMaterial,mastX,0,3.60);flag.name='Committee wind flag';showInLowWaterCapture(flag);
-  const uv=cloth.attributes.uv,verticesFlag=cloth.attributes.position,localWind=new T.Vector2();
-  cloth.boundingSphere=new T.Sphere(new T.Vector3(),1.4);
+  const cloth=committeeCloth(T,boat,flagFabric(T),mastX);
+  showInLowWaterCapture(cloth.flag);
   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=168;
   const ctx=canvas.getContext('2d'),texture=new T.CanvasTexture(canvas);
   const boardMaterial=new T.MeshBasicMaterial({map:texture});
@@ -320,10 +356,17 @@ export function courseScene(T,scene,race){
   }
   let previous;
   function setDeckPose(){
-    const [x,y,z,yaw,roll,pitch]=race.get('deckState');
-    boat.position.set(x,y,z);boat.rotation.set(roll,-pitch,yaw,'ZYX');
+    placeRaceEntity(boat,courseRenderFrame(race).launch);
   }
-  function update(label,time=0,sampleWind,course){
+  function updateMotion(sampleWind){
+    cloth.updateFlag(race,sampleWind);
+    const poses=courseRenderFrame(race).marks;
+    marks.forEach((mark,i)=>{
+      mark.visible=i<poses.length;
+      if(mark.visible)placeRaceEntity(mark,poses[i]);
+    });
+  }
+  function update(label,course){
     setDeckPose();
     const [ends,anchorPoints,paid]=race.getMany(['fairlead','anchorPosition','rode']);
     const buoyPositions=raceBuoyPositions(race);
@@ -345,24 +388,6 @@ export function courseScene(T,scene,race){
       placeSpan(spans[i][0],anchor,liftPoint);
       placeSpan(spans[i][1],liftPoint,fairlead);
     }
-    if(sampleWind){
-      sampleWind(boat.position.x,boat.position.y,localWind);
-      const speed=localWind.length(),tension=1-Math.exp(-speed/3);
-      flag.rotation.z=Math.atan2(localWind.y,localWind.x)-boat.rotation.z;
-      for(let i=0;i<uv.count;i++){
-        const u=uv.getX(i),v=uv.getY(i),phase=time*(4+.32*speed)-8*u+.75*v;
-        verticesFlag.setXYZ(i,u*(.10+.88*tension),.14*u*tension*(Math.sin(phase)+.30*Math.sin(1.7*phase)),
-          .72*(v-.5)-.61*(1-tension)*u+.04*u*tension*Math.cos(phase));
-      }
-      verticesFlag.needsUpdate=true;cloth.computeVertexNormals();
-    }
-    const poses=race.get('markPose');
-    marks.forEach((mark,i)=>{
-      mark.visible=i<buoyPositions.length;
-      if(!mark.visible)return;
-      mark.position.set(...buoyPositions[i],poses[3*i]);
-      mark.rotation.set(poses[3*i+1],-poses[3*i+2],0,'ZYX');
-    });
     const {code,bearing,labels}=raceCourseNotice(race,course);
     const instructions=labels.length<=5?['S',...labels,'F']:['S',...labels.slice(0,5),'…','F'];
     const key=label+code+bearing+instructions.join();
@@ -373,7 +398,7 @@ export function courseScene(T,scene,race){
     ctx.fillText(instructions.join(' – '),256,99,488);
     ctx.fillStyle='#ffbe52';ctx.font='bold 43px monospace';ctx.fillText(label,256,151);texture.needsUpdate=true;
   }
-  return {update,setDeckPose,committee:boat,committeeHelipad,marks,addHelipad,createWhaler:()=>createWhaler(T,scene),flag,padSize:[padWidth,padLength],landingTags,
+  return {update,setDeckPose,committee:boat,committeeHelipad,marks,addHelipad,createWhaler:()=>createWhaler(T,scene),...cloth,updateMotion,padSize:[padWidth,padLength],landingTags,
     setPadIllumination(intensity,aircraft){
       for(const {pad,material} of landingPads){
         let closest=Infinity;
@@ -614,7 +639,39 @@ export function surfaceSlap(clearanceToArm,speedToTrigger,quietTime){
   };
 }
 
-export function raceAudio(T){
+// Interpolate the tide crossings of the island mesh. Sample only when the
+// tide has moved a few centimetres. The sound belongs to the entire beach.
+export function islandSurfGain(shelf){
+  const coast=[];
+  let lastTide;
+  function trace(tide){
+    const {columns,rows,width,height,samples}=shelf;
+    const dx=width/columns,dy=height/rows;
+    coast.length=0;
+    for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++){
+      const k=j*(columns+1)+i,z=samples[k],x=i*dx-width/2,y=j*dy-height/2;
+      if(i<columns&&(z<tide)!==(samples[k+1]<tide))
+        coast.push(x+dx*(tide-z)/(samples[k+1]-z),y);
+      if(j<rows&&(z<tide)!==(samples[k+columns+1]<tide))
+        coast.push(x,y+dy*(tide-z)/(samples[k+columns+1]-z));
+    }
+    lastTide=tide;
+  }
+  return (east,north,tide)=>{
+    if(!shelf?.samples)return 0;
+    const x=east-shelf.center[0],y=north-shelf.center[1];
+    if(Math.abs(x)>shelf.width/2+45||Math.abs(y)>shelf.height/2+45)return 0;
+    if(lastTide===undefined||Math.abs(lastTide-tide)>.025)trace(tide);
+    let r2=45**2;
+    for(let k=0;k<coast.length;k+=2)r2=Math.min(r2,(coast[k]-x)**2+(coast[k+1]-y)**2);
+    return (1-r2/45**2)**2/(1+r2/12**2);
+  };
+}
+
+export function raceAudio(T,shelf){
+  const beachGain=islandSurfGain(shelf);
+  const entityAudio=createAudioSystem();
+  let surf;
   let engines,audio,wind,filter,noise,rain,weather,enabled=false,lastMix=-Infinity;
   let submerged,effects,luffGain,flapOscillator,flapRate,level=1;
   let rainPlaying=false,lastWet=-Infinity;
@@ -662,6 +719,7 @@ export function raceAudio(T){
   function silenceWaves(){
     if(!wavesActive)return;
     wavesActive=false;
+    surf?.gain.setTargetAtTime(0,audio.currentTime,.18);
     hullLapping?.gain.setTargetAtTime(0,audio.currentTime,.16);
     waves?.reset();
     for(const gain of hullWash??[])gain.gain.setTargetAtTime(0,audio.currentTime,.20);
@@ -765,13 +823,13 @@ export function raceAudio(T){
       if(audio)void decodeRecording(file).catch(error=>console.warn('Water recording unavailable',file,error));
     }
   }
-  function startAmbience(file,destination,fadeIn=false,onSource){
+  function startAmbience(file,destination,fadeIn=false,onSource,splice=false){
     if(loading.has(file))return;
     loading.add(file);
     decodeRecording(file)
       .then(buffer=>{
         const source=audio.createBufferSource();
-        source.buffer=buffer;source.loop=true;
+        source.buffer=splice?seamlessLoop(audio,buffer):buffer;source.loop=true;
         if(fadeIn){
           const entrance=audio.createGain();
           entrance.gain.value=0;entrance.gain.setTargetAtTime(1,audio.currentTime,.16);
@@ -800,6 +858,7 @@ export function raceAudio(T){
       audio=new AudioContext({latencyHint:.025});noise=audio.createBuffer(1,2*audio.sampleRate,audio.sampleRate);
       const data=noise.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=2*Math.random()-1;
       effects=audio.createGain();effects.gain.value=level;effects.connect(audio.destination);
+      entityAudio.setOutput(audio,effects);
       submerged=audio.createGain();submerged.gain.value=0;submerged.connect(effects);
       const blower=audio.createBufferSource();blower.buffer=noise;blower.loop=true;
       filter=audio.createBiquadFilter();filter.type='lowpass';wind=audio.createGain();wind.gain.value=0;
@@ -823,7 +882,7 @@ export function raceAudio(T){
       }
     }
     else{
-      enabled=false;stopRain();
+      enabled=false;stopRain();bilgeSound(false);
       try{silenceLuff();silenceWaves();silencePiccard();}
       finally{if(audio.state!=='closed')await audio.suspend();}
     }
@@ -892,7 +951,7 @@ export function raceAudio(T){
     source.start();
     return gains;
   }
-  function water(surface,time,east,north,tide,height,includeWake,hullSpeed,hullDistance=Infinity,lappingPosition,catamaran=false){
+  function water(surface,time,east,north,tide,height,includeWake,hullSpeed,hullDistance=Infinity,lappingPosition,catamaran=false,committee){
     if(!enabled||!level)return;
     if(!surface||height<=-.35){silenceWaves();return;}
     const wall=audio.currentTime;
@@ -904,6 +963,12 @@ export function raceAudio(T){
     waves??=waveAmbience();
     const {swell,crest,wake}=waves.sample(surface,time,east,north,tide,includeWake);
     const exposure=(1-underwaterMix(height))/(1+Math.max(0,height)/16);
+    const surfLevel=beachGain(east,north,tide)*exposure*(.32+.65*swell+.4*crest);
+    if(!surf&&surfLevel>.003){
+      surf=audio.createGain();surf.gain.value=0;surf.connect(effects);
+      startAmbience(new URL('../library/audio/Effects/beach-ocean-waves.opus',import.meta.url).href,surf);
+    }
+    surf?.gain.setTargetAtTime(surfLevel,wall,.35);
     if(waveGains||swell+crest+wake>=.002){
       waveGains??=startWaves();
       waveGains[0].gain.setTargetAtTime(.76*swell*exposure,wall,.22);
@@ -918,6 +983,10 @@ export function raceAudio(T){
       const hullHeight=piccard?lappingPosition.z-surface(lappingPosition.x,lappingPosition.y,true):0;
       const range=Math.hypot(lappingPosition.x-east,lappingPosition.y-north,height);
       lap=hullLappingMix(piccard,hullHeight,hullSpeed)*exposure*(.77+.62*swell+.30*wake)/(1+(range/(piccard?5:12))**2);
+    }
+    if(committee){
+      const range=Math.hypot(committee.x-east,committee.y-north,height);
+      lap=Math.max(lap,exposure*(.62+.6*swell+.3*crest)/(1+(range/9)**2));
     }
     if(lap>.004&&!hullLapping){
       hullLapping=audio.createGain();hullLapping.gain.value=0;hullLapping.connect(effects);
@@ -1194,18 +1263,19 @@ export function raceAudio(T){
     rotors??=droneMixer(audio,effects,noise);
     rotors(local,peers,camera,underwater,running);
   }
-  let servos,servoRecording,servoRequested=false;
-  function agibotSound(motion,camera,wet,running){
-    if(!enabled)return;
-    if(!motion){servos?.dispose();servos=undefined;return;}
-    if(level&&running&&!servoRequested){
-      servoRequested=true;
-      void decodeRecording('agibot-servo-loop.wav').then(buffer=>{servoRecording=buffer;})
-        .catch(error=>console.warn('AgiBot servo recording unavailable',error));
+  function updateEntityAudio(camera,wet,running){
+    entityAudio.update(camera,{active:enabled&&level>0&&running,wet});
+  }
+  let pumpGain,pumpLevel=0;
+  function bilgeSound(active,belowDeck){
+    const target=active&&enabled?(belowDeck?.54:.22):0;
+    if(target===pumpLevel)return;
+    pumpLevel=target;
+    if(!pumpGain){
+      pumpGain=audio.createGain();pumpGain.gain.value=0;pumpGain.connect(effects);
+      startAmbience(new URL('../library/audio/Effects/bilge-pump.opus',import.meta.url).href,pumpGain,false,null,true);
     }
-    if(!servoRecording)return;
-    servos??=agibotServoMixer(audio,effects,servoRecording);
-    servos.update(level&&running?motion.channels():[],camera,wet);
+    pumpGain.gain.setTargetAtTime(target,audio.currentTime,target?.055:.028);
   }
   function motorSound(local,peers,camera,underwater,running,throttle,simulationRate){
     if(!enabled||(!engines&&!local&&!peers.length))return;
@@ -1260,15 +1330,15 @@ export function raceAudio(T){
     timing(){return {state:audio?.state??'inactive',audible:mixer.audible,
       baseMs:Number.isFinite(audio?.baseLatency)?audio.baseLatency*1000:undefined,
       outputMs:Number.isFinite(audio?.outputLatency)?audio.outputLatency*1000:undefined};},
-    setEnabled,setVolume,connectCabinRadio,preloadWater,onOutputError:undefined,
+    setEnabled,setVolume,connectCabinRadio,preloadWater,attachAudio:entityAudio.attach,onOutputError:undefined,
     dispose(){
-      servos?.dispose();
+      entityAudio.dispose();
       stopRain();
       if(rain){rain.removeAttribute('src');rain.load();}
       if(audio&&audio.state!=='closed')void audio.close().catch(()=>{});
     }};
   let outputFailed=false;
-  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,droneSound,agibotSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
+  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,updateEntityAudio,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
   for(const [name,mix] of Object.entries(effectsMethods)){
     mixer[name]=(...args)=>{
       if(outputFailed)return;

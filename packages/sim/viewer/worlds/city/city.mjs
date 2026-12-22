@@ -1,15 +1,19 @@
+import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
+import {cycleCameraOption} from '../../presentation-system.mjs';
+import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
 import {pageWorld, worlds} from '../../worlds.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
-import {entityPose, renderPrefix, renderedLayout, renderedScene, scalarOutputs, yawOf} from '../../rendered.mjs';
+import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
+import {renderedScene} from '../../rendered.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the world's entities driven in
 // it. The model runs in the built runtime. Every entity is drawn from the
-// world's Render System (rendered.mjs) and the readout lists the runtime's own
+// world's Render System (render-system.mjs) and the readout lists the runtime's own
 // scalar outputs, so nothing here names a vehicle. What is City's own: the
 // scene and its signal lenses, the HUD, and the driver's keys for the five
 // inputs of the drive it runs. The page is the Ocean page (site.mjs, cityPage),
@@ -64,7 +68,7 @@ async function loadScene(scene) {
     node.material.emissive = node.material.color.clone();
     lenses[match[1]][['Red', 'Amber', 'Green'].indexOf(match[2])].push(node.material);
   });
-  return lenses;
+  return {city, lenses};
 }
 
 // The followed entity's Rendered rows as a peer frame (peers.mjs renderFrame).
@@ -103,7 +107,7 @@ function blendFrame(left, right, fraction, frame) {
 // Their controls, the harbor chart and the Ocean's settings are hidden too, as
 // City has none of them yet.
 export const oceanOnly = Object.freeze(['raceSidebar', 'hudRaceClock', 'hudRaceStatus', 'crewTrim', 'hobieQuickTrim', 'hobieTrimButton', 'hobieCockpit', 'dial',
-  'harborMapButton', 'settings', 'showPlayerNames', 'sound', 'fleetButton', 'wreckFlowLink', 'hudPlayers']);
+  'harborMapButton', 'settings', 'showPlayerNames', 'fleetButton', 'wreckFlowLink', 'hudPlayers']);
 
 // City's keys, shown under Controls in place of the Ocean vessels'.
 const keys = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ['Shift', 'Boost'], ['R', 'Reverse'], ['P', 'Pause or resume']];
@@ -115,17 +119,32 @@ function mountHud(system) {
   for (const id of oceanOnly) hide($(id));
   // The page marks what only a boat uses; City has no compass either.
   for (const node of document.querySelectorAll('[data-boat], #showCompass')) hide(node);
-  document.querySelector('body > header h1').textContent = worlds.city.systems[system].split('.').pop().replace(/(\d+)$/, ' $1');
+  document.querySelector('body > header h1').textContent = system === 'agibot' ?
+    'AgiBot A3 Ultra' : worlds.city.systems[system].split('.').pop().replace(/(\d+)$/, ' $1');
   $('readout').textContent = 'Starting vehicle…';
   const controls = $('vehicleControls');
   for (const child of controls.children) child.hidden = true;
   const list = document.createElement('dl');
   list.id = 'cityKeys';
-  for (const [key, action] of keys) list.append(Object.assign(document.createElement('dt'), {textContent: key}), Object.assign(document.createElement('dd'), {textContent: action}));
   controls.append(list);
-  harborHud(new AbortController().signal, 'car');
-  createMusicRadio($('theme'));
-  const state = {paused: false};
+  function mountKeys(entries) {
+    list.replaceChildren();
+    for (const [key, action] of entries) {
+      list.append(Object.assign(document.createElement('dt'), {textContent: key}),
+        Object.assign(document.createElement('dd'), {textContent: action}));
+    }
+  }
+  mountKeys(keys);
+  if (system === 'agibot') {
+    controls.querySelector('.control-grid').hidden = false;
+    $('cameraDepth').closest('label').hidden = false;
+  }
+  const lifetime = new AbortController();
+  addEventListener('pagehide', () => lifetime.abort(), {once: true});
+  harborHud(lifetime.signal, 'car');
+  const musicRadio = createMusicRadio($('theme'));
+  musicRadio.mount(lifetime.signal);
+  const state = {paused: false, musicRadio, mountKeys, signal: lifetime.signal};
   const pause = () => { state.paused = !state.paused; $('play').textContent = state.paused ? 'Resume' : 'Pause'; };
   $('play').onclick = pause;
   addEventListener('keydown', event => event.code === 'KeyP' && !event.repeat && !event.target.closest?.('input, textarea') && pause());
@@ -135,15 +154,40 @@ function mountHud(system) {
   return state;
 }
 
-async function run() {
-  if (world !== 'city') throw new Error('This page presents City.');
-  const requested = new URL(location.href).searchParams.get('system') ?? 'defender';
-  if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
-  const hud = mountHud(requested);
-
-  const renderer = new T.WebGLRenderer({canvas: $('view'), antialias: true});
+function createRenderer(canvas, address, controls, signal) {
+  const renderer = new T.WebGLRenderer({canvas, antialias: true});
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
+  document.body.dataset.renderer = 'three';
+  if (document.body.dataset.modelicaRenderer !== 'true' && document.body.dataset.bevyHud !== 'true') return renderer;
+
+  controls.append($('rendererControl'));
+  const native = createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
+  return {
+    render(scene, camera) {
+      if (native?.selected) native.draw(scene, camera);
+      else renderer.render(scene, camera);
+    },
+    setSize(width, height, updateStyle) { renderer.setSize(width, height, updateStyle); },
+    setPixelRatio(ratio) { renderer.setPixelRatio(ratio); },
+  };
+}
+
+async function run() {
+  if (world !== 'city') throw new Error('This page presents City.');
+  const address = new URL(location.href);
+  const requested = address.searchParams.get('system') ?? 'defender';
+  if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
+  const hud = mountHud(requested);
+  if (document.body.dataset.bevyHud === 'true') $('vehicleControls').append($('guiControl'));
+  const cameraMenu = $('cameraDepth');
+  mountBrowserBevyHud({select: $('guiManager'), address, signal: hud.signal,
+    onAction: [() => $('play').click(), () => {
+      if (requested === 'agibot') cycleCameraOption(cameraMenu, [...cameraMenu.options].map(option => option.value));
+    }, () => $('resetSimulation').click()],
+  });
+
+  const renderer = createRenderer($('view'), address, $('vehicleControls'), hud.signal);
   const scene = new T.Scene();
   scene.background = new T.Color(0x9fc4e8);
   scene.add(new T.HemisphereLight(0xdfeaff, 0x4a4a42, 1.6));
@@ -152,7 +196,20 @@ async function run() {
   scene.add(sun);
   const camera = new T.PerspectiveCamera(55, 1, 0.3, 600);
 
-  const [{session, index}, lenses] = await Promise.all([openRuntime(), loadScene(scene)]);
+  if (requested === 'agibot') {
+    if (document.body.dataset.agibotWalking !== 'true') throw Error('This viewer has no AgiBot walking runtime.');
+    const [{city}, {walkCity}] = await Promise.all([loadScene(scene), import('./agibot.mjs')]);
+    await walkCity({
+      scene, city, renderer, camera, canvas: $('view'), menu: $('cameraDepth'), status: $('readout'),
+      paused: () => hud.paused, musicRadio: hud.musicRadio,
+      mountActions: actions => hud.mountKeys(actions.map(({keys: bindings, label}) =>
+        [bindings[0].replace(/^Key/, ''), label]).concat([['P', 'Pause or resume']])),
+    });
+    $('startupScreen').hidden = true;
+    return;
+  }
+
+  const [{session, index}, {lenses}] = await Promise.all([openRuntime(), loadScene(scene)]);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
   const scalars = scalarOutputs(index.variables);
   const written = session.bind_inputs(JSON.stringify(inputs));

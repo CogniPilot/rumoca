@@ -1,3 +1,6 @@
+// Modified by Rumoca to draw the current island from its world geometry.
+import {pierDecks} from './ocean-pier.mjs';
+import {islandPad} from './spawn-sites.mjs';
 import {abyssSite} from './harbor-sites.mjs';
 import {wreckSites} from './red-sea-sites.mjs';
 import {contour} from './cruiser-chart.mjs';
@@ -12,11 +15,82 @@ export function imageryShare(scale){
   return t*t*(3-2*t);
 }
 
+export function islandChartBounds(coast){
+  const points=coast.concat(pierDecks.flatMap(([w,e,s,n])=>[[w,s],[e,n]]));
+  const eastings=points.map(([x])=>x),northings=points.map(([,y])=>y);
+  return {west:Math.floor(Math.min(...eastings)),east:Math.ceil(Math.max(...eastings)),
+    south:Math.floor(Math.min(...northings)),north:Math.ceil(Math.max(...northings))};
+}
+
+// Bake the many small crown and rock outlines once in world metres.
+function islandSymbols({center,rocks=[],palms=[],shrubs=[]}){
+  const layers=new Map();
+  function layer(color){
+    if(!layers.has(color))layers.set(color,new Path2D());
+    return layers.get(color);
+  }
+  for(const {elements:m} of rocks){
+    const r=Math.hypot(m[0],m[1]),x=center[0]+m[12],y=center[1]+m[13];
+    const path=layer(m[14]<-.25?'#486a6777':'#746c5d');
+    path.moveTo(x,y);
+    path.ellipse(x,y,r,.7*r,Math.atan2(m[1],m[0]),0,2*Math.PI);
+  }
+  for(const [x,y,r] of shrubs){
+    const shadow=layer('#435f3fb0'),crown=layer(r>1.5?'#547545':'#68874c');
+    shadow.moveTo(x,y);shadow.arc(x+.22,y-.3,r,0,2*Math.PI);
+    crown.moveTo(x,y);crown.arc(x,y,r*.9,0,2*Math.PI);
+  }
+  for(const [x,y,height] of palms){
+    for(let i=0;i<12;i++){
+      const path=layer(i%2?'#294f3d':'#82a749'),angle=i*2.4+x;
+      const r=height*(.28+.08*Math.sin(i*5)),u=r*Math.cos(angle),v=r*Math.sin(angle);
+      path.moveTo(x,y);
+      path.quadraticCurveTo(x+.7*u-.36*v,y+.7*v+.36*u,x+u,y+v);
+      path.quadraticCurveTo(x+.7*u+.05*v,y+.7*v-.05*u,x,y);
+    }
+  }
+  return layers;
+}
+
+function drawLandmarks(ctx,terrain,px,py,scale,symbols){
+  ctx.save();
+  ctx.translate(px(0),py(0));ctx.scale(scale,-scale);
+  for(const [color,path] of symbols){ctx.fillStyle=color;ctx.fill(path);}
+  ctx.lineJoin='round';ctx.strokeStyle='#53432f';ctx.fillStyle='#d8b581';
+  const rect=([w,e,s,n])=>{
+    ctx.lineWidth=.11;ctx.fillRect(w,s,e-w,n-s);ctx.strokeRect(w,s,e-w,n-s);
+  };
+  pierDecks.forEach(rect);
+  const walk=terrain.boardwalk;
+  if(walk){
+    ctx.beginPath();
+    for(const [x,y] of walk.centerline)ctx.lineTo(x,y);
+    ctx.closePath();ctx.lineWidth=walk.width+.2;ctx.stroke();
+    ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=walk.width;ctx.stroke();ctx.strokeStyle='#53432f';
+    if(walk.spur)rect(walk.spur);
+    for(const p of walk.paths??[])ctx.fillRect(p.x0,p.y0,p.x1-p.x0,p.y1-p.y0);
+    if(walk.station){
+      const {porch,north,tower:[x,y],radius}=walk.station;
+      ctx.fillStyle='#a85a42';
+      rect([porch.west,porch.east,porch.back,north]);
+      ctx.beginPath();ctx.arc(x,y,radius,0,2*Math.PI);
+      ctx.fillStyle='#f6ead7';ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.arc(x,y,radius*.48,0,2*Math.PI);
+      ctx.fillStyle='#473734';ctx.fill();
+    }
+    const {x,y,roof}=islandPad;
+    rect([x-roof.width/2,x+roof.width/2,y-roof.length/2,y+roof.length/2]);
+  }
+  ctx.restore();
+}
+
 export function harborMap(canvas,terrain,race,summary,abyss=abyssSite,signal,course){
   const ctx=canvas.getContext('2d');
   const shores=terrain?[-10,-6,-3,-1,0,1,2].map(level=>contour(terrain,level)):[];
   let width,height,scale,fitScale,east,north,manual=false,lastFrame,pins=[];
+  const bounds=islandChartBounds(shores[4]??[]);
   const tiles=[];
+  let symbols,vegetation;
   // Satellite tiles by key, loaded when a view first needs them and kept for the page's life (at most 256).
   const imagery=new Map();
   function satelliteTile(tile){
@@ -42,6 +116,8 @@ export function harborMap(canvas,terrain,race,summary,abyss=abyssSite,signal,cou
     if(!response.ok)throw Error('Chart scenery '+response.status);
     const layers=await response.json();
     await Promise.all(layers.map(async (tile,layer)=>{
+      // The upstream island photo predates the expanded survey and jetty.
+      if(tile.id==='island')return;
       const url=new URL(tile.file,manifest);url.search=manifest.search;
       const image=new Image();image.src=url.href;
       await image.decode();
@@ -107,9 +183,21 @@ export function harborMap(canvas,terrain,race,summary,abyss=abyssSite,signal,cou
       }
       ctx.globalAlpha=1;
     }
-    const colors=['#335c63','#426f71','#648d86','#90a99a','#b5b197','#929c73','#667d5c'];
+    const colors=['#335c63','#426f71','#648d86','#87bab0','#998f80','#85846b','#789659'];
     for(const [i,outline] of shores.entries()){
       path(outline);ctx.closePath();ctx.fillStyle=colors[i];ctx.fill();ctx.lineWidth=.8;ctx.strokeStyle='#c5d3bc55';ctx.stroke();
+    }
+    if(terrain&&shores[4].length){
+      ctx.save();
+      path(shores[4]);ctx.closePath();ctx.clip();
+      ctx.beginPath();ctx.ellipse(px(98),py(56),12*scale,15*scale,0,0,2*Math.PI);
+      ctx.fillStyle='#e8d1a0';ctx.fill();ctx.restore();
+    }
+    if(terrain&&scale>=.65){
+      if(!symbols||vegetation!==terrain.shrubs){
+        symbols=islandSymbols(terrain);vegetation=terrain.shrubs;
+      }
+      drawLandmarks(ctx,terrain,px,py,scale,symbols);
     }
     for(const tile of tiles){
       ctx.drawImage(tile.image,px(tile.west),py(tile.north),(tile.east-tile.west)*scale,(tile.north-tile.south)*scale);
@@ -208,7 +296,7 @@ export function harborMap(canvas,terrain,race,summary,abyss=abyssSite,signal,cou
     /** Lay `image` over the given bounds in metres, at `opacity`; nothing removes it. */
     overlay(next){custom=next?{...next}:null;redraw();},
     /** The built-in island chart's bounds, where a new overlay starts. */
-    islandBounds:()=>tiles.find(tile=>tile.id==='island')??{west:7,east:65,south:17,north:63},
+    islandBounds:()=>({...bounds}),
     pan(dx,dy){if(!scale)return;manual=true;east-=dx/scale;north+=dy/scale;redraw();},
     zoom(factor,x=width/2,y=height/2){
       if(!scale)return;

@@ -25,7 +25,7 @@ export function boardwalkSurface(group,roof,site){
   let layout;
   group.traverse(object=>{if(object.userData.centerline)layout=object.userData;});
   const {centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals}=layout;
-  const terrain={layout:{centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals,towel:site&&towelOrigin(site)},roof};
+  const terrain={layout:{centerline,deckHeight,halfWidth,helipadSpurBounds,deckNormals,dock:layout.dock,beachRamp:layout.beachRamp,towel:site&&towelOrigin(site)},roof};
   return {...boardwalkSurfaceFromLayout(terrain.layout,roof),terrain};
 }
 
@@ -38,7 +38,7 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
   if(signal.aborted){robot.dispose();throw signal.reason;}
   site={...site};
   let ride,taxiId=0,deckFrame,ropeOffer,touchGrab=false,alertUntil=0;
-  let water=()=>0,waterSnapshot,splash,current=()=>[0,0,0],onDeck,submerged=false,pickAt,requestAt=-Infinity,release=false,overload=0,ropeReady=false;
+  let water=()=>0,waterSnapshot,splash,windAt,current=()=>[0,0,0],onDeck,submerged=false,pickAt,requestAt=-Infinity,release=false,overload=0,ropeReady=false;
   const base=new T.Vector3(),env=new Float64Array(11);
   const beakPoint=new T.Vector3();
   let top=walk.heightAt(site.x,site.y)??walk.deckHeight;
@@ -156,12 +156,13 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
   function send(request,endsAt){
     if(request.twist){
       base.set(site.x-start[0],site.y-start[1],top);
-      request.transport={base:base.toArray(),deck:deckFrame};
+      request.transport={base:base.toArray(),deck:deckFrame,dockLevel:walk.terrain?.layout.dock?.level};
       env.fill(0);
       if(ride&&!release){env[0]=1;for(let i=0;i<3;i++){env[1+i]=ride.tip[i]-request.transport.base[i];env[4+i]=ride.tipVelocity[i];}}
       env[7]=water(subject.position.x,subject.position.y)-top;
       env.set(current(),8);
       request.environment=env;
+      if(windAt)request.wind=windAt(subject.position.x,subject.position.y);
     }
     if(request.twist)request.modelCapsules=nearbyModelCapsules(scene,subject,subject.position,.36);
     requests.push({sentAt:performance.now(),endsAt,steps:request.steps,servoSwitch:request.positionServo!==undefined});
@@ -270,7 +271,7 @@ export async function playMicroduck(T,scene,site,walk,ground,footstep,canAdvance
     if(timer!==undefined)tick();
   },attachView(view){
     ({scene,ground,footstep,canAdvance,signal:viewSignal}=view);
-    ({mayStep,reportStep,onActuatorChange,water,waterSnapshot,splash,current}=view);
+    ({mayStep,reportStep,onActuatorChange,water,waterSnapshot,splash,windAt,current}=view);
     addSpawnedModel(scene,robot.group);scene.add(subject);joinContacts();
     clear();
   },startClock(){

@@ -48,6 +48,17 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
     output Real truth[nTruth];
   end SensedSlot;
 
+  connector ShellPort "Entity kinematics and resultant contact load, ENU"
+    extends Core.PartialComponent(version=1);
+    output Real position[3],rotation[3,3],velocity[3],spin[3];
+    input Real wrench[6];
+  end ShellPort;
+  connector ShellSlot "Collision system side of a shell"
+    extends Core.PartialComponent(version=1);
+    input Real position[3],rotation[3,3],velocity[3],spin[3];
+    output Real wrench[6];
+  end ShellSlot;
+
   connector CollidablePort "Entity side of the Collidable Component (v1: one sphere per entity)"
     extends Core.PartialComponent(version=1);
     parameter Integer maxContacts(min=0)=0 "Contact rows the System returns (one per other body)";

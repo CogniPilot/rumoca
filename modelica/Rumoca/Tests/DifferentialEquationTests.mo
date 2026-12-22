@@ -26,6 +26,8 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   Real bsBounded[1];
   Real bsTime;
   Boolean bsAccepted;
+  Real bsEndDerivative[1];
+  Boolean bsEndAvailable;
   Real middle[2];
   Real rkMiddle[2];
   Real adaptive[2];
@@ -37,30 +39,41 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   Real boundedDense[1,4];
   Real boundedMiddle[1];
   Boolean boundedAccepted;
+  Real boundedEndDerivative[1];
+  Boolean boundedEndAvailable;
+  Real fresh[1], reused[1], freshTime, reusedTime;
   Real rejected[1];
   Real rejectedTime;
   Real rejectedStep;
   Real rejectedDense[1,4];
   Boolean rejectedAccepted;
+  Real rejectedEndDerivative[1];
+  Boolean rejectedEndAvailable;
   Real fixedTime;
   Real fixedState[2];
   Boolean fixedAccepted;
+  Boolean fixedEndAvailable;
 equation
   (rk, , , rkDense) = DE.RK4.step(polynomial, 1, {1, 0.25}, 0.5, {1e-10, 1e-10}, 1e-10);
   (dp, embeddedError, dpDense) = DE.DormandPrince.trial(polynomial, 1, {1, 0.25}, 0.5);
   (bs,bsError,bsDense) = DE.BogackiShampine.trial(polynomial,1,{1,0.25},0.5);
   bsMiddle = DE.interpolateStep({1,0.25},0.5,bsDense,0.4);
-  (bsBounded,bsTime,,,bsAccepted) = CS.proposeStep(
+  (bsBounded,bsTime,,,bsAccepted,bsEndDerivative,bsEndAvailable) = CS.proposeStep(
       function decay(),function DE.BogackiShampine.step(),0,{2},0.2,0.05,{1e-4},1e-6);
   middle = DE.interpolateStep({1, 0.25}, 0.5, dpDense, 0.4);
   rkMiddle = DE.interpolateStep({1, 0.25}, 0.5, rkDense, 0.4);
   (adaptive, accepted, nextStep, adaptiveDense) = DE.DormandPrince.step(
       decay, 0, {1, 100}, 1, {1e-10, 1e-8}, 1e-10);
-  (bounded,boundedTime,,boundedDense,boundedAccepted) = CS.proposeStep(
+  (bounded,boundedTime,,boundedDense,boundedAccepted,boundedEndDerivative,boundedEndAvailable) = CS.proposeStep(
       function decay(),function DE.DormandPrince.step(),0,{2},0.2,0.05,{1e-9},1e-6);
-  (rejected,rejectedTime,rejectedStep,rejectedDense,rejectedAccepted) = CS.proposeStep(
+  (fresh,freshTime) = CS.proposeStep(
+      function decay(),function DE.DormandPrince.step(),boundedTime,bounded,0.05,0.1,{1e-9},1e-6);
+  (reused,reusedTime) = CS.proposeStep(
+      function decay(),function DE.DormandPrince.step(),boundedTime,bounded,0.05,0.1,{1e-9},1e-6,
+      startDerivative=boundedEndDerivative,reuseStartDerivative=boundedEndAvailable);
+  (rejected,rejectedTime,rejectedStep,rejectedDense,rejectedAccepted,rejectedEndDerivative,rejectedEndAvailable) = CS.proposeStep(
       function decay(),function DE.DormandPrince.step(),0,{2},1,1,{1e-10},1e-10,1);
-  (fixedState,fixedTime,,,fixedAccepted) = CS.proposeStep(
+  (fixedState,fixedTime,,,fixedAccepted,,fixedEndAvailable) = CS.proposeStep(
       function polynomial(),function DE.RK4.step(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
   boundedMiddle = DE.interpolateStep({2},boundedTime,boundedDense,0.5);
   assert(abs(rk[1] - 1.5 ^ 3) < 1e-12 and abs(rk[2] - 1.5 ^ 4 / 4) < 1e-12, "RK4 endpoint");
@@ -73,14 +86,18 @@ equation
       "Bogacki-Shampine third-order endpoint, second-order estimate and cubic extension");
   assert(bsAccepted and bsTime == 0.05 and abs(bsBounded[1] - 2 * (1 - 0.05 + 0.05 ^ 2 / 2 - 0.05 ^ 3 / 6)) < 1e-12,
       "The Bogacki-Shampine method composes with the Co-Simulation boundary");
+  assert(bsEndAvailable and bsEndDerivative[1] == -bsBounded[1], "Bogacki-Shampine returns its endpoint derivative");
   assert(accepted > 0 and accepted < 1 and nextStep > 0, "Retry from the initial point");
   assert(abs(adaptive[1] - exp(-accepted)) < 1e-10
       and abs(adaptive[2] - 100 * exp(-accepted)) < 1e-8, "Accepted trajectory after rejection");
   assert(boundedAccepted and boundedTime == 0.05 and abs(bounded[1] - 2 * exp(-0.05)) < 1e-9
       and abs(boundedMiddle[1] - 2 * exp(-0.025)) < 1e-9, "FMI Co-Simulation hard stop and dense output");
+  assert(boundedEndAvailable and boundedEndDerivative[1] == -bounded[1] and fresh[1] == reused[1]
+      and freshTime == reusedTime, "The endpoint derivative can start the next unchanged step");
   assert(not rejectedAccepted and rejectedTime == 0 and rejected[1] == 2
-      and rejectedStep > 0 and rejectedStep < 1 and max(abs(rejectedDense)) == 0,
+      and rejectedStep > 0 and rejectedStep < 1 and max(abs(rejectedDense)) == 0
+      and not rejectedEndAvailable and rejectedEndDerivative[1] == 0,
       "A rejected FMI candidate leaves the accepted state and time intact");
-  assert(fixedAccepted and fixedTime == 1.5 and max(abs(fixedState - rk)) < 1e-12,
+  assert(fixedAccepted and fixedTime == 1.5 and max(abs(fixedState - rk)) < 1e-12 and not fixedEndAvailable,
       "An FMI composition uses the supplied integrator");
 end DifferentialEquationTests;

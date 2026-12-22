@@ -3,7 +3,7 @@ package Tactics "Ocean harbor sailing tactics: the island passage, right of way 
   extends Rumoca.Marine.Sailing.SailingTactics;
   import Rumoca.Marine.Sailing.Shore;
 
-  constant Real islandClearance=22 "Metres covering the island shoreline, nearshore rocks and hull clearance";
+  constant Real islandClearance=51 "Metres covering the island shoreline, nearshore rocks and hull clearance";
 
   function islandWaypoint "Take a tangent around the island when it blocks the passage to the mark"
     input Real position[2],heading,goal[2];

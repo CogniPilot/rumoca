@@ -34,7 +34,7 @@ export function bindMicroduck(model,{terrain,rollers,motionPolicy,tensor,variabl
   const obstacleInputs=terrain&&obstacleNames.every(name=>dimensions(name))?
     obstacleNames.flatMap(name=>scalarNames(name,dimensions(name))):[];
   let bind,actionBinding,observe,commands,poses,ground,direct,holdPosition,homes,clockStart,stepIndex,priorMotion='walk';
-  let obstacleBinding,obstacleValues,tofBinding,environment,gripOffset,neckRead,waterProbeInputs,waterProbeOutputs;
+  let windBinding,obstacleBinding,obstacleValues,tofBinding,environment,gripOffset,neckRead,waterProbeInputs,waterProbeOutputs;
   const tofValues=new Float64Array(129);
   const inputs=new Float64Array(controlNames.length);
   const directInputs=new Float64Array(17);
@@ -43,6 +43,7 @@ export function bindMicroduck(model,{terrain,rollers,motionPolicy,tensor,variabl
   const flatSkateGround=rollers?new Float64Array(29):null;
   const encode=names=>JSON.stringify(names);
   function bindValues(){
+    windBinding=dimensions('windENU')?model.bind_inputs(encode(indexed('windENU',3))):undefined;
     tofBinding=undefined;environment=gripOffset=neckRead=undefined;
     waterProbeInputs=waterProbeOutputs=undefined;
     const soles=dimensions('soleForce')?indexed('soleForce',2):contactForces;
@@ -151,6 +152,9 @@ export function bindMicroduck(model,{terrain,rollers,motionPolicy,tensor,variabl
   try{bindValues();}catch(error){model.free();throw error;}
   return {frame,get needsGroundInputs(){return ground!==undefined;},
     get hasWaterProbe(){return waterProbeInputs!==undefined;},
+    setWind(values){
+      if(windBinding!==undefined)model.write_bound(windBinding,values);
+    },
     setWaterSnapshot(snapshot,offset){
       const values=new Float64Array([1,snapshot.tide,...snapshot.swell,...offset,
         ...snapshot.origins,...snapshot.spacing,...snapshot.tiles]);

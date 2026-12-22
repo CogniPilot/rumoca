@@ -1,3 +1,7 @@
+import {stationHeight} from './station-layout.mjs';
+import {rampHeight,rampSolids} from './island-boardwalk.mjs';
+// Modified by Rumoca to include the south jetty in the walking surface.
+import {pierDecks,pierHeight} from './ocean-pier.mjs';
 import {towelRise} from './boardwalk-towel.mjs';
 export function boardwalkSurfaceFromLayout(layout,roof){
   const {deckHeight,halfWidth,helipadSpurBounds}=layout,points=JSON.parse(layout.centerline);
@@ -22,10 +26,26 @@ export function boardwalkSurfaceFromLayout(layout,roof){
   function rectangle(west,east,south,north,z){
     wire.push(west,south,z,east,south,z,east,south,z,east,north,z,east,north,z,west,north,z,west,north,z,west,south,z);
   }
+  for(const deck of pierDecks)rectangle(...deck);
   if(helipadSpurBounds)rectangle(...helipadSpurBounds,deckHeight);
   if(roof)rectangle(roof.x-roof.width/2,roof.x+roof.width/2,roof.y-roof.length/2,roof.y+roof.length/2,roof.height);
-  function deckAt(x,y,slope){
+  const ramp=layout.beachRamp;
+  if(ramp)for(const row of rampSolids(ramp.patches)){
+    for(const i of [0,9])wire.push(...row.slice(i,i+3),...row.slice(3,6),...row.slice(i,i+3),...row.slice(6,9));
+  }
+  function deckAt(x,y,slope,zRef){
     if(slope)slope.fill(0);
+    if(layout.station){
+      const floor=stationHeight(layout.station,x,y,zRef,slope);
+      if(floor!==null)return floor;
+    }
+    if(ramp)for(const p of ramp.patches){
+      if(x>=p.x0&&x<=p.x1&&y>=p.y0&&y<=p.y1)return rampHeight(p,x,y,slope);
+    }
+    for(const [west,east,south,north,z] of pierDecks)if(x>=west&&x<=east&&y>=south&&y<=north){
+      const level=layout.dock?.level??z;
+      return Math.abs(x-40)<=1?pierHeight(y,level,slope):level;
+    }
     if(roof&&Math.abs(x-roof.x)<=roof.width/2&&Math.abs(y-roof.y)<=roof.length/2)return roof.height;
     if(helipadSpurBounds){
       const [west,east,south,north]=helipadSpurBounds;
@@ -47,16 +67,16 @@ export function boardwalkSurfaceFromLayout(layout,roof){
     }
     return height;
   }
-  function heightAt(x,y,slope){
-    const deck=deckAt(x,y,slope);
+  function heightAt(x,y,slope,zRef){
+    const deck=deckAt(x,y,slope,zRef);
     return deck===null||!layout.towel?deck:deck+towelRise(layout.towel,x,y,slope);
   }
-  return {deckHeight,heightAt,centerline:points,sections,wire,contains:(x,y)=>heightAt(x,y)!==null};
+  return {deckHeight,heightAt,centerline:points,sections,ramp,wire,contains:(x,y)=>heightAt(x,y)!==null};
 }
 
 export function microduckSurface(walk,ground,site,start,top,localX,localY,localZ,slope){
   const x=site.x+localX-start[0],y=site.y+localY-start[1];
-  const support=walk.heightAt(x,y,slope);
+  const support=walk.heightAt(x,y,slope,top+localZ);
   const elevated=support!==null&&top+localZ>=support-.055;
   const worldHeight=elevated?support:ground(x,y,slope);
   return {x,y,height:worldHeight-top,worldHeight,wood:elevated};

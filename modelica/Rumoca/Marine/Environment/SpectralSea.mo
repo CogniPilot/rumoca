@@ -10,6 +10,24 @@ package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
   constant Real swellBearing=1.04159 "Swell propagation direction from east [rad]";
   constant Real nearshoreDepth=13.7 "Default still-water depth [m]";
 
+  function shortWaves "Directional short-wave tail above the incident tile resolution"
+    input Real t,wind,depth;
+    output Real modes[12,4] "Wind-frame wavevector, surface amplitude and phase at the origin";
+  protected
+    constant Real spectrum[12,4]=[1.61,.33,.088,2.3;1.68,-.49,.079,5.2;1.82,.02,.081,.7;1.98,.72,.068,4.2;
+      2.26,-.81,.064,1.5;2.61,.41,.065,5.8;2.94,-.36,.057,3.3;3.31,.18,.054,.2;
+      3.64,-.52,.047,2.9;3.92,.51,.042,5.4;4.29,-.31,.039,1.1;4.61,.36,.034,4.5];
+    Real k,angle,strength;
+  algorithm
+    strength:=sqrt(max(0,min(1.2,(wind-2)/11)));
+    for i in 1:12 loop
+      k:=spectrum[i,1];
+      angle:=spectrum[i,2];
+      modes[i,:]:={k*cos(angle),k*sin(angle),strength*spectrum[i,3]/k,
+        spectrum[i,4]-sqrt(g*k*tanh(k*max(.01,depth)))*t};
+    end for;
+  end shortWaves;
+
   function seaPreset
     input Real state,wind;
     output Real windHeight "Target significant wind-wave height [m]";

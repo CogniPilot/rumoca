@@ -1,21 +1,40 @@
+import {beachViews, islandViews} from './harbor-cameras.mjs';
+import {oceanLighting} from './ocean-lighting.mjs';
+import {worldRenderPose} from './render-system.mjs';
+import {mountBrowserBevyHud} from './browser-bevy-hud.mjs';
+import {createBrowserViewport} from './browser-viewport.mjs';
+import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
+import {reflectWhaler} from './marine-finishes.mjs';
+// Modified by Rumoca for ocean graphics settings.
 import {duckListening} from './microduck-listening.mjs';
 import {registerModelContacts} from './model-contacts.mjs';
 import {addSpawnedModel,modelSpawnEffects} from './model-spawn.mjs';
 import {createProfiledTask,createProfiledWorker} from './worker-profile.mjs';
 import T from './vendor/three-browser.mjs';
-import {preloadCruiserWindshield} from './motorboat.mjs';
+import {preloadSundancer} from './motorboat.mjs';
 import {createPlayablePolicy} from './live-policy-actor.mjs';
 import {getAppliedPolicy,getAppliedDronePolicy,setAppliedPolicy,savedTrainingPolicies,rememberTrainingPolicy} from './live-training-tasks.mjs';
 import {motorboatTask,whalerTask} from './vehicle-training-tasks.mjs';
 import {harborHud} from './harbor-hud.mjs';
+import {acceptsSceneKey,actionForKey,addCameraOptions,cycleCameraOption} from './presentation-system.mjs';
 import {fleetNameplates} from './fleet-nameplates.mjs';
 import {offlineCatchUpSeconds,simulationProgress} from './simulation-progress.mjs';
 import {renderProbe,responsivenessLog} from './responsiveness.mjs';
+import {shoreBreakers} from './shore-breakers.mjs';
+import {oceanProfile,oceanQuality,OceanResolution,oceanPixelRatio,harborShadows,markShadowMesh} from './ocean-graphics.mjs';
+import {buildPier,pierSolids,pierPosts,landingMotion} from './ocean-pier.mjs';
+import {seaReport} from './sea-state.mjs';
+import {planingSpray,pontoonSpray} from './planing-spray.mjs';
+import {oceanSurface} from './ocean-surface.mjs';
 import {WaterReflectionBudget,waterReflectionTiers} from './water-reflection-budget.mjs';
 import {createPerformancePanel,performanceHud} from './performance-hud.mjs';
 import {createMusicRadio} from './music-radio.mjs';
 import {fixedSpawnPoints,entryPose,islandPad,committeePad,islandWalk} from './spawn-sites.mjs';
-import {boardwalkObstacleBoxes,boardwalkSolids,islandSolidWire,boardwalkCurbs,boardwalkRectangles} from './island-obstacles.mjs';
+import {stationVane} from './station-vane.mjs';
+import {lightStation} from './light-station.mjs';
+import {surveyBoardwalk} from './island-boardwalk.mjs';
+import {guardMeshes} from './boardwalk-guards.mjs';
+import {boardwalkGuards,boardwalkSolids,islandSolidWire} from './island-obstacles.mjs';
 import {boardwalkSurfaceFromLayout} from './microduck-ground.mjs';
 import {droneSensors,placeDownCamera} from './drone-sensors.mjs';
 import {liftPose,portLiftWireframes,liftMechanism,liftX,hingeY} from './stern-lift.mjs';
@@ -42,12 +61,13 @@ import {sailboatMesh,observeBoat,sailingRigFields} from './board/boat.mjs';
 import {sailPanelFields,readSailPanels} from './board/sail-battens.mjs';
 import {bowFoamGrid,cruiserBowLength} from './bow-grid.mjs';
 import {viewport as piccardPort,piccardScale} from './piccard-geometry.mjs';
+import {underwaterLamp} from './sub-lamp.mjs';
 import {waterCamera} from "./waterline.mjs";
 import {compassReading,compassWaypoint,drawMiniCompass,drawRaceDial,raceClock,raceGroundTrack} from './compass.mjs';
 import {forceDisplay,firstPersonInstruments} from './instrumentation.mjs?hud=2';
 import {mastCamera} from "./mast-camera.mjs";
 import {cameraCones} from './camera-cones.mjs';
-import {classicBuoyFrameSize,courseScene,raceBuoyFrameSize,raceBuoyPositions,raceCourseFrame,raceCourseNotice,raceCoursePoints,raceGateEnds,raceAudio,underwaterMix,raceTargetPoint,surfaceSlap} from "./regatta.mjs";
+import {classicBuoyFrameSize,courseScene,raceBuoyFrameSize,raceBuoyPositions,raceCourseFrame,raceCourseNotice,raceCoursePoints,raceGateEnds,raceAudio,underwaterMix,raceTargetPoint} from "./regatta.mjs";
 import {courseExamples,courseInputs,courseMarkName,describeRaceCourse,formatRaceCourse,parseRaceCourse} from './race-course.mjs';
 import {sha256Hex} from './vendor/sha256.mjs';
 import {raceRules} from './race-rules.mjs';
@@ -59,9 +79,10 @@ import {abyssCaveScenery} from './abyss-cave.mjs';
 import {fringingReef} from './coral-reef.mjs';
 import {marineSnow,waterParticleLighting} from './marine-snow.mjs';
 import {dispatchTaxis} from './rdd2-patrol.mjs';
+import {waveEntries,legacyWaveEntries} from './wave-entries.mjs';
 import {waterStreaks,emitReentrySpray,surfaceSpray} from './water-spray.mjs';
 import {wildlifeWater} from './wildlife-wake.mjs';
-import {cabinCruiser,cruiserUnderwaterViews,hullLamps,hullGlowLobes,cruiserBeamGLSL,cruiserHullGLSL,searchlightHeight} from './motorboat.mjs';
+import {cabinCruiser,cruiserUnderwaterViews,hullLamps,hullGlowLobes,cruiserBeamGLSL,cruiserHullGLSL} from './motorboat.mjs';
 import {fishFinder} from './fish-finder.mjs';
 import * as fishBodies from './fish-body.mjs';
 import {baitfishMaterial} from './baitfish.mjs';
@@ -80,18 +101,12 @@ import {bindRepositoryMenu} from "./fleet-repository-menu.mjs";
 import {fleet} from "./fleet.mjs";
 import {mpDebug} from "./fleet-debug.mjs";
 const $=id=>document.getElementById(id);
-const renderInterval=1000/30,knotsPerMetrePerSecond=3600/1852;
+const renderInterval=1000/60,knotsPerMetrePerSecond=3600/1852;
 const objectDrawRange=5500,longSwell='1.5';
 const agibotAvailable=document.body.dataset.agibotWalking==='true';
 const selectableVehicles=oceanVehicles.filter(vehicle=>!vehicle.previewOnly||agibotAvailable);
 const directControls=selectableVehicles.filter(vehicle=>vehicle.role!=='boat').map(vehicle=>vehicle.id);
-const profiles={
-  fast:{target:20,ratio:1,min:.6,mesh:48,sky:.375,omitWake:true,skipCaptures:true},
-  low:{target:20,ratio:.75,min:.5,capture:.375,mesh:88,sky:.5,omitWake:true},
-  balanced:{target:10,ratio:1,min:.75,capture:.75,mesh:120,sky:.75,compactReflection:true,compactOnMobile:true},
-  high:{target:5,ratio:1,min:1,capture:1.25,mesh:144,sky:1}
-};
-const physicsHeadroomTargets={fast:16,low:8,balanced:4,high:2};
+const physicsHeadroomTargets={low:8,balanced:4,high:2};
 // Present two committed world poses between worker packets. Restore the
 // measured pose after drawing so mast captures and peer packets stay synchronized.
 function displayPose(){
@@ -221,7 +236,7 @@ async function run(saved=readReset(),carried){
     try{localStorage.setItem('ocean-physics-text-labels',physicsTextLabels.checked?'on':'off');}catch{}
   });
   if(typeof saved?.fields.crtFilter!=='boolean'){
-    try{crtFilter.checked=localStorage.getItem(crtStorage)!=='off';}catch{}
+    try{crtFilter.checked=localStorage.getItem(crtStorage)==='on';}catch{}
   }
   crtOverlay.hidden=!crtFilter.checked;
   on(crtFilter,'change',()=>{
@@ -233,6 +248,7 @@ async function run(saved=readReset(),carried){
   keyLayout.value=defaultKeyboardLayout;
   const wasd=()=>keyLayout.value==='wasd';
   let url=new URL(location.href);
+  if(beachViews.has(url.searchParams.get('view'))&&!saved&&url.searchParams.get('waves')!=='calm')$('seaState').value='.45';
   if(agibotAvailable&&url.searchParams.get('agibot')==='walk'){
     url.searchParams.delete('agibot');
     url.searchParams.set('control','agibot');
@@ -259,7 +275,7 @@ async function run(saved=readReset(),carried){
     url=vehicleLink(url,choice.vehicle);
     for(const key of ['room','join','fleet','fleetName','menu','spawn'])url.searchParams.delete(key);
     entryPoint=fixedSpawnPoints(choice.vehicle).find(p=>p.id===choice.spawnPoint);
-    if(entryPoint?.sub||entryPoint?.surface||entryPoint?.diver||entryPoint?.drone)url.searchParams.set('spawn',entryPoint.id);
+    if(entryPoint?.sub||entryPoint?.surface||entryPoint?.diver||entryPoint?.drone||entryPoint?.agibot)url.searchParams.set('spawn',entryPoint.id);
     if(choice.room){
       joinRoomLink(url,choice.room,choice.fleet);
       namedRoom=choice.named;
@@ -288,12 +304,9 @@ async function run(saved=readReset(),carried){
   const agibotWalking=agibotAvailable&&url.searchParams.get('control')==='agibot';
   let agibotPreview;
   if(agibotWalking){
-    const agibotKeys=new Map([['KeyW','forward'],['KeyS','backward'],['KeyA','left'],['KeyD','right'],
-      ['ArrowUp','forward'],['ArrowDown','backward'],['ArrowLeft','left'],['ArrowRight','right']]);
     on(window,'keydown',event=>{
-      const command=agibotKeys.get(event.code);
-      if(!command||!agibotPreview?.command||event.ctrlKey||event.altKey||event.metaKey||
-         event.target.closest?.('input,textarea,select,[contenteditable],dialog'))return;
+      const command=actionForKey(agibotPreview?.actions,event.code);
+      if(!command||command==='cycleCamera'||!agibotPreview?.command||!acceptsSceneKey(event))return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if(!event.repeat)agibotPreview.command(command);
@@ -306,13 +319,19 @@ async function run(saved=readReset(),carried){
   let preferred;
   try{preferred=localStorage.getItem('ocean-render-quality');}catch{}
   const requestedQuality=url.searchParams.get('quality');
-  selector.value=saved?.fields.quality??(Object.hasOwn(profiles,requestedQuality)?requestedQuality:
-    Object.hasOwn(profiles,preferred)?preferred:mobile?'fast':'high');
-  let profile=profiles[selector.value],omitWake=Number(Boolean(profile.omitWake)),pixelScale,renderRatio;
+  selector.value=oceanQuality(mobile,saved?.fields.quality,requestedQuality,preferred);
+  const effectInputs=[...$('qualityEffects').querySelectorAll('input')];
+  const effectsKey=()=>'ocean-disabled-effects-'+selector.value;
+  function readEffects(){
+    try{return (localStorage.getItem(effectsKey())||'').split(',').filter(Boolean);}catch{return [];}
+  }
+  let disabledEffects=readEffects();
+  let profile=oceanProfile(selector.value,mobile,disabledEffects);
+  const resolution=new OceanResolution(renderInterval);
   const reflectionBudget=new WaterReflectionBudget(renderInterval);
   let reflectionView,reflectionCrowded=false;
-  const reflectionLabel=()=>profile.skipCaptures?'Sky only':waterReflectionTiers[reflectionBudget.level].label;
-  const adaptiveWater=()=>mobile&&(selector.value==='balanced'||selector.value==='high');
+  const captureTier=()=>waterReflectionTiers[reflectionBudget.level];
+  const reflectionLabel=()=>captureTier().label;
   const speedSelect=$('simulationSpeed'),multiplayerButton=$('multiplayer');
   const requestedSpeed=saved?.fields.simulationSpeed??url.searchParams.get('speed');
   if([...speedSelect.options].some(option=>option.value===requestedSpeed))speedSelect.value=requestedSpeed;
@@ -362,16 +381,31 @@ async function run(saved=readReset(),carried){
   }
   const droneStart=initial.droneStart??saved?.droneStart;
   const helipadStart=droneStart==='committee-pad'||droneStart==='island-pad';
+  const worldModule=mode?import('./world-view.mjs'):null;
+  let ocean;
+  const islandGround=(x,y)=>harborBed.surfaceHeight(x,y);
+  const updateLanding=landingMotion(),dock={level:.84};
+  let jetty;
   const boardwalkAsset=Promise.resolve(loadVehicleShell('island/boardwalk')).then(()=>{
     const shell=vehicleShell('island/boardwalk');
     let layout;
     shell.traverse(object=>{if(object.userData.centerline)layout=object.userData;});
-    return {shell,layout};
+    Object.assign(layout,surveyBoardwalk(layout,islandGround));
+    layout.dock=dock;
+    const surface=boardwalkSurfaceFromLayout(layout);
+    const guards=boardwalkGuards(surface,layout.helipadSpurBounds,
+      {...islandPad.roof,x:islandPad.x,y:islandPad.y,height:layout.deckHeight},islandGround);
+    return {shell,layout,surface,guards};
   });
-  const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true});
-  renderer.debug.checkShaderErrors=mpDebug||['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+  // Some Chromium/ANGLE captures drop entire draws on a multisampled canvas.
+  // Allow single-sample recording while keeping the chosen resolution and effects.
+  const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:url.searchParams.get('msaa')!=='0'});
+  renderer.debug.checkShaderErrors=mpDebug||url.searchParams.has('debugShaders');
   renderer.setPixelRatio(Math.min(mobile ? .8 : 1,devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;
   cleanup(()=>{renderer.dispose();renderer.forceContextLoss();});
+  const sharedViewport=createBrowserViewport(renderer.domElement,$('sceneRenderer'),url,signal,{
+    ocean:true,modelicaAvailable:document.body.dataset.modelicaOcean==='true',up:[0,0,1]
+  });
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(52,1,.045,objectDrawRange);camera.up.set(0,0,1);
   const {draw:drawSpawnEffects,prepare:prepareSpawn}=modelSpawnEffects(T,scene,renderer,signal,'z',cue=>audio.playCue(cue));
   let duckPrograms;
@@ -389,14 +423,15 @@ async function run(saved=readReset(),carried){
     coast(T,scene,vehicleShell('island/harbor-island'),renderer.capabilities.isWebGL2 || renderer.extensions.has('ANGLE_instanced_arrays')));
   let islandSolids,flightShoreGeometry;
   function flightIslandSolids(){
-    return islandSolids??=Promise.all([boardwalkAsset,islandReady]).then(([{shell,layout},island])=>flightShoreGeometry={
-      islandStructures:boardwalkSolids(layout,boardwalkSurfaceFromLayout(layout).sections,boardwalkObstacleBoxes(shell)),
+    return islandSolids??=Promise.all([boardwalkAsset,islandReady]).then(([{surface,layout,guards},island])=>flightShoreGeometry={
+      islandStructures:[...boardwalkSolids(layout,surface.sections,guards.posts),
+        ...pierSolids(islandGround)],
       islandTrunks:island.userData.palmTrunkCapsules,
     });
   }
   const simulationReady=Promise.all([
     flightTakeover?.world??(mode==='motorboat'&&cruiserRuntime.world?cruiserRuntime.world:
-      mode?import('./world-view.mjs').then(module=>module.openWorld(mode,Number($('seaState').value),omitWake,mode==='sailing'?2:1,{
+      mode?worldModule.then(module=>module.openWorld(mode,Number($('seaState').value),undefined,mode==='sailing'?2:1,{
         start,weatherBearing,wind:initialWind,motorStart:launchPosition,subStart,droneStart,
         raceCourse:raceCourseRuntime,airborneState:saved?.courseFlightStart,
         islandSolids:mode==='flight'||mode==='world'?flightIslandSolids():undefined,
@@ -405,13 +440,16 @@ async function run(saved=readReset(),carried){
       })):loadInstance(vessel,inputs)),
     hasBoat?loadVehicleShell(cat?'hobie-hulls':'sloop-hull'):null,
     hasSub?Promise.all([import('./submarine.mjs?hud=2'),loadVehicleShell('survey-pressure-housing')]):null,
-    loadInstance('CompassTelemetry',{}),loadVehicleShell('boston-whaler-190'),
-    agibotWalking?null:preloadCruiserWindshield().catch(error=>console.warn('Cruiser windshield asset',error))
+    loadInstance('CompassTelemetry',{}),
+    agibotWalking?import('./agibot-preview.mjs').then(({loadAgibotModel})=>loadAgibotModel(T,signal,{
+      walking:true,wristCameras:url.searchParams.get('agibotWristCameras')==='1'
+    })):null,
+    loadVehicleShell('boston-whaler-190'),preloadSundancer()
   ]);
   const island=await islandReady;
-  cleanup(()=>{island.userData.terrainTextures.dispose();island.userData.disposeRockMaps();island.userData.bed.texture.dispose();island.userData.sand.geometry.dispose();});
+  cleanup(()=>{island.userData.terrainTextures.dispose();island.userData.disposeRockInstances?.();island.userData.disposeRockMaps();island.userData.bed.texture.dispose();island.userData.sand.geometry.dispose();});
   island.traverse(showInLowWaterCapture);
-  const [simulation,,subAssets,compass]=await simulationReady;
+  const [simulation,,subAssets,compass,agibotModel]=await simulationReady;
   reportStartup('Preparing graphics',.72);
   const world=mode?simulation:null;
   if(mode==='motorboat')cruiserRuntime.world=world;
@@ -478,7 +516,7 @@ async function run(saved=readReset(),carried){
   function waveInputs(){
     const [east,north,heading,heel,pitch,volume]=model.getMany(['east','north','heading','heel','pitch','sectionVolume']);
     const sea=$('seaState').value;
-    return {omitWake,seaAmplitude:sea===longSwell?0:Number(sea),east,north,heading,heel,pitch,volume};
+    return {seaAmplitude:sea===longSwell?0:Number(sea),east,north,heading,heel,pitch,volume};
   }
   worker?.postMessage({init:{...waveInputs(),currentEast:inputs.currentEast,currentNorth:inputs.currentNorth,
     beamHalf:model.get('beamHalf'),stations:model.get('stationX'),separation:model.get('halfSpacing'),
@@ -606,7 +644,7 @@ async function run(saved=readReset(),carried){
     physicsVisibility();
   };
   const cruiserViews={
-    motorCabin:[[1.28,0,.65],[2.48,.10,.72]],
+    motorCabin:[[1.901,.068,.78],[3.34,0,.701]],
     motorHelm:[[-.92,-.49,1.82],[3.1,-.47,.80]],
     motorCockpit:[[-2.98,.42,1.94],[1.00,-.14,1.22]],
     ...cruiserUnderwaterViews
@@ -670,21 +708,45 @@ async function run(saved=readReset(),carried){
   if(!world){
     for(const [input,field] of [['hullStations','stationX'],['hullWidths','beamHalf'],['hullOffset','halfSpacing']])race.set(input,model.get(field));
   }
-  const course=courseScene(T,scene,race),tender=mode==='whaler'?course.createWhaler():null,audio=cruiserRuntime?.audio??raceAudio(T);
+  const course=courseScene(T,scene,race),tender=mode==='whaler'?course.createWhaler():null,audio=cruiserRuntime?.audio??raceAudio(T,harborBed.shelf);
   const poweredHull=motor??tender,buoyancyPoint=new T.Vector3();
   const hasHullWake=Boolean(vesselCapabilities.wake||hasBoat);
   const islandTop=world?.get('drone.islandPad')?.[2]??island.userData.islandPadTop;
   const shorePad=course.addHelipad(scene,...course.padSize,'island',islandPad.roof);
   shorePad.position.set(islandPad.x,islandPad.y,islandTop);
-  drawLifeguardStand(T,shorePad,islandPad,harborBed);
-  shorePad.traverse(showInLowWaterCapture);
-  let boardwalkMesh,islandDress,microduckWalk,microduckWalkLoading,towelDeckHeight;
+  let updateVane,station,boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
   cleanup(()=>islandDress?.dispose());
-  const boardwalk=boardwalkAsset.then(({shell,layout})=>{
+  const boardwalk=boardwalkAsset.then(({shell,layout,guards,surface})=>{
     if(!signal.aborted){
+      const pier=jetty=buildPier(T,shell,islandGround);
+      station=lightStation(T,layout.station,()=>ocean?.U.skyMap);
+      stationVane(station.vane,...layout.station.tower,windAtPedestrian,signal)
+        .then(update=>{updateVane=update;}).catch(error=>{if(!signal.aborted)console.warn(error);});
+      station.group.traverse(markShadowMesh);
+      scene.add(station.group);
+      cleanup(station.dispose);
+      const rails=guardMeshes(T,shell,guards);
+      drawPadStand(T,shorePad,islandPad,harborBed,rails.getObjectByName('Boardwalk and beach access').material);
+      shorePad.traverse(showInLowWaterCapture);
+      shorePad.traverse(markShadowMesh);
+      guardBounds=new T.Box3().setFromObject(rails).getBoundingSphere(new T.Sphere());
+      rails.traverse(showInLowWaterCapture);rails.traverse(markShadowMesh);
+      scene.add(rails,pier);
+      cleanup(()=>rails.children.forEach(mesh=>{
+        mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+      }));
+      pier.traverse(showInLowWaterCapture);pier.traverse(markShadowMesh);
+      cleanup(()=>pier.traverse(node=>{
+        if(node.isMesh){node.geometry.dispose();node.material.dispose();}
+      }));
       boardwalkMesh=shell;
+      boardwalkContacts={surface,guards};
+      island.userData.chartTerrain.boardwalk={centerline:surface.centerline,
+        width:2*layout.halfWidth,spur:layout.helipadSpurBounds,paths:layout.beachRamp.patches,station:layout.station};
       shell.traverse(showInLowWaterCapture);scene.add(shell);
-      islandScrub(T,island,shell);
+      scrub=islandScrub(T,island,shell);
+      cleanup(()=>scrub.dispose());
+      shell.traverse(markShadowMesh);island.traverse(markShadowMesh);
       towelDeckHeight=layout.deckHeight;
     }
     return shell;
@@ -775,7 +837,7 @@ async function run(saved=readReset(),carried){
     reflectionBudget.pause();
   });
   const canStepMicroduck=()=>!starting&&running&&!document.hidden&&!document.querySelector('dialog[open]:not(.ground-station-side)');
-  const microduckGround=(x,y)=>harborBed.surfaceHeight(x,y);
+  const microduckGround=islandGround;
   const microduckFootstep=({x,y,worldHeight,wood},load)=>audio.footstep([x,y,worldHeight],wood,load,camera);
   function remotePresentationEffect(model,_id,effect){
     if(model!=='microduck')return;
@@ -790,13 +852,12 @@ async function run(saved=readReset(),carried){
     return false;
   }
   function openMicroduckWalk(){
-    microduckWalkLoading??=Promise.all([import('./microduck-play.mjs'),boardwalk])
-      .then(([{boardwalkSurface},shell])=>{
+    microduckWalkLoading??=Promise.all([import('./microduck-play.mjs'),boardwalk,boardwalkAsset])
+      .then(([{boardwalkSurface},shell,{guards}])=>{
         const roof=shorePad.getObjectByName('Island helipad roof').geometry.parameters;
         const walk=boardwalkSurface(shell,{x:islandPad.x,y:islandPad.y,width:roof.width,length:roof.height,height:islandTop},islandWalk);
-        // The curb keeps a MicroDuck on the deck where the hillside beside it is too steep to stand on.
-        walk.curbs=boardwalkCurbs(walk,(x,y,slope)=>harborBed.surfaceHeight(x,y,slope),{rectangles:boardwalkRectangles(walk.terrain.layout,walk.terrain.roof)});
-        walk.obstacles={boxes:[...boardwalkObstacleBoxes(shell),...walk.curbs],caps:island.userData.palmTrunkCapsules??[]};
+        walk.obstacles={boxes:[...guards.walls,...guards.posts,...pierPosts(islandGround),...guards.boards],
+          caps:[...guards.curbs,...guards.ropes,...(island.userData.palmTrunkCapsules??[])]};
         return microduckWalk=walk;
       }).catch(error=>{microduckWalkLoading=undefined;throw error;});
     return microduckWalkLoading;
@@ -805,16 +866,7 @@ async function run(saved=readReset(),carried){
     if(signal.aborted)return;
     islandDress=boardwalkProps(T,scene,islandWalk,walk.deckHeight,microduckGround,
       (x,y)=>walk.heightAt(x,y)??microduckGround(x,y),point=>audio.glassImpact(point,camera));
-    scene.add(boardwalkCurbMesh(T,walk.curbs));
   }).catch(error=>console.warn('Island boardwalk accessories unavailable',error));
-  // The curb the MicroDuck walks against, drawn where its obstacle boxes are.
-  function boardwalkCurbMesh(T,curbs){
-    const mesh=new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshStandardMaterial({name:'Boardwalk curb',color:0x7d6248,roughness:.86}),curbs.length);
-    const matrix=new T.Matrix4(),turn=new T.Quaternion(),up=new T.Vector3(0,0,1),at=new T.Vector3(),size=new T.Vector3();
-    curbs.forEach(([x,y,z,hx,hy,hz,yaw],i)=>mesh.setMatrixAt(i,matrix.compose(at.set(x,y,z),turn.setFromAxisAngle(up,yaw),size.set(2*hx,2*hy,2*hz))));
-    mesh.name='Boardwalk curb';mesh.castShadow=mesh.receiveShadow=true;
-    return mesh;
-  }
   let duckSpray;
   function splashDuck(x,y,z,speed){
     duckSpray??=waterStreaks(T,scene,'MicroDuck water entry',384);
@@ -824,11 +876,17 @@ async function run(saved=readReset(),carried){
     audio.waterSlap(d,(dx*right[0]+dy*right[1]+dz*right[2])/Math.max(.1,d),0,Math.min(1,speed/2));
   }
   signal.addEventListener('abort',()=>duckSpray?.dispose(),{once:true});
+  const pedestrianWind=new T.Vector3();
+  function windAtPedestrian(x,y){
+    if(!ocean)return [0,0,0];
+    ocean.sampleWind(x,y,pedestrianWind);
+    return [pedestrianWind.x,pedestrianWind.y,0];
+  }
   const attachLocalDuck=duck=>{
     registeredDucks.add(duck);
     offlineProgress.add(duck,duck.clock(),worldClock.time);
     duck.setClockRate(frameTest?.headroom?Infinity:playbackRate);
-    duck.attachView({scene,current:()=>[model?.get('currentEast')??.2,model?.get('currentNorth')??.04,0],water:(x,y)=>ocean.sampleSurface(x,y),
+    duck.attachView({scene,windAt:windAtPedestrian,current:()=>[model?.get('currentEast')??.2,model?.get('currentNorth')??.04,0],water:(x,y)=>ocean.sampleSurface(x,y),
       waterSnapshot:(x,y)=>ocean.waterSnapshot(x,y),splash:(x,y,z,speed)=>{
         splashDuck(x,y,z,speed);
         if(duck===microduck)duck.presentation.effect('splash',{x,y,worldHeight:z},speed);
@@ -886,30 +944,33 @@ async function run(saved=readReset(),carried){
       cleanup(()=>status.remove());
     }
     status.textContent='Loading the AgiBot preview';
-    const surface=agibotWalking?boardwalkAsset.then(({layout})=>boardwalkSurfaceFromLayout(layout)):openMicroduckWalk();
-    void Promise.all([import('./agibot-preview.mjs'),surface]).then(async ([{openAgibotPreview},walk])=>{
-      const [x,y]=agibotWalking?walk.centerline[0]:[islandWalk.x+.7,islandWalk.y+.25];
+    const surface=agibotWalking?boardwalkAsset.then(({surface})=>surface):openMicroduckWalk();
+    const attachPreview=Promise.all([import('./agibot-preview.mjs'),surface,boardwalkAsset]).then(async ([{openAgibotPreview},walk,{guards}])=>{
+      const [startX,startY]=walk.centerline[0];
       const [nextX,nextY]=walk.centerline[1];
+      const ramp=agibotWalking&&url.searchParams.get('spawn')==='island-ramp'&&
+        walk.ramp?.patches.find(p=>p.alongX&&!p.step&&p.sw>p.se);
+      const [x,y]=ramp?[ramp.x0+.4,(ramp.y0+ramp.y1)/2]:
+        agibotWalking?[startX,startY]:[islandWalk.x+.7,islandWalk.y+.25];
+      const heading=ramp||!agibotWalking?0:Math.atan2(nextY-startY,nextX-startX);
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
-        heading:agibotWalking?Math.atan2(nextY-y,nextX-x):0,
+        model:agibotModel,guards,windAt:windAtPedestrian,heading,
         heightAt:(east,north,up,slope)=>{
-          const deck=walk.heightAt(east,north,slope);
-          return deck!==null&&up>=deck-.1?deck:harborBed.surfaceHeight(east,north,slope);
+          const deck=walk.heightAt(east,north,slope,up);
+          return deck!==null&&up>=deck-.2?deck:harborBed.surfaceHeight(east,north,slope);
         },
         wristCameras:url.searchParams.get('agibotWristCameras')==='1',
         walking:agibotWalking,report:message=>{if(status.textContent!==message)status.textContent=message;},
       });
-      const cameraOptions=$('cameraDepth');
-      const options=[new Option('AgiBot orbit','agibot')];
-      if(agibotPreview.eye)options.push(new Option('AgiBot FPV','agibot-fpv'));
-      for(const view of options)cameraOptions.add(view);
       const requestedCamera=url.searchParams.get('view');
-      cameraOptions.value=agibotPreview.eye&&['fpv','agibot-fpv'].includes(requestedCamera)?'agibot-fpv':'agibot';
-      cleanup(()=>options.forEach(view=>view.remove()));
-      status.textContent=agibotPreview.source;
-    }).catch(error=>{
-      if(!signal.aborted)status.textContent=error.message;
+      addCameraOptions($('cameraDepth'),agibotPreview.views,requestedCamera==='fpv'?'agibot-fpv':requestedCamera,{signal});
+      if(agibotPreview.audio)audio.attachAudio(agibotPreview.audio,signal);
+      if(!agibotWalking)status.textContent=agibotPreview.source;
     });
+    if(agibotWalking){
+      reportStartup('Waiting for the first AgiBot walking pose',.73);
+      await attachPreview;
+    }else void attachPreview.catch(error=>{if(!signal.aborted)status.textContent=error.message;});
   }
   cleanup(()=>{if(!preserveCruiser)audio.dispose();});
   let lastCountdown=null,raceTick=0,lastReportedFinish=0,appliedCourseFrame,raceDefinition,courseKey='';
@@ -1142,7 +1203,6 @@ async function run(saved=readReset(),carried){
   let anchorLowered=cruiserRuntime?.anchorLowered??false,bilgeOn=cruiserRuntime?.bilgeOn??false;
   const cabinView=$('cabinControls'),cabinLight=$('cabinLight'),cabinRadio=$('cabinRadio'),integrityDisplay=$('cruiserIntegrity');
   const radioState=$('cabinRadioState'),radioStatus=$('cabinRadioStatus');
-  const cabinLookDefault={yaw:0,pitch:0},cabinLook={...cabinLookDefault};
   const radioLocation=new URL('./assets/audio/spanish-ladies-radio.mp3',import.meta.url);
   const cruiserLampControls=['searchLamp','keelLamp','cameraKeelLamp'].map($);
   const encounterVariables=['encounterShark','structuralImpact','hullIntegrity','flooding','damagePanels','encounterHealth','boatDamage'];
@@ -1198,6 +1258,19 @@ async function run(saved=readReset(),carried){
     world.set('bilgePump',Number(bilgeOn));
     bilgeSwitch.setAttribute('aria-pressed',String(bilgeOn));
   };
+  const drivePanel=$('cruiserDrives'),driveMode=$('driveMode'),autoTabs=$('autoTabs');
+  drivePanel.hidden=!motor||!world.hasControl('driveMode');
+  if(!drivePanel.hidden){
+    const setControls=()=>{
+      world.set('driveMode',Number(driveMode.value));
+      world.set('autoTabs',Number(autoTabs.checked));
+      world.set('tabCommand',[Number($('portTab').value),Number($('starboardTab').value)]);
+      $('manualTabs').hidden=autoTabs.checked;
+      $('pivotHint').hidden=driveMode.value==='0';
+    };
+    drivePanel.oninput=setControls;
+    setControls();
+  }
   $('wiperControl').hidden=!motor||!world.hasWiper;
   wiperSwitch.onchange=()=>{if(motor&&world.hasWiper)world.set('wiperSwitch',Number(wiperSwitch.checked));};
   if(motor)wiperSwitch.onchange();
@@ -1394,7 +1467,9 @@ async function run(saved=readReset(),carried){
       simulation.set('startEncounter',Number(ownsEncounter));
       if(ownsEncounter)updateEncounterTargets(simulation,now);
       const rows=encounterVariables.map(simulation.get);
-      localCruiser.updateDamage(rows[2],rows[3],rows[4],simulation.time);
+      const deck=key=>simulation.get('encounter.deck.'+key)??simulation.get('boat.encounter.deck.'+key);
+      localCruiser.updateDamage(rows[2],rows[3],rows[4],simulation.time,deck('bowDepth'),deck('deckDepth'),deck('intoCabin'),
+        simulation.get('engine')?.[1],simulation.get('driveState'));
       if(backgroundCruiser){
         const elapsed=Math.min(.25,Math.max(0,t-(lastCruiserTime??t)));
         lastCruiserTime=t;
@@ -1450,7 +1525,7 @@ async function run(saved=readReset(),carried){
     lastHostCruiser=encounterFrame?hostCruiser:undefined;
     visitors.showBreakwater(encounterFrame?.[0],roomTime);
     const damage=motor&&world.hasEncounter?world.get('boatDamage'):undefined;
-    integrityDisplay.hidden=!damage||damage[0]>=100;
+    integrityDisplay.hidden=!damage||(damage[0]>=100&&damage[1]<1);
     if(!integrityDisplay.hidden)integrityDisplay.textContent=
       `Hull ${Math.round(damage[0])}% · ${Math.round(damage[1])} kg aboard${cruiserPowerLost?' · Submerged · Power lost':''}`;
     let rate=0,distance=Infinity;
@@ -1800,30 +1875,55 @@ async function run(saved=readReset(),carried){
   cleanup(()=>{if(audio.onOutputError===audioInterrupted)audio.onOutputError=undefined;});
   const hemi=new T.HemisphereLight(0xe5f8fb,0x767266,1.8);hemi.position.set(0,0,1);scene.add(hemi);
   const sun=new T.DirectionalLight(0xffe6b4,2.5);sun.position.set(15,10,20);scene.add(sun);
-  showInLowWaterCapture(hemi);showInLowWaterCapture(sun);
+  // Keep the same light layout when switching to the silhouette layer.
+  // Changing the light count forces a new shader for each lit material.
+  scene.traverse(node=>{if(node.isLight&&node.layers.isEnabled(0))showInLowWaterCapture(node);});
   const makeWater=(T,u)=>wildlifeWater(T,u,undefined,renderer.capabilities.isWebGL2);
-  const ocean=atmosphere(scene,{waterCaptureLayer,objectDrawRange,cruiserSurface:Boolean(poweredHull),hobieSurface:cat,bowFoamGrid,bowLength:motor?cruiserBowLength:8,islandBed:island.userData.bed},makeWater,surfaceSpray,
-    cruiserBeamGLSL,cruiserHullGLSL,searchlightHeight,hullGlowLobes);
+  const sprayFactory=motor?planingSpray:cat&&world?pontoonSpray:null;
+  ocean=atmosphere(scene,{
+    oceanSurface,sun,hasHullWake,waterCaptureLayer,objectDrawRange,
+    planing:sprayFactory&&((surface,light)=>sprayFactory(T,scene,surface,waterStreaks,light)),
+    cruiserSurface:Boolean(poweredHull),hobieSurface:cat,bowFoamGrid,
+    bowLength:motor?cruiserBowLength:8,islandBed:island.userData.bed
+  },makeWater,surfaceSpray,
+    cruiserBeamGLSL,cruiserHullGLSL,hullGlowLobes);
+  const surf=shoreBreakers(T,island.userData.chartTerrain,ocean);
+  cleanup(surf.dispose);
+  motor?.setSkyReflection(ocean.U.skyMap);
+  reflectWhaler(course.committee,ocean.U.skyMap);
   cleanup(()=>ocean.dispose());
   const sea={tile:new Float32Array(1024),wind:Math.hypot(inputs.windEast,inputs.windNorth),tide:0};
   ocean.U.windPeriod.value=windField.get('period');
+  const shadows=harborShadows(T,renderer,sun);
+  for(const root of [island,shorePad,boat?.group,poweredHull?.group])root?.traverse(markShadowMesh);
+  cleanup(shadows.dispose);
+  remote.setWakeReception(Boolean(world?.hasPeerWake));
+  // Apply rendering budgets without changing solver inputs or peer wake exchange.
   function applyQuality(){
-    profile=profiles[selector.value];
-    reflectionBudget.reset(reflectionCrowded?1:0);
-    omitWake=Number(Boolean(profile.omitWake));
-    world?.setWakeEnabled(!omitWake);
-    if(omitWake)ocean.clearWake();
-    remote.setWakeReception(Boolean(world?.hasPeerWake && !omitWake));
-    if(omitWake && world?.hasPeerWake)world.set('peerWake',new Float64Array(4*38));
-    // Keep desktop silhouette detail when reducing the cost of the water simulation.
-    const desktopRatio=selector.value==='high'?1.5:1;
-    renderRatio=mobile?profile.ratio:desktopRatio;
-    pixelScale=Math.min(devicePixelRatio,renderRatio);
-    const mobileWater=adaptiveWater()||(mobile&&cat&&selectedRole==='boat'&&selector.value==='low');
-    ocean.setQuality(profile,Boolean(omitWake),mobileWater);
+    const preset=oceanProfile(selector.value,mobile);
+    profile=oceanProfile(selector.value,mobile,disabledEffects);
+    const allowed={reflections:!preset.skipCaptures,refraction:preset.refraction&&!profile.skipCaptures,
+      shadows:preset.shadow,spray:preset.spray,breakers:preset.breakers,shafts:preset.shafts};
+    for(const input of effectInputs){
+      input.disabled=!allowed[input.value];
+      input.checked=!input.disabled&&!disabledEffects.includes(input.value);
+    }
+    $('qualityDescription').textContent=preset.description+' Effects save per preset. Resolution and reflections adapt to frame time.';
+    shadows.configure(profile.shadow);
+    ocean.setQuality(profile,mobile);
+    surf.setEffects(profile);
+    reflectionBudget.reset(reflectionCrowded?1:0,profile.skipCaptures?3:profile.refraction?0:2);
+    resolution.reset();
   }
   applyQuality();
+  for(const input of effectInputs)input.onchange=()=>{
+    disabledEffects=disabledEffects.filter(name=>name!==input.value);
+    if(!input.checked)disabledEffects.push(input.value);
+    try{localStorage.setItem(effectsKey(),disabledEffects.join(','));}catch{}
+    applyQuality();resize();
+  };
   selector.onchange=()=>{
+    disabledEffects=readEffects();
     applyQuality();resize();
     if(url.searchParams.has('quality')){url.searchParams.set('quality',selector.value);history.replaceState(history.state,'',url);}
     try{localStorage.setItem('ocean-render-quality',selector.value);}catch{}
@@ -1849,27 +1949,12 @@ async function run(saved=readReset(),carried){
     return {wind,windGradient,gust:[gullWind.x-wind[0],gullWind.y-wind[1]],seaLevel,waterSlope};
   }
   const whaleDirection=new T.Vector3(),listenerRight=new T.Vector3();
-  const slapSections=motor?[[1.65,.62,-.46],[1.65,-.62,-.46]]:tender?[[1.39,.72,-.28],[1.39,-.72,-.28]]:
-    cat?[[1.52,1.02,-.31],[1.52,-1.02,-.31]]:[[.64,0,-.10]];
-  const hullSlaps=slapSections.map(()=>surfaceSlap(.07,.65,.46));
-  const slapProbe=new T.Vector3(),slapPosition=new T.Vector3();
-  let lastHullSlap=-Infinity;
-  function listenHullSlap(group,time,wet){
-    group.updateWorldMatrix(true,false);
-    let strongest=0;
-    for(const [i,section] of slapSections.entries()){
-      slapProbe.fromArray(section).applyMatrix4(group.matrixWorld);
-      const elevation=ocean.sampleSurface(slapProbe.x,slapProbe.y,true);
-      const speed=hullSlaps[i](time,slapProbe.z-elevation);
-      if(speed>strongest){strongest=speed;slapPosition.set(slapProbe.x,slapProbe.y,elevation);}
-    }
-    if(time<lastHullSlap)lastHullSlap=-Infinity;
-    if(!strongest||time-lastHullSlap<.22)return;
-    lastHullSlap=time;
-    slapPosition.sub(camera.position);
-    const distance=slapPosition.length(),balance=slapPosition.dot(listenerRight.set(1,0,0).applyQuaternion(camera.quaternion))/Math.max(1,distance);
-    audio.waterSlap(distance,balance,wet,strongest/1.8,cat&&group===boat?.group?'hobie':'hull');
-  }
+  const impactDrops=waterStreaks(T,scene,'Wave impact spray',3072,true,{sunDir:ocean.U.sunDir,storm:ocean.U.storm});
+  cleanup(()=>impactDrops.dispose());
+  const presentEntries=waveEntries(camera,audio,ocean.U,impactDrops);
+  const launchHull=race.has('committeeContactVertices')?race.get('committeeContactVertices'):null;
+  // Standalone and previously built course runtimes lack the ECS event stream.
+  const legacyEntries=race.has('impacts.events')?null:legacyWaveEntries(T,race,ocean,motor,tender,boat,cat);
   const wildlifeBed=(east,north)=>harborBed.surfaceHeight(east,north);
   const fishWaterLimits=fishObstacles(wildlifeBed,harborBed,signal);
   const visitors=harborTraffic(T,scene,remote,(x,y)=>ocean.sampleSurface(x,y),(kind,position,strength)=>{
@@ -1880,14 +1965,14 @@ async function run(saved=readReset(),carried){
   // These objects are wholly below mean sea level, including their animation ranges.
   const submergedScenery=new T.Group();scene.add(submergedScenery);
   const diveTextures=diveSurfaces(T);cleanup(()=>diveTextures.dispose());
-  const diveTexturesReady=cat||selectedRole==='diver'||hasSub?diveTextures.load():null;
+  const diveTexturesReady=diveTextures.load();
   const bottom=island.userData.sand;
   bottom.material.dispose();
-  bottom.material=harborTerrainMaterial(T,caustics.uniforms,island.userData.terrainTextures,ocean.U.tide,diveTextures);
+  bottom.material=harborTerrainMaterial(T,caustics.uniforms,island.userData.terrainTextures,ocean.U.tide,diveTextures,{lightField:ocean.lightField});
   cleanup(()=>{bottom.geometry.dispose();bottom.material.dispose();});
   const reef=fringingReef(T,submergedScenery,island.userData.chartTerrain,mobile,renderer.capabilities.isWebGL2,signal,visitors.nearbyActors,fishWaterLimits,visitors.fishSchools,()=>collisionToggle.checked);
   cleanup(()=>reef.dispose());
-  const reefTexturesReady=diveTexturesReady&&reef.preload();
+  const reefTexturesReady=reef.preload();
   const cave=abyssCaveScenery(T,submergedScenery,harborBed);
   cleanup(()=>cave.dispose());
   const updateAbyssEncounter=abyssEncounter(T,submergedScenery,signal);
@@ -1910,7 +1995,6 @@ async function run(saved=readReset(),carried){
   const hasSailRigInput=prefix=>Boolean(cat&&(world?world.hasControl(prefix+'RigCapsules'):model?.has(prefix+'RigCapsules')));
   let boardwalkCollisionDrawn=false;
   let committeeWire,committeeLoad,droneWire,piccardGuards,liftWire;
-  const committeeFlagWire=[0,0,-.38,.98,0,-.38,.98,0,-.38,.98,0,.38,.98,0,.38,0,0,.38,0,0,.38,0,0,-.38];
   const movingForkFrame=new T.Object3D(),forkTranslation=new T.Matrix4();
   function drawLiftColliders(hull){
     if(!hull?.visible||!liftWire)return;
@@ -1940,12 +2024,12 @@ async function run(saved=readReset(),carried){
     committeeWire=[...hullWires(vertices,faces),...compoundHullWires(fittings,fittingFaces)];
   }
   let poweredHullWire,drawMicroduckCollisions;
-  function drawCollisions(){
+  function drawCollisions(diagnosticRenderer){
     for(const duck of localDucks.values()){
       const collision=duck?.subject.userData.microduckCollision;
       if(collision){
         drawMicroduckCollisions??=microduckCollisionOverlay(T);
-        drawMicroduckCollisions(renderer,camera,collision);
+        drawMicroduckCollisions(diagnosticRenderer,camera,collision);
       }
     }
     if(!collisionPainter){
@@ -1957,11 +2041,24 @@ async function run(saved=readReset(),carried){
     for(const rig of scene.userData.multibodyCollisionRigs??[]){
       if(!rig.visible)continue;
       rig.updateWorldMatrix(true,true);
-      for(const {frame,center,radius} of rig.userData.multibodySpheres)
+      const {walkingHullCount,multibodyHulls,multibodySpheres}=rig.userData;
+      if(multibodyHulls&&walkingHullCount===multibodyHulls.length){
+        for(const {frame,vertices,radius} of multibodyHulls){
+          if(vertices.length===3)collisionPainter.sphere(frame,vertices,radius,'#69e2bb');
+          else if(vertices.length===6)collisionPainter.rigCapsules(frame,[...vertices,radius]);
+          else collisionPainter.points(frame,vertices,'#69e2bb');
+        }
+      }else for(const {frame,center,radius} of multibodySpheres??[]){
         collisionPainter.sphere(frame,center,radius,'#69e2bb');
+      }
     }
     if(!boardwalkCollisionDrawn){
-      if(flightShoreGeometry){
+      if(agibotWalking&&boardwalkContacts){
+        const {surface,guards}=boardwalkContacts;
+        collisionPainter.staticLines(null,surface.wire,'#a4e5ff');
+        collisionPainter.staticIslandObstacles({boxes:[...guards.boards,...guards.posts],caps:guards.ropes});
+        boardwalkCollisionDrawn=true;
+      }else if(flightShoreGeometry){
         collisionPainter.staticLines(null,islandSolidWire(flightShoreGeometry.islandStructures),'#a4e5ff');
         collisionPainter.staticIslandObstacles({boxes:[],caps:flightShoreGeometry.islandTrunks});
         boardwalkCollisionDrawn=true;
@@ -2019,7 +2116,7 @@ async function run(saved=readReset(),carried){
     }
     if(committeeWire){
       course.flag.updateWorldMatrix(true,false);
-      collisionPainter.lines(course.flag,committeeFlagWire,'#9adfe8');
+      collisionPainter.lines(course.flag,course.flagOutline(),'#9adfe8');
     }
     structureContacts.draw(collisionPainter,sub?.mesh.visible?sub.mesh:null);
     const obstacleRows=sub?.active&&cruiserWire?peerCruisers:motor&&piccardGuards?peerSubs:null;
@@ -2068,7 +2165,7 @@ async function run(saved=readReset(),carried){
       const frame=visitors.cameraSubject(animal.id);
       if(frame)drawAnimalCollision(collisionPainter,frame,animal.kind);
     }
-    collisionPainter.render(renderer,camera);
+    collisionPainter.render(diagnosticRenderer,camera);
   }
   collisionToggle.onchange=()=>{
     if(collisionToggle.checked)url.searchParams.set('collisions','1');
@@ -2076,7 +2173,7 @@ async function run(saved=readReset(),carried){
     history.replaceState(history.state,'',url);
   };
   let inertiaPainter;
-  function drawInertia(){
+  function drawInertia(diagnosticRenderer){
     inertiaPainter??=inertiaOverlay(T,group=>inspector?.selection(group));
     inertiaPainter.begin();
     if(boat?.group.visible)inertiaPainter.draw(boat.group,sailingInertia(model,cat));
@@ -2094,7 +2191,7 @@ async function run(saved=readReset(),carried){
       inertiaPainter.drawWildlife(visitors.cameraSubject(animal.id),animal.kind);
     }
     remote.npc.habitat.gulls.forEach((_,i)=>inertiaPainter.drawWildlife(visitors.cameraSubject('gull-'+(i+1)),'gull'));
-    inertiaPainter.render(renderer,camera);
+    inertiaPainter.render(diagnosticRenderer,camera);
   }
   function playImagingHit(position){
     audio.imagingHit(camera.position.distanceTo(position),camera.position.z<ocean.U.tide.value);
@@ -2123,11 +2220,13 @@ async function run(saved=readReset(),carried){
   cleanup(()=>drawWaterCamera.dispose());
   const fpvForward=new T.Vector3(),cabinEye=new T.Vector3(),drawInstruments=firstPersonInstruments($('flightHud'));
   const helmSeat=new T.Vector3(cat ? -1.2 : -.73,0,cat ? .65 : .18),orbitCenter=new T.Vector3();
-  const cameraMenu=$('cameraDepth'),skipperDefault={yaw:0,pitch:-.12},skipper={...skipperDefault};
+  const cameraMenu=$('cameraDepth');
   const skipperOption=cat?new Option('Skipper','ballast'):null;
   if(skipperOption)cameraMenu.add(skipperOption);
   for(const id of localDucks.keys())cameraMenu.add(new Option(duckLabel(id),id));
   cameraMenu.add(new Option('Beach towel','islandTowel'));
+  const islandViewAim=Object.fromEntries(Object.entries(islandViews).map(([id,view])=>[id,new T.Vector3(...view.slice(4))]));
+  for(const [id,[label]] of Object.entries(islandViews))cameraMenu.add(new Option(label,id));
   function showSkipperView(show){
     if(skipperOption)skipperOption.hidden=skipperOption.disabled=!show;
   }
@@ -2146,7 +2245,6 @@ async function run(saved=readReset(),carried){
   microduck?.startClock();
   const defaultDistance=motor?11.5:cat?14:5.7;
   const wildlifeDefaults={microduck:{angle:-1.1,tilt:.37,distance:.86},agibot:{angle:-.9,tilt:.38,distance:4.15},diver:{angle:-.8,tilt:.12,distance:3.1},manta:{angle:.35,tilt:.14,distance:7.8},gull:{angle:-1,tilt:.36,distance:3.3},whale:{angle:-1.15,tilt:.20,distance:14},shark:{angle:-1.15,tilt:.12,distance:6}};
-  const cameraOrbits=new Map(),cameraZoom=new Map(),cameraPan=new Map();
   const vehicleViews=new Set(['deck','line','keel']);
   function orbitKey(view){
     if(vehicleViews.has(view)){
@@ -2155,22 +2253,31 @@ async function run(saved=readReset(),carried){
     }
     return view;
   }
-  function orbitFor(view){
-    const key=orbitKey(view);
-    let orbit=cameraOrbits.get(key);
-    if(!orbit){
-      const animal=wildlifeDefaults[view.split('-')[0]];
-      const defaultTilt=sub?.active ? .32 : .16;
-      orbit=animal?{...animal}:{
-        angle:drone?.active?Math.PI-.18:sub?.active?Math.PI-.48:-.8,
-        tilt:view==='keel'?-.9:defaultTilt,
-        distance:defaultDistance
-      };
-      cameraOrbits.set(key,orbit);
-    }
-    return orbit;
+  const mounts=new Map([['diverEyes',1],['ballast',2],['fpv',2],['agibot-fpv',1],
+    ['droneDown',3],['onboard',1],['islandTowel',1]]);
+  for(const [id,[,x,y,z,tx,ty,tz]] of Object.entries(islandViews))mounts.set(id,Math.hypot(tx-x,ty-y,tz-z));
+  for(const [id,[p,q]] of Object.entries(cruiserViews))mounts.set(id,Math.hypot(...p.map((v,i)=>v-q[i])));
+  function cameraComponents(key){
+    const modelView=agibotPreview?.views.get(key);
+    if(modelView)return modelCameraComponents(modelView);
+    const view=key.replace(/^(drone|sub)-(?=deck$|line$|keel$)/,'');
+    const animal=wildlifeDefaults[view.split('-')[0]];
+    const jetty=entryPoint?.id==='jetty'&&Boolean(poweredHull);
+    const flying=key==='drone-deck',diving=key.startsWith('sub-');
+    const orbit=animal?{...animal}:{
+      angle:flying?Math.PI-.18:diving?Math.PI-.48:jetty?-2.1:-.8,
+      tilt:view==='keel'?-.9:diving?.32:jetty?.225:.16,
+      distance:jetty?15.4:defaultDistance
+    };
+    const mount={tracked:mounts.has(view),range:mounts.get(view)??orbit.distance,
+      relative:view.startsWith('npc-'),waterline:view==='line',maxTilt:flying?Math.PI/2:1.4,
+      minDistance:view.startsWith('microduck')?.29:2,maxDistance:animal?45:22};
+    return {mount,orbit};
   }
-  const panRight=new T.Vector3(),panUp=new T.Vector3();
+  const cameras=cameraSystem(T,camera,cameraComponents),cameraKeys=cameras.keys;
+  const modelCameraView=()=>agibotPreview?.views.get(cameraMenu.value==='deck'&&agibotWalking?'agibot':cameraMenu.value);
+  const selectedCameraId=()=>modelCameraView()?.id??orbitKey(cameraMenu.value);
+  const selectCamera=()=>cameras.select(selectedCameraId());
   const followPosition=new T.Vector3(),followAverage=new T.Vector3(),followTarget=new T.Vector3();
   let followedSubject,followTime,followView;
   function wildlifeOrbitTarget(subject,now){
@@ -2186,52 +2293,10 @@ async function run(saved=readReset(),carried){
     followedSubject=subject;followTime=now;
     return followTarget.copy(followPosition).multiplyScalar(2).sub(followAverage);
   }
-  let panDistance=defaultDistance;
   const maskRim=$('diverMaskRim');
   cleanup(()=>{maskRim.setAttribute('hidden','');});
-  const diverLook={yaw:0,pitch:0},eyeOrientation=new T.Quaternion(),eyeDirection=new T.Vector3();
-  const fixedView=view=>view==='diverEyes'||view==='ballast'||view==='fpv'||view==='agibot-fpv'||view==='droneDown'||view==='onboard'||view==='islandTowel'||Object.hasOwn(cruiserViews,view);
+  const eyeOrientation=new T.Quaternion(),eyeDirection=new T.Vector3();
   const numpadMotion=new Set(['Numpad8','Numpad2','Numpad4','Numpad6','Numpad9','Numpad3']);
-  const cameraKeys=new Set(),flightDirection=new T.Vector3(),worldUp=new T.Vector3(0,0,1);
-  let freeCamera=null;
-  function updateFreeCamera(view,dt){
-    const key=orbitKey(view);
-    if(freeCamera&&freeCamera.key!==key)freeCamera=null;
-    if(cameraKeys.size){
-      freeCamera??={key,position:camera.position.clone(),rotation:camera.quaternion.clone()};
-      flightDirection.set(Number(cameraKeys.has('Numpad6'))-Number(cameraKeys.has('Numpad4')),
-        Number(cameraKeys.has('Numpad9'))-Number(cameraKeys.has('Numpad3')),
-        Number(cameraKeys.has('Numpad2'))-Number(cameraKeys.has('Numpad8')));
-      flightDirection.normalize().applyQuaternion(freeCamera.rotation);
-      freeCamera.position.addScaledVector(flightDirection,(fastControl()?24:4)*dt);
-    }
-    if(freeCamera){
-      freeCamera.position.z=Math.max(freeCamera.position.z,wildlifeBed(freeCamera.position.x,freeCamera.position.y)+.20);
-      camera.position.copy(freeCamera.position);
-      camera.quaternion.copy(freeCamera.rotation);
-    }
-  }
-  function panView(dx,dy){
-    if(fixedView(cameraMenu.value))return;
-    const key=orbitKey(cameraMenu.value);
-    let offset=freeCamera?.position??cameraPan.get(key);
-    if(!offset){offset=new T.Vector3();cameraPan.set(key,offset);}
-    const scale=2*panDistance*Math.tan(T.MathUtils.degToRad(camera.fov/2))/Math.max(1,viewport.clientHeight);
-    offset.addScaledVector(panRight.set(1,0,0).applyQuaternion(camera.quaternion),-dx*scale);
-    offset.addScaledVector(panUp.set(0,1,0).applyQuaternion(camera.quaternion),dy*scale);
-  }
-  function zoomView(scale){
-    const view=cameraMenu.value;
-    if(fixedView(view))return;
-    if(freeCamera){
-      freeCamera.position.addScaledVector(flightDirection.set(0,0,1).applyQuaternion(freeCamera.rotation),panDistance*(scale-1));
-    }else if(view.startsWith('npc-')){
-      cameraZoom.set(view,T.MathUtils.clamp((cameraZoom.get(view)??1)*scale,.32,2.5));
-    }else{
-      const orbit=orbitFor(view),maxDistance=wildlifeDefaults[view.split('-')[0]]?45:22;
-      orbit.distance=T.MathUtils.clamp(orbit.distance*scale,view.startsWith('microduck')?.29:2,maxDistance);
-    }
-  }
   const viewport=$('view'),pointers=new Map();
   const cabinRay=new T.Raycaster(),cabinPointer=new T.Vector2();
   const clickSlop=e=>!cabinView.hidden&&e.pointerType!=='mouse'?12:5;
@@ -2256,6 +2321,7 @@ async function run(saved=readReset(),carried){
     if(chosen==='light')toggleCabinLight();
     else if(chosen==='radio')toggleRadio();
     else if(chosen==='cabin')goBelowDeck();
+    else if(chosen==='windshield')motor.toggleWindshield();
     else if(chosen==='anchor')toggleAnchor();
     else if(chosen==='bilge')bilgeSwitch.click();
     else if(chosen==='search')$('searchLamp').click();
@@ -2267,6 +2333,7 @@ async function run(saved=readReset(),carried){
     const pan=e.pointerType==='mouse'&&e.button===2;
     if(e.pointerType==='mouse'&&e.button!==0&&!pan)return;
     if(pan)e.preventDefault();
+    selectCamera();
     const multiTouch=pointers.size>0;
     for(const point of pointers.values())point[5]=true;
     pointers.set(e.pointerId,[e.clientX,e.clientY,pan,e.clientX,e.clientY,multiTouch]);
@@ -2277,36 +2344,20 @@ async function run(saved=readReset(),carried){
     if(!previous)return;
     const [x,y,pan]=previous;
     previous[0]=e.clientX;previous[1]=e.clientY;
-    if(pan){panView(e.clientX-x,e.clientY-y);return;}
+    selectCamera();
+    if(pan){cameras.pan(e.clientX-x,e.clientY-y,viewport.clientHeight);return;}
     if(pointers.size===2){
       const [otherX,otherY]=[...pointers.values()].find(point=>point!==previous);
       const before=Math.hypot(x-otherX,y-otherY),after=Math.hypot(e.clientX-otherX,e.clientY-otherY);
-      if(before>0&&after>0)zoomView(before/after);
+      cameras.pan(.5*(e.clientX-x),.5*(e.clientY-y),viewport.clientHeight);
+      if(before>0&&after>0)cameras.zoom(before/after);
       return;
     }
     if(pointers.size!==1)return;
     if(!cabinView.hidden&&!previous[5]&&Math.hypot(e.clientX-previous[3],e.clientY-previous[4])<clickSlop(e))return;
     previous[5]=true;
     const dx=(e.clientX-x)*.008,dy=(e.clientY-y)*.006;
-    if(freeCamera&&!fixedView(cameraMenu.value)){
-      camera.quaternion.copy(freeCamera.rotation);
-      camera.rotateOnWorldAxis(worldUp,-dx);
-      camera.rotateX(-dy);
-      freeCamera.rotation.copy(camera.quaternion);
-    }else if(!cabinView.hidden){
-      cabinLook.yaw=T.MathUtils.clamp(cabinLook.yaw-dx,-1.55,1.55);
-      cabinLook.pitch=T.MathUtils.clamp(cabinLook.pitch-dy,-.75,.80);
-    }else if(cameraMenu.value==='diverEyes'){
-      diverLook.yaw=T.MathUtils.clamp(diverLook.yaw-dx,-1.30,1.30);
-      diverLook.pitch=T.MathUtils.clamp(diverLook.pitch-dy,-.95,.85);
-    }else if(cameraMenu.value==='ballast'){
-      skipper.yaw=T.MathUtils.clamp(skipper.yaw-dx,-1.8,1.8);
-      skipper.pitch=T.MathUtils.clamp(skipper.pitch-dy,-1.1,1.1);
-    }else if(!fixedView(cameraMenu.value)){
-      const orbit=orbitFor(cameraMenu.value);
-      orbit.angle-=dx;
-      orbit.tilt=T.MathUtils.clamp(orbit.tilt+dy,-1.45,drone?.active?Math.PI/2:1.4);
-    }
+    cameras.turn(dx,dy);
   };
   viewport.oncontextmenu=e=>e.preventDefault();
   viewport.onlostpointercapture=e=>pointers.delete(e.pointerId);
@@ -2320,18 +2371,13 @@ async function run(saved=readReset(),carried){
   viewport.onwheel=e=>{
     e.preventDefault();
     const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);
-    zoomView(Math.exp(delta*.0015));
+    selectCamera();
+    cameras.zoom(Math.exp(delta*.0015));
   };
-  cameraMenu.onchange=()=>{freeCamera=null;cameraKeys.clear();refreshCabinControls();refreshTakeover();};
+  cameraMenu.onchange=()=>{pointers.clear();selectCamera();refreshCabinControls();refreshTakeover();};
   function recenterView(){
-    const view=cameraMenu.value,key=orbitKey(view);
-    freeCamera=null;cameraKeys.clear();
-    cameraOrbits.delete(key);
-    cameraPan.delete(key);
-    cameraZoom.delete(view);
-    if(view==='diverEyes')Object.assign(diverLook,{yaw:0,pitch:0});
-    if(view==='ballast')Object.assign(skipper,skipperDefault);
-    if(view==='motorCabin')Object.assign(cabinLook,cabinLookDefault);
+    pointers.clear();
+    cameras.reset(selectedCameraId());
     viewport.focus({preventScroll:true});
   }
   $('recenterView').onclick=recenterView;
@@ -2472,6 +2518,8 @@ async function run(saved=readReset(),carried){
     };
     $('easeTraveler').onclick=()=>moveDeckTrim('KeyC');
   }
+  const updateSeaReport=seaReport($('seaReport'));
+  let nextReport=-Infinity;
   function applySea(){
     const sea=$('seaState');
     if(world)world.set('seaState',Number(sea.value));
@@ -2491,7 +2539,7 @@ async function run(saved=readReset(),carried){
   const keys=new Set();let drone;
   $('subSensors').open=hud.enabled('subSensors');
   const sub=subAssets ? subAssets[0].submarine(T,scene,world,signal,particleLighting,subStart) : null;
-  const lampPass=(await import('./sub-lamp.mjs')).underwaterLamp(T,renderer,caustics.occluders,hullGlowLobes);
+  const lampPass=underwaterLamp(T,renderer,caustics,ocean,hullGlowLobes);
   cleanup(()=>lampPass.dispose());
   const submergedLights=[],glowingHulls=[],lampScores=new WeakMap(),lampPosition=new T.Vector3(),beamDirection=new T.Vector3();
   const viewDirection=new T.Vector3(),aimPoint=new T.Vector3();
@@ -2521,7 +2569,7 @@ async function run(saved=readReset(),carried){
     for(const light of cruiser.underwaterLamps)collectLight(light,eye);
   }
   const abyssFogDensity=visibilityFactor/10;
-  const deepFog=new T.FogExp2(0x020815,abyssFogDensity),midwaterTint=new T.Color(0x124759),abyssTint=new T.Color(0x020815);
+  const deepFog=new T.FogExp2(0x020815,abyssFogDensity),midwaterTint=new T.Color(0x086783),abyssTint=new T.Color(0x020815);
   const nightFog=new T.FogExp2(0x061422),nightWaterTint=nightFog.color.clone();
   const skyAmbient=hemi.color.clone(),groundAmbient=hemi.groundColor.clone();
   const waterAmbient=new T.Color(0xa3e7fa),bedAmbient=new T.Color(0x24414a);
@@ -2567,8 +2615,8 @@ async function run(saved=readReset(),carried){
       directColor.copy(sun.color);
       sun.color.multiply(waterFilter.setRGB(Math.exp(-.072*depth),Math.exp(-.018*depth),1));
       sun.intensity*=naturalTransmission*(ocean.U.sunDir.value.z>0?1:0);
-      caustics.uniforms.sunStrength.value*=naturalTransmission;
-      try{lampPass(world,eye,selector.value,submergedLights,exposure,thumbnail,glowingHulls,pictureSize);}
+      caustics.uniforms.sunStrength.value*=previousFog===cabinWaterFog?0:naturalTransmission;
+      try{lampPass(world,eye,profile,submergedLights,exposure,thumbnail,glowingHulls,pictureSize);}
       finally{
         hemi.color.copy(skyAmbient);hemi.groundColor.copy(groundAmbient);
         sun.color.copy(directColor);
@@ -2992,7 +3040,7 @@ async function run(saved=readReset(),carried){
     if(up)eye.up.fromArray(up);else eye.up.set(0,0,1);
     eye.up.applyQuaternion(motor.group.quaternion);
     if(id==='motorCabin'){
-      const yaw=.083+cabinLook.yaw,pitch=.13+cabinLook.pitch;
+      const yaw=0,pitch=-.078;
       fpvForward.set(position[0]+Math.cos(pitch)*Math.cos(yaw),position[1]+Math.cos(pitch)*Math.sin(yaw),position[2]+Math.sin(pitch));
     }else fpvForward.fromArray(look);
     eye.lookAt(motor.group.localToWorld(fpvForward));
@@ -3010,7 +3058,7 @@ async function run(saved=readReset(),carried){
   const coneToggle=$('cameraCones');
   let cones,coneEye;
   cleanup(()=>cones?.dispose());
-  function drawCameraCones(view){
+  function drawCameraCones(view,diagnosticRenderer){
     if(animalId)return;
     cones??=cameraCones(T);
     coneEye??=new T.PerspectiveCamera(52,1);
@@ -3031,7 +3079,7 @@ async function run(saved=readReset(),carried){
     }else if(hasMastCameras&&!sub?.active&&!drone?.active){
       boat.cameraPorts.forEach((port,i)=>cones.mast('Mast lens '+(i+1),boat.group,port,i*Math.PI/2,3));
     }
-    cones.draw(renderer,camera);
+    cones.draw(diagnosticRenderer,camera);
   }
   let feedIndex=0,lastFeed=-Infinity;
   function drawCruiserFeeds(now){
@@ -3466,6 +3514,7 @@ async function run(saved=readReset(),carried){
   }
   function removeLocalDuck(id,duck){
     if(!remote.npc.host||duck===microduck||localDucks.get(id)!==duck)return false;
+    cameras.remove(id);
     localDuckLifetimes.get(id)?.abort();
     localDuckLifetimes.delete(id);localDucks.delete(id);
     offlineProgress.remove(duck);registeredDucks.delete(duck);
@@ -3477,6 +3526,7 @@ async function run(saved=readReset(),carried){
   function removeNpcVessel(vessel){
     const index=remote.npc.habitat.vessels.indexOf(vessel);
     if(!remote.npc.removeVessel(vessel))return false;
+    for(let i=index;i<=remote.npc.habitat.vessels.length;i++)cameras.remove('npc-'+(i+1));
     const view=cameraMenu.value,viewIndex=view.startsWith('npc-')?Number(view.slice(4))-1:-1;
     if(viewIndex===index)cameraMenu.value='deck';
     else if(viewIndex>index)cameraMenu.value='npc-'+viewIndex;
@@ -3485,6 +3535,7 @@ async function run(saved=readReset(),carried){
   }
   function removeGull(index,key){
     if(!remote.npc.removeGull(index,key))return false;
+    for(let i=index;i<=remote.npc.habitat.gulls.length;i++)cameras.remove(i?'gull-'+(i+1):'gull');
     const viewIndex=gullIndex(cameraMenu.value);
     if(viewIndex===index)cameraMenu.value='deck';
     else if(viewIndex>index)cameraMenu.value=viewIndex===1?'gull':'gull-'+viewIndex;
@@ -4095,7 +4146,7 @@ async function run(saved=readReset(),carried){
     const cancel=()=>lifetime.abort();
     signal.addEventListener('abort',cancel,{once:true});
     const standby={lifetime,detach:()=>signal.removeEventListener('abort',cancel)};
-    standby.ready=import('./world-view.mjs').then(({openWorld})=>openWorld('flight',Number($('seaState').value),omitWake,1,{
+    standby.ready=import('./world-view.mjs').then(({openWorld})=>openWorld('flight',Number($('seaState').value),undefined,1,{
       weatherBearing:ocean.U.bearing.value,wind:$('wind').valueAsNumber,warmSolver:true,
       raceCourse:raceCourseRuntime,signal:lifetime.signal,islandSolids:flightIslandSolids()
     }));
@@ -4122,7 +4173,6 @@ async function run(saved=readReset(),carried){
       await next.seedFlight(latest.flight,{
         windSpeed:$('wind').valueAsNumber,windBearing:ocean.U.bearing.value,seaState:Number($('seaState').value),epoch:Date.now()/1000
       });
-      next.setWakeEnabled(!omitWake);
       if(lifetime.signal.aborted||targetSelect.value!==previousSelection||microduck!==previousDuck||
         remote.npc.controlTarget(id)?.vessel!==vessel||!canLeaveControl({vessel}))return;
       detach();
@@ -4251,7 +4301,7 @@ async function run(saved=readReset(),carried){
       toggles:Object.fromEntries(toggleSettings.map(id=>[id,active(id)])),
       panels:[...settingPanels()].map(panel=>panel.open),controls:hud.activePanel==='controls',settings:hud.activePanel==='settings',
       map:mapDialog.open,mast:!mastPanel.hidden,sonarTab:$('cruiserSonarPanel').dataset.view,
-      orbit:{views:[...cameraOrbits],skipper,cabinLook,zoom:[...cameraZoom],pan:[...cameraPan].map(([view,offset])=>[view,offset.toArray()])},
+      orbit:cameras.snapshot(),
       paused:!running};
   }
   let resetting=false;
@@ -4304,9 +4354,9 @@ async function run(saved=readReset(),carried){
       state.view=undefined;state.orbit=undefined;
       if(vehicle==='hobie')delete state.toggles.showCompass;
     }
-    if(point&&vehicle==='drone'){
+    if(point&&(vehicle==='drone'||vehicle==='agibot')){
       link.searchParams.delete('spawn');
-      if(point.drone)link.searchParams.set('spawn',point.id);
+      if(point.drone||point.agibot)link.searchParams.set('spawn',point.id);
     }
     restartViewer(link,state);
   }
@@ -4561,7 +4611,9 @@ async function run(saved=readReset(),carried){
 
   let lastDial=-Infinity;
   const requestedView=url.searchParams.get('view');
-  if(targetSelect.value==='boat'){
+  if(Object.hasOwn(islandViews,requestedView))cameraMenu.value=requestedView;
+  else if(motor&&Object.hasOwn(cruiserViews,requestedView))cameraMenu.value=requestedView;
+  else if(targetSelect.value==='boat'){
     const useSkipper=skipperOption&&['ballast','trapeze-port','trapeze-starboard'].includes(requestedView);
     cameraMenu.value=useSkipper?skipperOption.value:'deck';
   }else if(animalKind()==='diver' && ['fpv','diverEyes'].includes(requestedView))cameraMenu.value='diverEyes';
@@ -4846,13 +4898,9 @@ async function run(saved=readReset(),carried){
     event.stopPropagation();
   });
   function cycleCamera(){
-    const views=agibotWalking?['agibot','agibot-fpv']:microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
+    const views=agibotWalking?(agibotPreview?.views.keys()??[]):microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
       motor?['deck',...Object.keys(cruiserViews)]:['deck','ballast','line','keel'];
-    const candidates=views.filter(view=>[...cameraMenu.options].some(option=>option.value===view&&!option.hidden&&!option.disabled));
-    if(candidates.length<2)return false;
-    cameraMenu.value=candidates[(candidates.indexOf(cameraMenu.value)+1)%candidates.length];
-    cameraMenu.dispatchEvent(new Event('change'));
-    return true;
+    return cycleCameraOption(cameraMenu,views);
   }
   const chatSend=$('chatSend');
   chatInput.onkeydown=e=>{
@@ -4953,7 +5001,8 @@ async function run(saved=readReset(),carried){
     if(e.defaultPrevented||e.altKey||e.metaKey||chatPanel.contains(e.target)||e.target.isContentEditable||
       (!cruiserSlider&&['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)))return;
     if(numpadMotion.has(e.code)){
-      if(!fixedView(cameraMenu.value)&&!document.querySelector('dialog[open]')&&!e.ctrlKey){
+      if(!document.querySelector('dialog[open]')&&!e.ctrlKey){
+        selectCamera();
         cameraKeys.add(e.code);e.preventDefault();
       }
       return;
@@ -5057,18 +5106,20 @@ async function run(saved=readReset(),carried){
     if(!running)world?.clearQueued();
     $('play').textContent=running?'Pause':'Resume';
   };
+  mountBrowserBevyHud({select:$('guiManager'),address:url,signal});
   function applyWind(){const w=+$('wind').value;if(world){world.set('windSpeed',w);world.set('windBearing',ocean.U.bearing.value);}else{windField.set('meanEast',w*Math.cos(ocean.U.bearing.value));windField.set('meanNorth',w*Math.sin(ocean.U.bearing.value));}ocean.U.wind.value=w;ocean.U.referenceWind.value=w;
     const knots=(w*knotsPerMetrePerSecond).toFixed(1)+' kn';
     $('windOut').value=knots;$('wind').setAttribute('aria-valuetext',knots);}
   $('wind').oninput=()=>{applyWind();remote.changeWeather('wind',Number($('wind').value));};
   function resize(){
-    if(renderer.getPixelRatio()!==pixelScale)renderer.setPixelRatio(pixelScale);
-    renderer.setSize(innerWidth,innerHeight,false);
-    if(adaptiveWater())ocean.resizeCaptures(pixelScale/profile.ratio);
+    const pixelScale=oceanPixelRatio(profile,mobile,innerWidth,innerHeight,devicePixelRatio,resolution.scale);
+    renderer.setDrawingBufferSize(innerWidth,innerHeight,pixelScale);
+    if(!profile.skipCaptures)ocean.resizeCaptures(resolution.scale);
     camera.aspect=innerWidth/innerHeight;
     camera.updateProjectionMatrix();
   }
   resize();on(window,'resize',resize);
+  const sprayPose=new Float64Array(6);
   const hullDisplay=displayPose(),flightDisplay=displayPose(),committeeDisplay=displayPose(),motorDisplay=motor?displayPose():null;
   const deckLocalDronePosition=new T.Vector3(),deckLocalDroneRotation=new T.Quaternion(),inverseDeck=new T.Quaternion();
   prev=performance.now();
@@ -5189,8 +5240,8 @@ async function run(saved=readReset(),carried){
         model.set('sectionWater',sections);model.set('waterStamp',model.time);lastSections=sections;
         model.set('waveHeight',incident[0]+swimmer[12]);model.set('wavePitch',-Math.atan(-Math.tan(incident[1])+swimmer[13]));model.set('waveRoll',Math.atan(Math.tan(incident[2])+swimmer[14]));
         model.set('wakeEast',load[0]);model.set('wakeNorth',load[1]);model.set('wakeYaw',load[2]);
-        ocean.updateSpectrum(height,...origin,period,omitWake?undefined:wake);
-        if(!omitWake&&strips)ocean.updateHullFoam(strips,model.time,model.get('surge'),cat);
+        ocean.updateSpectrum(height,...origin,period,wake);
+        if(strips)ocean.updateHullFoam(strips,model.time,model.get('surge'),cat);
         wavePresentation.sample(wakeTicks,now);
         waterMs+=elapsedPhase();
         job?.phase('Wave inputs and scene upload','waves');
@@ -5298,22 +5349,19 @@ async function run(saved=readReset(),carried){
     acc=Math.max(0,acc-world.advance(readySteps,false,playbackRate)*.01);
     if(online)acc=onlineBudget(acc,0,step,'World worker');
   }
-  let frameCost=1000/30,lastQualityCheck=0;
   let lastEnvironment,lastThunder,padNightIntensity=0;
-  function updateLight(time,roomTime){
+  function updateLight(time,roomTime,drawSky){
     const sky=$('sky').value,storm=$('storm').checked,environment=sky+'-'+storm;
-    const phase=sky==='Cycle'?roomTime/240:sky==='Sunset'?.055:sky==='Moonlit'?-1:.9;
     if(environment!==lastEnvironment||sky==='Cycle'){
-      const z=Math.sin(phase),x=Math.cos(phase);
-      ocean.U.sunDir.value.set(x,.32,z).normalize();
+      const lighting=oceanLighting(sky,roomTime,storm);
+      ocean.U.sunDir.value.fromArray(lighting.sun);
       ocean.U.moonDir.value.copy(ocean.U.sunDir.value).negate();
       ocean.U.storm.value=Number(storm);
-      const day=Math.max(0,z);
       sun.position.copy(ocean.U.sunDir.value).multiplyScalar(30);
-      sun.intensity=(.12+2.4*day)*(storm?.45:1);
-      sun.color.set(sky==='Sunset'?0xffaf76:0xffe6b4);
-      hemi.intensity=(.27+1.7*day)*(storm?.6:1);
-      padNightIntensity=.65*(1-T.MathUtils.smoothstep(z,-.02,.10));
+      sun.intensity=lighting.key;
+      sun.color.set(lighting.color);
+      hemi.intensity=lighting.fill;
+      padNightIntensity=.65*(1-T.MathUtils.smoothstep(lighting.altitudeSine,-.02,.10));
       lastEnvironment=environment;
     }
     const aircraft=padNightIntensity?remote.drones.map(({group})=>group.position.toArray()):[];
@@ -5322,7 +5370,7 @@ async function run(saved=readReset(),carried){
       for(const row of npcTraffic?.droneWakes??[])aircraft.push(row.slice(1,4));
     }
     course.setPadIllumination(padNightIntensity,aircraft);
-    ocean.updateSky(renderer,time,environment);
+    if(drawSky)ocean.updateSky(renderer,time,environment);
   }
   const noGo=model?.get('noGo');
   const waterStamp=()=>model?model.get('waterStamp'):world.get('waterStamp');
@@ -5455,6 +5503,7 @@ async function run(saved=readReset(),carried){
   on(document,'visibilitychange',()=>{
     prev=physicsWall=performance.now();acc=0;world?.clearQueued();
     statsStart=lastPresentedAt=drawDeadline=undefined;
+    resolution.pause();reflectionBudget.pause();
     if(document.hidden){
       hiddenAt=Date.now();
       releaseControls();
@@ -5502,8 +5551,9 @@ async function run(saved=readReset(),carried){
     const final=renderer.domElement;
     const workerTime=world?world.workerMilliseconds-test.workerStart:0;
     const workerLoad=workerTime>0?' · physics worker '+Math.round(workerTime/(elapsed*10))+'% busy':'';
+    const stalls=gaps.filter(gap=>gap>=100).length;
     const p99=gaps[Math.ceil(.99*gaps.length)-1],worst=gaps[gaps.length-1];
-    finishTest(`${(gaps.length/elapsed).toFixed(1)} FPS · p95 ${p95.toFixed(1)} ms · p99 ${p99.toFixed(1)} ms · longest ${worst.toFixed(1)} ms · ${((t-test.simStart)/elapsed).toFixed(2)}× real time · ${test.quality} · ${final.width}×${final.height} final pixels${workerLoad}`);
+    finishTest(`${(gaps.length/elapsed).toFixed(1)} FPS · p95 ${p95.toFixed(1)} ms · p99 ${p99.toFixed(1)} ms · longest ${worst.toFixed(1)} ms · ${stalls} stalls ≥100 ms · ${((t-test.simStart)/elapsed).toFixed(2)}× real time · ${selector.selectedOptions[0].text} · ${final.width}×${final.height} final pixels${workerLoad}`);
   }
   speedSelect.onchange=()=>{
     url.searchParams.set('speed',speedSelect.value);history.replaceState(history.state,'',url);
@@ -5534,19 +5584,7 @@ async function run(saved=readReset(),carried){
     if(saved.map)toggleMap();
     if(hasMastCameras&&saved.mast!==!mastPanel.hidden)mastButton.click();
     if(saved.paused)$('play').click();
-    if(saved.orbit){
-      const savedOrbit=saved.orbit;
-      if(savedOrbit.views){
-        for(const [key,orbit] of savedOrbit.views)cameraOrbits.set(key,orbit);
-      }else if(Number.isFinite(savedOrbit.distance)){
-        const {angle,tilt,distance}=savedOrbit;
-        cameraOrbits.set(orbitKey(saved.view??'deck'),{angle,tilt,distance});
-      }
-      Object.assign(skipper,savedOrbit.skipper);
-      Object.assign(cabinLook,savedOrbit.cabinLook);
-      for(const [view,zoom] of savedOrbit.zoom??[])if(view.startsWith('npc-'))cameraZoom.set(view,zoom);
-      for(const [key,offset] of savedOrbit.pan??[])if(!fixedView(key))cameraPan.set(savedOrbit.views?key:orbitKey(key),new T.Vector3().fromArray(offset));
-    }
+    cameras.restore(saved.orbit,orbitKey(saved.view??'deck'));
   }
   updateDronePolicy=syncDroneTrainingMode;
   updateDronePolicy();
@@ -5583,29 +5621,6 @@ async function run(saved=readReset(),carried){
   }else if(joinRoomOnLoad)joinForStartup();
   else updatePlayback();
   remote.setResetHandler(resetSimulation);
-  if(motor){
-    const lightTarget=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType});
-    const previousFog=scene.fog;
-    const bearing=T.MathUtils.degToRad($('lampYaw').valueAsNumber);
-    const tilt=-T.MathUtils.degToRad($('lampTilt').valueAsNumber);
-    try{
-      reportStartup('Preparing cruiser lighting',.74);
-      await motor.preloadLighting(bearing,tilt,async()=>{
-        scene.fog=underwaterFog;
-        await renderer.compileAsync(scene,camera);
-        reportStartup('Preparing cruiser lighting',.76);
-        renderer.setRenderTarget(lightTarget);
-        try{
-          await renderer.compileAsync(scene,camera);
-          if(!profile.skipCaptures){scene.fog=null;await renderer.compileAsync(scene,camera);}
-        }
-        finally{renderer.setRenderTarget(null);}
-        reportStartup('Preparing cruiser lighting',.79);
-      });
-      renderer.initTexture(motor.searchlight.light.map);
-      await lampPass.preload();
-    }finally{scene.fog=previousFog;lightTarget.dispose();}
-  }
   if(sub?.active){
     // Underwater FPV draws the fish and kelp into linear targets in both the
     // underwater pass and the view through the surface. Warm both programs
@@ -5632,34 +5647,69 @@ async function run(saved=readReset(),carried){
       creatures.traverse(object=>{if(object.isInstancedMesh)object.dispose();});
     }
   }
-  if(diveTexturesReady){
+  // Give the driver a real draw of the coast and both waterline passes before
+  // the first camera change. compileAsync alone leaves texture uploads and
+  // active attribute discovery until an object first enters the frustum.
+  async function prepareCoast(){
     reportStartup('Preparing underwater view',.79);
     const textureSets=await Promise.all([diveTexturesReady,reefTexturesReady]);
+    await boardwalk;
     for(const texture of textureSets.flat())renderer.initTexture(texture);
-    if(cat||selectedRole==='diver'){
-      const target=new T.WebGLRenderTarget(1,1),previousTarget=renderer.getRenderTarget();
-      const fog=scene.fog,background=scene.background,under=ocean.U.under.value,dome=ocean.dome.visible;
-      try{
-        await drawWaterCamera.preload();
-        const eye=camera.clone();
-        eye.position.set(inputs.launchEast,inputs.launchNorth,ocean.U.tide.value-.5);
-        eye.lookAt(eye.position.clone().add(new T.Vector3(1,0,0)));
-        eye.updateMatrixWorld();
-        scene.fog=underwaterFog;scene.background=underwaterFog.color;
-        ocean.U.under.value=1;ocean.dome.visible=false;
-        await renderer.compileAsync(scene,eye);
-        renderer.setRenderTarget(target);
-        renderBelow(scene,eye);
-        if(!profile.skipCaptures){
-          renderer.setRenderTarget(previousTarget);
-          drawWaterCamera(scene,eye,{waterFog:underwaterFog,renderBelow,eyeHeight:-.5,band:.6});
-        }
-      }finally{
-        renderer.setRenderTarget(previousTarget);target.dispose();
-        scene.fog=fog;scene.background=background;
-        ocean.U.under.value=under;ocean.dome.visible=dome;
+    const eye=camera.clone();
+    const [east,north]=island.userData.chartTerrain.center;
+    eye.position.set(east-13,north-13,ocean.U.tide.value);
+    eye.lookAt(east,north,0);eye.updateMatrixWorld();
+    reef.update(eye.position,0);
+    const fog=scene.fog,background=scene.background,under=ocean.U.under.value,dome=ocean.dome.visible;
+    try{
+      await drawWaterCamera.preload();
+      drawWaterCamera(scene,eye,{waterFog:underwaterFog,renderBelow,eyeHeight:0,band:.6});
+      drawWaterCamera(scene,eye,{waterFog:underwaterFog,renderBelow,eyeHeight:-1});
+      eye.position.z+=4;eye.lookAt(east,north,0);
+      if(!profile.skipCaptures){
+        const tier=captureTier();
+        if(tier.captures)ocean.capture(renderer,eye,submergedScenery,bottom.geometry,tier.compact,tier.refraction);
       }
+      drawWaterCamera(scene,eye,{waterFog:underwaterFog,renderBelow,eyeHeight:1});
+    }finally{
+      scene.fog=fog;scene.background=background;
+      ocean.U.under.value=under;ocean.dome.visible=dome;
     }
+  }
+  if(sub?.active)await prepareCoast();
+  else if(sharedViewport?.selected||agibotWalking){
+    // The first frames warm the selected island or WebGPU camera.
+    reportStartup('Preparing the opening view',.79);
+    await boardwalk;
+  }else {
+    reportStartup('Preparing surface view',.79);
+    const target=new T.WebGLRenderTarget(1,1);
+    const passes=[renderer.compileAsync(scene,camera),drawWaterCamera.preload()];
+    try{
+      if(!profile.skipCaptures){
+        renderer.setRenderTarget(target);
+        passes.push(renderer.compileAsync(scene,camera));
+      }
+    }finally{renderer.setRenderTarget(null);}
+    try{await Promise.all(passes);}finally{target.dispose();}
+  }
+  if(sharedViewport?.selected){
+    reportStartup('Preparing '+sharedViewport.label+' viewport',.79);
+    await sharedViewport.ready();
+  }
+  if(url.searchParams.get('oceanBake')==='1'){
+    const sceneAsset=async name=>{
+      if(name==='contacts'){
+        const [{layout,guards},walk]=await Promise.all([boardwalkAsset,openMicroduckWalk()]);
+        return {layout:{...layout,towel:walk.terrain.layout.towel},roof:walk.terrain.roof,guards};
+      }
+      const origin={whaler:poweredHull?.group,mark:course.marks[0],committee:course.committee}[name];
+      const roots=name==='harbor'?[island,shorePad,station?.group,boardwalkMesh,jetty,
+        scene.getObjectByName('Boardwalk guards'),scene.getObjectByName('Island boardwalk accessories')]:[origin];
+      return {roots,origin};
+    };
+    window.oceanBakeScene=sceneAsset;
+    cleanup(()=>{if(window.oceanBakeScene===sceneAsset)delete window.oceanBakeScene;});
   }
   const groundSpeed=raceGroundTrack(compass);
   let physicsTimer,courseTarget,courseDial,drawDeadline,appliedRaceStart=0;
@@ -5669,7 +5719,7 @@ async function run(saved=readReset(),carried){
   let firstWarmFrame,lastWarmFrame;
   const warmIntervals=[];
   function finishStartup(){
-    if(document.hidden)return;
+    if(document.hidden||sharedViewport?.selected&&!sharedViewport.presented)return;
     const now=performance.now();
     firstWarmFrame??=now;
     if(lastWarmFrame!==undefined){
@@ -5679,7 +5729,7 @@ async function run(saved=readReset(),carried){
     lastWarmFrame=now;
 
     // Wait for the next full scene renders, including water captures.
-    const warm=now-firstWarmFrame>=1200 || (now-firstWarmFrame>=220&&warmIntervals.length===5&&
+    const warm=agibotWalking||now-firstWarmFrame>=550 || (warmIntervals.length>=2&&
       Math.max(...warmIntervals)<=2*Math.min(...warmIntervals));
     // A new room may have no peers. Keep discovery running after the loading screen.
     const rosterReady=remote.npc.synchronized&&remote.visible>0&&(!npcTrafficLoad||npcTraffic);
@@ -5712,7 +5762,7 @@ async function run(saved=readReset(),carried){
     }
     prev=physicsWall=now;acc=0;
     observedWall=now;opticalTime=undefined;
-    statsStart=undefined;frameCost=renderInterval;lastQualityCheck=now;
+    statsStart=undefined;resolution.pause();
     starting=false;
     startupScreen.hidden=true;
     for(const node of startupControls)node.inert=false;
@@ -5737,10 +5787,13 @@ async function run(saved=readReset(),carried){
   let previousSailSide;
   function draw(now){
     if(signal.aborted)return;
-    // Keep a 30 Hz deadline across refresh rates. If a frame missed a
+    // Keep a 60 Hz deadline across refresh rates. If a frame missed a
     // whole period, reset phase instead of rendering catch-up frames.
     drawDeadline??=now;
-    if(now+.2<drawDeadline){requestAnimationFrame(draw);return;}
+    // Track small refresh-clock drift (e.g. 59.94 Hz) without alternating
+    // between one and three refreshes when timestamps straddle the deadline.
+    if(Math.abs(now-drawDeadline)<.5)drawDeadline=now;
+    if(now<drawDeadline){requestAnimationFrame(draw);return;}
     const scheduledAt=drawDeadline;
     const missedSlots=Math.max(0,Math.floor((now-scheduledAt)/renderInterval));
     drawDeadline+=renderInterval;
@@ -5850,7 +5903,7 @@ async function run(saved=readReset(),carried){
         const left=Math.ceil(race.get('countdown')),stage=scorer?.get('stage')??0;
         if(lastCountdown!==null&&lastCountdown<5&&left>295)audio.signal();
         lastCountdown=left;const label=left>298&&stage>0?'START':Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
-        course.update(label,sceneryTime,ocean.sampleWind,raceDefinition);$('countdown').textContent=label;
+        course.update(label,raceDefinition);$('countdown').textContent=label;
         const lap=scorer?.get('lapTime')??0;
         const tenths=Math.round(lap*10);
         const timer=lapClock(tenths);
@@ -5928,19 +5981,9 @@ async function run(saved=readReset(),carried){
           }
         }
       }
-      frameCost=.94*frameCost+.06*Math.min(120,now-prev);
       const denseFleet=remote.npc.habitat.vessels.length>=3;
-      const adaptive=adaptiveWater();
-      const fast=selector.value==='fast';
-      const minRatio=adaptive?.6:mobile||fast?profile.min:denseFleet?.75:1;
-      const minimum=Math.min(devicePixelRatio,minRatio),maximum=Math.min(devicePixelRatio,renderRatio);
-      if(!starting&&(minimum<maximum||pixelScale<minimum-.01)&&now-lastQualityCheck>(adaptive?1000:1500)){
-        const recoverBelow=adaptive||fast?35:23;
-        const change=frameCost>(adaptive?42:39)?(adaptive?-.15:-.1):frameCost<recoverBelow?.05:0;
-        const next=Math.max(minimum,Math.min(maximum,pixelScale+change));
-        if(Math.abs(next-pixelScale)>.01){pixelScale=next;resize();}
-        lastQualityCheck=now;
-      }
+      // Preserve thin rigging and water highlights at the selected desktop High resolution.
+      if(frame?.gapMs>0&&resolution.sample(frame))resize();
       const frameSeconds=Math.max(0,Math.min(.22,(now-prev)/1000));prev=now;
       // Encode incoming fields against the surface at this draw time. At
       // lower frame rates, the preceding draw can be half a wake tick behind.
@@ -5986,11 +6029,10 @@ async function run(saved=readReset(),carried){
         }
         if(world.hasPeerWake){
           const shareWake=remote.wantsWakeSource && (Boolean(poweredHull) || hasBoat && $('controlTarget').value==='boat');
-          const drawWake=hasHullWake&&!omitWake;
-          world.setWakeSourceRequested(shareWake||drawWake||Boolean(physicsEnabled&&model));
+          world.setWakeSourceRequested(shareWake||hasHullWake||Boolean(physicsEnabled&&model));
           const strips=world.get('waves.sourceStrips');
           const sources=remote.wakeSources(now,shareWake?strips:null,waterStamp());
-          if(!omitWake)world.set('peerWake',visitors.wakes(sources));
+          world.set('peerWake',visitors.wakes(sources));
         }
         if(drone?.hasRotorWake)drone.wakeSources(remote.rotorWakes(drone.position,now,npcTraffic?.droneWakes));
         if(drone?.hasDroneContact)drone.contactTraffic(remote.droneContacts(drone.position,now,npcTraffic?.droneContactRows));
@@ -6021,7 +6063,7 @@ async function run(saved=readReset(),carried){
           if(!lastHullHeight || lastDrift.distanceToSquared(nextDrift)>16)lastDrift.copy(nextDrift);
           ocean.updateHullSpectrum(hullHeight,nextDrift.x,nextDrift.y,world.get('waves.period'),
             hasHullWake?world.get('bowHeight'):undefined,world.get('bowFoam'));
-          if(!omitWake&&hasHullWake){
+          if(hasHullWake){
             const speed=world.get('bowSpeed')?.[0]??world.get('engine')?.[1]??model?.get('surge');
             ocean.updateHullFoam(world.get('waves.sourceStrips'),waveTick,speed,cat,Boolean(world.get('sternFoamTrail')),
               world.get('bowSpray'),world.get('bowFrame'),world.get('sternFoamTrail'));
@@ -6114,6 +6156,10 @@ async function run(saved=readReset(),carried){
         ocean.U.swellCenter.value.set(0,0);
         ocean.U.swell.value.fromArray(world.get('swell'));
       }
+      if(now>=nextReport){
+        updateSeaReport(world?previousSurface?.tile:lastWaveFrame?.incident,ocean.U.swell.value);
+        nextReport=now+500;
+      }
       const roomTime=remote.seaTime(t,now,!running);
       // WaterColumn's reference harbor tide has a 44714 s period and 1.2 rad current phase.
       currentEnvironment=subFrame?.currentEnvironment??[ocean.U.tide.value,ocean.U.wind.value,ocean.U.bearing.value,
@@ -6200,8 +6246,15 @@ async function run(saved=readReset(),carried){
         if(motor)checkCruiserPower(world,motor);
         const pose=world.get('boatPose'),engineState=readPoweredState();
         const {engine,rpm,speed,steering,starterRemaining,engineRunning,propellerWetFraction}=engineState;
-        poweredHull.group.position.fromArray(pose);
-        poweredHull.group.rotation.set(pose[3],pose[4],pose[5],'ZYX');
+        const rendered=tender&&worldRenderPose(world);
+        if(rendered){
+          const [w,x,y,z]=rendered.q;
+          poweredHull.group.position.fromArray(rendered.r);
+          poweredHull.group.quaternion.set(x,y,z,w);
+        }else{
+          poweredHull.group.position.fromArray(pose);
+          poweredHull.group.rotation.set(pose[3],pose[4],pose[5],'ZYX');
+        }
         Object.assign(poweredHull,{starterRemaining,engineRunning,propellerWetFraction,maxRPM:world.get('shaftRpmAhead')??poweredHull.maxRPM??1750});
         if(tender){
           tender.draw(engine,frameSeconds,shaftCommand,anchorLowered,bilgeOn);
@@ -6209,14 +6262,25 @@ async function run(saved=readReset(),carried){
         }else{
           $('yawDegrees').value=$('lampYaw').value+'°';$('tiltDegrees').value=$('lampTilt').value+'°';
           motorState=cruiserNetworkState(engineState);
-          motor.update(t,rpm,steering,motorState.slice(2,6),roomTime);
+          const drives=world.get('driveState');
+          motor.update(t,rpm,steering,motorState.slice(2,6),roomTime,drives);
+          if(drives&&$('motorPanel').open){
+            const status=drives[6]>0?'Pivot · ':'';
+            const support=world.get('dynamicSupport');
+            const running=Number.isFinite(support)?
+              ' · '+Math.round(100*support)+'% dynamic lift · '+(-pose[4]*180/Math.PI).toFixed(1)+'° bow trim':'';
+            const values=status+'P/S '+Math.round(drives[0])+' / '+Math.round(drives[1])+' shaft rpm · '+
+              drives[4].toFixed(1)+'° / '+drives[5].toFixed(1)+'° tabs'+running;
+            if($('driveReadout').value!==values)$('driveReadout').value=values;
+          }
           motor.setWiper(world.get('wiperAngle')??0);
           motor.setHelmSwitch('search',Boolean(motorState[2]));
           motor.setHelmSwitch('underwater',Boolean(motorState[3]));
           motor.setHelmSwitch('wipers',world.hasWiper&&wiperSwitch.checked);
           motor.setHelmSwitch('anchor',anchorLowered);
           motor.setHelmSwitch('bilge',bilgeOn);
-          motor.setHelmControls(shaftCommand,steering);
+          if(drives?.[6]>0)motor.setHelmControls(drives[0]/2900,steering,drives[1]/2900);
+          else motor.setHelmControls(shaftCommand,steering);
           if(imagingActive())imagingPing(now,pose,ocean.sampleSurface,visitors.fish,visitors.contacts);
         }
         drawDriveAnchor(poweredHull);
@@ -6224,7 +6288,14 @@ async function run(saved=readReset(),carried){
         fuelReadout.hidden=!fuel||Boolean(animalId);
         bilgeReadout.hidden=bilgeSwitch.hidden||!bilge;
         if(fuel)fuelReadout.textContent='Fuel '+fuel[0].toFixed(1)+' / '+fuel[1]+' L · '+fuel[2].toFixed(1)+' L/h';
-        if(bilge)bilgeReadout.textContent='Bilge '+Math.max(0,bilge[0]).toFixed(1)+' L'+(bilgeOn?' · '+bilge[2].toFixed(2)+' L/s pumped':'');
+        if(bilge){
+          const flood=motor&&world.hasEncounter?world.get('flooding'):null;
+          const forward=flood?1000*(flood[10]+flood[25]):0;
+          const retained=(motor?'Water aboard ':'Bilge ')+Math.max(0,bilge[0]).toFixed(1)+' L';
+          const cabin=forward>.05?' · Forward cabin & bilge '+forward.toFixed(1)+' L':'';
+          const pumping=bilgeOn?' · Pump '+bilge[2].toFixed(2)+' L/s':'';
+          bilgeReadout.textContent=retained+cabin+pumping;
+        }
         if(!animalId)$('readout').textContent=starterRemaining>1e-6?'Starting engine…':Math.round(rpm)+' rpm · '+(knotsPerMetrePerSecond*speed).toFixed(1)+' kn';
       }
       // The draw mesh eases between plant samples. Publish the measured pose
@@ -6265,6 +6336,7 @@ async function run(saved=readReset(),carried){
       for(let i=motor?-1:0;i<litBoats.length&&litCount<5;i++){
         const cruiser=i<0?motor:litBoats[i],lamp=cruiser.searchlight,downlights=cruiser.underwaterLamps[0].intensity>0;
         const base=4*litCount++,p=cruiser.group.position;
+        if(base===0)lighting.searchlightPivot.value.copy(lamp.swivel.position);
         lighting.cruiserPose.value.set([p.x,p.y,p.z,cruiser.group.rotation.z],base);
         lighting.cruiserTilt.value.set([cruiser.group.rotation.x,cruiser.group.rotation.y],base/2);
         lighting.cruiserAim.value.set([lamp.swivel.rotation.z,lamp.swivel.rotation.y,Number(lamp.light.intensity>0),Number(downlights)],base);
@@ -6516,9 +6588,14 @@ async function run(saved=readReset(),carried){
       else opticalTime=Math.min(t+.05,opticalTime+frameSeconds*Math.max(0,Math.min(opticalRateLimit,simulationRate+4*(t-opticalTime))));
       seabedTime.value=opticalTime;
       island.userData.updatePalms(opticalTime,ocean.sampleWind);
-      probe?.mark('scene and camera updates');
-      ocean.U.tm.value=opticalTime;ocean.drawSpray(opticalTime);
+      ocean.U.tm.value=opticalTime;
+      const modes=world?.get('shortWaves');
+      if(modes)ocean.updateShortWaves(modes,t);
       swell.y+=Math.max(-.08,Math.min(.08,opticalTime-t))*Math.max(-3,Math.min(3,swellRate));
+      const pose=race.has('dockState')?race.get('dockState'):null;
+      dock.level=updateLanding(opticalTime,pose,ocean.sampleSurface);
+      ocean.U.dockLevel.value=dock.level;
+      jetty?.userData.setLevel(dock.level);
       let hullBlend=1;
       if(s){
         if(world)hullBlend=hullDisplay.apply(boat.group,t,now,running);
@@ -6529,30 +6606,33 @@ async function run(saved=readReset(),carried){
         else orbitCenter.fromArray(focus);
         ocean.U.boat.value.set(orbitCenter.x,orbitCenter.y,poweredHull?.group.rotation.z??0,world?.get('bowSpeed')?.[0]??0);
       }
+      probe?.mark('scene and camera updates');
+      if(profile.spray&&motor&&world){
+        // Sample against the hull and water used in this draw.
+        const {position,rotation}=motor.group;
+        position.toArray(sprayPose);
+        sprayPose[3]=rotation.x;sprayPose[4]=rotation.y;sprayPose[5]=rotation.z;
+        ocean.samplePlaning(opticalTime,sprayPose,world.get('cruiserContactVertices'),world.get('engine')[1],
+          world.get('bowSpray'),waterStamp(),world.get('waves.sourceStrips'),world.get('bowSources'),world.get('dynamicSupport'),world.get('bowProfile'));
+      }else if(profile.spray&&cat&&world)ocean.samplePlaning(t,ocean.U.boat.value,world.get('bowSpeed'),world.get('bowSpray'),
+        waterStamp(),world.get('waves.sourceStrips'),world.get('bowSources'),world.get('boat.bowProfile'));
+      ocean.drawSpray(opticalTime);
+      probe?.mark('bow spray');
       const viewMode=$('cameraDepth').value;
-      const {angle,distance,tilt}=orbitFor(viewMode);
+      const modelCamera=modelCameraView();
+      const cameraEntity=selectCamera();
+      const {angle,distance,tilt}=cameraEntity.orbit;
       const skipperView=viewMode==='ballast'&&boat?.ballastPosition;
-      const fov=skipperView?60:viewMode==='agibot-fpv'?72:viewMode==='motorCabin'?75:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52;
-      if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
+      const fov=modelCamera?.fovDegrees??(skipperView?60:viewMode==='motorCabin'?63:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52);
+      cameras.projection(fov);
       camera.up.set(0,0,1);
       agibotPreview?.draw?.(running?frameSeconds:0);
-      if((viewMode==='agibot'||agibotWalking&&viewMode==='deck')&&agibotPreview){
-        orbitCenter.copy(agibotPreview.group.position);
-        if(agibotPreview.root){
-          agibotPreview.root.getWorldPosition(orbitCenter);
-          orbitCenter.z-=.12;
-        }else{
-          orbitCenter.z+=.8;
-          orbitCenter.x-=.35;
-        }
-      }
       if(skipperView){
         const orientation=boat.group.quaternion;
-        const horizontalLook=Math.cos(skipper.pitch);
         camera.position.copy(boat.ballastPosition);
         camera.position.z+=.72;
         boat.group.localToWorld(camera.position);
-        fpvForward.set(horizontalLook*Math.cos(skipper.yaw),horizontalLook*Math.sin(skipper.yaw),Math.sin(skipper.pitch));
+        fpvForward.set(Math.cos(.12),0,-Math.sin(.12));
         camera.lookAt(fpvForward.applyQuaternion(orientation).add(camera.position));
       }else{
         const inspectionOrbit=physicsEnabled&&boat&&!animalId&&!sub?.active&&!drone?.active&&viewMode==='deck';
@@ -6608,6 +6688,8 @@ async function run(saved=readReset(),carried){
         if(world)flightDisplay.apply(drone.group,t,now,running);
       }
       if(world)committeeDisplay.apply(course.committee,t,now,running);
+      course.updateMotion(ocean.sampleWind);
+      ocean.updateWhalers(launchHull,course.committee,tender?.group,remote.engineBoats);
       if(drone){
         if(drone.onCarrier){
           drone.group.position.copy(deckLocalDronePosition).applyQuaternion(course.committee.quaternion).add(course.committee.position);
@@ -6674,51 +6756,47 @@ async function run(saved=readReset(),carried){
       const subject=duckSubject??npcSubject??parkedSubject??visitors.cameraSubject(subjectId);
       const closeDuck=isMicroduckSubject(subject);
       const diverEye=view==='diverEyes'&&subject?.getObjectByName('Diver eye');
-      const agibotEye=view==='agibot-fpv'&&agibotPreview?.eye;
       maskRim.toggleAttribute('hidden',!diverEye);
       if(view!==followView||npcSubject||diverEye)followedSubject=null;
       followView=view;
       // A missing wildlife snapshot can last a frame during a roster refresh.
       const holdTarget=!subject&&followedSubject&&now-followTime<250;
-      if(towelView){
+      if(Object.hasOwn(islandViews,view)){
+        const [x,y]=island.userData.chartTerrain.center;
+        const [,cx,cy,cz,tx,ty,tz]=islandViews[view],level=beachViews.has(view)?ocean.U.tide.value:0;
+        camera.position.set(x+cx,y+cy,level+cz);
+        camera.up.set(0,0,1);
+        camera.lookAt(x+tx,y+ty,level+tz);
+      }else if(towelView){
         camera.position.set(islandWalk.x-.89,islandWalk.y-.47,towelDeckHeight+.50);
         camera.up.set(0,0,1);
         camera.lookAt(islandWalk.x+.09,islandWalk.y+.10,towelDeckHeight+.12);
-      }else if(agibotEye){
-        agibotEye.getWorldPosition(camera.position);agibotEye.getWorldQuaternion(eyeOrientation);
-        camera.up.set(0,0,1).applyQuaternion(eyeOrientation);
-        camera.lookAt(eyeDirection.set(1,0,0).applyQuaternion(eyeOrientation).add(camera.position));
       }else if(diverEye){
         diverEye.getWorldPosition(camera.position);diverEye.getWorldQuaternion(eyeOrientation);
-        const {yaw,pitch}=diverLook;
         camera.up.set(0,0,1).applyQuaternion(eyeOrientation);
-        eyeDirection.set(Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));
+        eyeDirection.set(1,0,0);
         camera.lookAt(eyeDirection.applyQuaternion(eyeOrientation).add(camera.position));
       }else if(subject||holdTarget){
         const target=npcSubject?subject.position:holdTarget?followTarget:wildlifeOrbitTarget(subject,now);
-        const subjectTilt=npcSubject?Math.max(.16,tilt):tilt;
-        const subjectDistance=npcSubject?npcSubject.userData.orbitDistance*(cameraZoom.get(view)??1):distance;
-        const range=subjectDistance*Math.cos(subjectTilt);
+        const subjectDistance=npcSubject?npcSubject.userData.orbitDistance*cameraEntity.zoom:distance;
+        const range=subjectDistance*Math.cos(tilt);
         camera.position.copy(target);
         camera.position.x+=range*Math.cos(angle);
         camera.position.y+=range*Math.sin(angle);
-        camera.position.z=Math.max(wildlifeBed(camera.position.x,camera.position.y)+(closeDuck?.035:.26),target.z+subjectDistance*Math.sin(subjectTilt));
+        camera.position.z=Math.max(wildlifeBed(camera.position.x,camera.position.y)+(closeDuck?.035:.26),target.z+subjectDistance*Math.sin(tilt));
         camera.up.set(0,0,1);
         camera.lookAt(target);
       }
-      if(!fixedView(view)){
-        const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
-        panDistance=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
-        const offset=cameraPan.get(orbitKey(view));
-        if(offset)camera.position.add(offset);
-        const {x,y}=camera.position;
-        const onDeck=closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(x,y);
-        camera.position.z=Math.max(camera.position.z,wildlifeBed(x,y)+(closeDuck?.035:.20),
-          onDeck?microduckWalk.deckHeight+.025:-Infinity);
-        updateFreeCamera(view,frameSeconds);
-      }
+      if(modelCamera)cameras.place(modelCamera);
+      const pivot=modelCamera?.anchor.getWorldPosition(orbitCenter)??subject?.position??
+        (drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
+      const range=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
+      cameras.apply(range,frameSeconds,fastControl(),wildlifeBed,closeDuck ? .035 : .20,subject?.userData.guardCamera);
+      if(closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(camera.position.x,camera.position.y))
+        camera.position.z=Math.max(camera.position.z,microduckWalk.deckHeight+.025);
       islandDress?.draw(t,wind,camera.position);
-      subject?.userData.guardCamera?.(camera);
+      updateVane?.(t);
+      station?.update(t,ocean.U.sunDir.value.z,camera.position);
       const loadSubject=subjectId&&visitors.cameraSubject(subjectId)?subjectId:animalId;
       const loadId=loadSubject==='gull'?'gull-1':loadSubject;
       remote.npc.inspectLoads(showForces.checked?loadId:null);
@@ -6753,8 +6831,10 @@ async function run(saved=readReset(),carried){
       }
       loads.end(physicsTextLabels.checked);
       // The finely spaced water vertices must follow the vehicle at the waterline.
-      const waterCenter=subject?.position??(sub?.active?sub.mesh.position:boat?.group.position??poweredHull?.group.position);
-      ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);updateLight(t,roomTime);
+      surf.update(camera,profile.detail);
+      scrub?.update(camera,profile.detail);
+      const waterCenter=Object.hasOwn(islandViews,view)?camera.position:subject?.position??(sub?.active?sub.mesh.position:boat?.group.position??poweredHull?.group.position);
+      ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);
       particleLighting.update(null,Math.min(1,hemi.intensity)*T.MathUtils.smoothstep(ocean.U.sunDir.value.z,-.10,.025));
       // The dome port can straddle the interface. The extra margin
       // covers neighbouring wave slopes and the local vessel's pressure wave.
@@ -6762,10 +6842,26 @@ async function run(saved=readReset(),carried){
       const hullOrigin=tender?.group.position??ocean.U.boat.value;
       const hullDistance=Math.hypot(eyeX-hullOrigin.x,eyeY-hullOrigin.y);
       const nearHull=hullDistance<5;
-      const surfaceBand=nearHull?.92:.60;
+      // A wave outside a porthole cannot submerge the cabin camera.
+      const inCabin=motor&&viewMode==='motorCabin'&&!animalId;
+      const surfaceBand=inCabin?0:nearHull?.92:.60;
       const eyeSurface=ocean.sampleSurface(eyeX,eyeY,true);
-      const eyeHeight=camera.position.z-eyeSurface;
+      if(inCabin)motor.group.worldToLocal(cabinEye.copy(camera.position));
+      const eyeHeight=inCabin?cabinEye.z-motor.cabinSurfaceAt(cabinEye.x,cabinEye.y):camera.position.z-eyeSurface;
+      const gpuViewport=sharedViewport?.selected;
+      const modelicaOcean=sharedViewport?.backend==='modelica';
+      const legacyEffects=!gpuViewport||drone?.active;
+      updateLight(t,roomTime,legacyEffects);
+      if(legacyEffects||gpuViewport){
+        const walking=closeDuck||towelView||Boolean(modelCamera);
+        shadows.update(ocean.U.sunDir.value,camera.position,waterCenter??ocean.water.position,
+          Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null,
+          gpuViewport&&Object.hasOwn(islandViewAim,view)?islandViewAim[view]:null);
+      }
+      // A free camera can cross the sea far outside the fine grid around the hull.
+      if(Math.abs(eyeHeight)<surfaceBand&&hullDistance>9)ocean.water.position.set(eyeX,eyeY,0);
       if(eyeHeight<0){
+        if(modelicaOcean)diveTextures.load();
         if(subFrame?.currentEnvironment||animalKind()==='diver')requestCurrentProbe();
         ambientFlow[0]=subFrame?.flow?.[0]??model?.get('currentEast')??.2;
         ambientFlow[1]=subFrame?.flow?.[1]??model?.get('currentNorth')??.04;
@@ -6776,9 +6872,13 @@ async function run(saved=readReset(),carried){
       cave.update(camera.position);
       updateWreckSites(camera.position,eyeSurface,collisionToggle.checked);
       probe?.mark('environment effects');
-      if(drawOcean&&eyeHeight>=-surfaceBand)ocean.updateWhitecaps(renderer,now,eyeX,eyeY,
+      if(running&&!document.hidden){
+        const entries=legacyEntries?legacyEntries(course.committee,opticalTime):race.get('impacts.events');
+        presentEntries(entries,opticalTime,underwaterMix(eyeHeight),wind,profile.spray);
+      }
+      if(drawOcean&&legacyEffects&&eyeHeight>=-surfaceBand-(profile.shafts?12:0))ocean.updateWhitecaps(renderer,eyeX,eyeY,
         model?.get('currentEast')??.2,model?.get('currentNorth')??.04);
-      if(drawOcean)caustics.update(opticalTime,!omitWake);
+      if(drawOcean&&legacyEffects)caustics.update(opticalTime,profile.detail>0);
       probe?.mark('foam and caustics');
       const storm=$('storm').checked;
       const cloudFog=clouds(ocean.U.cloudTravel.value,camera.position,storm,ocean.U);
@@ -6794,17 +6894,28 @@ async function run(saved=readReset(),carried){
         reflectionView=viewMode;
         reflectionBudget.pause();
       }
-      if(drawOcean&&!profile.skipCaptures&&eyeHeight>=0){
+      // At the split waterline the mirror near plane can pass behind the
+      // eye. Use sky radiance there and avoid another full scene traversal.
+      let modelicaReflectionScale=0,modelicaRefractionScale=0;
+      if(drawOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand&&(!gpuViewport||modelicaOcean)){
         let reason;
         if(reflectionCrowded!==denseFleet){
           reflectionCrowded=denseFleet;
           if(denseFleet&&reflectionBudget.level===0){reflectionBudget.reset(1);reason='crowded fleet';}
         }
         reason??=frame?.gapMs>0?reflectionBudget.sample(frame,running&&playbackRate===1):undefined;
-        const tier=waterReflectionTiers[reflectionBudget.level];
+        const tier=captureTier();
         if(reason)logResponsiveness({type:'water-reflections',tier:tier.label,reason});
-        if(tier.captures)ocean.capture(renderer,camera,submergedScenery,bottom.geometry,tier.compact,tier.refraction);
+        if(tier.captures){
+          if(modelicaOcean){
+            modelicaReflectionScale=profile.capture*(tier.compact?.75:1);
+            if(tier.refraction)modelicaRefractionScale=modelicaReflectionScale;
+          }else ocean.capture(renderer,camera,submergedScenery,bottom.geometry,tier.compact,tier.refraction);
+        }
       }else reflectionBudget.pause();
+      if(drawOcean&&modelicaOcean&&eyeHeight<=surfaceBand&&profile.refraction&&captureTier().refraction&&eyeHeight> -35){
+        modelicaRefractionScale=profile.capture*(captureTier().compact?.75:1);
+      }
       probe?.mark('water captures');
       rain.visible=storm && eyeHeight>=-surfaceBand;
       if(rain.visible)rain.material.uniforms.rainWind.value.set(...wind);
@@ -6819,9 +6930,12 @@ async function run(saved=readReset(),carried){
         camera,scene,music:musicRadio.spectrum,cabin:radio&&!radio.paused?placeRadio?.spectrum:undefined,
         open:hud.activePanel==='instruments'&&$('duckSensors').open,playing:running&&!starting&&!document.hidden});
       audio.hoistWater(motor?remote.lifts.local:null,remote.lifts.remote,ocean.sampleSurface,camera,wetSound,running&&!document.hidden);
+      const onboard=motor&&!animalId&&['motorCabin','motorHelm','motorCockpit'].includes(viewMode);
+      const pumping=onboard&&running&&!cruiserPowerLost&&bilgeOn;
+      audio.bilgeSound(pumping,viewMode==='motorCabin');
       audio.motorSound(motor??tender,engineBoats,camera,wetSound,running,shaftCommand,playbackRate);
       audio.droneSound(drone,npcTraffic?.droneAudio.length?[...remote.drones,...npcTraffic.droneAudio]:remote.drones,camera,wetSound,running&&!document.hidden);
-      audio.agibotSound(agibotPreview?.servoMotion,camera,wetSound,running&&!document.hidden);
+      audio.updateEntityAudio(camera,wetSound,running&&!document.hidden);
       audio.submarineSound(sub,camera,wetSound,running&&!document.hidden,remote.submarines);
       if(audio.enabled){
         const singer=eyeHeight<0&&running&&audio.audible?visitors.nearestHumpback(camera.position,70):undefined;
@@ -6833,8 +6947,6 @@ async function run(saved=readReset(),carried){
         }else audio.whaleSong(Infinity,0,0,false);
       }
       if(audio.audible){
-        const localHull=motor?.group??tender?.group??boat?.group;
-        if(running&&!document.hidden&&localHull?.visible)listenHullSlap(localHull,opticalTime,wetSound);
         const sailLuff=running&&cat&&s&&targetSelect.value==='boat'?model.get('sailLuff'):null;
         audio.update(model?.get('cupSpeed')??Math.hypot(...wind),storm,eyeHeight,
           sailLuff,s,t,playbackRate);
@@ -6845,23 +6957,44 @@ async function run(saved=readReset(),carried){
           if([ve,vn,currentEast,currentNorth].every(Number.isFinite))waterSpeed=Math.hypot(ve-currentEast,vn-currentNorth);
         }
         audio.water(running&&!document.hidden?ocean.sampleSurface:null,opticalTime,eyeX,eyeY,
-          ocean.U.tide.value,eyeHeight,!omitWake,waterSpeed,hullDistance,
-          sub?.active&&!subject&&!animalId?sub.mesh.position:ownHull?localHull?.position:undefined,cat);
+          ocean.U.tide.value,eyeHeight,true,waterSpeed,hullDistance,
+          sub?.active&&!subject&&!animalId?sub.mesh.position:ownHull?localHull?.position:undefined,cat,course.committee.position);
       }
       probe?.mark('audio updates');
-      const floodedCabin=motor&&view==='motorCabin'&&!animalId&&
-        motor.group.worldToLocal(cabinEye.copy(camera.position)).z<motor.cabinWaterLevel;
-      const waterFog=floodedCabin?cabinWaterFog:underwaterFog;
+      const waterFog=inCabin&&eyeHeight<0?cabinWaterFog:underwaterFog;
       probe?.mark('view state');
       const programsBefore=probe?renderer.info.programs?.length:undefined;
       const texturesBefore=probe?renderer.info.memory.textures:undefined;
-      if(drawOcean)drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
-        band:surfaceBand,physicalPort:subFpv?opticalPort:null});
-      if(face)face.visible=true;
-      probe?.mark('main scene render');
+      const surfaceOnly=drawOcean&&!modelicaRefractionScale&&eyeHeight>surfaceBand&&ocean.U.tide.value>=0;
+      const terrainDrawRange=surfaceOnly&&bottom.geometry.userData.reflectionRange;
+      const submergedVisible=submergedScenery.visible;
+      if(surfaceOnly)submergedScenery.visible=false;
+      if(terrainDrawRange)bottom.geometry.setDrawRange(terrainDrawRange.start,terrainDrawRange.count);
+      try{
+        if(drawOcean){
+          if(gpuViewport){
+            const environment={tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,sunLight:sun,seaState:$('seaState').valueAsNumber};
+            if(modelicaOcean)Object.assign(environment,{
+              eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
+              beacon:station?.beacon,rain:rain.visible?rain:undefined,breakers:profile.breakers,shafts:storm?0:profile.shafts,
+              clouds:{volume:ocean.U.vaporField.value,travel:ocean.U.cloudTravel.value,storm,detail:profile.detail},
+              reflectionScale:modelicaReflectionScale,refractionScale:modelicaRefractionScale,
+              lights:sub?.mesh.visible?piccardLamps:undefined,
+            });
+            sharedViewport.draw(scene,camera,environment);
+          }
+          else drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
+            band:surfaceBand,physicalPort:subFpv?opticalPort:null});
+        }
+        probe?.mark('main scene render');
+      }finally{
+        submergedScenery.visible=submergedVisible;
+        if(terrainDrawRange)bottom.geometry.setDrawRange(0,Infinity);
+        if(face)face.visible=true;
+      }
       if(probe&&drawOcean){
         const {calls,triangles}=renderer.info.render;
-        renderContext={camera:viewMode,eyeHeight,hullDistance,reflection:reflectionLabel(),
+        renderContext={camera:viewMode,eyeHeight,hullDistance,reflection:reflectionLabel(),disabledEffects,
           calls,triangles,newPrograms:(renderer.info.programs?.length??0)-(programsBefore??0),
           newTextures:renderer.info.memory.textures-texturesBefore};
         if(s){
@@ -6875,12 +7008,13 @@ async function run(saved=readReset(),carried){
         }
       }else previousSailSide=undefined;
       if(showNameplates)nameplates.draw(camera,drawOcean?nameplateEntries:[],now,innerWidth,innerHeight);
-      if(drawOcean&&coneToggle.checked)drawCameraCones(view);
-      if(drawOcean&&collisionToggle.checked){
-        drawCollisions();
+      const diagnosticRenderer=gpuViewport?sharedViewport.diagnosticRenderer:renderer;
+      if(drawOcean&&diagnosticRenderer&&coneToggle.checked)drawCameraCones(view,diagnosticRenderer);
+      if(drawOcean&&diagnosticRenderer&&collisionToggle.checked){
+        drawCollisions(diagnosticRenderer);
         probe?.mark('collision shapes');
       }
-      if(drawOcean&&inertiaToggle.checked)drawInertia();
+      if(drawOcean&&diagnosticRenderer&&inertiaToggle.checked)drawInertia(diagnosticRenderer);
       if(drawOcean&&physicsEnabled){
         const inspected=(agibotWalking?agibotPreview?.group:subject)??(sub?.active?sub.mesh:drone?.active?drone.group:
           animalId?visitors.cameraSubject(animalId):poweredHull?.group??boat?.group);
@@ -6959,7 +7093,7 @@ async function run(saved=readReset(),carried){
             body.probes={points,sections:points.length/6};
           }
           if(kind!=='microduck'&&waveGrids.checked){
-            const water=body.water={tide:previousSurface?.tide??ocean.U.tide.value,
+            const water=body.water={tide:ocean.U.tide.value,
               surfaceAt:(east,north)=>ocean.sampleSurface(east,north,true)};
             if(body.probes)water.pontoons=body.probes;
             if(swimmer){
@@ -6968,23 +7102,19 @@ async function run(saved=readReset(),carried){
             }
             if(waveLayer.value==='contours')water.swimmers=ocean.swimmerWater.inspections();
             if(previousSurface?.tile)water.wind={values:previousSurface.tile,length:64};
-            const wakeWindow={wakeWeight:periodicWakeWeight,focus:ocean.U.boat.value};
-            if(world&&lastHullHeight&&!omitWake){
-              const drift=ocean.U.spectrumDrift.value;
-              water.wake={values:lastHullHeight,length:world.get('waves.period'),east:drift.x,north:drift.y,...wakeWindow};
-            }else if(!world&&lastWaveFrame){
+            if(!world&&lastWaveFrame){
               const {height,wake,origin:[east,north],period:length}=lastWaveFrame;
               water.wind={values:height,subtract:wake,east,north,length,advected:true};
-              if(wake&&!omitWake)water.wake={values:wake,east,north,length,...wakeWindow};
             }
+            if(world?lastHullHeight:lastWaveFrame?.wake)water.wake=ocean.readWakeGrid();
             const localHull=sailing||inspected===poweredHull?.group;
             const showBowGrid=waveLayer.value==='near'||waveLayer.value==='all';
-            if(world&&localHull&&showBowGrid&&!omitWake&&ocean.U.bowAvailable.value){
+            if(world&&localHull&&showBowGrid&&ocean.U.bowAvailable.value){
               hullGridSamples??=new Float32Array(32*32);
               ocean.readBowGrid(hullGridSamples);
               const {x:east,y:north,z:heading}=ocean.U.boat.value;
               water.near={values:hullGridSamples,east,north,cos:Math.cos(heading),sin:Math.sin(heading),
-                length:ocean.U.bowLength.value,local:true,height:ocean.sampleSurface(east,north),
+                length:ocean.U.bowLength.value,local:true,height:0,baseAt:ocean.sampleSurface,
                 sources:world.get('bowSources')};
             }
           }
@@ -6996,7 +7126,12 @@ async function run(saved=readReset(),carried){
             body.stripWater=world.get('panelSea');
             body.stripPose=world.get('cruiserStripPose');
           }
-          inspector.draw(camera,body,{hulls:showHulls,rig:showRig,labels:physicsTextLabels.checked,names:physicsAllLabels.checked,water:waveGrids.checked,waveLayer:waveLayer.value},sailing?inspectionHull:null);
+          let sections=sailing?inspectionHull:null;
+          if(showHulls&&kind==='motorboat'&&inspected===poweredHull?.group){
+            const vertices=world.get('cruiserContactVertices')??world.get('contactHull');
+            if(vertices)sections={vertices,ring:vertices.length===96*3?8:7};
+          }
+          inspector.draw(camera,body,{hulls:showHulls,rig:showRig,labels:physicsTextLabels.checked,names:physicsAllLabels.checked,water:waveGrids.checked,waveLayer:waveLayer.value},sections);
         }else{
           inspector.reset();
           physicsCanvas.getContext('2d').clearRect(0,0,physicsCanvas.width,physicsCanvas.height);
@@ -7021,7 +7156,7 @@ async function run(saved=readReset(),carried){
         if(motor)motorDisplay.restore(motor.group);
       }
       if(!starting)updateRunStats(now,t);
-      if(frameTest)measureFrame(now,t);
+      if(frameTest)measureFrame(drawStartedAt,t);
       document.body.dataset.eyeDepth=camera.position.z.toFixed(2);
       const tenderSpeed=tender?world.get('engine')[1]:undefined;
       let brief=tenderSpeed===undefined?diverBrief:(knotsPerMetrePerSecond*tenderSpeed).toFixed(1)+' kn';
@@ -7139,7 +7274,7 @@ async function run(saved=readReset(),carried){
         // overlay or water renderer is missing frame slots. Wall credit still
         // limits submissions to realtime.
         const onlineRefill=speedSelect.disabled&&world.scheduledSteps===0;
-        const mobileRefill=mobile&&mode==='sailing'&&selector.value==='low';
+        const mobileRefill=mobile&&mode==='sailing';
         if(!(onlineRefill||mobileRefill)||acc+(now-physicsWall)*.001<(onlineRefill?.02:.04))return;
       }
       if(frameTest?.headroom&&!frameTest.duck)visitors.advanceHost(t,now);
@@ -7160,7 +7295,15 @@ function showStartupError(error){
   $('readout').textContent=error.message;
   if(!$('startupScreen').hidden){
     $('startupTitle').textContent='Unable to start simulator';
-    $('startupStatus').textContent=error.message;
+    const status=$('startupStatus');
+    status.textContent=error.message;
+    if(document.body.dataset.renderer?.endsWith('-error')){
+      const address=new URL(location.href),link=document.createElement('a');
+      address.searchParams.set('renderer','three');
+      link.href=address.href;
+      link.textContent='Open with Three.js';
+      status.append(' ',link);
+    }
     $('startupProgress').hidden=true;
     const retry=$('startupRetry');
     retry.hidden=false;

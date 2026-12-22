@@ -1,6 +1,7 @@
 within Rumoca.Tests;
 model All "Complete Modelica assertion suite"
   Tests.MarinePhysicsTests marinePhysics;
+  Tests.HullWindageTests hullWindage;
   Tests.SailVortexLatticeTests sailLattice;
   Tests.UnsteadyVortexLatticeTests unsteadyLattice;
   Tests.NeuralTests neural;
@@ -36,6 +37,7 @@ model All "Complete Modelica assertion suite"
   Tests.VerificationTests verification;
   Tests.PlanningTests planning;
   Tests.BezierTests bezier;
+  Tests.FFTTests fft;
   Tests.OptimizationTests optimization;
   Tests.GeodesyTests geodesy;
   Tests.GNSSTests gnss;

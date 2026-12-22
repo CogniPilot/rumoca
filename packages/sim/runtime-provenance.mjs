@@ -12,7 +12,12 @@ import {join, relative, sep} from 'node:path';
 // The digest of a library's Modelica source: every .mo file under its root,
 // in path order, each as its path from the root, a NUL, its bytes and a NUL.
 export async function librarySourceDigest(root) {
-  const files = (await readdir(root, {recursive: true, withFileTypes: true}))
+  const options = {recursive: true, withFileTypes: true};
+  const entries = await readdir(root, options);
+  const mounts = entries.filter(entry => entry.isSymbolicLink() &&
+    (entry.name === 'Worlds' || entry.name === 'Systems') && entry.parentPath.split(sep).at(-1) === 'Rumoca');
+  for (const mount of mounts) entries.push(...await readdir(join(mount.parentPath, mount.name), options));
+  const files = entries
     .filter(entry => entry.isFile() && entry.name.endsWith('.mo'))
     .map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
     .sort();

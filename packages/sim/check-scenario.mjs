@@ -18,10 +18,10 @@ const readSource = entry => {
   return readFile(join(library, entry.source), 'utf8');
 };
 
-// The world table names exactly the systems the pinned viewer presents in each world it presents.
+// Preview-only robots require a local runner and cannot be instantiated from a saved Scenario.
 for (const [id, world] of Object.entries(presented).filter(([, world]) => world.page === './')) {
   assert.deepEqual(Object.keys(world.systems).sort(),
-    Object.values(vehicleCatalog).filter(vehicle => vehicle.world === id).map(vehicle => vehicle.id).sort(),
+    Object.values(vehicleCatalog).filter(vehicle => vehicle.world === id && !vehicle.previewOnly).map(vehicle => vehicle.id).sort(),
     id + ' lists the systems the viewer presents in it');
 }
 

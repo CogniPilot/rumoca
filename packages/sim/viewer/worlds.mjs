@@ -35,7 +35,17 @@ export const worlds = Object.freeze({
     protocol: './worlds/city/protocol.mjs',
     systems: {
       defender: 'GroundVehicle.Defender110',
+      agibot: 'Humanoid.AgibotA3Ultra',
     },
+  },
+  'coastal-drive': {
+    model: 'CoastalDrive.World',
+    page: './coastal-drive/index.html',
+    manifest: './coastal-drive/pack.json',
+    name: 'Coastal Drive',
+    systems: {'defender-110': 'GroundVehicle.Defender110'},
+    labels: {'defender-110': 'Defender 110'},
+    solo: true,
   },
   basin: {
     model: 'Rumoca.Worlds.IihrWaveBasin.World',
@@ -64,7 +74,20 @@ function known(world, table) {
 
 // Whether a world has multiplayer rooms: every world that systems enter.
 export function worldRooms(world, table = worlds) {
-  return !table[known(world, table)].vessel;
+  const entry = table[known(world, table)];
+  return !entry.vessel && !entry.solo;
+}
+
+// Optional worlds are selectable once their separately staged pack is present.
+let coastalCatalog;
+export function stagedCoastalWorld() {
+  const id='coastal-drive', entry=worlds[id];
+  return coastalCatalog ??= fetch(new URL(entry.manifest,root),{signal:AbortSignal.timeout(3000)})
+    .then(response=>response.ok?response.json():null)
+    .then(pack=>pack?.schema===1&&pack.worlds?.some(world=>world.id===id)
+      && pack.entities?.some(entity=>Object.hasOwn(entry.systems,entity.id)&&entity.drives?.some(drive=>drive.world===id))
+      ? {id,...entry} : null)
+    .catch(()=>null);
 }
 
 function withRooms(world, table) {
@@ -105,7 +128,11 @@ export function launchAddress(world, system, spawnPoint, room, here = globalThis
   if (pageWorld(here, table) === world) return null;
   const address = new URL(entry.page, new URL('./', here));
   if (entry.vessel) return address.href;
-  address.searchParams.set('system', system);
+  if (entry.manifest) {
+    address.searchParams.set('world', world);
+    address.searchParams.set('entity', system);
+    for (const pack of new URL(here).searchParams.getAll('pack')) address.searchParams.append('pack',new URL(pack,here).href);
+  } else address.searchParams.set('system', system);
   if (spawnPoint) address.searchParams.set('spawn', spawnPoint);
   if (room) {
     address.searchParams.set('room', room.room);

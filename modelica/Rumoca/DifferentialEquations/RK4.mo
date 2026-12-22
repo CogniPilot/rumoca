@@ -56,13 +56,15 @@ public
     Real slopes[4, size(x, 1)];
   algorithm
     suggestedStep := h;
+    endDerivative := zeros(size(x,1));
+    endDerivativeAvailable := false;
     if not (h > 0 and t + h > t) then
       xNext := x;
       acceptedStep := 0;
       dense := zeros(size(x, 1), 4);
       return;
     end if;
-    slopes[1, :] := f(t, x);
+    slopes[1, :] := if reuseStartDerivative then startDerivative else f(t, x);
     slopes[2, :] := f(t + h / 2, x + (h / 2) * slopes[1, :]);
     slopes[3, :] := f(t + h / 2, x + (h / 2) * slopes[2, :]);
     slopes[4, :] := f(t + h, x + h * slopes[3, :]);

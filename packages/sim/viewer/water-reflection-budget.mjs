@@ -11,8 +11,9 @@ export class WaterReflectionBudget {
     this.reset(0);
   }
 
-  reset(level){
-    this.level=level;
+  reset(level,minimum=0){
+    this.minimum=minimum;
+    this.level=Math.max(minimum,level);
     this.pause();
   }
 
@@ -48,7 +49,7 @@ export class WaterReflectionBudget {
       this.steadyWindows=0;
       return 'frame deadlines';
     }
-    if(this.steadyWindows>=4&&this.level>0){
+    if(this.steadyWindows>=4&&this.level>this.minimum){
       this.level--;
       this.steadyWindows=0;
       return 'steady headroom';

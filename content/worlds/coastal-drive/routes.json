@@ -1,0 +1,25 @@
+{
+  "tileSize": 192,
+  "tileBounds": [-3, 2, -10, 1],
+  "routes": [
+    {
+      "name": "Coast Highway",
+      "points": [[0,-44,6],[0,-85,6],[-12,-160,7],[-35,-265,10],[-37,-408,11],[-23,-553,11],[18,-755,10],[73,-948,8],[76,-1125,7],[93,-1360,6],[120,-1604,6],[124,-1755,6]]
+    },
+    {
+      "name": "Pine Ridge",
+      "points": [[-34,-363,4],[-53,-427,4],[-112,-473,4],[-181,-491,4],[-215,-547,4],[-211,-667,4],[-167,-742,4],[-101,-774,4],[-35,-793,4],[34,-821,4]]
+    },
+    {
+      "name": "Beach Access",
+      "points": [[90,-1334,4],[100,-1376,4],[119,-1401,4],[131,-1424,4],[132,-1452,4]]
+    }
+  ],
+  "signs": [
+    {"x":9,"z":-100,"heading":0.13,"label":"COAST HIGHWAY","detail":"Pine Ridge  ·  South Beach"},
+    {"x":-19,"z":-321,"heading":0.04,"label":"PINE RIDGE","detail":"LEFT EXIT"},
+    {"x":28,"z":-732,"heading":-0.23,"label":"COAST HIGHWAY","detail":"South Beach"},
+    {"x":97,"z":-1283,"heading":-0.11,"label":"SOUTH BEACH","detail":"RIGHT EXIT"},
+    {"x":139,"z":-1433,"heading":0,"label":"BEACH ACCESS","detail":"Parking"}
+  ]
+}

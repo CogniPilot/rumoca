@@ -1,10 +1,10 @@
 import {createProfiledWorker} from './worker-profile.mjs';
 import {wreckApproach} from './red-sea-sites.mjs';
-import {oceanVehicles} from './vehicle-catalog.mjs';
+import {vehicleSpecs} from './vehicle-specs.mjs';
 import {cruiserBowLength} from './bow-grid.mjs';
 import {sailingStart,startGate,windBearing,windSpeed} from './sailing-start.mjs';
 // Views share one committed worker snapshot, so every mesh uses the same clock.
-import {boatFields} from './board/boat.mjs';
+import {boatFields} from './board/boat-observations.mjs';
 import {sailPanelFields} from './board/sail-battens.mjs';
 import {boatInertiaFields,cruiserInertiaFields,droneInertiaFields,subInertiaFields} from './inertia-view.mjs';
 import {hullInspectionFields,refinedHullInspectionFields,cruiserInspectionFields,battenInspectionFields} from './physics-view.mjs';
@@ -41,7 +41,7 @@ const rigInputs=['trafficRigCapsules','trafficRigVertices','trafficRigRates','sc
 const rigOutputs=group('boat','rigContactCapsules rigContactVertices rigContactRates');
 export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1,options={}){
  options.signal?.throwIfAborted();
- const vehicle=oceanVehicles.find(item=>item.runtime===mode),capabilities=vehicle?.capabilities;
+ const vehicle=vehicleSpecs.find(item=>item.world==='ocean'&&item.runtime===mode),capabilities=vehicle?.capabilities;
  const hasBoat=mode==='world'||vehicle?.category==='sailboat';
  const hasSub=mode==='world'||vehicle?.category==='submarine',hasFlight=mode==='world'||vehicle?.category==='aircraft';
  const powered=Boolean(capabilities?.engine),hasCabin=Boolean(capabilities?.sternLift),wake=capabilities?.wake;
@@ -126,20 +126,22 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    islandSolids:hasFlight?await options.islandSolids:undefined,
    breakingBows:mode==='world'||mode==='sailing'||Boolean(wake),singleBow:wake==='single'||wake==='planing',bowLength:hasCabin?cruiserBowLength:8,warmSolver:options.warmSolver,
    reportProgress:Boolean(options.onProgress),
-   optionalInputs:['courseBuoyCount','courseLayout','courseLength','courseRoute','courseFinish','useFleetCourse','fleetBuoys','fleetCommittee',...(hasSub?['peerCruisers','peerLiftStates','subFlood','subBallastTrim']:[]),...(hasCabin?['peerSubs']:[]),...(hasBoat&&mode!=='sloop'?['jibHalyardInput','vmgPenaltySide','collisionRank',...rigInputs]:[]),...(hasBoat?['sailVortexLattice','mainsheetCommand','jibSheetCommand','learnedSailing']:[]),...(capabilities?.anchor?['lowerAnchor']:[]),...(capabilities?.bilge?['bilgePump']:[]),...(hasCabin?['startEncounter','encounterTargets','wiperSwitch','droneLandingLoad','sternLiftGoal','sternLiftOccupied']:[]),...(hasFlight?['rotorWakeTraffic','droneTraffic','vesselDecks','autoLand','landingCue','landingRange','stationUp','droneStationHold']:[]),'animalJoints','animalTraffic','swimmerWater','animals','seaClockOffset','windAnchor','peerWake','idleCamera','imagingSonar','omitWake','subMode','subAttitudePilot','subHoist','subHoistUp','subHoistQuaternion','subHoistAngularVelocity'],
-   optionalOutputs:[...(hasBoat?[...group('boat','origin rigMoment activeVortexWakeRows activeSailAerodynamics foilLift jibWorkingSide sceneContact rigPeerContact rigSceneContact'),...rigOutputs]:[]),...(hasSub?group('sub','contactMoment wetTorque velocity yawRate'):[]),...(hasCabin?group('propulsion','propellerCenter rudderCenter propellerForce rudderForce shaftReaction'):[]),...(hasCabin?['sternLiftState','sternLiftPose','sternLiftBottomPose','sternLiftWrench','sternHoistCable','sternHoistSeated']:[]),'swellOmega','wind.gustEast','wind.gustNorth','waves.sourceStrips','bowSources','bowSpeed','bowFrame','sternFoamTrail',...inertiaOutputs,
+   optionalInputs:['courseBuoyCount','courseLayout','courseLength','courseRoute','courseFinish','useFleetCourse','fleetBuoys','fleetCommittee',...(hasSub?['peerCruisers','peerLiftStates','subFlood','subBallastTrim']:[]),...(hasCabin?['peerSubs','driveMode','autoTabs','tabCommand']:[]),...(hasBoat&&mode!=='sloop'?['jibHalyardInput','vmgPenaltySide','collisionRank',...rigInputs]:[]),...(hasBoat?['sailVortexLattice','mainsheetCommand','jibSheetCommand','learnedSailing']:[]),...(capabilities?.anchor?['lowerAnchor']:[]),...(capabilities?.bilge?['bilgePump']:[]),...(hasCabin?['startEncounter','encounterTargets','wiperSwitch','droneLandingLoad','sternLiftGoal','sternLiftOccupied']:[]),...(hasFlight?['rotorWakeTraffic','droneTraffic','vesselDecks','autoLand','landingCue','landingRange','stationUp','droneStationHold']:[]),'animalJoints','animalTraffic','swimmerWater','animals','seaClockOffset','windAnchor','peerWake','idleCamera','imagingSonar','omitWake','subMode','subAttitudePilot','subHoist','subHoistUp','subHoistQuaternion','subHoistAngularVelocity'],
+   optionalOutputs:[...(hasBoat?[...group('boat','origin rigMoment activeVortexWakeRows activeSailAerodynamics foilLift jibWorkingSide sceneContact rigPeerContact rigSceneContact'),...rigOutputs]:[]),...(hasSub?group('sub','contactMoment wetTorque velocity yawRate'):[]),...(hasCabin?group('propulsion','propellerCenter rudderCenter propellerForce rudderForce shaftReaction'):[]),...(hasCabin?['sternLiftState','sternLiftPose','sternLiftBottomPose','sternLiftWrench','sternHoistCable','sternHoistSeated']:[]),'shortWaves',hasCabin?'bowProfile':'boat.bowProfile','swellOmega','wind.gustEast','wind.gustNorth','waves.sourceStrips','bowSources','bowSpeed','bowFrame','sternFoamTrail',...inertiaOutputs,
      ...launchContactOutputs,...(mode==='whaler'?['boat.yawRate','boat.slip']:[]),...(powered?['contactHull','contactFaces','engineIdleTime','engineOffAfter','engineRunning',
        'propellerWetFraction','shaftRpmAhead','propulsorLoads','buoyancyLoads','inertiaState']:[]),
      ...(capabilities?.fuel?['fuelState']:[]),...(capabilities?.bilge?['bilgeState']:[]),
      ...(capabilities?.anchor?['anchorState','anchorHolding','anchor.horizontalSpeed','anchorGuide']:[]),
      ...(hasSub?['subFloodState','sub.batteryTelemetry','sub.tankLitres','sub.pilotPitchLimit',...group('sub.ocean','tide wind bearing tidalEast')]:[]),
-     'race.earlyStart','race.finishUtc','race.heatStart','race.startGateEnds','race.committeeMastTop','race.committeeMastX',
+     'race.dockState','race.impacts.events','race.flag.vertex','race.earlyStart','race.finishUtc','race.heatStart','race.startGateEnds','race.committeeMastTop','race.committeeMastX',
+     'race.render.id','race.render.meshId','race.render.pose','race.externalCourse',
+     ...(mode==='whaler'?['render.id','render.meshId','render.pose']:[]),
      'race.useFleetCourse','race.markVelocity','race.buoySpeed','race.activeBuoys','race.buoyEast','race.buoyNorth','race.courseLeg','race.finishGateEnds',
      ...(hasBoat&&mode!=='sloop'?['boat.ballastTrapezeReach','boat.travelerEase','boat.travelerTension','boat.travelerSag','boat.travelerMounts','boat.jibSheet','boat.jibSheetPins','boat.jibSheetLoads','boat.rightingSide','boat.mastStations','boat.mainGooseneck','boat.mainBlockPins','boat.mainBlockClearance','boat.blockStack','boat.mastBend','boat.forestayPath','boat.forestayTension','boat.jibHalyardTension','boat.mastRake','boat.mastRotation','boat.rigCollision',
        'boat.sheetPath','boat.forestayCordAnchor',...[...battenInspectionFields,...sailPanelFields.flat()].map(name=>'boat.'+name)]:[]),
      ...(hasBoat?[...hullInspectionOutputs,'boat.sailWind','boat.stationX','boat.beamHalf','boat.halfSpacing','boat.deckZ','boat.pontoonContactVertices','boat.pontoonContactFaces','boat.platformContactCorners']:[]),
      ...(hasBoat&&mode!=='sloop'?['hydroSurfaceProbes','sectionStamp',...refinedHullInspectionFields.map(name=>'boat.'+name)]:[]),
-     ...(hasCabin?[...cruiserInspectionFields,'driveGeometry','panelSea','cruiserContactVertices','cruiserContactFaces','cabinContactVertices','cabinContactFaces','encounterShark','structuralImpact','hullIntegrity','flooding','damagePanels','encounterHealth','boatDamage','wiperAngle','landingDeck','yawRate']:[]),...(hasFlight?[...flightNavigationOutputs,...flightWakeOutputs,...droneContactOutputs,'drone.rotorSpeed','drone.islandPad','drone.onCarrier','drone.landingState','drone.landingRange','drone.aircraft.bladeCount','drone.vesselDeckWrenches']:[])]});
+     ...(hasCabin?[...cruiserInspectionFields,'driveState','dynamicSupport','driveGeometry','panelSea','cruiserContactVertices','cruiserContactFaces','cabinContactVertices','cabinContactFaces','encounterShark','structuralImpact','hullIntegrity','flooding',...['encounter.deck','boat.encounter.deck'].flatMap(prefix=>group(prefix,'bowDepth deckDepth intoCabin')),'damagePanels','encounterHealth','boatDamage','wiperAngle','landingDeck','yawRate']:[]),...(hasFlight?[...flightNavigationOutputs,...flightWakeOutputs,...droneContactOutputs,'drone.rotorSpeed','drone.islandPad','drone.onCarrier','drone.landingState','drone.landingRange','drone.aircraft.bladeCount','drone.vesselDeckWrenches']:[])]});
  const layout=frame.layout,offsets=new Map(layout.inputs.map(i=>[i.name,i.offset]));
  const controls=new Float64Array(layout.inputs.reduce((n,i)=>n+i.count,0));
  function set(name,value){const i=offsets.get(name);if(i===undefined)throw Error('Unknown world control '+name);
@@ -149,6 +151,7 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
  if(offsets.has('idleCamera'))set('idleCamera',1);
  if(offsets.has('stationUp'))set('stationUp',5);
  if(offsets.has('subBallastTrim'))set('subBallastTrim',-1);
+ if(offsets.has('autoTabs'))set('autoTabs',1);
  if(offsets.has('sternLiftGoal'))set('sternLiftGoal',1);
  if(offsets.has('omitWake'))set('omitWake',omitWake);
  if(offsets.has('vmgPenaltySide'))set('vmgPenaltySide',1);
@@ -257,5 +260,6 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    const separateSonar=offsets.has('imagingSonar');
    if(separateSonar)set('imagingSonar',Number(showSonar));
    if(offsets.has('idleCamera'))set('idleCamera',acquireSurvey||(!separateSonar&&showSonar)?-1:1);
- },clearQueued:()=>{queued=0;},set,hasControl:name=>offsets.has(name),flight:hasFlight?flight:null,boat:hasBoat?view('boat',(n,v)=>set(n==='sailVortexLattice'||rigInputs.includes(n)?n:boatInputs[n],v)):null,race:view('race'),wind:view('wind'),get:n=>state.get(n),get time(){return time;}};
+ },clearQueued:()=>{queued=0;},set,hasControl:name=>offsets.has(name),flight:hasFlight?flight:null,boat:hasBoat?view('boat',(n,v)=>set(n==='sailVortexLattice'||rigInputs.includes(n)?n:boatInputs[n],v)):null,race:view('race'),wind:view('wind'),
+   get:name=>state.get(name),has:name=>state.has(name),get time(){return time;}};
 }

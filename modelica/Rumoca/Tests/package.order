@@ -48,6 +48,7 @@ EstimatorHardeningTests
 VerificationTests
 PlanningTests
 BezierTests
+FFTTests
 LogLinearTests
 PositionLoopStabilityTests
 ManualGuidanceTests
@@ -107,8 +108,13 @@ WorldContactTests
 CityWall
 CityCurbTurn
 BodyContactTests
+ParsingTests
+ActorAssetTests
+ActorMotionTests
 MeshContactTests
 MarinePhysicsTests
+HullWindageTests
+CruiserDownfloodingTests
 SailingTacticsTests
 SailVortexLatticeTests
 UnsteadyVortexLatticeTests

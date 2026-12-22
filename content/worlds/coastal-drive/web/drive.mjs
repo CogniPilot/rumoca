@@ -1,0 +1,175 @@
+import * as T from './vendor/three.module.mjs';
+import {GLTFLoader} from './vendor/gltf-loader.mjs';
+import {loadFmuIndex,openFmuSession} from './fmu-session.mjs';
+import {cityInteriors} from './city-interiors.mjs';
+import {cityTreeWind} from './city-tree-wind.mjs';
+import {streamTiles} from './world-tile-streaming.mjs';
+import {shoreEast,terrainHeight} from './terrain.mjs';
+import {coastalScenery,coastalVehicle,drawRoute} from './scenery.mjs';
+import {launchAssets} from './asset-pack-catalog.mjs';
+import {coastalGround} from './coastal-ground.mjs';
+
+const canvas=document.querySelector('#scene'),readout=document.querySelector('#drive-state');
+const renderer=new T.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.toneMapping=T.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.18;
+const camera=new T.PerspectiveCamera(56,1,.12,1500),scene=new T.Scene();
+scene.fog=new T.FogExp2(0xd8a6a7,.00165);
+const loader=new GLTFLoader();
+const world=new URL('.',import.meta.url);
+
+function dispose(root) {
+  const resources=new Set();
+  root.traverse(node=>{
+    if(!node.isMesh)return;
+    resources.add(node.geometry);
+    for(const material of [node.material,node.customDepthMaterial].filter(Boolean)) {
+      resources.add(material);
+      for(const value of Object.values(material))if(value?.isTexture)resources.add(value);
+      if(material.uniforms?.roomMap?.value)resources.add(material.uniforms.roomMap.value);
+    }
+  });
+  root.removeFromParent();
+  for(const item of resources)item.dispose();
+}
+
+async function fetchScene(file,signal) {
+  const address=new URL(file,world);
+  const response=await fetch(address,{signal});
+  if(!response.ok)throw Error('Scene asset unavailable: '+file);
+  const {scene:object}=await loader.parseAsync(await response.arrayBuffer(),new URL('.',address).href);
+  if(signal?.aborted){dispose(object);throw signal.reason;}
+  return object;
+}
+
+async function fetchJSON(url) {
+  const result=await fetch(url);
+  if(!result.ok)throw Error('Missing coastal preview asset: '+url.pathname);
+  return result.json();
+}
+
+function controls() {
+  const pressed=new Set(),valid=['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight','KeyR',
+    'ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  let reverse=false;
+  addEventListener('keydown',event=>{
+    if(!valid.includes(event.code))return;
+    event.preventDefault();
+    if(event.code==='KeyR'&&!event.repeat)reverse=!reverse;
+    pressed.add(event.code);
+  });
+  addEventListener('keyup',event=>pressed.delete(event.code));
+  addEventListener('blur',()=>pressed.clear());
+  const on=(a,b)=>Number(pressed.has(a)||pressed.has(b));
+  return values=>{
+    values[0]=on('KeyW','ArrowUp');
+    values[1]=on('KeyS','ArrowDown');
+    values[2]=on('KeyD','ArrowRight')-on('KeyA','ArrowLeft');
+    values[3]=on('ShiftLeft','ShiftRight');
+    values[4]=Number(reverse);
+  };
+}
+
+const coords=(name,n)=>Array.from({length:n},(_,i)=>name+'['+(i+1)+']');
+const wheelCoords=Array.from({length:4},(_,i)=>[1,2,3].map(j=>'wheelsENU['+(i+1)+','+j+']')).flat();
+
+async function start() {
+  const assets=await launchAssets(location.href,new URL('pack.json',world).href,fetchJSON,{world:'coastal-drive',entity:'defender-110'});
+  const base=new URL('.',assets.runtime);
+  const [map,description,roads]=await Promise.all([
+    fetchJSON(assets.map),fetchJSON(assets.runtime),fetchScene(assets.roads)
+  ]);
+  const index=await loadFmuIndex(new URL(description.index,base),description.sha256);
+  if(index.modelName!==assets.model)throw Error('The entity runtime does not match its asset pack');
+  const sim=await openFmuSession({index,base,instanceName:'coastal-drive'});
+  const inputs=new Float64Array(5),input=sim.bind_inputs('["drive","brake","steering","boost","reverseRequest"]');
+  const output=sim.bind_outputs(JSON.stringify([...coords('chassisENU',3),...coords('attitude',3),'speed',
+    ...wheelCoords,...coords('wheelSteer',2),...coords('wheelSpin',4)]));
+  const steer=controls(),vehicle=coastalVehicle(scene);
+  scene.add(roads);
+  const surf=coastalScenery(scene,map);
+  let wind;
+  const tiles=streamTiles(map.tiles,{
+    async load(tile,level,signal) {
+      const terrain=await fetchScene(new URL(tile[level],assets.map),signal);
+      try {
+        terrain.traverse(node=>{
+          if(node.isMesh&&node.material.name==='Coastal ground')coastalGround(node.material,map.layout);
+        });
+        if(tile.detail&&level==='near'){
+          const downtown=await fetchScene(new URL(tile.detail,assets.map),signal);
+          cityInteriors(downtown);
+          wind=cityTreeWind(downtown);
+          terrain.add(downtown);
+        }
+        return terrain;
+      }catch(error){dispose(terrain);throw error;}
+    },
+    mount:payload=>scene.add(payload),
+    release:dispose
+  });
+  function resize(){
+    renderer.setSize(innerWidth,innerHeight,false);
+    camera.aspect=innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  resize();
+  addEventListener('resize',resize);
+  addEventListener('pagehide',()=>{renderer.setAnimationLoop(null);tiles.close();surf.dispose();sim.free();renderer.dispose();},{once:true});
+  document.querySelector('#reset').onclick=()=>location.reload();
+  const nav=drawRoute(document.querySelector('#map'),map.paths);
+  const forward=new T.Vector3(),eye=new T.Vector3(),look=new T.Vector3();
+  let previous=performance.now(),accumulator=0,ticks=0,lastStatus='';
+  const beach=document.querySelector('#beach-view');
+  const beachNorth=1432,beachEast=shoreEast(map.layout,beachNorth);
+  let viewingSurf=new URL(location.href).searchParams.get('view')==='beach';
+  function showMode(){
+    beach.textContent=viewingSurf?'Return to the drive':'View the surf';
+    beach.setAttribute('aria-pressed',String(viewingSurf));
+    ticks=0;
+  }
+  beach.onclick=()=>{viewingSurf=!viewingSurf;showMode();};
+  showMode();
+  const step=.02;
+  renderer.setAnimationLoop(now=>{
+    if(ticks===0||ticks%6===0) {
+      const [east,north,,heading,,,speed]=sim.read_bound(output);
+      const ahead=Math.min(240,Math.max(70,Math.abs(speed)*5));
+      if(viewingSurf)tiles.update(beachEast,-beachNorth,beachEast+45,-beachNorth-60);
+      else tiles.update(east,-north,east+Math.sin(heading)*ahead,-north-Math.cos(heading)*ahead);
+    }
+    const ready=tiles.stats().near>0,dt=Math.min(.075,(now-previous)/1000);
+    previous=now;
+    if(ready&&!viewingSurf)accumulator+=dt;
+    while(accumulator>=step){steer(inputs);sim.write_bound(input,inputs);sim.step(step);accumulator-=step;}
+    const values=sim.read_bound(output);
+    const [east,north,height,heading,,,speed]=values;
+    vehicle.update(values);
+    forward.set(Math.sin(heading),0,-Math.cos(heading));
+    eye.copy(vehicle.body.position).addScaledVector(forward,-10-Math.min(7,Math.abs(speed)*.22));
+    eye.y=Math.max(height+4.8,terrainHeight(map.layout,eye.x,-eye.z)+2);
+    camera.position.lerp(eye,ticks===0?1:Math.min(1,dt*7));
+    look.copy(vehicle.body.position).addScaledVector(forward,12);
+    look.y+=1.25;
+    if(viewingSurf){
+      eye.set(beachEast-1,map.layout.seaLevel+2.95,-beachNorth+9);
+      look.set(beachEast+28,map.layout.seaLevel+.08,-beachNorth-35);
+      camera.position.copy(eye);
+    }
+    camera.lookAt(look);
+    surf.update(camera,now/1000);
+    wind?.(now/1000);
+    renderer.render(scene,camera);
+    if(ticks%10===0){
+      nav(east,-north,heading);
+      const place=north<85?'Downtown':east<-75?'Pine Ridge':north<740?'Coast Highway':'South Beach';
+      const {near,far,loading}=tiles.stats();
+      const status=viewingSurf?'South Beach':ready?place+' · '+Math.round(Math.abs(speed)*3.6)+' km/h · '+near+'/'+far+' tiles'+(loading?' · Loading…':'')
+        :'Loading downtown…';
+      if(status!==lastStatus){readout.textContent=status;lastStatus=status;}
+    }
+    ticks++;
+  });
+}
+start().catch(error=>{readout.textContent=error.message;console.error(error);});

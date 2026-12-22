@@ -1,3 +1,4 @@
+// Modified by Rumoca to add an offshore approach to the island jetty.
 import {wreckApproach,wreckSites} from './red-sea-sites.mjs';
 import {abyssSite,diverWreckStart} from './harbor-sites.mjs';
 import {sailingStart,startGate,windBearing} from './sailing-start.mjs';
@@ -10,7 +11,9 @@ export const islandPad={x:36,y:34,...landingPadSize,roof:{width:1.85,length:1.45
 export const islandWalk={id:'island-walk',label:'Island boardwalk',x:36,y:36.9};
 
 export function fixedSpawnPoints(vehicle){
-  if(vehicle==='microduck'||vehicle==='agibot')return [islandWalk];
+  if(vehicle==='microduck')return [islandWalk];
+  if(vehicle==='agibot')return [{...islandWalk,agibot:true},
+    {id:'island-ramp',label:'Island boardwalk ramp',agibot:true,x:40,y:35.5}];
   if(vehicle==='drone'){
     const offset=startGate.lineLength/2;
     return [{id:'default',label:'Harbor hover'},
@@ -35,8 +38,8 @@ export function fixedSpawnPoints(vehicle){
     }),{id:'abyss',label:'Abyss',x,y,z,yaw},
       {id:'reef',label:'Island reef',...(vehicle==='diver'
         // Swim along the southern reef edge, with colonies on the left and open water ahead.
-        ?{x:17,y:22.4,z:-4.5,yaw:-8*Math.PI/180}
-        :{x:17.1,y:24.8,z:-5.9,yaw:Math.atan2(2.2,2.6)})}];
+        ?{x:17,y:21,z:-2.5,yaw:-8*Math.PI/180}
+        :{x:16,y:18,z:-3.7,yaw:Math.atan2(2.2,2.6)})}];
     if(vehicle==='sub')return dives.map(p=>({...p,sub:true}));
     return [{id:'default',label:'Wreck dive',...diverWreckStart,diver:true},
       ...dives.map(p=>({...p,diver:true})),{id:'beach',label:'Island beach',x:22.5,y:40,diver:true}];
@@ -44,6 +47,7 @@ export function fixedSpawnPoints(vehicle){
   if(['hobie','sloop','motorboat','whaler'].includes(vehicle)){
     const {launchEast:x,launchNorth:y}=['motorboat','whaler'].includes(vehicle)?{launchEast:3,launchNorth:-15}:sailingStart(vehicle==='hobie');
     return [{id:'launch',label:'Harbor launch',x,y,surface:true},
+      ...(['motorboat','whaler'].includes(vehicle)?[{id:'jetty',label:'South beach approach',x:29,y:5,yaw:1.23,surface:true}]:[]),
       {id:'offshore',label:'Open water',x:-182,y:105,surface:true}];
   }
   return [{id:'default',label:'Usual start'}];
@@ -53,6 +57,6 @@ export function entryPose(point){
   if(point?.drone)return {droneStart:point.id};
   if(point?.diver)return {diverSpawn:Number.isFinite(point.z)?[point.x,point.y,point.z,point.yaw??0]:[point.x,point.y]};
   if(point?.sub)return {subStart:{position:[point.x,point.y,point.z],velocity:[point.ve??0,point.vn??0,point.vu??0],heading:point.yaw??0}};
-  if(point?.surface)return {spawn:{launchEast:point.x,launchNorth:point.y}};
+  if(point?.surface)return {spawn:{launchEast:point.x,launchNorth:point.y,...(point.yaw===undefined?{}:{launchHeading:point.yaw})}};
   return {};
 }

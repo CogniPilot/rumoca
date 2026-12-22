@@ -1,3 +1,4 @@
+// Modified by Rumoca for island contact triangles.
 import {caveSurface} from './abyss-cave.mjs';
 import {wreckSites} from './red-sea-sites.mjs';
 import {collisionSurface} from './wreck-contact.mjs';
@@ -63,21 +64,22 @@ export function fishObstacles(floor,bed,signal){
       const origin=[site.east,site.north,z],lo=origin.map((v,k)=>box[k]-v),hi=origin.map((v,k)=>box[k+3]-v);
       mesh.overlapping(lo,hi,f=>visit([f.a,f.b,f.c].map(p=>p.map((v,k)=>v+origin[k]))));
     }
-    function grid(x0,y0,dx,dy,height,xmin=-Infinity,xmax=Infinity,ymin=-Infinity,ymax=Infinity){
+    function grid(x0,y0,dx,dy,height,xmin=-Infinity,xmax=Infinity,ymin=-Infinity,ymax=Infinity,island=false){
       const i0=Math.max(xmin,Math.floor((box[0]-x0)/dx)),i1=Math.min(xmax,Math.floor((box[3]-x0)/dx));
       const j0=Math.max(ymin,Math.floor((box[1]-y0)/dy)),j1=Math.min(ymax,Math.floor((box[4]-y0)/dy));
       for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){
         const x=x0+i*dx,y=y0+j*dy;
         const a=[x,y,height(x,y)],b=[x+dx,y,height(x+dx,y)],c=[x,y+dy,height(x,y+dy)],d=[x+dx,y+dy,height(x+dx,y+dy)];
         if(box[2]>Math.max(a[2],b[2],c[2],d[2])+.002)continue;
-        visit([a,b,d],undefined,true);visit([a,d,c],undefined,true);
+        if(island){visit([a,b,c],undefined,true);visit([c,b,d],undefined,true);}
+        else{visit([a,b,d],undefined,true);visit([a,d,c],undefined,true);}
       }
     }
     grid(bed.min??0,bed.min??0,bed.step??2,bed.step??2,(x,y)=>bed.height(x,y));
     const shelf=bed.shelf;
     if(shelf){
       const [x,y]=shelf.center,dx=shelf.width/shelf.columns,dy=shelf.height/shelf.rows;
-      grid(x-shelf.width/2,y-shelf.height/2,dx,dy,(east,north)=>shelf.vertex(east-x,north-y),0,shelf.columns-1,0,shelf.rows-1);
+      grid(x-shelf.width/2,y-shelf.height/2,dx,dy,(east,north)=>shelf.vertex(east-x,north-y),0,shelf.columns-1,0,shelf.rows-1,true);
     }
     reef?.triangles?.(box,visit);
   };

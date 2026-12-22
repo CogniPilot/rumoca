@@ -1,19 +1,13 @@
+import {deckReflection} from './marine-finishes.mjs';
+import {compartmentWater} from './compartment-water.mjs';
 import {boatAnchorView} from './boat-anchor.mjs';
 import {liftMechanism,liftX,hingeY,davitReach,tipZ,bridleHeight} from './stern-lift.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {sonarMount} from './cruiser-sonar-view.mjs';
 import {loadVehicleShell,vehicleShell} from './vehicle-assets.mjs';
 
-const cruiserWindshield='cabin-cruiser-windshield',cruiserCockpit='sea-ray-sundancer-320-cockpit';
-let windshieldReady=false,cockpitReady=false;
-export async function preloadCruiserWindshield(){
-  const results=await Promise.allSettled([
-    Promise.resolve(loadVehicleShell(cruiserWindshield)).then(()=>{windshieldReady=true;}),
-    Promise.resolve(loadVehicleShell(cruiserCockpit)).then(()=>{cockpitReady=true;}),
-  ]);
-  const failures=results.filter(result=>result.status==='rejected').map(result=>result.reason);
-  if(failures.length)throw new AggregateError(failures,'Sea Ray Sundancer 320 asset load');
-}
+const cruiserModel='sundancer-320';
+export function preloadSundancer(){return loadVehicleShell(cruiserModel);}
 
 // Shore.cruiserVertices uses these same hull dimensions and 21° bottom face.
 // Body frame is bow +X, port +Y, up +Z.
@@ -65,10 +59,9 @@ export const hullGlowLobes=[-1,1].flatMap(side=>[
   {center:[-.70,side*.99,-.95],radius:[1.55,1.29,.96],weight:.34},
   {center:[2.00,side*.79,-.76],radius:[1.46,1.16,.82],weight:.27}
 ]);
-export const searchlightHeight=2.74;
 // Opaque surfaces that block the searchlight. Each has z=base+slope*x.
 const deckPanels=[
-  [2.22,0,-1.43,.91,1.06,.92],[2.51,-.728,1.19,1.83,.85,.65],
+  [2.22,0,-2.01,1.19,1.22,1.06],[2.43,-.44,1.79,2.9,1.07,.78],
   [.953,.079,1.18,2.85,1.52,1.19],[1.003,.064,2.85,4.30,1.19,.75],
   [.99,.065,4.30,5.48,.75,.01],[.54,0,-3.70,1.18,1.06,1.12],[.203,0,-4.53,-3.57,1.04,1.24]
 ];
@@ -85,7 +78,6 @@ function deckHit(origin,d,range){
   return distance;
 }
 const glslFloat=n=>Number.isInteger(n)?n.toFixed(1):String(n);
-const cabinPorts={stations:[1.64,2.15],height:.69,radiusX:.157,radiusZ:.118};
 // Use an inset of the same stations as the render hull to exclude the
 // exterior water surface from the sealed hull and recessed cockpit.
 export const cruiserHullGLSL=`
@@ -120,13 +112,32 @@ export const cruiserHullGLSL=`
    if(t<.65)return mix(.85,.972,(t-.23)/.42);
    return mix(.972,1.,(t-.65)/.35);
  }
- bool cruiserWaterExcluded(vec3 world){
-   for(int i=0;i<5;i++){
-     if(i>=cruiserCount)break;
+ // Intersect the view ray with the platform in the moving hull frame.
+ // A shallow wash should still show the opaque deck beneath the surface.
+ float platformWash(vec3 p,vec3 eye,inout float bendLimit){
+   if(eye.z<=.02)return 1.;
+   float path=(p.z-.205)/eye.z;
+   if(path<0.||path>.72)return 1.;
+   vec2 hit=p.xy-path*eye.xy;
+   vec2 edge=abs(hit+vec2(4.14,0.))-vec2(.47,1.27);
+   float margin=.16-length(max(edge,0.))-min(max(edge.x,edge.y),0.);
+   // Limit refraction across the silhouette. The adjacent depth
+   // texel may contain open water many metres below the platform.
+   float nearEdge=(1.-smoothstep(.06,.31,abs(margin)))*(1.-smoothstep(.42,.72,path));
+   bendLimit=min(bendLimit,1.-nearEdge);
+   float cover=smoothstep(-.012,.045,margin);
+   return mix(1.,.08+.92*smoothstep(.01,.72,path),cover);
+ }
+ bool cruiserWaterExcluded(vec3 world,vec3 eye,inout float opacity,inout float bendLimit){
+   for(int i=0;i<cruiserCount;++i){
      vec4 pose=cruiserPose[i];
      vec2 d=world.xy-pose.xy;
      if(dot(d,d)>34.)continue;
      vec3 p=cruiserLocal(world,pose,cruiserTilt[i]);
+     if(p.x< -2.8&&p.z>.205&&p.z<.925&&abs(p.y)<2.2){
+       vec3 view=cruiserLocal(eye,vec4(0.,0.,0.,pose.w),cruiserTilt[i]);
+       opacity=min(opacity,platformWash(p,view,bendLimit));
+     }
      if(p.x < ${sternX} || p.x > ${bowX} || abs(p.y)>1.62 || p.z < -.77 || p.z > 1.36)continue;
      float station=p.x;
      if(p.x>1.5){
@@ -207,7 +218,7 @@ function cruiserDrive(T,group,geometry,collectPart,addBatch){
   const rubber=new T.MeshStandardMaterial({color:0x252727,roughness:.78});
   const steel=new T.MeshStandardMaterial({color:0x9ea8aa,metalness:.65,roughness:.29});
   const propellerMetal=new T.MeshStandardMaterial({color:0xb1b7ba,metalness:.77,roughness:.31,side:T.DoubleSide});
-  const propellers=[],drives=[],firstFixture=group.children.length;
+  const propellers=[],drives=[],tabs=[],firstFixture=group.children.length;
   const v3=(x,y,z)=>new T.Vector3(x,y,z);
   function mesh(parent,geometry,material,position){
     const item=new T.Mesh(geometry,material);
@@ -244,6 +255,10 @@ function cruiserDrive(T,group,geometry,collectPart,addBatch){
       const fastener=mesh(group,new T.CylinderGeometry(.016,.016,.021,6),steel,[transom-.068,y+dy,z]);
       fastener.rotation.z=Math.PI/2;
     }
+    const hinge=new T.Group();
+    hinge.name=name+' trim tab';hinge.position.set(transom,.97*side,-.12);
+    hinge.rotation.x=side*T.MathUtils.degToRad(21);group.add(hinge);tabs.push(hinge);
+    mesh(hinge,new T.BoxGeometry(.28,.375,.012),steel,[-.14,0,0]);
     const drive=new T.Group();drive.name=name+' sterndrive';drive.position.set(transom,y,shaftZ);
     drive.userData.physicsJoint={axis:[0,0,1],label:name+' sterndrive steering axis'};
     group.add(drive);drives.push(drive);
@@ -274,7 +289,7 @@ function cruiserDrive(T,group,geometry,collectPart,addBatch){
       rotor.scale.setScalar(index?.91:1);
       if(index)rotor.rotation.x=Math.PI/3;
       rotor.userData.physicsJoint={axis:[1,0,0],label:rotor.name};
-      disk.add(rotor);propellers.push({rotor,direction});
+      disk.add(rotor);propellers.push({rotor,direction,index:side===1?0:1});
       const hub=mesh(rotor,hubGeometry,propellerMetal);hub.rotation.z=-Math.PI/2;
       for(let i=0;i<3;i++){
         mesh(rotor,bladeGeometries[index],propellerMetal).rotation.x=2*Math.PI*i/3;
@@ -297,7 +312,7 @@ function cruiserDrive(T,group,geometry,collectPart,addBatch){
   for(const drive of drives)batchFixtures(drive,drive.children);
   for(const {rotor} of propellers)batchFixtures(rotor,rotor.children);
   for(const geometry of discarded)geometry.dispose();
-  return {propellers,drives};
+  return {propellers,drives,tabs};
 }
 
 function portHoist(T,hull,{fittings,collectPart,addBatch,metal,steel}){
@@ -416,7 +431,7 @@ function portHoist(T,hull,{fittings,collectPart,addBatch,metal,steel}){
   setLift(1);return setLift;
 }
 
-export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
+export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry,interior=vehicleShell(cruiserModel)){
   // Keep local light counts fixed so toggle changes are uniform updates.
   // Remote cruisers add lights only when they actually illuminate the scene.
   const fixedLightCount=Boolean(sonarCanvas);
@@ -426,37 +441,92 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     fixture.intensity=on?fixture.userData.ratedIntensity:0;
   }
   const group=new T.Group();group.name='Sea Ray Sundancer 320';group.rotation.order='ZYX';
-  const ivory=0xe7e9df,white=0xf4f4eb,wood=0x966943,plank=0xae865d,trim=0x253b40,
-    steel=0xb8c9c8,brass=0xb29255,upholstery=0xdfddca;
+  const trim=0x253b40,steel=0xb8c9c8;
   const solid=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.62}),
-    metal=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.33,metalness:.35}),
-    glass=new T.MeshPhongMaterial({color:0x6e9da2,transparent:true,opacity:.32,specular:0xccdfe4,
-      shininess:85,side:T.DoubleSide,depthWrite:false});
+    metal=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.33,metalness:.35});
+  let sky;
+  deckReflection(metal,()=>sky);deckReflection(solid,()=>sky);
+  function reflectGlass(glazing,hullWindow){
+    glazing.customProgramCacheKey=()=>sky?(hullWindow?'cruiser-acrylic':'cruiser-glass-sky'):'cruiser-glass';
+    glazing.onBeforeCompile=shader=>{
+      if(!sky)return;
+      shader.uniforms.windowSky=sky;
+      shader.fragmentShader='uniform sampler2D windowSky;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+        vec3 eye=normalize(vViewPosition);
+        vec3 r=inverseTransformDirection(reflect(-eye,normal),viewMatrix);
+        float edge=pow(1.-abs(dot(eye,normal)),4.);
+        vec2 uvSky=vec2(.5+atan(r.y,r.x)/6.2831853,(asin(clamp(r.z,0.,1.))+.09)/1.66079633);
+        vec3 reflected=textureLod(windowSky,uvSky,1.5).rgb*mix(vec3(.10,.28,.32),vec3(1.),smoothstep(-.06,.09,r.z));
+        outgoingLight=mix(outgoingLight,reflected,${hullWindow?'(.09+.73*edge)':'.36+.60*edge'});
+        ${hullWindow?'if(!gl_FrontFacing)diffuseColor.a*=.30;':''}
+        diffuseColor.a+=.47*edge;
+        #include <opaque_fragment>`);
+    };
+  }
+  // Use warm reflected light under the valances instead of exposing the
+  // cabin metalwork directly to the open sea reflection.
+  function cabinReflection(finish){
+    finish.customProgramCacheKey=()=>'sundancer-interior';
+    finish.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 room;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n room=vec3(position.x,-position.z,position.y);');
+      shader.fragmentShader='varying vec3 room;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+        float wall=min(3.55-room.x,.822-abs(room.y));
+        float strip=exp(-abs(room.z-.34)*16.)*smoothstep(.22,.53,abs(room.y)+max(0.,room.x-2.96));
+        float lightWell=exp(-12.*abs(room.z-.685))*smoothstep(.34,.68,abs(room.y));
+        float toe=smoothstep(.225,.39,room.z);
+        float facing=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+        float sheen=.09+.43*pow(abs(sin(8.*facing)),3.);
+        vec3 tint=vec3(1.,.89,.78);
+        vec3 bounce=diffuseColor.rgb*(.295+.14*toe+.25*lightWell+.24*smoothstep(.0,.4,wall));
+        vec3 trim=vec3(.028,.022,.016)*strip;
+        outgoingLight+=tint*(bounce*(1.-metalnessFactor)+metalnessFactor*sheen)+trim;
+        #include <opaque_fragment>`);
+    };
+  }
+  function setSkyReflection(uniform){sky=uniform;}
   const panelCentres=[-2.56,-.25,2.10,-2.56,-.25,2.10];
   const damage=panelCentres.map(x=>({
     condition:{value:100},radius:{value:0},centre:{value:new T.Vector2(x,-.30)},
   }));
-  const panelMaterials=damage.map(({condition,radius,centre},index)=>{
-    const material=solid.clone();
+  function hullFinish({condition,radius,centre},index,source){
+    const material=new T.MeshPhysicalMaterial({vertexColors:true,side:T.DoubleSide,
+      roughness:.34,clearcoat:.64,clearcoatRoughness:.22});
     material.name='Hull panel '+(index+1);
+    if(source){
+      material.map=source.map;
+      material.normalMap=source.normalMap;
+      material.roughnessMap=source.roughnessMap;
+    }
     material.onBeforeCompile=shader=>{
+      if(sky){
+        shader.uniforms.gelcoatSky=sky;
+        shader.fragmentShader='uniform sampler2D gelcoatSky;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+          // Sample the same sky as the sea. Downward reflections pick up
+          // blue-green water light, attenuated by surface wear.
+          vec3 viewRay=normalize(vViewPosition);
+          vec3 reflectionDir=inverseTransformDirection(reflect(-viewRay,normal),viewMatrix);
+          float grazing=pow(1.-clamp(dot(viewRay,normal),0.,1.),5.);
+          vec2 skyUV=vec2(atan(reflectionDir.y,reflectionDir.x)/6.2831853+.5,
+            (asin(clamp(reflectionDir.z,0.,1.))+.09)/1.66079633);
+          vec3 skyLight=textureLod(gelcoatSky,skyUV,4.).rgb;
+          vec3 seaLight=skyLight*vec3(.085,.21,.28);
+          vec3 environment=mix(seaLight,skyLight,smoothstep(-.33,.18,reflectionDir.z));
+          outgoingLight+=environment*(.055+.50*grazing)*(1.-roughFibreglass);
+          #include <opaque_fragment>`);
+      }
       shader.uniforms.panelCondition=condition;
       shader.uniforms.holeRadius=radius;
       shader.uniforms.holeCentre=centre;
       shader.uniforms.fractureSeed={value:5.23+index*13.61};
       shader.vertexShader='varying vec3 hullPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n hullPoint=position;');
+        '#include <begin_vertex>\n hullPoint='+(source?'vec3(position.x,-position.z,position.y)':'position')+';');
       shader.fragmentShader=`varying vec3 hullPoint;
         uniform float panelCondition,holeRadius,fractureSeed;
         uniform vec2 holeCentre;
         float hashFracture(float x){return fract(sin(x*43.853)*2517.31);}
       `+shader.fragmentShader.replace('#include <color_fragment>',`
           #include <color_fragment>
-          vec2 portSize=vec2(${cabinPorts.radiusX},${cabinPorts.radiusZ});
-          vec2 portA=(hullPoint.xz-vec2(${cabinPorts.stations[0]},${cabinPorts.height}))/portSize;
-          vec2 portB=(hullPoint.xz-vec2(${cabinPorts.stations[1]},${cabinPorts.height}))/portSize;
-          if(abs(hullPoint.y)>.54&&min(dot(portA,portA),dot(portB,portB))<1.)discard;
-
           float wear=clamp(1.-panelCondition/100.,0.,1.);
           float roughFibreglass=0.;
           diffuseColor.rgb*=mix(vec3(1.),vec3(.75,.69,.57),wear*.42);
@@ -508,9 +578,9 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
           '#include <roughnessmap_fragment>\n roughnessFactor=mix(roughnessFactor,.96,roughFibreglass);');
     };
     return material;
-  });
-  // Hull, pilothouse and fittings are fixed relative to one another. Bake them
-  // by surface finish so a distant peer's grab rails take a single draw call.
+  }
+  const panelMaterials=damage.map((state,index)=>hullFinish(state,index));
+  // Dynamic fixtures share their finish and hull damage state.
   const batches=new Map(),v3=(x,y,z)=>new T.Vector3(x,y,z);
   function collectPart(geometry,color,matrix,material,collection){
     geometry.applyMatrix4(matrix);
@@ -561,36 +631,40 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     return {part,box,rod};
   }
   const {part,box,rod}=fittings();
-  const interior=cockpitReady?vehicleShell(cruiserCockpit):null;
-  if(interior){
-    interior.name='Sundancer 320 cockpit';
-    interior.traverse(showInLowWaterCapture);
-    group.add(interior);
-  }
+  // The shell cache owns the geometry and maps. Reflection uniforms and
+  // damage vary per vessel, so only the material instances are local.
+  const finishes=new Map();
+  const node=name=>interior.getObjectByName(name);
+  interior.name='Sundancer 320';
+  interior.traverse(mesh=>{
+    showInLowWaterCapture(mesh);
+    if(!mesh.isMesh)return;
+    const source=mesh.material;
+    const panel=/^Panel([1-6])$/.exec(mesh.name);
+    if(panel){
+      const index=Number(panel[1])-1;
+      mesh.material=hullFinish(damage[index],index,source);
+      finishes.set(mesh.name,mesh.material);
+      return;
+    }
+    const below=mesh.parent.name==='Interior';
+    const key=source.uuid+(below?'-inside':'');
+    if(!finishes.has(key)){
+      const local=source.clone();
+      if(source.transparent)reflectGlass(local,mesh.name==='HullWindows');
+      else if(!source.emissive.getHex()){
+        if(below)cabinReflection(local);
+        else deckReflection(local,()=>sky);
+      }
+      finishes.set(key,local);
+    }
+    mesh.material=finishes.get(key);
+  });
+  group.add(interior);
   function pad(x,y,z,l,w,h,color,material=solid){
     part(new T.SphereGeometry(1,16,10),color,[x,y,z],null,[l,w,h],material);
   }
-  function roundedSeat(l,w,h){
-    const r=Math.min(.075,l*.18,w*.18),c=new T.Shape();
-    c.moveTo(-l/2+r,-w/2);c.lineTo(l/2-r,-w/2);c.quadraticCurveTo(l/2,-w/2,l/2,-w/2+r);
-    c.lineTo(l/2,w/2-r);c.quadraticCurveTo(l/2,w/2,l/2-r,w/2);
-    c.lineTo(-l/2+r,w/2);c.quadraticCurveTo(-l/2,w/2,-l/2,w/2-r);
-    c.lineTo(-l/2,-w/2+r);c.quadraticCurveTo(-l/2,-w/2,-l/2+r,-w/2);
-    return new T.ExtrudeGeometry(c,{depth:h,bevelSize:.015,bevelThickness:.015,bevelSegments:3});
-  }
-  function cushion(x,y,z,l,w,h,color){
-    part(roundedSeat(l,w,h),color,[x,y,z]);
-  }
-  function surface(rows,color,material=solid){
-    const g=new T.BufferGeometry(),n=rows[0].length,indices=[];
-    for(let i=1;i<rows.length;i++)for(let j=1;j<n;j++){
-      const a=(i-1)*n+j-1,b=a+n;indices.push(a,b,a+1,a+1,b,b+1);
-    }
-    g.setAttribute('position',new T.Float32BufferAttribute(rows.flat(2),3));
-    g.setIndex(indices);g.computeVertexNormals();part(g,color,null,null,null,material);
-  }
-  // The render loft samples the same stations and cross-sections as the
-  // collision hull, with subdivisions for the raked forefoot and curved transom.
+  // Flood surfaces and sensor mounts follow the collision hull stations.
   const stations=hullSections.flatMap(([x],index)=>{
     if(index===hullSections.length-1)return [x];
     const next=hullSections[index+1][0],segments=Math.ceil((next-x)/.20);
@@ -600,7 +674,6 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     const dimensions=hullSection(x),[,w,top,k]=dimensions;
     return {x,w,top,k,point:(side,f,t)=>hullPoint(dimensions,side,f,t)};
   });
-  const blue=0x153e60,ivoryBottom=0xf2f1e8,glassBand=0x16242d;
   function heightFraction(section,z){
     const {w,top,k}=section,chine=chineHeight(w,k);
     return T.MathUtils.clamp(z<chine?CHINE*(z-k)/(chine-k):CHINE+(1-CHINE)*(z-chine)/(top-chine),0,1);
@@ -610,318 +683,34 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     if(t<.65)return interpolate(.85,.972,(t-CHINE)/(.65-CHINE));
     return interpolate(.972,1,(t-.65)/.35);
   }
-  function platingPoint(section,side,t,offset=0){
-    if(!offset)return section.point(side,beamFraction(t),t);
-    const point=section.point(side,beamFraction(t),t);
-    point[1]+=side*offset;
-    return point;
-  }
   const splits=[0,sections.findIndex(k=>k.x>=-1.40),sections.findIndex(k=>k.x>=.95),sections.length-1];
-  for(const side of [-1,1]){
-    for(let i=0;i<3;i++){
-      const span=sections.slice(splits[i],splits[i+1]+1),material=panelMaterials[i+(side>0?0:3)];
-      surface(span.map(k=>hullPlating.map(([,t])=>platingPoint(k,side,Math.max(t,heightFraction(k,.044))))),blue,material);
-      surface(span.map(k=>hullPlating.map(([,t])=>platingPoint(k,side,Math.min(t,heightFraction(k,.018))))),ivoryBottom,material);
-      surface(span.map(k=>[.044,.018].map(z=>platingPoint(k,side,heightFraction(k,z)))),white,material);
-    }
-    // The stainless insert caps the dark sheer-side rub rail.
-    surface(sections.map(k=>[.999,.982].map(t=>platingPoint(k,side,t,.006))),trim);
-    surface(sections.map(k=>[.996,.990].map(t=>platingPoint(k,side,t,.009))),steel,metal);
-
-    // The strakes break away with the surrounding fiberglass.
-    for(let i=0;i<3;i++){
-      const run=sections.slice(splits[i],splits[i+1]+1).filter(k=>k.x<3.80);
-      const material=panelMaterials[i+(side>0?0:3)];
-      for(const fraction of [.27,.56]){
-        surface(run.map(k=>{
-          const fade=T.MathUtils.clamp((3.80-k.x)/1.58,0,1),span=.060*fade;
-          const outer=k.point(side,fraction+span,CHINE*(fraction+span)/.85);
-          const root=k.point(side,fraction,CHINE*fraction/.85);
-          return [root,[outer[0],outer[1],outer[2]-.026*fade],outer];
-        }),ivoryBottom,material);
-      }
-    }
-    // The black hull window band lies over the port openings and shares their
-    // clip material, so the cabin views and flooding can still see through.
-    const window=sections.filter(k=>k.x>.97&&k.x<3.39);
-    surface(window.map((k,i)=>{
-      const u=i/(window.length-1);
-      const span=.151*Math.pow(Math.max(0,Math.sin(Math.PI*u)),.61),center=.713+.074*u;
-      return [center+span,center-span].map(z=>platingPoint(k,side,heightFraction(k,z),.003));
-    }),glassBand,panelMaterials[2+(side>0?0:3)]);
-  }
-  const stern=sections[0],stem=sections.at(-1);
-  for(const end of [stern,stem]){
-    const boot=heightFraction(end,.042);
-    for(const [color,above] of [[ivoryBottom,false],[blue,true]]){
-      if(above?boot>=1:boot<=0)continue;
-      surface(hullPlating.map(([,height])=>{
-        const t=above?Math.max(boot,height):Math.min(boot,height);
-        return Array.from({length:13},(_,i)=>{
-          const across=(i-6)/6;
-          return end.point(Math.sign(across),Math.abs(across)*beamFraction(t),t);
-        });
-      }),color);
-    }
-  }
   const [sonarX,sonarY,sonarZ]=sonarMount;
   const [, , , sonarKeel]=hullSection(sonarX);
   rod([sonarX,sonarY,sonarKeel+.02],[sonarX-.04,sonarY,sonarZ+.024],.058,trim);
   pad(sonarX-.06,sonarY,sonarZ+.029,.17,.095,.047,trim);
 
-  // The cockpit sole stays at the CAD assembly's mounting datum. Wider
-  // outboard gunwales meet the molded coamings along a separate inner line.
-  const cockpit=sections.filter(k=>k.x<1.27);
-  function wellHalf(k){return Math.min(1.10,.89*k.w);}
-  surface(cockpit.map(k=>[-1,1].map(side=>{
-    const p=k.point(side,wellHalf(k)/k.w,heightFraction(k,.535));p[2]=.535;return p;
-  })),interior?0xddddda:plank);
-  if(!interior)for(let i=-8;i<=8;i++)box(-2.24,i*.12,.537,2.48,.009,.004,wood);
-  for(const side of [-1,1]){
-    surface(cockpit.map(k=>[k.point(side,1,1),k.point(side,wellHalf(k)/k.w,1)]),white);
-    surface(cockpit.map(k=>{
-      const top=k.point(side,wellHalf(k)/k.w,1),base=k.point(side,wellHalf(k)/k.w,heightFraction(k,.535));
-      base[2]=.535;return [top,base];
-    }),ivory);
-  }
-  // Aft ends of the cockpit lining meet the forward face of the transom.
-  surface(Array.from({length:15},(_,i)=>{
-    const f=(i-7)/7*wellHalf(stern)/stern.w;
-    const point=t=>stern.point(Math.sign(f),Math.abs(f),t);
-    return [point(1),point(heightFraction(stern,.535))];
-  }),ivory);
-  for(const x of [-3.31,-2.91]){
-    const k=hullSection(x),top=k[2];
-    rod([x,-1.12,top],[x+.015,-1.12,top+.14],.021,steel);
-  }
-  rod([-3.31,-1.12,hullSection(-3.31)[2]+.141],[-2.89,-1.12,hullSection(-2.91)[2]+.141],.022,steel);
-
-  // The forward lounge sits in a molded foredeck well. Its two access
-  // walkways retain the sheer height all the way to the bow roller.
-  const foredeck=sections.filter(k=>k.x>1.15);
-  surface(foredeck.map(k=>{
-    const recess=T.MathUtils.clamp(Math.min((k.x-2.72)/.48,(4.69-k.x)/.46),0,1);
-    const edge=k.w*(.56+.16*recess),z=k.top-.11*recess,shoulder=Math.min(.98*k.w,edge+.053);
-    return [[k.x,k.w,k.top],[k.x,shoulder,k.top+.007],[k.x,edge,z],
-      [k.x,-edge,z],[k.x,-shoulder,k.top+.007],[k.x,-k.w,k.top]];
-  }),ivory);
-  box(3.24,0,1.157,1.23,1.31,.095,ivory);
-  for(const y of [-.45,0,.45]){
-    cushion(3.35,y,1.203,1.270,.417,.084,upholstery);
-    part(roundedSeat(.173,.424,.386),upholstery,[2.614,y,1.182],new T.Euler(0,-.29,0));
-    part(roundedSeat(.124,.354,.128),white,[2.527,y,1.521],new T.Euler(0,-.29,0));
-  }
-  for(const side of [-1,1]){
-    cushion(3.05,side*.705,1.265,.71,.103,.067,upholstery);
-    const [x,y,z]=hullPoint(hullSection(4.02),side,.73,1);
-    pad(x,y,z+.014,.053,.049,.015,steel,metal);
-    pad(x,y,z+.021,.031,.030,.010,trim);
-  }
-  rod([5.07,0,1.341],[5.46,0,1.371],.056,steel);
-  for(const side of [-1,1]){
-    rod([5.32,side*.095,1.369],[5.51,side*.040,1.381],.019,steel);
-  }
-  // The flush engine access hatch sits under the Piccard cradle.
-  box(-2.45,0,.540,1.40,.91,.012,trim);
-  box(-2.45,0,.546,1.365,.876,.012,ivory);
-  if(!interior){
-    box(-2.52,-.84,.68,1.70,.43,.24,ivory);
-    for(const x of [-2.94,-2.11])cushion(x,-.84,.80,.79,.43,.076,upholstery);
-    cushion(-2.53,-1.045,.87,1.64,.09,.16,upholstery);
-    box(-3.38,0,.68,.36,1.17,.24,ivory);
-    cushion(-3.38,0,.80,.36,1.17,.076,upholstery);
-  }
   const setLift=portHoist(T,group,{fittings,collectPart,addBatch,metal,steel});
-  // Integral swim platform with a recessed four-step ladder and a
-  // starboard walk-through beside the raised transom seat back.
-  const platform=new T.Shape();
-  platform.moveTo(-3.55,-1.23);platform.lineTo(-4.29,-1.22);
-  platform.quadraticCurveTo(-4.51,-1.18,-4.51,-.99);platform.lineTo(-4.51,.99);
-  platform.quadraticCurveTo(-4.51,1.18,-4.29,1.22);platform.lineTo(-3.55,1.23);platform.closePath();
-  part(new T.ExtrudeGeometry(platform,{depth:.076,bevelEnabled:true,bevelSize:.020,bevelThickness:.014,
-    bevelSegments:3}),white,[0,0,.111]);
-  part(roundedSeat(.694,1.73,.006),0xbcb9ac,[-4.062,.15,.204]);
-  for(let i=-5;i<=6;i++)box(-4.062,.15+i*.13,.212,.635,.007,.002,0x9d998c);
-  part(roundedSeat(.355,.289,.008),trim,[-4.223,-.835,.206]);
-  for(let i=0;i<4;i++)rod([-4.34+i*.075,-.962,.227],[-4.34+i*.075,-.711,.227],.013,steel);
-  for(const y of [-.973,-.698])rod([-4.365,y,.224],[-4.080,y,.224],.014,steel);
-  surface([[[-3.788,-.56,.195],[-3.785,1.08,.195]],
-    [[-3.778,-.56,.535],[-3.772,1.07,.535]],
-    [[-3.756,-.56,.805],[-3.751,1.07,.805]],
-    [[-3.628,-.54,.916],[-3.592,1.014,.916]]],ivory);
-  for(const y of [-.272,.270,.804]){
-    box(-3.772,y,.379,.030,.477,.311,0xb0b5b1,new T.Euler(0,-.12,0));
-    box(-3.788,y,.380,.032,.453,.282,white,new T.Euler(0,-.12,0));
-    rod([-3.817,y-.057,.492],[-3.817,y+.057,.492],.013,steel);
-  }
-  for(const y of [-1.086,-.618])rod([-3.798,y,.213],[-3.674,y,.780],.021,steel);
-  surface([[[-3.794,-1.069,.222],[-3.792,-.631,.222]],
-    [[-3.678,-1.069,.764],[-3.674,-.631,.764]]],0x747d79);
-  rod([-3.690,-.924,.739],[-3.681,-.758,.739],.018,steel);
-  for(const side of [-1,1]){
-    const y=side*1.13;
-    rod([-4.11,y,.213],[-4.01,y,.358],.018,steel);
-    rod([-3.80,y,.213],[-3.75,y,.358],.018,steel);
-    rod([-4.01,y,.358],[-3.75,y,.358],.019,steel);
-  }
-  const windshield=windshieldReady?vehicleShell(cruiserWindshield):null;
-  if(windshield){
-    windshield.name='Pilothouse glazing';
-    windshield.traverse(showInLowWaterCapture);
-    group.add(windshield);
-  }
-  // The pilothouse is open aft. Sloping solid quarter panels carry the roof,
-  // while the wheelhouse side windows and two raked screens remain see-through.
-  for(const s of [-1,1]){
-    surface([[[-1.85,s*1.06,.77],[-1.75,s*1.04,1.02],[-1.63,s*1.01,1.14]],
-      [[-1.18,s*1.05,.79],[-1.18,s*1.01,1.42],[-1.12,s*.99,1.24]],
-      [[-.83,s*1.05,.82],[-.83,s*1.005,1.24],[-.83,s*1.00,1.34]]],white);
-    // The molded shoulder covers the dash and joins the lower glass frame.
-    surface([[[-.84,s*1.05,.82],[-.83,s*1.022,1.34],[-.83,s*1.00,1.34]],
-      [[-.24,s*1.058,.875],[-.24,s*1.038,1.455],[-.24,s*.956,1.431]],
-      [[.27,s*1.036,.923],[.27,s*1.024,1.632],[.27,s*.921,1.512]],
-      [[.54,s*1.009,.944],[.54,s*.991,1.634],[.54,s*.902,1.55]],
-      [[1.26,s*.88,1.0],[1.19,s*.862,1.65],[1.19,s*.85,1.65]],
-      [[1.82,s*.65,1.10],[1.83,s*.649,1.19],[1.83,s*.64,1.19]]],white);
-    if(!windshield){
-      const A=[-.83,s*1.00,1.34],B=[1.19,s*.85,1.65],C=[.63,s*.83,2.09],D=[-.35,s*.89,2.14];
-      surface([[A,D],[B,C]],0xffffff,glass);
-      for(const [u,v] of [[A,D],[A,B],[C,D],[B,C],[[.27,s*.92,1.51],[-.08,s*.866,2.13]]])rod(u,v,.029,trim);
-      rod(A,D,.021,steel);
-    }
-    surface([[[-1.82,s*1.035,.93],[-1.54,s*1.035,1.07]],
-      [[-1.57,s*1.01,1.28],[-1.31,s*1.01,1.38]],
-      [[-1.33,s*.97,1.68],[-1.09,s*.97,1.74]],
-      [[-1.17,s*.93,2.01],[-.94,s*.93,2.02]],
-      [[-1.21,s*.90,2.13],[-.96,s*.90,2.14]]],white);
-    rod([-1.56,s*1.02,1.10],[.51,s*.86,2.12],.016,steel);
-    for(const x of [.74,1.34]){
-      const y=x<1?.957:.847,z=1.225;
-      pad(x,s*y,z,.158,.027,.058,steel,metal);pad(x,s*(y+.025),z,.123,.015,.038,trim);
-    }
-    // The hull rail follows the broader side deck around the bow lounge.
-    const forward=sections.filter((k,i)=>k.x>1.05&&(i%2===0||i===sections.length-1));
-    const rail=forward.map(k=>[k.x,s*k.w*.94,k.top+.37]);
-    rail.forEach((a,i)=>{
-      if(i)rod(rail[i-1],a,.017,steel);
-      if(i%3!==0&&i!==rail.length-2)return;
-      const base=[a[0]-.036,a[1],a[2]-.37];
-      pad(...base,.041,.032,.012,steel,metal);rod(base,a,.014,steel);
-    });
-    rod([-.75,s*.82,2.24],[.48,s*.77,2.23],.019,steel);
-    for(const x of [-.75,.48])rod([x,s*.80,2.16],[x,s*.80,2.24],.015,steel);
-  }
-  if(!windshield){
-    const B=[1.19,-.85,1.65],C=[.63,-.83,2.09],D=[.63,.83,2.09],A=[1.19,.85,1.65];
-    surface([[B,C],[A,D]],0xffffff,glass);
-    for(const [u,v] of [[B,A],[A,D],[D,C],[C,B],[[1.19,0,1.65],[.63,0,2.09]]])rod(u,v,.030,trim);
-  }
-  surface([[[1.19,-.85,1.65],[1.19,.85,1.65]],[[1.83,-.65,1.19],[1.83,.65,1.19]],[[2.04,-.48,1.10],[2.04,.48,1.10]]],ivory);
-  // Rounded fiberglass hardtop with a dark retractable canvas insert.
-  const rim=new T.Shape();
-  rim.moveTo(-1.43,-.78);rim.quadraticCurveTo(-1.43,-1.08,-1.12,-1.08);
-  rim.lineTo(.66,-.92);rim.quadraticCurveTo(.91,-.90,.91,-.67);rim.lineTo(.91,.67);
-  rim.quadraticCurveTo(.91,.90,.66,.92);rim.lineTo(-1.12,1.08);
-  rim.quadraticCurveTo(-1.43,1.08,-1.43,.78);rim.closePath();
-  for(const [z,color,depth] of [[2.115,trim,.022],[2.144,white,.059]]){
-    part(new T.ExtrudeGeometry(rim,{depth,bevelEnabled:true,bevelSegments:3,bevelSize:.022,bevelThickness:.016}),
-      color,[0,0,z]);
-  }
-  part(roundedSeat(1.51,1.45,.019),0x3c4449,[-.236,0,2.204]);
-  part(roundedSeat(1.438,1.38,.012),0x252d35,[-.231,0,2.230]);
-  for(const x of [-.67,-.22,.21])box(x,0,2.243,.010,1.34,.004,0x3e444a);
-  for(const side of [-1,1]){
-    const s=side;
-    surface([[[-1.78,s*1.045,1.00],[-1.62,s*1.044,1.09]],
-      [[-1.33,s*.981,1.68],[-1.10,s*.982,1.77]],[[-1.16,s*.945,2.119],[-.954,s*.944,2.119]]],0x436073);
-  }
-  if(!interior){
-    // Visible interior, including the companionway and the starboard helm.
-    box(.39,0,.97,.68,1.79,.83,ivory);
-    box(.33,-.39,1.40,.37,1.00,.21,trim);
-    // Twin recessed helm displays face the seated operator. Draw bezel, chart,
-    // sonar trace and separate switch bank on a single instrument face.
-    const consoleTilt=new T.Euler(0,-.26,0);
-    if(!sonarCanvas)for(const y of [-.61,-.19]){
-      box(.101,y,1.54,.048,.39,.245,trim,consoleTilt);
-      box(.064,y,1.54,.012,.342,.195,y<-.5?0x1d393d:0x427487,consoleTilt);
-      for(let i=0;i<6;i++){
-        const yy=y-.14+.050*i,zz=y<-.5?1.50+.03*Math.sin(i*1.7):1.49+.01*i;
-        box(.052,yy,zz,.010,.04,.017,y<-.5?0xd9ad64:0x99ac70,consoleTilt);
-      }
-    }
-    box(.025,-.48,1.26,.065,.87,.16,trim);
-    box(.013,-.02,1.28,.06,.04,.20,wood);
-    box(.00,-.90,1.18,.33,.18,.105,ivory);
-    pad(-.01,-.90,1.238,.12,.061,.043,steel,metal);
-    rod([.06,-.51,1.30],[-.11,-.51,1.37],.045,trim);
-    for(const s of [-1,1]){
-      rod([-.62,s*.53,.54],[-.62,s*.53,.90],.055,steel);
-      cushion(-.63,s*.53,.90,.49,.44,.09,upholstery);cushion(-.83,s*.53,1.00,.11,.44,.22,upholstery);
-      box(-1.06,s*.923,1.34,.23,.05,.092,wood);
-    }
-  }
-  rod([-.28,.18,2.22],[-.47,.18,3.00],.018,steel);
-  rod([-.45,.18,2.87],[-.49,.18,3.18],.007,steel);
-  rod([.09,-.51,2.22],[-.20,-.51,3.64],.009,steel);
-  pad(-.96,0,2.226,.18,.16,.049,white);
-  rod([-.96,0,2.235],[-.96,0,2.36],.066,white);
-  const domeProfile=[[0,0],[.164,0],[.193,.026],[.193,.108],[.181,.137],[.149,.151],[0,.159]];
-  const radome=new T.LatheGeometry(domeProfile.map(([radius,height])=>new T.Vector2(radius,height)),28);
-  radome.rotateX(Math.PI/2);
-  const radar=showInLowWaterCapture(new T.Mesh(radome,new T.MeshStandardMaterial({color:white,roughness:.38})));
-  radar.name='Marine radar dome';radar.position.set(-.96,0,2.354);group.add(radar);
-  for(const s of [-1,1]){pad(.67,s*.91,2.14,.083,.027,.038,s>0?0x9a2926:0x277e50);}
-  const {propellers,drives}=cruiserDrive(T,group,driveGeometry,collectPart,addBatch);
+  const {propellers,drives,tabs}=cruiserDrive(T,group,driveGeometry,collectPart,addBatch);
   const fixed=(geometry,color,parent=group,basic=false)=>{
     const material=basic?new T.MeshBasicMaterial({color}):new T.MeshStandardMaterial({color,roughness:.44});
     const m=new T.Mesh(geometry,material);parent.add(m);return m;
   };
-  function fallbackHelmPivot(name,center){
-    const pivot=new T.Group();pivot.name=name;pivot.position.set(...center);group.add(pivot);
-    return pivot;
-  }
-  const wheelName='Steering_wheel_pivot';
-  const steeringWheel=interior?.getObjectByName(wheelName)??fallbackHelmPivot(wheelName,[-.11,-.51,1.37]);
-  const throttleLevers=['port','starboard'].map((side,index)=>{
-    const name='Throttle_'+side+'_pivot';
-    return interior?.getObjectByName(name)??fallbackHelmPivot(name,[-.01,-.86-index*.072,1.238]);
-  });
-  const wheelAxis=interior?v3(-.981625,.190822,0).normalize():v3(-1,0,0);
-  if(!interior){
-    const rim=showInLowWaterCapture(fixed(new T.TorusGeometry(.143,.013,8,40),trim,steeringWheel));
-    rim.rotation.y=Math.PI/2;
-    const hub=showInLowWaterCapture(fixed(new T.SphereGeometry(.041,16,8),steel,steeringWheel));
-    hub.scale.x=.58;
-    for(let i=0;i<3;i++){
-      const angle=i*2*Math.PI/3;
-      const spoke=showInLowWaterCapture(fixed(new T.BoxGeometry(.013,.124,.016),steel,steeringWheel));
-      spoke.rotation.x=angle;
-      spoke.position.set(0,.071*Math.cos(angle),.071*Math.sin(angle));
-    }
-    for(const lever of throttleLevers){
-      const arm=showInLowWaterCapture(fixed(new T.CylinderGeometry(.014,.014,.141,12),steel,lever));
-      arm.rotation.x=Math.PI/2;arm.position.z=.07;
-      const grip=showInLowWaterCapture(fixed(new T.SphereGeometry(1,12,8),trim,lever));
-      grip.position.z=.144;grip.scale.set(.038,.032,.025);
-    }
-  }
-  const helmTravel=T.MathUtils.degToRad(150),leverTravel=T.MathUtils.degToRad(55);
+  const steeringWheel=node('Steering_wheel_pivot');
+  const throttleLevers=['port','starboard'].map(side=>node('Throttle_'+side+'_pivot'));
+  const wheelAxis=v3(-.981625,.190822,0).normalize();
+  const helmTravel=T.MathUtils.degToRad(150),leverTravel=T.MathUtils.degToRad(32);
+  const neutral=T.MathUtils.degToRad(28);
   function setSteeringWheel(rudderAngle){
     steeringWheel.quaternion.setFromAxisAngle(wheelAxis,T.MathUtils.clamp(-rudderAngle/.52,-1,1)*helmTravel);
   }
   function setHelmControls(portThrottle,rudderAngle,starboardThrottle=portThrottle){
     const portTravel=T.MathUtils.clamp(portThrottle,-1,1)*leverTravel;
     const starboardTravel=T.MathUtils.clamp(starboardThrottle,-1,1)*leverTravel;
-    if(interior){
-      throttleLevers[0].rotation.z=-portTravel;
-      throttleLevers[1].rotation.z=-starboardTravel;
-    }else{
-      throttleLevers[0].rotation.y=portTravel;
-      throttleLevers[1].rotation.y=starboardTravel;
-    }
+    throttleLevers[0].rotation.z=neutral-portTravel;
+    throttleLevers[1].rotation.z=neutral-starboardTravel;
     setSteeringWheel(rudderAngle);
   }
+  setHelmControls(0,0);
   const cabin=new T.Group();cabin.name='Forward cabin';group.add(cabin);
   const cabinObjects=new Map();
   let electricalPower=true;
@@ -930,17 +719,10 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     piece.position.set(...position);return piece;
   }
   const deckObjects=new Map(),helmIndicators=new Map(),wiperPivots=[];
-  const companionway=new T.Group();companionway.name='Companionway door';
-  companionway.position.set(-.020,.42,1.02);group.add(companionway);
-  cabinPart(new T.BoxGeometry(.055,.63,.61),interior?0x3b4141:0x4c3a2b,[0,0,0],companionway);
-  cabinPart(new T.BoxGeometry(.025,.59,.565),interior?0xe7e6df:0x8f724e,[-.036,0,0],companionway);
-  if(!interior)for(let i=0;i<4;i++)cabinPart(new T.BoxGeometry(.008,.54,.005),0x6b5139,
-    [-.050,0,-.173+i*.106],companionway);
-  const latch=cabinPart(new T.CylinderGeometry(.013,.013,.105,10),0xbac5c5,[-.069,.15,.072],companionway);
-  latch.rotation.x=Math.PI/2;deckObjects.set('cabin',companionway);
+  deckObjects.set('cabin',node('Companionway'));
   for(const [i,id] of ['search','underwater','wipers','anchor','bilge'].entries()){
     const mount=new T.Group();
-    mount.name=id+' switch';mount.position.set(-.034,interior?-.448+i*.074:-.62+i*.101,1.272);group.add(mount);
+    mount.name=id+' switch';mount.position.set(-.034,-.448+i*.074,1.272);group.add(mount);
     cabinPart(new T.BoxGeometry(.020,.066,.061),0x293d40,[0,0,0],mount);
     const rocker=cabinPart(new T.BoxGeometry(.016,.043,.038),id==='bilge'?0x8a4631:0x5b6765,[-.014,0,0],mount);
     const light=cabinPart(new T.BoxGeometry(.009,.022,.009),0x61726a,[-.024,0,.012],mount);
@@ -963,12 +745,13 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     light.material.emissive.setHex(on&&electricalPower?0x44e7a9:0);
     light.material.emissiveIntensity=on&&electricalPower?.85:0;
   }
-  const upWindshield=v3(-.56,0,.44).normalize(),acrossWindshield=v3(0,1,0);
-  const glassFrame=new T.Matrix4().makeBasis(acrossWindshield,upWindshield,
-    v3(0,0,0).crossVectors(acrossWindshield,upWindshield));
-  for(const side of [-1,1]){
-    const mount=new T.Group();mount.position.set(1.176,side*.43,1.676);
-    mount.quaternion.setFromRotationMatrix(glassFrame);group.add(mount);
+  const gate=node('Walkthrough');
+  deckObjects.set('windshield',gate);
+  gate.add(node('PortWiper'));
+  for(const marker of [node('StarboardWiper'),node('PortWiper')]){
+    const mount=new T.Group();
+    mount.rotation.x=-Math.PI/2;
+    marker.add(mount);
     cabinPart(new T.CylinderGeometry(.031,.031,.025,14),trim,[0,0,0],mount).rotation.x=Math.PI/2;
     const pivot=new T.Group();pivot.name='Windshield wiper';mount.add(pivot);wiperPivots.push(pivot);
     cabinPart(new T.BoxGeometry(.012,.24,.015),trim,[0,.122,.014],pivot);
@@ -976,16 +759,22 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
   }
   function setWiper(angle){for(const pivot of wiperPivots)pivot.rotation.z=angle-.68;}
   setWiper(0);
+  let opening=false;
+  function toggleWindshield(){opening=!opening;}
+  function slideWindshield(dt){
+    // Local -Z in glTF is port in the simulation.
+    gate.position.z=T.MathUtils.damp(gate.position.z,opening?.685:0,9,dt);
+  }
   const setAnchor=boatAnchorView(T,group);
   // Intersect the rendered plating triangles so fittings and joinery follow
   // both the narrowing bow in plan and the V of the lower hull in section.
-  const bowPlating=sections.filter(section=>section.x>1)
+  const plating=sections
     .map(section=>hullPlating.map(([f,t])=>v3(...section.point(1,f,t))));
   const mouldRay=new T.Ray(v3(0,2,0),v3(0,-1,0)),mouldHit=v3(0,0,0);
-  function bowHalfBeam(x,z){
+  function hullHalfBeam(x,z){
     mouldRay.origin.set(x,2,z);
-    for(let i=1;i<bowPlating.length;i++){
-      const aft=bowPlating[i-1],forward=bowPlating[i];
+    for(let i=1;i<plating.length;i++){
+      const aft=plating[i-1],forward=plating[i];
       if(x<aft.at(-1).x||x>forward[0].x)continue;
       for(let j=1;j<aft.length;j++){
         if(mouldRay.intersectTriangle(aft[j-1],forward[j-1],aft[j],false,mouldHit)||
@@ -994,118 +783,13 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     }
     return 0;
   }
-  const cabinWood=0x805538,ivoryLining=0xe9e1cd;
-  const cabinAft=1.19,cabinFore=2.80,cabinSole=.23,cabinInset=.052;
-  const cabinRoof=x=>.963+.118*(x-cabinAft);
-  const innerBeam=(x,z)=>bowHalfBeam(x,z)-cabinInset;
-  function cabinSurface(geometry,color,name,place){
-    const points=geometry.attributes.position;
-    for(let i=0;i<points.count;i++)points.setXYZ(i,...place(points.getX(i),points.getY(i),points.getZ(i)));
-    geometry.computeVertexNormals();
-    const mesh=cabinPart(geometry,color,[0,0,0]);
-    mesh.name=name;mesh.material.side=T.DoubleSide;
-    return mesh;
-  }
-  for(const [name,height,color] of [['Cabin sole',()=>cabinSole,0xa17e5b],['Cabin ceiling',cabinRoof,ivoryLining]]){
-    cabinSurface(new T.PlaneGeometry(cabinFore-cabinAft,2,24,1),color,name,(u,v)=>{
-      const x=u+(cabinAft+cabinFore)/2,z=height(x);
-      return [x,v*innerBeam(x,z),z];
-    });
-  }
-  for(let i=-5;i<=5;i++){
-    cabinSurface(new T.PlaneGeometry(cabinFore-cabinAft,.004,24,1),0x624a35,'Cabin sole seam',(u,v)=>{
-      const x=u+(cabinAft+cabinFore)/2;
-      return [x,i*.175*innerBeam(x,cabinSole)+v,cabinSole+.0015];
-    });
-  }
-  cabinSurface(new T.PlaneGeometry(2,1,1,16),cabinWood,'Cabin forward bulkhead',(u,v)=>{
-    const z=T.MathUtils.lerp(cabinSole,cabinRoof(cabinFore),v+.5);
-    return [cabinFore,u*innerBeam(cabinFore,z),z];
-  });
-  const {stations:portStations,height:portHeight,radiusX,radiusZ}=cabinPorts;
-  const portRim=.013;
-  for(const side of [-1,1]){
-    const lining=new T.Shape();
-    lining.moveTo(cabinAft,cabinSole);lining.lineTo(cabinFore,cabinSole);
-    lining.lineTo(cabinFore,cabinRoof(cabinFore));lining.lineTo(cabinAft,cabinRoof(cabinAft));lining.closePath();
-    for(const x of portStations){
-      const hole=new T.Path();hole.absellipse(x,portHeight,radiusX,radiusZ,0,2*Math.PI,true);lining.holes.push(hole);
-    }
-    cabinSurface(new T.ShapeGeometry(lining,24),ivoryLining,'Cabin side liner',
-      (x,z)=>[x,side*innerBeam(x,z),z]);
-    for(const station of portStations){
-      for(const [name,offset] of [['Cabin inner port rim',-cabinInset-.004],['Cabin outer port rim',.003]]){
-        const rim=cabinSurface(new T.TorusGeometry(radiusX,portRim,10,36),0xa6a9a2,name,(u,v,w)=>{
-          const x=station+u,z=portHeight+v*radiusZ/radiusX;
-          return [x,side*(bowHalfBeam(x,z)+offset+w),z];
-        });
-        rim.material.metalness=.62;
-      }
-      const pane=cabinSurface(new T.CircleGeometry(radiusX,36),0xa6d4e0,'Cabin port glass',(u,v)=>{
-        const x=station+u,z=portHeight+v*radiusZ/radiusX;
-        return [x,side*(bowHalfBeam(x,z)-cabinInset/2),z];
-      });
-      pane.material.dispose();pane.material=glass.clone();pane.material.opacity=.18;
-    }
-  }
-  // Port settee and a drop-leaf table leave a narrow central aisle.
-  const oatCloth=0xd3c9b0,piping=0xa99479,cabinetEdge=0x573925;
-  cabinPart(new T.BoxGeometry(.97,.30,.148),cabinWood,[2.08,.431,.305]);
-  for(const x of [1.78,2.08,2.38]){
-    cabinPart(roundedSeat(.271,.277,.044),oatCloth,[x,.434,.384]).material.roughness=.88;
-    cabinPart(roundedSeat(.271,.199,.037),oatCloth,[x,.556,.487]).rotation.x=Math.PI/2;
-    cabinPart(new T.BoxGeometry(.242,.005,.009),piping,[x,.281,.423]);
-  }
-  const table=cabinPart(roundedSeat(.48,.235,.020),0xdbceae,[1.99,.205,.568]);
-  table.material.roughness=.54;
-  const tableLeg=cabinPart(new T.CylinderGeometry(.015,.020,.307,16),steel,[2.05,.208,.394]);
-  tableLeg.rotation.x=Math.PI/2;tableLeg.material.metalness=.62;
-
-  // Starboard galley. The pale worktop and steel rim catch the cabin light.
-  cabinPart(new T.BoxGeometry(.88,.305,.319),cabinWood,[2.10,-.437,.390]).material.roughness=.33;
-  cabinPart(roundedSeat(.858,.305,.025),0xe2d9bf,[2.10,-.438,.553]).material.roughness=.41;
-  for(const x of [1.81,2.10,2.39]){
-    cabinPart(new T.BoxGeometry(.251,.018,.230),cabinetEdge,[x,-.277,.388]);
-    cabinPart(new T.BoxGeometry(.230,.018,.204),cabinWood,[x,-.269,.388]).material.roughness=.34;
-    cabinPart(new T.SphereGeometry(.014,12,8),steel,[x+.077,-.250,.450]).material.metalness=.69;
-  }
-  const sink=cabinPart(new T.SphereGeometry(1,20,12),0x525956,[2.26,-.447,.578]);
-  sink.scale.set(.119,.093,.007);sink.material.roughness=.30;sink.material.metalness=.66;
-  const sinkRim=cabinPart(new T.TorusGeometry(.119,.009,8,36),0xc0c8c2,[2.26,-.447,.580]);
-  sinkRim.scale.y=.80;sinkRim.material.metalness=.72;sinkRim.material.roughness=.28;
-  const faucet=new T.CubicBezierCurve3(v3(2.27,-.555,.582),v3(2.27,-.556,.745),
-    v3(2.24,-.412,.741),v3(2.23,-.430,.647));
-  const tap=cabinPart(new T.TubeGeometry(faucet,16,.009,8,false),steel,[0,0,0]);
-  tap.material.metalness=.78;tap.material.roughness=.26;
-  cabinPart(new T.BoxGeometry(.22,.164,.016),0x252828,[1.88,-.447,.584]).material.roughness=.25;
-  for(const x of [1.83,1.93]){
-    cabinPart(new T.TorusGeometry(.033,.003,6,24),0x596360,[x,-.45,.594]);
-  }
-  cabinPart(new T.BoxGeometry(.27,.155,.243),cabinWood,[2.60,-.420,.829]).material.roughness=.34;
-  cabinPart(new T.BoxGeometry(.244,.015,.217),cabinetEdge,[2.60,-.335,.828]);
-  cabinPart(new T.BoxGeometry(.227,.015,.201),cabinWood,[2.60,-.326,.828]);
-  cabinPart(new T.SphereGeometry(.013,12,8),steel,[2.52,-.307,.790]).material.metalness=.69;
-  // Corner trim and two companionway treads hug the lining.
-  for(const [x,z] of [[1.34,.296],[1.25,.431]]){
-    cabinPart(roundedSeat(.111,.288,.024),cabinWood,[x,.454,z]);
-    cabinPart(new T.BoxGeometry(.041,.257,.005),0xc1b19b,[x,.454,z+.041]);
-  }
-  for(const x of [1.50,2.70]){
-    const z=cabinRoof(x)-.012;
-    cabinPart(new T.BoxGeometry(.024,2*innerBeam(x,z)-.018,.022),ivoryLining,[x,0,z]);
-  }
-  const radio=new T.Group();radio.name='Cabin radio';radio.position.set(2.46,.15,.75);cabin.add(radio);
-  cabinPart(roundedSeat(.245,.428,.019),cabinetEdge,[2.49,.15,.608]);
-  cabinPart(new T.BoxGeometry(.20,.39,.23),0x332924,[0,0,0],radio);
-  cabinPart(new T.BoxGeometry(.013,.354,.197),0x795739,[-.106,0,0],radio);
-  for(let i=-3;i<=3;i++)cabinPart(new T.BoxGeometry(.006,.102,.007),0x322e2a,[-.114,.099,.019*i],radio);
-  const display=cabinPart(new T.BoxGeometry(.012,.12,.068),0x465150,[-.116,-.074,.037],radio);
-  const dial=cabinPart(new T.CylinderGeometry(.039,.039,.026,18),0xc0b58e,[-.119,-.083,-.042],radio);
-  dial.rotation.z=Math.PI/2;
-  const radioHitArea=cabinPart(new T.BoxGeometry(.245,.46,.28),0x332924,[-.016,0,0],radio);
-  radioHitArea.visible=false;
-  cabinObjects.set('radio',radio);
-  const dome=new T.Group();dome.name='Cabin lamp';dome.position.set(2.05,-.11,cabinRoof(2.05)-.02);cabin.add(dome);
+  const cabinAft=1.19,cabinFore=3.68,cabinSole=.23,cabinInset=.052;
+  const cabinRoof=x=>Math.min(1.064,.963+.118*(x-cabinAft));
+  const innerBeam=(x,z)=>hullHalfBeam(x,z)-cabinInset;
+  const media=node('Screen');
+  const display=cabinPart(new T.BoxGeometry(.006,.022,.004),0x4a5457,[3.471,0,.686]);
+  cabinObjects.set('radio',media);
+  const dome=new T.Group();dome.name='Cabin lamp';dome.position.set(1.972,.065,cabinRoof(1.972)-.02);cabin.add(dome);
   const bezelCabin=cabinPart(new T.CylinderGeometry(.12,.126,.032,32),0x9d8e71,[0,0,0],dome);
   bezelCabin.rotation.x=Math.PI/2;
   const filament=cabinPart(new T.SphereGeometry(1,24,12),0xbdb69d,[0,0,-.022],dome);
@@ -1119,86 +803,185 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     switchFixture(cabinLamp,on);filament.material.emissive.setHex(on?0xffc77a:0);filament.material.emissiveIntensity=on?.8:0;
   }
   function setRadio(on){display.material.emissive.setHex(on&&electricalPower?0x6dcc91:0);}
-  const grainSize=128,grainPixels=new Uint8Array(grainSize*grainSize*4);
-  for(let y=0;y<grainSize;y++)for(let x=0;x<grainSize;x++){
-    const u=2*Math.PI*x/grainSize,v=2*Math.PI*y/grainSize;
-    const rings=45*v+.65*Math.sin(u)+.27*Math.sin(2*u+3*v);
-    const tone=224+13*Math.sin(rings)+8*Math.sin(2*rings+.7)+7*Math.cos(3*v+u);
-    grainPixels.set([tone,tone,tone,255],4*(y*grainSize+x));
+  // In the accelerating hull frame gravity and inertia drive flow along
+  // both axes. The Modelica reservoirs own all boarding and discharge.
+  const localUp=new T.Vector3(),inversePose=new T.Quaternion();
+  let lastPoolTime,previousSpeed,previousSway,forward=0,starboard=0,slopeX=0,slopeY=0;
+  function poolForcing(time,speed=0,drives){
+    const dt=time-lastPoolTime,sway=drives?.[7]??0,yawRate=drives?.[8]??0;
+    const surge=Math.sqrt(Math.max(0,speed*speed-sway*sway))*Math.sign(drives?.[0]??1);
+    // The hull uses +Y to port. Express a constant world Z surface in
+    // hull coordinates, using the same attitude as the rendered deck.
+    localUp.set(0,0,1).applyQuaternion(inversePose.copy(group.quaternion).invert());
+    slopeX=-localUp.x/Math.max(.25,localUp.z);
+    slopeY=-localUp.y/Math.max(.25,localUp.z);
+    const ax=dt>0&&dt<.5?(surge-previousSpeed)/dt-yawRate*sway:0;
+    const ay=dt>0&&dt<.5?(sway-previousSway)/dt+yawRate*surge:0;
+    forward=-T.MathUtils.clamp(ax,-9,9);
+    starboard=T.MathUtils.clamp(ay,-9,9);
+    lastPoolTime=time;previousSpeed=surge;previousSway=sway;
   }
-  const woodGrain=new T.DataTexture(grainPixels,grainSize,grainSize);
-  woodGrain.colorSpace=T.SRGBColorSpace;woodGrain.generateMipmaps=true;
-  woodGrain.minFilter=T.LinearMipmapLinearFilter;woodGrain.magFilter=T.LinearFilter;
-  woodGrain.needsUpdate=true;
-  cabin.traverse(part=>{
-    const color=part.material?.color?.getHex();
-    if(color===cabinWood||color===cabinetEdge||color===0xa17e5b){
-      part.material.map=woodGrain;
+  function pool(name,nx,ny,aft,fore,beam,floor,width,roof){
+    const slosh=compartmentWater(nx+1,ny+1,fore-aft,2*beam);
+    const g=new T.PlaneGeometry(1,1,nx,ny);
+    const water=cabinPart(g,0x4c9ba6,[0,0,0],group);
+    water.name=name;water.frustumCulled=false;water.visible=false;
+    Object.assign(water.material,{side:T.DoubleSide,transparent:true,roughness:.15,depthWrite:false});
+    // Ripples below the mesh spacing disturb the reflection where the
+    // resolved flow is moving. Calm water keeps its unperturbed normal.
+    const clock={value:0};
+    water.material.onBeforeCompile=shader=>{
+      shader.uniforms.poolTime=clock;
+      const varying='varying vec4 poolFlow; varying vec3 poolX, poolY;\n';
+      shader.vertexShader=varying+'attribute float poolDepth, poolSpeed;\n'+
+        shader.vertexShader.replace('#include <begin_vertex>',`
+          #include <begin_vertex>
+          poolFlow=vec4(position.xy,poolDepth,poolSpeed);
+          poolX=normalMatrix[0];poolY=normalMatrix[1];`);
+      shader.fragmentShader=varying+'uniform float poolTime;\n'+shader.fragmentShader
+        .replace('#include <normal_fragment_maps>',`
+          #include <normal_fragment_maps>
+          vec2 p=poolFlow.xy;
+          vec2 ripple=vec2(.8,.6)*cos(dot(p,vec2(24.,18.))-17.1*poolTime)
+                     +vec2(-.4,.7)*cos(dot(p,vec2(-22.,38.))-20.7*poolTime)
+                     +vec2(.5,-.2)*cos(dot(p,vec2(64.,-26.))+26.*poolTime);
+          float amplitude=.065*smoothstep(0.,.19,poolFlow.w)*smoothstep(0.,.02,poolFlow.z);
+          normal=normalize(normal+amplitude*(ripple.x*poolX+ripple.y*poolY));`)
+        .replace('#include <opaque_fragment>',`
+          if(poolFlow.z<.0007)discard;
+          float glance=1.-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.);
+          float sheen=pow(glance,3.);
+          outgoingLight+=vec3(.28,.46,.49)*(.026+sheen*.72);
+          diffuseColor.a=mix(diffuseColor.a,.85,sheen);
+          #include <opaque_fragment>`);
+    };
+    const points=g.attributes.position,fill=new T.BufferAttribute(new Float32Array(points.count),1);
+    const motion=new T.BufferAttribute(new Float32Array(points.count),1);
+    g.setAttribute('poolDepth',fill);g.setAttribute('poolSpeed',motion);
+    const widths=new Float64Array(nx+1);
+    function update(depth,time){
+      if(depth>0){
+        for(let i=0;i<=nx;i++){
+          const x=interpolate(aft,fore,i/nx);
+          widths[i]=width(x,Math.min(roof(x),floor+depth));
+          for(let j=0;j<=ny;j++){
+            const y=widths[i]*(1-2*j/ny);
+            slosh.level[j*(nx+1)+i]=slopeX*(x-(aft+fore)*.5)+slopeY*y;
+          }
+        }
+      }
+      const depths=slosh.update(time,Math.max(0,depth),forward,starboard);
+      water.visible=depth>.001;
+      if(!water.visible)return;
+      clock.value=time;
+      water.material.opacity=.29+.36*(1-Math.exp(-depth*6));
+      for(let i=0;i<=nx;i++){
+        const x=interpolate(aft,fore,i/nx),limit=roof(x);
+        for(let j=0;j<=ny;j++){
+          const k=j*(nx+1)+i,initial=floor+depths[k],fraction=1-2*j/ny;
+          // Follow the flared liner without tilting the waterline where
+          // the side of the cabin narrows beneath the mean depth.
+          const y=fraction*width(x,Math.min(limit,initial));
+          const z=initial+slopeY*(y-fraction*widths[i]);
+          points.setXYZ(k,x,y,Math.max(floor,Math.min(limit,z)));
+          motion.setX(k,Math.hypot(slosh.u[k],slosh.v[k]));
+          fill.setX(k,z>limit||depths[k]===0?0:Math.max(0,z-floor));
+        }
+      }
+      points.needsUpdate=true;fill.needsUpdate=true;motion.needsUpdate=true;g.computeVertexNormals();
     }
-  });
-  // Furniture and lining share finishes. Keep the transparent ports and
-  // interactive fixtures as separate objects for sorting and picking.
-  const cabinFinishes=new Map(),cabinBatches=new Map();
-  for(const piece of [...cabin.children]){
-    const material=piece.material;
-    if(!material?.isMeshStandardMaterial||material.transparent||piece.name==='Cabin outer port rim')continue;
-    const finish=[material.side,material.roughness,material.metalness,material.map?.uuid].join('/');
-    let shared=cabinFinishes.get(finish);
-    if(!shared){
-      shared=material.clone();
-      shared.color.set(0xffffff);shared.vertexColors=true;
-      cabinFinishes.set(finish,shared);
+    function surfaceAt(x,y){
+      const i=T.MathUtils.clamp((x-aft)/(fore-aft)*nx,0,nx);
+      const ix=Math.min(nx-1,Math.floor(i));
+      const halfWidth=interpolate(widths[ix],widths[ix+1],i-ix)||beam;
+      const j=T.MathUtils.clamp((1-y/halfWidth)*.5*ny,0,ny);
+      const iy=Math.min(ny-1,Math.floor(j));
+      const k=iy*(nx+1)+ix,d=slosh.depth;
+      return floor+interpolate(interpolate(d[k],d[k+1],i-ix),interpolate(d[k+nx+1],d[k+nx+2],i-ix),j-iy);
     }
-    piece.updateMatrix();
-    collectPart(piece.geometry,material.color,piece.matrix,shared,cabinBatches);
-    cabin.remove(piece);material.dispose();
+    return {update,surfaceAt};
   }
-  for(const [material,batch] of cabinBatches)addBatch(cabin,material,batch);
-  const cabinWaterSegments=24;
-  const cabinWater=cabinPart(new T.PlaneGeometry(1,2,cabinWaterSegments,1),0x4d9eac,[0,0,0],group);
-  cabinWater.name='Cabin flood surface';
-  cabinWater.frustumCulled=false;
-  cabinWater.material.side=T.DoubleSide;
-  cabinWater.material.transparent=true;
-  cabinWater.material.opacity=.58;
-  cabinWater.material.depthWrite=false;
-  const cabinWaterPositions=cabinWater.geometry.attributes.position;
-  let cabinWaterLevel=-Infinity;
-  function setCabinWater(level){
-    if(level===cabinWaterLevel)return;
+  const cabinPool=pool('Cabin flood surface',32,32,cabinAft,cabinFore,1.25,cabinSole,
+    (x,z)=>Math.max(0,innerBeam(x,z)-.01),cabinRoof);
+  const cockpitPool=pool('Cockpit flood surface',64,32,-3.59,1.16,1.085,.535,()=>1.085,()=>Infinity);
+  const bowPool=pool('Bow lounge flood surface',32,24,2.72,4.69,.76,1.09,x=>.71*hullSection(x)[1],()=>Infinity);
+  const runnel=cabinPart(new T.PlaneGeometry(1,1,16,8),0xade4e8,[0,0,0],group);
+  runnel.name='Companionway inflow';runnel.frustumCulled=false;runnel.visible=false;
+  Object.assign(runnel.material,{side:T.DoubleSide,transparent:true,opacity:.66,roughness:.14,depthWrite:false});
+  let cabinWaterLevel=-.65;
+  function setPools(level,bowDepth,deckDepth,flow,time){
     cabinWaterLevel=level;
-    cabinWater.visible=level>cabinSole&&level<cabinRoof(cabinFore);
-    if(!cabinWater.visible)return;
-    const aft=Math.max(cabinAft,cabinAft+(level-cabinRoof(cabinAft))/.118);
-    for(let i=0;i<=cabinWaterSegments;i++){
-      const x=T.MathUtils.lerp(aft,cabinFore,i/cabinWaterSegments),y=Math.max(0,innerBeam(x,level)-.01);
-      cabinWaterPositions.setXYZ(i,x,y,level);
-      cabinWaterPositions.setXYZ(i+cabinWaterSegments+1,x,-y,level);
+    cabinPool.update(level-cabinSole,time);
+    cockpitPool.update(deckDepth,time);
+    bowPool.update(bowDepth,time);
+    // Show the flow over the two steps even while the bilge below the
+    // cabin sole is still filling. A breached hull has its own jets.
+    runnel.visible=flow>.00005&&level<.55+deckDepth;
+    if(!runnel.visible)return;
+    const points=runnel.geometry.attributes.position;
+    const spread=Math.min(1,Math.sqrt(flow/.026));
+    for(let i=0;i<=16;i++){
+      const u=i/16,x=1.16+.32*u;
+      const z=Math.max(level,cabinSole+.004,interpolate(.55+deckDepth,.23,u));
+      for(let j=0;j<=8;j++){
+        const v=j/4-1,froth=.006*Math.sin(23*u-15*time+4*v);
+        points.setXYZ(j*17+i,x,.454+v*(.03+.115*spread+froth),z+.01+froth);
+      }
     }
-    cabinWaterPositions.needsUpdate=true;
+    points.needsUpdate=true;runnel.geometry.computeVertexNormals();
   }
-  cabinWater.visible=false;
+  // Intersect each bilge surface with the loft. At low fill, even the
+  // centreline can be dry at the ends of a compartment.
+  const bilgeSegments=32;
+  function fitBilge(level,z,sign){
+    const g=level.geometry,position=g.attributes.position,row=bilgeSegments+1;
+    let first=row,last=-1;
+    for(let j=0;j<row;j++){
+      const dx=2.18*(j/bilgeSegments-.5);
+      const x=level.position.x+dx,centre=z+dx*slopeX;
+      if(hullHalfBeam(x,centre)<=.025)continue;
+      // Find where the inclined surface intersects this side of the V.
+      let beam=0,outer=.93;
+      for(let n=0;n<10;n++){
+        const y=(beam+outer)*.5;
+        if(y<hullHalfBeam(x,centre+sign*y*slopeY)-.025)beam=y;
+        else outer=y;
+      }
+      first=Math.min(first,j);last=j;
+      position.setXYZ(sign>0?j:j+row,dx,sign*beam,dx*slopeX+sign*beam*slopeY);
+      position.setXYZ(sign>0?j+row:j,dx,0,dx*slopeX);
+    }
+    g.setDrawRange(last>first?6*first:0,6*Math.max(0,last-first));
+    position.needsUpdate=true;
+    g.computeVertexNormals();
+    level.position.z=z;
+  }
   const floodingEffects=panelCentres.map((x,index)=>{
     const sign=index<3?1:-1,particles=new Float32Array(60*3),geometry=new T.BufferGeometry();
     geometry.setAttribute('position',new T.BufferAttribute(particles,3).setUsage(T.DynamicDrawUsage));
     const spray=new T.Points(geometry,new T.PointsMaterial({color:0x8ad4e7,size:.061,transparent:true,
       opacity:.72,depthWrite:false}));
     spray.name='Flood inflow '+(index+1);spray.frustumCulled=false;spray.visible=false;group.add(spray);
-    const level=cabinPart(new T.PlaneGeometry(2.18,.94),0x4d9eac,[x,sign*.46,-.65],group);
+    const level=cabinPart(new T.PlaneGeometry(2.18,.94,bilgeSegments,1),0x4d9eac,[x,0,0],group);
+    level.name='Bilge water '+(index+1);
+    level.frustumCulled=false;
     level.material.transparent=true;level.material.opacity=.58;level.material.depthWrite=false;level.visible=false;
     return {sign,spray,particles,level};
   });
-  function updateDamage(health,flood,panels,time){
-    setCabinWater(.5*(flood[13]+flood[28]));
+  function updateDamage(health,flood,panels,time,bowDepth=0,deckDepth=0,intoCabin,speed,drives){
+    poolForcing(time,speed,drives);
+    setPools(.5*(flood[13]+flood[28]),bowDepth,deckDepth,intoCabin?intoCabin[0]+intoCabin[1]:0,time);
     for(let i=0;i<floodingEffects.length;i++){
       const {sign,spray,particles,level}=floodingEffects[i],rate=flood[5*i+1],o=3*i;
       const panel=damage[i],holeArea=Math.max(0,flood[5*i+2]);
       panel.condition.value=health[i];
       panel.radius.value=Math.sqrt(holeArea/Math.PI);
       if(holeArea&&sign*panels[o+1]>0)panel.centre.value.set(panels[o],panels[o+2]);
-      level.position.z=flood[5*i+3];
-      level.visible=flood[5*i]>.025&&(i%3!==2||level.position.z<cabinSole);
-      spray.visible=rate>.002&&(i%3!==2||cabinWaterLevel<cabinRoof(cabinFore));
+      const z=flood[5*i+3];
+      level.visible=flood[5*i]>.025&&(i%3!==2||z<cabinSole);
+      if(level.visible)fitBilge(level,z,sign);
+      // Companionway inflow raises the interior level without a hull jet.
+      spray.visible=holeArea>0&&rate>.002&&(i%3!==2||cabinWaterLevel<cabinRoof(cabinFore));
       if(!spray.visible)continue;
       const originX=holeArea?panel.centre.value.x:panels[o],dims=hullSection(originX);
       const [,w,top,keel]=dims;
@@ -1260,8 +1043,10 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     rod(behind(.025),behind(.006),.069,steel,cameraMaterial);
     rod(behind(.006),behind(.003),.052,0x234450,cameraMaterial);
   }
-  const swivel=new T.Group();swivel.name='Roof searchlight';swivel.userData.physicsJoint={axis:[0,0,1],label:'Searchlight swivel'};swivel.position.set(.56,0,searchlightHeight);group.add(swivel);
-  rod([.56,0,2.18],[.56,0,searchlightHeight-.035],.043,steel);
+  const swivel=new T.Group();swivel.name='Roof searchlight';swivel.userData.physicsJoint={axis:[0,0,1],label:'Searchlight swivel'};
+  node('SearchlightPivot').getWorldPosition(swivel.position);
+  group.worldToLocal(swivel.position);
+  group.add(swivel);
   const housing=fixed(new T.CylinderGeometry(.116,.129,.18,18),steel,swivel);
   housing.rotation.z=-Math.PI/2;
   const lens=fixed(new T.CircleGeometry(.11,20),0xfff1c6,swivel,true);
@@ -1324,29 +1109,20 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
       ctx.font='13px monospace';ctx.fillText(footer,x+9,height-10);
       texture.needsUpdate=true;
     }
-    if(interior){
-      // Independent displays fit the two 320's recessed bezels.
-      const chart=createDisplay('Live harbor chart',.235,.130,[-.031,-.405,1.518],320,176);
-      const sonar=createDisplay('Live imaging sonar',.235,.130,[-.031,-.689,1.518],320,176);
-      panel=rpm=>{
-        const bearing=(450-group.rotation.z*180/Math.PI)%360;
-        paintScreen(chart,chartCanvas,'HARBOR CHART','HDG '+Math.round(bearing)+'°');
-        paintScreen(sonar,sonarCanvas,'3D IMAGING SONAR','0–'+sonarCanvas.dataset.range+' m   '+Math.round(Math.abs(rpm))+' RPM');
-      };
-    }else{
-      const combined=createDisplay('Live sonar and chart display',.82,.265,[.033,-.40,1.55],512,176);
-      panel=rpm=>{
-        const bearing=(450-group.rotation.z*180/Math.PI)%360;
-        paintScreen(combined,sonarCanvas,'3D IMAGING SONAR','0–'+sonarCanvas.dataset.range+' m   '+Math.round(Math.abs(rpm))+' RPM',0,256);
-        paintScreen(combined,chartCanvas,'HARBOR CHART','HDG '+Math.round(bearing)+'°',256,256);
-      };
-    }
+    const chart=createDisplay('Live harbor chart',.235,.130,[-.038,-.405,1.518],320,176);
+    const sonar=createDisplay('Live imaging sonar',.235,.130,[-.038,-.689,1.518],320,176);
+    panel=rpm=>{
+      const bearing=(450-group.rotation.z*180/Math.PI)%360;
+      paintScreen(chart,chartCanvas,'HARBOR CHART','HDG '+Math.round(bearing)+'°');
+      paintScreen(sonar,sonarCanvas,'3D IMAGING SONAR','0–'+sonarCanvas.dataset.range+' m   '+Math.round(Math.abs(rpm))+' RPM');
+    };
   }
   beam.visible=false;
   function setElectricalPower(on){
     if(electricalPower===on)return;
     electricalPower=on;
     for(const screen of panelScreens)screen.color.setHex(on?0xffffff:0x000000);
+    media.material.emissiveIntensity=on?1.25:0;
     if(on)return;
     setCabinLight(false);setRadio(false);
     emitters.visible=beam.visible=lens.visible=false;
@@ -1373,13 +1149,16 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     }
   }
   let previousTime,shaftRPM=0;
-  function update(t,rpm,steer,settings,seaTime=t){
-    if(electricalPower)radar.rotation.z=(seaTime%2.5)*(2*Math.PI/2.5);
+  function update(t,rpm,steer,settings,seaTime=t,driveState){
+    if(previousTime!==undefined)slideWindshield(Math.max(0,t-previousTime));
     if(previousTime!==undefined){
-      const advance=(t-previousTime)*rpm*Math.PI/30;
-      for(const {rotor,direction} of propellers)rotor.rotation.x=(rotor.rotation.x+direction*advance)%(2*Math.PI);
+      const advance=(t-previousTime)*Math.PI/30;
+      for(const {rotor,direction,index} of propellers)rotor.rotation.x=(rotor.rotation.x+direction*advance*(driveState?.[index]??rpm))%(2*Math.PI);
     }
-    for(const drive of drives)drive.rotation.z=steer;
+    for(let i=0;i<2;i++){
+      drives[i].rotation.z=driveState?.[2+i]??steer;
+      tabs[i].rotation.y=-T.MathUtils.degToRad(driveState?.[4+i]??0);
+    }
     previousTime=t;shaftRPM=rpm;setSteeringWheel(steer);
     if(electricalPower&&panel&&t-lastPanel>=.2){panel(rpm);lastPanel=t;}
     emitters.visible=electricalPower&&Boolean(settings[1]);
@@ -1391,6 +1170,8 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
   }
   function dispose(){
     depthMap.dispose();
+    for(const material of finishes.values())material.dispose();
+
     const geometries=new Set(),materials=new Set();
     group.traverse(o=>{
       if(o.userData.sharedVehicleAsset)return;
@@ -1401,6 +1182,6 @@ export function cabinCruiser(T,sonarCanvas,chartCanvas,driveGeometry){
     for(const m of materials){m.map?.dispose();m.dispose();}
   }
   const lamps=[{swivel,light,beam,lens,under:underwaterLamps[1]},{under:underwaterLamps[8]}];
-  return {group,setLift,update,updateDamage,cabinObjects,deckObjects,setCabinLight,setRadio,setElectricalPower,setWiper,setHelmSwitch,setHelmControls,setAnchor,lamps,searchlight:{swivel,light},underwaterLamps,preloadLighting,dispose,
-    get cabinWaterLevel(){return cabinWaterLevel;},get shaftRPM(){return shaftRPM;}};
+  return {group,toggleWindshield,setSkyReflection,setLift,update,updateDamage,cabinObjects,deckObjects,setCabinLight,setRadio,setElectricalPower,setWiper,setHelmSwitch,setHelmControls,setAnchor,lamps,searchlight:{swivel,light},underwaterLamps,preloadLighting,dispose,
+    cabinSurfaceAt:cabinPool.surfaceAt,get cabinWaterLevel(){return cabinWaterLevel;},get shaftRPM(){return shaftRPM;}};
 }

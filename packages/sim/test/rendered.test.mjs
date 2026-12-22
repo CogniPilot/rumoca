@@ -1,9 +1,11 @@
 // The render stub's page side reads any world's Render System by name: these
-// rows pin the contract (rendered.mjs's header) without a runtime.
+// rows pin the contract (render-system.mjs's header) without a runtime.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from '../viewer/vendor/three.module.mjs';
-import {entityLinks, entityPose, renderPrefix, renderedLayout, renderedScene, scalarOutputs} from '../viewer/rendered.mjs';
+import {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs} from '../viewer/render-system.mjs';
+import {renderedScene} from '../viewer/rendered.mjs';
+import {courseRenderFrame} from '../viewer/regatta-render-system.mjs';
 
 const variables = [
   {name: 'speed', causality: 'output'},
@@ -57,6 +59,21 @@ test('poses, ids and only the active links come from one read', () => {
   assert.deepEqual(entityPose(layout, values, 1).id, 9);
   assert.deepEqual(entityLinks(layout, values, 0).map(link => link.r), [[5, 0, 0.4], [6, 0, 0.4]], 'row 3 is masked');
   assert.deepEqual(entityLinks(layout, values, 1), []);
+});
+
+test('the external course uses the Render System when it publishes the resolved mesh rows', () => {
+  const fields = new Map(Object.entries({
+    'useFleetCourse': 1,
+    'activeBuoys': 1,
+    'render.id': [7, 8, 9],
+    'render.meshId': [2, 3, 0],
+    'render.pose': [21, 22, 0.3, 1, 0, 0, 0, 24, 25, 0.6, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+  }));
+  const race = {has: name => fields.has(name), get: name => fields.get(name)};
+  assert.deepEqual(courseRenderFrame(race), {
+    marks: [{id: 7, mesh: 2, r: [21, 22, 0.3], q: [1, 0, 0, 0]}],
+    launch: {id: 8, mesh: 3, r: [24, 25, 0.6], q: [1, 0, 0, 0]},
+  });
 });
 
 test('a world without links, meshes or scales still renders', () => {

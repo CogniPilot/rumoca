@@ -1,0 +1,10 @@
+{
+  "mainsail": {
+    "wovenFabric": true,
+    "print": {"texture": "raceNumber", "uv": [0.49, 0.249, 0.44, 0.065]}
+  },
+  "jib": {
+    "wovenFabric": true,
+    "print": {"texture": "raceNumber", "uv": [0.40, 0.230, 0.44, 0.097]}
+  }
+}

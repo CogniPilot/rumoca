@@ -1,6 +1,8 @@
+// Modified by Rumoca for shared hull section diagnostics.
 import {rigSelection} from './rig-selection.mjs';
 import {battenPath} from './board/sail-battens.mjs';
-import {forEachGridEdge,forEachHullSectionEdge,surfaceGridColor} from './physics-geometry.mjs';
+import {forEachSection} from './hull-sections.mjs';
+import {forEachGridEdge,surfaceGridColor} from './physics-geometry.mjs';
 
 // All geometry is projected from the current boat and water state. Keeping the
 // annotations in a separate canvas also keeps them out of water captures.
@@ -474,18 +476,14 @@ export function physicsView(T,canvas,status,viewport,select,signal){
   }
 
   function drawHull(hull,boat){
-    const {stations,fractions,separation,volume}=hull;
-    const sections=stations.length/6;
-    for(let side=0;side<(separation>0?2:1);side++)for(let i=0;i<sections;i++){
-      const offset=6*i,x=stations[offset],beam=stations[offset+1],y=(1-2*side)*separation;
-      const wet=volume[sections*side+i];
-      const color=wet>1e-5?colors.wet:colors.dry;
-      ink.strokeStyle=color;ink.lineWidth=1.7;ink.beginPath();
-      forEachHullSectionEdge(stations,fractions,i,y,(x,y0,z0,y1,z1)=>segment(a.set(x,y0,z0),b.set(x,y1,z1),boat));
+    ink.lineWidth=1.7;
+    forEachSection(hull,wet=>{
+      ink.strokeStyle=wet===undefined?colors.main:wet>1e-5?colors.wet:colors.dry;
+      ink.beginPath();
+    },(x,y,z,u,v,w)=>segment(a.set(x,y,z),b.set(u,v,w),boat),(x,y,z,volume)=>{
       ink.stroke();
-      a.set(x,y+beam,stations[offset+5]);
-      if(wet>=.0005&&(sections<=6||i%2===0))label(a,boat,Math.round(wet*1000)+' L',color);
-    }
+      if(volume>=.0005)label(a.set(x,y,z),boat,Math.round(volume*1000)+' L',ink.strokeStyle);
+    });
   }
 
   function drawGrid(field,x,y,tide,color,requireSignal=false){
@@ -512,7 +510,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       const offset=bounded?j*width+i:index(j)*size+index(i);
       const height=heightAt?heightAt(e,n):values[offset]-(subtract?.[offset]??0);
       hasSignal||=Math.abs(height)>.00001;
-      a.set(e,n,tide+height);
+      a.set(e,n,(field.baseAt?.(e,n)??tide)+height);
       const p=project(a);
       gridPixels[k]=p?.x??NaN;gridPixels[k+1]=p?.y??NaN;
       k+=2;
@@ -536,6 +534,9 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       const end=sources[i+4];
       a.set(east+start*cos-across*sin,north+start*sin+across*cos,tide);
       b.set(east+end*cos-across*sin,north+end*sin+across*cos,tide);
+      if(field.baseAt){
+        a.z=field.baseAt(a.x,a.y);b.z=field.baseAt(b.x,b.y);
+      }
       ink.strokeStyle=flux>0?'#fff3cf':'#ff9cce';ink.lineWidth=2;
       ink.beginPath();segment(a,b);ink.stroke();
       center.copy(a).lerp(b,.5);dot(center,null,ink.strokeStyle,2.3);
@@ -551,9 +552,12 @@ export function physicsView(T,canvas,status,viewport,select,signal){
     const side=field.size??Math.sqrt(values.length),step=length/side;
     const levels=bounded?swimmerContourLevels:contourLevels;
     const ix=bounded?0:Math.floor((x-east)/step),iy=bounded?0:Math.floor((y-north)/step);
-    const radius=Math.min(side/2,Math.ceil(24/step));
-    let wakeContours=contourCache.get(kind??'hull');
-    if(wakeContours?.values!==values||wakeContours.stamp!==stamp||wakeContours.ix!==ix||wakeContours.iy!==iy){
+    // Include the full fade to zero so a contour cannot terminate at the
+    // former 24 m plotting boundary inside the 64 m wake tile.
+    const radius=Math.ceil(side/2)+1;
+    let wakeContours=contourCache.get(kind);
+    // The hull's reusable buffer and moving fade window change every draw.
+    if(!bounded||wakeContours?.values!==values||wakeContours.stamp!==stamp||wakeContours.ix!==ix||wakeContours.iy!==iy){
       const wrap=index=>(index%side+side)%side;
       const at=(i,j)=>values[bounded?j*side+i:wrap(j)*side+wrap(i)]*
         (wakeWeight?wakeWeight(Math.hypot(east+i*step-focus.x,north+j*step-focus.y),length):1);
@@ -581,7 +585,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
         }
       }
       wakeContours={values,stamp,ix,iy,paths,low,high};
-      contourCache.set(kind??'hull',wakeContours);
+      if(bounded)contourCache.set(kind,wakeContours);
     }
     for(const [index,path] of wakeContours.paths.entries()){
       if(!path.length)continue;
@@ -646,7 +650,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       const height=field.height??fields.tide;
       const dimensions=drawGrid(field,x,y,height,colors[key],key==='wake');
       if(!dimensions)continue;
-      const frame=field.local?'follows hull heading, offset from incident sea':key==='wake'||field.advected?'current drift':'world axes';
+      const frame=field.local?'relative to incident sea · '+Math.min(...field.values).toFixed(2)+' to '+Math.max(...field.values).toFixed(2)+' m':key==='wake'||field.advected?'current drift':'world axes';
       captions.push(name+' '+dimensions+' · '+frame);
       if(key==='near')drawSources(field,height);
       if(key==='wind')captions.push('Long swell is analytic');
@@ -775,7 +779,7 @@ export function physicsView(T,canvas,status,viewport,select,signal){
       if(catalogs.get(group)?.parts.length)captions.push('Hover or tap a marker to inspect a part.');
     }
     if(options.hulls){
-      if(hull?.stations)drawHull(hull,group);
+      if(hull?.stations||hull?.vertices)drawHull(hull,group);
       if(body.strips)drawCruiserStrips(body.strips,body.stripWater,group,body.stripPose);
       for(let i=0;body.hullPoints&&i<body.hullPoints.length;i+=6){
         a.fromArray(body.hullPoints,i);

@@ -260,6 +260,20 @@ static bool rmc_value_changed(double before, double after, double tol) {
     double scale = fmax(1.0, fmax(fabs(before), fabs(after)));
     return fabs(before - after) > fabs(tol) * scale;
 }
+static bool rmc_values_changed(const double* before, const double* after, size_t count, double tol) {
+    const size_t block = 64;
+    for (size_t start = 0; start < count;) {
+        const size_t remaining = count - start;
+        const size_t lanes = remaining < block ? remaining : block;
+        if (memcmp(before + start, after + start, lanes * sizeof(double)) != 0) {
+            for (size_t i = start; i < start + lanes; ++i) {
+                if (rmc_value_changed(before[i], after[i], tol)) return true;
+            }
+        }
+        start += lanes;
+    }
+    return false;
+}
 static bool rmc_root_overridden(const ModelInstance* m, size_t root) {
     for (size_t k = 0; k < m->rmc_override_count; ++k) if (m->rmc_override_root[k] == root) return true;
     return false;
@@ -499,7 +513,7 @@ static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) 
 {{ event_scratch("before", fmi_event_workspace.projection) }}
     memcpy(before, m->y, sizeof(m->y));
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
-    for (size_t k = 0; k < Y_LEN; ++k) if (rmc_value_changed(before[k], m->y[k], m->tolerance)) { *changed = true; break; }
+    *changed = rmc_values_changed(before, m->y, Y_LEN, m->tolerance);
     return {{ prefix }}OK;
 }
 
@@ -741,34 +755,43 @@ static {{ prefix }}Status rmc_observe(ModelInstance* m) { (void)m; return {{ pre
 {{ update_rows("rmc_runtime_assignments", solve.discrete.runtime_assignment_plan, ev.runtime_targets, schedule.fixed_point_cap, prefix) }}
 {{ update_rows("rmc_post_commit_assignments", solve.discrete.post_commit_assignment_plan, ev.post_commit_targets, schedule.fixed_point_cap, prefix) }}
 
-/* The pre-binding lanes (pre_params.rs). */
-{%- set lanes = ev.pre_bindings %}
-{%- if ev.iteration_lanes|length > 0 %}
-static double rmc_pre_source(const double* y, const double* p, size_t lane) {
-{%- if lanes|length > 0 %}
-    static const size_t source[{{ lanes|length }}] = { {% for lane in lanes %}{{ lane.source }},{% endfor %} };
-    static const bool from_y[{{ lanes|length }}] = { {% for lane in lanes %}{{ "true" if lane.column == "y" else "false" }},{% endfor %} };
-    return from_y[lane] ? y[source[lane]] : p[source[lane]];
-{%- else %}
-    (void)y; (void)p; (void)lane; return 0.0;
-{%- endif %}
-}
-static const size_t rmc_pre_dest[{{ [lanes|length, 1]|max }}] = { {% for lane in lanes %}{{ lane.dest }},{% else %}0{% endfor %} };
-static const size_t rmc_iteration_lanes[{{ [ev.iteration_lanes|length, 1]|max }}] = { {% for lane in ev.iteration_lanes %}{{ lane }},{% else %}0{% endfor %} };
-static const size_t rmc_iteration_lane_count = {{ ev.iteration_lanes|length }};
-#define RMC_ITERATION_LANES rmc_iteration_lane_count
+/* The Solve IR's ordered ranges of pre bindings that participate in iteration. */
+{%- set history_runs = ev.iteration_runs %}
+{%- if history_runs %}
+static const struct { bool in_y; size_t source, target, count; } rmc_history_runs[] = {
+{%- for run in history_runs %}
+    { {{ "true" if run.column == "y" else "false" }}, {{ run.source }}, {{ run.target }}, {{ run.count }} },
+{%- endfor %}
+};
+#define RMC_HISTORY_RUN_COUNT (sizeof(rmc_history_runs) / sizeof(rmc_history_runs[0]))
 {%- endif %}
 /* pre_params.rs advance_event_iteration_pre_params: the next pass reads the
    previous pass's values; `changed` when any differs. */
 static bool rmc_advance_lanes(ModelInstance* m) {
     bool changed = false;
-{%- if ev.iteration_lanes|length > 0 %}
+{%- if history_runs %}
+{%- if ev.pre_commit_needs_snapshot %}
 {{- event_scratch("current", fmi_event_workspace.history) }}
-    for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) current[k] = rmc_pre_source(m->y, m->p, rmc_iteration_lanes[k]);
-    for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) {
-        double* pre = &m->p[rmc_pre_dest[rmc_iteration_lanes[k]]];
-        if (!changed) changed = memcmp(pre, &current[k], sizeof(double)) != 0;
-        *pre = current[k];
+    for (size_t i = 0, offset = 0; i < RMC_HISTORY_RUN_COUNT; ++i) {
+        const double* source = rmc_history_runs[i].in_y ? m->y : m->p;
+        const size_t count = rmc_history_runs[i].count;
+        memcpy(current + offset, source + rmc_history_runs[i].source, count * sizeof(double));
+        offset += count;
+    }
+    for (size_t i = 0, offset = 0; i < RMC_HISTORY_RUN_COUNT; ++i) {
+        const double* source = current + offset;
+        offset += rmc_history_runs[i].count;
+{%- else %}
+    for (size_t i = 0; i < RMC_HISTORY_RUN_COUNT; ++i) {
+        const double* column = rmc_history_runs[i].in_y ? m->y : m->p;
+        const double* source = column + rmc_history_runs[i].source;
+{%- endif %}
+        double* target = m->p + rmc_history_runs[i].target;
+        const size_t bytes = rmc_history_runs[i].count * sizeof(double);
+        if (memcmp(target, source, bytes) != 0) {
+            changed = true;
+            memcpy(target, source, bytes);
+        }
     }
 {%- else %}
     (void)m;
@@ -777,10 +800,11 @@ static bool rmc_advance_lanes(ModelInstance* m) {
 }
 /* pre_params.rs event_iteration_plan_settled. */
 static bool rmc_lanes_settled(const ModelInstance* m) {
-{%- if ev.iteration_lanes|length > 0 %}
-    for (size_t k = 0; k < RMC_ITERATION_LANES; ++k) {
-        double current = rmc_pre_source(m->y, m->p, rmc_iteration_lanes[k]);
-        if (memcmp(&m->p[rmc_pre_dest[rmc_iteration_lanes[k]]], &current, sizeof(double)) != 0) return false;
+{%- if history_runs %}
+    for (size_t i = 0; i < RMC_HISTORY_RUN_COUNT; ++i) {
+        const double* source = rmc_history_runs[i].in_y ? m->y : m->p;
+        if (memcmp(m->p + rmc_history_runs[i].target, source + rmc_history_runs[i].source,
+                   rmc_history_runs[i].count * sizeof(double)) != 0) return false;
     }
 {%- else %}
     (void)m;
@@ -844,7 +868,7 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
             same = memcmp(entry + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
                           rmc_surface_runs[j].count * sizeof(double)) == 0;
 {%- endif %}
-        for (size_t i = 0; same && i < Y_LEN; ++i) same = !rmc_value_changed(entry[i], m->y[i], m->tolerance);
+        if (same) same = !rmc_values_changed(entry, m->y, Y_LEN, m->tolerance);
         repeats = same;
     }
     double* slot = s->data + s->head * s->width;

@@ -76,7 +76,8 @@ package SharkContact "Contact between articulated triangle meshes and harbor geo
     Boolean island;
   algorithm
     best:=zeros(7);center:=.5*(lo+hi);
-    island:=hi[1]>=7 and lo[1]<=65 and hi[2]>=17 and lo[2]<=63;
+    island:=hi[1]>=Shore.islandCenter[1]-Shore.surveyHalfWidth and lo[1]<=Shore.islandCenter[1]+Shore.surveyHalfWidth
+      and hi[2]>=Shore.islandCenter[2]-Shore.surveyHalfHeight and lo[2]<=Shore.islandCenter[2]+Shore.surveyHalfHeight;
     if not island and (hi[1]<BedGrid.low or hi[2]<BedGrid.low or lo[1]>BedGrid.high or lo[2]>BedGrid.high or
         (abs(center[1]-10)+.5*(hi[1]-lo[1]))^2+(abs(center[2])+.5*(hi[2]-lo[2]))^2<27^2) then
       i:=1;
@@ -86,8 +87,8 @@ package SharkContact "Contact between articulated triangle meshes and harbor geo
       end while;
       return;
     end if;
-    dx:=if island then 58/74 else BedGrid.spacing;dy:=if island then 46/62 else BedGrid.spacing;
-    x0:=if island then 7 else BedGrid.low;y0:=if island then 17 else BedGrid.low;
+    dx:=if island then Shore.stepEast else BedGrid.spacing;dy:=if island then Shore.stepNorth else BedGrid.spacing;
+    x0:=if island then Shore.islandCenter[1]-Shore.surveyHalfWidth else BedGrid.low;y0:=if island then Shore.islandCenter[2]-Shore.surveyHalfHeight else BedGrid.low;
     imin:=integer(floor((lo[1]-x0)/dx));imax:=integer(floor((hi[1]-x0)/dx));
     jmin:=integer(floor((lo[2]-y0)/dy));jmax:=integer(floor((hi[2]-y0)/dy));
     ix:=imin;
@@ -96,7 +97,7 @@ package SharkContact "Contact between articulated triangle meshes and harbor geo
       while iy<=jmax loop
         for k in 1:4 loop
           x:=x0+(ix+(if k==2 or k==3 then 1 else 0))*dx;y:=y0+(iy+(if k>=3 then 1 else 0))*dy;
-          if island then z:=Shore.terrain(x-36,y-40);else (z,normal):=Bathymetry.plane(x,y);end if;
+          if island then z:=Shore.terrain(x-Shore.islandCenter[1],y-Shore.islandCenter[2]);else (z,normal):=Bathymetry.plane(x,y);end if;
           quad[k,:]:={x,y,z};
         end for;
         if max(quad[:,3])>lo[3] then

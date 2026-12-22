@@ -1,12 +1,13 @@
+// Modified by Rumoca for the wider fringing reef.
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {wreckShoalLanes} from './wreck-fish.mjs';
 import {createFishCollisionOverlay,fishBodyShape} from './fish-body.mjs';
 
 // Patch centres follow the submerged island shelf. The spaces between them are bare sand.
 const patches = [
-  [-16.3,-12.8,0],[-13.0,-14.0,2],[-20,-9.1,1],[-22,-5.9,3],
-  [-22.2,4,2],[-16,11.5,0],[-10.5,14.3,1],[1.8,15.8,2],
-  [13.2,13.0,0],[20.4,8.1,3],[22.2,-3.8,1],[17.5,-11.2,2],[4.6,-15.7,0]
+  [-42.6,-31.9,0],[-38.8,-33.7,2],[-48,-28.5,1],[-51,-24.4,3],
+  [-53,-11,2],[-45,10,0],[-31,30,1],[-3,41,2],
+  [25,35,0],[42,21,3],[46,-5,1],[33,-28,2],[4.6,-41,0]
 ];
 const names = ['Staghorn', 'Finger coral', 'Foliose plate coral', 'Sea fan'];
 const palettes = [

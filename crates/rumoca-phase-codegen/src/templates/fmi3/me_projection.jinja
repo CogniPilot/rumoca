@@ -2604,13 +2604,16 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 };
 {%- set derivative_steps = me.derivative.steps if me.derivative is defined else [] %}
 {%- set algebraic_steps = me.algebraic.steps if me.algebraic is defined else [] %}
-{%- set refresh_steps = derivative_steps + algebraic_steps %}
+{%- set remainder_steps = me.derivative_remainder.steps if me.derivative_remainder is defined and me.derivative_remainder and not me.switching else [] %}
+{%- set refresh_steps = derivative_steps + algebraic_steps + remainder_steps %}
 {%- if not device and refresh_steps %}
-/* Keep dispatch out of the hot refresh schedules in WebAssembly.
+/* Keep dispatch out of the hot CPU refresh schedules.
    Keep direct sequences in bounded functions so backends can compile them
    individually. Other schedules use the same shared dispatcher below. */
-#if defined(__wasm__)
 {%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
+{%- if step in remainder_steps %}
+#if !defined(__wasm__)
+{%- endif %}
 {%- set first = step[1] %}
 {%- for chunk in me.assign.sequence[first:first + step[2]]|batch(24) %}
 {{ q }} RMC_NOINLINE int rmc_asg_block_{{ first }}_{{ loop.index0 }}(ModelInstance* m) {
@@ -2630,17 +2633,23 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- endfor %}
     return 0;
 }
-{%- endfor %}
+{%- if step in remainder_steps %}
 #endif
+{%- endif %}
+{%- endfor %}
 {%- endif %}
 /* One issued schedule, in order; the first non-zero program result stops it. */
 {{ api }} int rmc_assign(ModelInstance* m, size_t first, size_t count) {
 {%- if not device and refresh_steps %}
-#if defined(__wasm__)
 {%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
+{%- if step in remainder_steps %}
+#if !defined(__wasm__)
+{%- endif %}
     if (first == {{ step[1] }} && count == {{ step[2] }}) return rmc_asg_schedule_{{ step[1] }}(m);
-{%- endfor %}
+{%- if step in remainder_steps %}
 #endif
+{%- endif %}
+{%- endfor %}
 {%- endif %}
     for (size_t k = first; k < first + count; ++k) { int result = rmc_asg_call(rmc_asg_seq[k], m); if (result != 0) return result; }
     return 0;

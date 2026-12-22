@@ -1,4 +1,4 @@
-import {launchAddress,pageWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
+import {launchAddress,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
 import {createNamedRoom,namedRoomChannel,namedRoomId,observeDirectory,privateRoom,publicRoom,validFleetRoom} from './fleet-directory.mjs';
 import {optionalFleetSeat} from './fleet-seat.mjs';
 import {fleetNetworkChanges,legacyFleetService,multiplayerUnavailable} from './fleet-network.mjs';
@@ -11,6 +11,20 @@ export async function chooseVehicle(url){
   const dialog=$('vehiclePicker'),form=dialog.querySelector('form'),vehicles=$('vehicleType');
   const world=$('worldType'),protocols={},pickers={};
   for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
+  const coastal=await stagedCoastalWorld();
+  const hasSetup=Boolean($('scenario-status'));
+  if(coastal&&![...world.options].some(option=>option.value===coastal.id))world.add(new Option(coastal.name,coastal.id));
+  if(coastal&&!hasSetup){
+    const worldLabel=dialog.querySelector('label[for="worldType"]');
+    dialog.querySelector('label[for="vehicleType"]').before(worldLabel,world);
+  }
+  const localVehicles=[...vehicles.options];
+  function switchVehicles(){
+    if(hasSetup||!coastal)return;
+    if(world.value===coastal.id){
+      vehicles.replaceChildren(...Object.entries(coastal.labels).map(([id,label])=>new Option(label,id)));
+    }else if(vehicles.options[0]?.value==='defender-110')vehicles.replaceChildren(...localVehicles);
+  }
   const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value)&&!vehicles.selectedOptions[0]?.dataset.solo,
     elsewhere=()=>pageWorld()!==world.value;
   const spawn=$('entrySpawn'),mapButton=$('entryMapOpen'),mapDialog=$('entryMap');
@@ -168,7 +182,7 @@ export async function chooseVehicle(url){
   }
   fleetNetworkChanges.addEventListener('change',()=>{directoryRows=[];serviceRows=[];mode(multi);},{signal:mapLifetime.signal});
   $('pickSolo').onclick=()=>mode(false);$('pickFleet').onclick=()=>mode(true);
-  world.onchange=()=>{directoryRows=[];serviceRows=[];mode(multi);};
+  world.onchange=()=>{switchVehicles();directoryRows=[];serviceRows=[];mode(multi);};
   vehicles.onchange=()=>{
     if(multi&&!rooms()){mode(false);return;}
     listSpawns();update();
@@ -219,6 +233,8 @@ export async function chooseVehicle(url){
     }finally{busy=false;update();}
   };
   dialog.oncancel=e=>e.preventDefault();
+  if(coastal&&url.searchParams.get('choose')===coastal.id)world.value=coastal.id;
+  switchVehicles();
   mode(invited||url.searchParams.get('menu')==='fleet');
   dialog.showModal();
   // Enter joins straight from an invitation.

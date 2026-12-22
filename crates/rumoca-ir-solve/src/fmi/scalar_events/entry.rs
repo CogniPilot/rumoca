@@ -1,4 +1,4 @@
-//! Storage of the event-entry values consumed by the generated C profile.
+//! Event-entry snapshots and iteration history copy runs.
 
 use std::collections::BTreeMap;
 
@@ -7,14 +7,14 @@ use serde::Serialize;
 use super::PreLane;
 
 #[derive(Debug, Serialize)]
-struct EntryRun {
+pub(super) struct CopyRun {
     column: &'static str,
     source: usize,
     target: usize,
     count: usize,
 }
 
-fn append(runs: &mut Vec<EntryRun>, column: &'static str, source: usize, target: usize) {
+fn append(runs: &mut Vec<CopyRun>, column: &'static str, source: usize, target: usize) {
     if let Some(run) = runs.last_mut()
         && run.column == column
         && run.source.checked_add(run.count) == Some(source)
@@ -22,7 +22,7 @@ fn append(runs: &mut Vec<EntryRun>, column: &'static str, source: usize, target:
     {
         run.count += 1;
     } else {
-        runs.push(EntryRun {
+        runs.push(CopyRun {
             column,
             source,
             target,
@@ -31,12 +31,23 @@ fn append(runs: &mut Vec<EntryRun>, column: &'static str, source: usize, target:
     }
 }
 
+/// Coalesce lanes in the issued iteration order. A run never crosses a
+/// storage column or a gap in either the source or the destination.
+pub(super) fn iteration_runs(pre: &[PreLane], lanes: &[usize]) -> Vec<CopyRun> {
+    let mut runs = Vec::new();
+    for &index in lanes {
+        let lane = &pre[index];
+        append(&mut runs, lane.column, lane.source, lane.dest);
+    }
+    runs
+}
+
 #[derive(Debug, Serialize)]
 pub(super) struct EventEntryStorage {
     full_parameters: bool,
     scalar_count: usize,
-    capture: Vec<EntryRun>,
-    seed_history: Vec<EntryRun>,
+    capture: Vec<CopyRun>,
+    seed_history: Vec<CopyRun>,
     condition_sources: Vec<usize>,
 }
 
@@ -150,4 +161,47 @@ fn event_entry_reuses_captured_values_and_seeds_history_from_its_snapshot() {
             vec![22, 25, 22],
         );
     }
+}
+
+#[test]
+fn event_iteration_runs_keep_the_issued_lane_order() {
+    let pre = [
+        PreLane {
+            dest: 2,
+            column: "p",
+            source: 0,
+        },
+        PreLane {
+            dest: 3,
+            column: "p",
+            source: 1,
+        },
+        PreLane {
+            dest: 4,
+            column: "y",
+            source: 2,
+        },
+        PreLane {
+            dest: 5,
+            column: "y",
+            source: 3,
+        },
+        PreLane {
+            dest: 0,
+            column: "p",
+            source: 2,
+        },
+    ];
+    let runs = iteration_runs(&pre, &[4, 0, 1, 3, 2]);
+    assert_eq!(
+        runs.iter()
+            .map(|run| (run.column, run.source, run.target, run.count))
+            .collect::<Vec<_>>(),
+        [
+            ("p", 2, 0, 1),
+            ("p", 0, 2, 2),
+            ("y", 3, 5, 1),
+            ("y", 2, 4, 1)
+        ],
+    );
 }

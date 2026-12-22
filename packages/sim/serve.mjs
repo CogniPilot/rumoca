@@ -36,7 +36,7 @@ const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.mo': 'text/plain; charset=utf-8',
   '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp',
-  '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
 };
 
 async function sendFile(full, request, response, source) {

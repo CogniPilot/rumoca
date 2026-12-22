@@ -1,0 +1,16 @@
+version = 1
+name = "wgsl-function"
+description = "A binding-free WGSL function for stateless Modelica shading equations"
+ir = "solve"
+reads = ["solve"]
+execution_mode = "jit"
+deployment_class = "gpu"
+readiness_level = 0
+
+[capabilities]
+exact_algebraic_assignments = true
+scalar_fallback = true
+
+[[files]]
+path = "{{ model_name }}.wgsl"
+template = "function.wgsl.jinja"

@@ -1,5 +1,5 @@
 import {readScenario, simWorlds, writeScenario} from './scenario.mjs';
-import {pageWorld} from './worlds.mjs';
+import {pageWorld, stagedCoastalWorld} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -21,6 +21,12 @@ async function loadWorlds() {
     if (!source.ok) throw new Error('The catalog’s ' + entry.name + ' model could not be loaded.');
     return source.text();
   });
+  const coastal = await stagedCoastalWorld();
+  if (coastal) {
+    const {id,name,model,systems,labels}=coastal;
+    worlds.push({id,name,model,bindings:new Map(Object.entries(systems)
+      .map(([key,value])=>[key,'Rumoca.Systems.'+value+'.System'])),labels:new Map(Object.entries(labels))});
+  }
   if (!worlds.some(candidate => candidate.id === world.value)) {
     throw new Error('No compatible systems were found for this world.');
   }

@@ -1,0 +1,38 @@
+:root {
+  color-scheme: dark;
+  font: 14px system-ui, sans-serif;
+  color: #e0f1f0;
+  background: #12313d;
+}
+body { margin: 0; }
+#oceanView { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+header, #controls, #startup {
+  position: fixed;
+  left: 14px;
+  padding: 12px 14px;
+  border: 1px solid #47656e;
+  border-left: 2px solid #ffb04a;
+  border-radius: 5px;
+  background: #102b35ed;
+}
+header { top: 14px; }
+h1 { font: 24px Georgia, serif; margin: 0 0 .35em; }
+output { font: 13px ui-monospace, monospace; }
+#controls { bottom: 14px; max-width: calc(100vw - 56px); }
+#controls div { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+#controls div[hidden] { display: none; }
+#controls div + div, #controls p { margin: 9px 0 0; }
+#controls p { color: #a7cacb; }
+label:not([hidden]) { display: grid; gap: 4px; }
+select, button {
+  font: inherit;
+  color: inherit;
+  background: #173b47;
+  border: 1px solid #72979d;
+  border-radius: 4px;
+  padding: 5px 7px;
+}
+input { accent-color: #82d1c0; }
+#startup { top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: min(18em, 72vw); }
+[data-ocean-home] { color: #a6e2d6; }
+#startup a { display: block; margin-top: .6em; }

@@ -1,5 +1,70 @@
 within Rumoca.Tests;
 model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current and contact conventions"
+  function checkBowWaves "A breaking shoulder carries the high-speed jet outboard without a point spike"
+    output Boolean passed;
+  protected
+    constant Real stations[7]={-2.52,-1.9,-.9,.15,1.12,1.95,2.52};
+    constant Real widths[7]={.09,.156,.185,.184,.155,.093,.009};
+    constant Real volume[2,6]=[.006,.030,.042,.037,.024,.006;0,0,0,0,0,0];
+    Real strips[12,3],sources[14,6],linear[14,6],profile[4,25,4],head;
+    Real calm[12,4],wind[12,4],later[12,4];
+  algorithm
+    strips:=Marine.Environment.WakeSpectrum.hullSource(0,0,0,0,0,stations,1.02,volume);
+    (sources,profile):=Systems.Sailboat.Hobie16.BowWave({11,0},strips,stations,widths,5);
+    linear:=Marine.Environment.BowWavePatch.hullSources({11,0},strips,stations,widths,true);
+    head:=Marine.Environment.BowWavePatch.potentialHead(2.5,1,{11,0},sources);
+    assert(head>0 and head<.25 and max(abs(sources[:,3]-linear[:,3]))<1e-9,
+      "Breaking must spread the bow pressure while retaining displaced flux");
+    assert(profile[1,10,2]>profile[2,10,2] and max(profile[1,:,4])>1 and max(abs(profile[3:4,:,:]))<1e-9,
+      "Only the wet pontoon throws a sheet, with a wider lip downwind");
+    (sources,profile):=Systems.Sailboat.Hobie16.BowWave({3,0},strips,stations,widths,0);
+    linear:=Marine.Environment.BowWavePatch.hullSources({3,0},strips,stations,widths,true);
+    assert(max(abs(sources-linear))<1e-9,"Keep the unbroken low-speed potential");
+    calm:=Marine.Environment.SpectralSea.shortWaves(0,0,10);
+    wind:=Marine.Environment.SpectralSea.shortWaves(0,10,10);
+    later:=Marine.Environment.SpectralSea.shortWaves(.1,10,10);
+    assert(max(abs(calm[:,3]))<1e-9 and min(wind[:,3])>0 and min(wind[:,4]-later[:,4])>0,
+      "Short waves respond to wind and advance on the model clock");
+    passed:=true;
+  end checkBowWaves;
+  function checkPontoonMark "Both forward hulls meet the side of a floating mark"
+    output Boolean passed;
+  protected
+    constant Real stations[7]={-2.52,-1.9,-.9,.15,1.12,1.95,2.52};
+    constant Real widths[7]={.09,.156,.185,.184,.155,.093,.009};
+    Real load[12],delta[3];
+  algorithm
+    for i in 1:2 loop
+      delta:={-1.3*(3-2*i),1.80,0};
+      load:=Systems.Regatta.markContact(delta,{1,(i-1)*Modelica.Constants.pi,0,0,0,0,-3,0,0,0,0},
+        stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
+      assert(load[2]>1000,"The bottom of the mark must not mask lateral contact with the hull");
+      assert(max(abs(load[1:3]+load[7:9]))<1e-6 and
+        max(abs(load[4:6]+load[10:12]+cross(delta,load[1:3])))<1e-6,
+        "The reaction on the mark balances the force and moment on the boat");
+    end for;
+    load:=Systems.Regatta.markContact({-1.3,2.2,0},{1,0,0,0,0,0,-3,0,0,0,0},
+      stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
+    assert(max(abs(load))<1e-6,"A hull clear of the mark must feel no load");
+    passed:=true;
+  end checkPontoonMark;
+  function checkMovingHoist "A magnet arriving over a moving receiver seats without a spurious closing speed"
+    output Boolean passed;
+  protected
+    constant Real velocity[3]={15,0,0},dt=.02;
+    constant Real receiver[3]={0,0,1},tip[3]={0,0,2};
+    Real state[14],released[14];
+  algorithm
+    state:=Marine.Harbor.hoistCableStep(cat(1,receiver-dt*velocity,velocity,zeros(8)),
+      dt,tip,velocity,1.04,0,receiver,velocity,identity(3),0,zeros(3),1,false,false);
+    assert(state[14]>.5 and abs(state[13])<1e-9 and max(abs(state[1:3]-receiver))<1e-9,
+      "Forward travel during the cable step must not move the magnet outside the keeper");
+    released:=Marine.Harbor.hoistCableStep(state,dt,tip+dt*velocity,velocity,.99,-.1,
+      receiver+dt*velocity,velocity,identity(3),0,zeros(3),.95,false,false);
+    assert(released[14]<.5 and released[13]>0 and released[3]>receiver[3],
+      "Taking up slack lifts the magnet clear of the moving receiver");
+    passed:=true;
+  end checkMovingHoist;
   function checkDvl
     output Boolean passed;
   protected
@@ -123,7 +188,42 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(max(abs(moment-{0,0,-20}))<1e-12,"Opposing ducts damp positive yaw");
     passed:=true;
   end checkStationLoads;
+  function checkDockLoad "Rotated narrow dock pieces still act on the correct shell sites"
+    import Rumoca.Worlds.Ocean.Harbor.staticLoad;
+    output Boolean passed;
+  protected
+    constant Real sites[2,4]=[0,1,0,100;0,-1,0,100];
+    constant Real boxes[2,7]=[0,0,3,1.2,.15,.2,Modelica.Constants.pi/2;0,-1,3,.15,.2,.2,0];
+    Real load[6];
+  algorithm
+    load:=staticLoad({0,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    assert(max(abs(load-{0,0,56,0,0,0}))<1e-8,"Both contacts contribute once and their moments cancel");
+    load:=staticLoad({0,.3,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    assert(max(abs(load-{0,0,28,-28,0,0}))<1e-8,"Only the aft site overlaps the rotated deck");
+    load:=staticLoad({.2,0,3.19},identity(3),zeros(3),zeros(3),sites,boxes,1);
+    assert(max(abs(load))<1e-8,"No force alongside the deck");
+    passed:=true;
+  end checkDockLoad;
+  function checkJettySurface "Crests overtop both spans and pile runup reverses with the wind"
+    import Rumoca.Worlds.Ocean.Harbor.jettySurface;
+    output Boolean passed;
+  algorithm
+    assert(jettySurface(40,18.5,3,0,0,0)>.84 and jettySurface(40,22,3,0,0,0)>.84,"Overtopping swell");
+    assert(jettySurface(40,17.48,2.3,0,0,0)>.8,"Runup against the seaward edge");
+    assert(abs(jettySurface(40,17.48,5,0,0,0)-1.6)<1e-8,"A submerged edge cannot trap a crest");
+    assert(abs(jettySurface(40,18.5,-.2,0,0,0)+.064)<1e-8,"Sheltered trough under the pontoon");
+    assert(jettySurface(36.68,17.75,.62,0,0,0)>jettySurface(36.68,17.75,.62,0,Modelica.Constants.pi,0)+.04,
+      "Pile runup depends on approach");
+    assert(abs(jettySurface(40,-5,1,0,0,0)-1)<1e-8,"Offshore crest height");
+    assert(abs(Rumoca.Worlds.Ocean.Harbor.gangwayReach(2)^2+(2-.84)^2-6.45^2)<1e-8,"Hinged span");
+    passed:=true;
+  end checkJettySurface;
 initial algorithm
+    assert(checkJettySurface(),"Jetty surface response");
+    assert(checkDockLoad(),"Harbor shell and jetty contacts");
+    assert(checkBowWaves(),"Hobie bow and wind waves");
+    assert(checkPontoonMark(),"Pontoon contact with race marks");
+    assert(checkMovingHoist(),"Moving davit capture and release");
     assert(checkStationLoads(),"Hull station and duct load conventions");
     assert(check(),"Marine physics invariants");
     assert(checkDvl(),"DVL keyframe geometry and correspondence gates");

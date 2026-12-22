@@ -1,0 +1,34 @@
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic %}
+{{ fail("Callable WGSL requires checked algebraic assignments") }}
+{%- endif %}
+{%- set body %}
+const rumoca_p_count = {{ [1, solve.layout.p_scalars] | max }};
+const rumoca_y_count = {{ [1, solve.layout.y_scalars] | max }};
+{%- for name, slot in solve.layout.bindings | dictsort %}
+{%- if slot.P is defined %}
+const rumoca_p_{{ name | sanitize }} = {{ slot.P.index }};
+{%- elif slot.Y is defined %}
+const rumoca_y_{{ name | sanitize }} = {{ slot.Y.index }};
+{%- endif %}
+{%- endfor %}
+fn rumoca_evaluate(p: array<f32, rumoca_p_count>, time: f32) -> array<f32, rumoca_y_count> {
+    var y: array<f32, rumoca_y_count>;
+{%- set cfg = {"time": "time", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+    {
+{%- for target in program.output_indices %}
+        let next_{{ loop.index0 }} = {{ render_solve_row_output_wgsl(ops, loop.index0, cfg) }};
+{%- endfor %}
+{%- for target in program.output_indices %}
+        y[{{ target }}] = next_{{ loop.index0 }};
+{%- endfor %}
+    }
+{%- endfor %}
+    return y;
+}
+{%- endset %}
+{{ real_extremum_prelude("wgsl") }}
+{{ wgsl_real_power_prelude() }}
+{{ body }}

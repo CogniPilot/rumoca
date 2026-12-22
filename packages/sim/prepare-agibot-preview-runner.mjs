@@ -8,7 +8,7 @@ if (solve.state_scalar_count !== 115 || layout.bindings.position?.Y?.index !== 0
   throw new Error('The preview runner expects the A3 Ultra P1 floating-base state layout');
 }
 const fields = [
-  'effort', 'contactPoint', 'contactNormal', 'contactGap', 'activeContacts', 'contactBody',
+  'windENU', 'effort', 'contactPoint', 'contactNormal', 'contactGap', 'activeContacts', 'contactBody',
   'bodyPosition', 'bodyRotation', 'position', 'velocity', 'rig.sphereBody', 'rig.sphereCentre', 'rig.sphereRadius',
 ];
 const aliases = fields.map(field => {
@@ -29,4 +29,12 @@ static constexpr LaunchDim blockIdx{0}, blockDim{1}, threadIdx{0};
 #define __device__
 #define __host__
 #include "AgibotPolicyPlant_ode.cu"
+
+// The preview evaluates one lane on the host.
+extern "C" void attachPlantWorkspace() {
+#ifdef AGIBOTPOLICYPLANT_TYPED_WORKSPACE_BYTES
+  alignas(64) static unsigned char storage[AGIBOTPOLICYPLANT_TYPED_WORKSPACE_BYTES];
+  AgibotPolicyPlant_typed_workspace_attach(storage);
+#endif
+}
 `);
