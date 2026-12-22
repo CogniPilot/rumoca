@@ -4,6 +4,7 @@
  "from": "viewer/",
  "licence": "Apache-2.0 (viewer/LICENSE-ocean_web, viewer/NOTICE-ocean_web)",
  "edited": {
+  "drone.mjs": "assemble the metric RDD2 airframe at its authored rotor pivots and register the position lights",
   "boardwalk-contact.mjs": "convert cocktail contacts, loose pieces and spill motion to the larger glass scale",
   "microduck-cocktail.mjs": "share the one-foot cocktail scale with the contact worker",
   "island-boardwalk-props.mjs": "scale the cocktail and its garnish while keeping contacts in metres",

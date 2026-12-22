@@ -4,7 +4,7 @@ import {droneInertia} from './inertia-view.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
 import {loadInstance} from './fmi3/instance.mjs';
 function loadAirframe(){
-  return new GLTFLoader().loadAsync(new URL('./assets/drone.glb',import.meta.url).href);
+  return new GLTFLoader().loadAsync(new URL('./assets/rdd2.glb',import.meta.url).href);
 }
 import {createPlayablePolicy} from './live-policy-actor.mjs';
 import {getAppliedPolicy} from './live-training-tasks.mjs';
@@ -14,23 +14,17 @@ function assembleAirframe(T,model,mounts){
   const group=new T.Group(),props=[];
   model.rotation.x=Math.PI/2; // glTF +Y up to the vehicle's forward-left-up frame.
   group.add(model);group.updateMatrixWorld(true);
-  const blades=['Object_32','Object_34','Object_36','Object_38'].map(name=>{
-    const mesh=model.getObjectByName(name);
-    if(!mesh)throw Error('Missing propeller in drone.glb: '+name);
-    return {mesh,hub:new T.Box3().setFromObject(mesh,true).getCenter(new T.Vector3())};
-  });
-  const center=new T.Vector3();
-  for(const blade of blades)center.addScaledVector(blade.hub,.25);
-  // Match the mean hub radius to the compiled RDD2 rotor geometry.
-  const span=blades.reduce((sum,{hub})=>sum+Math.hypot(hub.x-center.x,hub.y-center.y),0);
-  const scale=mounts.reduce((sum,_,i)=>i%3===0?sum+Math.hypot(mounts[i],mounts[i+1]):sum,0)/span;
-  model.scale.setScalar(scale);model.position.copy(center).multiplyScalar(-scale);group.updateMatrixWorld(true);
   for(let i=0;i<4;i++){
-    const k=blades.findIndex(({hub})=>Math.sign(hub.x-center.x)===Math.sign(mounts[3*i])&&Math.sign(hub.y-center.y)===Math.sign(mounts[3*i+1]));
-    if(k<0)throw Error('Drone propeller positions disagree with the RDD2 motor layout');
-    const [{hub,mesh}]=blades.splice(k,1);
-    const pivot=new T.Group();pivot.name='RDD2 rotor '+i;pivot.userData.physicsJoint={axis:[0,0,1],label:'Rotor '+(i+1)};pivot.position.copy(hub).sub(center).multiplyScalar(scale);
-    group.add(pivot);pivot.attach(mesh);props.push(pivot);
+    const mesh=model.getObjectByName('RDD2_Prop_'+i);
+    if(!mesh)throw Error('RDD2 airframe is missing rotor '+i);
+    const pivot=new T.Group();
+    pivot.name='RDD2 rotor '+i;
+    pivot.userData.physicsJoint={axis:[0,0,1],label:'Rotor '+(i+1)};
+    mesh.getWorldPosition(pivot.position);
+    group.add(pivot);
+    pivot.attach(mesh);
+    pivot.position.fromArray(mounts,3*i);
+    props.push(pivot);
   }
   return {group,props};
 }
@@ -41,11 +35,9 @@ export async function remoteDroneMesh(T){
   return assembleAirframe(T,model,[d,-d,0,-d,-d,0,-d,d,0,d,d,0]).group;
 }
 
-// The position lights on the drawn airframe (drone.glb as assembled here, forward-left-up): red on the leading face
-// of the front-left arm and green on the front-right one, four fifths of the way out to the motor at mid-arm height,
-// and white on the middle of the body's rear face. check-rdd2-lights holds them to the drawn arms and body.
-export const positionLights=[['Port position light',[.145,.159,-.035],0xff2420],
-  ['Starboard position light',[.145,-.159,-.035],0x23ff5b],['Aft position light',[-.128,0,-.037],0xf3f6ff]];
+// FLU positions on the forward booms and aft plate edge.
+export const positionLights=[['Port position light',[.145,.150,-.036],0xff2420],
+  ['Starboard position light',[.145,-.150,-.036],0x23ff5b],['Aft position light',[-.073,0,-.023],0xf3f6ff]];
 function nightLights(T,group){
   const lens=new T.SphereGeometry(.010,8,6),size=32;
   const pixels=new Uint8Array(size*size*4);
@@ -63,8 +55,8 @@ function nightLights(T,group){
     return mesh;
   }
   const position=positionLights.map(([name,at,color])=>light(name,at,color,.095));
-  const strobe=[light('Upper anti-collision strobe',[.018,0,.067],0xffffff,.28),
-    light('Lower anti-collision strobe',[.04,0,-.096],0xffffff,.28)];
+  const strobe=[light('Upper anti-collision strobe',[.030,.004,.009],0xffffff,.28),
+    light('Lower anti-collision strobe',[.04,0,-.054],0xffffff,.28)];
   return (night,armed,seconds)=>{
     for(const lamp of position)lamp.visible=night;
     const phase=seconds%1.20;

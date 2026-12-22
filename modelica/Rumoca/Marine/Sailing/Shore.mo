@@ -363,33 +363,35 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     end if;
   end committeeGap;
 
-  function droneParts "Convex RDD2 fuselage, arms, landing struts and swept propeller envelopes in body FLU"
+  constant Integer dronePartCount=20;
+  function droneParts "Rigid RDD2 contact envelopes in body FLU metres"
     input Real hubs[4,3],rotorRadius;
-    output Real vertices[13,8,3];
+    output Real vertices[dronePartCount,8,3];
   protected
-    Real sx,sy,along,across;
+    Real sx,sy,t,side,level;
   algorithm
-    vertices:=zeros(13,8,3);
-    vertices[1,:,:]:=boxVertices({.026,0,-.037},{.149,.085,.048});
-    for i in 1:8 loop
-      if i<=4 then
-        vertices[1,i,2]:=.85*vertices[1,i,2];
-      else
-        vertices[1,i,1]:=.94*vertices[1,i,1];
-      end if;
-    end for;
+    vertices[1,:,:]:=boxVertices({0,0,-.025},{.076,.058,.034});
     for k in 1:4 loop
-      sx:=if k<=2 then 1 else -1;
-      sy:=if mod(k,2)==0 then 1 else -1;
+      sx:=sign(hubs[k,1]);
+      sy:=sign(hubs[k,2]);
+      // Each skid is split at midspan for four independent roof friction sites.
+      vertices[5+k,:,:]:=boxVertices({.059*sx,.099*sy,-.158},{.059,.008,.008});
+      vertices[9+k,:,:]:=boxVertices(hubs[k,:],{rotorRadius,rotorRadius,.006});
       for i in 1:8 loop
-        along:=mod(i-1,2);
-        across:=(2*mod(div(i-1,2),2)-1)*.017;
-        vertices[1+k,i,:]:={sx*(.054+.111*along)-sy*across,sy*(.066+.128*along)+sx*across,-.066+.018*along+.026*div(i-1,4)};
+        t:=mod(i-1,2);
+        side:=2*mod(div(i-1,2),2)-1;
+        level:=div(i-1,4);
+        vertices[1+k,i,:]:={
+          (.037*sx*(1-t)+hubs[k,1]*t)-sy*side*(.008+.006*t),
+          (.037*sy*(1-t)+hubs[k,2]*t)+sx*side*(.008+.006*t),
+          -.049+.007*t+(.018+.021*t)*level+hubs[k,3]*t};
+        vertices[13+k,i,:]:={sx*(.074-.022*level)+.007*(2*t-1),
+          sy*(.099-.05*level)+.007*side,-.157+.105*level};
       end for;
-      vertices[5+k,:,:]:=boxVertices({.156*sx,.195*sy,-.052},{.023,.024,.052});
-      // A thin envelope covers the propeller through a complete revolution.
-      vertices[9+k,:,:]:=boxVertices(hubs[k,:],{rotorRadius,rotorRadius,.009});
     end for;
+    vertices[18,:,:]:=boxVertices({-.054,.021,.027},{.003,.003,.045});
+    vertices[19,:,:]:=boxVertices({-.054,.021,.073},{.022,.022,.005});
+    vertices[20,:,:]:=boxVertices({-.052,-.039,.017},{.003,.003,.038});
   end droneParts;
   function closestEdge = Geometry.closestSegmentPoint;
 
@@ -483,6 +485,14 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
       -.3*max(0,-y-59);
   end spur;
 
+  function harborRidges "Elevation of the two rock arms in the southern inlet"
+    input Real x,y;
+    output Real z;
+  algorithm
+    z:=max({spur(x,y,10,-24,15,-40,6.1),spur(x,y,15,-40,11,-49,4.78),
+        spur(x,y,11,-49,2,-51,3.7),spur(x,y,-34,-20,-37,-31,4.35)});
+  end harborRidges;
+
   function terrain "Southwest headland and northeast bank, flattening into the harbor"
     input Real x,y;
     output Real z;
@@ -498,8 +508,7 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     beach:=2.2*(1-exp(.125*min(0,d)));
     z:=max(dune,apronHeight(d)+beach);
     if y<0 then
-      z:=max(z,max({spur(x,y,10,-24,15,-40,6.1),spur(x,y,15,-40,11,-49,4.78),
-        spur(x,y,11,-49,2,-51,3.7),spur(x,y,-34,-20,-37,-31,4.35)}));
+      z:=max(z,harborRidges(x,y));
     end if;
   end terrain;
 
@@ -570,6 +579,12 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     u:=max(0,abs(east-36)-radius-stepEast);v:=max(0,abs(north-40)-radius-stepNorth);
     d:=min(33*(sqrt((x/37.5)^2+(y/32)^2)-1),14.8*(sqrt((u/21.5)^2+(v/14.8)^2)-1))-.98;
     height:=max(4.31-4.2*((u/17)^2+(v/11)^2),if d<=0 then 2.2 else apronHeight(d));
+    if north-radius-stepNorth<islandCenter[2] then
+      // Distance to a ridge is 1-Lipschitz. Its relief, ripples and offshore
+      // taper together change by less than 1.6 metres per horizontal metre.
+      height:=max(height,min(3.02,harborRidges(east-islandCenter[1],north-islandCenter[2])
+        +1.6*(radius+sqrt(stepEast^2+stepNorth^2))));
+    end if;
   end sandHeightUpperBound;
   function clearOfShore "Conservative clearance for a footprint with known lowest elevation"
     input Real east,north,lowest,radius;
