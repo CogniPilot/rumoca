@@ -472,6 +472,7 @@ public
   output Real mainGooseneck[3] "Actual main boom hinge in hull axes";
   output Real mainBlockPins[2,3] "Lower and upper mainsheet tackle pins in hull axes";
   final constant Integer sheetSamples=5;
+  Real sheetLoads[3,sheetSamples+2,3];
   output Real sheetPath[3,sheetSamples,3] "Material samples of the elastic sheets, relative to each lower lead in hull axes";
   output Real boomDeckClearance(unit="m") "Vertical clearance under the aft end of the boom relative to the aft crossbar";
   final parameter Real boomTailOverhang=.13,boomSectionBottom=.064;
@@ -623,6 +624,7 @@ public
   Real heel(start=launchHeel+atan(launchSwellSlope*sin(swellBearing-launchHeading)),fixed=true);
   Real pitch(start=launchPitch-atan(launchSwellSlope*cos(swellBearing-launchHeading)),fixed=true);
   Real heave(start=launchHeight+launchSwellA*sin(launchSwellPhase),fixed=true);
+  Real hydroLoads[2,hydroPanelCount+15];
   Real vertical(start=launchVertical+launchSwellA*cos(launchSwellPhase)*
     (launchSwellK*launchSpeed*cos(swellBearing-launchHeading)-launchSwellOmega),fixed=true);
   Real sheet,rudder(start=0,fixed=true);
@@ -927,6 +929,36 @@ public
     end if;
   end hullPairHydrostatics;
 
+  function hullPairLoads "Packed row per hull from a single hydrostatic call"
+    input Real xs[:],stations[size(xs,1)-1,6],fractions[4],rot[3,3],surface[3],waterLevel,halfSpacing,depthScale;
+    input Real sections[2,size(xs,1)-1],useSections;
+    input Real amp,kDir[2],phase,waveNumber,frequency,translation[3],spinRate[3];
+    input Real radiationTime,shortWaveUp;
+    output Real loads[2,size(xs,1)+14];
+  protected
+    Real lift[2];
+    Real pitchTorque[2];
+    Real rollTorque[2];
+    Real dynamicForce[2,3];
+    Real dynamicPitch[2];
+    Real dynamicRoll[2];
+    Real radiation[2,3];
+    Real maxForedeckDepth[2];
+    Real volume[2,size(xs,1)-1];
+    Real skin[2];
+    Real swellForce[2,2];
+  algorithm
+    (lift,pitchTorque,rollTorque,dynamicForce,dynamicPitch,dynamicRoll,radiation,
+      maxForedeckDepth,volume,skin,swellForce) := hullPairHydrostatics(
+      xs,stations,fractions,rot,surface,waterLevel,halfSpacing,depthScale,sections,useSections,amp,kDir,phase,
+      waveNumber,frequency,translation,spinRate,radiationTime,shortWaveUp);
+    for hull in 1:2 loop
+      loads[hull,:] := cat(1,{lift[hull],pitchTorque[hull],rollTorque[hull]},dynamicForce[hull,:],
+        {dynamicPitch[hull],dynamicRoll[hull]},radiation[hull,:],{maxForedeckDepth[hull]},
+        volume[hull,:],{skin[hull]},swellForce[hull,:]);
+    end for;
+  end hullPairLoads;
+
   function sheetDown "Downward unit vector in the plane perpendicular to the sheet chord"
     input Real offset[3],up[3];
     output Real down[3];
@@ -1072,6 +1104,21 @@ public
         -.5*weight*up+max(0,force)*mid/max(.001,sqrt(mid*mid)) else -.5*weight*up;
     end for;
   end hobieSheetGeometry;
+
+  function hobieSheets "Sheet forces and geometry from one call per rig coordinate"
+    input Real lead[3,3],offset[3,3],up[3],length[3],stiffness[3],density[3];
+    input Boolean enabled;
+    output Real result[3,sheetSamples+2,3];
+  protected
+    Real correction[3,3],path[3,sheetSamples,3],contact[3,3];
+  algorithm
+    (correction,path,contact):=hobieSheetGeometry(lead,offset,up,length,stiffness,density,enabled);
+    for sheet in 1:3 loop
+      result[sheet,1,:]:=correction[sheet,:];
+      result[sheet,2,:]:=contact[sheet,:];
+      result[sheet,3:sheetSamples+2,:]:=path[sheet,:,:];
+    end for;
+  end hobieSheets;
 
   parameter Real obstacles[:,7]=zeros(0,7);
   SailingCollision contacts(catamaran=catamaran,obstacles=obstacles,stationX=stationX,beamHalf=beamHalf,halfSpacing=halfSpacing,
@@ -1432,8 +1479,11 @@ equation
     ropeTorque[j,:]=cross(attachment[sailOf[j],:],sheetForce[j,:]);
     sheetYaw[j]=ropeTorque[j,:]*{axisX[sailOf[j]],0,axisZ[sailOf[j]]};
   end for;
-  (sheetWeight,sheetPath,sheetContactLoad)=hobieSheetGeometry(sheetLead,-lineVector,rotation[3,:],
+  sheetLoads=hobieSheets(sheetLead,-lineVector,rotation[3,:],
     sheetLength,sheetRateStiffness,{mainsheetMassPerLength,jibSheetMassPerLength,jibSheetMassPerLength},hobie16);
+  sheetWeight=sheetLoads[:,1,:];
+  sheetContactLoad=sheetLoads[:,2,:];
+  sheetPath=sheetLoads[:,3:sheetSamples+2,:];
   mainBlockClearance=max(0,lineSpan[1]-blockStack);
   blockContact=if catamaran and lineSpan[1]<blockStack then max(0,240000*(blockStack-lineSpan[1])-240*lineRate[1]) else 0;
   // The gooseneck slides along the rear mast track, with a separate yaw
@@ -1758,13 +1808,23 @@ equation
           +(if catamaran then hydroSectionVolume[hull,band*hydroSubdivisions] else 0) else 0;
     end for;
   end for;
-  (hullLift,hullPitch,hullRoll,impact,impactTorque,impactRoll,hullRadiation,foredeckDepth,
-     hydroSectionVolume,wettedSkin,hullSwellForce)=hullPairHydrostatics(
+  hydroLoads=hullPairLoads(
       hydroStationBounds,hydroStationGeometry,beamFraction,rotation,surfaceNormal,
       (if useSectionWater>.5 then 0 else waveHeight)-heave,halfSpacing,
       if catamaran then 2.65 else 1,hydroSectionWater,useSectionWater,
       swellAmplitude,swellLocal,swellPhase,swellK,swellOmega,{surge,sway,vertical},spin,
       if hobie16 then hobie16RadiationTime else 0,orbitalUp);
+  hullLift=hydroLoads[:,1];
+  hullPitch=hydroLoads[:,2];
+  hullRoll=hydroLoads[:,3];
+  impact=hydroLoads[:,4:6];
+  impactTorque=hydroLoads[:,7];
+  impactRoll=hydroLoads[:,8];
+  hullRadiation=hydroLoads[:,9:11];
+  foredeckDepth=hydroLoads[:,12];
+  hydroSectionVolume=hydroLoads[:,13:12+hydroPanelCount];
+  wettedSkin=hydroLoads[:,13+hydroPanelCount];
+  hullSwellForce=hydroLoads[:,14+hydroPanelCount:15+hydroPanelCount];
   buoyancy=hullLift[1]+(if catamaran then hullLift[2] else 0);
   pitchBuoyancy=hullPitch[1]+(if catamaran then hullPitch[2] else 0);
   waterDamping=if hobie16 then 0 elseif catamaran then 2*heaveDampingRatio*sqrt(1025*9.80665*waterplaneArea/totalMass)*min(1,buoyancy/(mass*9.80665)) else 5.8;

@@ -378,6 +378,16 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
     approach:=mark+12*away-11*tangent;departure:=mark+12*away+11*tangent;
     gatePosition:={relative*away,relative*tangent};
   end roundingApproach;
+
+  function roundingCoordinates "Course geometry as one coordinate array"
+    input Real position[2],mark[2],incoming[2],outgoing[2];
+    output Real result[3,2];
+  protected
+    Real approach[2],departure[2],localPosition[2];
+  algorithm
+    (approach,departure,localPosition) := roundingApproach(position, mark, incoming, outgoing);
+    result := {approach,departure,localPosition};
+  end roundingCoordinates;
   function passedToPort "Cross the outside angle bisector counterclockwise"
     input Real previous[2],position[2],mark[2],incoming[2],outgoing[2],limit;
     output Boolean crossedGate;
@@ -476,6 +486,16 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
       (entry,exit,gate):=legDirection(position,target,before,after,current[1]);
     end if;
   end routeGeometry;
+
+  function routeCoordinates "Course geometry as one coordinate array"
+    input Real position[2],points[:,:],route[:,:],length,leg,start[2],finish[2];
+    output Real result[4,2];
+  protected
+    Real target[2],approach[2],departure[2],localPosition[2];
+  algorithm
+    (target,approach,departure,localPosition) := routeGeometry(position, points, route, length, leg, start, finish);
+    result := {target,approach,departure,localPosition};
+  end routeCoordinates;
   function nearHullElevation "Sample the bound wake in the same coordinates as the water surface"
     input Real sources[14,6],pose[4],velocity[2],point[2];
     output Real elevation;
@@ -490,10 +510,10 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   output Real pilotTarget[2] "Approach, round to port, and cross the finish";
   discrete output Integer stage(start=0,fixed=true) "0 prestart, 1 start open, 2/3 marks, 4 finish, 5 finished";
   discrete Boolean roundingReady(start=false,fixed=true);
-  Real markApproach[2],markDeparture[2],markPosition[2];
+  Real markApproach[2],markDeparture[2],markPosition[2],roundingData[3,2];
   discrete output Integer courseLeg(start=1,fixed=true);
   output Real finishGateEnds[2,2],finishCenter[2],finishUp[2],courseActiveTarget[2];
-  Real points[buoyCapacity+1,2],legTarget[2],routeApproach[2],routeExit[2],routePosition[2];
+  Real points[buoyCapacity+1,2],legTarget[2],routeApproach[2],routeExit[2],routePosition[2],routeData[4,2];
   Real finishVector[2],finishSpan,finishAcross,finishAlong;
   discrete Real lastFinishAcross(start=0,fixed=true),lastFinishAlong(start=0,fixed=true);
   discrete Boolean legCross(start=false,fixed=true);
@@ -649,10 +669,14 @@ equation
     else sternAlong;
   // A build with only the triangle's three marks has no course to route; the compiler drops this branch.
   if buoyCapacity>3 then
-    (legTarget,routeApproach,routeExit,routePosition)=routeGeometry({east,north},points,courseRoute,courseLength,courseLeg,gateCenter,finishCenter);
+    routeData=routeCoordinates({east,north},points,courseRoute,courseLength,courseLeg,gateCenter,finishCenter);
   else
-    legTarget=zeros(2);routeApproach=zeros(2);routeExit=zeros(2);routePosition=zeros(2);
+    routeData=zeros(4,2);
   end if;
+  legTarget=routeData[1,:];
+  routeApproach=routeData[2,:];
+  routeExit=routeData[3,:];
+  routePosition=routeData[4,:];
   courseActiveTarget=if (buoyCapacity>3 and courseBuoyCount>.5) then legTarget else
     if stage==2 then {markEast[1],markNorth[1]} else {markEast[2],markNorth[2]};
   lineRight=gateVector/span;
@@ -666,10 +690,13 @@ equation
     max({hullStations[i]*projectedFore+(hullOffset+hullWidths[i])*abs(projectedPort) for i in 1:7}) else 0);
   sternAlong=along+(if racerState[1]>.5 then
     min({hullStations[i]*projectedFore-(hullOffset+hullWidths[i])*abs(projectedPort) for i in 1:7}) else 0);
-  (markApproach,markDeparture,markPosition)=roundingApproach({east,north},
+  roundingData=roundingCoordinates({east,north},
     if stage==2 then {markEast[1],markNorth[1]} else {markEast[2],markNorth[2]},
     if stage==2 then gateCenter else {markEast[1],markNorth[1]},
     if stage==2 then {markEast[2],markNorth[2]} else gateCenter);
+  markApproach=roundingData[1,:];
+  markDeparture=roundingData[2,:];
+  markPosition=roundingData[3,:];
   pilotTarget=if (buoyCapacity>3 and courseBuoyCount>.5) and stage==2 then
       (if roundingReady then routeExit else routeApproach)
     elseif (buoyCapacity>3 and courseBuoyCount>.5) and stage==4 then finishCenter+(if finishAlong<0 and abs(finishAcross)>.4 then 15 else -14)*finishUp
