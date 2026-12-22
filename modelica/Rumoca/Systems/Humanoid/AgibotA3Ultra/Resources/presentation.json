@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "anchors": {
+    "pelvis": {"body": "pelvis_link"},
+    "eye": {"mesh": "meshes/ultra_head_stereo_camera_Link.STL", "forwardOffset": 0.045}
+  },
+  "hiddenVisuals": ["meshes/left_hand_camera_Link.STL", "meshes/right_hand_camera_Link.STL"],
+  "cameras": [
+    {
+      "id": "agibot",
+      "label": "AgiBot orbit",
+      "mode": "orbit",
+      "anchor": "pelvis",
+      "frame": "root",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, -0.12],
+      "orbit": {"angle": 2.55, "tilt": 0.38, "distance": 4.15, "minDistance": 0.305, "maxDistance": 24},
+      "fovDegrees": 52
+    },
+    {
+      "id": "agibot-fpv",
+      "label": "AgiBot FPV",
+      "mode": "firstPerson",
+      "anchor": "eye",
+      "frame": "eye",
+      "forward": [1, 0, 0],
+      "up": [0, 0, 1],
+      "offset": [0, 0, 0],
+      "fovDegrees": 72
+    }
+  ],
+  "audio": [
+    {
+      "id": "servo",
+      "clip": "agibot-servo-loop.wav",
+      "mode": "loop",
+      "spatial": true,
+      "referenceDistance": 3,
+      "maxDistance": 22
+    }
+  ],
+  "actions": [
+    {"id": "forward", "label": "Walk forward", "keys": ["KeyW", "ArrowUp"]},
+    {"id": "backward", "label": "Walk backward", "keys": ["KeyS", "ArrowDown"]},
+    {"id": "left", "label": "Turn left", "keys": ["KeyA", "ArrowLeft"]},
+    {"id": "right", "label": "Turn right", "keys": ["KeyD", "ArrowRight"]},
+    {"id": "cycleCamera", "label": "Switch camera", "keys": ["KeyV"]}
+  ]
+}

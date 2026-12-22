@@ -35,6 +35,7 @@ export const worlds = Object.freeze({
     protocol: './worlds/city/protocol.mjs',
     systems: {
       defender: 'GroundVehicle.Defender110',
+      agibot: 'Humanoid.AgibotA3Ultra',
     },
   },
   basin: {

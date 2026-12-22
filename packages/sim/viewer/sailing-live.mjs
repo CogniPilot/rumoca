@@ -1,4 +1,4 @@
-import {cameraSystem} from './camera-system.mjs';
+import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
 import {duckListening} from './microduck-listening.mjs';
@@ -11,6 +11,7 @@ import {createPlayablePolicy} from './live-policy-actor.mjs';
 import {getAppliedPolicy,getAppliedDronePolicy,setAppliedPolicy,savedTrainingPolicies,rememberTrainingPolicy} from './live-training-tasks.mjs';
 import {motorboatTask,whalerTask} from './vehicle-training-tasks.mjs';
 import {harborHud} from './harbor-hud.mjs';
+import {acceptsSceneKey,actionForKey,addCameraOptions,cycleCameraOption} from './presentation-system.mjs';
 import {fleetNameplates} from './fleet-nameplates.mjs';
 import {offlineCatchUpSeconds,simulationProgress} from './simulation-progress.mjs';
 import {renderProbe,responsivenessLog} from './responsiveness.mjs';
@@ -296,12 +297,9 @@ async function run(saved=readReset(),carried){
   const agibotWalking=agibotAvailable&&url.searchParams.get('control')==='agibot';
   let agibotPreview;
   if(agibotWalking){
-    const agibotKeys=new Map([['KeyW','forward'],['KeyS','backward'],['KeyA','left'],['KeyD','right'],
-      ['ArrowUp','forward'],['ArrowDown','backward'],['ArrowLeft','left'],['ArrowRight','right']]);
     on(window,'keydown',event=>{
-      const command=agibotKeys.get(event.code);
-      if(!command||!agibotPreview?.command||event.ctrlKey||event.altKey||event.metaKey||
-         event.target.closest?.('input,textarea,select,[contenteditable],dialog'))return;
+      const command=actionForKey(agibotPreview?.actions,event.code);
+      if(!command||command==='cycleCamera'||!agibotPreview?.command||!acceptsSceneKey(event))return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if(!event.repeat)agibotPreview.command(command);
@@ -927,13 +925,9 @@ async function run(saved=readReset(),carried){
         wristCameras:url.searchParams.get('agibotWristCameras')==='1',
         walking:agibotWalking,report:message=>{if(status.textContent!==message)status.textContent=message;},
       });
-      const cameraOptions=$('cameraDepth');
-      const options=[new Option('AgiBot orbit','agibot')];
-      if(agibotPreview.eye)options.push(new Option('AgiBot FPV','agibot-fpv'));
-      for(const view of options)cameraOptions.add(view);
       const requestedCamera=url.searchParams.get('view');
-      cameraOptions.value=agibotPreview.eye&&['fpv','agibot-fpv'].includes(requestedCamera)?'agibot-fpv':'agibot';
-      cleanup(()=>options.forEach(view=>view.remove()));
+      addCameraOptions($('cameraDepth'),agibotPreview.views,requestedCamera==='fpv'?'agibot-fpv':requestedCamera,{signal});
+      if(agibotPreview.audio)audio.attachAudio(agibotPreview.audio,signal);
       status.textContent=agibotPreview.source;
     }).catch(error=>{
       if(!signal.aborted)status.textContent=error.message;
@@ -2218,6 +2212,8 @@ async function run(saved=readReset(),carried){
   for(const [id,[,x,y,z,tx,ty,tz]] of Object.entries(islandViews))mounts.set(id,Math.hypot(tx-x,ty-y,tz-z));
   for(const [id,[p,q]] of Object.entries(cruiserViews))mounts.set(id,Math.hypot(...p.map((v,i)=>v-q[i])));
   function cameraComponents(key){
+    const modelView=agibotPreview?.views.get(key);
+    if(modelView)return modelCameraComponents(modelView);
     const view=key.replace(/^(drone|sub)-(?=deck$|line$|keel$)/,'');
     const animal=wildlifeDefaults[view.split('-')[0]];
     const jetty=entryPoint?.id==='jetty'&&Boolean(poweredHull);
@@ -2233,7 +2229,9 @@ async function run(saved=readReset(),carried){
     return {mount,orbit};
   }
   const cameras=cameraSystem(T,camera,cameraComponents),cameraKeys=cameras.keys;
-  const selectCamera=()=>cameras.select(orbitKey(cameraMenu.value));
+  const modelCameraView=()=>agibotPreview?.views.get(cameraMenu.value==='deck'&&agibotWalking?'agibot':cameraMenu.value);
+  const selectedCameraId=()=>modelCameraView()?.id??orbitKey(cameraMenu.value);
+  const selectCamera=()=>cameras.select(selectedCameraId());
   const followPosition=new T.Vector3(),followAverage=new T.Vector3(),followTarget=new T.Vector3();
   let followedSubject,followTime,followView;
   function wildlifeOrbitTarget(subject,now){
@@ -2333,7 +2331,7 @@ async function run(saved=readReset(),carried){
   cameraMenu.onchange=()=>{pointers.clear();selectCamera();refreshCabinControls();refreshTakeover();};
   function recenterView(){
     pointers.clear();
-    cameras.reset(orbitKey(cameraMenu.value));
+    cameras.reset(selectedCameraId());
     viewport.focus({preventScroll:true});
   }
   $('recenterView').onclick=recenterView;
@@ -4854,13 +4852,9 @@ async function run(saved=readReset(),carried){
     event.stopPropagation();
   });
   function cycleCamera(){
-    const views=agibotWalking?['agibot','agibot-fpv']:microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
+    const views=agibotWalking?(agibotPreview?.views.keys()??[]):microduck?['microduck','islandTowel',...duckSlots.slice(1)]:animalId?(animalKind()==='diver'?['diver','diverEyes']:[]):sub?.active?['deck','onboard']:drone?.active?['deck','fpv']:
       motor?['deck',...Object.keys(cruiserViews)]:['deck','ballast','line','keel'];
-    const candidates=views.filter(view=>[...cameraMenu.options].some(option=>option.value===view&&!option.hidden&&!option.disabled));
-    if(candidates.length<2)return false;
-    cameraMenu.value=candidates[(candidates.indexOf(cameraMenu.value)+1)%candidates.length];
-    cameraMenu.dispatchEvent(new Event('change'));
-    return true;
+    return cycleCameraOption(cameraMenu,views);
   }
   const chatSend=$('chatSend');
   chatInput.onkeydown=e=>{
@@ -6547,23 +6541,14 @@ async function run(saved=readReset(),carried){
       ocean.drawSpray(opticalTime);
       probe?.mark('bow spray');
       const viewMode=$('cameraDepth').value;
+      const modelCamera=modelCameraView();
       const cameraEntity=selectCamera();
       const {angle,distance,tilt}=cameraEntity.orbit;
       const skipperView=viewMode==='ballast'&&boat?.ballastPosition;
-      const fov=skipperView?60:viewMode==='agibot-fpv'?72:viewMode==='motorCabin'?63:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52;
+      const fov=modelCamera?.fovDegrees??(skipperView?60:viewMode==='motorCabin'?63:viewMode==='motorHelm'?62:(viewMode==='onboard'||Object.hasOwn(cruiserUnderwaterViews,viewMode))?64:52);
       cameras.projection(fov);
       camera.up.set(0,0,1);
       agibotPreview?.draw?.(running?frameSeconds:0);
-      if((viewMode==='agibot'||agibotWalking&&viewMode==='deck')&&agibotPreview){
-        orbitCenter.copy(agibotPreview.group.position);
-        if(agibotPreview.root){
-          agibotPreview.root.getWorldPosition(orbitCenter);
-          orbitCenter.z-=.12;
-        }else{
-          orbitCenter.z+=.8;
-          orbitCenter.x-=.35;
-        }
-      }
       if(skipperView){
         const orientation=boat.group.quaternion;
         camera.position.copy(boat.ballastPosition);
@@ -6693,7 +6678,6 @@ async function run(saved=readReset(),carried){
       const subject=duckSubject??npcSubject??parkedSubject??visitors.cameraSubject(subjectId);
       const closeDuck=isMicroduckSubject(subject);
       const diverEye=view==='diverEyes'&&subject?.getObjectByName('Diver eye');
-      const agibotEye=view==='agibot-fpv'&&agibotPreview?.eye;
       maskRim.toggleAttribute('hidden',!diverEye);
       if(view!==followView||npcSubject||diverEye)followedSubject=null;
       followView=view;
@@ -6709,10 +6693,6 @@ async function run(saved=readReset(),carried){
         camera.position.set(islandWalk.x-.89,islandWalk.y-.47,towelDeckHeight+.50);
         camera.up.set(0,0,1);
         camera.lookAt(islandWalk.x+.09,islandWalk.y+.10,towelDeckHeight+.12);
-      }else if(agibotEye){
-        agibotEye.getWorldPosition(camera.position);agibotEye.getWorldQuaternion(eyeOrientation);
-        camera.up.set(0,0,1).applyQuaternion(eyeOrientation);
-        camera.lookAt(eyeDirection.set(1,0,0).applyQuaternion(eyeOrientation).add(camera.position));
       }else if(diverEye){
         diverEye.getWorldPosition(camera.position);diverEye.getWorldQuaternion(eyeOrientation);
         camera.up.set(0,0,1).applyQuaternion(eyeOrientation);
@@ -6729,7 +6709,9 @@ async function run(saved=readReset(),carried){
         camera.up.set(0,0,1);
         camera.lookAt(target);
       }
-      const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
+      if(modelCamera)cameras.place(modelCamera);
+      const pivot=modelCamera?.anchor.getWorldPosition(orbitCenter)??subject?.position??
+        (drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
       const range=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
       cameras.apply(range,frameSeconds,fastControl(),wildlifeBed,closeDuck ? .035 : .20,subject?.userData.guardCamera);
       if(closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(camera.position.x,camera.position.y))
@@ -6773,7 +6755,7 @@ async function run(saved=readReset(),carried){
       scrub?.update(camera,profile.detail);
       const waterCenter=Object.hasOwn(islandViews,view)?camera.position:subject?.position??(sub?.active?sub.mesh.position:boat?.group.position??poweredHull?.group.position);
       ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);updateLight(t,roomTime);
-      const walking=closeDuck||towelView||agibotEye||view==='agibot'||(agibotWalking&&view==='deck');
+      const walking=closeDuck||towelView||Boolean(modelCamera);
       shadows.update(ocean.U.sunDir.value,camera.position,waterCenter??ocean.water.position,
         Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null);
       particleLighting.update(null,Math.min(1,hemi.intensity)*T.MathUtils.smoothstep(ocean.U.sunDir.value.z,-.10,.025));
@@ -6856,7 +6838,7 @@ async function run(saved=readReset(),carried){
       audio.bilgeSound(pumping,viewMode==='motorCabin');
       audio.motorSound(motor??tender,engineBoats,camera,wetSound,running,shaftCommand,playbackRate);
       audio.droneSound(drone,npcTraffic?.droneAudio.length?[...remote.drones,...npcTraffic.droneAudio]:remote.drones,camera,wetSound,running&&!document.hidden);
-      audio.agibotSound(agibotPreview?.servoMotion,camera,wetSound,running&&!document.hidden);
+      audio.updateEntityAudio(camera,wetSound,running&&!document.hidden);
       audio.submarineSound(sub,camera,wetSound,running&&!document.hidden,remote.submarines);
       if(audio.enabled){
         const singer=eyeHeight<0&&running&&audio.audible?visitors.nearestHumpback(camera.position,70):undefined;

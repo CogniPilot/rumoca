@@ -14,6 +14,7 @@
 # Runtime and Backends
 
 - [Simulation Runtime](./runtime/simulation-runtime.md)
+- [Bevy Native Host](./runtime/bevy-native-host.md)
 - [Diffsol Maintenance](./runtime/diffsol-maintenance.md)
 - [Code Generation Engine](./runtime/codegen.md)
 - [WASM, LSP, and Editors](./runtime/wasm-lsp.md)

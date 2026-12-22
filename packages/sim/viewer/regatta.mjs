@@ -3,7 +3,7 @@ import {radioSpectrum} from './radio-spectrum.mjs';
 import {addSpawnedModel} from './model-spawn.mjs';
 import {inboardMixer,seamlessLoop} from './inboard-audio.mjs';
 import {droneMixer} from './drone-audio.mjs';
-import {agibotServoMixer} from './agibot-audio.mjs';
+import {createAudioSystem} from './audio-system.mjs';
 import {piccardImpactDetector,piccardKnock,piccardMixer} from './piccard-audio.mjs';
 import {showInLowWaterCapture} from './render-layers.mjs';
 import {committeePad} from './spawn-sites.mjs';
@@ -675,6 +675,7 @@ export function islandSurfGain(shelf){
 
 export function raceAudio(T,shelf){
   const beachGain=islandSurfGain(shelf);
+  const entityAudio=createAudioSystem();
   let surf;
   let engines,audio,wind,filter,noise,rain,weather,enabled=false,lastMix=-Infinity;
   let submerged,effects,luffGain,flapOscillator,flapRate,level=1;
@@ -862,6 +863,7 @@ export function raceAudio(T,shelf){
       audio=new AudioContext({latencyHint:.025});noise=audio.createBuffer(1,2*audio.sampleRate,audio.sampleRate);
       const data=noise.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=2*Math.random()-1;
       effects=audio.createGain();effects.gain.value=level;effects.connect(audio.destination);
+      entityAudio.setOutput(audio,effects);
       submerged=audio.createGain();submerged.gain.value=0;submerged.connect(effects);
       const blower=audio.createBufferSource();blower.buffer=noise;blower.loop=true;
       filter=audio.createBiquadFilter();filter.type='lowpass';wind=audio.createGain();wind.gain.value=0;
@@ -1266,18 +1268,8 @@ export function raceAudio(T,shelf){
     rotors??=droneMixer(audio,effects,noise);
     rotors(local,peers,camera,underwater,running);
   }
-  let servos,servoRecording,servoRequested=false;
-  function agibotSound(motion,camera,wet,running){
-    if(!enabled)return;
-    if(!motion){servos?.dispose();servos=undefined;return;}
-    if(level&&running&&!servoRequested){
-      servoRequested=true;
-      void decodeRecording('agibot-servo-loop.wav').then(buffer=>{servoRecording=buffer;})
-        .catch(error=>console.warn('AgiBot servo recording unavailable',error));
-    }
-    if(!servoRecording)return;
-    servos??=agibotServoMixer(audio,effects,servoRecording);
-    servos.update(level&&running?motion.channels():[],camera,wet);
+  function updateEntityAudio(camera,wet,running){
+    entityAudio.update(camera,{active:enabled&&level>0&&running,wet});
   }
   let pumpGain,pumpLevel=0;
   function bilgeSound(active,belowDeck){
@@ -1343,15 +1335,15 @@ export function raceAudio(T,shelf){
     timing(){return {state:audio?.state??'inactive',audible:mixer.audible,
       baseMs:Number.isFinite(audio?.baseLatency)?audio.baseLatency*1000:undefined,
       outputMs:Number.isFinite(audio?.outputLatency)?audio.outputLatency*1000:undefined};},
-    setEnabled,setVolume,connectCabinRadio,preloadWater,onOutputError:undefined,
+    setEnabled,setVolume,connectCabinRadio,preloadWater,attachAudio:entityAudio.attach,onOutputError:undefined,
     dispose(){
-      servos?.dispose();
+      entityAudio.dispose();
       stopRain();
       if(rain){rain.removeAttribute('src');rain.load();}
       if(audio&&audio.state!=='closed')void audio.close().catch(()=>{});
     }};
   let outputFailed=false;
-  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,agibotSound,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
+  const effectsMethods={update,water,signal,finishGun,thunder,wildlife,imagingHit,motorSound,bilgeSound,droneSound,updateEntityAudio,submarineSound,hoistWater,structureImpact,floodSound,whaleSong,waterSlap,prepareHobieSplash,footstep,glassImpact,playCue};
   for(const [name,mix] of Object.entries(effectsMethods)){
     mixer[name]=(...args)=>{
       if(outputFailed)return;

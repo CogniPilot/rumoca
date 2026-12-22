@@ -2,6 +2,7 @@ import {guardSampler} from './island-obstacles.mjs';
 import {addMultibodyToScene, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses} from './multibody-visuals.mjs';
 import {validateScene, validateTrace} from './render-contract.mjs';
 import {agibotServoMotion} from './agibot-audio.mjs';
+import {bindCameraViews} from './presentation-system.mjs';
 
 // Load the vendor assets and pose trace for this preview.
 async function readAsset(path, signal) {
@@ -138,22 +139,30 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion)
 }
 
 export async function openAgibotPreview(THREE, scene, site, signal, {wristCameras = false, walking = false, heading = 0, heightAt, guards, report} = {}) {
-  const [manifest, trajectory] = await Promise.all([
+  const [manifest, trajectory, presentation] = await Promise.all([
     readAsset('./agibot-preview/scene.json', signal).then(response => response.json()).then(validateScene),
     walking ? null : readAsset('./agibot-preview/poses.json', signal).then(response => response.json()),
+    readAsset('./agibot-preview/presentation.json', signal).then(response => response.json()),
   ]);
+  if (presentation.version !== 1) throw Error('Unsupported AgiBot presentation version');
   const {group, bodies} = createMultibodyRig(THREE, 'AGIBOT A3 Ultra', manifest.bodyNames, manifest.physics);
   group.position.set(site[0], site[1], site[2]);
   group.rotation.z = heading;
-  let eye;
-  const stereo = manifest.visuals.find(({mesh}) => /\/ultra_head_stereo_camera_Link\.STL$/i.test(mesh));
-  if (stereo) {
-    eye = new THREE.Object3D();
-    eye.position.fromArray(stereo.position);
-    const [w, x, y, z] = stereo.quaternion;
-    eye.quaternion.set(x, y, z, w).normalize();
-    eye.translateX(.045);
-    bodies[stereo.body - 1].add(eye);
+  const anchors = {root: group};
+  for (const [name, definition] of Object.entries(presentation.anchors)) {
+    if (definition.body) {
+      anchors[name] = bodies[manifest.bodyNames.indexOf(definition.body)];
+      continue;
+    }
+    const visual = manifest.visuals.find(({mesh}) => mesh === definition.mesh);
+    if (!visual) continue;
+    const anchor = new THREE.Object3D();
+    anchor.position.fromArray(visual.position);
+    const [w, x, y, z] = visual.quaternion;
+    anchor.quaternion.set(x, y, z, w).normalize();
+    anchor.translateX(definition.forwardOffset ?? 0);
+    bodies[visual.body - 1].add(anchor);
+    anchors[name] = anchor;
   }
   const geometry = new Map();
   const materials = new Map();
@@ -164,7 +173,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     }
     return geometry.get(path);
   };
-  const visuals = manifest.visuals.filter(({mesh}) => wristCameras || !/\/(left|right)_hand_camera_Link\.STL$/i.test(mesh));
+  const visuals = manifest.visuals.filter(({mesh}) => wristCameras || !presentation.hiddenVisuals.includes(mesh));
   const buildVisual = async visual => {
     const key = visual.color.join(',');
     if (!materials.has(key)) {
@@ -181,6 +190,9 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     for (const material of materials.values()) material.dispose();
     for (const pending of geometry.values()) void pending.then(value => value.dispose(), () => {});
   }, {once:true});
+  const views = bindCameraViews(presentation.cameras, anchors);
+  const eye = anchors.eye;
+  const components = {views, actions: presentation.actions};
   if (walking) {
     const handParts = new Set(visuals.filter(({body}) => /^(L|R)_/.test(manifest.bodyNames[body - 1])));
     await Promise.all(visuals.filter(visual => !handParts.has(visual)).map(buildVisual));
@@ -189,9 +201,10 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     void Promise.all([...handParts].map(buildVisual)).catch(error => {
       if (!signal.aborted) console.warn('Loading AgiBot hand meshes', error);
     });
-    const servoMotion = agibotServoMotion(THREE, bodies);
+    const servoMotion = agibotServoMotion(THREE, bodies, presentation.audio);
     const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt, guards), servoMotion);
-    return {...controller, group, eye, servoMotion, source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
+    return {...controller, ...components, group, eye, audio: servoMotion.audio,
+      source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
   }
   const {times, poses, source} = validateTrace(trajectory, manifest.bodyNames.length);
   const frames = poses.map(frame => Float32Array.from(frame));
@@ -218,5 +231,5 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     drawEnuLinkPoses(bodies, prior, following, blend, target);
   }
   draw(0);
-  return {draw, group, source, eye};
+  return {draw, ...components, group, source, eye};
 }

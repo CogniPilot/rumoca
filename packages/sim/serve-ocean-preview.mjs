@@ -6,7 +6,7 @@ import {extname, join, resolve, sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {published, withVersion} from './site.mjs';
+import {cityPage, published, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner}} = parseArgs({
   allowPositionals: true,
@@ -17,6 +17,8 @@ if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 const system = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/Microduck/Resources/Visualization/', import.meta.url));
+const agibot = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/', import.meta.url));
+const city = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/City/Resources/Visualization/', import.meta.url));
 const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url));
 const input = resolve(inputPath), preview = resolve(previewPath);
 const generated = join(input, 'generated'), ocean = join(input, 'ocean_web/viewer');
@@ -37,12 +39,15 @@ async function entry(path) {
   if (path.startsWith('/sim/agibot-preview/')) {
     const relative = path.slice('/sim/agibot-preview/'.length);
     if (relative === 'scene.json' || relative === 'poses.json') return fileIn(preview, relative);
+    if (relative === 'presentation.json') return fileIn(agibot, relative);
     if (relative === 'LICENSE.txt') return fileIn(join(preview, 'vendor'), relative);
     if (relative.startsWith('meshes/')) return fileIn(join(preview, 'vendor/a3_ultra_p1d0'), relative);
     return null;
   }
   if (path === '/wasm-gzip.js' || path === '/coi-serviceworker.js') return fileIn(playground, path.slice(1));
   if (path.startsWith('/library/audio/')) return fileIn(audio, path.slice('/library/audio/'.length));
+  const cityAssets = '/library/models/Worlds.City.World/';
+  if (path.startsWith(cityAssets)) return fileIn(city, path.slice(cityAssets.length));
   const microduckAssets = '/library/models/Systems.Humanoid.Microduck.Robot/';
   if (path.startsWith(microduckAssets)) return fileIn(system, path.slice(microduckAssets.length));
   if (!path.startsWith('/sim/')) return null;
@@ -114,6 +119,13 @@ const server = createServer(async (request, response) => {
     if (path === '/sim/agibot-preview/walk') return await walkAgibot(request, response, url.searchParams.get('command'));
     if (path === '/' || path === '/sim') return response.writeHead(302, {Location: previewAddress}).end();
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
+    if (path === '/sim/city.html') {
+      const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
+      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}>`);
+      response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
+        'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
+      return response.end(request.method === 'HEAD' ? undefined : withVersion('city.html', page, version));
+    }
     const asset = await entry(path);
     if (!asset) return response.writeHead(404).end('Preview resource unavailable');
     const ext = extname(asset.file);

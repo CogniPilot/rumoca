@@ -1,8 +1,17 @@
 // Viewer-local camera entities. Tracking supplies the unmodified pose each
 // frame. Controls compose with that pose without moving the simulated sensor.
+export function modelCameraComponents(view){
+  const orbit={...view.orbit};
+  const mount={tracked:view.mode==='firstPerson',range:orbit.distance??1,
+    minDistance:orbit.minDistance,maxDistance:orbit.maxDistance,minTilt:.04,maxTilt:1.4};
+  return {mount,orbit};
+}
+
 export function cameraSystem(T,camera,describe){
   const entities=new Map(),keys=new Set();
   const delta=new T.Vector3(),inverse=new T.Quaternion();
+  const origin=new T.Vector3(),forward=new T.Vector3(),side=new T.Vector3();
+  const orientation=new T.Quaternion();
   let active,free,panned=false;
   function select(id){
     if(active?.id===id)return active;
@@ -52,7 +61,7 @@ export function cameraSystem(T,camera,describe){
     }else{
       orbit.angle-=dx;
       if(mount.waterline)look.pitch=T.MathUtils.clamp(look.pitch-dy,-1.53,1.53);
-      else orbit.tilt=T.MathUtils.clamp(orbit.tilt+dy,-1.45,mount.maxTilt);
+      else orbit.tilt=T.MathUtils.clamp(orbit.tilt+dy,mount.minTilt??-1.45,mount.maxTilt);
     }
   }
   function pan(dx,dy,height){
@@ -81,6 +90,25 @@ export function cameraSystem(T,camera,describe){
     camera.fov=fov;
     camera.updateProjectionMatrix();
   }
+  function place(view){
+    const {orbit}=active;
+    view.anchor.getWorldPosition(origin);
+    view.frame.getWorldQuaternion(orientation);
+    origin.add(delta.fromArray(view.offset).applyQuaternion(orientation));
+    camera.up.fromArray(view.up).applyQuaternion(orientation);
+    forward.fromArray(view.forward).applyQuaternion(orientation);
+    camera.position.copy(origin);
+    if(view.mode==='orbit'){
+      side.crossVectors(camera.up,forward);
+      const horizontal=orbit.distance*Math.cos(orbit.tilt);
+      camera.position.addScaledVector(forward,horizontal*Math.cos(orbit.angle))
+        .addScaledVector(side,horizontal*Math.sin(orbit.angle))
+        .addScaledVector(camera.up,orbit.distance*Math.sin(orbit.tilt));
+    }else{
+      origin.add(forward);
+    }
+    camera.lookAt(origin);
+  }
   function apply(range,dt,fast,ground,clearance=.20,guard){
     const {mount,pan,look}=active;
     if(mount.tracked){
@@ -104,7 +132,7 @@ export function cameraSystem(T,camera,describe){
     guard?.(camera);
     // Resolve the final observer position, including panned mounts and free flight.
     const eye=camera.position;
-    const floor=ground(eye.x,eye.y)+(free ? .20 : clearance);
+    const floor=(ground?.(eye.x,eye.y)??-Infinity)+(free ? .20 : clearance);
     if(eye.z<floor){
       const lift=floor-eye.z;
       eye.z=floor;
@@ -139,5 +167,5 @@ export function cameraSystem(T,camera,describe){
     }
     active=null;
   }
-  return {select,reset,remove,turn,pan,zoom,projection,apply,keys,snapshot,restore};
+  return {select,reset,remove,turn,pan,zoom,projection,place,apply,keys,snapshot,restore};
 }

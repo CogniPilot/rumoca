@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import * as THREE from '../viewer/vendor/three.module.mjs';
+import {actionForKey, bindCameraViews} from '../viewer/presentation-system.mjs';
+import {cameraSystem, modelCameraComponents} from '../viewer/camera-system.mjs';
+import {createAudioSystem} from '../viewer/audio-system.mjs';
+
+const presentation = JSON.parse(await readFile(new URL(
+  '../../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/presentation.json', import.meta.url)));
+
+test('one AgiBot camera definition works with both world bases', () => {
+  const ocean = new THREE.Group();
+  const city = new THREE.Group();
+  city.rotation.x = -Math.PI / 2;
+  const camera = new THREE.PerspectiveCamera();
+  for (const id of ['agibot', 'agibot-fpv']) {
+    const sample = root => {
+      const pelvis = new THREE.Object3D(), eye = new THREE.Object3D();
+      pelvis.position.z = 1;
+      eye.position.z = 1.6;
+      root.add(pelvis, eye);
+      const view = bindCameraViews(presentation.cameras, {root, pelvis, eye}).get(id);
+      const system = cameraSystem(THREE, camera, () => modelCameraComponents(view));
+      system.select(id);
+      system.place(view);
+      return [camera.position.clone(), camera.getWorldDirection(new THREE.Vector3())];
+    };
+    const oceanPose = sample(ocean), cityPose = sample(city);
+    for (const [index, vector] of oceanPose.entries()) {
+      vector.applyQuaternion(city.quaternion);
+      assert.ok(vector.distanceTo(cityPose[index]) < 1e-12);
+    }
+    if (id === 'agibot') assert.ok(cityPose[0].x < 0, 'orbit starts behind the actor');
+    else assert.ok(cityPose[1].distanceTo(new THREE.Vector3(1, 0, 0)) < 1e-12);
+  }
+  assert.equal(actionForKey(presentation.actions, 'KeyV'), 'cycleCamera');
+});
+
+function testAudioContext() {
+  const sources = [];
+  const parameter = () => ({value: 0, setTargetAtTime(value) {this.value = value;}});
+  const node = () => ({connect(next) {return next;}, disconnect() {this.disconnected = true;}});
+  return {
+    currentTime: 0,
+    state: 'running',
+    sources,
+    createGain: () => ({...node(), gain: parameter()}),
+    createStereoPanner: () => ({...node(), pan: parameter()}),
+    createBiquadFilter: () => ({...node(), frequency: parameter(), Q: parameter()}),
+    createBufferSource() {
+      const source = {...node(), start() {}, stop() {this.stopped = true;}, playbackRate: parameter()};
+      sources.push(source);
+      return source;
+    },
+  };
+}
+
+test('audio shares clip decoding and releases voices when a model is removed', async () => {
+  const context = testAudioContext();
+  const listener = new THREE.Object3D();
+  const transform = new THREE.Object3D();
+  transform.position.x = 1;
+  let decoded = 0;
+  const audio = createAudioSystem({load: async () => {decoded++; return {duration: 1};}});
+  audio.setOutput(context, {});
+  const settings = {...presentation.audio[0], clip: 'fake.ogg'};
+  const emitter = {settings, transform, sample: () => ({volume: .8, speed: 1.4})};
+  const lifetime = new AbortController();
+  audio.attach({emitters: [emitter, {...emitter}]}, lifetime.signal);
+  audio.update(listener);
+  await Promise.resolve();
+  context.currentTime = .04;
+  audio.update(listener);
+  assert.equal(decoded, 1);
+  assert.equal(context.sources.length, 2);
+  assert.ok(context.sources.every(source => source.loop && source.playbackRate.value === 1.4));
+  lifetime.abort();
+  assert.ok(context.sources.every(source => source.stopped && source.disconnected));
+});
+
+test('a one-shot event remains pending while its clip loads and only plays once', async () => {
+  const context = testAudioContext();
+  const listener = new THREE.Object3D();
+  const audio = createAudioSystem({load: async () => ({duration: 1})});
+  audio.setOutput(context, {});
+  let trigger = 1;
+  audio.attach({emitters: [{
+    settings: {mode: 'once', clip: 'impact.ogg', spatial: false},
+    sample: () => ({volume: .5, trigger}),
+  }]});
+  audio.update(listener);
+  await Promise.resolve();
+  context.currentTime = .04;
+  audio.update(listener);
+  assert.equal(context.sources.length, 1);
+  assert.equal(context.sources[0].loop, false);
+  context.sources[0].onended();
+  context.currentTime = .08;
+  audio.update(listener);
+  assert.equal(context.sources.length, 1);
+  context.currentTime = .12;
+  trigger++;
+  audio.update(listener);
+  assert.equal(context.sources.length, 2);
+});
