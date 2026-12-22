@@ -142,7 +142,11 @@ pub(super) fn prove_folds(
             let Op::Fold { transition, .. } = operation.operation() else {
                 return None;
             };
-            if print.has_fold_edit(ordinal) || print.has_fold_limit(ordinal) {
+            // A limit on the binder only replaces the per-pass continuation
+            // test with the loop's bound; each pass the loop runs is the same
+            // transition call. A cursor limit checks a span of the carries
+            // before the loop, so it keeps the staged carries.
+            if print.has_fold_edit(ordinal) || print.has_cursor_limit(ordinal) {
                 return None;
             }
             let transition = transition.body();

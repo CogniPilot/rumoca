@@ -449,10 +449,14 @@ int main(void) {
     );
 }
 
+/// A limit on the binder only replaces the per-pass continuation test with
+/// the loop's own bound; each pass the loop runs is the same call, so the
+/// carry is retained along the passes it runs.
 #[test]
-fn counted_fold_keeps_its_limit_and_publishes_only_after_success() {
-    let mut source = emit_without_retention(FoldMode::Counted);
-    assert!(source.contains("int64_t fold_bound ="));
+fn counted_fold_keeps_its_limit_retains_its_carry_and_publishes_only_after_success() {
+    let mut source = emit_counted();
+    assert!(source.contains("int64_t fold_bound ="), "{source}");
+    assert!(source.contains("bool kept["), "{source}");
     source.push_str(
         r#"
 int main(void) {
@@ -501,41 +505,54 @@ int main(void) {
     super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-O2"]);
 }
 
+fn fold_ordinal(body: &solve::TypedProgram) -> usize {
+    body.operations()
+        .iter()
+        .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
+        .unwrap()
+}
+
+fn emit_counted() -> String {
+    let table = fixture(FoldMode::Counted);
+    let body = table.owners()[0].body();
+    let fold = fold_ordinal(body);
+    // The limit counts the binder, not a cursor the pass advances.
+    assert!(body.print_plan().has_fold_limit(fold));
+    assert!(!body.print_plan().has_cursor_limit(fold));
+    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table, None);
+    assert!(
+        plan.private_staged_host(body)
+            .is_some_and(|plan| !plan.retained().is_empty())
+    );
+    render_fixture(&table)
+}
+
 fn emit_without_retention(mode: FoldMode) -> String {
     let table = fixture(mode);
     let body = table.owners()[0].body();
-    let fold = body
-        .operations()
-        .iter()
-        .position(|op| matches!(op.operation(), solve::SolveOperation::Fold { .. }))
-        .unwrap();
-    match mode {
-        FoldMode::Counted => {
-            // The limit counts the binder, not a cursor the pass advances.
-            assert!(body.print_plan().has_fold_limit(fold));
-            assert!(!body.print_plan().has_cursor_limit(fold));
-        }
-        FoldMode::Edited => assert!(body.print_plan().has_fold_edit(fold)),
-        FoldMode::Retained | FoldMode::RetainedPair => unreachable!(),
-    }
+    assert!(matches!(mode, FoldMode::Edited));
+    assert!(body.print_plan().has_fold_edit(fold_ordinal(body)));
     let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table, None);
     assert!(
         plan.private_staged_host(body)
             .is_none_or(|plan| plan.retained().is_empty())
     );
-    let mut families = PureCallFamilies::new(&table).unwrap();
+    let source = render_fixture(&table);
+    assert!(!source.contains("bool kept["));
+    source
+}
+
+fn render_fixture(table: &solve::SolvePureCallTable) -> String {
+    let mut families = PureCallFamilies::new(table).unwrap();
     families
-        .link_demands(&table, [], Default::default())
+        .link_demands(table, [], Default::default())
         .unwrap();
     let mut env = crate::codegen::create_environment();
     env.add_template("retention", EMIT).unwrap();
-    let source = env
-        .get_template("retention")
+    env.get_template("retention")
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
-        .unwrap();
-    assert!(!source.contains("bool kept["));
-    source
+        .unwrap()
 }
 
 fn check_c(families: &PureCallFamilies, workspace: usize) {
@@ -628,4 +645,102 @@ static void record_leaf_copy(void* output, const void* input, size_t size) {
         );
     }
     instrumented
+}
+
+/// A fold whose limit counts a cursor the pass advances (here `i`, used to
+/// subscript the array it carries unchanged) keeps the staged carry ABI: the
+/// span is checked once before the loop over the carries as they enter it.
+#[test]
+fn a_cursor_limited_fold_keeps_its_carries_staged() {
+    let real = SolveScalarType::real(profile());
+    let int = SolveValueType::scalar(SolveScalarType::integer(profile()));
+    let at = span(1820);
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "pass".into(),
+            lower: 1,
+            upper: 3,
+            step: 1,
+        }],
+    };
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1820),
+            vec![
+                vector(),
+                int.clone(),
+                int,
+                SolveValueType::scalar(SolveScalarType::Boolean),
+            ],
+            vec![
+                solve::SolvePureCallOutput::result(vector()),
+                solve::SolvePureCallOutput::result(SolveValueType::scalar(real)),
+            ],
+            at,
+            |b, input, output| {
+                let array = b.load(input[0], at)?;
+                let first = b.load(input[1], at)?;
+                let end = b.load(input[2], at)?;
+                let pick = b.load(input[3], at)?;
+                let zero = b.constant(SolveValue::real(profile(), 0.0), at)?;
+                let values = b.fold_while(
+                    domain,
+                    &[array, first, zero],
+                    &[end],
+                    at,
+                    |r, carried, captures, _, out| {
+                        let index = r.load(carried[1], at)?;
+                        let bound = r.load(captures[0], at)?;
+                        let test = r.compare(SolveCompareOperator::Less, index, bound, at)?;
+                        r.store(out[0], test, at)
+                    },
+                    |r, carried, _, _, out| {
+                        let array = r.load(carried[0], at)?;
+                        let i = r.load(carried[1], at)?;
+                        let sum = r.load(carried[2], at)?;
+                        let x = r.project_element_dynamic(array, &[i], at)?;
+                        let one = r.constant(SolveValue::integer(profile(), 1).unwrap(), at)?;
+                        let next = r.binary(solve::SolveBinaryOperator::Add, i, one, at)?;
+                        let total = r.binary(solve::SolveBinaryOperator::Add, sum, x, at)?;
+                        r.store(out[0], array, at)?;
+                        r.store(out[1], next, at)?;
+                        r.store(out[2], total, at)
+                    },
+                )?;
+                // A later read-only result consumer admits the deferred seed.
+                let published = choose(b, pick, values[0], values[0])?;
+                b.store(output[0], published, at)?;
+                b.store(output[1], values[2], at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let body = table.owners()[0].body();
+    let fold = fold_ordinal(body);
+    assert!(body.print_plan().has_cursor_limit(fold));
+    let plan = rumoca_phase_solve::deferred_carries::prepare_deferred_carries(&table, None);
+    assert!(
+        plan.private_staged_host(body)
+            .is_none_or(|plan| plan.retained().is_empty())
+    );
+    let mut source = render_fixture(&table);
+    assert!(source.contains("int64_t fold_count=0;"), "{source}");
+    assert!(!source.contains("bool kept["), "{source}");
+    source.push_str(
+        r#"
+int main(void) {
+    double v[3]={2,3,5}, out[4], i=1, end=3, pick=1;
+    const double *args[]={v,&i,&end,&pick};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(out[0]==2 && out[1]==3 && out[2]==5 && out[3]==5);
+    i=2; end=9;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(&source, &["-O2"]);
 }
