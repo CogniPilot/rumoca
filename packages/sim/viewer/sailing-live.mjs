@@ -1913,6 +1913,7 @@ async function run(saved=readReset(),carried){
   const impactDrops=waterStreaks(T,scene,'Wave impact spray',3072,true,{sunDir:ocean.U.sunDir,storm:ocean.U.storm});
   cleanup(()=>impactDrops.dispose());
   const presentEntries=waveEntries(camera,audio,ocean.U,impactDrops);
+  const launchHull=race.has('committeeContactVertices')?race.get('committeeContactVertices'):null;
   // Standalone and previously built course runtimes lack the ECS event stream.
   const legacyEntries=race.has('impacts.events')?null:legacyWaveEntries(T,race,ocean,motor,tender,boat,cat);
   const wildlifeBed=(east,north)=>harborBed.surfaceHeight(east,north);
