@@ -48,9 +48,12 @@ function add(kind, category, folder, entry) {
     resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
 }
 
+// A system folder declares its entry model. Other packages under a category,
+// such as an actor's motion helpers, are not catalog entries.
 for (const category of directories(join(library, 'Systems'))) {
   for (const folder of directories(join(library, 'Systems', category))) {
-    add('Systems', category, folder, folder === 'Microduck' ? 'Robot' : 'Plant');
+    const entry = folder === 'Microduck' ? 'Robot' : 'Plant';
+    if (existsSync(join(library, 'Systems', category, folder, entry + '.mo'))) add('Systems', category, folder, entry);
   }
 }
 for (const category of directories(join(library, 'Worlds'))) {
