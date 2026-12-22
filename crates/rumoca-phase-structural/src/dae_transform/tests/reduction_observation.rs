@@ -474,3 +474,111 @@ fn a_deferred_candidate_stays_the_held_fallback_over_a_later_one() {
         "a deferred earlier holding candidate stays the fallback"
     );
 }
+
+/// The over-determined part is the rows reachable by alternating paths from
+/// the unmatched rows, and a matching with an augmenting path is refused
+/// rather than searched: its set would be too small.
+#[test]
+fn overdetermined_rows_follow_alternating_paths_and_refuse_a_non_maximum_matching() {
+    // r0 and r1 read c0 only, r2 reads c1: one of r0, r1 stays unmatched.
+    let mut rows = crate::incidence::rows::IncidenceRowsBuilder::with_row_capacity(3);
+    for columns in [[0].as_slice(), &[0], &[1]] {
+        rows.push_canonical_row(columns);
+    }
+    let rows = rows.finish();
+    let maximum = [Some(0), None, Some(1)];
+    assert_eq!(
+        demotion_screen::overdetermined_rows(2, &rows, &maximum),
+        Some(vec![true, true, false]),
+        "r1 is unmatched, reaches r0 through c0, and r2 is outside",
+    );
+    let not_maximum = [Some(0), None, None];
+    assert_eq!(
+        demotion_screen::overdetermined_rows(2, &rows, &not_maximum),
+        None,
+        "r2 reaches the unmatched c1: an augmenting path",
+    );
+}
+
+/// A holonomic candidate whose rows lie outside the over-determined part is
+/// bounded at the current residue, whatever its order, and does not reduce;
+/// one that reduces lies inside it and is not bounded this way. The fixture's
+/// two halves are independent: reducing one half's second-order constraint
+/// leaves that half regular, so its other candidate lies outside the part
+/// while the other half's candidates stay inside.
+#[test]
+fn only_a_candidate_outside_the_overdetermined_part_is_bounded_by_it() {
+    let pristine = super::equalities::independent_holonomic_model();
+    let model = {
+        let source = ReductionSource::new(&pristine);
+        let (error, base) = structural_analysis_capturing(&pristine, None, None);
+        let Err(error) = error else {
+            panic!("the constraints are singular");
+        };
+        let residue = unmatched_residue(&error).expect("an ordinary singularity");
+        let stated = pristine.inspect(stated_initial_variables);
+        let first_half = source
+            .inspect(constraints::index_reduction_constraints)
+            .into_iter()
+            .find(|constraint| constraint.proof.maximum_order == 2)
+            .expect("each half has a second-order constraint");
+        match attempt_holonomic_candidate(
+            &source,
+            residue,
+            &[],
+            &stated,
+            first_half,
+            base.as_ref(),
+            &mut (),
+        )
+        .expect("the constraint rebuilds")
+        {
+            holonomic_attempt::HolonomicAttempt::Accepted { step, .. } => match *step {
+                HolonomicStep::Reduced { dae, .. } => dae,
+                HolonomicStep::Sorted { .. } => panic!("the other half stays singular"),
+            },
+            _ => panic!("the second-order constraint reduces its half"),
+        }
+    };
+    let source = ReductionSource::new(&model);
+    let (error, base) = structural_analysis_capturing(&model, None, None);
+    let base = base.expect("the reduced model builds its incidence");
+    let Err(error) = error else {
+        panic!("one half is still singular");
+    };
+    let residue = unmatched_residue(&error).expect("an ordinary singularity");
+    let screen = demotion_screen::DemotionScreen::new(&base, &source.demotion_rows);
+    let stated = model.inspect(stated_initial_variables);
+    let (mut outside, mut reducing) = (0, 0);
+    for constraint in source.inspect(constraints::index_reduction_constraints) {
+        let bound = screen.outside_overdetermined_bound(constraint.owner_ordinal);
+        let attempt = attempt_holonomic_candidate(
+            &source,
+            residue,
+            &[],
+            &stated,
+            constraint,
+            Some(&base),
+            &mut (),
+        )
+        .expect("the fixture's candidates rebuild");
+        let reduces = match attempt {
+            holonomic_attempt::HolonomicAttempt::Sorted { .. } => true,
+            holonomic_attempt::HolonomicAttempt::Accepted { residue: after, .. } => after < residue,
+            _ => false,
+        };
+        if let Some(bound) = bound {
+            assert_eq!(bound, residue, "the bound is the current residue");
+            assert!(!reduces, "a candidate outside the part cannot reduce");
+            outside += 1;
+        }
+        if reduces {
+            assert_eq!(bound, None, "a reducing candidate lies inside the part");
+            reducing += 1;
+        }
+    }
+    assert!(
+        outside > 0 && reducing > 0,
+        "the fixture has both kinds: {outside} outside, {reducing} reducing"
+    );
+}
