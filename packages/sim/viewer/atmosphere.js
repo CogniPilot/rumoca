@@ -982,6 +982,29 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    return false;
  }
  uniform vec4 cameraPort;
+ #ifdef ROLLING_SURFACE
+ varying vec4 surf;
+ varying vec2 flow;
+ varying vec3 sectionNormal;
+ float aeratedCrest(){
+   // Follow material coordinates around the turn. Foam affects the water
+   // pigment and never changes the transparency of the face below it.
+   vec2 grain=texture2D(foamTexture,flow).rb-.5;
+   vec2 uv=flow+.105*grain;
+   float bubbles=texture2D(swimmerFoam,uv).r;
+   float lace=texture2D(swimmerFoam,uv*3.+.13*grain.yx).r;
+   float cells=.52*bubbles+.37*lace+.23*grain.y;
+   float u=surf.x,age=surf.y;
+   float spill=smoothstep(.46,.60,age);
+   float jet=smoothstep(.24,.46,u)*(1.-smoothstep(.53,.69,u));
+   float wash=smoothstep(.12,.39,u)*(1.-smoothstep(.64,.86,u));
+   float fill=jet*(.14+.23*smoothstep(.26,.47,age)+.32*grain.x)+wash*.26*spill;
+   #ifdef WIND_SEA
+   fill+=.11*wash;
+   #endif
+   return smoothstep(.23,.66,cells+fill)*surf.w*wash;
+ }
+ #endif
  vec3 surfaceColor(vec3 eye,float eyeDistance,float day,inout float opacity){
    if(cameraPort.w>0.&&distance(wp,cameraPort.xyz)<cameraPort.w)discard;
    vec3 color;
@@ -1052,7 +1075,13 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float crossChop=smoothstep(10.,42.,eyeDistance)*visibleRipple*windChop*rippleScale;
    d+=crossChop*(.24*ripples.x*baseDir+.23*ripples.y*vec2(-baseDir.y,baseDir.x));
    #endif
-   vec3 n=normalize(vec3(-d,1.));vec3 ref=reflect(-eye,n);
+   vec3 n=normalize(vec3(-d,1.));
+   #ifdef ROLLING_SURFACE
+   float turn=smoothstep(.14,.40,surf.x)*(1.-smoothstep(.65,.86,surf.x));
+   vec3 fold=normalize(sectionNormal+vec3(-.15*d,0.));
+   n=normalize(mix(n,faceforward(fold,-eye,fold),turn));
+   #endif
+   vec3 ref=reflect(-eye,n);
    if(under>.5){
      vec3 ray=normalize(wp-cameraPosition);
      // Trace the underwater viewing ray across the water/air interface.
@@ -1366,6 +1395,12 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      }
      foam=max(foam,shoreFoam*mix(1.,.55,smoothstep(.05,.32,swell.x)));
 
+     #ifdef ROLLING_SURFACE
+     float hollow=smoothstep(.50,.62,surf.x)*(1.-smoothstep(.71,.83,surf.x));
+     hollow*=smoothstep(.32,.42,surf.y)*(1.-smoothstep(.49,.60,surf.y));
+     color*=1.-.42*hollow;
+     foam=max(foam*(1.-turn),aeratedCrest());
+     #endif
      float foamLight=day*(1.-.51*storm);
      vec3 litFoam=mix(vec3(.86,.62,.46),vec3(.88,.93,.94),smoothstep(0.,.36,sunDir.z));
      vec3 foamColor=mix(vec3(.06,.10,.14),litFoam,foamLight);
@@ -1382,6 +1417,9 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    return color;
  }
  void main(){
+   #ifdef ROLLING_SURFACE
+   if(surf.w<.005||under>.5)discard;
+   #endif
    vec3 offset=cameraPosition-wp;
    float eyeDistance=length(offset);
    vec3 eye=offset/max(.001,eyeDistance);
@@ -1767,7 +1805,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    for(const mesh of [water,dome,skyPass.children[0]]){mesh.geometry.dispose();mesh.material.dispose();}
    U.vaporField.value.dispose();spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
  }
- return {U,dome,water,lightField,shortWaves,foamPatchGLSL,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
+ return {U,dome,water,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
 }
 
 // Low maritime cloud banks in world coordinates. Soft particles scatter light

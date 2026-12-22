@@ -118,7 +118,7 @@ test('the breaker follows the depth contour on the actual beach at different tid
 
 test('on the Calm preset, wind waves shift the breaking line into deeper water', async () => {
   const terrain = await islandTerrain();
-  const water = new T.Group(), camera = new T.PerspectiveCamera();
+  const water = new T.Mesh(new T.BufferGeometry(), new T.ShaderMaterial()), camera = new T.PerspectiveCamera();
   camera.position.set(...terrain.center, 1);
   const U = {
     swell: {value: new T.Vector4(0, 0, .1, .18)}, tide: {value: 0},
@@ -129,10 +129,12 @@ test('on the Calm preset, wind waves shift the breaking line into deeper water',
   const [lip, , wash] = water.children;
   const shore = lip.geometry.attributes.shore;
   const distance = () => Math.hypot(shore.getX(0) - terrain.center[0], shore.getY(0) - terrain.center[1]);
-  const calm = distance();
+  const calm = distance(), span = () => Math.hypot(shore.getZ(0), shore.getW(0));
+  const calmWidth = span();
   U.referenceWind.value = 12.86;
   surf.update(camera, 3);
   assert.ok(distance() > calm + .5);
+  assert.ok(span() > calmWidth, 'the roller has farther to travel to the beach');
   assert.equal(U.swell.value.x, 0);
   assert.equal(wash.material.uniforms.shoreWind, U.shoreWind);
   assert.ok(U.shoreWind.value > .2);
@@ -147,7 +149,7 @@ test('on the Calm preset, wind waves shift the breaking line into deeper water',
 
 test('the lip folds back on itself and follows the ocean uniforms without rebuilding each frame', async () => {
   const terrain = await islandTerrain();
-  const water = new T.Group(), camera = new T.PerspectiveCamera();
+  const water = new T.Mesh(new T.BufferGeometry(), new T.ShaderMaterial()), camera = new T.PerspectiveCamera();
   camera.position.set(...terrain.center, 1);
   const swell = {value: new T.Vector4(0, 0, .1, .18)}, tide = {value: 0};
   const referenceWind = {value: 0}, foamTravel = {value: new T.Vector4()};
@@ -195,7 +197,11 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
       const [dx, dy, nx, ny] = Array.from(profile.data.subarray(4*i, 4*i+4), T.DataUtils.fromHalfFloat);
       assert.ok(Math.abs(dx + terrain.center[0] - shore.getX(i*stride)) < .04);
       assert.ok(Math.abs(dy + terrain.center[1] - shore.getY(i*stride)) < .04);
-      assert.ok(Math.hypot(nx - shore.getZ(i*stride), ny - shore.getW(i*stride)) < .002);
+      // The direction is inland and the length is the projected surf zone.
+      assert.ok(dx * nx + dy * ny < 0);
+      const half = v => T.DataUtils.fromHalfFloat(T.DataUtils.toHalfFloat(v));
+      assert.equal(nx, half(shore.getZ(i*stride)));
+      assert.equal(ny, half(shore.getW(i*stride)));
     }
     const version = shore.version;
     swell.value.y -= .5;
@@ -232,7 +238,18 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   surf.update(camera, 3);
   assert.ok(caps.geometry.instanceCount > medium);
   assert.ok(caps.geometry.isInstancedBufferGeometry);
-  assert.equal(caps.material.fragmentShader, lip.material.fragmentShader);
+  for (const surface of [lip, caps]) {
+    assert.equal(surface.material.fragmentShader, water.material.fragmentShader);
+    assert.equal(surface.material.depthWrite, true);
+    assert.equal(surface.material.transparent, false);
+    assert.ok(surface.renderOrder > water.renderOrder);
+    assert.equal(surface.material.defines.ROLLING_SURFACE, 1);
+  }
+  water.material.defines = {OCEAN_DETAIL: 2, SIMPLE_SURFACE: 1};
+  surf.update(camera, 2);
+  assert.equal(lip.material.defines.SIMPLE_SURFACE, 1);
+  assert.equal(caps.material.defines.WIND_SEA, 1);
+  surf.update(camera, 3);
   assert.equal(caps.material.uniforms.foamTravel, foamTravel);
   assert.ok(spindrift.visible && spindrift.isPoints);
   assert.equal(spindrift.geometry.instanceCount, caps.geometry.instanceCount);

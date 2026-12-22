@@ -28,9 +28,19 @@ export const breakingSurfaceGLSL=packetGLSL+`
     float airborne=smoothstep(.25,.36,frame)*(1.-smoothstep(.49,.59,frame));
     return mix(surface,crest,lip*airborne);
   }
-  float shoreRun(float progress,float beat){
-    float spent=smoothstep(.57,.86,(progress+1.2)*.375);
-    return mix(.96,1.96,beat)*progress*(1.-.49*spent);
+  vec4 transect(vec2 delta){
+    float angle=atan(delta.y,delta.x)/6.2831853;
+    return textureLod(shoreLine,vec2(angle+.5/float(textureSize(shoreLine,0).x),.5),0.);
+  }
+  // The normal spans the measured distance between breaking and still
+  // water. Convert shallow-water celerity sqrt(g*h) to swell phase units.
+  float boreDuration(float span){
+    float depth=clamp(2.5*shoreAmplitude(),.19,3.);
+    return clamp(span*sqrt(length(swell.zw)/depth),.78,2.26);
+  }
+  float shoreRun(float phase,float span){
+    float t=phase/boreDuration(span);
+    return span*t*(1.24-.24*clamp(t,0.,1.));
   }
   float breakerSize(vec4 packet){
     return clamp(.105+.64*shoreAmplitude(),.105,.68)*mix(.35,1.,packet.w)*mix(.48,1.16,packet.y);
@@ -39,24 +49,28 @@ export const breakingSurfaceGLSL=packetGLSL+`
     vec2 delta=point-surfControl.xy;
     float radius=length(delta);
     if(surfControl.z==0.||radius>80.||radius<1.)return 0.;
-    float angle=atan(delta.y,delta.x)/6.2831853;
-    vec4 coast=textureLod(shoreLine,vec2(angle+.5/float(textureSize(shoreLine,0).x),.5),0.);
-    vec2 inward=normalize(coast.zw);
+    vec4 coast=transect(delta);
+    float span=length(coast.zw);
+    vec2 inward=coast.zw/span;
     float distanceIn=dot(delta-coast.xy,inward);
-    if(abs(distanceIn)>6.)return 0.;
+    if(distanceIn< -7.||distanceIn>span+2.)return 0.;
     vec4 packet=shorePacket(surfControl.xy+coast.xy,inward);
     float age=packet.x;
-    float beat=smoothstep(.04,.32,shoreAmplitude());
     float size=breakerSize(packet);
-    float phase=smoothstep(-1.76,-.6,age)*(1.-smoothstep(.32,1.36,age));
-    float ahead=distanceIn-shoreRun(age,beat);
-    // A broad rising back, a short falling face, then a shallow trough.
-    float pitch=smoothstep(-.58,-.16,age)*(1.-smoothstep(.26,.68,age));
-    float width=.34+1.52*size;
-    float face=(ahead+.42*size*pitch)/width;
+    float duration=boreDuration(span);
+    float ahead=distanceIn-shoreRun(age,span);
+    // Steepening face and trough up to plunge, then a dissipating
+    // roller and a small setup across the submerged beach.
+    float pitch=smoothstep(-.74,-.16,age);
+    float face=(ahead+.42*size*pitch)/(.34+1.52*size);
     float ridge=1.-smoothstep(0.,face<0.?1.94:mix(.82,.34,pitch),abs(face));
     float hollow=1.-smoothstep(0.,1.18,abs(face-mix(1.12,.75,pitch)));
-    return size*phase*(.85*ridge-.24*hollow);
+    float shoal=smoothstep(-2.25,-.15,age)*(.85*ridge-.24*hollow);
+    float spent=smoothstep(.30,.69,age);
+    float roller=1.-smoothstep(0.,ahead<0.?1.28:.45,abs(ahead));
+    float collapse=smoothstep(.47*duration,duration+.22,age);
+    float setup=.13*smoothstep(0.,span,distanceIn)*(1.-smoothstep(span,span+.5,distanceIn));
+    return size*(setup+mix(shoal,.66*roller*(1.-collapse),spent));
   }
   float breakerRise(vec2 point){
     float beach=shoreRise(point);
@@ -79,14 +93,20 @@ export const breakingSurfaceGLSL=packetGLSL+`
 // each transect on a tide change so the GPU only moves the water and foam.
 export function fitSwash(mesh,line,terrain,tide,steps){
   const {position,shore}=mesh.attributes,[cx,cy]=terrain.center;
+  const widths=new Float32Array(line.length+1);
   for(let i=0;i<=line.length;i++){
     const [x,y]=line[i%line.length],dx=cx-x,dy=cy-y,r=Math.hypot(dx,dy);
     const at=d=>terrain.height((d/r-1)*dx,(d/r-1)*dy);
-    let lo=0,hi=r;
-    for(let j=0;j<12;j++){
-      const mid=(lo+hi)*.5;
-      if(at(mid)<tide+.93)lo=mid;else hi=mid;
+    function contour(level){
+      let lo=0,hi=r;
+      for(let j=0;j<13;j++){
+        const mid=(lo+hi)*.5;
+        if(at(mid)<level)lo=mid;else hi=mid;
+      }
+      return hi;
     }
+    const hi=contour(tide+.93);
+    widths[i]=contour(tide);
     for(let j=0;j<=steps;j++){
       const k=i*(steps+1)+j,d=hi*j/steps;
       position.setXYZ(k,x+dx*d/r,y+dy*d/r,at(d));
@@ -94,6 +114,7 @@ export function fitSwash(mesh,line,terrain,tide,steps){
     }
   }
   position.needsUpdate=shore.needsUpdate=true;
+  return widths;
 }
 
 export const washVertex=`
@@ -104,25 +125,28 @@ export const washVertex=`
   varying vec3 sheetPoint;
   void main(){
     vec2 p=shore.xy,dir=normalize(beachCenter-p);
-    vec4 packet=shorePacket(p,dir);
+    vec2 normal=transect(p-beachCenter).zw;
+    float span=length(normal),duration=boreDuration(span);
+    vec4 packet=shorePacket(p,normal/span);
     // Drain the previous sheet while the next crest steepens offshore.
     float age=mod(packet.x,6.2831853);
     float beat=smoothstep(.015,.44,shoreAmplitude());
     float power=(.63+.37*packet.w)*(.55+.45*packet.y);
     float climb=(.25+.60*beat)*power;
-    float depth=clamp(2.5*shoreAmplitude(),.19,3.);
-    float range=shore.w*(depth+climb)/(depth+.93);
-    // Shoreward motion slows under gravity, then reverses into backwash.
-    float t=clamp((age-.22)/2.15,0.,1.);
-    float back=smoothstep(2.37,5.87,age);
-    float front=range*(t*(2.-t)-.92*back);
-    float edge=mix(front-shore.z,(climb-(1.-front/range)*(depth+climb)+tide-position.z)*3.7,.46);
-    float fade=smoothstep(.23,.68,age)*(1.-smoothstep(4.84,6.25,age));
+    float still=min(shore.w,span/max(.15,dot(dir,normal/span)));
+    float range=still+(shore.w-still)*climb/.93;
+    // Foam first travels with the bore. Only the remaining water crosses
+    // the still-water line and slows to rest on the sand before draining.
+    float t=clamp((age-duration)/1.46,0.,1.);
+    float back=smoothstep(duration+1.46,6.12,age);
+    float front=still*shoreRun(min(age,duration),span)/span+(range-still)*t*(2.-t)-range*back;
+    float edge=front-shore.z;
+    float fade=smoothstep(.32,.62,age)*(1.-smoothstep(4.84,6.25,age));
     float base=heightAt(position.xy)+shortWaveHeight(position.xy);
     float lip=1.-smoothstep(0.,.47,abs(edge-.16));
     // A low rolling bore spreads out into a thin film at maximum reach.
-    float bore=(1.-smoothstep(.4,2.37,age))*power;
-    float film=.01+fade*(.024+.036*bore+lip*(.041+.14*bore)*(1.-back));
+    float bore=(1.-smoothstep(.47*duration,duration+.22,age))*power;
+    float film=.006+fade*(.014+lip*(.025+.032*bore)*(1.-back));
     film*=smoothstep(-.18,.12,edge);
     vec3 q=vec3(position.xy,max(position.z,base)+.006+film);
     sheetPoint=q;
@@ -131,7 +155,7 @@ export const washVertex=`
     travel=vec4(shore.z,position.z-base,highMark,shore.w-shore.z);
     // Transport bubbles on a smoother flow than the local run-up distance.
     // Changes in slope between adjacent transects must not stretch the texture.
-    float advance=(1.08+1.9*beat)*(t*(2.-t)-.88*back);
+    float advance=front;
     uvFoam=q.xy-dir*advance+vec2(-.06,.087)*tm;
     gl_Position=projectionMatrix*viewMatrix*vec4(q,1.);
   }`;

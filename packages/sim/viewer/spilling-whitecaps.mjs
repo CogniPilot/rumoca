@@ -77,26 +77,26 @@ const vertex=`
     if(weight<.02)return;
     #endif
     float jet=smoothstep(.18,.38,u)*(1.-smoothstep(.55,.82,u));
-    vec2 launch=lipOrigin(q,p+.09*wind,jet,frame);
-    point=vec3(q,heightAt(launch)+shortWaveHeight(launch)+rise+.003);
+    vec2 launch=lipOrigin(q,p+.09*wind,jet*smoothstep(0.,.25,weight),frame);
+    float lift=breakerRise(launch);
+    point=vec3(q,heightAt(launch)+windSeaHeight(launch)+lift+rise);
     sectionNormal=vec3(-wind*pose.w,pose.z);
     surf=vec4(u,frame,pose.y,weight);
     flow=vec2(along*.86+.13*cell.x,u*1.6-.58*frame-.19*tm);
-    gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     #ifdef DROPS
+    gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     // Dense, slower spray stays in the aerated lip. The highest drops
     // thin out into smaller flecks downwind.
     gl_PointSize=clamp(mix(69.,11.,position.z)/max(.4,gl_Position.w),1.,14.);
+    #else
+    joinWater(point,lift,u,weight);
     #endif
   }`;
 
-export function spillingWhitecaps(T,ocean,uniforms,fragment,grid,drops){
+export function spillingWhitecaps(T,ocean,uniforms,makeMaterial,grid,drops){
   const lattice=new T.Vector2();
   function batch(geometry,spray){
-    const material=new T.ShaderMaterial({uniforms:{...uniforms,lattice:{value:lattice}},
-      vertexShader:ocean.heightShader+vertex,fragmentShader:fragment,
-      defines:spray?{DROPS:1}:{WIND_SEA:1},
-      side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true});
+    const material=makeMaterial(vertex,spray,{lattice:{value:lattice}});
     const mesh=spray?new T.Points(geometry,material):new T.Mesh(geometry,material);
     mesh.name=spray?'Whitecap spray':'Spilling whitecaps';
     mesh.frustumCulled=false;
@@ -105,6 +105,7 @@ export function spillingWhitecaps(T,ocean,uniforms,fragment,grid,drops){
     return mesh;
   }
   const mesh=batch(grid,false),spray=batch(drops,true);
+  mesh.renderOrder=ocean.water.renderOrder+1;
   spray.renderOrder=1;
   function update(eye,detail,sprayEnabled){
     mesh.visible=detail>=2&&uniforms.referenceWind.value>3.4&&Math.abs(eye.z-uniforms.tide.value)<16;
