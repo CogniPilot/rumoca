@@ -1,5 +1,7 @@
 // ENU metres. The walkable deck, flight solids and rendered planks share these extents.
 export const pierDecks=[[39,41,19.7,29.6,.84],[36.65,43.35,17.6,19.7,.84]];
+const deckDepth=.18;
+const fender={offsets:[.9,2.8],y:17.51,z:.53,radius:.215,tube:.072};
 const rows=[19.85,21.72,23.59,25.46,27.33,29.2];
 const tops=[];
 for(const side of [-1,1]){
@@ -14,10 +16,66 @@ export function pierPosts(ground){
   });
 }
 
+// Mirror the two rows about the centreline. Use the same extents and piles
+// as the collision shapes for the sheet, rolling lips and spray.
+const [walk,head]=pierDecks,axis=(head[0]+head[1])/2;
+const piles=tops.filter(([x])=>x>axis).map(([x,y])=>'vec2('+(x-axis).toFixed(3)+','+y+')');
+export const pierWater=`
+  const float pierAxis=${axis.toFixed(1)},soffit=${(head[4]-deckDepth).toFixed(3)};
+  float pierSpan(vec2 p){
+    float x=abs(p.x-pierAxis);
+    return min(max(x-${(head[1]-axis).toFixed(3)},max(${head[2]}-p.y,p.y-${head[3]})),
+               max(x-${(walk[1]-axis).toFixed(1)},max(${walk[2]}-p.y,p.y-${walk[3]})));
+  }
+  vec2 pileOffset(vec2 p){
+    const vec2 piles[${piles.length}]=vec2[](${piles.join(',')});
+    vec2 q=vec2(abs(p.x-pierAxis),p.y);
+    vec2 nearest=q-piles[0];
+    for(int i=1;i<${piles.length};i++){
+      vec2 d=q-piles[i];
+      if(dot(d,d)<dot(nearest,nearest))nearest=d;
+    }
+    nearest.x*=sign(p.x-pierAxis);
+    return nearest;
+  }
+  // Crests run up on the incident side and scatter back from the pile.
+  // Pass troughs freely under the jetty. Compress the crest against its underside.
+  float pierHeight(vec3 p,float level,float heading,float clock){
+    float span=pierSpan(p.xy);
+    if(span>1.35)return p.z;
+    vec2 d=pileOffset(p.xy);
+    float r=length(d);
+    float facing=dot(d,vec2(cos(heading),sin(heading)))/max(r,.01);
+    float incident=clamp(p.z-level,-.25,.32);
+    float response=(1.-smoothstep(.09,1.1,r))*(.5-.48*facing);
+    float runup=response*(.38*incident+.11*abs(incident)*sin(14.*r-11.7*clock));
+    float height=p.z+runup;
+    float impact=max(0.,height-soffit+.06);
+    float ridge=.17*min(.4,impact)*exp(-7.*abs(span-.24));
+    return mix(min(soffit-.012,height),height+ridge,smoothstep(0.,.23,span));
+  }
+  // If the performance budget disables the underwater capture, trace the
+  // short path to the rubber and let its already drawn colour through.
+  float fenderTransmission(vec3 p,vec3 eye){
+    if(abs(p.y-${fender.y})>1.2||abs(p.x-pierAxis)>4.3)return 0.;
+    vec3 q=p-vec3(pierAxis,${fender.y},${fender.z});
+    float path=0.;
+    for(int i=0;i<7;i++){
+      vec3 v=q-path*eye;
+      float x=abs(v.x);
+      float dx=min(abs(x-${fender.offsets[0]}),abs(x-${fender.offsets[1]}));
+      float gap=length(vec2(length(vec2(dx,v.z))-${fender.radius},v.y))-${fender.tube};
+      if(gap<.002)return .86*(1.-smoothstep(.03,1.,path));
+      path+=gap;
+      if(path>1.)break;
+    }
+    return 0.;
+  }`;
+
 export function pierSolids(ground){
   const deck=([x0,x1,y0,y1,z],depth)=>[x0,y0,z,x1,y0,z,x0,y1,z,x1,y1,z,depth];
   const piles=pierPosts(ground).map(([x,y,z,w,l,h])=>deck([x-w,x+w,y-l,y+l,z+h],2*h));
-  return [...pierDecks.map(row=>deck(row,.18)),...piles];
+  return [...pierDecks.map(row=>deck(row,deckDepth)),...piles];
 }
 
 // Batch the timbers and fittings so the dock adds only two draw calls.
@@ -73,8 +131,8 @@ export function buildPier(T,boardwalk,ground){
         part(new T.TubeGeometry(new T.CatmullRomCurve3(path),8,.018,5),0x6d593d,0,0,0,hardware);
       }
     }
-    for(const dx of [.9,2.8]){
-      part(new T.TorusGeometry(.215,.072,8,24).rotateX(Math.PI/2),0x232727,40+side*dx,17.51,.53,hardware);
+    for(const dx of fender.offsets){
+      part(new T.TorusGeometry(fender.radius,fender.tube,8,24).rotateX(Math.PI/2),0x232727,40+side*dx,fender.y,fender.z,hardware);
       part(new T.BoxGeometry(.038,.24,.038),0x594935,40+side*dx,17.60,.83,hardware);
     }
     const pole=40+side*3.17;

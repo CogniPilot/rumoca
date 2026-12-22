@@ -1,3 +1,4 @@
+import {pierWater} from './ocean-pier.mjs';
 import {breakingSurfaceGLSL} from './beach-swash.mjs';
 
 const facetNoise=`
@@ -241,4 +242,4 @@ const meshMorph=`
    return world-blend*mod(world,2.*stepSize);
  }`;
 
-export const oceanSurface={breakingSurfaceGLSL,waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};
+export const oceanSurface={pierWater,breakingSurfaceGLSL,waterMesh,meshMorph,sunShadow,receiveSun,facetNoise,ripples,clouds,cloudField,foam,waveLight};

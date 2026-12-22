@@ -351,7 +351,8 @@ function whitecapField(T,U,contacts,facetNoise){
        // directions. Break their long interference bands into wave groups
        // travelling at half the dominant phase speed.
        float distant=smoothstep(21.,72.,length(world-patchCenter));
-       vec2 group=local-vec2(.5*${crestSpeed}*tm,0.);
+       vec2 transported=world-spectrumDrift;
+       vec2 group=vec2(dot(transported,downwind),dot(transported,across))-vec2(.5*${crestSpeed}*tm,0.);
        vec2 packet=facetNoise(group*vec2(.055,.075));
        vec2 detail=facetNoise(group*vec2(.14,.20)+packet*.55);
        // Keep the resolved wave phase at the hull. Scatter the optical
@@ -359,6 +360,9 @@ function whitecapField(T,U,contacts,facetNoise){
        float spread=smoothstep(4.,22.,length(world-patchCenter));
        vec2 bend=spread*(.92*packet+.51*detail)+distant*(1.23*packet+.31*detail);
        vec2 crossing=facetNoise(group*vec2(.38,.32)+detail*.53);
+       // Different directions cross different moving packets. A single warp
+       // for all modes otherwise repeats the same interference pattern.
+       vec2 crossSea=facetNoise(mat2(.18,.13,-.13,.18)*group+packet+.09*tm);
        vec3 strain=vec3(0.);
        vec2 gradient=vec2(0.);
        // Reconstruct the slope and compression from the same Modelica
@@ -371,7 +375,7 @@ function whitecapField(T,U,contacts,facetNoise){
          // Normalize against the modes this texel can resolve. Using the
          // full variance after filtering erased distant and medium-tier caps.
          float resolved=1.-smoothstep(1.,3.14,fwidth(angle));
-         angle+=dot(mode.xy,bend);
+         angle+=dot(mode.xy,bend)+spread*(direction.y*2.8*crossSea.x+direction.x*crossSea.y);
          // Crossing wave trains pass through the patch at different times.
          float envelope=dot(direction,vec2(detail.x,crossing.y))+packet.y;
          float steepness=resolved*k*mode.z*clamp(1.+.65*envelope,.42,1.52);
@@ -409,7 +413,11 @@ function whitecapField(T,U,contacts,facetNoise){
        source*=mix(.36+.96*groupEnergy,.012+.66*groupEnergy,distant);
        // Semi-Lagrangian advection. Foam moves with the water and wind
        // drift while the dispersive crest moves away at phase speed.
-       vec2 drift=surfaceCurrent+${windFraction}*wind10*downwind;
+       // Advect old bubbles with surface drift and the local orbital flow.
+       // The velocity oscillates with compression and reverses in a trough.
+       vec2 orbital=clamp(vec2(strain.x,strain.z),vec2(-.28),vec2(.28));
+       vec2 drift=surfaceCurrent+${windFraction}*wind10*downwind+
+         ${crestSpeed}*(orbital.x*downwind+orbital.y*across);
        vec2 back=foamPatchUV(world-elapsed*drift-previousCenter);
        float residual=0.,freshSource=source;
        if(hasHistory>.5&&all(greaterThan(back,vec2(0.)))&&all(lessThan(back,vec2(1.)))){
@@ -432,7 +440,7 @@ function whitecapField(T,U,contacts,facetNoise){
          float foam=.6*texture2D(history,back).g+.2*(texture2D(history,back-spread).g
            +texture2D(history,back+spread).g);
          // Callaghan et al. (2012) model the decay of foam area exponentially.
-         float lifetime=mix(2.4,5.0,smoothstep(7.,15.,wind10));
+         float lifetime=mix(1.2,2.7,smoothstep(7.,15.,wind10))*(1.+.47*crossing.y);
          residual=foam*exp(-elapsed/lifetime);
        }
        residual=1.-(1.-residual)*exp(-.75*elapsed*source);
@@ -780,7 +788,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  U.surfControl={value:new THREE.Vector4(0,0,0,0)};
  U.shoreLine={value:null};
  U.shoreWind={value:0};
- const shortWaves=foamPatchGLSL+`
+ const shortWaves=foamPatchGLSL+oceanSurface.pierWater+`
  uniform float tm,bearing,referenceWind;
  uniform vec4 shortModes[12];uniform vec2 shortWaveRange;uniform vec3 meshCenter;
  ${oceanSurface.breakingSurfaceGLSL}
@@ -819,6 +827,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    wp.z+=detail*(swell.x*sin(swell.y+dot(wp.xy-swellCenter,swell.zw))+sampledHeightsAt(wp.xy).x+bowElevation(wp.xy)+wildlifeWave(wp.xy).x);
    breakingLift=breakerRise(wp.xy);
    wp.z+=windSeaHeight(wp.xy)+breakingLift;
+   wp.z=pierHeight(wp,tide,bearing,tm);
    #ifdef VERTEX_SLOPE
    resolvedSlope=surfaceSlope(wp.xy)*detail;
    #endif
@@ -829,7 +838,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  directSun=1.;
  #endif
  gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`,
- fragmentShader:lookup+skyNoiseGLSL+field+foamPatchGLSL+`
+ fragmentShader:lookup+skyNoiseGLSL+field+foamPatchGLSL+oceanSurface.pierWater+`
  varying float directSun,breakingLift;
  uniform vec4 foamTravel;
  uniform sampler2D windMap,foamTexture,whitecapMap,swimmerFoam; uniform vec3 whitecapBounds; uniform float windFieldActive,windBlend,referenceWind,windPeriod,rippleScale;
@@ -954,7 +963,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    // of a submerged object over a growing footprint along the sight line.
    float grazing=1.-smoothstep(.12,.75,abs(normalize(throughEye-wp).z));
    float spread=variance*min(9.,path)*mix(.55,3.5,smoothstep(.5,6.,path));
-   return spread+variance*(3.2+3.*grazing)*smoothstep(.018,mix(.82,.24,grazing),path);
+   return spread+variance*(3.2+3.*grazing)*smoothstep(.12,mix(1.25,.68,grazing),path);
  }
  // Reconstruct color after the waterline test and attenuation of each texel.
  // Interpolating a hull depth with the distant seabed invents water between them.
@@ -1079,6 +1088,8 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    if(cameraPort.w>0.&&distance(wp,cameraPort.xyz)<cameraPort.w)discard;
    vec3 color;
    float bendLimit=1.;
+   float span=pierSpan(wp.xy);
+   if(span<=0.&&wp.z>=soffit)discard;
    if(cruiserWaterExcluded(wp,eye,opacity,bendLimit)||subWaterExcluded(wp)||whalerWaterExcluded(wp))discard;
    vec4 air=texture2D(windMap,wp.xy/windPeriod+.5/48.);
    vec2 baseDir=vec2(cos(bearing),sin(bearing));
@@ -1122,7 +1133,13 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float breakingWind=mix(wind,localSpeed,windFieldActive);
    float roughSea=smoothstep(3.,13.,breakingWind);
    vec2 driftCoord=wp.xy-foamTravel.xy;
-   vec2 driftUV=driftCoord*vec2(.22,.25);
+   // Fold the trail with the passing sea instead of sliding a single
+   // four-metre foam tile along the entire surface.
+   #if OCEAN_DETAIL > 0
+   vec2 swirl=facetNoise(mat2(.26,.18,-.18,.26)*driftCoord+vec2(.17,-.12)*tm);
+   driftCoord+=.63*swirl+.24*d;
+   #endif
+   vec2 driftUV=mat2(.18,-.11,.11,.18)*driftCoord;
    vec4 trace=texture2D(foamTexture,driftUV);
    float scum=trace.b;
    vec2 atlas=foamPatchUV(wp.xy-whitecapBounds.xy);
@@ -1434,11 +1451,11 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
        fresh=density*mix(.50,(.05+ridge)*(.10+.96*shoulder),detail);
      }
      if(film>.006){
-       vec2 drift=driftCoord+.22*trace.rb+.16*seaSlope;
+       vec2 drift=driftCoord+.13*trace.rb+.40*seaSlope;
        vec2 q=vec2(.72*dot(drift,baseDir),1.6*dot(drift,vec2(-baseDir.y,baseDir.x)));
        float threads=texture2D(swimmerFoam,mat2(.28,.17,-.17,.28)*q).r;
        float bubbles=texture2D(swimmerFoam,mat2(.46,-.81,.81,.46)*q+.035*tm).r;
-       float network=smoothstep(.24,.61,.57*threads+.43*bubbles+.17*film+.12*trace.r);
+       float network=smoothstep(.24,.61,.45*threads+.55*bubbles+.17*film+.12*trace.r);
        residue=film*(.015+.98*network);
      }
      #endif
@@ -1481,6 +1498,15 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      foam=max(foam*(1.-cover),aeratedCrest());
      #endif
      #endif
+     if(span<.65){
+       vec2 post=pileOffset(wp.xy);
+       float ring=1.-smoothstep(.10,.31+.13*scum,length(post));
+       float surge=smoothstep(.025,.27,wp.z-tide);
+       float impact=smoothstep(soffit-.13,soffit+.06,wp.z)*(1.-smoothstep(.0,.41,abs(span)));
+       foam=max(foam,(.27+.71*trace.r)*max(ring*surge,impact));
+     }
+     if(planarCapture<1.5&&span<1.2)
+       opacity*=1.-fenderTransmission(wp,eye)*(1.-fres)*(1.-clamp(foam,0.,1.));
      float foamLight=day*(1.-.51*storm);
      vec3 litFoam=mix(vec3(.86,.62,.46),vec3(.88,.93,.94),smoothstep(0.,.36,sunDir.z));
      vec3 foamColor=mix(vec3(.06,.10,.14),litFoam,foamLight);

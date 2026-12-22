@@ -163,6 +163,7 @@ const vertex=`
     flow=vec2(193.*position.y+.07*ragged,
               u*1.07-.67*frame+.13*ragged-.84*(point.z-tide));
     #ifdef DROPS
+    if(pierSpan(point.xy)<=0.&&point.z>=soffit)surf.w=0.;
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     surf.w*=smoothstep(.31,.44,frame)*(1.-smoothstep(.58,.76,frame))
       *smoothstep(0.,.11,age)*(1.-smoothstep(.41,.85,age));
@@ -192,6 +193,7 @@ const foldVertex=`
   void joinWater(vec3 point,float lift,float u,float weight){
     float seam=smoothstep(.02,.23,u)*(1.-smoothstep(.79,.98,u));
     wp=point;
+    wp.z=pierHeight(wp,tide,bearing,tm);
     wp.z-=.065*(1.-seam)+.04*(1.-smoothstep(0.,.10,weight));
     breakingLift=lift;
     #ifdef VERTEX_SLOPE
