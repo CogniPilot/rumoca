@@ -21,7 +21,9 @@
 //! Only an exactly provable cancellation is repaired; anything else is left as
 //! it is, and the runtime names a block that is still singular.
 
-use super::exact_linear::{AffineRow, combined_row, exact_affine_row, exact_dependence};
+use super::exact_linear::{
+    AffineRow, OutsideTerm, Read, combined_row, exact_affine_row, exact_dependence,
+};
 use super::{
     InitialValuePin, PreparedDae, PreparedStructuralAnalysis, ReducedSelectionMaps,
     ReductionObserver, SourceRound, prepare_with_source_round, reconstruction,
@@ -159,8 +161,9 @@ fn cancellation_row<'dae>(
     residual: dae::ExprId<'dae>,
     unknown: UnknownId<'dae>,
 ) -> Option<AffineRow<'dae>> {
-    let column =
-        |coordinate: dae::CoordinateView<'dae>| reads_unknown(unknown, coordinate).then_some(0);
+    let column = |coordinate: dae::CoordinateView<'dae>, scalar: u32| {
+        reads_unknown(unknown, coordinate, scalar).then_some(Read::Unknown(0))
+    };
     exact_affine_row(view, residual, 1, &column)
 }
 
@@ -182,18 +185,23 @@ fn scalar_residual_owners(view: dae::DaeView<'_>) -> Option<Owners<'_>> {
         .collect()
 }
 
-fn reads_unknown<'dae>(unknown: UnknownId<'dae>, coordinate: dae::CoordinateView<'dae>) -> bool {
+/// Whether scalar `scalar` of `coordinate` is the block unknown `unknown`.
+fn reads_unknown<'dae>(
+    unknown: UnknownId<'dae>,
+    coordinate: dae::CoordinateView<'dae>,
+    scalar: u32,
+) -> bool {
     match (unknown, coordinate) {
-        (UnknownId::Derivative { state, scalar: 0 }, dae::CoordinateView::Derivative(read)) => {
-            state == read
+        (UnknownId::Derivative { state, scalar: at }, dae::CoordinateView::Derivative(read)) => {
+            state == read && at == scalar
         }
         (
             UnknownId::Algebraic {
                 variable,
-                scalar: 0,
+                scalar: at,
             },
             dae::CoordinateView::Algebraic(read),
-        ) => variable == read,
+        ) => variable == read && at == scalar,
         _ => false,
     }
 }
@@ -211,13 +219,15 @@ fn source_repair<'dae>(
     if provenance.span() != span || provenance.origin() != dae::DaeProvenanceOrigin::Source {
         return None;
     }
-    let none = |_: dae::CoordinateView<'dae>| None;
+    let none = |_: dae::CoordinateView<'dae>, _: u32| None::<Read>;
     let constraint = exact_affine_row(view, residual, 0, &none)?;
     let mut states = Vec::new();
-    for (coordinate, _, coefficient) in &constraint.terms {
-        match coordinate {
-            dae::CoordinateView::State(state) => states.push((*state, *coefficient)),
-            dae::CoordinateView::Parameter(_) => {}
+    for (key, _, coefficient) in &constraint.terms {
+        match key {
+            OutsideTerm::Coordinate(dae::CoordinateView::State(state)) => {
+                states.push((*state, *coefficient));
+            }
+            OutsideTerm::Coordinate(dae::CoordinateView::Parameter(_)) => {}
             _ => return None,
         }
     }
@@ -226,14 +236,16 @@ fn source_repair<'dae>(
     }
     let algebraics = algebraic_coordinates(view);
     let columns = states.len() + algebraics.len();
-    let column = |coordinate: dae::CoordinateView<'dae>| match coordinate {
-        dae::CoordinateView::Derivative(read) => {
-            states.iter().position(|(state, _)| *state == read)
-        }
+    let column = |coordinate: dae::CoordinateView<'dae>, scalar: u32| match coordinate {
+        _ if scalar != 0 => None,
+        dae::CoordinateView::Derivative(read) => states
+            .iter()
+            .position(|(state, _)| *state == read)
+            .map(Read::Unknown),
         dae::CoordinateView::Algebraic(read) => algebraics
             .iter()
             .position(|algebraic| *algebraic == read)
-            .map(|index| states.len() + index),
+            .map(|index| Read::Unknown(states.len() + index)),
         _ => None,
     };
     let rows_of = |ordinal: usize| exact_affine_row(view, owners[ordinal].0, columns, &column);

@@ -15,6 +15,14 @@
 //! that is not exact, or arithmetic that overflows, reports nothing, which can
 //! only miss a repair; it can never invent a dependence.
 //!
+//! The reader is vector-aware: `x[k]` with a literal subscript is the column
+//! of scalar `k` of `x`, and `sum(...)` of an array literal or of a whole
+//! vector coordinate is the sum of its elements. A subexpression that reads
+//! only states, parameters, inputs and time (such as `m*i0`) is one opaque
+//! outside term with coefficient one: only the coefficients of the block
+//! unknowns must be exact, and the term is placed as its own source
+//! expression, never recomputed.
+//!
 //! Reference: G. Tan, N. S. Nedialkov and J. D. Pryce, "Conversion methods for
 //! improving structural analysis of differential-algebraic equation systems",
 //! BIT Numerical Mathematics 57 (2017) 845-865, doi:10.1007/s10543-017-0655-z.
@@ -23,16 +31,34 @@ pub(super) use rumoca_core::ClockRational as Rational;
 use rumoca_ir_dae as dae;
 
 /// A row as `constant + Σ coefficient·unknown + Σ coefficient·term`, where each
-/// `term` is a coordinate outside the block (a state, parameter or input),
-/// held by one source expression that reads it.
+/// `term` is outside the block: a state, parameter or input coordinate, held
+/// by one source expression that reads it, or one source subexpression that
+/// reads only such coordinates and time.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AffineRow<'dae> {
     pub(super) constant: Rational,
     /// One coefficient per block unknown, in block column order.
     pub(super) unknowns: Vec<Rational>,
-    /// Coordinates outside the block with their exact coefficients, merged by
-    /// coordinate; each keeps one source expression that reads it.
-    pub(super) terms: Vec<(dae::CoordinateView<'dae>, dae::ExprId<'dae>, Rational)>,
+    /// Terms outside the block with their exact coefficients, merged by key;
+    /// each keeps one source expression that reads it.
+    pub(super) terms: Vec<(OutsideTerm<'dae>, dae::ExprId<'dae>, Rational)>,
+}
+
+/// How a coordinate scalar enters a row: as the block column it is, or as a
+/// known value outside the block (an earlier block's unknown). A coordinate
+/// with no answer is outside only when it is a state, parameter or input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Read {
+    Unknown(usize),
+    Known,
+}
+
+/// The key an outside term merges by: a coordinate, read wherever it appears,
+/// or an opaque subexpression, merged only with itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum OutsideTerm<'dae> {
+    Coordinate(dae::CoordinateView<'dae>),
+    Expression(dae::ExprId<'dae>),
 }
 
 impl<'dae> AffineRow<'dae> {
@@ -60,14 +86,14 @@ impl<'dae> AffineRow<'dae> {
         for (mine, theirs) in self.unknowns.iter_mut().zip(other.unknowns) {
             *mine = mine.checked_add(theirs).ok()?;
         }
-        for (coordinate, source, coefficient) in other.terms {
+        for (key, source, coefficient) in other.terms {
             match self
                 .terms
                 .iter_mut()
-                .find(|(existing, _, _)| *existing == coordinate)
+                .find(|(existing, _, _)| *existing == key)
             {
                 Some((_, _, existing)) => *existing = existing.checked_add(coefficient).ok()?,
-                None => self.terms.push((coordinate, source, coefficient)),
+                None => self.terms.push((key, source, coefficient)),
             }
         }
         self.terms
@@ -83,15 +109,18 @@ impl<'dae> AffineRow<'dae> {
 }
 
 /// The exact affine form of `root` in the block unknowns that `column` names
-/// (a coordinate's block column, or `None` for a coordinate outside the
+/// (the block column of a coordinate's scalar, or `None` for one outside the
 /// block). `None` when the row is not exactly affine in those unknowns.
 pub(super) fn exact_affine_row<'dae>(
     view: dae::DaeView<'dae>,
     root: dae::ExprId<'dae>,
     columns: usize,
-    column: &impl Fn(dae::CoordinateView<'dae>) -> Option<usize>,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
 ) -> Option<AffineRow<'dae>> {
     let expression = view.expression(root)?;
+    if expression.binder_domain().is_some() || expression.function_scope().is_some() {
+        return None;
+    }
     match expression.operation() {
         dae::ExpressionOperation::Literal(literal) => {
             let mut row = AffineRow::zero(columns);
@@ -99,15 +128,24 @@ pub(super) fn exact_affine_row<'dae>(
             Some(row)
         }
         dae::ExpressionOperation::Coordinate(coordinate) => {
-            let mut row = AffineRow::zero(columns);
-            match column(coordinate) {
-                Some(index) => *row.unknowns.get_mut(index)? = Rational::integer(1),
-                None if is_outside_term(coordinate) => {
-                    row.terms.push((coordinate, root, Rational::integer(1)));
-                }
-                None => return None,
+            if !expression.value_type().is_scalar() {
+                return None;
             }
-            Some(row)
+            coordinate_row(root, (coordinate, 0, false), columns, column)
+        }
+        dae::ExpressionOperation::Index { base, subscripts } => {
+            let (coordinate, scalar) = vector_element(view, base, subscripts)?;
+            coordinate_row(root, (coordinate, scalar, true), columns, column)
+        }
+        dae::ExpressionOperation::Builtin {
+            builtin: dae::PureBuiltin::Sum,
+            arguments,
+        } => {
+            let mut arguments = arguments.iter();
+            let (Some(argument), None) = (arguments.next(), arguments.next()) else {
+                return None;
+            };
+            sum_row(view, root, argument, columns, column)
         }
         dae::ExpressionOperation::Unary { operator, operand } => {
             let inner = exact_affine_row(view, operand, columns, column)?;
@@ -119,9 +157,173 @@ pub(super) fn exact_affine_row<'dae>(
         }
         dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
             binary_row(view, operator, (lhs, rhs), columns, column)
+                .or_else(|| opaque_row(view, root, columns, column))
         }
         _ => None,
     }
+}
+
+/// One coordinate scalar read by `root`: its block column, or an outside term.
+/// A whole scalar coordinate merges with its other reads; an element of an
+/// outside vector is an opaque term held by its own read.
+fn coordinate_row<'dae>(
+    root: dae::ExprId<'dae>,
+    (coordinate, scalar, element): (dae::CoordinateView<'dae>, u32, bool),
+    columns: usize,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
+) -> Option<AffineRow<'dae>> {
+    let mut row = AffineRow::zero(columns);
+    match column(coordinate, scalar) {
+        Some(Read::Unknown(index)) => *row.unknowns.get_mut(index)? = Rational::integer(1),
+        Some(Read::Known) => {
+            let key = if element {
+                OutsideTerm::Expression(root)
+            } else {
+                OutsideTerm::Coordinate(coordinate)
+            };
+            row.terms.push((key, root, Rational::integer(1)));
+        }
+        None if is_outside_term(coordinate) => {
+            let key = if element {
+                OutsideTerm::Expression(root)
+            } else {
+                OutsideTerm::Coordinate(coordinate)
+            };
+            row.terms.push((key, root, Rational::integer(1)));
+        }
+        None => return None,
+    }
+    Some(row)
+}
+
+/// `sum(argument)`: the sum of an array literal's scalar operands, or of every
+/// scalar of a whole vector coordinate; an outside-only sum is one opaque term.
+fn sum_row<'dae>(
+    view: dae::DaeView<'dae>,
+    root: dae::ExprId<'dae>,
+    argument: dae::ExprId<'dae>,
+    columns: usize,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
+) -> Option<AffineRow<'dae>> {
+    let node = view.expression(argument)?;
+    if node.value_type().dimensions().len() != 1 {
+        return None;
+    }
+    let mut total = AffineRow::zero(columns);
+    match node.operation() {
+        dae::ExpressionOperation::Array(operands) => {
+            for operand in operands.iter() {
+                total = total.plus(exact_affine_row(view, operand, columns, column)?)?;
+            }
+            Some(total)
+        }
+        dae::ExpressionOperation::Coordinate(coordinate) => {
+            let count = u32::try_from(node.value_type().scalar_count()?).ok()?;
+            let mut outside = false;
+            for scalar in 0..count {
+                match column(coordinate, scalar) {
+                    Some(Read::Unknown(index)) => {
+                        let coefficient = total.unknowns.get_mut(index)?;
+                        *coefficient = coefficient.checked_add(Rational::integer(1)).ok()?;
+                    }
+                    Some(Read::Known) => outside = true,
+                    None if is_outside_term(coordinate) => outside = true,
+                    None => return None,
+                }
+            }
+            if !outside {
+                return Some(total);
+            }
+            // Part of the vector is outside the block: exact only when all of it is.
+            (total.as_constant() == Some(Rational::ZERO))
+                .then(|| opaque_row(view, root, columns, column))
+                .flatten()
+        }
+        _ => opaque_row(view, root, columns, column),
+    }
+}
+
+/// The scalar a literal subscript reads from a one-dimensional coordinate.
+fn vector_element<'dae>(
+    view: dae::DaeView<'dae>,
+    base: dae::ExprId<'dae>,
+    subscripts: dae::SubscriptsView<'dae>,
+) -> Option<(dae::CoordinateView<'dae>, u32)> {
+    let node = view.expression(base)?;
+    if node.value_type().dimensions().len() != 1 || subscripts.len() != 1 {
+        return None;
+    }
+    let dae::ExpressionOperation::Coordinate(coordinate) = node.operation() else {
+        return None;
+    };
+    let dae::SubscriptView::Index { expression, .. } = subscripts.iter().next()? else {
+        return None;
+    };
+    let dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(index)) =
+        view.expression(expression)?.operation()
+    else {
+        return None;
+    };
+    let offset = u32::try_from(index.checked_sub(1)?).ok()?;
+    ((offset as usize) < node.value_type().scalar_count()?).then_some((coordinate, offset))
+}
+
+/// Whether every one of `count` scalars of `coordinate` is a known read.
+fn every_scalar_known<'dae>(
+    coordinate: dae::CoordinateView<'dae>,
+    count: Option<usize>,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
+) -> bool {
+    count.is_some_and(|count| {
+        (0..count).all(|scalar| {
+            u32::try_from(scalar)
+                .is_ok_and(|scalar| column(coordinate, scalar) == Some(Read::Known))
+        })
+    })
+}
+
+/// `root` as one opaque outside term, when it is a scalar arithmetic
+/// expression that reads only states, parameters, inputs, time and values
+/// `column` calls known.
+fn opaque_row<'dae>(
+    view: dae::DaeView<'dae>,
+    root: dae::ExprId<'dae>,
+    columns: usize,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
+) -> Option<AffineRow<'dae>> {
+    if !view.expression(root)?.value_type().is_scalar() {
+        return None;
+    }
+    let mut outside = true;
+    dae::for_each_expression(view, root, |_, node| {
+        outside &= node.binder_domain().is_none()
+            && node.function_scope().is_none()
+            && match node.operation() {
+                dae::ExpressionOperation::Literal(_) => true,
+                dae::ExpressionOperation::Coordinate(coordinate) => {
+                    is_outside_term(coordinate)
+                        || coordinate == dae::CoordinateView::Time
+                        || every_scalar_known(coordinate, node.value_type().scalar_count(), column)
+                }
+                dae::ExpressionOperation::Unary { operator, .. } => {
+                    operator != dae::UnaryOperator::Not
+                }
+                dae::ExpressionOperation::Binary { operator, .. } => matches!(
+                    operator,
+                    dae::BinaryOperator::Add
+                        | dae::BinaryOperator::Subtract
+                        | dae::BinaryOperator::Multiply
+                        | dae::BinaryOperator::Divide
+                ),
+                _ => false,
+            };
+    });
+    outside.then(|| {
+        let mut row = AffineRow::zero(columns);
+        row.terms
+            .push((OutsideTerm::Expression(root), root, Rational::integer(1)));
+        row
+    })
 }
 
 fn binary_row<'dae>(
@@ -129,7 +331,7 @@ fn binary_row<'dae>(
     operator: dae::BinaryOperator,
     (lhs, rhs): (dae::ExprId<'dae>, dae::ExprId<'dae>),
     columns: usize,
-    column: &impl Fn(dae::CoordinateView<'dae>) -> Option<usize>,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
 ) -> Option<AffineRow<'dae>> {
     use dae::BinaryOperator::{Add, Divide, Multiply, Subtract};
     match operator {
