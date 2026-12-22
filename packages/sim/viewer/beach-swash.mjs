@@ -1,5 +1,9 @@
 // A single wave packet drives both the overturning lip and its trailing sheet.
 const packetGLSL=`
+  uniform float shoreWind;
+  float shoreAmplitude(){
+    return length(vec2(swell.x,shoreWind));
+  }
   vec4 shorePacket(vec2 p,vec2 inward){
     float phase=swell.y+dot(p-swellCenter,swell.zw);
     float lobe=sin(dot(p,vec2(.57,.43))+.43*tm);
@@ -8,9 +12,11 @@ const packetGLSL=`
     // Longer sets change which part of a breaker runs farthest up the sand.
     float group=sin(dot(p,vec2(.19,-.26))+.34*tm+.68*lobe);
     float strength=smoothstep(-.72,.67,.48*group+.34*lobe+.51*shoal+.19*ragged);
-    float progress=atan(cos(phase),sin(phase))+.16*lobe+.095*shoal+.024*ragged;
+    float progress=atan(cos(phase),sin(phase))+.21*lobe+.17*shoal+.045*ragged;
     vec2 dir=swell.zw/max(.001,length(swell.zw));
-    return vec4(progress,strength,ragged,smoothstep(-.42,.78,dot(dir,inward)));
+    float onshore=dot(vec2(cos(bearing),sin(bearing)),inward);
+    float exposure=mix(dot(dir,inward),onshore,shoreWind/max(.001,shoreWind+swell.x));
+    return vec4(progress,strength,ragged,smoothstep(-.42,.78,exposure));
   }`;
 
 // Shared by the free surface, the curling tip, rock wash and the camera port.
@@ -18,12 +24,16 @@ export const breakingSurfaceGLSL=packetGLSL+`
   uniform sampler2D whitecapMap,shoreLine;
   uniform vec3 whitecapBounds;
   uniform vec4 surfControl;
+  vec2 lipOrigin(vec2 surface,vec2 crest,float lip,float frame){
+    float airborne=smoothstep(.25,.36,frame)*(1.-smoothstep(.49,.59,frame));
+    return mix(surface,crest,lip*airborne);
+  }
   float shoreRun(float progress,float beat){
     float spent=smoothstep(.57,.86,(progress+1.2)*.375);
     return mix(.96,1.96,beat)*progress*(1.-.49*spent);
   }
   float breakerSize(vec4 packet){
-    return clamp(.105+.64*swell.x,.105,.68)*mix(.35,1.,packet.w)*mix(.48,1.16,packet.y);
+    return clamp(.105+.64*shoreAmplitude(),.105,.68)*mix(.35,1.,packet.w)*mix(.48,1.16,packet.y);
   }
   float shoreRise(vec2 point){
     vec2 delta=point-surfControl.xy;
@@ -36,15 +46,16 @@ export const breakingSurfaceGLSL=packetGLSL+`
     if(abs(distanceIn)>6.)return 0.;
     vec4 packet=shorePacket(surfControl.xy+coast.xy,inward);
     float age=packet.x;
-    float beat=smoothstep(.04,.32,swell.x);
+    float beat=smoothstep(.04,.32,shoreAmplitude());
     float size=breakerSize(packet);
     float phase=smoothstep(-1.76,-.6,age)*(1.-smoothstep(.32,1.36,age));
     float ahead=distanceIn-shoreRun(age,beat);
     // A broad rising back, a short falling face, then a shallow trough.
+    float pitch=smoothstep(-.58,-.16,age)*(1.-smoothstep(.26,.68,age));
     float width=.34+1.52*size;
-    float face=ahead/width;
-    float ridge=1.-smoothstep(0.,face<0.?1.94:.82,abs(face));
-    float hollow=1.-smoothstep(0.,1.18,abs(face-1.12));
+    float face=(ahead+.42*size*pitch)/width;
+    float ridge=1.-smoothstep(0.,face<0.?1.94:mix(.82,.34,pitch),abs(face));
+    float hollow=1.-smoothstep(0.,1.18,abs(face-mix(1.12,.75,pitch)));
     return size*phase*(.85*ridge-.24*hollow);
   }
   float breakerRise(vec2 point){
@@ -96,10 +107,10 @@ export const washVertex=`
     vec4 packet=shorePacket(p,dir);
     // Drain the previous sheet while the next crest steepens offshore.
     float age=mod(packet.x,6.2831853);
-    float beat=smoothstep(.015,.44,swell.x);
+    float beat=smoothstep(.015,.44,shoreAmplitude());
     float power=(.63+.37*packet.w)*(.55+.45*packet.y);
     float climb=(.25+.60*beat)*power;
-    float depth=clamp(2.5*swell.x,.19,3.);
+    float depth=clamp(2.5*shoreAmplitude(),.19,3.);
     float range=shore.w*(depth+climb)/(depth+.93);
     // Shoreward motion slows under gravity, then reverses into backwash.
     float t=clamp((age-.22)/2.15,0.,1.);

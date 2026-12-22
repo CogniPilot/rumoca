@@ -116,6 +116,35 @@ test('the breaker follows the depth contour on the actual beach at different tid
   }
 });
 
+test('on the Calm preset, wind waves shift the breaking line into deeper water', async () => {
+  const terrain = await islandTerrain();
+  const water = new T.Group(), camera = new T.PerspectiveCamera();
+  camera.position.set(...terrain.center, 1);
+  const U = {
+    swell: {value: new T.Vector4(0, 0, .1, .18)}, tide: {value: 0},
+    referenceWind: {value: 0}, foamTravel: {value: new T.Vector4()}
+  };
+  const surf = shoreBreakers(T, terrain, {water, U, heightShader: ''});
+  surf.update(camera, 3);
+  const [lip, , wash] = water.children;
+  const shore = lip.geometry.attributes.shore;
+  const distance = () => Math.hypot(shore.getX(0) - terrain.center[0], shore.getY(0) - terrain.center[1]);
+  const calm = distance();
+  U.referenceWind.value = 12.86;
+  surf.update(camera, 3);
+  assert.ok(distance() > calm + .5);
+  assert.equal(U.swell.value.x, 0);
+  assert.equal(wash.material.uniforms.shoreWind, U.shoreWind);
+  assert.ok(U.shoreWind.value > .2);
+  const version = shore.version;
+  surf.update(camera, 3);
+  assert.equal(shore.version, version);
+  U.referenceWind.value = 0;
+  surf.update(camera, 3);
+  assert.equal(distance(), calm);
+  surf.dispose();
+});
+
 test('the lip folds back on itself and follows the ocean uniforms without rebuilding each frame', async () => {
   const terrain = await islandTerrain();
   const water = new T.Group(), camera = new T.PerspectiveCamera();
@@ -138,7 +167,12 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
   const motion = lip.material.uniforms.breakerMotion.value;
   const {width, data} = motion.image;
   const value = (frame, station, axis) => T.DataUtils.fromHalfFloat(data[4 * (frame * width + 4 * station) + axis]);
-  assert.ok(value(14, 8, 0) > value(14, 12, 0), 'the lip overhangs the hollow');
+  const throwAt = frame => value(frame, 8, 0) - value(frame, 12, 0);
+  assert.ok(throwAt(10) < 0, 'the rising face has no premature fold');
+  assert.ok(throwAt(14) > .95, 'overhang spans at least one crest height');
+  assert.ok(throwAt(16) > throwAt(14) && value(16, 8, 1) < value(16, 12, 1),
+    'the jet moves forward and drops below the returning face');
+  assert.ok(throwAt(21) < 0, 'the broken crest rejoins the sheet');
   assert.ok(value(14, 8, 1) > value(14, 12, 1));
   assert.ok(value(18, 8, 1) < .2 && value(18, 8, 0) > value(14, 8, 0), 'the lip lands forward');
   assert.equal(value(32, 8, 1), 0);
@@ -155,7 +189,7 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
     assert.equal(lip.material.uniforms.breakerMotion.value, motion);
     assert.equal(lip.material.uniforms.swell, swell);
     const profile = shoreLine.value.image;
-    assert.equal(profile.width, 240 * detail);
+    assert.equal(profile.width, detail === 3 ? 1200 : 240 * detail);
     const stride = shore.count / (profile.width + 1);
     for (let i = 0; i < profile.width; i++) {
       const [dx, dy, nx, ny] = Array.from(profile.data.subarray(4*i, 4*i+4), T.DataUtils.fromHalfFloat);

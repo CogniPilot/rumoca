@@ -746,6 +746,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  U.cameraPort={value:new THREE.Vector4(0,0,0,0)};
  U.surfControl={value:new THREE.Vector4(0,0,0,0)};
  U.shoreLine={value:null};
+ U.shoreWind={value:0};
  const shortWaves=foamPatchGLSL+`
  uniform float tm,bearing,referenceWind;
  uniform vec4 shortModes[12];uniform vec2 shortWaveRange;uniform vec3 meshCenter;

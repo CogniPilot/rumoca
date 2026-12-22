@@ -55,12 +55,12 @@ const vertex=`
     // A steepening front folds over as the fast foam overtakes its peak.
     // The spent lip falls back onto its slower bubble trail.
     float spent=smoothstep(.04,.24,sea.g)*(1.-smoothstep(.04,.32,sea.r));
-    float frame=clamp(.31+.15*smoothstep(.035,.35,source)-.58*slope+.27*spent,.12,.88);
+    float frame=clamp(.34+.13*smoothstep(.025,.27,source)-.39*slope+.24*spent,.12,.88);
     float weight=fade*power;
     vec2 texel=1./vec2(textureSize(breakerMotion,0));
     vec4 pose=texture2D(breakerMotion,mix(.5*texel,1.-.5*texel,vec2(u,frame)));
     float breeze=smoothstep(4.,13.,referenceWind);
-    float size=mix(.05,.12,breeze)*weight;
+    float size=mix(.06,.22,breeze)*weight;
     float ripple=sin(8.*along+3.*tm+2.*sin(3.2*along-1.4*tm));
     float breakup=sin(4.5*along+1.3*tm+2.3*ripple);
     size*=1.+.14*breakup;
@@ -75,14 +75,10 @@ const vertex=`
     weight*=smoothstep(.05,.22,source)*breeze*smoothstep(.19,.40,frame)
       *(1.-smoothstep(.60,.83,frame))*smoothstep(0.,.09,age)*(1.-smoothstep(.45,.99,age));
     if(weight<.02)return;
-    #else
-    // A wind-driven lip spills down the face before the beach profile
-    // would form a hollow. Carry the underside forward into the surface.
-    float drape=smoothstep(.47,.76,u);
-    rise*=1.-.90*drape;
-    q+=wind*size*.72*drape;
     #endif
-    point=vec3(q,heightAt(q)+shortWaveHeight(q)+rise+.003);
+    float jet=smoothstep(.18,.38,u)*(1.-smoothstep(.55,.82,u));
+    vec2 launch=lipOrigin(q,p+.09*wind,jet,frame);
+    point=vec3(q,heightAt(launch)+shortWaveHeight(launch)+rise+.003);
     sectionNormal=vec3(-wind*pose.w,pose.z);
     surf=vec4(u,frame,pose.y,weight);
     flow=vec2(along*.86+.13*cell.x,u*1.6-.58*frame-.19*tm);

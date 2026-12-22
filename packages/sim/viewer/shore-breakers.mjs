@@ -19,7 +19,15 @@ function crossSection(row,t){
 function motionTexture(T){
   const data=new Uint16Array(samples*motion.length*4);
   for(const [j,row] of motion.entries()){
-    const points=Array.from({length:samples},(_,i)=>crossSection(row,i/4));
+    // Extend the jet only while the tip projects past the returning face.
+    // Form the tangents afterwards so the light turns with the overhang.
+    const overhang=Math.max(0,row[8][0]-row[12][0]);
+    const points=Array.from({length:samples},(_,i)=>{
+      const [x,z]=crossSection(row,i/4);
+      const jet=Math.max(0,1-((i/(samples-1)-.49)/.235)**2)**2;
+      const thickness=jet*overhang*Math.sin((.52-i/(samples-1))*16);
+      return [x+.61*overhang*jet,z+.11*thickness];
+    });
     for(const [i,[x,z]] of points.entries()){
       const [a,b]=points[Math.max(0,i-1)],[c,d]=points[Math.min(samples-1,i+1)];
       const length=Math.max(.0001,Math.hypot(c-a,d-b));
@@ -111,50 +119,53 @@ const vertex=`
       gl_PointSize=1.;
       return;
     }
-    float beat=smoothstep(.04,.32,swell.x);
+    float beat=smoothstep(.04,.32,shoreAmplitude());
     float size=breakerSize(packet);
     float frame=clamp((progress+1.2)*.375,0.,1.);
+    // Hold the overturning phase while the crest advances towards the sand.
+    frame+=.062*(smoothstep(.12,.29,frame)-2.*smoothstep(.29,.62,frame)+smoothstep(.62,.88,frame));
     float weight=smoothstep(0.,.21,frame)*(1.-smoothstep(.78,1.,frame));
-    weight*=mix(.09,1.,strength)*mix(.48,1.,facing);
-    float strike=smoothstep(.39,.56,frame);
+    weight*=mix(.30,1.,strength)*mix(.48,1.,facing);
+    float strike=smoothstep(.39,.56,frame)*(1.-smoothstep(.58,.75,frame));
     float run=shoreRun(progress,beat);
     float u=position.x;
     #ifdef DROPS
-    float age=fract(position.y+1.55*progress);
+    float age=fract(position.y+2.25*progress);
     u=.46+.08*position.z;
     #endif
     vec2 texel=vec2(1./${samples}.,1./${motion.length}.);
     vec4 pose=texture2D(breakerMotion,mix(.5*texel,1.-.5*texel,vec2(u,frame)));
-    float lip=smoothstep(.16,.41,u)*(1.-smoothstep(.52,.78,u));
+    float lip=smoothstep(.18,.38,u)*(1.-smoothstep(.58,.76,u));
     float x=pose.x;
     float z=pose.y;
     #ifdef DROPS
-    float velocity=.45+2.65*position.z;
-    x+=age*(.73+position.x*1.3)+.13*ragged;
-    z+=age*(velocity-3.4*age)+.14*ragged;
+    float velocity=.76+2.1*position.z;
+    x+=age*(.54+position.x*.96)+.10*ragged;
+    z+=age*(velocity-3.8*age)+.10*ragged;
     #else
-    // Short swash has a wider, lower face and only a slight turn at the top.
-    float spill=(1.-beat)*.39;
-    x=mix(x,5.*(u-.45),spill);
-    z+=lip*ragged*.085*strike;
-    x+=lip*ragged*.048*strike;
+    float chop=sin(dot(p,vec2(14.1,-9.7))+2.9*tm+ragged);
+    z+=lip*(.10*ragged+.07*chop)*strike;
+    x+=lip*(.12*ragged+.07*chop)*strike;
     #endif
     vec2 xy=p+inward*(run+size*x);
     #ifdef DROPS
     xy+=vec2(-inward.y,inward.x)*.21*(position.z-.5);
     #endif
-    float base=heightAt(xy)+shortWaveHeight(xy);
-    point=vec3(xy,base+.62*size*z);
+    // The jet leaves the crest. Carry the launch height across the hollow
+    // until impact, then let the spent sheet conform to the water again.
+    vec2 launch=lipOrigin(xy,p+inward*run,lip,frame);
+    float base=heightAt(launch)+shortWaveHeight(launch);
+    point=vec3(xy,base+size*z);
     sectionNormal=vec3(-inward*pose.w,pose.z);
     surf=vec4(u,frame,z,weight);
     // Follow the material around the fold. World-space planar projection
     // stretches into stripes where the jet turns vertical.
-    flow=vec2(56.*position.y,u*1.34-.48*frame);
+    flow=vec2(107.*position.y+.05*ragged,u*.68-.48*frame+.09*ragged);
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     #ifdef DROPS
-    surf.w*=smoothstep(.34,.51,frame)*(1.-smoothstep(.58,.76,frame))
+    surf.w*=smoothstep(.31,.44,frame)*(1.-smoothstep(.58,.76,frame))
       *smoothstep(0.,.11,age)*(1.-smoothstep(.41,.85,age));
-    gl_PointSize=clamp((5.+position.y*18.)*min(1.,size*5.)/max(.3,gl_Position.w),1.,12.);
+    gl_PointSize=clamp(mix(53.,9.,position.z)*min(1.,size*5.)/max(.3,gl_Position.w),1.,16.);
     #endif
   }`;
 
@@ -172,7 +183,7 @@ const fragment=`
     gl_FragColor=vec4(vec3(.84,.92,.94)*(.1+.90*day),.66*surf.w*fade*(1.-under));
     #else
     float u=surf.x,frame=surf.y;
-    float spill=smoothstep(.39,.56,frame);
+    float spill=smoothstep(.46,.59,frame);
     float wash=smoothstep(.55,.77,frame);
     float lip=smoothstep(.19,.45,u)*(1.-smoothstep(.54,.81,u));
     vec3 grain=texture2D(foamTexture,flow).rgb-.5;
@@ -180,20 +191,22 @@ const fragment=`
     float bubbles=texture2D(swimmerFoam,uv).r;
     float lace=texture2D(swimmerFoam,uv*3.+.13*grain.gb).r;
     float foam=.43*bubbles+.31*lace+.26*grain.b;
-    float froth=smoothstep(.23,.62,foam+lip*(.035+.38*spill)+.065*wash);
+    float jet=smoothstep(.28,.45,u)*(1.-smoothstep(.55,.65,u));
+    float aeration=smoothstep(.27,.47,frame);
+    float froth=smoothstep(.27,.64,foam+jet*(.13+.29*aeration+.29*grain.r)+lip*.36*spill+.065*wash);
     vec3 eye=normalize(cameraPosition-point);
     vec3 n=normalize(sectionNormal+vec3(grain.rb,.0)*(.21+.33*froth));
     n=faceforward(n,-eye,n);
     float sky=pow(1.-abs(dot(n,eye)),4.);
     float glint=pow(max(0.,dot(n,normalize(eye+sunDir))),105.);
     float light=.63+.34*max(0.,dot(n,sunDir));
-    float back=smoothstep(.48,.58,u)*(1.-smoothstep(.70,.86,u))*(1.-spill);
+    float back=smoothstep(.50,.59,u)*(1.-smoothstep(.77,.87,u))*smoothstep(.28,.4,frame)*(1.-spill);
     vec3 body=mix(vec3(.068,.155,.165),vec3(.145,.32,.32),clamp(surf.z,0.,1.));
-    body=mix(body,vec3(.39,.54,.64),sky*.72)*(1.-.51*back);
+    body=mix(body,vec3(.39,.54,.64),sky*.72);
     vec3 color=mix(body+vec3(.81,.90,1.)*glint,vec3(.90,.95,.94)*light*(.76+.55*foam),froth);
-    float edge=smoothstep(.01,.27,u)*(1.-smoothstep(.72,1.,u));
+    float edge=smoothstep(.01,.27,u)*(1.-smoothstep(.78,1.,u));
     float cover=mix(smoothstep(.0,.45,surf.z),.12,spill);
-    float opacity=mix(cover*(.43+.18*sky),1.,froth);
+    float opacity=mix(cover*(.79+.18*sky),1.,froth);
     #ifdef WIND_SEA
     float fringe=smoothstep(.08,.42,u)*(1.-smoothstep(.59,.96,u));
     float flecks=texture2D(swimmerFoam,flow*vec2(6.,2.3)+.27*grain.rg).r;
@@ -203,7 +216,14 @@ const fragment=`
     edge*=.54+.46*holes;
     opacity=mix(.38+.20*sky,.96,coverage)*(1.-smoothstep(.73,.97,u));
     color=mix(vec3(.017,.135,.15)*(.74+.6*foam),vec3(.92,.99,1.)*(.64+.43*foam+.40*flecks),coverage);
+    #else
+    float crest=smoothstep(.32,.48,frame)*(1.-smoothstep(.62,.83,frame));
+    float spray=texture2D(swimmerFoam,uv*vec2(4.3,1.7)+.19*grain.gr).r;
+    float fringe=smoothstep(.36,.51,u)*(1.-smoothstep(.53,.62,u));
+    edge*=1.-fringe*crest*(1.-smoothstep(.04,.33,.78*spray+.44*foam));
+    color+=vec3(.21,.23,.23)*crest*jet*spray;
     #endif
+    color*=1.-.69*back;
     gl_FragColor=vec4(color*(.10+.90*day),edge*opacity*surf.w*(1.-under));
     #endif
     #include <tonemapping_fragment>
@@ -225,6 +245,7 @@ function droplets(T,count,instanced=false){
 export function shoreBreakers(T,terrain,ocean){
   const {water,heightShader}=ocean;
   const control=ocean.U.surfControl??={value:new T.Vector4()};
+  const shoreWind=ocean.U.shoreWind??={value:0};
   const shoreLine=ocean.U.shoreLine??={value:null};
   const rocks=terrain.rocks?.length?rockSurf(T,terrain,ocean):null;
   const map=motionTexture(T);
@@ -260,7 +281,11 @@ export function shoreBreakers(T,terrain,ocean){
     sprayEnabled=profile.spray;
   }
   function update(camera,detail){
-    const {swell,tide}=uniforms,a=swell.value.x;
+    const {swell,tide,referenceWind}=uniforms;
+    // Independently generated wind waves also shoal when the swell is flat.
+    const wind=Math.min(1,Math.max(0,(referenceWind.value-3.4)/9.46));
+    shoreWind.value=.24*wind*wind;
+    const a=Math.hypot(swell.value.x,shoreWind.value);
     const [x,y]=terrain.center;
     mesh.visible=enabled&&Math.hypot(camera.position.x-x,camera.position.y-y,camera.position.z)<135;
     control.value.set(x,y,Number(mesh.visible),Number(enabled&&detail>=2));
@@ -269,8 +294,9 @@ export function shoreBreakers(T,terrain,ocean){
     spray.visible=mesh.visible&&sprayEnabled&&detail>1;
     rocks?.update(mesh.visible,sprayEnabled?detail:1,camera.position);
     if(!mesh.visible)return;
-    const segments=240*detail,steps=detail===3?2*stations:stations;
-    const drops=detail===3?24:9,washSteps=8+4*detail;
+    // At grazing angles the silhouette needs more samples along the crest.
+    const segments=detail===3?1200:240*detail,steps=detail===3?stations*1.5:stations;
+    const drops=detail===3?15:9,washSteps=8+4*detail;
     if(detail!==tier){
       spray.geometry.dispose();
       spray.geometry=droplets(T,detail>1?(segments+1)*drops:0);
