@@ -916,7 +916,9 @@ impl<'table> Entry<'_, 'table> {
         // destination. An unread output, a result included, routes the call to
         // a definition specialized for this demand (`callee_symbol` below),
         // where the output's slot is dropped and its store is dead, so the
-        // interface binds no address to it and the caller may pass none.
+        // interface binds no address to it and the caller may pass none. The
+        // slot is always dropped: the table refuses a call body that loads one
+        // of its own outputs, the only thing that would keep its store.
         if private {
             view["private_call"] = Json::Bool(true);
         }

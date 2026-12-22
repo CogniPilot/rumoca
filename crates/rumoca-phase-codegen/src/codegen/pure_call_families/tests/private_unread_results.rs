@@ -159,6 +159,42 @@ fn a_forwarding_caller_keeps_the_staged_interface_with_a_result_unread() {
     );
 }
 
+/// What makes an unread result safe to leave without an address: a typed
+/// owner never loads its own output slot, so demand drops every unread
+/// result's slot and kills its store. A body that would load one back is
+/// refused when the table is built.
+#[test]
+fn an_owner_that_loads_its_output_back_is_refused() {
+    let refused = solve::SolvePureCallTable::construct(profile(), |table| {
+        let negate = negation(table, 4, 40)?;
+        table.add_owner(
+            identity(1),
+            vec![vector()],
+            vec![
+                solve::SolvePureCallOutput::result(vector()),
+                solve::SolvePureCallOutput::result(vector()),
+            ],
+            span(1),
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span(2))?;
+                let negated = b.call(negate, &[x], span(3))?[0];
+                b.store(outputs[1], negated, span(4))?;
+                let reloaded = b.load(outputs[1], span(5))?;
+                let restored = b.call(negate, &[reloaded], span(6))?[0];
+                b.store(outputs[0], restored, span(7))
+            },
+        )?;
+        Ok(())
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(solve::SolveProgramConstructionError::IncompleteCallOutput { .. })
+        ),
+        "{refused:?}"
+    );
+}
+
 const EMIT: &str = r#"{% from "fmi-typed-functions.jinja" import functions, function_prototypes %}
 #include <assert.h>
 #include <stdbool.h>
