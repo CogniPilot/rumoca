@@ -62,3 +62,30 @@ test('straight curb and rounded junction share the same profile at every join',a
     assert.deepEqual(section(worldCurbVertices(city,binary,end)),expected,'curb seam at '+end.translation.join(','));
   }
 });
+
+test('the stacked side-window frames leave space at the floor joins',async()=>{
+  const {city}=await sceneData;
+  const windows=city.nodes.filter(node=>node.name==='Corner building side window');
+  assert.equal(windows.length,35);
+  const frameBounds=({mesh,translation,scale=[1,1,1]})=>{
+    const frame=city.meshes[mesh].primitives.find(({material})=>city.materials[material].name==='MI_Trim_MetalConcrete');
+    const {min,max}=city.accessors[frame.attributes.POSITION];
+    return [translation[1]+scale[1]*min[1],translation[1]+scale[1]*max[1]];
+  };
+  const columns=Map.groupBy(windows,node=>node.translation[2]);
+  for(const column of columns.values()){
+    const bounds=column.map(frameBounds).sort((a,b)=>a[0]-b[0]);
+    for(let i=1;i<bounds.length;i++)assert.ok(bounds[i][0]-bounds[i-1][1]>.02,'the adjacent trims are disjoint');
+  }
+});
+
+test('the side window draws one mapped room surface',async()=>{
+  const {city}=await sceneData;
+  const {mesh}=city.nodes.find(node=>node.name==='Corner building side window');
+  const panes=city.meshes[mesh].primitives;
+  const material=pane=>city.materials[pane.material];
+  const room=panes.find(pane=>material(pane).name==='City room 1');
+  assert.ok(room && room.attributes.TEXCOORD_0 !== undefined);
+  assert.ok(material(room).pbrMetallicRoughness.baseColorTexture);
+  assert.ok(panes.every(pane=>material(pane).name!=='City window glass'));
+});

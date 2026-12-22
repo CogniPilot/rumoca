@@ -76,12 +76,10 @@ export function cityInteriors(root){
     roomBuildings.add(mesh.parent);
   });
   root.traverse(mesh=>{
-    if(!mesh.isMesh || mesh.material.name!=='City window glass' || !roomBuildings.has(mesh.parent))return;
-    const source=mesh.material;
-    if(!materials.has(source)){
-      materials.set(source,source.clone());
-      Object.assign(materials.get(source),{transparent:true,opacity:.14,depthWrite:false});
+    // The room shader already draws the glass reflection. The exported glass
+    // sheet can be only 1.4 mm in front of the room and flickers at street distance.
+    if (mesh.isMesh && mesh.material.name === 'City window glass' && roomBuildings.has(mesh.parent)) {
+      mesh.visible = false;
     }
-    mesh.material=materials.get(source);
   });
 }

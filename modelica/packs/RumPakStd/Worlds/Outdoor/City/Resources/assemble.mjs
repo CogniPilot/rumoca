@@ -94,6 +94,28 @@ async function importMesh(name, assets = directory) {
   return { mesh, bounds: getBounds(root) };
 }
 
+function applySideWindowInterior(mesh) {
+  const panes = mesh.listPrimitives();
+  const interior = panes.find(pane => pane.getMaterial()?.getName() === 'City room 1');
+  const mapped = city.getRoot().listMaterials()
+    .find(material => material.getName() === 'City room 1' && material.getBaseColorTexture());
+  if (!interior || !mapped) throw new Error('The side window needs a matching room material.');
+  // The standalone kit module exports its room plane without window UVs.
+  // Map that plane directly and drop the separate sheet 1.4 mm in front.
+  const positions = interior.getAttribute('POSITION');
+  const min = positions.getMin([0, 0, 0]), max = positions.getMax([0, 0, 0]);
+  const points = positions.getArray();
+  const uv = new Float32Array(positions.getCount() * 2);
+  for (let i = 0; i < positions.getCount(); i++) {
+    uv[i * 2] = (points[i * 3] - min[0]) / (max[0] - min[0]);
+    uv[i * 2 + 1] = (max[1] - points[i * 3 + 1]) / (max[1] - min[1]);
+  }
+  interior.setAttribute('TEXCOORD_0', city.createAccessor('Side window room UV')
+    .setType('VEC2').setBuffer(buffer).setArray(uv));
+  interior.setMaterial(mapped);
+  for (const pane of panes) if (pane.getMaterial() === glass) pane.dispose();
+}
+
 function place(mesh, name, x, y, z, heading = 0, scale = [1, 1, 1]) {
   scene.addChild(city.createNode(name).setMesh(mesh).setTranslation([x, y, z])
     .setRotation([0, Math.sin(heading / 2), 0, Math.cos(heading / 2)])
@@ -179,6 +201,7 @@ const planter = await importMesh('Prop_Planter_Single');
 const bollard = await importMesh('Prop_Bollard');
 const treeGuard = await importMesh('Sidewalk_Planter');
 const sideWindow = await importMesh('Metal_FullWindow');
+applySideWindowInterior(sideWindow.mesh);
 const manhole = await importMesh('Prop_ManholeCover');
 const drain = await importMesh('Prop_Drain');
 const storefront = storefronts && {
@@ -256,10 +279,13 @@ for (const [index, [east, south]] of [[-1, -1], [1, -1], [1, 1], [-1, 1]].entrie
   }
   if (index === 0) {
     if(!storefront)addFireEscape(city,scene,buffer,[buildingCenter+buildingHalfWidth+.15,ground+4.3,wall-7.35],7);
+    const floorRise = 2.94;
+    const trimHeight = sideWindow.bounds.max[1] - sideWindow.bounds.min[1];
+    const windowHeightScale = Math.min(1, (floorRise - 0.03) / trimHeight);
     for (let floor = 0; floor < 7; floor++) {
       for (const inset of [2.35, 4.55, 8.2, 10.4, 12.6]) {
         place(sideWindow.mesh, 'Corner building side window', buildingCenter + buildingHalfWidth + 0.255,
-          ground + 4.18 + 2.94 * floor, wall - inset, Math.PI / 2);
+          ground + 4.18 + floorRise * floor, wall - inset, Math.PI / 2, [1, windowHeightScale, 1]);
       }
     }
   }
