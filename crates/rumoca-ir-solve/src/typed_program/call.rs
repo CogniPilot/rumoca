@@ -14,6 +14,7 @@ pub use quaternion::BodyQuaternionKinematics;
 mod scalar_boundary;
 mod sites;
 mod table_replay;
+mod table_wire;
 mod view;
 mod wire_scope;
 
@@ -28,6 +29,7 @@ pub use scalar_boundary::{
     SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,
     SolveScalarOutput,
 };
+pub use table_wire::SolvePureCallTableWire;
 pub use trial_fault::{SolveTrialFaultClear, SolveTrialFaultCode};
 pub use wire_scope::{ScopedSolvePureCallTable, SolvePureCallWireError, SolvePureCallWireScope};
 
@@ -668,6 +670,11 @@ impl SolvePureCallDirectionalOwner {
 }
 
 impl SolvePureCallOwner {
+    /// The earlier declared owner this one is an independent invocation of.
+    fn invoked_source(&self) -> Option<SolvePureCallOwnerId> {
+        self.body_source.filter(|&source| source != self.id)
+    }
+
     /// Exact original joint-factor formula, without granting tree/runtime admission.
     #[must_use]
     pub fn articulated_joint_reduction(&self) -> Option<&ArticulatedJointReduction> {
@@ -1000,9 +1007,7 @@ impl SolvePureCallTable {
     /// invocation shares by construction.
     #[must_use]
     pub fn shared_body_source(&self, id: SolvePureCallOwnerId) -> Option<SolvePureCallOwnerId> {
-        self.owner(id)
-            .and_then(|owner| owner.body_source)
-            .filter(|&source| source != id)
+        self.owner(id).and_then(SolvePureCallOwner::invoked_source)
     }
 
     #[must_use]

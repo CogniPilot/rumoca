@@ -35,4 +35,9 @@
 /// its construction did; replay checks the source is earlier and identical.
 /// 104 carries a tensor view axis whose start is a runtime Integer register
 /// (`SolveTensorViewAxis::Window`); a window past either end faults.
-pub const SOLVE_SCHEMA_VERSION: u16 = 104;
+/// 105 writes no body for an independent pure-call invocation: it names its
+/// declared source (`body_source`), and replay issues it as a clone of that
+/// owner, so the body and every fact derived from it are shared as in
+/// construction. An owner that writes a body and names an earlier source, or
+/// does neither, is refused.
+pub const SOLVE_SCHEMA_VERSION: u16 = 105;

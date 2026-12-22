@@ -126,18 +126,19 @@ fn an_invocation_of_the_same_body_allocation_reuses_its_source_code() {
     }
 }
 
-/// Replay re-derives each body, so equal bodies become separate allocations.
-/// In a primal table no owner has a directional body, so the value body's
-/// allocation alone decides.
+/// Replay issues an invocation as a clone of its source, so a replayed table
+/// reuses forms exactly as the constructed one does, in a primal table (no
+/// directional bodies) and with directional forms.
 #[test]
-fn equal_bodies_in_separate_allocations_compile_separately() {
+fn a_replayed_invocation_reuses_its_source_code() {
     for forms in [
         solve::SolvePureCallForms::Primal,
         solve::SolvePureCallForms::PrimalAndDirectional,
     ] {
         let table = sine_table(forms);
-        let replayed: solve::SolvePureCallTable =
-            serde_json::from_str(&serde_json::to_string(&table).unwrap()).unwrap();
+        let replayed = solve::SolvePureCallTable::from_wire(
+            serde_json::from_value(serde_json::to_value(table.to_wire()).unwrap()).unwrap(),
+        );
         let [declared, invoked] = replayed.owners() else {
             panic!("expected a declaration and one invocation");
         };
@@ -146,16 +147,50 @@ fn equal_bodies_in_separate_allocations_compile_separately() {
             declared.directional().is_some(),
             forms == solve::SolvePureCallForms::PrimalAndDirectional
         );
-        assert!(!std::ptr::eq(declared.body(), invoked.body()));
+        assert!(std::ptr::eq(declared.body(), invoked.body()));
         let compiled = CompiledPureCallTable::compile(&replayed).unwrap();
-        let [Some(source), Some(own)] = addresses(&compiled)[..] else {
+        let [Some(source), Some(reused)] = addresses(&compiled)[..] else {
             panic!("both owners are native");
         };
-        assert_ne!(source, own, "{forms:?}");
+        assert_eq!(source, reused, "{forms:?}");
         for site in [declared.call_site(), invoked.call_site()] {
             assert_eq!(sine(&compiled, &site, 0.7), 0.7_f64.sin().to_bits());
         }
     }
+}
+
+/// Two declarations of equal bodies are two owners, not an invocation, so
+/// each compiles its own forms: reuse follows the table's body source, not
+/// equality of bodies.
+#[test]
+fn equal_declared_bodies_compile_separately() {
+    let table = solve::SolvePureCallTable::construct(arithmetic(), |table| {
+        for (value, start) in [(1, 0), (2, 3)] {
+            table.add_owner(
+                identity(value),
+                vec![real()],
+                vec![solve::SolvePureCallOutput::result(real())],
+                solve::SolvePureCallProvenance::declared(at(start), at(1)),
+                |builder, inputs, outputs| {
+                    let x = builder.load(inputs[0], at(1))?;
+                    let sine = builder.unary(solve::SolveUnaryOperator::Sin, x, at(1))?;
+                    builder.store(outputs[0], sine, at(1))
+                },
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let [first, second] = table.owners() else {
+        panic!("expected two declarations");
+    };
+    assert_eq!(first.body(), second.body());
+    assert_eq!(table.shared_body_source(second.id()), None);
+    let compiled = CompiledPureCallTable::compile(&table).unwrap();
+    let [Some(one), Some(other)] = addresses(&compiled)[..] else {
+        panic!("both owners are native");
+    };
+    assert_ne!(one, other);
 }
 
 /// A failed presence check records a code that names its owner, so an

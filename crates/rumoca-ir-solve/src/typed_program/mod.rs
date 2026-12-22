@@ -35,10 +35,11 @@ pub use call::{
     SolvePureCallDirectionalSite, SolvePureCallForms, SolvePureCallIdentity,
     SolvePureCallInputCoordinate, SolvePureCallOutput, SolvePureCallOutputKind, SolvePureCallOwner,
     SolvePureCallOwnerId, SolvePureCallProvenance, SolvePureCallSite, SolvePureCallTable,
-    SolvePureCallTableBuilder, SolvePureCallWireError, SolvePureCallWireScope,
-    SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember, SolveScalarBoundary,
-    SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput, SolveScalarOutput,
-    SolveTrialFaultClear, SolveTrialFaultCode, SpecializedFrames, solve_operation_kind,
+    SolvePureCallTableBuilder, SolvePureCallTableWire, SolvePureCallWireError,
+    SolvePureCallWireScope, SolveRecursionProfile, SolveRecursiveGroup, SolveRecursiveMember,
+    SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,
+    SolveScalarOutput, SolveTrialFaultClear, SolveTrialFaultCode, SpecializedFrames,
+    solve_operation_kind,
 };
 pub use demand::{SolveLiveness, SolveOutputDemand, visit_demanded_calls, visit_demanded_reads};
 pub use entry::{
