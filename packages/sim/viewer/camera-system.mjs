@@ -30,12 +30,20 @@ export function cameraSystem(T,camera,describe){
       keys.clear();
     }
   }
+  // Yaw about the mount's up vector. The screen's vertical axis tips
+  // forward when looking down and would introduce roll on a sideways drag.
+  function aim(up,yaw,pitch){
+    if(yaw)camera.rotateOnWorldAxis(up,yaw);
+    if(!pitch)return;
+    const forward=delta.set(0,0,-1).applyQuaternion(camera.quaternion);
+    const elevation=Math.asin(T.MathUtils.clamp(forward.dot(up),-1,1));
+    camera.rotateX(T.MathUtils.clamp(elevation+pitch,-1.56,1.56)-elevation);
+  }
   function turn(dx,dy){
     const {mount,orbit,look}=active;
     if(free){
       camera.quaternion.copy(free.rotation);
-      camera.rotateY(-dx);
-      camera.rotateX(-dy);
+      aim(free.up,-dx,-dy);
       free.rotation.copy(camera.quaternion);
     }else if(mount.tracked){
       look.yaw-=dx;
@@ -80,10 +88,9 @@ export function cameraSystem(T,camera,describe){
       mount.range=range;
       camera.position.add(pan);
     }
-    if(look.yaw)camera.rotateY(look.yaw);
-    if(look.pitch)camera.rotateX(look.pitch);
+    aim(camera.up,look.yaw,look.pitch);
     if(keys.size){
-      free??={position:camera.position.clone(),rotation:camera.quaternion.clone()};
+      free??={position:camera.position.clone(),rotation:camera.quaternion.clone(),up:camera.up.clone()};
       const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b));
       delta.set(axis('Numpad6','Numpad4'),axis('Numpad9','Numpad3'),axis('Numpad2','Numpad8'));
       free.position.addScaledVector(delta.normalize().applyQuaternion(free.rotation),(fast?24:4)*dt);

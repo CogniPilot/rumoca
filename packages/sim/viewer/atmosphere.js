@@ -515,6 +515,38 @@ function whitecapField(T,U,contacts,facetNoise){
    quad.dispose();material.dispose();
  }};
 }
+// Use the displayed pose, including interpolation between ECS steps. All
+// Whaler instances share the launch's six CAD sections, ordered stern to bow.
+function whalerWater(THREE,U){
+  const transforms=Array.from({length:5},()=>new THREE.Matrix4());
+  const centers=transforms.map(()=>new THREE.Vector3());
+  const sections=new Float32Array(36);
+  U.whalerLocal={value:transforms};
+  U.whalerCenter={value:centers};
+  U.whalerSections={value:sections};
+  U.whalerCount={value:0};
+  let previous;
+  function include(group){
+    const i=U.whalerCount.value;
+    if(!group?.visible||i>=transforms.length)return;
+    group.updateWorldMatrix(true,false);
+    centers[i].setFromMatrixPosition(group.matrixWorld);
+    transforms[i].copy(group.matrixWorld).invert();
+    U.whalerCount.value++;
+  }
+  return (vertices,committee,tender,peers)=>{
+    U.whalerCount.value=0;
+    if(!vertices)return;
+    if(vertices!==previous){
+      for(let i=0;i<6;i++)sections.set(vertices.slice(21*i,21*i+6),6*i);
+      previous=vertices;
+    }
+    include(committee);
+    include(tender);
+    for(const peer of peers)include(peer.group);
+  };
+}
+
 function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,objectDrawRange,cruiserSurface,hobieSurface,bowFoamGrid,bowLength=8,islandBed,planing},makeSwimmerWater,makeSpray,cruiserBeamGLSL,cruiserHullGLSL,hullGlowLobes){
  const U={underwaterFogDensity:{value:0},underwaterFogColor:{value:new THREE.Color()},cruiserTilt:{value:new Float32Array(10)},cruiserCount:{value:0},cruiserPose:{value:new Float32Array(20)},cruiserAim:{value:new Float32Array(20)},cloudTravel:{value:new THREE.Vector2()},lightning:{value:new THREE.Vector2()},storm:{value:0},tm:{value:0},sunDir:{value:new THREE.Vector3()},moonDir:{value:new THREE.Vector3()},under:{value:1},waveAmp:{value:1},tidalPhase:{value:.5}};
  U.searchlightPivot={value:new THREE.Vector3()};
@@ -710,6 +742,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    }
    phaseTime=time;
  }
+ const updateWhalers=whalerWater(THREE,U);
  U.committeeWash={value:Array.from({length:6},()=>new THREE.Vector4(0,0,0,0))};
  const whitecaps=whitecapField(THREE,U,spray?.contacts,oceanSurface.facetNoise);
  U.whitecapMap=whitecaps.map;U.whitecapBounds=whitecaps.bounds;
@@ -981,6 +1014,37 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    }
    return false;
  }
+ uniform int whalerCount;
+ uniform vec3 whalerCenter[5],whalerSections[12];
+ uniform mat4 whalerLocal[5];
+ vec3 whalerEdge(int i,float z){
+   vec3 top=whalerSections[2*i],chine=whalerSections[2*i+1];
+   float t=clamp((z-chine.z)/(top.z-chine.z),0.,1.);
+   return vec3(mix(chine.xy,top.xy,t),top.z);
+ }
+ bool whalerWaterExcluded(vec3 surface){
+   for(int i=0;i<5;i++){
+     if(i>=whalerCount)break;
+     vec3 delta=surface-whalerCenter[i];
+     if(dot(delta,delta)>11.)continue;
+     vec3 p=(whalerLocal[i]*vec4(surface,1.)).xyz;
+     if(p.z<.15||p.z>1.45)continue;
+     vec3 aft=whalerEdge(0,p.z);
+     if(p.x<aft.x+.015)continue;
+     for(int j=1;j<6;j++){
+       vec3 fore=whalerEdge(j,p.z);
+       if(p.x<=fore.x){
+         vec2 edge=mix(aft.yz,fore.yz,(p.x-aft.x)/(fore.x-aft.x));
+         // A rolling wind crest can extend above the rail even when its
+         // base is below it. Clip that lip with its carrier wave.
+         if(abs(p.y)<edge.x-.018&&p.z<=edge.y+.38)return true;
+         break;
+       }
+       aft=fore;
+     }
+   }
+   return false;
+ }
  uniform vec4 cameraPort;
  #ifdef ROLLING_SURFACE
  varying vec4 surf;
@@ -1001,6 +1065,10 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    float fill=jet*(.14+.23*smoothstep(.26,.47,age)+.32*grain.x)+wash*.26*spill;
    #ifdef WIND_SEA
    fill+=.11*wash;
+   #else
+   float froth=texture2D(swimmerFoam,vec2(1.93*flow.x,2.6*(wp.z-tide)-u+age)+.19*grain.yx).r;
+   cells=.69*cells+.34*froth;
+   fill*=.58+.38*froth;
    #endif
    return smoothstep(.23,.66,cells+fill)*surf.w*wash;
  }
@@ -1009,7 +1077,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    if(cameraPort.w>0.&&distance(wp,cameraPort.xyz)<cameraPort.w)discard;
    vec3 color;
    float bendLimit=1.;
-   if(cruiserWaterExcluded(wp,eye,opacity,bendLimit)||subWaterExcluded(wp))discard;
+   if(cruiserWaterExcluded(wp,eye,opacity,bendLimit)||subWaterExcluded(wp)||whalerWaterExcluded(wp))discard;
    vec4 air=texture2D(windMap,wp.xy/windPeriod+.5/48.);
    vec2 baseDir=vec2(cos(bearing),sin(bearing));
    float localSpeed=${windTextureRange}.*mix(air.r,air.g,windBlend);
@@ -1031,9 +1099,11 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    vec2 d=surfaceSlope(wp.xy);
    #endif
    // The new face bends reflected and transmitted rays, even with foam hidden.
+   #ifndef ROLLING_SURFACE
    vec3 face=vec3(wp.xy,breakingLift);
    vec3 tilt=cross(dFdx(face),dFdy(face));
    d-=clamp(tilt.xy*sign(tilt.z)/max(1e-9,abs(tilt.z)),vec2(-1.2),vec2(1.2));
+   #endif
    vec4 swimmer=wildlifeWave(wp.xy);
    d+=swimmer.zw;
    vec2 displacementSlope=d;
@@ -1399,7 +1469,12 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      float hollow=smoothstep(.50,.62,surf.x)*(1.-smoothstep(.71,.83,surf.x));
      hollow*=smoothstep(.32,.42,surf.y)*(1.-smoothstep(.49,.60,surf.y));
      color*=1.-.42*hollow;
+     #ifdef WIND_SEA
      foam=max(foam*(1.-turn),aeratedCrest());
+     #else
+     float cover=smoothstep(.06,.24,surf.x)*(1.-smoothstep(.78,.96,surf.x));
+     foam=max(foam*(1.-cover),aeratedCrest());
+     #endif
      #endif
      float foamLight=day*(1.-.51*storm);
      vec3 litFoam=mix(vec3(.86,.62,.46),vec3(.88,.93,.94),smoothstep(0.,.36,sunDir.z));
@@ -1805,7 +1880,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    for(const mesh of [water,dome,skyPass.children[0]]){mesh.geometry.dispose();mesh.material.dispose();}
    U.vaporField.value.dispose();spray?.dispose();whitecaps.dispose();U.foamTexture.value.dispose();swimmerFoam.dispose();sternField.dispose();
  }
- return {U,dome,water,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
+ return {U,dome,water,updateWhalers,lightField,shortWaves,foamPatchGLSL,breakerShader:oceanSurface.sunShadow+field+shortWaves,heightShader:oceanHeightGLSL+shortWaves,renderThroughAir,updateShortWaves,updateWhitecaps:whitecaps.update,dispose,drawSpray:t=>sprayEnabled&&spray?.draw(t),samplePlaning:(...args)=>sprayEnabled&&spray?.sample(...args,U.oceanDetail.value),swimmerWater,sampleSurface,sampleHullWater,waterSnapshot,sampleWind,readBowGrid,readWakeGrid,update,updateSpectrum,updateHullSpectrum,updateHullFoam,updateWind,capture,setQuality,resizeCaptures,updateSky};
 }
 
 // Low maritime cloud banks in world coordinates. Soft particles scatter light

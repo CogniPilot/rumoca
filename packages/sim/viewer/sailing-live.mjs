@@ -6657,6 +6657,7 @@ async function run(saved=readReset(),carried){
       }
       if(world)committeeDisplay.apply(course.committee,t,now,running);
       course.updateMotion(ocean.sampleWind);
+      ocean.updateWhalers(launchHull,course.committee,tender?.group,remote.engineBoats);
       if(drone){
         if(drone.onCarrier){
           drone.group.position.copy(deckLocalDronePosition).applyQuaternion(course.committee.quaternion).add(course.committee.position);

@@ -6,4 +6,6 @@
 
 The cockpit pivots use the same local axes. `SteeringWheel` rotates about X at the steering hub, with positive rotation clockwise as seen by the driver. `ThrottleLever` rotates about Y at the throttle spindle, with positive rotation toward the bow. `AnchorSwitch` and `BilgeSwitch` rotate about Y at their respective rockers, with positive rotation bringing the lower end toward the driver. The center of travel is zero for all four pivots.
 
-The runtime asset is [`boston-whaler-190.glb`](../../Visualization/boston-whaler-190.glb). To reproduce it from the source dimensions, use the [pinned FreeCAD and Blender workflow](https://github.com/CogniPilot/ocean_web/tree/59b7035d3455ec6006d44530b943da3d7ae59112/assets-src/boston-whaler-190).
+The runtime asset is [`boston-whaler-190.glb`](../../Visualization/boston-whaler-190.glb). The [original FreeCAD and Blender workflow](https://github.com/CogniPilot/ocean_web/tree/59b7035d3455ec6006d44530b943da3d7ae59112/assets-src/boston-whaler-190) predates the 150 hp outboard cover. Edit the supplied Blender scene for that assembly.
+
+To export a runtime copy in Blender 5.1, preserve world transforms when reparenting the propeller blade meshes directly to `Propeller`. Remove the empty blade groups, apply modifiers and join meshes by material within each pivot. Rotate the root `Boat` by −90° around X and export a GLB with +Y Up and animation export disabled. Keep the editable scene in its original Z-up frame.

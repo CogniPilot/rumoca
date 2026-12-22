@@ -104,6 +104,31 @@ test('changing graphics preserves the Modelica snapshot and the displayed hull a
   }
 });
 
+test('Whaler water clipping follows displayed hull poses and releases removed instances', async t => {
+  const ocean = await createOcean();
+  t.after(ocean.dispose);
+  const {whalerLocal, whalerCenter, whalerCount, whalerSections} = ocean.U;
+  const stations = Float64Array.from({length: 6 * 7 * 3}, (_, i) => i);
+  const launch = new T.Group(), tender = new T.Group(), peer = new T.Group();
+  launch.position.set(-41, -2, .2);
+  launch.rotation.set(.13, -.18, 1.3, 'ZYX');
+  peer.position.set(4, 2, -.21);
+  ocean.updateWhalers(stations, launch, tender, [{group: peer}]);
+  assert.equal(whalerCount.value, 3);
+  assert.deepEqual([...whalerSections.value.slice(12, 18)], [42, 43, 44, 45, 46, 47]);
+  const port = new T.Vector3(-.45, .91, .42);
+  const world = launch.localToWorld(port.clone());
+  assert.ok(world.applyMatrix4(whalerLocal.value[0]).distanceTo(port) < 1e-9);
+  assert.ok(whalerCenter.value[2].equals(peer.position));
+  launch.position.z += .34;
+  tender.visible = false;
+  ocean.updateWhalers(stations, launch, tender, []);
+  assert.equal(whalerCount.value, 1);
+  assert.ok(launch.position.clone().applyMatrix4(whalerLocal.value[0]).length() < 1e-9);
+  ocean.updateWhalers(null, launch, tender, []);
+  assert.equal(whalerCount.value, 0);
+});
+
 test('foam drifts with wind and current while the lip follows the faster crest', async t => {
   const ocean = await createOcean();
   t.after(ocean.dispose);
@@ -662,6 +687,20 @@ test('the Whaler shares textured finishes on its CAD shell and the flag uses sep
     return texture;
   }};
   finishWhaler(T, scene, images);
+  const motor = scene.getObjectByName('Outboard'), shaft = scene.getObjectByName('Propeller');
+  assert.equal(shaft.parent, motor);
+  assert.ok(motor.position.distanceTo(new T.Vector3(-3.08, 0, 0)) < 1e-5);
+  assert.ok(shaft.position.distanceTo(new T.Vector3(-.39, 0, -.56)) < 1e-5);
+  const cover = motor.children.find(part => part.material?.name === 'Outboard cowling');
+  assert.ok(cover?.material.map);
+  const center = part => new T.Box3().setFromObject(part, true).getCenter(new T.Vector3());
+  const start = center(cover);
+  motor.rotation.z = .42;
+  scene.updateMatrixWorld(true);
+  const steered = center(cover);
+  assert.ok(steered.distanceTo(start) > .02);
+  shaft.rotation.x = 1;
+  assert.ok(center(cover).equals(steered));
   const mapped = new Set();
   scene.traverse(({material, geometry}) => {
     if (!material?.map) return;

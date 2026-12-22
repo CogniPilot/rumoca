@@ -29,7 +29,7 @@ const finishes=new Map([
   ['Helm panel',           ['canvas',.14,.0005,.53,0,0x25333a]],
   ['Stainless steel',      ['steel',.32,.00018,.19,.84,0xc4ced3]],
   ['Propeller and hardware',['steel',.32,.00025,.24,.72,0xb7c3c7]],
-  ['Outboard cowling',     ['gelcoat',.52,.00025,.16,.24,0x162332]],
+  ['Outboard cowling',     ['gelcoat',.52,.00025,.24,.09,0x101c26]],
   ['Lower unit',           ['gelcoat',.52,.00025,.29,.17,0x1e2730]]
 ]);
 

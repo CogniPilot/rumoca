@@ -63,9 +63,11 @@ export const breakingSurfaceGLSL=packetGLSL+`
     // roller and a small setup across the submerged beach.
     float pitch=smoothstep(-.74,-.16,age);
     float face=(ahead+.42*size*pitch)/(.34+1.52*size);
-    float ridge=1.-smoothstep(0.,face<0.?1.94:mix(.82,.34,pitch),abs(face));
+    float ridge=1.-smoothstep(0.,face<0.?1.94:mix(.82,.56,pitch),abs(face));
     float hollow=1.-smoothstep(0.,1.18,abs(face-mix(1.12,.75,pitch)));
-    float shoal=smoothstep(-2.25,-.15,age)*(.85*ridge-.24*hollow);
+    // Transfer the steep part of the shoal into the overturning section.
+    // A second narrow ridge under the falling jet holds it above the trough.
+    float shoal=smoothstep(-2.25,-.15,age)*(mix(.85,.34,pitch)*ridge-.16*hollow);
     float spent=smoothstep(.30,.69,age);
     float roller=1.-smoothstep(0.,ahead<0.?1.28:.45,abs(ahead));
     float collapse=smoothstep(.47*duration,duration+.22,age);

@@ -154,12 +154,14 @@ const vertex=`
     vec2 launch=lipOrigin(xy,p+inward*run,lip,frame);
     float lift=breakerRise(launch);
     float base=heightAt(launch)+windSeaHeight(launch)+lift;
-    point=vec3(xy,base+size*z);
+    float impact=smoothstep(.43,.55,frame)*(1.-smoothstep(.56,.69,frame));
+    point=vec3(xy,base+size*(z-.24*impact*lip));
     sectionNormal=vec3(-inward*pose.w,pose.z);
     surf=vec4(u,frame,z,weight);
     // Follow the material around the fold. World-space planar projection
     // stretches into stripes where the jet turns vertical.
-    flow=vec2(107.*position.y+.05*ragged,u*.68-.48*frame+.09*ragged);
+    flow=vec2(193.*position.y+.07*ragged,
+              u*1.07-.67*frame+.13*ragged-.84*(point.z-tide));
     #ifdef DROPS
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
     surf.w*=smoothstep(.31,.44,frame)*(1.-smoothstep(.58,.76,frame))

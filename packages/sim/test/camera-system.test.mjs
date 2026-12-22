@@ -57,6 +57,8 @@ test('the observer follows a moving sensor without changing the sensor or accumu
   const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),Math.PI/2);
   const expected=first.position.clone().applyQuaternion(q).add(point);
   const facing=q.clone().multiply(first.quaternion);
+  // The sensor mount rotates its up vector with its body.
+  camera.up.applyQuaternion(q);
   for(let i=0;i<10;i++)track(point,q);
   assert.ok(camera.position.distanceTo(expected)<1e-9);
   assert.ok(camera.quaternion.angleTo(facing)<1e-7);
@@ -89,4 +91,25 @@ test('orbit, waterline tilt, NPC zoom and mounted controls survive a session res
   assert.equal(next.select('drone-deck').orbit.distance,10);
   next.remove('npc-2');
   assert.equal(next.select('npc-2').zoom,1);
+});
+
+test('a sideways drag on a pitched beach camera keeps the horizon level, including during free flight',()=>{
+  const {controls,camera,track}=fixture();
+  camera.up.set(0,0,1);
+  camera.lookAt(-5,-1,-1);
+  const base=camera.quaternion.clone();
+  const direction=()=>camera.getWorldDirection(new T.Vector3());
+  const height=direction().z;
+  const roll=()=>new T.Vector3(1,0,0).applyQuaternion(camera.quaternion).z;
+  controls.select('surf');
+  controls.turn(-1,0);
+  track(new T.Vector3(),base);
+  assert.ok(Math.abs(roll())<1e-9);
+  assert.ok(Math.abs(direction().z-height)<1e-9);
+  controls.keys.add('Numpad4');
+  track(new T.Vector3(),base);
+  controls.turn(-.87,.18);
+  track(new T.Vector3(),base);
+  assert.ok(Math.abs(roll())<1e-9);
+  assert.ok(direction().z<height);
 });
