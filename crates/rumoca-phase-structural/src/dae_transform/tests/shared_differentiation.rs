@@ -163,28 +163,31 @@ fn the_current_models_facts_are_reused_only_until_the_model_changes() {
         panic!("one of two independent constraints must remain singular");
     };
     let variables = |source: &ReductionSource<'_>| source.inspect(|view, _| view.variable_count());
-    let mut current = current_model::CurrentModel::new(None);
+    let mut current = current_model::CurrentModel::new(None, None);
     constraints::FACT_COLLECTIONS.set(0);
     let collections = |expected: usize, why: &str| {
         assert_eq!(constraints::FACT_COLLECTIONS.get(), expected, "{why}");
     };
 
-    let original_variables = current.with_source(&original, variables);
+    let original_variables = current.with_source(&original, |source, _| variables(source));
     collections(1, "the first pass collects");
-    current.with_source(&original, variables);
+    current.with_source(&original, |source, _| variables(source));
     collections(1, "a second pass over the same model reuses the facts");
 
     let reduced_variables = reduced.inspect(|view| view.variable_count());
-    current.replace(reduced);
-    assert_eq!(current.with_source(&original, variables), reduced_variables);
+    current.replace(reduced, None);
+    assert_eq!(
+        current.with_source(&original, |source, _| variables(source)),
+        reduced_variables
+    );
     collections(2, "a replaced model collects its own facts");
-    current.with_source(&original, variables);
+    current.with_source(&original, |source, _| variables(source));
     collections(2, "and reuses them while it stays current");
 
     let taken = current.take_reduced();
     assert!(taken.is_some() && !current.is_reduced());
     assert_eq!(
-        current.with_source(&original, variables),
+        current.with_source(&original, |source, _| variables(source)),
         original_variables
     );
     collections(

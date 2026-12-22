@@ -89,7 +89,10 @@ pub(super) fn holonomic_analysis(
     constraint: &HolonomicConstraint,
     reuse: Option<&crate::incidence::ReusableIncidence>,
     bounds: &super::demotion_bounds::DemotionRowBounds,
-) -> Result<PreparedStructuralAnalysis, StructuralError> {
+) -> (
+    Result<PreparedStructuralAnalysis, StructuralError>,
+    Option<crate::incidence::ReusableIncidence>,
+) {
     let touched = reuse.map(|base| {
         let mut mask = vec![false; base.owner_count()];
         let promoted = constraint
@@ -103,8 +106,8 @@ pub(super) fn holonomic_analysis(
         mask
     });
     match touched {
-        Some(touched) => structural_analysis_capturing(rebuilt, reuse, Some(&touched)).0,
-        None => structural_analysis(rebuilt),
+        Some(touched) => structural_analysis_capturing(rebuilt, reuse, Some(&touched)),
+        None => (structural_analysis(rebuilt), None),
     }
 }
 

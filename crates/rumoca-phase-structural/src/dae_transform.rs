@@ -1401,6 +1401,8 @@ enum HolonomicStep {
         manifold: Vec<ManifoldConstraint>,
         residue: usize,
         error: StructuralError,
+        /// The incidence the attempt built for `dae`, when it built one.
+        reusable: Option<crate::incidence::ReusableIncidence>,
     },
 }
 
@@ -1420,16 +1422,12 @@ struct HolonomicReductionState {
     direct_round_number: u32,
     differentiated_owners: BTreeSet<HolonomicOwnerKey>,
     blocked: Option<DiscardedInitialValue>,
-    /// The incidence of the current system while its manifold is empty, so a
-    /// direct round reuses untouched rows and screens candidates exactly as
-    /// the outer direct lane does.
-    reusable: Option<crate::incidence::ReusableIncidence>,
 }
 
 impl HolonomicReductionState {
     fn new(residue: usize, current_error: StructuralError) -> Self {
         Self {
-            model: current_model::CurrentModel::new(None),
+            model: current_model::CurrentModel::new(None, None),
             manifold: Vec::new(),
             residue,
             current_error,
@@ -1437,7 +1435,6 @@ impl HolonomicReductionState {
             direct_round_number: 0,
             differentiated_owners: BTreeSet::new(),
             blocked: None,
-            reusable: None,
         }
     }
 
@@ -1452,12 +1449,12 @@ impl HolonomicReductionState {
             manifold,
             residue,
             error,
+            reusable,
         } = step
         else {
             unreachable!("a sorted step completes the reduction immediately")
         };
-        self.reusable = None;
-        self.model.replace(dae);
+        self.model.replace(dae, reusable);
         self.manifold = manifold;
         self.residue = residue;
         self.current_error = error;
@@ -1479,8 +1476,8 @@ impl HolonomicReductionState {
             manifold,
             residue,
             error,
+            reusable: Some(reusable),
         });
-        self.reusable = self.manifold.is_empty().then_some(reusable);
     }
 
     fn discard_stalled(&mut self, observer: &mut impl ReductionObserver) {
@@ -1525,13 +1522,13 @@ impl HolonomicReductionState {
             round: self.direct_round_number,
             error: &self.current_error,
         });
-        let round = self.model.with_source(original, |source| {
+        let round = self.model.with_source(original, |source, incidence| {
             demote_direct_state_from_source(
                 source,
                 self.residue,
                 &self.manifold,
                 allow_held,
-                self.reusable.as_ref(),
+                incidence,
                 observer,
             )
         })?;
@@ -1674,8 +1671,7 @@ fn reduce_holonomic_constraint_with_observer(
         },
     };
     let mut state = HolonomicReductionState::new(residue, current_error);
-    state.model = current_model::CurrentModel::new(normalized);
-    state.reusable = reusable;
+    state.model = current_model::CurrentModel::new(normalized, reusable);
     if state.model.is_reduced()
         && let Some(round) = state.exhaust_direct(model, observer)?
     {
@@ -1688,9 +1684,9 @@ fn reduce_holonomic_constraint_with_observer(
             round: state.round_number,
             error: &state.current_error,
         });
-        let pass = state.model.with_source(model, |source| {
+        let pass = state.model.with_source(model, |source, incidence| {
             holonomic_pass_with_observer(
-                source,
+                (source, incidence),
                 state.residue,
                 &state.manifold,
                 &mut state.differentiated_owners,
@@ -1841,7 +1837,10 @@ fn holonomic_candidates(
 /// Try every current certificate in deterministic owner order, preferring a
 /// strict residue reduction over a once-only owner-consuming held step.
 fn holonomic_pass_with_observer(
-    source: &ReductionSource<'_>,
+    (source, carried): (
+        &ReductionSource<'_>,
+        Option<&crate::incidence::ReusableIncidence>,
+    ),
     residue: usize,
     prior_manifold: &[ManifoldConstraint],
     differentiated_owners: &mut BTreeSet<HolonomicOwnerKey>,
@@ -1850,8 +1849,12 @@ fn holonomic_pass_with_observer(
 ) -> Result<HolonomicPass, StructuralError> {
     let model = source.model();
     let stated = model.inspect(stated_initial_variables);
-    // The pass model's incidence, reused by every candidate's analysis.
-    let (_, base) = structural_analysis_capturing(model, None, None);
+    // The pass model's incidence, reused by every candidate's analysis: the
+    // one the step that made this model current built, else built here.
+    let built = carried
+        .is_none()
+        .then(|| structural_analysis_capturing(model, None, None).1);
+    let base = carried.or(built.as_ref().and_then(Option::as_ref));
     let candidates = holonomic_candidates(source, differentiated_owners, perturb_enumeration)?;
     observer.observe(ReductionEvent::Candidates {
         lane: Lane::Holonomic,
@@ -1867,7 +1870,7 @@ fn holonomic_pass_with_observer(
     let mut screen = None;
     for constraint in candidates {
         if reduced.is_some()
-            && let Some(base) = base.as_ref()
+            && let Some(base) = base
             && holonomic_cannot_sort(source, base, &mut screen, &constraint, residue)
         {
             unsortable.push(constraint);
@@ -1879,7 +1882,7 @@ fn holonomic_pass_with_observer(
             prior_manifold,
             &stated,
             constraint,
-            base.as_ref(),
+            base,
             observer,
         )?;
         match attempt {
@@ -1919,7 +1922,7 @@ fn holonomic_pass_with_observer(
     #[cfg(debug_assertions)]
     candidate_choice::check_unsortable(
         source,
-        (residue, prior_manifold, &stated, base.as_ref()),
+        (residue, prior_manifold, &stated, base),
         unsortable,
     )?;
     #[cfg(not(debug_assertions))]

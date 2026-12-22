@@ -49,7 +49,7 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
     };
     let residue = unmatched_residue(&error).expect("a singular system has a residue");
     let mut threaded = HolonomicReductionState::new(residue, error.clone());
-    threaded.reusable = reusable;
+    threaded.model = current_model::CurrentModel::new(None, reusable);
     let mut fresh = HolonomicReductionState::new(residue, error);
     for _ in 0..3 {
         let Some(step @ DemotionStep::Reduced { .. }) =
@@ -59,8 +59,8 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
         };
         threaded.accept_demotion(step);
         assert!(
-            threaded.reusable.is_some(),
-            "a demotion without a manifold hands its incidence to the next round"
+            threaded.model.incidence().is_some(),
+            "a demotion hands its incidence to the next round"
         );
         let Some(step @ DemotionStep::Reduced { .. }) =
             fresh.direct_step(&model, true, &mut ()).unwrap()
@@ -68,7 +68,8 @@ fn the_holonomic_lane_threads_each_direct_round_incidence_to_the_next() {
             panic!("an independent block reduces");
         };
         fresh.accept_demotion(step);
-        fresh.reusable = None;
+        let reduced = fresh.model.take_reduced().expect("a demotion reduces");
+        fresh.model.replace(reduced, None);
         assert_eq!(threaded.residue, fresh.residue);
         assert_eq!(
             serde_json::to_vec(threaded.current(&model)).unwrap(),
