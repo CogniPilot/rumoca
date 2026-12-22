@@ -1043,6 +1043,13 @@ fn run_template_runtime_group(root: &Path, group: TemplateRuntimeTestGroup) -> R
     Ok(())
 }
 
+/// Parallel compile jobs for a template runtime test build. One job once kept
+/// several whole-compiler test binaries from linking at the same time. Each group
+/// now builds one test target; groups whose features enable the `rumoca` binary
+/// also link it, so at most two large links overlap. Two jobs bound the build's
+/// memory at twice its largest process (1.75 GB measured for the fmi build).
+const TEMPLATE_RUNTIME_BUILD_JOBS: &str = "2";
+
 fn run_template_runtime_test(
     root: &Path,
     group: TemplateRuntimeTestGroup,
@@ -1052,7 +1059,7 @@ fn run_template_runtime_test(
     cmd.arg("test")
         .arg("--verbose")
         .arg("--jobs")
-        .arg("1")
+        .arg(TEMPLATE_RUNTIME_BUILD_JOBS)
         .arg("-p")
         .arg("rumoca")
         .args(template_runtime_features(group.backend))
