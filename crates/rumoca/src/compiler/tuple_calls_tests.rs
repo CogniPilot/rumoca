@@ -1,8 +1,8 @@
-//! Source tuple occurrences remain shared across primitive and record receivers.
+//! Source aggregate occurrences remain shared across their receivers.
 
 use super::Compiler;
 use rumoca_ir_dae::{DaeView, ExprId, ExpressionOperation};
-use rumoca_ir_solve::LinearOp;
+use rumoca_ir_solve::{ComputeNode, LinearOp};
 
 fn call_owner<'dae>(view: DaeView<'dae>, mut expression: ExprId<'dae>) -> u32 {
     loop {
@@ -90,6 +90,67 @@ end TupleCallIdentity;
             .count(),
         2,
         "each complete six-scalar tuple evaluates its source call once"
+    );
+}
+
+#[test]
+fn selected_vector_call_runs_once() {
+    let compiled = Compiler::new()
+        .model("HeldVector")
+        .compile_str(
+            r"
+model HeldVector
+  function advance
+    input Real previous[58];
+    output Real next[58];
+  algorithm
+    next := previous;
+    for i in 1:58 loop
+      if previous[i] < 0 then
+        break;
+      end if;
+      next[i] := previous[i]+1;
+    end for;
+  end advance;
+  input Real previous[58] = zeros(58);
+  input Boolean hold = false;
+  output Real next[58] = noEvent(if hold then previous else advance(previous));
+end HeldVector;
+",
+            "HeldVector.mo",
+        )
+        .unwrap();
+    let lowered = rumoca_phase_solve::lower_solve_model(&compiled.dae, &Default::default(), |_| {})
+        .unwrap()
+        .into_model();
+    let selected = lowered
+        .problem
+        .continuous
+        .implicit_rhs
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            ComputeNode::ScalarPrograms(block) => Some(block.programs()),
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .filter_map(|op| match op {
+            LinearOp::FunctionConditional { program, .. } => Some(program),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [program] = selected.as_slice() else {
+        panic!("expected one conditional, found {}", selected.len());
+    };
+    assert_eq!(program.result_count, 58);
+    assert_eq!(
+        program
+            .fallback
+            .iter()
+            .filter(|op| matches!(op, LinearOp::PureCall { .. }))
+            .count(),
+        1
     );
 }
 

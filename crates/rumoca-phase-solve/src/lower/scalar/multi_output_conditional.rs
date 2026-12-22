@@ -15,7 +15,7 @@ pub(in crate::lower) fn aggregate_projection_root<'dae>(
 }
 
 /// The multi-output conditional a receiver's value projects (#1017): one
-/// model-scope conditional whose arms are packed arrays of the receivers'
+/// model-scope conditional whose arms supply packed values of the receivers'
 /// scalars, at least one of them projecting a pure call. A scalar receiver
 /// reads one element of it; a vector receiver is the array of its elements'
 /// reads. Every receiver projects this one occurrence, so it is lowered once
@@ -26,7 +26,7 @@ fn multi_output_conditional_projection_root<'dae>(
 ) -> Option<dae::ExprId<'dae>> {
     match view.expression(expression)?.operation() {
         dae::ExpressionOperation::Index { base, .. } => {
-            is_multi_output_conditional(view, base).then_some(base)
+            packed_conditional(view, base).then_some(base)
         }
         dae::ExpressionOperation::Array(elements) => {
             let mut roots = elements.iter().map(|element| {
@@ -38,11 +38,24 @@ fn multi_output_conditional_projection_root<'dae>(
                 Some(base)
             });
             let root = roots.next()??;
-            (roots.all(|base| base == Some(root)) && is_multi_output_conditional(view, root))
-                .then_some(root)
+            (roots.all(|base| base == Some(root)) && packed_conditional(view, root)).then_some(root)
         }
-        _ => None,
+        _ => packed_conditional(view, expression).then_some(expression),
     }
+}
+
+fn packed_conditional<'dae>(view: dae::DaeView<'dae>, mut expression: dae::ExprId<'dae>) -> bool {
+    while let Some(dae::ExpressionOperation::Builtin {
+        builtin: dae::PureBuiltin::NoEvent,
+        arguments,
+    }) = view.expression(expression).map(|node| node.operation())
+    {
+        let Some(argument) = arguments.get(0) else {
+            return false;
+        };
+        expression = argument;
+    }
+    is_multi_output_conditional(view, expression)
 }
 
 /// See [`multi_output_conditional_projection_root`]: the one rule both the
@@ -57,9 +70,12 @@ pub(in crate::lower) fn is_multi_output_conditional<'dae>(
     let dae::ExpressionOperation::Conditional(operands) = node.operation() else {
         return false;
     };
-    if node.function_scope().is_some() || node.value_type().is_record() {
+    if node.function_scope().is_some() {
         return false;
     }
+    let Some(width) = node.value_type().scalar_count() else {
+        return false;
+    };
     let ids = operands.iter().collect::<Vec<_>>();
     let Some((&fallback, arms)) = ids.split_last() else {
         return false;
@@ -70,14 +86,18 @@ pub(in crate::lower) fn is_multi_output_conditional<'dae>(
         .chain(std::iter::once(fallback));
     let mut projects_call = false;
     for value in values {
-        let Some(dae::ExpressionOperation::Array(elements)) =
-            view.expression(value).map(|node| node.operation())
-        else {
-            return false;
-        };
-        projects_call |= elements
-            .iter()
-            .any(|element| crate::lower::pure_call_projection_root(view, element).is_some());
+        match view.expression(value).map(|node| node.operation()) {
+            Some(dae::ExpressionOperation::Array(elements)) => {
+                projects_call |= elements.iter().any(|element| {
+                    crate::lower::pure_call_projection_root(view, element).is_some()
+                });
+            }
+            Some(dae::ExpressionOperation::Coordinate(_)) if width > 1 => {}
+            _ if width > 1 && crate::lower::pure_call_projection_root(view, value).is_some() => {
+                projects_call = true;
+            }
+            _ => return false,
+        }
     }
     projects_call
 }
