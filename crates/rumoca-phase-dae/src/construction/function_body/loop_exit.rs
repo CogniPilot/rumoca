@@ -236,8 +236,10 @@ fn common_selection<'s>(
 }
 
 /// The conjuncts that skip one statement when false: a conditional without an
-/// else waits on its condition and on whatever its body waits on, and a nested
-/// loop on whatever its body waits on.
+/// else waits on what every one of its branches waits on (its condition and
+/// whatever its body waits on), since with such a conjunct false each branch is
+/// either not taken or does nothing; a nested loop waits on whatever its body
+/// waits on.
 fn statement_selection<'s>(
     statement: &'s Statement,
     captures: Captures<'s>,
@@ -248,12 +250,16 @@ fn statement_selection<'s>(
             else_block: None,
             ..
         } => {
-            let [block] = cond_blocks.as_slice() else {
-                return None;
-            };
-            let mut waits = conjuncts(&block.cond, captures);
-            waits.extend(common_selection(&block.stmts, captures).unwrap_or_default());
-            Some(waits)
+            let mut branches = cond_blocks.iter().map(|block| {
+                let mut waits = conjuncts(&block.cond, captures);
+                waits.extend(common_selection(&block.stmts, captures).unwrap_or_default());
+                waits
+            });
+            let mut common = branches.next()?;
+            for waits in branches {
+                common.retain(|conjunct| waits.contains(conjunct));
+            }
+            Some(common)
         }
         Statement::For {
             indices, equations, ..
