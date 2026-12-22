@@ -153,6 +153,18 @@ package HiddenStar
     {sum(i), z2} = {0, 0} "floating star";
   end VectorRows;
 
+  model ParametersOnly "two dependent loop rows whose combination reads parameters only: inconsistent, no state"
+    parameter Real p = 1;
+    parameter Real q = 3;
+    Real x(start = 0, fixed = true);
+    Real a;
+    Real b;
+  equation
+    der(x) = a - x;
+    a + b = p;
+    2*a + 2*b = q;
+  end ParametersOnly;
+
   connector Pin
     Real v;
     flow Real i;
@@ -304,7 +316,31 @@ fn a_hidden_constraint_through_connections_is_placed() {
             assert!(value.abs() <= 1e-9, "{name} = {value}");
         }
     }
-    assert_eq!(repaired_rows(&compile("HiddenStar.Connected")).len(), 1);
+    let source = compile("HiddenStar.Connected");
+    let replaced = repaired_rows(&source);
+    assert_eq!(replaced.len(), 1);
+    // A connection or flow-balance row is replaced before a written one (A6).
+    let origins: Vec<dae::DaeProvenanceOrigin> = source.inspect(|view| {
+        view.continuous_owners()
+            .map(|owner| match owner {
+                dae::ContinuousOwnerView::Residual { equation, .. } => equation.provenance(),
+                dae::ContinuousOwnerView::Structured { family, .. } => family.provenance(),
+            })
+            .filter(|provenance| provenance.span() == replaced[0])
+            .map(|provenance| provenance.origin())
+            .collect()
+    });
+    assert!(
+        !origins.is_empty()
+            && origins.iter().all(|origin| matches!(
+                origin,
+                dae::DaeProvenanceOrigin::Generated(
+                    dae::DaeGeneration::ConnectionEquation
+                        | dae::DaeGeneration::FlowBalanceEquation
+                )
+            )),
+        "the replaced row is a connection or flow-balance row: {origins:?}"
+    );
 }
 
 /// The pendulum selects through the formal path, which the reducer's own
@@ -335,12 +371,18 @@ fn a_star_without_a_hidden_constraint_is_not_repaired() {
     }
 }
 
-/// No tolerance: a dependence through a tunable coefficient is not exact, and
-/// one whose only nonzero rows are vector-equation elements has no scalar row
-/// to replace; each is left as it is, and the runtime still names its block.
+/// No tolerance: a dependence through a tunable coefficient is not exact, one
+/// whose only nonzero rows are vector-equation elements has no scalar row to
+/// replace, and one whose combination reads no state (parameters only) states
+/// no constraint to place; each is left as it is, and the runtime still names
+/// its block.
 #[test]
 fn a_dependence_that_cannot_be_placed_is_left() {
-    for model in ["HiddenStar.Tunable", "HiddenStar.VectorRows"] {
+    for model in [
+        "HiddenStar.Tunable",
+        "HiddenStar.VectorRows",
+        "HiddenStar.ParametersOnly",
+    ] {
         assert_eq!(repaired_rows(&compile(model)), Vec::new(), "{model}");
         assert!(
             simulate_dae_with_diagnostics(&compile(model), &options(SimSolverMode::Bdf)).is_err(),

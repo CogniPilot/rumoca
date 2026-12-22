@@ -242,16 +242,22 @@ fn coordinate_key(coordinate: dae::CoordinateView<'_>, scalar: u32) -> Option<Sc
 /// The repairs the source proves for `supports`, at most one per support and
 /// never two for one owner.
 pub(super) fn source_repairs(view: dae::DaeView<'_>, supports: &[Support]) -> Vec<PlacedRepair> {
-    let mut placed: Vec<PlacedRepair> = Vec::new();
-    for support in supports {
-        if let Some(repair) = source_repair(view, support)
-            && placed
+    let placed: Vec<PlacedRepair> = supports
+        .iter()
+        .filter_map(|support| source_repair(view, support))
+        .collect();
+    // Supports come from distinct blocks, so their rows are disjoint, and each
+    // replaced row is one scalar owner of its own support: no owner is replaced
+    // twice.
+    debug_assert!(
+        placed
+            .iter()
+            .enumerate()
+            .all(|(index, repair)| placed[..index]
                 .iter()
-                .all(|other| other.owner_ordinal != repair.owner_ordinal)
-        {
-            placed.push(repair);
-        }
-    }
+                .all(|other| other.owner_ordinal != repair.owner_ordinal)),
+        "each repair replaces a distinct owner"
+    );
     placed
 }
 

@@ -24,6 +24,7 @@ mod projected_initial_pins;
 mod rate_values;
 mod reconstruction_failures;
 mod reduction_observation;
+mod repair_eligibility;
 mod runtime_quotients;
 mod scalar_auxiliary_blocks;
 mod scalar_state_offsets;
