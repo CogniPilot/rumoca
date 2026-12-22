@@ -47,6 +47,7 @@ end Example;
 | `GNSS` | Satellite geometry and receiver observations for a local world |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
+| `FFT` | Fast Fourier transforms of any length in Modelica |
 | `LinearAlgebra` | Dimension-generic numerical linear algebra including dense and banded positive-definite solves |
 | `Marine` | Surface and submerged marine vehicle simulation |
 | `MathUtilities` | General scalar and array math utilities |
