@@ -1,4 +1,5 @@
-import {keeperShell,spiralStair} from './station-rooms.mjs';
+import {keeperAttic,keeperShell,spiralStair} from './station-rooms.mjs';
+import {dormer,mainRoofSections,wallThickness} from './station-layout.mjs';
 import {decorate,interiorFinishes} from './keeper-furnishings.mjs';
 import {deckReflection} from './marine-finishes.mjs';
 
@@ -54,7 +55,7 @@ function masonry(T){
 
 function workshop(T,root,stone){
   const groups=new Map(),zAxis=new T.Vector3(0,0,1),v=new T.Vector3(),n=new T.Vector3();
-  function add(g,material,x,y,z,rotation,wrap=false){
+  function add(g,material,x,y,z,rotation,wrap){
     if(!groups.has(material))groups.set(material,{p:[],n:[],uv:[],indices:[]});
     const out=groups.get(material),start=out.p.length/3;
     const {position,normal,uv}=g.attributes;
@@ -63,8 +64,9 @@ function workshop(T,root,stone){
       if(rotation){v.applyQuaternion(rotation);n.applyQuaternion(rotation);}
       out.p.push(v.x+x,v.y+y,v.z+z);out.n.push(n.x,n.y,n.z);
       if(material===stone){
-        const u=wrap?uv.getX(i)*2:((Math.abs(n.y)>Math.abs(n.x)?v.x+x:v.y+y)/6);
-        out.uv.push(u,(v.z+z)/5.6);
+        const horizontal=Math.abs(n.z)>.5;
+        const u=horizontal?(v.x+x)/6:wrap?wrap[0]+uv.getX(i)*wrap[1]:(Math.abs(n.y)>Math.abs(n.x)?v.x+x:v.y+y)/6;
+        out.uv.push(u,horizontal?(v.y+y)/6:(v.z+z)/5.6);
       }else out.uv.push(uv.getX(i),uv.getY(i));
     }
     if(g.index)for(const i of g.index.array)out.indices.push(start+i);
@@ -75,7 +77,26 @@ function workshop(T,root,stone){
     add(new T.BoxGeometry(w,d,h),m,x,y,z,new T.Quaternion().setFromEuler(new T.Euler(rx,ry,rz,'ZYX')));
   }
   function drum(m,x,y,z,rb,rt,height,sides=48){
-    add(new T.CylinderGeometry(rt,rb,height,sides).rotateX(Math.PI/2),m,x,y,z,null,true);
+    add(new T.CylinderGeometry(rt,rb,height,sides).rotateX(Math.PI/2),m,x,y,z,null,[0,2]);
+  }
+  function sheet(m,x,y,z,w,d,pitch){
+    add(new T.PlaneGeometry(w,d),m,x,y,z,new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),pitch));
+  }
+  function towerFloor(m,x,y,radius,east){
+    const half=.76,angle=Math.asin(half/radius),join=radius*Math.cos(angle);
+    const shape=new T.Shape();
+    shape.moveTo(east,-half).lineTo(join,-half);
+    shape.absarc(0,0,radius,-angle,angle,true);
+    shape.lineTo(east,half).closePath();
+    add(new T.ExtrudeGeometry(shape,{depth:.06,bevelEnabled:false,curveSegments:32}),m,x,y,-.06);
+  }
+  function passageCap(m,x,y,z,radius,east,half,height){
+    const angle=Math.asin(half/radius),join=radius*Math.cos(angle);
+    const shape=new T.Shape();
+    shape.moveTo(east,-half).lineTo(join,-half);
+    shape.absarc(0,0,radius,-angle,angle,false);
+    shape.lineTo(east,half).closePath();
+    add(new T.ExtrudeGeometry(shape,{depth:height,bevelEnabled:false,curveSegments:12}),m,x,y,z);
   }
   function rod(m,a,b,r){
     const d=new T.Vector3(...b).sub(new T.Vector3(...a));
@@ -102,9 +123,9 @@ function workshop(T,root,stone){
     shape.closePath();
     add(new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false,curveSegments:Math.ceil(span*5)}),m,x,y,z);
   }
-  function shell(m,x,y,z,rb,rt,h,gap=0,n=48){
-    const g=new T.CylinderGeometry(rt,rb,h,n,1,true,Math.PI/2+gap,2*(Math.PI-gap));
-    add(g.rotateX(Math.PI/2),m,x,y,z,null,true);
+  function shell(m,x,y,z,rb,rt,h,gap=0,n=48,sweep=2*(Math.PI-gap)){
+    const g=new T.CylinderGeometry(rt,rb,h,n,1,true,Math.PI/2+gap,sweep);
+    add(g.rotateX(Math.PI/2),m,x,y,z,null,[gap/Math.PI,sweep/Math.PI]);
   }
   function cushion(mat,x,y,z,w,d,h,rx=0,ry=0){
     const g=new T.BoxGeometry(w,d,h,9,6,7),p=g.attributes.position;
@@ -118,28 +139,32 @@ function workshop(T,root,stone){
     g.computeVertexNormals();
     add(g,mat,x,y,z,new T.Quaternion().setFromEuler(new T.Euler(rx,ry,0)));
   }
-  return {box,drum,rod,finish,sector,shell,cushion};
+  return {box,drum,rod,finish,sector,shell,cushion,sheet,towerFloor,passageCap};
 }
 
 function quarters({box,drum},m,depth,columns,foot){
-  const {stone,iron,trim,roof,rib,green,glass,oak,brick,light,brass}=m;
+  const {stone,iron,trim,roof,rib,green,oak,brick,light,brass}=m;
   const mid=depth/2,pitch=.7,ridge=7.55;
 
-  box(stone,0,mid-.82,foot/2,10.4,depth+1.98,-foot);
-  box(stone,0,mid-.82,-.14,10.53,depth+2.08,.18);
+  box(stone,0,mid-.82,(foot-.06)/2,10.4,depth+1.98,-foot-.06);
+  box(stone,0,mid-.82,-.16,10.53,depth+2.08,.18);
   box(stone,0,mid-.82,foot+.22,10.69,depth+2.23,.44);
 
   for(const side of [-1,1]){
     for(const z of [.16,.92])box(trim,side*4.9,-.76,z,.102,1.52,.093);
     for(let i=1;i<=9;i++)box(trim,side*4.9,-.15*i,.54,.048,.052,.74);
   }
-  box(oak,0,mid,5.41,10.24,depth+.26,.16);
+  for(const [west,east,south,north] of mainRoofSections(depth)){
+    const center=(south+north)/2, h=ridge-pitch*Math.abs(center-mid);
+    const tilt=(center<mid?1:-1)*Math.atan(pitch),length=(north-south)*Math.hypot(1,pitch);
+    box(roof,(west+east)/2,center,h,east-west,length,.15,tilt);
+    box(oak,(west+east)/2,center,h-.098,east-west,length,.056,tilt);
+    for(let i=-12;i<=12;i++)if(i*.44>west&&i*.44<east)box(rib,i*.44,center,h+.09,.031,length,.06,tilt);
+  }
   // A continuous ridge over the two floors with a raking cornice on each gable.
   for(const side of [-1,1]){
     const run=mid+.39,tilt=-side*Math.atan(pitch),length=Math.hypot(run,pitch*run);
     const center=mid+side*run/2,h=ridge-run*pitch/2;
-    box(roof,0,center,h,10.78,length,.15,tilt);
-    for(let i=-12;i<=12;i++)box(rib,i*.44,center,h+.09,.031,length,.06,tilt);
     box(trim,0,mid+side*run,ridge-run*pitch-.06,10.8,.13,.22);
     box(iron,0,mid+side*(run+.08),ridge-run*pitch-.05,10.8,.095,.095);
     for(const end of [-1,1])box(trim,end*5.36,center,h-.04,.13,length,.25,tilt);
@@ -184,21 +209,23 @@ function quarters({box,drum},m,depth,columns,foot){
       if(s>0||z>2)window(s*5,y,z,s*Math.PI/2);
     }
   }
-  // A central dormer above the front door, with a weatherboard gable.
-  box(oak,0,1,6.33,1.92,1.94,1.55);
+  // The roof opening and the window pass through the dormer into the attic.
   for(let i=0;i<16;i++){
     const z=5.66+.13*i;
     const width=z<7?1.95:Math.max(.12,1.95-2.5*(z-7));
-    box(trim,0,-.025,z,width,.13,.114);
+    if(z+.057>5.95&&z-.057<6.97){
+      for(const side of [-1,1])box(trim,side*(width/4+.2575),-.025,z,width/2-.515,.13,.114);
+    }else box(trim,0,-.025,z,width,.13,.114);
   }
-  box(green,0,-.1,6.46,1.21,.14,1.19);
-  box(glass,0,-.18,6.46,1.03,.07,1.02);
+  box(m.pane,0,-.174,6.46,1.03,.012,1.02);
   for(const s of [-1,1]){
+    box(green,s*.562,-.11,6.46,.095,.14,1.19);
+    box(green,0,-.11,6.46+s*.552,1.03,.14,.085);
     box(trim,s*.19,-.224,6.46,.034,.03,1.02);
     box(trim,0,-.224,6.46+s*.17,1.05,.03,.033);
     box(roof,s*.57,1.22,7.37,1.48,2.98,.12,0,s*.68);
     box(trim,s*.57,-.28,7.37,1.53,.11,.15,0,s*.68);
-    box(trim,s*.98,.9,6.35,.12,1.98,1.27);
+    box(trim,s*dormer.halfWidth,dormer.back/2,6.35,.12,dormer.back,1.54);
   }
   box(trim,0,-.19,5.83,1.34,.22,.09);
   for(const s of [-1,1]){
@@ -227,36 +254,61 @@ function quarters({box,drum},m,depth,columns,foot){
     box(iron,s*5.08,.06,2.6,.084,.091,5.35);
   }
 }
-function tower({box,rod,drum,shell},m,x,y,radius,foot){
-  const {stone,iron,trim,green,glass,lens,brass,lantern}=m;
+function towerWindows(radius){
+  const windows=[];
+  for(let level=0;level<3;level++)for(let direction=0;direction<4;direction++){
+    if(level===0&&direction===0)continue;
+    const height=2.23+level*3, r=radius-(height-.62)*.082;
+    windows.push({height,r,angle:direction*Math.PI/2,half:Math.asin(.32/r)});
+  }
+  return windows;
+}
+
+function towerMasonry(shell,stone,x,y,radius,windows){
+  const tau=Math.PI*2, doorHalf=.317, doorTop=2.42;
+  const openings=[{angle:0,half:doorHalf,bottom:.62,top:doorTop},
+    ...windows.map(({angle,half,height})=>({angle,half,bottom:height-.49,top:height+.49}))];
+  const levels=[...new Set([.62,10.16,...openings.flatMap(({bottom,top})=>[bottom,top])])].sort((a,b)=>a-b);
+  const cuts=[...new Set([0,tau,...openings.flatMap(({angle,half})=>[
+    (angle-half+tau)%tau,(angle+half)%tau])])].sort((a,b)=>a-b);
+  const outer=height=>radius-(height-.62)*.082;
+  for(let i=1;i<levels.length;i++){
+    const lo=levels[i-1],hi=levels[i],mid=(lo+hi)/2;
+    for(let j=1;j<cuts.length;j++){
+      const angle=cuts[j-1],sweep=cuts[j]-angle,center=angle+sweep/2;
+      if(openings.some(o=>mid>o.bottom&&mid<o.top&&Math.abs(Math.atan2(
+        Math.sin(center-o.angle),Math.cos(center-o.angle)))<o.half))continue;
+      shell(stone,x,y,mid,outer(lo),outer(hi),hi-lo,angle,Math.ceil(sweep*12),sweep);
+    }
+  }
+}
+
+function tower({box,rod,drum,shell,towerFloor,passageCap},m,x,y,radius,foot){
+  const {stone,iron,trim,green,lens,brass,lantern}=m;
   const tau=Math.PI*2;
   const ring=(mat,z,base,top,h,n)=>drum(mat,x,y,z,base,top,h,n);
   const polar=(r,a,h)=>[x+r*Math.cos(a),y+r*Math.sin(a),h];
-  ring(stone,foot/2,radius+.33,radius+.33,-foot);
+  ring(stone,(foot-.06)/2,radius+.33,radius+.33,-foot-.06);
   ring(stone,foot+.35,radius+.55,radius+.45,.70);
   ring(stone,-.14,radius+.41,radius+.41,.2);
   shell(stone,x,y,.31,radius+.33,radius,.62,.30);
-  shell(stone,x,y,1.52,radius,2.412,1.8,.317);
-  shell(stone,x,y,6.29,2.412,1.78,7.74);
+  const windows=towerWindows(radius);
+  towerMasonry(shell,stone,x,y,radius,windows);
   for(const h of [1,4,7,9.97]){
     const r=radius-(h-.62)*.082;
     shell(stone,x,y,h,r+.085,r+.054,.155,h<2?.31:0);
   }
-  for(let i=0;i<3;i++){
-    const h=2.23+i*3,r=radius-(h-.62)*.082;
-    for(let j=0;j<4;j++){
-      if(i===0&&j===1)continue;
-      const a=j*Math.PI/2-Math.PI/2;
-      const panel=(mat,u,v,w,b,d,c)=>box(mat,...polar(r+v,a,h+w).map((p,k)=>
-        k===0?p-u*Math.sin(a):k===1?p+u*Math.cos(a):p),b,d,c,-.082,0,a+Math.PI/2);
-      panel(iron,0,.018,0,.75,.1,1.17);
-      panel(glass,0,.078,0,.61,.052,.99);
-      panel(trim,0,.122,0,.05,.045,1.03);
-      panel(trim,0,.122,0,.63,.045,.056);
-      for(const s of [-1,1]){
-        panel(trim,0,.088,s*.58,.88,.2,.10);
-        panel(green,s*.5,.026,0,.27,.084,1.09);
-      }
+  for(const {height,r,angle:a} of windows){
+    const panel=(mat,u,v,w,b,d,c)=>box(mat,...polar(r+v,a,height+w).map((p,k)=>
+      k===0?p-u*Math.sin(a):k===1?p+u*Math.cos(a):p),b,d,c,-.082,0,a+Math.PI/2);
+    panel(m.pane,0,.078,0,.63,.012,.99);
+    panel(trim,0,.122,0,.05,.045,1.03);
+    panel(trim,0,.122,0,.63,.045,.056);
+    for(const s of [-1,1]){
+      panel(iron,s*.348,.057,0,.095,.105,1.11);
+      panel(iron,0,.057,s*.518,.63,.105,.07);
+      panel(trim,0,.088,s*.58,.88,.2,.10);
+      panel(green,s*.5,.026,0,.27,.084,1.09);
     }
   }
   for(let i=0;i<16;i++){
@@ -291,10 +343,11 @@ function tower({box,rod,drum,shell},m,x,y,radius,foot){
   rod(iron,[x-.58,y,14.7],[x+.58,y,14.7],.028);
   box(brass,x+.46,y,14.76,.28,.05,.25);
   // The passage joins the keeper's west wall above the sand.
-  box(stone,x+2.55,y,foot/2,1.45,2.02,-foot);
-  box(stone,x+2.55,y,2.485,1.45,2.02,.18);
+  box(stone,x+2.55,y,(foot-.06)/2,1.45,2.02,-foot-.06);
+  towerFloor(stone,x,y,radius+.33,wallThickness-5-x);
+  passageCap(stone,x,y,2.395,radius-(2.395-.62)*.082,3.275,1.01,.18);
   for(const sign of [-1,1])box(stone,x+2.59,y+sign*.88,1.2,1.27,.24,2.4);
-  box(m.roof,x+2.55,y,2.66,1.57,2.3,.18);
+  passageCap(m.roof,x,y,2.575,radius-(2.575-.62)*.082,3.335,1.15,.18);
 }
 
 export function lightStation(T,station,skyMap){
@@ -306,26 +359,28 @@ export function lightStation(T,station,skyMap){
   const finish=(color,roughness=.64,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
   const m={stone:masonry(T),trim:finish(0xefe8d3),green:finish(0x2d5a4d),iron:finish(0x20272e,.43,.43),
     oak:finish(0x614331),brick:finish(0x934c38),roof:finish(0x983c32,.57,.18),rib:finish(0xb35642,.49,.26),
-    glass:finish(0x193041,.2,.28),brass:finish(0xc2904a,.32,.62),light:finish(0xffe4a4),
+    brass:finish(0xc2904a,.32,.62),light:finish(0xffe4a4),
     lantern:new T.MeshStandardMaterial({color:0x9db6ca,metalness:.36,roughness:.19,transparent:true,opacity:.28,depthWrite:false}),
     lens:finish(0xffefc9,.22)};
   Object.assign(m,interiorFinishes(T,finish));
   m.stone.side=m.iron.side=m.lantern.side=T.DoubleSide;
   for(const [key,mat] of Object.entries(m))mat.name=key;
-  for(const mat of [m.glass,m.lantern,m.iron,m.brass])deckReflection(mat,skyMap);
+  for(const mat of [m.lantern,m.iron,m.brass])deckReflection(mat,skyMap);
   const tools=workshop(T,group,m.stone);
   quarters(tools,m,north-cy,station.columns,station.footing-deck);
   tower(tools,m,east-cx,northing-cy,radius,station.footing-deck);
   keeperShell(tools,m,north-cy,[-3.63,-1.23,1.23,3.63]);
+  keeperAttic(tools,m,north-cy);
   spiralStair(tools,m,east-cx,northing-cy);
   decorate(T,group,tools,m,east-cx,northing-cy);
   tools.finish();
   const bulb=new T.Vector3(east,northing,deck+12.18);
   const beam=new T.SpotLight(0xffedbe,0,110,.093,.69,1.25);
   beam.position.copy(bulb).sub(group.position);
-  const porchLamp=new T.PointLight(0xffc780,0,5,1.7);
+  const porchLamp=new T.SpotLight(0xffc780,0,5,1.15,.44,1.7);
   porchLamp.position.set(0,-.86,2.28);
-  group.add(beam,beam.target,porchLamp);
+  porchLamp.target.position.set(0,-.37,.32);
+  group.add(beam,beam.target,porchLamp,porchLamp.target);
   const glow=beaconGlow(T);
   glow.position.copy(beam.position);
   group.add(glow);
@@ -336,12 +391,11 @@ export function lightStation(T,station,skyMap){
     const flash=Math.pow(Math.max(0,Math.cos(bearing-a)),112);
     beam.target.position.copy(beam.position).add(new T.Vector3(dx,dy,-.07));
     beam.intensity=dark*720;
-    porchLamp.intensity=dark*3.8;
+    porchLamp.intensity=dark*4.6;
     glow.visible=dark>.001;
     glow.rotation.z=a;
     glow.material.uniforms.strength.value=dark*(.22+.4*flash);
     m.lens.emissive.setRGB(1,.83,.52).multiplyScalar(.34+dark*(1.5+12*flash));
-    m.glass.emissive.setRGB(.95,.46,.15).multiplyScalar(.72*dark);
     m.light.emissive.setRGB(1,.54,.21).multiplyScalar(2*dark);
   }
   function dispose(){

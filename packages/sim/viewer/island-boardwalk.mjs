@@ -113,7 +113,10 @@ export function rampSolids(patches){
   const rows=[];
   for(const p of patches){
     const {x0,x1,y0,y1,alongX}=p;
-    const count=Math.ceil((alongX?x1-x0:y1-y0)/1.6);
+    // One plane can span several planks. Keep each solid inside the aircraft's
+    // corner-based broad phase and subdivide patches with changing cross-slope.
+    const planar=Math.abs(p.sw+p.ne-p.se-p.nw)<1e-8;
+    const count=Math.ceil((alongX?x1-x0:y1-y0)/(planar?7.5:1.6));
     for(let i=0;i<count;i++){
       const row=[];
       for(const [a,b] of [[0,0],[1,0],[0,1],[1,1]]){

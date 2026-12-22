@@ -5,6 +5,7 @@ import {runInNewContext} from 'node:vm';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {guardMeshes} from '../viewer/boardwalk-guards.mjs';
 import {surveyBoardwalk} from '../viewer/island-boardwalk.mjs';
+import {attic,atticStairs,upstairs} from '../viewer/station-layout.mjs';
 import {boardwalkSurfaceFromLayout} from '../viewer/microduck-ground.mjs';
 import {pierSolids} from '../viewer/ocean-pier.mjs';
 import {supportPlanes, walkingWind} from '../viewer/agibot-preview.mjs';
@@ -146,6 +147,16 @@ test('the widened loop has open exits, level handrails and fits the flight conta
     const h=i*2.74/16;
     assert.ok(Math.abs(walk.heightAt(41.5,porch.back+1+3.52*i/16,null,layout.deckHeight+h)-layout.deckHeight-h)<1e-6);
   }
+  for(const [x,y] of [[37.5,39.75],[37.8,40.15],[38,40.55],[38,41]])
+    assert.ok(ground(x,y)<layout.deckHeight-.06,'sand clears the house floor and entrance planks');
+  const stairY=(porch.back+layout.station.north)/2;
+  for(let i=0;i<=atticStairs.count;i++){
+    const f=i/atticStairs.count,x=39+atticStairs.start+f*(atticStairs.end-atticStairs.start);
+    const z=layout.deckHeight+upstairs+f*(attic-upstairs);
+    assert.ok(Math.abs(walk.heightAt(x,stairY,null,z)-z)<1e-6);
+    assert.equal(walk.heightAt(x,stairY,null,layout.deckHeight),layout.deckHeight);
+  }
+  assert.equal(walk.heightAt(39,stairY,null,layout.deckHeight+attic),layout.deckHeight+attic);
   for(let i=0;i<=60;i++){
     const a=.43+Math.PI*i/10,h=10.41*i/60;
     const z=walk.heightAt(30.8+Math.cos(a),42.75+Math.sin(a),null,layout.deckHeight+h);

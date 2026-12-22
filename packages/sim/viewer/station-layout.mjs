@@ -1,12 +1,27 @@
 // Local metres from the centre of the front threshold.
-export const upstairs=2.74, gallery=10.41;
+export const upstairs=2.74, attic=5.49, gallery=10.41, wallThickness=.22;
 export const stairs={x:2.5,half:.61,start:1,end:4.52,count:16};
+export const atticStairs={half:.51,start:-4.18,end:-.33,count:16};
 export const spiral={count:60,turn:20,start:.43,outer:1.36};
+export const dormer={halfWidth:.93,back:1.55};
 const tau=2*Math.PI;
 
 export function houseSlabs(depth){
   const {x,half,start,end}=stairs;
   return [[-5,x-half,0,depth],[x+half,5,0,depth],[x-half,x+half,0,start],[x-half,x+half,end,depth]];
+}
+
+export function atticSlabs(depth){
+  const {half,start,end}=atticStairs, middle=depth/2;
+  return [[-5,start,0,depth],[end,5,0,depth],
+    [start,end,0,middle-half],[start,end,middle+half,depth]];
+}
+
+export function mainRoofSections(depth){
+  const ridge=depth/2, {halfWidth,back}=dormer;
+  return [[-5.39,-halfWidth,-.39,ridge],[-halfWidth,halfWidth,-.39,0],
+    [-halfWidth,halfWidth,back,ridge],[halfWidth,5.39,-.39,ridge],
+    [-5.39,5.39,ridge,depth+.39]];
 }
 
 // Choose the tread on the actor's turn of the spiral, including when descending.
@@ -32,6 +47,13 @@ export function stationHeight(s,e,n,z=s.deck,slope){
   if(e>tx&&e<west&&Math.abs(dy)<.95)return deck;
   if(e<west||e>east||n<back||n>north)return null;
   const y=n-back,x=e-(west+east)/2;
+  const {half,start,end}=atticStairs;
+  if(h>upstairs-.25&&Math.abs(y-(north-back)/2)<half&&x>=start&&x<=end){
+    const rate=(attic-upstairs)/(end-start);
+    if(slope)slope[0]=rate;
+    return deck+upstairs+(x-start)*rate;
+  }
+  if(h>(attic+upstairs)/2)return deck+attic;
   if(Math.abs(x-stairs.x)<stairs.half&&y>=stairs.start&&y<stairs.end){
     const rate=upstairs/(stairs.end-stairs.start);
     if(slope)slope[1]=rate;

@@ -58,6 +58,42 @@ function seascape(c,rand){
   c.lineTo(539,381);c.lineTo(240,381);c.fill();
 }
 
+const journalEntries={
+  abyssFirst:['Dive journal','The edge of the abyss',
+    'Below the reef the bottom falls away. The last of the daylight went blue, then disappeared. In the lamp beam, tiny creatures drifted past like sparks. We stopped at the drop-off and marked it on the chart.'],
+  abyssSecond:['Dive journal','The next descent',
+    'When the sea settles, I want to follow that wall into the abyss. There is a shelf below the drop-off that never showed up on our soundings. If we find it again, I will sketch the rock and watch what comes out when we dim the lamps.'],
+  suppliesFirst:['Station log','Stores running low',
+    'The flour tin is nearly empty, and the spare lamp oil will last two more nights. I set aside enough for the beacon and washed the last water jug. The rain barrel has not filled all week.'],
+  suppliesSecond:['Station log','Back to the mainland',
+    'If the wind eases at dawn, I will take the boat back to the mainland. Bring back flour, fresh water, lamp oil and a spare wick. Leave word at the harbor before coming back. If the crossing is rough, wait for morning.'],
+  watchFirst:['Tower log','First watch','Lit the beacon at dusk. A fishing boat crossed the beam twice and then turned toward the harbor.'],
+  watchSecond:['Tower log','Morning watch','Trimmed the wick and cleaned the salt off the east window. The sea was calm enough to hear the bell from the jetty.']
+};
+
+function journalPage(T,[book,title,entry]){
+  const canvas=document.createElement('canvas');
+  canvas.width=512;canvas.height=656;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#eee2c5';ctx.fillRect(0,0,512,656);
+  ctx.strokeStyle='#a68b62';ctx.strokeRect(17,17,478,622);
+  ctx.fillStyle='#6e5035';ctx.font='italic 24px Georgia, serif';ctx.fillText(book,43,69);
+  ctx.fillStyle='#302118';ctx.font='bold 35px Georgia, serif';ctx.fillText(title,43,127);
+  ctx.font='29px Georgia, serif';
+  let line='',y=183;
+  for(const word of entry.split(' ')){
+    const next=line?line+' '+word:word;
+    if(ctx.measureText(next).width>426){
+      ctx.fillText(line,43,y);
+      line=word;y+=38;
+    }else line=next;
+  }
+  ctx.fillText(line,43,y);
+  const map=new T.CanvasTexture(canvas);
+  map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+  return new T.MeshStandardMaterial({map,roughness:.9});
+}
+
 export function interiorFinishes(T,finish){
   const planks=painted(T,(c,rand)=>{
     c.fillStyle='#a4683e';c.fillRect(0,0,768,512);
@@ -68,13 +104,14 @@ export function interiorFinishes(T,finish){
   });
   const shade=finish(0xf8d59d);
   shade.emissive.setHex(0xff9c41);shade.emissiveIntensity=.48;
-  return {planks,runner:painted(T,rug),painting:painted(T,seascape),
+  const journals=Object.fromEntries(Object.entries(journalEntries).map(([key,entry])=>[key,journalPage(T,entry)]));
+  return {...journals,planks,runner:painted(T,rug),painting:painted(T,seascape),
     plaster:finish(0xf3e3c4),sage:finish(0x8fa69e),seam:finish(0xb1a089),
     cotton:finish(0xf2e7d0),blue:finish(0x375867),shade,
     pane:new T.MeshStandardMaterial({color:0xb3d6e0,transparent:true,opacity:.17,depthWrite:false,roughness:.2})};
 }
 
-export function decorate(T,group,{box,drum,rod,cushion},m,tx,ty){
+export function decorate(T,group,{box,drum,rod,cushion,sheet},m,tx,ty){
   const {oak,planks,brass,blue,trim,iron,shade,cotton,runner,green,brick}=m;
   function lamp(x,y,z){
     drum(brass,x,y,z+.028,.137,.085,.056);
@@ -99,11 +136,12 @@ export function decorate(T,group,{box,drum,rod,cushion},m,tx,ty){
       drum(brass,u,v,z+.04,.041,.041,.07,12);
     }
   }
-  function logbook(x,y,z){
-    for(const sign of [-1,1]){
+  function logbook(x,y,z,pages){
+    for(const [i,sign] of [-1,1].entries()){
       box(green,x+sign*.13,y,z+.012,.271,.34,.022);
-      box(cotton,x+sign*.127,y,z+.043,.25,.322,.041,0,-sign*.09);
-      for(let i=0;i<13;i++)box(iron,x+sign*.128,y+.128-i*.021,z+.064,.15+.057*Math.sin(i),.003,.002,0,-sign*.09);
+      const pitch=-sign*.09;
+      box(cotton,x+sign*.127,y,z+.043,.25,.322,.04,0,pitch);
+      sheet(pages[i],x+sign*.127+.022*Math.sin(pitch),y,z+.043+.022*Math.cos(pitch),.25,.322,pitch);
     }
     drum(trim,x+.4,y+.1,z+.065,.052,.055,.13);
     drum(oak,x+.4,y+.1,z+.132,.047,.047,.003);
@@ -123,10 +161,10 @@ export function decorate(T,group,{box,drum,rod,cushion},m,tx,ty){
     for(const y of [4.38,4.91])drum(oak,-2.55+a*1.16,y,.12,.045,.063,.24);
   }
   table(-2.46,3.32,0,1.55,.73,.499);
-  logbook(-2.43,3.32,.5);
+  logbook(-2.43,3.32,.5,[m.abyssFirst,m.abyssSecond]);
   table(-.7,4.71,0,.69,.69,.7);lamp(-.7,4.71,.7);
   frame(-2.44,5.26,1.66,1.12);
-  table(.72,4.86,0,1.71,.69,.78);logbook(.72,4.8,.78);
+  table(.72,4.86,0,1.71,.69,.78);logbook(.72,4.8,.78,[m.suppliesFirst,m.suppliesSecond]);
   table(.63,4.09,0,.47,.48,.45);box(oak,.63,3.87,.71,.47,.05,.59);
   for(const x of [-3.63,-1.23,1.23,3.63]){
     for(const z of [0,upstairs])for(const side of [-1,1]){
@@ -138,18 +176,18 @@ export function decorate(T,group,{box,drum,rod,cushion},m,tx,ty){
   box(brick,-2.13,.702,.36,.77,.033,.67);
   for(let i=0;i<5;i++)rod(iron,[-2.49+i*.17,.74,.04],[-2.49+i*.17,.74,.48],.017);
   // Turned bedposts, quilt, bedside cabinet and brass pulls.
-  const z=upstairs;
+  const z=upstairs, bedShift=.45;
   box(runner,-2.05,2.63,z+.016,4.05,3.73,.021);
-  table(-2.56,3.85,z,1.83,2.28,.38);
-  cushion(cotton,-2.56,3.82,z+.51,1.79,2.23,.29);
-  cushion(blue,-2.56,3.53,z+.645,1.82,1.64,.15);
-  box(runner,-2.56,3.4,z+.727,1.67,1.12,.02);
-  box(oak,-2.56,5.04,z+.78,1.88,.098,.87);
+  table(-2.56,3.85+bedShift,z,1.83,2.28,.38);
+  cushion(cotton,-2.56,3.82+bedShift,z+.51,1.79,2.23,.29);
+  cushion(blue,-2.56,3.53+bedShift,z+.645,1.82,1.64,.15);
+  box(runner,-2.56,3.4+bedShift,z+.727,1.67,1.12,.02);
+  box(oak,-2.56,5.04+bedShift,z+.78,1.88,.098,.87);
   for(const a of [-1,1]){
-    cushion(cotton,-2.56+a*.438,4.65,z+.784,.81,.504,.22,.24);
+    cushion(cotton,-2.56+a*.438,4.65+bedShift,z+.784,.81,.504,.22,.24);
     for(const b of [2.71,5.04]){
-      drum(oak,-2.56+a*.914,b,z+.72,.055,.068,1.44);
-      drum(brass,-2.56+a*.914,b,z+1.48,.085,.042,.101);
+      drum(oak,-2.56+a*.914,b+bedShift,z+.72,.055,.068,1.44);
+      drum(brass,-2.56+a*.914,b+bedShift,z+1.48,.085,.042,.101);
     }
   }
   box(planks,-1.02,4.65,z+.359,.82,.65,.718);
@@ -160,7 +198,7 @@ export function decorate(T,group,{box,drum,rod,cushion},m,tx,ty){
   lamp(-1.02,4.65,z+.72);frame(-2.44,5.26,z+1.85,1.09);
   // Brass fittings and a reading light in the base of the tower.
   table(tx,ty-1.76,0,1.29,.53,.756);
-  lamp(tx-.42,ty-1.76,.76);logbook(tx+.12,ty-1.76,.76);
+  lamp(tx-.42,ty-1.76,.76);logbook(tx+.12,ty-1.76,.76,[m.watchFirst,m.watchSecond]);
   for(const h of [3.2,6.7,9.63]){
     const light=new T.PointLight(0xffca86,3.1,4.7,1.7);
     light.position.set(tx-.68,ty,h);group.add(light);

@@ -210,8 +210,21 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   context.configure({device, format, alphaMode: 'premultiplied'});
   signal?.addEventListener('abort', () => device.destroy(), {once: true});
   const module = device.createShaderModule({code: await response.text() + raster});
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
+  const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const frameLayout = device.createBindGroupLayout({entries: [
+    {binding: 0, visibility, buffer: {type: 'uniform'}},
+    {binding: 1, visibility, buffer: {type: 'read-only-storage'}},
+  ]});
+  const fragmentVisibility = GPUShaderStage.FRAGMENT;
+  const textureLayout = device.createBindGroupLayout({entries: [
+    {binding: 0, visibility: fragmentVisibility, texture: {}},
+    {binding: 1, visibility: fragmentVisibility, sampler: {}},
+    {binding: 2, visibility: fragmentVisibility, texture: {}},
+    {binding: 3, visibility: fragmentVisibility, texture: {}},
+  ]});
+  const layout = device.createPipelineLayout({bindGroupLayouts: [frameLayout, textureLayout]});
+  const makePipeline = depthWriteEnabled => device.createRenderPipelineAsync({
+    layout,
     vertex: {module, entryPoint: 'vertex', buffers: [{arrayStride: 44, attributes: [
       {shaderLocation: 0, offset: 0, format: 'float32x3'},
       {shaderLocation: 1, offset: 12, format: 'float32x3'},
@@ -223,8 +236,9 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
     }}]},
     primitive: {topology: 'triangle-list'},
-    depthStencil: {format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less'},
+    depthStencil: {format: 'depth24plus', depthWriteEnabled, depthCompare: 'less'},
   });
+  const [pipeline, transparentPipeline] = await Promise.all([makePipeline(true), makePipeline(false)]);
   const environment = ocean ? await import('./modelica-environment.mjs').then(async ({createModelicaEnvironment}) =>
     createModelicaEnvironment(device, format, await oceanResponse.text())) : undefined;
   const projection = new Matrix4(), normal = new Matrix3(), frame = new Float32Array(48);
@@ -236,7 +250,8 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   const background = {r: .62, g: .76, b: .9};
   const frameBuffer = upload(device, frame, GPUBufferUsage.UNIFORM);
   const meshBuffers = modelicaMeshBuffers(device), materialBindings = new WeakMap();
-  const draws = [], instanceTint = new Color(), instanceMatrix = new Matrix4(), instanceWorld = new Matrix4();
+  const draws = [], transparent = [];
+  const instanceTint = new Color(), instanceMatrix = new Matrix4(), instanceWorld = new Matrix4();
   let instanceCount = 0;
   const instanceRows = new WeakMap();
   const whiteTint = new Color();
@@ -269,7 +284,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     const ink = colorTexture(print?.map);
     let cached = materialBindings.get(material);
     if (cached?.color === color && cached.relief === relief && cached.ink === ink) return cached.bind;
-    const bind = device.createBindGroup({layout: pipeline.getBindGroupLayout(1), entries: [
+    const bind = device.createBindGroup({layout: textureLayout, entries: [
       {binding: 0, resource: color},
       {binding: 1, resource: sampler},
       {binding: 2, resource: relief},
@@ -285,7 +300,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     data = new Float32Array(capacity * objectFloats);
     objectBuffer?.destroy();
     objectBuffer = device.createBuffer({size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
-    frameBindings = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
+    frameBindings = device.createBindGroup({layout: frameLayout, entries: [
       {binding: 0, resource: {buffer: frameBuffer}},
       {binding: 1, resource: {buffer: objectBuffer}},
     ]});
@@ -301,7 +316,12 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       const bind = textureBindings(material);
       const instances = object.isInstancedMesh ? object.count : 1;
       if (!instances) return;
-      draws.push({buffers, object, material, start, count, instances, first: instanceCount, bind});
+      const draw = {buffers, object, material, start, count, instances, first: instanceCount, bind};
+      if (material.transparent) {
+        if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+        draw.depth = position.copy(geometry.boundingSphere.center).applyMatrix4(object.matrixWorld).applyMatrix4(view).z;
+        transparent.push(draw);
+      } else draws.push(draw);
       instanceCount += instances;
     };
     if (Array.isArray(material)) {
@@ -344,10 +364,12 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     data.set(cached.rows, at);
   }
 
+  const view = new Matrix4();
   function render(scene, camera, {tide, sun, waves, bed, eyeHeight = 0, waveTime = 0, lights = []} = {}) {
     if (!depth) setSize(canvas.clientWidth, canvas.clientHeight);
     camera.updateMatrixWorld();
-    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(frame);
+    view.copy(camera.matrixWorldInverse);
+    projection.multiplyMatrices(camera.projectionMatrix, view).toArray(frame);
     frustum.setFromProjectionMatrix(projection);
     environment?.update(projection, camera, {tide, sun, waves, bed, eyeHeight, waveTime});
     scene.background?.getRGB?.(background, SRGBColorSpace);
@@ -366,11 +388,13 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     }
     device.queue.writeBuffer(frameBuffer, 0, frame);
     draws.length = 0;
+    transparent.length = 0;
     instanceCount = 0;
     scene.updateWorldMatrix(true, true);
     scene.traverseVisible(object => { if (camera.layers.test(object.layers)) collectMesh(object); });
     reserveObjects(instanceCount);
     for (const draw of draws) packDraw(draw);
+    for (const draw of transparent) packDraw(draw);
     if (instanceCount) device.queue.writeBuffer(objectBuffer, 0, data, 0, instanceCount * objectFloats);
 
     const commands = device.createCommandEncoder();
@@ -380,9 +404,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       depthStencilAttachment: {view: depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard'},
     });
     environment?.draw(pass);
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, frameBindings);
-    draws.forEach(({buffers, start, count, bind, instances, first}) => {
+    function submitDraw({buffers, start, count, bind, instances, first}) {
       pass.setVertexBuffer(0, buffers.vertex);
       pass.setBindGroup(1, bind);
       if (buffers.index) {
@@ -391,7 +413,21 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
       } else {
         pass.draw(count, instances, start, first);
       }
-    });
+    }
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, frameBindings);
+    draws.forEach(submitDraw);
+    if (transparent.length) {
+      transparent.sort((a, b) => a.object.renderOrder - b.object.renderOrder || a.depth - b.depth);
+      let depthWrite = true;
+      for (const draw of transparent) {
+        if (depthWrite !== draw.material.depthWrite) {
+          depthWrite = draw.material.depthWrite;
+          pass.setPipeline(depthWrite ? pipeline : transparentPipeline);
+        }
+        submitDraw(draw);
+      }
+    }
     pass.end();
     device.queue.submit([commands.finish()]);
   }

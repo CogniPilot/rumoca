@@ -1,4 +1,4 @@
-import {roomBounds,houseSlabs,stairs,upstairs,gallery} from './station-layout.mjs';
+import {roomBounds,houseSlabs,stairs,upstairs,gallery,attic,atticSlabs,atticStairs,mainRoofSections} from './station-layout.mjs';
 import {rampSolids} from './island-boardwalk.mjs';
 // Modified by Rumoca for footbridge joints and guard contacts.
 export const islandObstacleSlots=6;
@@ -296,8 +296,12 @@ function stationSolids(station){
   }
   for(const [a,b,c,d] of houseSlabs(north-back))slab(cx+a,cx+b,back+c,back+d,upstairs,upstairs,.18);
   slab(cx+stairs.x-stairs.half,cx+stairs.x+stairs.half,back+stairs.start,back+stairs.end,0,upstairs,.17);
-  slab(west-.38,east+.38,back-.4,ridge,5.43,7.7,2.24);
-  slab(west-.38,east+.38,ridge,north+.4,7.7,5.43,2.24);
+  for(const [a,b,c,d] of atticSlabs(north-back))slab(cx+a,cx+b,back+c,back+d,attic,attic,.16);
+  const {half,start,end}=atticStairs;
+  rows.push([cx+start,ridge-half,deck+upstairs,cx+end,ridge-half,deck+attic,
+    cx+start,ridge+half,deck+upstairs,cx+end,ridge+half,deck+attic,.17]);
+  const roofHeight=y=>7.55+.075*Math.hypot(1,.7)-.7*Math.abs(y+back-ridge);
+  for(const [a,b,c,d] of mainRoofSections(north-back))slab(cx+a,cx+b,back+c,back+d,roofHeight(c),roofHeight(d),.18);
   slab(west-.38,east+.38,back-2.04,back,2.77,3.21,.18);
   slab(cx-1,cx+1,back-.25,ridge,7.26,7.99,1.65);
   for(const dx of [-3.84,3.84])slab(cx+dx-.36,cx+dx+.36,ridge,ridge+.73,9,9,2.1);

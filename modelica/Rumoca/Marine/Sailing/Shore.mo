@@ -5,6 +5,8 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
   constant Real islandCenter[2]={60,56} "ENU origin of the island survey";
   constant Real surveyHalfWidth=78,surveyHalfHeight=70 "Island survey extents, metres";
   constant Real stepEast=2,stepNorth=2;
+  constant Real keeperGradeBounds[4]={34,44,38,42} "ENU bounds of the graded ground at the keeper's quarters";
+  constant Real keeperGradeHeight=3.77 "Grade below the porch planks, metres above datum";
   // BEGIN BAKED
   constant Real rocks[46,13]=[36.918666,50.4818769,0.0546509,1.2236195,0.5208195,0.5762196,0.254188,-0.7568849,0.2067527,1.0821336,0.5268973,-0.6976057,0.5018164;
 17.6,25.6,-1.91,0.9749977,-0.8651595,-0.3129427,0.6632102,-0.1142153,-1.5065115,-0.8598575,0.6597468,-0.4264007,0.65944;
@@ -496,7 +498,7 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
   function terrain "Southwest headland and northeast bank, flattening into the harbor"
     input Real x,y;
     output Real z;
-  protected Real u,v,dune,r,head,bank,coast,d,beach;
+  protected Real u,v,dune,r,head,bank,coast,d,beach,east,north,gradeWeight;
   algorithm
     u:=x+24;v:=y+16;
     dune:=3.6-4.2*((u/17)^2+(v/11)^2)+.34*sin(u*.64)*cos(v*.55)+.37*cos(.34*u-.51*v);
@@ -510,6 +512,11 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     if y<0 then
       z:=max(z,harborRidges(x,y));
     end if;
+    east:=x+islandCenter[1];
+    north:=y+islandCenter[2];
+    gradeWeight:=1-smoothStep(max({keeperGradeBounds[1]-east,east-keeperGradeBounds[2],
+      keeperGradeBounds[3]-north,north-keeperGradeBounds[4]})/2);
+    z:=z-gradeWeight*max(0,z-keeperGradeHeight);
   end terrain;
 
   function seabed "Upper surface of the island sand mesh or the harbor bed"
