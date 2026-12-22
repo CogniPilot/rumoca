@@ -7,7 +7,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validWalkingSupport} from './viewer/agibot-contact.mjs';
-import {cityPage, published, withVersion} from './site.mjs';
+import {cityPage, oceanRuntimeWorker, published, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
   'modelica-shader': modelicaShader, 'modelica-ocean-shader': modelicaOceanShader, 'bevy-hud': bevyHudPath}} = parseArgs({
@@ -163,6 +163,11 @@ const server = createServer(async (request, response) => {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
       const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}${gui}${shaderFile && oceanShaderFile ? ' data-modelica-ocean="true"' : ''}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
+    }
+    const relative = path.slice('/sim/'.length);
+    if (path.startsWith('/sim/') && oceanRuntimeWorker(relative)) {
+      const worker = withVersion(relative, await readFile(asset.file, 'utf8'), version);
+      return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : worker);
     }
     response.writeHead(200, {...headers, 'Content-Length': asset.size});
     if (request.method === 'HEAD') response.end();

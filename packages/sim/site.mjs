@@ -107,14 +107,22 @@ export async function cityPage(viewer) {
 // page, the board's, every world's, the two FMI loader modules, and each generated runtime's
 // worker, which imports modules of the page. A browser then never mixes
 // modules of two deployments, however long it caches a file.
-const runtimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
+export const oceanRuntimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
 export const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
-  || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || runtimeWorker(path);
+  || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || oceanRuntimeWorker(path);
 
 export function withVersion(path, text, version) {
   // A runtime's worker: only the page's modules it imports. The files beside it are named by their digests
   // or loaded by its own unversioned siblings, and a module must have one address.
-  if (runtimeWorker(path)) return text.replace(/(['"])(\.\.\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
+  if (oceanRuntimeWorker(path)) {
+    // The pinned worker predates the Modelica ECS World component.
+    const indexLoad = 'const index=await (await fetch(new URL(file,base))).json();';
+    const adapted = replaceOnce(text, indexLoad,
+      'const index=withWorldComponentObservations(await (await fetch(new URL(file,base))).json());',
+      'Ocean worker FMI index load');
+    return ("import {withWorldComponentObservations} from '../ocean-world-observations.mjs';\n" + adapted)
+      .replace(/(['"])(\.\.\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
+  }
   return path.endsWith('.html')
     ? text.replace(/(<script\b[^>]*\bsrc=")([^"?]+\.m?js)(?:\?[^"]*)?"/g, '$1$2?v=' + version + '"')
       .replace(/(<link\b[^>]*\bhref=")([^"?:]+\.css)(?:\?[^"]*)?"/g, '$1$2?v=' + version + '"')
