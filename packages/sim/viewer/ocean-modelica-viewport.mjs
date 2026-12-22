@@ -40,7 +40,9 @@ export function oceanModelicaViewport(base, select, url, signal) {
   }).catch(fallback);
   signal.addEventListener('abort', () => canvas.remove(), {once: true});
 
+  const diagnosticRenderer = {render(scene, camera) { renderer.renderDiagnostics(scene, camera); }};
   return {
+    get diagnosticRenderer() { return renderer && !canvas.hidden ? diagnosticRenderer : null; },
     get standalone() { return standalone && Boolean(renderer); },
     draw(scene, camera, visible, aboveWater, tide, sun, waveTime, ...roots) {
       if (!renderer) return;

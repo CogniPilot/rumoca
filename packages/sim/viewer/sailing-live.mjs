@@ -270,7 +270,7 @@ async function run(saved=readReset(),carried){
     url=vehicleLink(url,choice.vehicle);
     for(const key of ['room','join','fleet','fleetName','menu','spawn'])url.searchParams.delete(key);
     entryPoint=fixedSpawnPoints(choice.vehicle).find(p=>p.id===choice.spawnPoint);
-    if(entryPoint?.sub||entryPoint?.surface||entryPoint?.diver||entryPoint?.drone)url.searchParams.set('spawn',entryPoint.id);
+    if(entryPoint?.sub||entryPoint?.surface||entryPoint?.diver||entryPoint?.drone||entryPoint?.agibot)url.searchParams.set('spawn',entryPoint.id);
     if(choice.room){
       joinRoomLink(url,choice.room,choice.fleet);
       namedRoom=choice.named;
@@ -702,7 +702,7 @@ async function run(saved=readReset(),carried){
   shorePad.position.set(islandPad.x,islandPad.y,islandTop);
   drawLifeguardStand(T,shorePad,islandPad,harborBed);
   shorePad.traverse(showInLowWaterCapture);
-  let boardwalkMesh,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
+  let boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
   cleanup(()=>islandDress?.dispose());
   const boardwalk=boardwalkAsset.then(({shell,layout,guards,surface})=>{
     if(!signal.aborted){
@@ -719,6 +719,7 @@ async function run(saved=readReset(),carried){
         if(node.isMesh){node.geometry.dispose();node.material.dispose();}
       }));
       boardwalkMesh=shell;
+      boardwalkContacts={surface,guards};
       island.userData.chartTerrain.boardwalk={centerline:surface.centerline,
         width:2*layout.halfWidth,spur:layout.helipadSpurBounds,paths:layout.beachRamp.patches};
       shell.traverse(showInLowWaterCapture);scene.add(shell);
@@ -925,10 +926,15 @@ async function run(saved=readReset(),carried){
     status.textContent='Loading the AgiBot preview';
     const surface=agibotWalking?boardwalkAsset.then(({surface})=>surface):openMicroduckWalk();
     void Promise.all([import('./agibot-preview.mjs'),surface,boardwalkAsset]).then(async ([{openAgibotPreview},walk,{guards}])=>{
-      const [x,y]=agibotWalking?walk.centerline[0]:[islandWalk.x+.7,islandWalk.y+.25];
+      const [startX,startY]=walk.centerline[0];
       const [nextX,nextY]=walk.centerline[1];
+      const ramp=agibotWalking&&url.searchParams.get('spawn')==='island-ramp'&&
+        walk.ramp?.patches.find(p=>p.alongX&&!p.step&&p.sw>p.se);
+      const [x,y]=ramp?[ramp.x0+.4,(ramp.y0+ramp.y1)/2]:
+        agibotWalking?[startX,startY]:[islandWalk.x+.7,islandWalk.y+.25];
+      const heading=ramp||!agibotWalking?0:Math.atan2(nextY-startY,nextX-startX);
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
-        guards,windAt:windAtPedestrian,heading:agibotWalking?Math.atan2(nextY-y,nextX-x):0,
+        guards,windAt:windAtPedestrian,heading,
         heightAt:(east,north,up,slope)=>{
           const deck=walk.heightAt(east,north,slope);
           return deck!==null&&up>=deck-.2?deck:harborBed.surfaceHeight(east,north,slope);
@@ -1996,12 +2002,12 @@ async function run(saved=readReset(),carried){
     committeeWire=[...hullWires(vertices,faces),...compoundHullWires(fittings,fittingFaces)];
   }
   let poweredHullWire,drawMicroduckCollisions;
-  function drawCollisions(){
+  function drawCollisions(diagnosticRenderer){
     for(const duck of localDucks.values()){
       const collision=duck?.subject.userData.microduckCollision;
       if(collision){
         drawMicroduckCollisions??=microduckCollisionOverlay(T);
-        drawMicroduckCollisions(renderer,camera,collision);
+        drawMicroduckCollisions(diagnosticRenderer,camera,collision);
       }
     }
     if(!collisionPainter){
@@ -2013,11 +2019,24 @@ async function run(saved=readReset(),carried){
     for(const rig of scene.userData.multibodyCollisionRigs??[]){
       if(!rig.visible)continue;
       rig.updateWorldMatrix(true,true);
-      for(const {frame,center,radius} of rig.userData.multibodySpheres)
+      const {walkingHullCount,multibodyHulls,multibodySpheres}=rig.userData;
+      if(multibodyHulls&&walkingHullCount===multibodyHulls.length){
+        for(const {frame,vertices,radius} of multibodyHulls){
+          if(vertices.length===3)collisionPainter.sphere(frame,vertices,radius,'#69e2bb');
+          else if(vertices.length===6)collisionPainter.rigCapsules(frame,[...vertices,radius]);
+          else collisionPainter.points(frame,vertices,'#69e2bb');
+        }
+      }else for(const {frame,center,radius} of multibodySpheres??[]){
         collisionPainter.sphere(frame,center,radius,'#69e2bb');
+      }
     }
     if(!boardwalkCollisionDrawn){
-      if(flightShoreGeometry){
+      if(agibotWalking&&boardwalkContacts){
+        const {surface,guards}=boardwalkContacts;
+        collisionPainter.staticLines(null,surface.wire,'#a4e5ff');
+        collisionPainter.staticIslandObstacles({boxes:[...guards.boards,...guards.posts],caps:guards.ropes});
+        boardwalkCollisionDrawn=true;
+      }else if(flightShoreGeometry){
         collisionPainter.staticLines(null,islandSolidWire(flightShoreGeometry.islandStructures),'#a4e5ff');
         collisionPainter.staticIslandObstacles({boxes:[],caps:flightShoreGeometry.islandTrunks});
         boardwalkCollisionDrawn=true;
@@ -2124,7 +2143,7 @@ async function run(saved=readReset(),carried){
       const frame=visitors.cameraSubject(animal.id);
       if(frame)drawAnimalCollision(collisionPainter,frame,animal.kind);
     }
-    collisionPainter.render(renderer,camera);
+    collisionPainter.render(diagnosticRenderer,camera);
   }
   collisionToggle.onchange=()=>{
     if(collisionToggle.checked)url.searchParams.set('collisions','1');
@@ -2132,7 +2151,7 @@ async function run(saved=readReset(),carried){
     history.replaceState(history.state,'',url);
   };
   let inertiaPainter;
-  function drawInertia(){
+  function drawInertia(diagnosticRenderer){
     inertiaPainter??=inertiaOverlay(T,group=>inspector?.selection(group));
     inertiaPainter.begin();
     if(boat?.group.visible)inertiaPainter.draw(boat.group,sailingInertia(model,cat));
@@ -2150,7 +2169,7 @@ async function run(saved=readReset(),carried){
       inertiaPainter.drawWildlife(visitors.cameraSubject(animal.id),animal.kind);
     }
     remote.npc.habitat.gulls.forEach((_,i)=>inertiaPainter.drawWildlife(visitors.cameraSubject('gull-'+(i+1)),'gull'));
-    inertiaPainter.render(renderer,camera);
+    inertiaPainter.render(diagnosticRenderer,camera);
   }
   function playImagingHit(position){
     audio.imagingHit(camera.position.distanceTo(position),camera.position.z<ocean.U.tide.value);
@@ -3025,7 +3044,7 @@ async function run(saved=readReset(),carried){
   const coneToggle=$('cameraCones');
   let cones,coneEye;
   cleanup(()=>cones?.dispose());
-  function drawCameraCones(view){
+  function drawCameraCones(view,diagnosticRenderer){
     if(animalId)return;
     cones??=cameraCones(T);
     coneEye??=new T.PerspectiveCamera(52,1);
@@ -3046,7 +3065,7 @@ async function run(saved=readReset(),carried){
     }else if(hasMastCameras&&!sub?.active&&!drone?.active){
       boat.cameraPorts.forEach((port,i)=>cones.mast('Mast lens '+(i+1),boat.group,port,i*Math.PI/2,3));
     }
-    cones.draw(renderer,camera);
+    cones.draw(diagnosticRenderer,camera);
   }
   let feedIndex=0,lastFeed=-Infinity;
   function drawCruiserFeeds(now){
@@ -4321,9 +4340,9 @@ async function run(saved=readReset(),carried){
       state.view=undefined;state.orbit=undefined;
       if(vehicle==='hobie')delete state.toggles.showCompass;
     }
-    if(point&&vehicle==='drone'){
+    if(point&&(vehicle==='drone'||vehicle==='agibot')){
       link.searchParams.delete('spawn');
-      if(point.drone)link.searchParams.set('spawn',point.id);
+      if(point.drone||point.agibot)link.searchParams.set('spawn',point.id);
     }
     restartViewer(link,state);
   }
@@ -6919,12 +6938,13 @@ async function run(saved=readReset(),carried){
         }
       }else previousSailSide=undefined;
       if(showNameplates)nameplates.draw(camera,drawOcean?nameplateEntries:[],now,innerWidth,innerHeight);
-      if(drawOcean&&coneToggle.checked)drawCameraCones(view);
+      const diagnosticRenderer=modelicaViewport?.diagnosticRenderer??renderer;
+      if(drawOcean&&coneToggle.checked)drawCameraCones(view,diagnosticRenderer);
       if(drawOcean&&collisionToggle.checked){
-        drawCollisions();
+        drawCollisions(diagnosticRenderer);
         probe?.mark('collision shapes');
       }
-      if(drawOcean&&inertiaToggle.checked)drawInertia();
+      if(drawOcean&&inertiaToggle.checked)drawInertia(diagnosticRenderer);
       if(drawOcean&&physicsEnabled){
         const inspected=(agibotWalking?agibotPreview?.group:subject)??(sub?.active?sub.mesh:drone?.active?drone.group:
           animalId?visitors.cameraSubject(animalId):poweredHull?.group??boat?.group);

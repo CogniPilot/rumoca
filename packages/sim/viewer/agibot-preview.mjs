@@ -1,3 +1,4 @@
+import {walkingContactCenters} from './agibot-contact.mjs';
 import {guardSampler} from './island-obstacles.mjs';
 import {addMultibodyToScene, attachLinkVisual, createMultibodyRig, drawEnuLinkPoses} from './multibody-visuals.mjs';
 import {validateScene, validateTrace} from './render-contract.mjs';
@@ -45,18 +46,19 @@ export function supportPlanes(site, heading, heightAt, guards) {
   const c = Math.cos(heading), s = Math.sin(heading);
   const slope = [0, 0], planes = [];
   return (centers, positions, bodyCenters) => {
-    const count = 27 + bodyCenters.length / 3;
+    const pelvis = centers.length / 3;
+    const count = pelvis + 1 + bodyCenters.length / 3;
     for (let index = 0; index < count; index++) {
-      const point = index < 26 ? centers : index === 26 ? positions : bodyCenters;
-      const k = index < 26 ? 3 * index : 3 * Math.max(0, index - 27);
+      const point = index < pelvis ? centers : index === pelvis ? positions : bodyCenters;
+      const k = index < pelvis ? 3 * index : 3 * Math.max(0, index - pelvis - 1);
       const x = point[k], y = point[k + 1], z = point[k + 2];
       const east = site[0] + c*x - s*y, north = site[1] + s*x + c*y;
       const surface = heightAt(east, north, site[2] + z, slope) - site[2];
       const length = Math.hypot(slope[0], slope[1], 1);
       const groundGap = (z - surface) / length;
-      // Sample 26 measures pelvis height for the fall detector. It must
+      // The pelvis plane measures height for the fall detector. It must
       // always reference the ground, even when a hand touches a rope.
-      const railGap = index === 26 ? undefined : sampleGuard?.(east, north, site[2] + z, groundGap, normal);
+      const railGap = index === pelvis ? undefined : sampleGuard?.(east, north, site[2] + z, groundGap, normal);
       if (railGap === undefined) {
         normal[0] = -slope[0] / length;
         normal[1] = -slope[1] / length;
@@ -73,7 +75,7 @@ export function supportPlanes(site, heading, heightAt, guards) {
   };
 }
 
-function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion, sampleWind) {
+function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion, sampleWind, collisionRig) {
   let command = 'reset';
   let support, wind;
   let simulationTime, paused = false;
@@ -104,15 +106,16 @@ function startWalking(THREE, bodies, signal, report, sampleSupport, servoMotion,
         return;
       }
       if (!response.ok) throw new Error(await response.text());
-      const {positions, rotations, motion, fallen, soleCenters, bodyContactCenters, time} = await response.json();
+      const snapshot = await response.json();
+      const {positions, rotations, motion, fallen, time} = snapshot;
       if (positions?.length !== bodies.length * 3 || rotations?.length !== bodies.length * 9 ||
           !positions.every(Number.isFinite) || !rotations.every(Number.isFinite)) {
         throw new Error('Invalid AgiBot pose from the walking runtime');
       }
-      if (soleCenters?.length === 26 * 3 && soleCenters.every(Number.isFinite)) {
-        const bodyCenters = Array.isArray(bodyContactCenters) && bodyContactCenters.length <= 37 * 3 &&
-          bodyContactCenters.length % 3 === 0 && bodyContactCenters.every(Number.isFinite) ? bodyContactCenters : [];
-        support = sampleSupport(soleCenters, positions, bodyCenters);
+      const contacts = walkingContactCenters(snapshot);
+      if (contacts) {
+        support = sampleSupport(contacts.primary, positions, contacts.secondary);
+        collisionRig.userData.walkingHullCount = contacts.hulls ? contacts.primary.length / 3 : 0;
         wind = sampleWind?.(positions[0], positions[1]);
       }
       for (let index = 0; index < bodies.length; index++) {
@@ -213,7 +216,7 @@ export async function openAgibotPreview(THREE, scene, site, signal, {wristCamera
     });
     const servoMotion = agibotServoMotion(THREE, bodies, presentation.audio);
     const controller = startWalking(THREE, bodies, signal, report, supportPlanes(site, heading, heightAt, guards), servoMotion,
-      windAt && walkingWind(site, heading, windAt));
+      windAt && walkingWind(site, heading, windAt), group);
     return {...controller, ...components, group, eye, audio: servoMotion.audio,
       source: 'Starting AgiBot SONIC walking policy', root: bodies[0]};
   }

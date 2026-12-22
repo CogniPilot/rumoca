@@ -22,7 +22,7 @@ export function validateScene(scene) {
     }
   }
   if (scene.physics !== undefined) {
-    const {links, spheres} = scene.physics ?? {};
+    const {links, spheres, colliders} = scene.physics ?? {};
     if (!Array.isArray(links) || links.length !== bodyNames.length || links.some((link, i) =>
       !Number.isInteger(link?.parent) || link.parent < 0 || link.parent > i || !finiteVector(link.center, 3) ||
       (link.joint !== null && (!link.parent || typeof link.joint?.name !== 'string' ||
@@ -33,6 +33,12 @@ export function validateScene(scene) {
       shape.body < 1 || shape.body > bodyNames.length || !finiteVector(shape.center, 3) ||
       !Number.isFinite(shape.radius) || shape.radius <= 0)) {
       throw new Error('Invalid render scene collision spheres');
+    }
+    if (colliders !== undefined && (!Array.isArray(colliders) || colliders.some(shape =>
+      !Number.isInteger(shape?.body) || shape.body < 1 || shape.body > bodyNames.length ||
+      !Number.isFinite(shape.radius) || shape.radius < 0 || !Array.isArray(shape.points) ||
+      !shape.points.length || shape.points.some(point => !finiteVector(point, 3))))) {
+      throw new Error('Invalid render scene collision hulls');
     }
   }
   return scene;

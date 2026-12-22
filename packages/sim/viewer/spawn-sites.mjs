@@ -11,7 +11,9 @@ export const islandPad={x:36,y:34,...landingPadSize,roof:{width:1.85,length:1.45
 export const islandWalk={id:'island-walk',label:'Island boardwalk',x:36,y:36.9};
 
 export function fixedSpawnPoints(vehicle){
-  if(vehicle==='microduck'||vehicle==='agibot')return [islandWalk];
+  if(vehicle==='microduck')return [islandWalk];
+  if(vehicle==='agibot')return [{...islandWalk,agibot:true},
+    {id:'island-ramp',label:'Island boardwalk ramp',agibot:true,x:40,y:35.5}];
   if(vehicle==='drone'){
     const offset=startGate.lineLength/2;
     return [{id:'default',label:'Harbor hover'},

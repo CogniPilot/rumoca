@@ -1,6 +1,7 @@
 // Three.js supplies asset objects and transforms. WebGPU owns the draw and
 // Rumoca's generated Modelica function evaluates each shaded sample.
 import {Color, Frustum, Matrix3, Matrix4, SRGBColorSpace} from './vendor/three.module.mjs';
+import {modelicaDiagnostics} from './modelica-diagnostics.mjs';
 import {modelicaColorTextures} from './modelica-textures.mjs';
 
 const raster = `
@@ -165,7 +166,7 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
   const sampler = device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     maxAnisotropy: 8, addressModeU: 'repeat', addressModeV: 'repeat'});
   const white = textureBindings();
-  let depth, depthView, ratio = Math.min(devicePixelRatio, 1.5);
+  let depth, depthView, target, diagnostics, ratio = Math.min(devicePixelRatio, 1.5);
 
   function resizePixels(width, height) {
     if (depth && width === canvas.width && height === canvas.height) return;
@@ -275,8 +276,9 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     if (instanceCount) device.queue.writeBuffer(objectBuffer, 0, data, 0, instanceCount * objectFloats);
 
     const commands = device.createCommandEncoder();
+    target = context.getCurrentTexture().createView();
     const pass = commands.beginRenderPass({
-      colorAttachments: [{view: context.getCurrentTexture().createView(), clearValue: overlay ? {r: 0, g: 0, b: 0, a: 0} : {...background, a: 1}, loadOp: 'clear', storeOp: 'store'}],
+      colorAttachments: [{view: target, clearValue: overlay ? {r: 0, g: 0, b: 0, a: 0} : {...background, a: 1}, loadOp: 'clear', storeOp: 'store'}],
       depthStencilAttachment: {view: depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard'},
     });
     environment?.draw?.(pass);
@@ -301,5 +303,11 @@ export async function createModelicaRaster(canvas, {overlay = false, up = [0, 1,
     renderMeshes([scene], camera);
   }
 
-  return {render, renderMeshes, setSize, resizePixels, lost: device.lost, setPixelRatio(value) { ratio = value; }};
+  function renderDiagnostics(scene, camera) {
+    if (!target) return;
+    diagnostics ??= modelicaDiagnostics(device, format);
+    diagnostics(target, scene, camera);
+  }
+
+  return {render, renderMeshes, renderDiagnostics, setSize, resizePixels, lost: device.lost, setPixelRatio(value) { ratio = value; }};
 }

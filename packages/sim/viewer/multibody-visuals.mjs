@@ -16,13 +16,15 @@ export function createMultibodyRig(THREE, name, bodyNames, physics) {
     });
     group.userData.physicsJointLength = .07;
     group.userData.multibodySpheres = physics.spheres.map(({body, center, radius}) => ({frame: bodies[body - 1], center, radius}));
+    group.userData.multibodyHulls = physics.colliders?.map(({body, points, radius}) =>
+      ({frame: bodies[body - 1], vertices: points.flat(), radius}));
   }
   return {group, bodies};
 }
 
 export function addMultibodyToScene(scene, group) {
   scene.add(group);
-  if (!group.userData.multibodySpheres?.length) return;
+  if (!group.userData.multibodySpheres?.length && !group.userData.multibodyHulls?.length) return;
   const rigs = scene.userData.multibodyCollisionRigs ??= new Set();
   rigs.add(group);
   group.addEventListener('removed', () => rigs.delete(group));

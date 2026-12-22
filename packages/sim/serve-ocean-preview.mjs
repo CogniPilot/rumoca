@@ -6,6 +6,7 @@ import {extname, join, resolve, sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {validWalkingSupport} from './viewer/agibot-contact.mjs';
 import {cityPage, published, withVersion} from './site.mjs';
 
 const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
@@ -114,8 +115,7 @@ async function walkAgibot(request, response, command) {
   if (length) {
     try { support = JSON.parse(Buffer.concat(chunks).toString()); }
     catch { return response.writeHead(400).end('Invalid AgiBot contact sample'); }
-    if (!Array.isArray(support) || support.length < 27 * 4 || support.length > 64 * 4 ||
-        support.length % 4 !== 0 || !support.every(Number.isFinite)) {
+    if (!validWalkingSupport(support)) {
       return response.writeHead(400).end('Invalid AgiBot contact sample');
     }
   }
