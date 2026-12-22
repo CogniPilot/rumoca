@@ -46,14 +46,16 @@ struct OrbitCamera {
 
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if let [mode, world, preview, presentation, executable] = args.as_slice()
+    if let [mode, world, preview, presentation, executable, flags @ ..] = args.as_slice()
         && mode == "--city"
+        && (flags.is_empty() || flags == ["--timings"])
     {
         return city::launch(
             Path::new(world),
             Path::new(preview),
             Path::new(presentation),
             Path::new(executable),
+            !flags.is_empty(),
         );
     }
     let (path, input) = match args.as_slice() {
@@ -61,7 +63,7 @@ fn main() -> Result<()> {
         [path, input, speed] => (path, Some((input.clone(), speed.parse::<f64>()?))),
         _ => {
             return Err(io::Error::other(
-                "Usage: rumoca-bevy-desktop WORLD.fmu [REAL_INPUT SPEED]\n       rumoca-bevy-desktop --city WORLD_VISUALS AGIBOT_PREVIEW PRESENTATION_JSON WALK_RUNNER",
+                "Usage: rumoca-bevy-desktop WORLD.fmu [REAL_INPUT SPEED]\n       rumoca-bevy-desktop --city WORLD_VISUALS AGIBOT_PREVIEW PRESENTATION_JSON WALK_RUNNER [--timings]",
             )
             .into());
         }

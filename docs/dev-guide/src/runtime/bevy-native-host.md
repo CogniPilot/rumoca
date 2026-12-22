@@ -92,8 +92,8 @@ W/S select forward or backward walking, A/D turn, V cycles orbit and FPV,
 R respawns, and Space pauses. Drag to orbit and scroll to zoom.
 
 The window title shows display updates per second and simulated seconds per
-wall-clock second. Set `RUMOCA_BEVY_TIMINGS=1` to log average terrain sampling,
-runner round-trip, and pose application times. The simulation worker publishes
+wall-clock second. Pass `--timings` after the runner to log average terrain
+sampling, runner round-trip, and pose application times. The simulation worker publishes
 20 ms frames on its own clock. The renderer reads the latest frame for display.
 Use the existing CUDA preview configuration with
 `RUMOCA_AGIBOT_SUBSTEPS=4` for 5 ms physics steps.
