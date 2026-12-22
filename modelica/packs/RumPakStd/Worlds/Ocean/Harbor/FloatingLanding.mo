@@ -4,8 +4,10 @@ model FloatingLanding "Pile-guided landing with one heave degree of freedom"
   parameter Real freeboard=.54,frequency=4.6,damping=.72;
   parameter Real low=-1.35,high=3.32 "Bottom and guide stops [m]";
   output Real deck(start=.84,fixed=true),speed(start=0,fixed=true);
-  output Real boxes[18,7]=jetty(deck);
+  output Real boxes[18,7]=jetty(deck,piles);
   output Real panels[2,13] "Pontoon and gangway for convex contact";
+protected
+  final parameter Real piles[8,7]=jettyPiles();
 equation
   der(deck)=speed;
   // Linear hydrostatic stiffness / effective mass, including added water
