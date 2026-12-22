@@ -215,6 +215,14 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
 
   partial model Race "The Ocean world centred on the local sailboat, the race course, and the sailboat's hull-water coupling"
     parameter Boolean hobie=true "Choose the hull configuration at translation";
+    parameter Rumoca.Marine.Sailing.Fidelity fidelity=Rumoca.Marine.Sailing.Fidelity.Detailed
+      "Default for the rig fidelity switches";
+    parameter Boolean rigidStays=fidelity==Rumoca.Marine.Sailing.Fidelity.Simplified
+      "Use straight fixed stays and omit wire loads and halyard adjustment";
+    parameter Boolean fixedSheets=fidelity==Rumoca.Marine.Sailing.Fidelity.Simplified
+      "Use commanded sail angles and omit elastic sheet and traveler dynamics";
+    parameter Boolean rigidMast=fidelity==Rumoca.Marine.Sailing.Fidelity.Simplified
+      "Omit mast bending while retaining rotation at the step";
     parameter Real prevailingBearing=atan2(4,10);
     input Real seaClockOffset(start=0) "Shared incident sea time minus vehicle simulation time [s]";
     input Real omitWake(start=0);
@@ -247,7 +255,8 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     input Real animalJoints[10,4]=zeros(10,4);
     input Real animalTraffic[10,9](each start=0);
     input Real animals[2,6](each start=0);
-    RumPakStd.Worlds.Ocean.Sailboat boat(hobie=hobie,omitWake=omitWake,finishAllowed=finishAllowed,raceMarks=raceMarks,
+    RumPakStd.Worlds.Ocean.Sailboat boat(fidelity=fidelity,rigidStays=rigidStays,fixedSheets=fixedSheets,rigidMast=rigidMast,
+      hobie=hobie,omitWake=omitWake,finishAllowed=finishAllowed,raceMarks=raceMarks,
       swimmerWater=swimmerWater,animalJoints=animalJoints,animalTraffic=animalTraffic,animals=animals,
       droneLoad=sailLandingWrench+race.racerLoad+boat.animalWrench,
       raceGoal=cat(1,{1},if boat.clearingPenalty>.5 then boat.penaltyTarget else race.pilotTarget),
