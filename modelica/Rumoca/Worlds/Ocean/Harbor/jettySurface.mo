@@ -7,7 +7,8 @@ function jettySurface "Local runup and scattering of the incident sea at the har
 protected
   constant Real boxes[18,7]=jetty();
   constant Real soffit=boxes[1,3]-boxes[1,6];
-  Real span,d2,r,dx,dy,facing,incident,response,impact,ridge,blend;
+  constant Real deck=boxes[1,3]+boxes[1,6];
+  Real span,d2,r,dx,dy,facing,incident,response,impact,ridge;
 algorithm
   height:=z;
   span:=min(max(abs(x-boxes[i,1])-boxes[i,4],abs(y-boxes[i,2])-boxes[i,5]) for i in 1:2);
@@ -27,8 +28,9 @@ algorithm
   incident:=min(.32,max(-.25,z-tide));
   response:=(1-smoothStep((r-.09)/1.01))*(.5-.48*facing);
   height:=z+response*(.38*incident+.11*abs(incident)*sin(14*r-11.7*seaTime));
-  impact:=max(0,height-soffit+.06);
-  ridge:=.17*min(.4,impact)*exp(-7*abs(span-.24));
-  blend:=smoothStep(span/.23);
-  height:=(1-blend)*min(soffit-.012,height)+blend*(height+ridge);
+  // The edge redirects incident water until the span is submerged. A
+  // flooded deck transmits the crest continuously across its full width.
+  impact:=smoothStep((height-soffit+.10)/.23)*(1-smoothStep((height-deck)/.50));
+  ridge:=.105*impact*exp(-7*abs(span-.12));
+  height:=height+ridge*smoothStep(span/.12);
 end jettySurface;

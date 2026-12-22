@@ -204,11 +204,13 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(max(abs(load))<1e-8,"No force alongside the deck");
     passed:=true;
   end checkDockLoad;
-  function checkJettySurface "Crests hit the deck from below and pile runup reverses with the wind"
+  function checkJettySurface "Crests overtop both spans and pile runup reverses with the wind"
     import Rumoca.Worlds.Ocean.Harbor.jettySurface;
     output Boolean passed;
   algorithm
-    assert(jettySurface(40,18.5,1,0,0,0)<.66 and jettySurface(40,22,1,0,0,0)<.66,"Dry decks");
+    assert(jettySurface(40,18.5,1,0,0,0)>.84 and jettySurface(40,22,1,0,0,0)>.84,"Overtopping swell");
+    assert(jettySurface(40,17.48,.74,0,0,0)>.82,"Runup against the seaward edge");
+    assert(abs(jettySurface(40,17.48,1.8,0,0,0)-1.8)<1e-8,"A submerged edge cannot trap a crest");
     assert(abs(jettySurface(40,18.5,-.2,0,0,0)+.2)<1e-8,"Trough passes under the crosshead");
     assert(jettySurface(36.68,17.75,.2,0,0,0)>jettySurface(36.68,17.75,.2,0,Modelica.Constants.pi,0)+.04,
       "Incoming wave piles up on the upstream face");
