@@ -11,6 +11,8 @@ mod nocaptures_directional;
 mod output_storage;
 #[cfg(target_os = "linux")]
 mod private_destinations;
+#[cfg(target_os = "linux")]
+mod private_unread_results;
 mod reductions;
 #[cfg(target_os = "linux")]
 mod shared_selections;
