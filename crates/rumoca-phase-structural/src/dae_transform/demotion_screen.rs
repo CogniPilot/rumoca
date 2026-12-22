@@ -33,7 +33,11 @@
 use rumoca_ir_dae as dae;
 
 use super::demotion_bounds::DemotionRowBounds;
-use super::{DirectStateConstraint, StateDefinition};
+use super::source::ReductionSource;
+use super::{
+    AttemptOutcome, DirectIdentity, DirectStateConstraint, Identity, Lane, ManifoldConstraint,
+    ReductionEvent, ReductionObserver, StateDefinition,
+};
 use crate::incidence::ReusableIncidence;
 use crate::incidence::rows::IncidenceRowsBuilder;
 
@@ -41,21 +45,15 @@ use crate::incidence::rows::IncidenceRowsBuilder;
 pub(super) struct DemotionScreen<'a> {
     base: &'a ReusableIncidence,
     bounds: &'a DemotionRowBounds,
-    residue: usize,
     /// A maximum matching of the base rows, built on the first bound.
     base_matching: std::cell::OnceCell<Vec<Option<usize>>>,
 }
 
 impl<'a> DemotionScreen<'a> {
-    pub(super) const fn new(
-        base: &'a ReusableIncidence,
-        bounds: &'a DemotionRowBounds,
-        residue: usize,
-    ) -> Self {
+    pub(super) const fn new(base: &'a ReusableIncidence, bounds: &'a DemotionRowBounds) -> Self {
         Self {
             base,
             bounds,
-            residue,
             base_matching: std::cell::OnceCell::new(),
         }
     }
@@ -148,17 +146,6 @@ impl<'a> DemotionScreen<'a> {
         });
         let (_, matched) = crate::matching::grow_maximum_matching(n_var, &rows, seed.clone());
         Some((n_eq - matched) + (n_var - matched))
-    }
-
-    /// Whether demoting `candidate` provably cannot reduce the residue.
-    pub(super) fn cannot_reduce(
-        &self,
-        view: dae::DaeView<'_>,
-        facts: &super::constraints::DifferentiationFacts,
-        candidate: &DirectStateConstraint,
-    ) -> Option<usize> {
-        self.residue_bound(view, facts, candidate)
-            .filter(|bound| *bound >= self.residue)
     }
 }
 
@@ -443,5 +430,49 @@ impl<'dae> DerivativeClosure<'_, 'dae> {
             }
         }
         Some(())
+    }
+}
+
+/// What the residue screens decide for one direct candidate before it is
+/// reconstructed.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Screening {
+    Attempt,
+    /// After a reduction, the row count proves it cannot sort.
+    RowsCannotSort,
+    /// After a reduction, a positive residue bound proves it cannot sort.
+    BoundCannotSort,
+    /// Its residue bound proves it cannot reduce (an observed attempt).
+    CannotReduce,
+}
+
+pub(super) fn screen_direct_candidate(
+    source: &ReductionSource<'_>,
+    screen: Option<&DemotionScreen<'_>>,
+    candidate: &DirectStateConstraint,
+    (residue, prior_manifold, reduced): (usize, &[ManifoldConstraint], bool),
+    observer: &mut impl ReductionObserver,
+) -> Screening {
+    if reduced
+        && source
+            .demotion_rows
+            .cannot_sort(candidate.state, residue, prior_manifold)
+    {
+        return Screening::RowsCannotSort;
+    }
+    let bound = screen.and_then(|screen| {
+        source.inspect(|view, facts| screen.residue_bound(view, facts, candidate))
+    });
+    match bound {
+        Some(bound) if reduced && bound > 0 => Screening::BoundCannotSort,
+        Some(bound) if bound >= residue => {
+            observer.observe(ReductionEvent::Attempt {
+                lane: Lane::Direct,
+                identity: Identity::Direct(DirectIdentity::from(candidate)),
+                outcome: AttemptOutcome::CannotReduce { bound },
+            });
+            Screening::CannotReduce
+        }
+        _ => Screening::Attempt,
     }
 }

@@ -41,6 +41,7 @@ mod declarations;
 mod demotion_bounds;
 use candidate_choice::{PassChoice, holonomic_analysis};
 mod demotion_screen;
+use demotion_screen::{Screening, screen_direct_candidate};
 mod derivative_aliases;
 mod differentiation;
 mod equalities;
@@ -1255,7 +1256,9 @@ fn direct_reconstruction_rejection(
 /// reducing candidate is sought, which leaves the first reducing candidate
 /// unchanged; when none reduces, those candidates are reconstructed after all,
 /// from the end when a held fallback is allowed, so the fallback and the
-/// refusal are chosen over every candidate in order.
+/// refusal are chosen over every candidate in order. Once a candidate reduces,
+/// a later one changes the round only by sorting the system, so one whose
+/// residue bound is positive is not reconstructed either.
 fn demotion_pass_with_observer(
     source: &ReductionSource<'_>,
     residue: usize,
@@ -1273,27 +1276,25 @@ fn demotion_pass_with_observer(
     let screen = policy
         .reuse
         .filter(|_| prior_manifold.is_empty() && residue > 0)
-        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows, residue));
+        .map(|base| demotion_screen::DemotionScreen::new(base, &source.demotion_rows));
     let mut choice = PassChoice::default();
     let mut deferred = Vec::new();
+    #[cfg(debug_assertions)]
+    let mut unsortable = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if choice.reduced.is_some()
-            && source
-                .demotion_rows
-                .cannot_sort(candidate.state, residue, prior_manifold)
-        {
-            continue;
-        }
-        if let Some(bound) = screen.as_ref().and_then(|screen| {
-            source.inspect(|view, facts| screen.cannot_reduce(view, facts, candidate))
-        }) {
-            observer.observe(ReductionEvent::Attempt {
-                lane: Lane::Direct,
-                identity: Identity::Direct(DirectIdentity::from(candidate)),
-                outcome: AttemptOutcome::CannotReduce { bound },
-            });
-            deferred.push(index);
-            continue;
+        let reduced = (residue, prior_manifold, choice.reduced.is_some());
+        match screen_direct_candidate(source, screen.as_ref(), candidate, reduced, observer) {
+            Screening::Attempt => {}
+            Screening::RowsCannotSort => continue,
+            Screening::BoundCannotSort => {
+                #[cfg(debug_assertions)]
+                unsortable.push(index);
+                continue;
+            }
+            Screening::CannotReduce => {
+                deferred.push(index);
+                continue;
+            }
         }
         let attempt = attempt_direct_candidate(
             source,
@@ -1309,11 +1310,11 @@ fn demotion_pass_with_observer(
         }
     }
     #[cfg(debug_assertions)]
-    candidate_choice::check_deferred(
+    candidate_choice::check_screened(
         source,
         (residue, stated, prior_manifold, policy.reuse),
         candidates,
-        &deferred,
+        (&deferred, &unsortable),
     )?;
     if choice.reduced.is_none() {
         // With a held fallback allowed, the last holding candidate in order is
