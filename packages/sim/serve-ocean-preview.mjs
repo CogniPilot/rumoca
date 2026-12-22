@@ -21,6 +21,7 @@ const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 const system = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/Microduck/Resources/Visualization/', import.meta.url));
 const agibot = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Humanoid/AgibotA3Ultra/Resources/', import.meta.url));
+const hobie = fileURLToPath(new URL('../../modelica/Rumoca/Systems/Sailboat/Hobie16/Resources/Visualization/', import.meta.url));
 const city = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/City/Resources/Visualization/', import.meta.url));
 const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audio/', import.meta.url));
 const input = resolve(inputPath), preview = resolve(previewPath);
@@ -65,6 +66,8 @@ async function entry(path) {
   }
   if (path === '/wasm-gzip.js' || path === '/coi-serviceworker.js') return fileIn(playground, path.slice(1));
   if (path.startsWith('/library/audio/')) return fileIn(audio, path.slice('/library/audio/'.length));
+  const hobieAssets = '/library/models/Systems.Sailboat.Hobie16.Plant/';
+  if (path.startsWith(hobieAssets)) return fileIn(hobie, path.slice(hobieAssets.length));
   const cityAssets = '/library/models/Worlds.City.World/';
   if (path.startsWith(cityAssets)) return fileIn(city, path.slice(cityAssets.length));
   const microduckAssets = '/library/models/Systems.Humanoid.Microduck.Robot/';

@@ -16,6 +16,12 @@ model Surface "One rasterized surface sample with linear color and directional l
   input Real east "East coordinate of the sample in metres";
   input Real north "North coordinate of the sample in metres";
   input Real waveTime "Time in seconds for moving sunlight caustics";
+  input Real fabricOpacity "Cloth opacity, or zero for a surface without woven fabric";
+  input Real fabricHeight "Normalized height of the weave and seams";
+  input Real printRed "Linear red of the printed decal";
+  input Real printGreen "Linear green of the printed decal";
+  input Real printBlue "Linear blue of the printed decal";
+  input Real printCoverage "Fraction of the surface sample covered by printed ink";
   output Real outRed;
   output Real outGreen;
   output Real outBlue;
@@ -33,13 +39,24 @@ protected
   Real phaseA;
   Real phaseB;
   Real phaseC;
+  Real fabric;
+  Real fabricAmount;
+  Real fabricLight;
+  Real thinLight;
 equation
-  illumination = 0.48 + 0.18*normalUp + 0.64*max(0, facing) + emission;
+  fabric = min(1,max(0,(fabricOpacity-0.43)/0.49));
+  fabricAmount = fabric^2*(3-2*fabric);
+  fabricLight = 1+fabricAmount*min(0.24,max(-0.5,(fabricHeight-0.87)*1.85));
+  thinLight = 0.095*fabricAmount*min(1,max(0,(fabricHeight-0.57)/0.34))*max(0,-facing);
+  illumination = 0.48 + 0.18*normalUp + 0.64*max(0, facing) + emission + thinLight;
   dryBand = min(1, max(0, (shoreElevation-0.03)/0.57));
   sandLight = 0.66+0.34*dryBand^2*(3-2*dryBand);
-  materialRed = (1-sandWeight)*red+sandWeight*sandLight*(0.72*1.8*red+0.28*0.66);
-  materialGreen = (1-sandWeight)*green+sandWeight*sandLight*(0.72*1.65*green+0.28*0.53);
-  materialBlue = (1-sandWeight)*blue+sandWeight*sandLight*(0.72*1.45*blue+0.28*0.34);
+  materialRed = (1-sandWeight)*fabricLight*((1-printCoverage)*red+printCoverage*printRed)
+    +sandWeight*sandLight*(0.72*1.8*red+0.28*0.66);
+  materialGreen = (1-sandWeight)*fabricLight*((1-printCoverage)*green+printCoverage*printGreen)
+    +sandWeight*sandLight*(0.72*1.65*green+0.28*0.53);
+  materialBlue = (1-sandWeight)*fabricLight*((1-printCoverage)*blue+printCoverage*printBlue)
+    +sandWeight*sandLight*(0.72*1.45*blue+0.28*0.34);
   phaseA = 4.8*east+2.2*north-2.1*waveTime;
   phaseB = 1.5*east-5.3*north-1.7*waveTime;
   phaseC = 2.9*east+4.1*north+1.3*waveTime;

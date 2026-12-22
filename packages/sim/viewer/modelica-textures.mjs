@@ -24,6 +24,8 @@ export function modelicaColorTextures(device, format = 'rgba8unorm-srgb') {
   const module = device.createShaderModule({code: mipmap});
   const pipeline = device.createRenderPipeline({layout: 'auto',
     vertex: {module, entryPoint: 'vertex'}, fragment: {module, entryPoint: 'fragment', targets: [{format}]}});
+  const textures = new WeakMap();
+  let white;
 
   function generateLevels(texture, count) {
     const commands = device.createCommandEncoder();
@@ -44,19 +46,36 @@ export function modelicaColorTextures(device, format = 'rgba8unorm-srgb') {
     device.queue.submit([commands.finish()]);
   }
 
-  return map => {
-    const image = map?.image;
-    const external = image && !image.data && image.width && image.height;
-    const width = external ? image.width : 1, height = external ? image.height : 1;
-    const levels = map?.generateMipmaps === false ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
+  function allocate(width, height, levels) {
     const texture = device.createTexture({size: [width, height], format, mipLevelCount: levels,
       usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT});
-    if (external) {
-      device.queue.copyExternalImageToTexture({source: image, flipY: map.flipY}, {texture}, [width, height]);
-    } else {
-      device.queue.writeTexture({texture}, new Uint8Array([255, 255, 255, 255]), {bytesPerRow: 4}, [1, 1]);
+    return {texture, view: texture.createView(), width, height, levels};
+  }
+
+  return map => {
+    const image = map?.image;
+    if (!image || image.data || !image.width || !image.height) {
+      if (!white) {
+        white = allocate(1, 1, 1);
+        device.queue.writeTexture({texture: white.texture}, new Uint8Array([255, 255, 255, 255]), {bytesPerRow: 4}, [1, 1]);
+      }
+      return white.view;
     }
-    if (levels > 1) generateLevels(texture, levels);
-    return texture.createView();
+
+    const {width, height} = image;
+    const levels = map.generateMipmaps === false ? 1 : 1 + Math.floor(Math.log2(Math.max(width, height)));
+    let entry = textures.get(map);
+    if (!entry || entry.width !== width || entry.height !== height || entry.levels !== levels) {
+      entry?.texture.destroy();
+      entry = allocate(width, height, levels);
+      textures.set(map, entry);
+    }
+    if (entry.image !== image || entry.version !== map.version) {
+      device.queue.copyExternalImageToTexture({source: image, flipY: map.flipY}, {texture: entry.texture}, [width, height]);
+      if (levels > 1) generateLevels(entry.texture, levels);
+      entry.image = image;
+      entry.version = map.version;
+    }
+    return entry.view;
   };
 }

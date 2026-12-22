@@ -3,6 +3,7 @@ import {attachHobieBattenTips} from './hobie-batten-tips.mjs';
 import {sailTelltales} from './sail-telltale.mjs';
 import {battenTexturePaths,clothTopology,sailTelltalePockets,sailPanelTexture,sailTopology} from './sail-battens.mjs';
 import {vehicleShell} from '../vehicle-assets.mjs';
+import {applySurfaceAppearance} from '../surface-appearance.mjs';
 import {showInLowWaterCapture} from '../render-layers.mjs';
 import {hobieTrampoline,forwardTravelerSeat,keepFallsAboveTrampoline,settleMainFalls} from './trampoline.mjs';
 import {routeMastSheet} from './mast-sheet-route.mjs';
@@ -48,22 +49,16 @@ export async function loadBoat(read=fetch){
    state=observeBoat(model);
  }};
 }
-function sailclothLighting(shader){
- shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-   // The transparent inspection windows are smoother than woven polyester.
-   float fabricCoverage = smoothstep( 0.43, 0.92, diffuseColor.a );
-   float dacron = texture2D(bumpMap,vBumpMapUv).r;
-   diffuseColor.rgb *= 1.0 + fabricCoverage * clamp((dacron - .87)*1.85,-.5,.24);
-   roughnessFactor = mix( 0.23, roughnessFactor, fabricCoverage );`)
- .replace('#include <opaque_fragment>',`
-   // The far face transmits a little sunlight through a single ply.
-   // Doubled fabric along the pockets and printed numbers stays darker.
-   #if NUM_DIR_LIGHTS > 0
-     float backlight=max(0.,-dot(normal,directionalLights[0].direction));
-     float windowLight=fabricCoverage*smoothstep(.57,.91,dacron);
-     outgoingLight+=.095*windowLight*backlight*diffuseColor.rgb*directionalLights[0].color;
-   #endif
-   #include <opaque_fragment>`);
+let sailAppearance;
+
+function applySailAppearance(material,sail,raceNumber){
+ const url=new URL('../../library/models/Systems.Sailboat.Hobie16.Plant/sail-appearance.json',import.meta.url);
+ sailAppearance??=fetch(url).then(response=>{
+   if(!response.ok)throw new Error('Sail appearance unavailable');
+   return response.json();
+ });
+ sailAppearance.then(surfaces=>applySurfaceAppearance(material,surfaces[sail],{raceNumber}))
+   .catch(error=>console.warn('Could not apply sail appearance:',error));
 }
 
 function sailStitches(context,path,width,height,color='rgba(255,241,225,.45)'){
@@ -245,19 +240,7 @@ function sailMaterial(T,cat,sail,panelTexture,windows,numbers){
  const material=new T.MeshPhysicalMaterial({name:'Woven sailcloth and vinyl windows',map:tex,bumpMap:pocketRelief,bumpScale:.0018,
    roughness:.67,clearcoat:.06,clearcoatRoughness:.36,sheen:.20,sheenColor:0xcfc3b7,
    sheenRoughness:.58,side:T.DoubleSide,transparent:true,forceSinglePass:true});
- material.onBeforeCompile=shader=>{
-   sailclothLighting(shader);
-   shader.uniforms.hobieNumber={value:numbers};
-   const [left,bottom,width,height]=sail===0?['.49','.249','.44','.065']:['.40','.230','.44','.097'];
-   shader.fragmentShader='uniform sampler2D hobieNumber;\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
-     vec2 printUV=(vMapUv-vec2(${left},${bottom}))/vec2(${width},${height});
-     if(all(greaterThanEqual(printUV,vec2(0.)))&&all(lessThanEqual(printUV,vec2(1.)))){
-       printUV.x=gl_FrontFacing?printUV.x:1.-printUV.x;
-       float ink=texture2D(hobieNumber,printUV).a;
-       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.013,.016,.018),ink);
-     }`);
- };
- material.customProgramCacheKey=()=>`hobie-race-number-${sail}`;
+ applySailAppearance(material,sail===0?'mainsail':'jib',numbers);
  return material;
 }
 

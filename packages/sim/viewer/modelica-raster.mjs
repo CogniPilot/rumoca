@@ -2,6 +2,7 @@
 // Rumoca's generated Modelica function evaluates each shaded sample.
 import {Color, Frustum, Matrix3, Matrix4, SRGBColorSpace, Vector3} from './vendor/three.module.mjs';
 import {modelicaDiagnostics} from './modelica-diagnostics.mjs';
+import {modelicaMeshBuffers} from './modelica-mesh-buffers.mjs';
 import {modelicaColorTextures} from './modelica-textures.mjs';
 
 const raster = `
@@ -25,12 +26,15 @@ struct Object {
     alpha_cutoff: f32,
     vertex_color_weight: f32,
     terrain: f32,
+    print_uv: vec4<f32>,
+    woven_fabric: f32,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> objects: array<Object>;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 @group(1) @binding(2) var relief_image: texture_2d<f32>;
+@group(1) @binding(3) var print_image: texture_2d<f32>;
 
 struct SurfaceVertex {
     @builtin(position) position: vec4<f32>,
@@ -57,7 +61,8 @@ struct SurfaceVertex {
 }
 
 fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
-    shore_elevation: f32, water_path: f32, object_depth: f32, water_light: f32, lamp_light: f32, point: vec2<f32>) -> vec3<f32> {
+    shore_elevation: f32, water_path: f32, object_depth: f32, water_light: f32, lamp_light: f32,
+    point: vec2<f32>, fabric: vec2<f32>, ink: vec4<f32>) -> vec3<f32> {
     var p: array<f32, rumoca_p_count>;
     p[rumoca_p_red] = color.r;
     p[rumoca_p_green] = color.g;
@@ -74,8 +79,23 @@ fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
     p[rumoca_p_east] = point.x;
     p[rumoca_p_north] = point.y;
     p[rumoca_p_waveTime] = frame.optics.x;
+    p[rumoca_p_fabricOpacity] = fabric.x;
+    p[rumoca_p_fabricHeight] = fabric.y;
+    p[rumoca_p_printRed] = ink.r;
+    p[rumoca_p_printGreen] = ink.g;
+    p[rumoca_p_printBlue] = ink.b;
+    p[rumoca_p_printCoverage] = ink.a;
     let y = rumoca_evaluate(p, 0.0);
     return vec3<f32>(y[rumoca_y_outRed], y[rumoca_y_outGreen], y[rumoca_y_outBlue]);
+}
+
+fn sample_print(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, region: vec4<f32>, front: bool) -> vec4<f32> {
+    if (any(region.zw <= vec2<f32>(0.0))) { return vec4<f32>(0.0); }
+    let local = (uv - region.xy) / region.zw;
+    if (any(local < vec2<f32>(0.0)) || any(local > vec2<f32>(1.0))) { return vec4<f32>(0.0); }
+    let mirror = vec2<f32>(select(-1.0, 1.0, front), 1.0);
+    let sample_uv = vec2<f32>(select(1.0 - local.x, local.x, front), local.y);
+    return textureSampleGrad(print_image, image_sampler, sample_uv, mirror * dx / region.zw, mirror * dy / region.zw);
 }
 
 @fragment fn fragment(in: SurfaceVertex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -110,6 +130,11 @@ fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
         shading_normal = normalize(normal - vec3<f32>(0.26 * slope, 0.0));
     }
     if (base.a < object.alpha_cutoff) { discard; }
+    var fabric = vec2<f32>(0.0);
+    if (object.woven_fabric > 0.0) {
+        fabric = vec2<f32>(base.a, textureSampleGrad(relief_image, image_sampler, in.uv, uv_dx, uv_dy).r);
+    }
+    let ink = sample_print(in.uv, uv_dx, uv_dy, object.print_uv, front);
     let depth = frame.up.w * max(0.0, frame.sun_and_tide.w - in.height);
     let water_fraction = clamp(frame.eye_and_depth.w / max(0.0001, in.height - dot(frame.eye_and_depth.xyz, frame.up.xyz)), 0.0, 1.0);
     let water_path = select(water_fraction, 1.0, depth > 0.0) * distance(p, frame.eye_and_depth.xyz);
@@ -127,7 +152,7 @@ fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
     }
     return vec4<f32>(shade_surface(base.rgb, dot(shading_normal, frame.up.xyz),
         dot(shading_normal, normalize(frame.sun_and_tide.xyz)), object,
-        in.height - frame.sun_and_tide.w, water_path, depth, water_light, lamp_light, p.xy), base.a);
+        in.height - frame.sun_and_tide.w, water_path, depth, water_light, lamp_light, p.xy, fabric, ink), base.a);
 }`;
 
 function upload(device, data, kind) {
@@ -136,41 +161,15 @@ function upload(device, data, kind) {
   return buffer;
 }
 
-function meshBuffers(device, geometry) {
-  const position = geometry.getAttribute('position');
-  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
-  const normal = geometry.getAttribute('normal'), uv = geometry.getAttribute('uv');
-  const color = geometry.getAttribute('color');
-  const vertices = new Float32Array(position.count * 11);
-  for (let index = 0; index < position.count; index++) {
-    const at = 11 * index;
-    vertices[at] = position.getX(index);
-    vertices[at + 1] = position.getY(index);
-    vertices[at + 2] = position.getZ(index);
-    vertices[at + 3] = normal.getX(index);
-    vertices[at + 4] = normal.getY(index);
-    vertices[at + 5] = normal.getZ(index);
-    if (uv) {
-      vertices[at + 6] = uv.getX(index);
-      vertices[at + 7] = uv.getY(index);
-    }
-    vertices[at + 8] = color?.getX(index) ?? 1;
-    vertices[at + 9] = color?.getY(index) ?? 1;
-    vertices[at + 10] = color?.getZ(index) ?? 1;
-  }
-  const vertex = upload(device, vertices, GPUBufferUsage.VERTEX);
-  const source = geometry.getIndex();
-  const index = source ? upload(device, Uint32Array.from(source.array), GPUBufferUsage.INDEX) : null;
-  return {vertex, index, count: source?.count ?? position.count};
-}
-
 // Storage-array stride of the WGSL Object, including the final alignment padding.
-const objectFloats = 36;
+const objectFloats = 44;
 
 function materialValues(material) {
   const {color, emissive, emissiveIntensity, alphaTest, opacity, vertexColors} = material;
+  const {terrainTextures, surfaceAppearance} = material.userData;
+  const {print, wovenFabric} = surfaceAppearance ?? {};
   return [color?.r, color?.g, color?.b, emissive?.r, emissive?.g, emissive?.b,
-    emissiveIntensity, alphaTest, opacity, vertexColors, material.userData?.terrainTextures?.ready.value];
+    emissiveIntensity, alphaTest, opacity, vertexColors, terrainTextures?.ready.value, wovenFabric, ...(print?.uv ?? [])];
 }
 
 function writeObject(world, material, data, at, normalTransform, tint) {
@@ -188,6 +187,10 @@ function writeObject(world, material, data, at, normalTransform, tint) {
   data[at + 33] = Math.max(material.alphaTest ?? 0, .005);
   data[at + 34] = Number(material.vertexColors ?? false);
   data[at + 35] = material.userData?.terrainTextures?.ready.value ?? 0;
+  data.fill(0, at + 36, at + 40);
+  const appearance = material.userData.surfaceAppearance;
+  if (appearance?.print) data.set(appearance.print.uv, at + 36);
+  data[at + 40] = Number(Boolean(appearance?.wovenFabric));
 }
 
 export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = false, signal} = {}) {
@@ -232,7 +235,7 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   frame.set([.4, .8, .3], 20);
   const background = {r: .62, g: .76, b: .9};
   const frameBuffer = upload(device, frame, GPUBufferUsage.UNIFORM);
-  const meshes = new WeakMap(), textures = new WeakMap(), terrainBindings = new WeakMap();
+  const meshBuffers = modelicaMeshBuffers(device), materialBindings = new WeakMap();
   const draws = [], instanceTint = new Color(), instanceMatrix = new Matrix4(), instanceWorld = new Matrix4();
   let instanceCount = 0;
   const instanceRows = new WeakMap();
@@ -240,10 +243,8 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
   let data, objectBuffer, frameBindings;
   const colorTexture = modelicaColorTextures(device);
   const reliefTexture = modelicaColorTextures(device, 'rgba8unorm');
-  const neutralRelief = reliefTexture();
   const sampler = device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     maxAnisotropy: 8, addressModeU: 'repeat', addressModeV: 'repeat'});
-  const white = textureBindings();
   let depth, depthView, target, diagnostics, ratio = Math.min(devicePixelRatio, 1.5);
 
   function resizePixels(width, height) {
@@ -259,12 +260,23 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     resizePixels(Math.round(width * ratio), Math.round(height * ratio));
   }
 
-  function textureBindings(map, relief) {
-    return device.createBindGroup({layout: pipeline.getBindGroupLayout(1), entries: [
-      {binding: 0, resource: colorTexture(map)},
+  function textureBindings(material) {
+    const {terrainTextures, surfaceAppearance} = material.userData;
+    const {print, wovenFabric} = surfaceAppearance ?? {};
+    const sand = terrainTextures?.ready.value;
+    const color = colorTexture(sand ? terrainTextures.sand : material.map);
+    const relief = reliefTexture(sand ? terrainTextures.height : wovenFabric ? material.bumpMap : undefined);
+    const ink = colorTexture(print?.map);
+    let cached = materialBindings.get(material);
+    if (cached?.color === color && cached.relief === relief && cached.ink === ink) return cached.bind;
+    const bind = device.createBindGroup({layout: pipeline.getBindGroupLayout(1), entries: [
+      {binding: 0, resource: color},
       {binding: 1, resource: sampler},
-      {binding: 2, resource: relief ? reliefTexture(relief) : neutralRelief},
+      {binding: 2, resource: relief},
+      {binding: 3, resource: ink},
     ]});
+    materialBindings.set(material, {color, relief, ink, bind});
+    return bind;
   }
 
   function reserveObjects(count) {
@@ -283,20 +295,10 @@ export async function createModelicaRaster(canvas, {up = [0, 1, 0], ocean = fals
     const {geometry, material} = object;
     if (!object.isMesh || !geometry?.getAttribute('position')?.count ||
         (object.frustumCulled && !frustum.intersectsObject(object))) return;
-    if (!meshes.has(geometry)) meshes.set(geometry, meshBuffers(device, geometry));
-    const buffers = meshes.get(geometry);
+    const buffers = meshBuffers(geometry);
     const addDraw = (material, start, count) => {
       if (!material?.visible || material.isShaderMaterial || count < 3) return;
-      const terrain = material.userData?.terrainTextures;
-      const map = material.map;
-      let bind = white;
-      if (terrain?.ready.value) {
-        if (!terrainBindings.has(terrain)) terrainBindings.set(terrain, textureBindings(terrain.sand, terrain.height));
-        bind = terrainBindings.get(terrain);
-      } else if (map) {
-        if (!textures.has(map)) textures.set(map, textureBindings(map));
-        bind = textures.get(map);
-      }
+      const bind = textureBindings(material);
       const instances = object.isInstancedMesh ? object.count : 1;
       if (!instances) return;
       draws.push({buffers, object, material, start, count, instances, first: instanceCount, bind});
