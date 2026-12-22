@@ -121,6 +121,15 @@ pub(super) fn rebuild_with_replaced_row(
     model: &dae::Dae,
     repair: &super::lc_repair::PlacedRepair,
 ) -> Result<dae::Dae, StructuralError> {
+    rebuild_with_replaced_rows(model, std::slice::from_ref(repair))
+}
+
+/// [`rebuild_with_replaced_row`] for several repairs in one rebuild; each
+/// replaces a distinct owner.
+pub(super) fn rebuild_with_replaced_rows(
+    model: &dae::Dae,
+    repairs: &[super::lc_repair::PlacedRepair],
+) -> Result<dae::Dae, StructuralError> {
     model
         .inspect(|source| {
             construct_replay(model, |target| {
@@ -139,8 +148,8 @@ pub(super) fn rebuild_with_replaced_row(
                             quotients,
                             ..
                         } = prepared;
-                        let replacement = target
-                            .expressions(|target| repaired_row(target, repair, &expressions))?;
+                        let replacements = target
+                            .expressions(|target| replacements(target, repairs, &expressions))?;
                         define_variables(source, target, &expressions, variables)?;
                         rebuild_semantic_owners(
                             source,
@@ -152,12 +161,7 @@ pub(super) fn rebuild_with_replaced_row(
                                 conditions: context.conditions,
                                 clocks: context.clocks,
                             },
-                            &[super::semantic_owners::EquationReplacement {
-                                owner_ordinal: repair.owner_ordinal,
-                                body_ordinal: None,
-                                residual: repair.residual,
-                                replacement,
-                            }],
+                            &replacements,
                             quotients,
                         )
                     },
@@ -165,6 +169,25 @@ pub(super) fn rebuild_with_replaced_row(
             })
         })
         .map_err(construction_failure)
+}
+
+/// One owner replacement per repair, each residual made by [`repaired_row`].
+fn replacements<'target>(
+    target: &mut dae::Expressions<'_, 'target>,
+    repairs: &[super::lc_repair::PlacedRepair],
+    expressions: &[dae::ExprId<'target>],
+) -> Result<Vec<super::semantic_owners::EquationReplacement<'target>>, dae::DaeConstructionError> {
+    repairs
+        .iter()
+        .map(|repair| {
+            Ok(super::semantic_owners::EquationReplacement {
+                owner_ordinal: repair.owner_ordinal,
+                body_ordinal: None,
+                residual: repair.residual,
+                replacement: repaired_row(target, repair, expressions)?,
+            })
+        })
+        .collect()
 }
 
 /// `constant + Σ coefficient·term` for [`rebuild_with_replaced_row`], made by

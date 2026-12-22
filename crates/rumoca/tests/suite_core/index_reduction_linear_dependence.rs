@@ -196,7 +196,7 @@ fn the_repaired_row_carries_index_reduction_provenance() {
 
 /// The spans of the manifold constraints index reduction made at a source
 /// row that is not a constraint of the source: rows the repair replaced.
-fn repaired_rows(source: &dae::Dae) -> Vec<rumoca_core::Span> {
+pub(super) fn repaired_rows(source: &dae::Dae) -> Vec<rumoca_core::Span> {
     let constraints: Vec<rumoca_core::Span> = source.inspect(|view| {
         view.continuous_owners()
             .filter_map(|owner| match owner {

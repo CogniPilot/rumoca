@@ -174,13 +174,24 @@ fn prepare_quotient(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<PreparedSelection<'static>, StructuralError> {
+    let budget = rumoca_phase_structural::repairable_owner_count(&quotient);
+    prepare_quotient_within(quotient, overrides, input_policy, budget)
+}
+
+/// [`prepare_quotient`] with at most `budget` hidden-dependence repairs left.
+fn prepare_quotient_within(
+    quotient: dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+    budget: usize,
+) -> Result<PreparedSelection<'static>, StructuralError> {
     let PreparedSelection {
         primary,
         alternates,
         exchanges,
         formal_aliases,
         withheld_preferences,
-    } = prepare_source(&quotient, overrides, input_policy)?;
+    } = prepare_source_within(&quotient, overrides, input_policy, budget)?;
     let primary = match primary {
         PreparedDae::Borrowed {
             pins, structural, ..
@@ -219,6 +230,41 @@ fn prepare_quotient(
 }
 
 fn prepare_source<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+) -> Result<PreparedSelection<'source>, StructuralError> {
+    let budget = rumoca_phase_structural::repairable_owner_count(model);
+    prepare_source_within(model, overrides, input_policy, budget)
+}
+
+/// Select states for `model`, then repair the hidden constraints the selected
+/// system shows, with at most `budget` repairs left.
+///
+/// Every selection path fixes states before the block structure is known, and
+/// the loop-closure and reduced paths select from formal derivatives that the
+/// reducer's own dependence repair never sees. A block of the selected system
+/// that is singular in value states a hidden constraint the source proves;
+/// selection is made again on the source with it placed. Each repair turns a
+/// repairable row into a placed one, so the repairable rows, which bound the
+/// budget, strictly decrease.
+fn prepare_source_within<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+    budget: usize,
+) -> Result<PreparedSelection<'source>, StructuralError> {
+    let selection = select_source(model, overrides, input_policy)?;
+    if budget == 0 {
+        return Ok(selection);
+    }
+    match rumoca_phase_structural::repair_hidden_dependence(model, &selection.primary)? {
+        Some(repaired) => prepare_quotient_within(repaired, overrides, input_policy, budget - 1),
+        None => Ok(selection),
+    }
+}
+
+fn select_source<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,

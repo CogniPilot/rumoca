@@ -31,7 +31,9 @@ use super::{
 use crate::{BltBlock, StructuralError, UnknownId};
 use rumoca_ir_dae as dae;
 
-type Owners<'dae> = Vec<(dae::ExprId<'dae>, dae::DaeProvenance)>;
+/// Per continuous owner, its residual and provenance when it is one scalar
+/// residual row; `None` for a structured or non-scalar owner.
+pub(super) type Owners<'dae> = Vec<Option<(dae::ExprId<'dae>, dae::DaeProvenance)>>;
 
 /// [`prepare_with_source_round`](super::prepare_with_source_round), then, while the prepared system shows an
 /// exact linear dependence index reduction could not see, the same on the
@@ -46,9 +48,9 @@ pub(super) fn prepare_with_dependence_repair<'source>(
     let Some(mut repaired) = repaired_source(model, &prepared)? else {
         return Ok(prepared);
     };
-    // Each repair replaces a source row by a lower-order constraint, so the
-    // number of continuous owners bounds how many can apply.
-    let mut remaining = model.inspect(|view| view.continuous_owners().count());
+    // Each repair turns a row a repair may use into a placed row, so their
+    // number bounds how many can apply.
+    let mut remaining = repairable_owner_count(model);
     loop {
         let prepared = prepare_with_source_round(&repaired, None, observer)?;
         let next = repaired_source(&repaired, &prepared)?;
@@ -99,7 +101,7 @@ fn detached(
     }
 }
 
-fn structural_of<'a>(prepared: &'a PreparedDae<'_>) -> &'a PreparedStructuralAnalysis {
+pub(super) fn structural_of<'a>(prepared: &'a PreparedDae<'_>) -> &'a PreparedStructuralAnalysis {
     match prepared {
         PreparedDae::Borrowed { structural, .. } | PreparedDae::Transformed { structural, .. } => {
             structural
@@ -107,20 +109,43 @@ fn structural_of<'a>(prepared: &'a PreparedDae<'_>) -> &'a PreparedStructuralAna
     }
 }
 
-/// The source model with one definition row replaced by the lower-order
-/// constraint its prepared system shows, or `None` when no prepared row has an
-/// exactly cancelled unknown whose cancellation the source proves.
+/// The source model with the lower-order constraints its prepared system
+/// shows placed, or `None` when the source proves none. A scalar row whose
+/// matched unknown cancels is repaired alone; otherwise every algebraic loop
+/// with an exact dependence the source re-proves gives one repair, and all of
+/// them are placed in one rebuild (see [`super::block_dependence`]).
 pub(super) fn repaired_source(
     source: &dae::Dae,
     prepared: &PreparedDae<'_>,
 ) -> Result<Option<dae::Dae>, StructuralError> {
-    let Some((ordinal, span)) = cancelled_row(prepared) else {
+    let repaired = placed_repairs(source, prepared)?;
+    debug_assert!(
+        repaired.as_ref().is_none_or(|repaired| {
+            repairable_owner_count(repaired) < repairable_owner_count(source)
+        }),
+        "a repair replaces a row a repair may use"
+    );
+    Ok(repaired)
+}
+
+fn placed_repairs(
+    source: &dae::Dae,
+    prepared: &PreparedDae<'_>,
+) -> Result<Option<dae::Dae>, StructuralError> {
+    if let Some((ordinal, provenance)) = cancelled_row(prepared)
+        && let Some(placed) = source.inspect(|view| source_repair(view, ordinal, provenance))
+    {
+        return reconstruction::rebuild_with_replaced_row(source, &placed).map(Some);
+    }
+    let supports = super::block_dependence::dependent_supports(prepared);
+    if supports.is_empty() {
         return Ok(None);
-    };
-    let Some(placed) = source.inspect(|view| source_repair(view, ordinal, span)) else {
+    }
+    let placed = source.inspect(|view| super::block_dependence::source_repairs(view, &supports));
+    if placed.is_empty() {
         return Ok(None);
-    };
-    reconstruction::rebuild_with_replaced_row(source, &placed).map(Some)
+    }
+    reconstruction::rebuild_with_replaced_rows(source, &placed).map(Some)
 }
 
 /// The repair in the source model: the replaced owner, its residual
@@ -138,20 +163,23 @@ pub(super) struct PlacedRepair {
 
 /// The ordinal and span of the first prepared row matched to an unknown whose
 /// exact coefficient in it is zero.
-fn cancelled_row(prepared: &PreparedDae<'_>) -> Option<(usize, rumoca_core::Span)> {
+fn cancelled_row(prepared: &PreparedDae<'_>) -> Option<(usize, dae::DaeProvenance)> {
     let structural = structural_of(prepared);
     prepared.as_dae().inspect(|view| {
         let sorted = structural.bind(view)?;
-        let owners = scalar_residual_owners(view)?;
+        let owners = scalar_residual_owners(view);
+        let rows = super::block_dependence::row_refs(view);
         sorted.blocks.iter().find_map(|block| {
             let BltBlock::Scalar { equation, unknown } = block else {
                 return None;
             };
-            let (residual, provenance) = *owners.get(equation.0)?;
+            let row = (*rows.get(equation.0)?)?;
+            let (ordinal, None) = (row.ordinal, row.element) else {
+                return None;
+            };
+            let (residual, provenance) = (*owners.get(ordinal)?)?;
             let row = cancellation_row(view, residual, *unknown)?;
-            row.unknowns[0]
-                .is_zero()
-                .then(|| (equation.0, provenance.span()))
+            row.unknowns[0].is_zero().then_some((ordinal, provenance))
         })
     })
 }
@@ -167,9 +195,9 @@ fn cancellation_row<'dae>(
     exact_affine_row(view, residual, 1, &column)
 }
 
-/// Every continuous owner's residual and provenance, when each owner is one
-/// scalar residual row (so equation row `i` is owner `i`); `None` otherwise.
-fn scalar_residual_owners(view: dae::DaeView<'_>) -> Option<Owners<'_>> {
+/// Every continuous owner's residual and provenance, by owner ordinal, when
+/// the owner is one scalar residual row; `None` for any other owner.
+pub(super) fn scalar_residual_owners(view: dae::DaeView<'_>) -> Owners<'_> {
     view.continuous_owners()
         .map(|owner| match owner {
             dae::ContinuousOwnerView::Residual { equation, .. } => {
@@ -178,15 +206,94 @@ fn scalar_residual_owners(view: dae::DaeView<'_>) -> Option<Owners<'_>> {
                     .value_type()
                     .scalar_count()
                     == Some(1);
-                scalar.then(|| (equation.residual(), equation.provenance()))
+                scalar.then(|| (equation.residual(), residual_provenance(view, equation)))
             }
             dae::ContinuousOwnerView::Structured { .. } => None,
         })
         .collect()
 }
 
+/// The test for a prepared row that stands for a source row in a block's
+/// support: the prepared row is that source owner, unchanged (the same
+/// provenance, so neither differentiated nor aliased), and the source row is
+/// the model's own, not one a transform made (an earlier repair's included).
+/// Every repair turns one row a repair may use into a placed row, so those
+/// rows strictly decrease.
+pub(super) fn unchanged_source_owner(
+    prepared: dae::DaeProvenance,
+    source: dae::DaeProvenance,
+) -> bool {
+    prepared == source && !made_by_transform(source)
+}
+
+/// A row a structural transform made, never one of the model itself: index
+/// reduction (which also places every repair) or alias elimination. Read
+/// through [`residual_provenance`]. The match is exhaustive, so a new kind of
+/// generated row is classified before it can reach a repair.
+pub(super) fn made_by_transform(provenance: dae::DaeProvenance) -> bool {
+    use dae::DaeGeneration as G;
+    match provenance.origin() {
+        dae::DaeProvenanceOrigin::Source => false,
+        dae::DaeProvenanceOrigin::Generated(generation) => match generation {
+            G::IndexReduction | G::AliasElimination => true,
+            G::SyntheticResidual
+            | G::BindingEquation
+            | G::ConnectionEquation
+            | G::FlowBalanceEquation
+            | G::AlgorithmEquation
+            | G::DiscreteUpdate
+            | G::ConditionLowering
+            | G::PreValueLowering
+            | G::ClockLowering
+            | G::DelayLowering
+            | G::SemiLinearLowering
+            | G::TerminalLowering
+            | G::EventActionLowering
+            | G::InitializationEquation
+            | G::DefaultStart
+            | G::ArrayEquationProjection
+            | G::RecordEquationProjection
+            | G::FunctionLoopLowering
+            | G::FunctionConditionLowering
+            | G::FunctionAggregateLowering
+            | G::DerivedParameterLowering
+            | G::RuntimeDiscontinuity => false,
+        },
+    }
+}
+
+/// The continuous owners of `model` a repair may still replace; each repair
+/// lowers it by at least one.
+pub fn repairable_owner_count(model: &dae::Dae) -> usize {
+    model.inspect(|view| {
+        view.continuous_owners()
+            .filter(|owner| match owner {
+                dae::ContinuousOwnerView::Residual { equation, .. } => {
+                    !made_by_transform(residual_provenance(view, *equation))
+                }
+                dae::ContinuousOwnerView::Structured { family, .. } => {
+                    !made_by_transform(family.provenance())
+                }
+            })
+            .count()
+    })
+}
+
+/// A residual owner's provenance as row classification needs it. A repair
+/// replaces an owner's residual and keeps the owner's own provenance, so the
+/// residual's provenance, when a transform made it, is the one that holds.
+pub(super) fn residual_provenance<'dae>(
+    view: dae::DaeView<'dae>,
+    equation: dae::ResidualEquationView<'dae>,
+) -> dae::DaeProvenance {
+    view.expression(equation.residual())
+        .map(|node| node.provenance())
+        .filter(|provenance| made_by_transform(*provenance))
+        .unwrap_or_else(|| equation.provenance())
+}
+
 /// Whether scalar `scalar` of `coordinate` is the block unknown `unknown`.
-fn reads_unknown<'dae>(
+pub(super) fn reads_unknown<'dae>(
     unknown: UnknownId<'dae>,
     coordinate: dae::CoordinateView<'dae>,
     scalar: u32,
@@ -212,11 +319,11 @@ fn reads_unknown<'dae>(
 fn source_repair<'dae>(
     view: dae::DaeView<'dae>,
     ordinal: usize,
-    span: rumoca_core::Span,
+    prepared: dae::DaeProvenance,
 ) -> Option<PlacedRepair> {
-    let owners = scalar_residual_owners(view)?;
-    let (residual, provenance) = *owners.get(ordinal)?;
-    if provenance.span() != span || provenance.origin() != dae::DaeProvenanceOrigin::Source {
+    let owners = scalar_residual_owners(view);
+    let (residual, provenance) = (*owners.get(ordinal)?)?;
+    if provenance.span() != prepared.span() || made_by_transform(provenance) {
         return None;
     }
     let none = |_: dae::CoordinateView<'dae>, _: u32| None::<Read>;
@@ -248,7 +355,7 @@ fn source_repair<'dae>(
             .map(|index| Read::Unknown(states.len() + index)),
         _ => None,
     };
-    let rows_of = |ordinal: usize| exact_affine_row(view, owners[ordinal].0, columns, &column);
+    let rows_of = |ordinal: usize| exact_affine_row(view, owners[ordinal]?.0, columns, &column);
     let definitions = (0..states.len())
         .map(|index| {
             (0..owners.len()).rev().find(|&candidate| {
@@ -274,11 +381,13 @@ fn source_repair<'dae>(
         .iter()
         .zip(&combination)
         .find(|(definition, factor)| {
-            !factor.is_zero() && owners[**definition].1.origin() == dae::DaeProvenanceOrigin::Source
+            !factor.is_zero()
+                && owners[**definition]
+                    .is_some_and(|(_, provenance)| !made_by_transform(provenance))
         })
         .map(|(definition, _)| *definition)?;
     let combined = combined_row(&rows, &combination)?;
-    let (replaced_residual, replaced_provenance) = owners[replaced];
+    let (replaced_residual, replaced_provenance) = owners[replaced]?;
     Some(PlacedRepair {
         owner_ordinal: replaced,
         residual: replaced_residual.index(),

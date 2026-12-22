@@ -43,6 +43,7 @@ mod demotion_bounds;
 use candidate_choice::{PassChoice, holonomic_analysis};
 mod demotion_screen;
 use demotion_screen::{Screening, screen_direct_candidate};
+mod block_dependence;
 mod derivative_aliases;
 mod differentiation;
 mod equalities;
@@ -107,6 +108,18 @@ pub use self::alias_quotient::{
     inspect_quotient_aliases, quotient_aliases, quotient_formal_aliases,
 };
 pub use self::conserved_balances::expose_conserved_balance;
+
+pub use self::lc_repair::repairable_owner_count;
+
+/// The source with the hidden constraints a prepared system's blocks state
+/// placed (see [`lc_repair`] and [`block_dependence`]), or `None` when the
+/// source proves none. For a selection made without the reducer's own repair.
+pub fn repair_hidden_dependence(
+    source: &dae::Dae,
+    prepared: &PreparedDae<'_>,
+) -> Result<Option<dae::Dae>, StructuralError> {
+    lc_repair::repaired_source(source, prepared)
+}
 pub use self::constant_values::fold_constant_values;
 pub use self::evaluable_parameters::fold_evaluable_parameters;
 pub use self::formal_derivatives::{

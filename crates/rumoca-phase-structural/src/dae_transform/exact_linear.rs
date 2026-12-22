@@ -163,6 +163,95 @@ pub(super) fn exact_affine_row<'dae>(
     }
 }
 
+/// The exact affine form of element `element` of the one-dimensional vector
+/// `root`, read element-wise: a vector coordinate's scalar, element-wise
+/// sums and negations, scaling by a literal, an array literal's operand, and
+/// `fill`/`zeros`. An element of an outside vector has no source expression of
+/// its own to place, so it is not exact.
+pub(super) fn exact_affine_element<'dae>(
+    view: dae::DaeView<'dae>,
+    root: dae::ExprId<'dae>,
+    element: u32,
+    columns: usize,
+    column: &impl Fn(dae::CoordinateView<'dae>, u32) -> Option<Read>,
+) -> Option<AffineRow<'dae>> {
+    use dae::BinaryOperator::{Add, Divide, Multiply, Subtract};
+    let expression = view.expression(root)?;
+    if expression.binder_domain().is_some()
+        || expression.function_scope().is_some()
+        || expression.value_type().dimensions().len() != 1
+        || element as usize >= expression.value_type().scalar_count()?
+    {
+        return None;
+    }
+    let vector = |operand| exact_affine_element(view, operand, element, columns, column);
+    let scalar_factor = |operand: dae::ExprId<'dae>| {
+        view.expression(operand)?
+            .value_type()
+            .is_scalar()
+            .then(|| exact_affine_row(view, operand, columns, column)?.as_constant())
+            .flatten()
+    };
+    match expression.operation() {
+        dae::ExpressionOperation::Coordinate(coordinate) => {
+            let Read::Unknown(index) = column(coordinate, element)? else {
+                return None;
+            };
+            let mut row = AffineRow::zero(columns);
+            *row.unknowns.get_mut(index)? = Rational::integer(1);
+            Some(row)
+        }
+        dae::ExpressionOperation::Array(operands) => exact_affine_row(
+            view,
+            operands.iter().nth(element as usize)?,
+            columns,
+            column,
+        ),
+        dae::ExpressionOperation::Unary { operator, operand } => match operator {
+            dae::UnaryOperator::Plus => vector(operand),
+            dae::UnaryOperator::Negate => vector(operand)?.scaled(Rational::integer(-1)),
+            dae::UnaryOperator::Not => None,
+        },
+        dae::ExpressionOperation::Binary { operator, lhs, rhs } => match operator {
+            Add | Subtract => {
+                let right = vector(rhs)?;
+                let right = if operator == Subtract {
+                    right.scaled(Rational::integer(-1))?
+                } else {
+                    right
+                };
+                vector(lhs)?.plus(right)
+            }
+            Multiply => match (scalar_factor(lhs), scalar_factor(rhs)) {
+                (Some(factor), _) => vector(rhs)?.scaled(factor),
+                (_, Some(factor)) => vector(lhs)?.scaled(factor),
+                _ => None,
+            },
+            Divide => {
+                let divisor = scalar_factor(rhs).filter(|divisor| !divisor.is_zero())?;
+                vector(lhs)?.scaled(Rational::integer(1).checked_div(divisor).ok()?)
+            }
+            _ => None,
+        },
+        dae::ExpressionOperation::Builtin {
+            builtin: dae::PureBuiltin::Fill,
+            arguments,
+        } => {
+            let value = arguments.iter().next()?;
+            view.expression(value)?
+                .value_type()
+                .is_scalar()
+                .then(|| exact_affine_row(view, value, columns, column))
+                .flatten()
+        }
+        dae::ExpressionOperation::Builtin {
+            builtin: dae::PureBuiltin::Zeros,
+            ..
+        } => Some(AffineRow::zero(columns)),
+        _ => None,
+    }
+}
+
 /// One coordinate scalar read by `root`: its block column, or an outside term.
 /// A whole scalar coordinate merges with its other reads; an element of an
 /// outside vector is an opaque term held by its own read.
