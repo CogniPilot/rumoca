@@ -21,6 +21,24 @@ Each milestone includes a condition a maintainer can verify.
 
 ## 2. Boot and inspect an Empty World
 
+The browser opens Empty World at `/sim/`. Build the standalone page with
+`node packages/sim/build.mjs SITE_FOLDER --core-only` and serve the folder
+over local HTTP. The grid and camera use the files bundled in that build.
+With the full simulator, **Choose world** opens the launcher. Empty World
+offers **None**, plus **Defender 110** when its runtime is available.
+
+The Model Explorer collapses alongside the viewport and opens from the bottom
+on phones. In the browser's Empty World and City driving scenes, the entity
+list comes from the runtime's Render System. Selecting a vehicle focuses the
+camera. The Defender declares its drive power limit in its model metadata.
+The browser edits it only when the compiled runtime exposes a matching FMI
+tunable parameter. Other exported parameters appear as read-only values.
+
+`packages/sim/check-empty-world.mjs SIM_URL` exercises camera focus, grid
+spacing, mobile collapse, and the Defender's response to live changes. Pass
+`--core-only` for the standalone build. The portable composition description
+and the corresponding Bevy inspector remain part of this milestone.
+
 - Add a pack-independent scene to the simulator shell with flat terrain, a
   visible grid, and camera controls. Keep this entry point available from
   startup and when a catalog fails. Compiled scenario products can include

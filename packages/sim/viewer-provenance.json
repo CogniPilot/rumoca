@@ -4,6 +4,8 @@
  "from": "viewer/",
  "licence": "Apache-2.0 (viewer/LICENSE-ocean_web, viewer/NOTICE-ocean_web)",
  "edited": {
+  "performance-hud.mjs": "include bow spray in frame timings and show the longest draw stages",
+  "fleet-menu.mjs": "shared world and entity selection, scoped multiplayer, and launch of Empty World with no entity",
   "drone.mjs": "assemble the metric RDD2 airframe at its authored rotor pivots and register the position lights",
   "boardwalk-contact.mjs": "convert cocktail contacts, loose pieces and spill motion to the larger glass scale",
   "microduck-cocktail.mjs": "share the one-foot cocktail scale with the contact worker",
@@ -53,6 +55,8 @@
   "waterline.mjs": "shared short wave displacement and camera port clipping"
  },
  "files": {
+  "performance-hud.mjs": "46bb98a507ca87a5e1606868309d2e42a0f7dae99e7078a33fd0f45b080dc6e9",
+  "fleet-menu.mjs": "9049e59dbccdf0b6c4a5e18fe39b5bbd95bad19380bc96bbfd6db4e57fba1375",
   "abyss-cave.mjs": "3cbf94bf8fe63efefa241fa4c8f65eaf83a61b92b147829d7e70ed933a3a881f",
   "abyss-encounter.mjs": "72af2dbf0522a96cf266991799225c681fa4584b99142a23b29572ba51655612",
   "abyss-plaque.mjs": "7dc3e5ec34734331689858cd478223b8f0783133d011283ac01ccb05e1365e8a",

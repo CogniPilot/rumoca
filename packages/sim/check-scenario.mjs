@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {readScenario, simWorlds, writeScenario} from './viewer/scenario.mjs';
-import {heldVessel, worlds as presented} from './viewer/worlds.mjs';
+import {emptyScenario, readScenario, simWorlds, writeScenario} from './viewer/scenario.mjs';
+import {heldVessel, noEntity, worlds as presented} from './viewer/worlds.mjs';
 
 const [viewerPath, libraryPath] = process.argv.slice(2);
 if (!viewerPath || !libraryPath) {
@@ -19,7 +19,7 @@ const readSource = entry => {
 };
 
 // Preview-only robots require a local runner and cannot be instantiated from a saved Scenario.
-for (const [id, world] of Object.entries(presented).filter(([, world]) => world.page === './')) {
+for (const [id, world] of Object.entries(presented).filter(([id]) => id === 'ocean')) {
   assert.deepEqual(Object.keys(world.entities).sort(),
     Object.values(vehicleCatalog).filter(vehicle => vehicle.world === id && !vehicle.previewOnly).map(vehicle => vehicle.id).sort(),
     id + ' lists the systems the viewer presents in it');
@@ -40,6 +40,9 @@ assert.deepEqual([...city.labels], [['defender', 'Defender 110']]);
 const empty = worlds.find(world => world.id === 'empty');
 assert.ok(empty, 'Empty World is launchable');
 assert.deepEqual([...empty.bindings], [['defender', 'RumPakStd.Entities.GroundVehicle.Defender110.System']]);
+assert.deepEqual([...emptyScenario().bindings], [[noEntity, null]]);
+assert.deepEqual([...emptyScenario(empty).bindings.keys()], [noEntity, 'defender']);
+assert.throws(() => writeScenario(emptyScenario(empty), noEntity, false, ''), /choose an entity/i);
 assert.equal(ocean.labels.get('hobie'), 'Hobie 16');
 // The model basin holds its vessel: one choice, with no library system behind it and no scenario file.
 const basin = worlds.find(world => world.id === 'basin');

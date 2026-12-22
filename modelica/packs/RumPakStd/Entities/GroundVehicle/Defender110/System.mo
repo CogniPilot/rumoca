@@ -5,6 +5,7 @@ model System "World-coupled Defender110 with driver commands"
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=4));
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
+  parameter Real drivePowerLimit(min=0,max=1)=1 "Maximum accelerator command as a fraction of the full range";
   input Real drive=0 "Accelerator pedal, 0 to 1";
   input Real brake=0 "Brake pedal, 0 to 1";
   input Real steering=0 "Steering wheel, -1 full left to 1 full right";
@@ -14,7 +15,7 @@ model System "World-coupled Defender110 with driver commands"
 protected
   Real wheelSteer[4]={plant.wheelSteer[1],plant.wheelSteer[2],0,0} "Steer angle of each wheel; the rear wheels don't steer";
 public
-  Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive,brake=brake,
+  Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive*min(1,max(0,drivePowerLimit)),brake=brake,
     steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles,bodies=bodies,bodyId=bodyId);
 equation
   when sample(stepTime,stepTime) then

@@ -99,7 +99,7 @@ try {
     try {
       const context = await browser.newContext();
       for (const label of ['fresh', 'returning']) {
-        const seen = await visit(context, new URL('sim/', site).href, label);
+        const seen = await visit(context, new URL('sim/ocean.html', site).href, label);
         const bad = Object.entries(seen.results).filter(([, result]) => result.outcome !== 'open');
         failed ||= bad.length > 0;
         console.log(JSON.stringify({engine, version: browser.version(), ...seen}));

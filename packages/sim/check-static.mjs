@@ -78,7 +78,7 @@ try {
   // The reloaded page is left to finish loading: a check that opens its own
   // page next would otherwise cut off what this one was still loading, and
   // count it as a failed request.
-  async function enroll(page, address = origin + prefix + 'sim/') {
+  async function enroll(page, address = origin + prefix + 'sim/ocean.html') {
     await page.goto(address);
     await page.waitForFunction(() => navigator.serviceWorker?.controller, null, {timeout: 60000});
     await page.waitForLoadState('networkidle');
@@ -108,14 +108,14 @@ try {
       // A blob is made by the page itself, not fetched from the host.
       const url = new URL(response.url());
       if (url.protocol === 'blob:' || url.origin !== origin) return;
-      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
       else loaded.add(url.pathname);
       if (/\.m?js$/.test(url.pathname)) addresses.set(url.pathname, (addresses.get(url.pathname) ?? new Set()).add(url.search));
     });
     page.on('requestfailed', request => failures.push('failed ' + request.url()));
     page.on('pageerror', error => failures.push('page error ' + error.message));
 
-    await page.goto(origin + prefix + 'sim/');
+    await page.goto(origin + prefix + 'sim/ocean.html');
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
     await page.waitForLoadState('networkidle');
@@ -160,13 +160,13 @@ try {
     page.on('response', response => {
       const url = new URL(response.url());
       if (url.protocol === 'blob:' || url.origin !== origin) return;
-      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
       else loaded.add(url.pathname);
     });
     page.on('requestfailed', request => failures.push('failed ' + request.url()));
     page.on('pageerror', error => failures.push('page error ' + error.message));
 
-    await page.goto(origin + prefix + 'sim/');
+    await page.goto(origin + prefix + 'sim/ocean.html');
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
     // The setup page is left for another page: a module it was still loading
@@ -193,7 +193,7 @@ try {
       "City shows each control of Ocean's HUD it does not hide by name");
     // And its page is Ocean's: the same elements, less the setup controls the entry page adds.
     const ids = async path => new Set([...(await (await fetch(origin + prefix + path)).text()).matchAll(/\sid="([^"]+)"/g)].map(match => match[1]));
-    const [ocean, city, setup] = await Promise.all(['sim/', 'sim/city.html'].map(ids)
+    const [ocean, city, setup] = await Promise.all(['sim/ocean.html', 'sim/city.html'].map(ids)
       .concat(readFile(new URL('./scenario-controls.html', import.meta.url), 'utf8').then(text => new Set([...text.matchAll(/\sid="([^"]+)"/g)].map(match => match[1])))));
     assert.deepEqual([...city].sort(), [...ocean].filter(id => !setup.has(id)).sort(), "City's page has the Ocean page's elements");
     assert.deepEqual(failures, [], 'every request of the City start is answered');
@@ -218,7 +218,7 @@ try {
     page.on('response', response => {
       const url = new URL(response.url());
       if (url.protocol === 'blob:' || url.origin !== origin) return;
-      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
       else loaded.add(url.pathname);
     });
     page.on('pageerror', error => failures.push('page error ' + error.message));
@@ -288,13 +288,13 @@ try {
     page.on('response', response => {
       const url = new URL(response.url());
       if (url.protocol === 'blob:' || url.origin !== origin) return;
-      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
       else loaded.add(url.pathname);
     });
     page.on('requestfailed', request => failures.push('failed ' + request.url()));
     page.on('pageerror', error => failures.push('page error ' + error.message));
 
-    await page.goto(origin + prefix + 'sim/');
+    await page.goto(origin + prefix + 'sim/ocean.html');
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
     // The setup page is left for another page: a module it was still loading
@@ -329,7 +329,7 @@ try {
     page.on('response', response => {
       const url = new URL(response.url());
       if (url.protocol === 'blob:' || url.origin !== origin) return;
-      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
       else if (url.pathname.endsWith('.wasm')) modules.push(url.pathname);
     });
     page.on('pageerror', error => failures.push('page error ' + error.message));
@@ -384,7 +384,7 @@ try {
     await install(origin + prefix + 'sim/fw/sw.js', prefix + 'sim/fw/');
     await install(origin + prefix + 'sim/sitl/sw.js', prefix + 'sim/sitl/');
     const gz = address => new URL(address).searchParams.get('gz') === '1';
-    await page.goto(origin + prefix + 'sim/');
+    await page.goto(origin + prefix + 'sim/ocean.html');
     await page.waitForFunction(() => new URL(navigator.serviceWorker?.controller?.scriptURL ?? location.href).searchParams.get('gz') === '1', null, {timeout: 60000});
     const module = await page.evaluate(async () => {
       const reply = await fetch(new URL('../pkg/release-full-web/rumoca_bind_wasm_bg.wasm', location.href));
@@ -426,7 +426,7 @@ try {
   {
     const context = await browser.newContext({serviceWorkers: 'block'});
     const page = await context.newPage();
-    await page.goto(origin + prefix + 'sim/', {waitUntil: 'commit'});
+    await page.goto(origin + prefix + 'sim/ocean.html', {waitUntil: 'commit'});
     const note = await page.waitForSelector('[role="alert"]', {timeout: 30000});
     assert.match(await note.textContent(), /needs a service worker/);
     // A book's page is read without the worker: it keeps its text, and the

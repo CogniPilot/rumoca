@@ -3537,6 +3537,7 @@ jobs:
             exit 1
           fi
           # The development server's certificate, made above, is trusted for these three only.
+          node packages/sim/check-empty-world.mjs https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city.mjs https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city-rooms.mjs https://127.0.0.1:4173/sim/

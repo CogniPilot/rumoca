@@ -74,8 +74,16 @@ function replaceOnce(text, from, to, what) {
   return text.replace(from, () => to);
 }
 
-// The entry page: the viewer page with the setup page's controls and module.
-async function entryPage(viewer) {
+export const starterFiles = Object.freeze(['starter.css', 'starter.mjs', 'empty-world.mjs',
+  'training-camera.mjs', 'model-explorer.mjs', 'model-explorer.css', 'favicon.svg', 'manifest.webmanifest', 'vendor/three.module.mjs', 'vendor/THREE-LICENSE']);
+
+export async function starterPage({coreOnly = false} = {}) {
+  const html = await readFile(join(packageDir, 'starter.html'), 'utf8');
+  return coreOnly ? replaceOnce(html, '<body>', '<body data-core-only>', 'starter body') : html;
+}
+
+// The Ocean page shares the setup controls with the other worlds.
+async function oceanPage(viewer) {
   const controls = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<body>', '<body data-default-runtime="world">', 'body');
@@ -100,7 +108,7 @@ export async function cityPage(viewer, world = 'city') {
   let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>' + title + ' · Rumoca Sim</title>', 'title');
   page = replaceOnce(page, '<body>', '<body data-world="' + world + '">', 'body');
-  page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
+  page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="stylesheet" href="./model-explorer.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
   page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="' + title + ' simulation"', 'canvas label');
   page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
   return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>', '<script type="module" src="./worlds/city/city.mjs"></script>', 'module');
@@ -211,7 +219,8 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // This package's viewer, its own files and those it took from Ocean Web
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
-  add('index.html', {source: 'sim', text: () => entryPage(shell)});
+  add('index.html', {source: 'sim', text: () => starterPage()});
+  add('ocean.html', {source: 'sim', text: () => oceanPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
   add('empty.html', {source: 'sim', text: () => cityPage(shell, 'empty')});
   add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
@@ -272,7 +281,7 @@ export async function describeSite({ocean, generated, runtime, microduck, packs 
   // worker decompresses it. The worker's address carries no version, so every
   // page of the site, and the playground, registers the one same script.
   for (const [path, entry] of gzipped ? entries : []) {
-    if (!path.endsWith('.html') || ownWorker(path)) continue;
+    if (!path.endsWith('.html') || path === 'index.html' || ownWorker(path)) continue;
     entries.set(path, {source: entry.source, unversioned: entry.unversioned,
       text: async () => withSiteWorker(path, (await contentOf(entry)).toString('utf8'))});
   }

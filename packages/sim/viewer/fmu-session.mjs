@@ -520,6 +520,15 @@ export async function openFmuSession({index, base, parameters = {}, instanceName
    if (new Set(names).size !== names.length) throw Error('Duplicate FMU input names.');
    return bind(plan(table, names, ({variable}, name) => { if (variable.causality !== 'input') throw Error('Not an FMU input: ' + name); }));
   },
+  bind_tunables(json) {
+   live();
+   const names = parseNames(json);
+   if (new Set(names).size !== names.length) throw Error('Duplicate FMU tunable parameter names.');
+   return bind(plan(table, names, ({variable}, name) => {
+    if (variable.causality !== 'parameter' || variable.variability !== 'tunable' || variable.dimensions?.length)
+     throw Error('Not a scalar tunable FMU parameter: ' + name);
+   }));
+  },
   write_bound(id, values) { live(); writePlan(bound(id), values); },
   bind_outputs(json) { live(); return bind(plan(table, parseNames(json))); },
   read_bound(id) { live(); return readPlan(bound(id)); },

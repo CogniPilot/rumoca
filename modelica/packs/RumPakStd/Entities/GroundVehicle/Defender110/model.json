@@ -1,3 +1,13 @@
 {
-  "name": "Defender 110"
+  "name": "Defender 110",
+  "liveParameters": [
+    {
+      "name": "drivePowerLimit",
+      "label": "Drive power limit",
+      "unit": "fraction of full accelerator",
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    }
+  ]
 }

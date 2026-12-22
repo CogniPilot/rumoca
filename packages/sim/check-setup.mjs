@@ -16,7 +16,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(trial);
+  await page.goto(new URL('ocean.html?menu=1', trial).href);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
   const state = () => page.evaluate(() => ({
@@ -40,9 +40,11 @@ try {
     await page.setInputFiles('#scenario-file', join(work, name));
   };
 
-  // The three worlds are offered, and every Ocean system is enabled.
+  // Empty World and the published pack's worlds are available.
   const first = await state();
-  assert.deepEqual(first.worlds, [['ocean', 'Ocean', false, false], ['basin', 'IIHR Wave Basin', false, false], ['city', 'City', false, false]]);
+  for (const [id, name] of [['ocean', 'Open Ocean'], ['basin', 'IIHR Wave Basin'], ['city', 'City'], ['empty', 'Empty World']]) {
+    assert.ok(first.worlds.some(option => option[0] === id && option[1] === name && !option[2] && !option[3]));
+  }
   assert.ok(first.systems.length >= 12 && first.systems.every(([, disabled]) => !disabled), 'all Ocean systems enabled');
 
   // A saved Ocean scenario names its world and system, and loads back.
@@ -55,7 +57,7 @@ try {
   assert.equal((await state()).system, 'drone', 'loading restores the system');
 
   // A scenario for a world this viewer does not present, or not saved here, is refused and the selection kept.
-  await load('Farm.mo', ocean.replace('Worlds.Ocean.World', 'Worlds.Farm.World'));
+  await load('Farm.mo', ocean.replace('Worlds.Outdoor.Ocean.World', 'Worlds.Outdoor.Farm.World'));
   await status(/world is unavailable/);
   await load('Old.mo', ocean.replaceAll('RumocaSimScenario', 'OceanScenario'));
   await status(/saved from Rumoca Sim/);

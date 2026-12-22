@@ -4,7 +4,9 @@ import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
-import {modelDisplayName, pageWorld, worlds} from '../../worlds.mjs';
+import {modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
+import {mountModelExplorer} from '../../model-explorer.mjs';
+import {inspectParameters} from '../../runtime-inspector.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
@@ -55,7 +57,10 @@ async function loadScene(scene) {
   const [, kind, , name, modelName] = worlds[world].model.split('.');
   const model = [kind, name, modelName].join('.');
   const base = new URL('../../../library/models/' + model + '/', import.meta.url);
-  const reply = await fetch(new URL('manifest.json', base));
+  const [reply, metadata] = await Promise.all([
+    fetch(new URL('manifest.json', base)),
+    modelMetadata(model).catch(() => ({name})),
+  ]);
   if (!reply.ok) throw new Error('The library has no scene manifest for ' + model + '.');
   const manifest = await reply.json();
   if (manifest.ground) addGround(scene, manifest.ground);
@@ -64,7 +69,7 @@ async function loadScene(scene) {
   const city = manifest.scene ? (await new GLTFLoader().loadAsync(new URL(manifest.scene, base).href)).scene : new T.Group();
   scene.add(city);
   city.traverse(node=>attachSignalMaterials(node,signals));
-  return {city, signals};
+  return {city, signals, name: metadata.name};
 }
 
 function addGround(scene, {size,color,grid}) {
@@ -193,7 +198,8 @@ async function run() {
   const requested = address.searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds[world].entities, requested)) throw new Error('This entity is unavailable in this world.');
   const entity = worlds[world].entities[requested];
-  const name = await modelDisplayName('Entities.'+entity+'.Plant').catch(()=>entity.split('.').at(-1));
+  const metadata = await modelMetadata('Entities.'+entity+'.Plant').catch(()=>({name:entity.split('.').at(-1)}));
+  const {name} = metadata;
   const hud = mountHud(requested, name);
   if (document.body.dataset.bevyHud === 'true') $('vehicleControls').append($('guiControl'));
   const cameraMenu = $('cameraDepth');
@@ -225,7 +231,7 @@ async function run() {
     return;
   }
 
-  const [{session, index}, {signals}] = await Promise.all([openRuntime(world), loadScene(scene)]);
+  const [{session, index}, {signals, name: worldName}] = await Promise.all([openRuntime(world), loadScene(scene)]);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
   const scalars = scalarOutputs(index.variables);
   const written = session.bind_inputs(JSON.stringify(inputs));
@@ -249,6 +255,7 @@ async function run() {
   const held = new Set();
   let reverse = false;
   addEventListener('keydown', event => {
+    if (event.target.closest?.('input, select, textarea, [contenteditable]')) return;
     if (event.code === 'KeyR' && !event.repeat) reverse = !reverse;
     held.add(event.code);
     if (/^(Arrow|Space)/.test(event.code)) event.preventDefault();
@@ -263,6 +270,7 @@ async function run() {
 
   const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
+  let cameraEntity = followed;
   const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
   function draw(elapsed = Infinity) {
     drawn.update(values);
@@ -272,7 +280,7 @@ async function run() {
       });
     }
     // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
-    const body = drawn.body(followed);
+    const body = drawn.body(cameraEntity);
     forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
     eye.copy(body.position).addScaledVector(forward, -9).setY(body.position.y + 4.2);
     camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
@@ -306,6 +314,22 @@ async function run() {
     // The header's one line on a small screen.
     $('hudCompactReadout').textContent = shown.slice(0, 2).map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
   }
+
+  mountModelExplorer(document.body, [
+    {label: worldName, focus: () => { cameraEntity = followed; draw(); },
+      properties: [{label:'Entities', read: () => layout.count}],
+      fixed: inspectParameters(session, index, 'world').fixed},
+    ...layout.entities.map((_, slot) => {
+      const id = values[layout.offsets.id + slot];
+      const fields = slot === followed ? inspectParameters(session, index, 'system', metadata.liveParameters) : {};
+      return {
+        label: slot === followed ? name : 'Entity ' + id, depth: 1,
+        focus: () => { cameraEntity = slot; draw(); },
+        properties: [{label:'Entity ID', read: () => id}, ...(fields.properties ?? [])],
+        fixed: fields.fixed,
+      };
+    }),
+  ]);
 
   function resize() {
     const {clientWidth: width, clientHeight: height} = $('view');

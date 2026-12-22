@@ -1,4 +1,4 @@
-import {launchAddress,modelDisplayName,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
+import {hasEmptyDrive,launchAddress,modelDisplayName,noEntity,pageWorld,stagedCoastalWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
 import {createNamedRoom,namedRoomChannel,namedRoomId,observeDirectory,privateRoom,publicRoom,validFleetRoom} from './fleet-directory.mjs';
 import {optionalFleetSeat} from './fleet-seat.mjs';
 import {fleetNetworkChanges,legacyFleetService,multiplayerUnavailable} from './fleet-network.mjs';
@@ -12,10 +12,14 @@ export async function chooseVehicle(url){
   const world=$('worldType'),protocols={},pickers={};
   for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
   const hasSetup=Boolean($('scenario-status'));
-  const empty = modelDisplayName('Worlds.Empty.World').then(async name => ({
-    id:'empty', name, labels:{defender:await modelDisplayName('Entities.'+worlds.empty.entities.defender+'.Plant')}
-  })).catch(()=>null);
-  const singlePlayerWorlds = (await Promise.all([empty,stagedCoastalWorld()])).filter(Boolean);
+  const singlePlayerWorlds = [];
+  if (!hasSetup) {
+    const [available, coastal] = await Promise.all([hasEmptyDrive(), stagedCoastalWorld()]);
+    const labels = {[noEntity]: 'None'};
+    if (available) labels.defender = await modelDisplayName('Entities.' + worlds.empty.entities.defender + '.Plant').catch(() => 'Defender 110');
+    singlePlayerWorlds.push({id: 'empty', name: 'Empty World', labels});
+    if (coastal) singlePlayerWorlds.push(coastal);
+  }
   for(const entry of singlePlayerWorlds){
     if(![...world.options].some(option=>option.value===entry.id))world.add(new Option(entry.name,entry.id));
   }
@@ -210,7 +214,8 @@ export async function chooseVehicle(url){
     if(busy||launch.disabled)return;
     const vehicle=vehicles.value;
     if(!multi){
-      if(elsewhere()){location.assign(launchAddress(world.value,vehicle,spawn.value));return;}
+      const destination=launchAddress(world.value,vehicle,spawn.value);
+      if(destination){location.assign(destination);return;}
       dialog.close();finish({world:world.value,vehicle,spawnPoint:spawn.value});return;
     }
     if(!savePlayerName())return;

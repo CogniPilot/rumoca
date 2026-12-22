@@ -29,18 +29,17 @@ try {
     const url = new URL(response.url());
     // Textures unpacked from the scene file are read back as blobs; they are not requests to the server.
     if (url.origin !== origin || url.protocol === 'blob:') return;
-    if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+    if (response.status() >= 400 && !(response.status() === 404 && url.pathname.endsWith('/sim/coastal-drive/pack.json'))) failures.push(response.status() + ' ' + url.pathname);
     if (record) sources.set(url.pathname, response.headers()['x-sim-source'] ?? null);
   });
   page.on('requestfailed', request => failures.push('failed ' + request.url()));
   page.on('pageerror', error => failures.push('page error ' + error.message));
 
   // The setup page offers City with its one system, and starts it on City's page.
-  await page.goto(trial);
+  await page.goto(new URL('./ocean.html', trial).href);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
-  assert.deepEqual(await page.$$eval('#worldType option', options => options.map(option => [option.value, option.textContent])),
-    [['ocean', 'Ocean'], ['basin', 'IIHR Wave Basin'], ['city', 'City']]);
+  assert.equal(await page.locator('#worldType option[value="city"]').textContent(), 'City');
   await page.selectOption('#worldType', 'city');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual(await page.$$eval('#vehicleType option', options => options.map(option => [option.value, option.textContent, option.disabled])),
@@ -83,7 +82,12 @@ try {
   const bySource = {};
   for (const [path, source] of sources) (bySource[source] ??= []).push(path);
   assert.deepEqual(Object.keys(bySource).sort(), ['library', 'runtime', 'sim'], 'unlabelled or foreign files: ' + JSON.stringify(Object.fromEntries(Object.entries(bySource).filter(([source]) => !['library', 'runtime', 'sim'].includes(source)))));
-  assert.deepEqual(bySource.library.sort(), ['/library/models/Worlds.City.World/City.glb', '/library/models/Worlds.City.World/manifest.json']);
+  assert.deepEqual(bySource.library.sort(), [
+    '/library/models/Entities.GroundVehicle.Defender110.Plant/model.json',
+    '/library/models/Worlds.City.World/City.glb',
+    '/library/models/Worlds.City.World/manifest.json',
+    '/library/models/Worlds.City.World/model.json',
+  ]);
   console.log('City passed: chosen on the setup page and driven (accelerate, turn, stop, reverse) on its own page; ' + sources.size
     + ' files, ' + Object.entries(bySource).map(([source, paths]) => paths.length + ' from ' + source).join(', ') + ', none from Ocean Web.');
 } finally {

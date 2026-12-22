@@ -1,5 +1,5 @@
-import {readScenario, simWorlds, writeScenario} from './scenario.mjs';
-import {pageWorld, stagedCoastalWorld} from './worlds.mjs';
+import {emptyScenario, readScenario, simWorlds, writeScenario} from './scenario.mjs';
+import {hasEmptyDrive, noEntity, pageWorld, stagedCoastalWorld} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -13,7 +13,7 @@ const load = $('scenario-load');
 const launch = $('launchFleet');
 
 async function loadWorlds() {
-  const response = await fetch('../library/catalog.json');
+  const response = await fetch('../library/catalog.json', {signal: AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error('The model catalog could not be loaded.');
   const catalog = await response.json();
   const worlds = await simWorlds(catalog, async entry => {
@@ -27,10 +27,8 @@ async function loadWorlds() {
     worlds.push({id,name,model,bindings:new Map(Object.entries(entities)
       .map(([key,value])=>[key,'RumPakStd.Entities.'+value+'.System'])),labels:new Map(Object.entries(labels))});
   }
-  if (!worlds.some(candidate => candidate.id === world.value)) {
-    throw new Error('No compatible entities were found for this world.');
-  }
-  return worlds;
+  const empty=worlds.find(candidate=>candidate.id==='empty');
+  return [...worlds.filter(candidate=>candidate!==empty), emptyScenario(await hasEmptyDrive() ? empty : undefined)];
 }
 
 function change(select, value) {
@@ -118,6 +116,7 @@ closeAdvanced.observe(dialog, {attributes: true, attributeFilter: ['open']});
 closeAdvanced.observe(fleet, {attributes: true, attributeFilter: ['aria-pressed']});
 
 function initialize(worlds) {
+  const initial = new URLSearchParams(location.search).get('choose') ?? world.value;
   const selected = () => worlds.find(candidate => candidate.id === world.value);
   for (const option of [...world.options]) {
     const listed = worlds.find(candidate => candidate.id === option.value);
@@ -128,6 +127,8 @@ function initialize(worlds) {
   for (const listed of worlds) {
     if (![...world.options].some(option => option.value === listed.id)) world.add(new Option(listed.name, listed.id));
   }
+  const desired = worlds.some(candidate => candidate.id === initial) ? initial : 'empty';
+  world.value = desired;
   const here = pageWorld();
   let own;
 
@@ -138,12 +139,13 @@ function initialize(worlds) {
     // world's are listed from the table, and this world's are put back.
     if (id === here) {
       if (own && vehicles.options[0] !== own[0]) vehicles.replaceChildren(...own);
-    } else if (![...vehicles.options].every(option => bindings.has(option.value))) {
+    } else if (!vehicles.options.length || ![...vehicles.options].every(option => bindings.has(option.value))) {
       own ??= [...vehicles.options];
       vehicles.replaceChildren(...[...bindings.keys()].map(system => new Option(labels.get(system), system)));
     }
     for (const option of vehicles.options) option.disabled = !bindings.has(option.value);
     if (!bindings.has(vehicles.value)) change(vehicles, bindings.keys().next().value);
+    download.disabled=vehicles.value===noEntity;
   }
 
   // The viewer replaces the system options when the world changes, so follow
@@ -152,7 +154,7 @@ function initialize(worlds) {
   observer.observe(dialog, {attributes: true, attributeFilter: ['open']});
   observer.observe(vehicles, {childList: true});
   world.addEventListener('change', setAvailableSystems);
-  setAvailableSystems();
+  change(world, desired);
   dialog.querySelector('form').addEventListener('submit', event => {
     if (selected().bindings.has(vehicles.value)) return;
     event.preventDefault();
@@ -160,7 +162,8 @@ function initialize(worlds) {
     $('fleetLaunchStatus').textContent = 'Choose a compatible entity before launching.';
   }, {capture: true});
 
-  download.disabled = load.disabled = false;
+  load.disabled = false;
+  vehicles.addEventListener('change', () => { download.disabled = vehicles.value === noEntity; });
   load.addEventListener('click', () => file.click());
   download.addEventListener('click', () => {
     try {
@@ -206,6 +209,8 @@ try {
   initialize(await loadWorlds());
   dialog.querySelector('form').removeEventListener('submit', guard, {capture: true});
 } catch (error) {
+  initialize([emptyScenario()]);
+  dialog.querySelector('form').removeEventListener('submit', guard, {capture: true});
   const launchStatus = $('fleetLaunchStatus');
   launchStatus.textContent = error.message;
   launch.setAttribute('aria-describedby', launchStatus.id);

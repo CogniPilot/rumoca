@@ -29,12 +29,12 @@ try {
     return page;
   };
   const room = 'check-' + Date.now().toString(36);
-  const first = await open('./'), second = await open('./index.html?menu=1');
+  const first = await open('./ocean.html'), second = await open('./ocean.html?menu=1');
   assert.equal(await first.evaluate(join, room), 'ocean/' + room);
   assert.equal(await second.evaluate(join, room), 'ocean/' + room);
   await Promise.all([first, second].map(page => page.waitForFunction(() => window.peers.size === 1, null, {timeout: 20000})));
 
-  const alone = await open('./');
+  const alone = await open('./ocean.html');
   await alone.evaluate(join, room + '-other');
   await alone.waitForTimeout(3000);
   assert.equal(await alone.evaluate(() => window.peers.size), 0, 'a page in another room meets nobody');

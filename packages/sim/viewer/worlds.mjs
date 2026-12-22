@@ -11,7 +11,7 @@
 export const worlds = Object.freeze({
   ocean: {
     model: 'RumPakStd.Worlds.Outdoor.Ocean.World',
-    page: './',
+    page: './ocean.html',
     protocol: './fleet-protocol.mjs',
     picker: './ocean-picker.mjs',
     entities: {
@@ -42,6 +42,7 @@ export const worlds = Object.freeze({
   empty: {
     model: 'RumPakStd.Worlds.Utility.Empty.World',
     page: './empty.html',
+    emptyPage: './',
     entities: {defender: 'GroundVehicle.Defender110'},
     solo: true,
   },
@@ -61,6 +62,7 @@ export const worlds = Object.freeze({
 
 // The one system the setup page lists for a world that holds its vessel.
 export const heldVessel = 'vessel';
+export const noEntity = 'none';
 
 const root = new URL('./', import.meta.url);
 const pagePath = address => new URL(address, root).pathname.replace(/\/index\.html$/, '/');
@@ -69,7 +71,8 @@ const pagePath = address => new URL(address, root).pathname.replace(/\/index\.ht
 export function pageWorld(address = globalThis.location?.href, table = worlds) {
   if (!address) return undefined;
   const path = pagePath(address);
-  return Object.keys(table).find(id => pagePath(table[id].page) === path);
+  return Object.keys(table).find(id => [table[id].page, table[id].emptyPage]
+    .some(page => page && pagePath(page) === path));
 }
 
 function known(world, table) {
@@ -104,11 +107,21 @@ export function stagedCoastalWorld() {
     .catch(()=>null);
 }
 
-export async function modelDisplayName(id) {
+export async function modelMetadata(id) {
   const path = new URL('../library/models/' + id + '/model.json', root);
   const response = await fetch(path);
-  if (!response.ok) throw new Error('Missing display name for ' + id);
-  return (await response.json()).name;
+  if (!response.ok) throw new Error('Missing model metadata for ' + id);
+  return response.json();
+}
+
+export async function modelDisplayName(id) {
+  return (await modelMetadata(id)).name;
+}
+
+let emptyDrive;
+export function hasEmptyDrive() {
+  return emptyDrive ??= fetch(new URL('./runtime/empty/manifest.json', root), {method:'HEAD', signal:AbortSignal.timeout(3000)})
+    .then(response=>response.ok).catch(()=>false);
 }
 
 function withRooms(world, table) {
@@ -144,10 +157,12 @@ export async function worldPicker(world, table = worlds) {
 // vessel starts on its page as it is.
 export function launchAddress(world, system, spawnPoint, room, here = globalThis.location?.href, table = worlds) {
   const entry = table[known(world, table)];
-  if (!(entry.vessel ? system === heldVessel : Object.hasOwn(entry.entities, system))) throw new Error('This entity is unavailable in this world.');
+  const isEmpty = system === noEntity && entry.emptyPage;
+  if (!isEmpty && !(entry.vessel ? system === heldVessel : Object.hasOwn(entry.entities, system))) throw new Error('This entity is unavailable in this world.');
   if (room) withRooms(world, table);
-  if (pageWorld(here, table) === world) return null;
-  const address = new URL(entry.page, new URL('./', here));
+  const address = new URL(isEmpty ? entry.emptyPage : entry.page, new URL('./', here));
+  if (pagePath(here) === pagePath(address)) return null;
+  if (isEmpty) return address.href;
   if (entry.vessel) return address.href;
   if (entry.manifest) {
     address.searchParams.set('world', world);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 const [trial] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: node packages/sim/check-branding.mjs SIM_URL');
 const base = new URL(trial);
-const pages = ['.', 'index.html', 'onrt.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
+const pages = ['.', 'index.html', 'ocean.html', 'onrt.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
 // The model basin's page is part of /sim with the files it loads. Its propeller page, that page's flow
 // fields and the wind tunnel are not.
 const basin = ['assets/onrt/geometry.bin', 'assets/onrt/parts.json', 'assets/onrt/wake.json', 'assets/onrt/Case3.12-000_EFD.dat',
@@ -23,6 +23,10 @@ for (const path of [...pages, ...modules]) {
   const text = await response.text();
   assert.ok(!/Ocean Web|Back to ocean_web|<title>ocean_web/i.test(text), path + ' still exposes the old name');
   if (path === '.' || path === 'index.html') {
+    assert.match(text, /<title>Empty World · Rumoca Sim<\/title>/);
+    assert.match(text, /rel="manifest"/);
+  }
+  if (path === 'ocean.html') {
     assert.match(text, /<title>Rumoca Sim<\/title>/);
     assert.match(text, /<option value="ocean">Open ocean<\/option>/);
     assert.match(text, /rel="manifest"/);
