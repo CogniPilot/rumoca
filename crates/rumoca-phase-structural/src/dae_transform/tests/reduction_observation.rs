@@ -121,7 +121,7 @@ fn accepted_rounds_shrink_the_residue_monotonically() {
     );
 }
 
-fn assert_prepared_dae_matches(plain: &PreparedDae<'_>, traced: &PreparedDae<'_>) {
+pub(super) fn assert_prepared_dae_matches(plain: &PreparedDae<'_>, traced: &PreparedDae<'_>) {
     let PreparedDae::Transformed {
         dae: plain_dae,
         manifold: plain_manifold,

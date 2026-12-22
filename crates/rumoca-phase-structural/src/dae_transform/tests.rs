@@ -20,6 +20,7 @@ mod manifold_fields;
 mod materialized_witnesses;
 mod model_conditionals;
 mod nested_scoped_functions;
+mod pristine_retry;
 mod projected_initial_pins;
 mod rate_values;
 mod reconstruction_failures;
