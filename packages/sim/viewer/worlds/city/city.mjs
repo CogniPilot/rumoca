@@ -150,15 +150,42 @@ function mountHud(system) {
   return state;
 }
 
+async function createRenderer(canvas, address, controls) {
+  const nativeAvailable = document.body.dataset.modelicaRenderer === 'true';
+  const native = nativeAvailable && address.searchParams.get('renderer') !== 'three';
+  if (nativeAvailable) {
+    const label = Object.assign(document.createElement('label'), {className: 'control-select'});
+    const options = document.createElement('select');
+    options.append(new Option('Modelica (WebGPU)', 'modelica'), new Option('Three.js', 'three'));
+    options.value = native ? 'modelica' : 'three';
+    options.onchange = () => {
+      address.searchParams.set('renderer', options.value);
+      location.assign(address);
+    };
+    label.append(Object.assign(document.createElement('span'), {textContent: 'Renderer'}), options);
+    controls.append(label);
+  }
+  if (native) {
+    const {createModelicaRaster} = await import('../../modelica-raster.mjs');
+    const renderer = await createModelicaRaster(canvas);
+    document.body.dataset.renderer = 'modelica-webgpu';
+    return renderer;
+  }
+  const renderer = new T.WebGLRenderer({canvas, antialias: true});
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  document.body.dataset.renderer = 'three';
+  return renderer;
+}
+
 async function run() {
   if (world !== 'city') throw new Error('This page presents City.');
-  const requested = new URL(location.href).searchParams.get('system') ?? 'defender';
+  const address = new URL(location.href);
+  const requested = address.searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
   const hud = mountHud(requested);
 
-  const renderer = new T.WebGLRenderer({canvas: $('view'), antialias: true});
-  renderer.outputColorSpace = T.SRGBColorSpace;
-  renderer.toneMapping = T.ACESFilmicToneMapping;
+  const renderer = await createRenderer($('view'), address, $('vehicleControls'));
   const scene = new T.Scene();
   scene.background = new T.Color(0x9fc4e8);
   scene.add(new T.HemisphereLight(0xdfeaff, 0x4a4a42, 1.6));

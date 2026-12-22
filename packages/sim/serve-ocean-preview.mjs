@@ -8,11 +8,13 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {cityPage, published, withVersion} from './site.mjs';
 
-const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner}} = parseArgs({
+const {positionals: [inputPath, previewPath], values: {port, 'agibot-runner': agibotRunner,
+  'modelica-shader': modelicaShader}} = parseArgs({
   allowPositionals: true,
-  options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'}},
+  options: {port: {type: 'string', default: '4184'}, 'agibot-runner': {type: 'string'},
+    'modelica-shader': {type: 'string'}},
 });
-if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE]');
+if (!inputPath || !previewPath) throw new Error('Usage: node packages/sim/serve-ocean-preview.mjs SIM_INPUTS PREVIEW_DATA [--port NUMBER] [--agibot-runner EXECUTABLE] [--modelica-shader FILE]');
 
 const viewer = fileURLToPath(new URL('./viewer/', import.meta.url));
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
@@ -23,10 +25,14 @@ const audio = fileURLToPath(new URL('../../modelica/Rumoca/Worlds/Resources/Audi
 const input = resolve(inputPath), preview = resolve(previewPath);
 const generated = join(input, 'generated'), ocean = join(input, 'ocean_web/viewer');
 const version = Date.now().toString(16);
+const shaderFile = modelicaShader && resolve(modelicaShader);
+const shaderInfo = shaderFile && await stat(shaderFile);
+if (shaderInfo && !shaderInfo.isFile()) throw new Error('The Modelica shader path must be a file.');
 const previewAddress = agibotRunner ? '/sim/?control=agibot' : '/sim/?control=microduck&agibot=1';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript',
   '.json':'application/json','.xml':'application/xml','.wasm':'application/wasm','.svg':'image/svg+xml',
-  '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.opus':'audio/ogg','.wav':'audio/wav'};
+  '.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.glb':'model/gltf-binary','.mp3':'audio/mpeg','.opus':'audio/ogg','.wav':'audio/wav',
+  '.wgsl':'text/plain; charset=utf-8'};
 
 async function fileIn(root, path) {
   const file = resolve(root, path);
@@ -36,6 +42,8 @@ async function fileIn(root, path) {
 }
 
 async function entry(path) {
+  if (path === '/sim/assets/modelica-render/surface.wgsl' && shaderInfo)
+    return {file: shaderFile, size: shaderInfo.size};
   if (path.startsWith('/sim/agibot-preview/')) {
     const relative = path.slice('/sim/agibot-preview/'.length);
     if (relative === 'scene.json' || relative === 'poses.json') return fileIn(preview, relative);
@@ -117,11 +125,13 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const path = decodeURIComponent(url.pathname);
     if (path === '/sim/agibot-preview/walk') return await walkAgibot(request, response, url.searchParams.get('command'));
-    if (path === '/' || path === '/sim') return response.writeHead(302, {Location: previewAddress}).end();
+    if (path === '/' || path === '/sim' || (shaderFile && path === '/sim/' && !url.search))
+      return response.writeHead(302, {Location: previewAddress}).end();
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
+    const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
     if (path === '/sim/city.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}>`);
+      const page = (await cityPage(viewer)).replace('<body data-world="city">', `<body data-world="city"${walking}${renderer}>`);
       response.writeHead(200, {'Content-Type': mime['.html'], 'Cache-Control':'no-store',
         'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'});
       return response.end(request.method === 'HEAD' ? undefined : withVersion('city.html', page, version));
@@ -134,7 +144,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store'};
     if (path === '/sim/' || path === '/sim/index.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
-      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}>`);
+      const page = (await readFile(asset.file, 'utf8')).replace('<body>', `<body data-default-runtime="world"${walking}${renderer}>`);
       return response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : withVersion('index.html', page, version));
     }
     response.writeHead(200, {...headers, 'Content-Length': asset.size});

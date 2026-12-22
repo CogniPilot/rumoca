@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Rendering;
+package Examples "Native Modelica rendering of ECS entity data"
+  import Core = Rumoca.Simulation.Core;
+
+  model ArticulatedFigure "Color-coded links of a MultiBodyLie revolute tree"
+    extends Core.Entity(id=1,meshId=1,rendered(maxLinks=7));
+    input Real phase;
+  protected
+    Real p[7,3];
+    Real R[7,3,3];
+  equation
+    (p,R)=Rumoca.MultiBodyLie.Math.revoluteTreePose(
+      {0,1,1,3,1,5,1},
+      {{0,0,0.40},{0,-0.23,-0.09},{0,0,-0.37},{0,0.23,-0.09},{0,0,-0.37},{0,0,-0.54}},
+      {identity(3) for i in 1:6},{{0,0,1},{1,0,0},{1,0,0},{1,0,0},{1,0,0},{0,1,0}},
+      {0,0.62*sin(phase),0.23*sin(phase),-0.62*sin(phase),-0.23*sin(phase),0},
+      {0,0,0.76},identity(3));
+    rendered.pose.r=p[1,:];
+    rendered.pose.q={1,0,0,0};
+    rendered.nLinks=7;
+    for i in 1:7 loop
+      rendered.linkPose[i,:]=cat(1,p[i,:],Rumoca.LieGroups.SO3.Quat.from_DCM(R[i,:,:]));
+    end for;
+  end ArticulatedFigure;
+
+  model Ground "Static plane entity"
+    extends Core.Entity(id=2,meshId=2,rendered(maxLinks=7));
+  equation
+    rendered.pose.r={0,0,0};
+    rendered.pose.q={1,0,0,0};
+    rendered.nLinks=0;
+    rendered.linkPose=zeros(7,7);
+  end Ground;
+
+  partial model Display "Scene facts read from the Core Render system"
+    parameter Integer width(min=1)=40;
+    parameter Integer height(min=1)=30;
+    Core.Systems.Render render(nEntities=2,maxLinks=7);
+    ArticulatedFigure figure;
+    Ground ground;
+  protected
+    constant Real ray[3]={-0.96,0,-0.28};
+    constant Real up[3]={-0.28,0,0.96};
+    constant Real eye[3]={2.88,0,1.45};
+    constant Real radii[7]={0.24,0.17,0.14,0.14,0.14,0.14,0.15};
+    constant Real colors[7,3]={{0.93,0.55,0.13},{0.96,0.84,0.41},{0.08,0.69,0.77},
+      {0.08,0.69,0.77},{0.22,0.42,0.90},{0.22,0.42,0.90},{0.85,0.24,0.19}};
+    Real phase(start=0.35,fixed=true);
+    Real radius[7];
+  equation
+    der(phase)=2;
+    figure.phase=phase;
+    connect(figure.rendered,render.entities[1]);
+    connect(ground.rendered,render.entities[2]);
+    for i in 1:7 loop
+      radius[i]=if i <= render.nLinks[1] and render.meshId[1] == 1 then radii[i] else 0;
+    end for;
+  end Display;
+
+  model Frame "CPU reference frame with all pixels in Modelica"
+    extends Display;
+    output Real rgb[height,width,3];
+  equation
+    for row in 1:height loop
+      for col in 1:width loop
+        rgb[row,col,:]=Software.pixel(
+          eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height,
+          ray,render.linkPose[1,:,:],radius,colors,render.pose[2,3],{0,0,1,3,1,5,0});
+      end for;
+    end for;
+    annotation(experiment(StopTime=0.25,Interval=0.25));
+  end Frame;
+
+  model Pixel "Sphere and plane proof for one GPU invocation"
+    input Real width(min=1)=64;
+    input Real height(min=1)=48;
+    input Real row=24;
+    input Real col=32;
+    input Real linkPose[7,7]=zeros(7,7) "One entity's active link-pose rows from Render";
+    input Real radius[7]=zeros(7);
+    input Real color[7,3]=zeros(7,3);
+    input Real planeHeight=0 "Ground entity elevation from Render.pose";
+    output Real rgb[3] "Linear color written by this invocation";
+  protected
+    constant Real ray[3]={-0.96,0,-0.28};
+    constant Real up[3]={-0.28,0,0.96};
+    constant Real eye[3]={2.88,0,1.45};
+    constant Real light[3]={0.36,-0.48,0.8};
+    Real origin[3];
+    Real floorDepth;
+    Real floorPoint[3];
+    Real floorLight;
+    Real offset[7,3];
+    Real projected[7];
+    Real discriminant[7];
+    Real depth[7];
+    Real irradiance[7];
+    Real nearest[8];
+    Real colorAt[8,3];
+  equation
+    origin=eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height;
+    floorDepth=(planeHeight-origin[3])/ray[3];
+    floorPoint=origin+floorDepth*ray;
+    floorLight=0.78+0.16*cos(7*floorPoint[1])*cos(7*floorPoint[2]);
+    nearest[1]=noEvent(if floorDepth>0 then floorDepth else 1e12);
+    colorAt[1,:]=noEvent(if floorDepth>0 then floorLight*{0.43,0.51,0.50} else {0.14,0.26,0.40});
+    for i in 1:7 loop
+      offset[i,:]=origin-linkPose[i,1:3];
+      projected[i]=offset[i,:]*ray;
+      discriminant[i]=projected[i]^2-offset[i,:]*offset[i,:]+radius[i]^2;
+      depth[i]=-projected[i]-sqrt(noEvent(max(0,discriminant[i])));
+      irradiance[i]=0.23+0.77*noEvent(max(0,(offset[i,:]+depth[i]*ray)*light/max(radius[i],1e-6)));
+      nearest[i+1]=noEvent(if radius[i]>0 and discriminant[i]>0 and depth[i]>0 and depth[i]<nearest[i]
+        then depth[i] else nearest[i]);
+      colorAt[i+1,:]=noEvent(if nearest[i+1]<nearest[i] then irradiance[i]*color[i,:] else colorAt[i,:]);
+    end for;
+    rgb=colorAt[8,:];
+  end Pixel;
+end Examples;

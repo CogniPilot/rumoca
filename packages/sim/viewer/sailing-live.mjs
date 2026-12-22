@@ -1,3 +1,4 @@
+import {oceanModelicaViewport} from './ocean-modelica-viewport.mjs';
 import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
@@ -391,6 +392,7 @@ async function run(saved=readReset(),carried){
   renderer.debug.checkShaderErrors=mpDebug||url.searchParams.has('debugShaders');
   renderer.setPixelRatio(Math.min(mobile ? .8 : 1,devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;
   cleanup(()=>{renderer.dispose();renderer.forceContextLoss();});
+  const modelicaViewport=oceanModelicaViewport(renderer.domElement,$('sceneRenderer'),url,signal);
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(52,1,.045,objectDrawRange);camera.up.set(0,0,1);
   const {draw:drawSpawnEffects,prepare:prepareSpawn}=modelSpawnEffects(T,scene,renderer,signal,'z',cue=>audio.playCue(cue));
   let duckPrograms;
@@ -6883,8 +6885,12 @@ async function run(saved=readReset(),carried){
           if(range)bottom.geometry.setDrawRange(0,Infinity);
         }
       }
-      if(face)face.visible=true;
       probe?.mark('main scene render');
+      try{
+        modelicaViewport?.draw(camera,drawOcean&&eyeHeight>surfaceBand,ocean.U.tide.value,
+          ocean.U.sunDir.value,island,boardwalkMesh,agibotPreview?.group);
+        if(modelicaViewport)probe?.mark('Modelica viewport');
+      }finally{if(face)face.visible=true;}
       if(probe&&drawOcean){
         const {calls,triangles}=renderer.info.render;
         renderContext={camera:viewMode,eyeHeight,hullDistance,reflection:reflectionLabel(),disabledEffects,

@@ -1,0 +1,16 @@
+version = 1
+name = "wgsl-surface"
+description = "Modelica surface shading for the WebGPU raster pass"
+ir = "solve"
+reads = ["solve"]
+execution_mode = "jit"
+deployment_class = "gpu"
+readiness_level = 0
+
+[capabilities]
+exact_algebraic_assignments = true
+scalar_fallback = true
+
+[[files]]
+path = "surface.wgsl"
+template = "surface.wgsl.jinja"
