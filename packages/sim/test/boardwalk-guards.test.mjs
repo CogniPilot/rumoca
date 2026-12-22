@@ -2,12 +2,36 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import * as T from '../viewer/vendor/three.module.mjs';
+import {guardMeshes} from '../viewer/boardwalk-guards.mjs';
 import {surveyBoardwalk} from '../viewer/island-boardwalk.mjs';
 import {boardwalkSurfaceFromLayout} from '../viewer/microduck-ground.mjs';
 import {pierSolids} from '../viewer/ocean-pier.mjs';
 import {supportPlanes, walkingWind} from '../viewer/agibot-preview.mjs';
 import {boardwalkGuards, boardwalkSolids, curbHeight, guardSampler, islandObstacleInput, islandObstacleSlots} from '../viewer/island-obstacles.mjs';
 import {cocktailScale} from '../viewer/microduck-cocktail.mjs';
+
+test('the rendered loop and ramp planks meet at shared edges', () => {
+  const shell = new T.Group();
+  for (const name of ['Salt-weathered wood', 'Braided hemp']) {
+    shell.add(new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial({name})));
+  }
+  const sections = [0, .15, .3].map(x => [[x, 0, 1], [x, 2, 1]]);
+  const ramp = {patches: [{x0: 0, x1: .3, y0: 2, y1: 4,
+    sw: 1, se: .9, nw: 1, ne: .9, alongX: true}]};
+  const group = guardMeshes(T, shell, {boards: [], posts: [], ropes: [], ramp, sections});
+  const planks = group.getObjectByName('Boardwalk and beach access');
+  const bounds = new T.Box3().setFromBufferAttribute(planks.geometry.attributes.position);
+  const points = Array.from({length: planks.count}, (_, index) => {
+    const transform = new T.Matrix4();
+    planks.getMatrixAt(index, transform);
+    return bounds.clone().applyMatrix4(transform);
+  });
+
+  assert.ok(Math.abs(points[0].max.x - points[1].min.x) < 1e-7);
+  assert.ok(Math.abs(points[3].max.x - points[4].min.x) < 1e-7);
+  assert.ok(Math.abs(points[0].max.y - points[3].min.y) < 1e-7);
+});
 
 test('the bridge joins both toe boards with a clear opening between the posts', () => {
   const sections = Array.from({length: 32}, (_, i) => {

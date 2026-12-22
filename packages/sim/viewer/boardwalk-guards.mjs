@@ -44,7 +44,8 @@ export function guardMeshes(T,shell,{boards,posts,ropes,ramp,sections}){
       const x=(a[0]+b[0]+c[0]+d[0])/4,y=(a[1]+b[1]+c[1]+d[1])/4;
       const u=(b[0]+d[0]-a[0]-c[0])/2,v=(b[1]+d[1]-a[1]-c[1])/2;
       const outer=Math.hypot(d[0]-b[0],d[1]-b[1]),inner=Math.hypot(c[0]-a[0],c[1]-a[1]);
-      const width=(outer+inner)/2-.002,scale=width/Math.hypot(u,v);
+      // Share the plank edges. Subpixel openings flicker as the camera crosses them.
+      const width=(outer+inner)/2,scale=width/Math.hypot(u,v);
       const curved=outer-inner>1e-6;
       if(curved)taper=(outer-inner)/width;
       (curved?corners:planks).push(new T.Matrix4().set(u,-v*scale,0,x,v,u*scale,0,y,0,0,.05,a[2]-.025,0,0,0,1));
@@ -54,7 +55,7 @@ export function guardMeshes(T,shell,{boards,posts,ropes,ramp,sections}){
       for(let i=0;i<n;i++){
         const x=p.x0+dx*(p.alongX?(i+.5)/n:.5),y=p.y0+dy*(p.alongX?.5:(i+.5)/n);
         const slope=[0,0],z=rampHeight(p,x,y,slope);
-        const w=p.alongX?dx/n-.002:dx,h=p.alongX?dy:dy/n-.002;
+        const w=p.alongX?dx/n:dx,h=p.alongX?dy:dy/n;
         // The long axis follows the grain. Shear the plank to its support plane.
         const a=p.alongX?0:w,b=p.alongX?-w:0,c=p.alongX?h:0,d=p.alongX?0:h;
         planks.push(new T.Matrix4().set(a,b,0,x,c,d,0,y,
