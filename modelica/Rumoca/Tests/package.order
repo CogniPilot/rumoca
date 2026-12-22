@@ -107,6 +107,7 @@ WorldContactTests
 CityWall
 CityCurbTurn
 BodyContactTests
+ActorMotionTests
 MeshContactTests
 MarinePhysicsTests
 HullWindageTests
