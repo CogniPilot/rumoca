@@ -57,6 +57,7 @@ end Example;
 | `Planning` | Path and trajectory planning algorithms |
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `ReinforcementLearning` | Environment interfaces and policy training methods |
+| `Rendering` | Rendering and differentiable computer vision |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
 | `Simulation` | Entities, Components, Systems and Resources: a domain-neutral core and a robotics layer |
