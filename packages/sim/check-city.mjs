@@ -83,6 +83,7 @@ try {
   for (const [path, source] of sources) (bySource[source] ??= []).push(path);
   assert.deepEqual(Object.keys(bySource).sort(), ['library', 'runtime', 'sim'], 'unlabelled or foreign files: ' + JSON.stringify(Object.fromEntries(Object.entries(bySource).filter(([source]) => !['library', 'runtime', 'sim'].includes(source)))));
   assert.deepEqual(bySource.library.sort(), [
+    '/library/models/Entities.GroundVehicle.Defender110.Plant/defender-110.glb',
     '/library/models/Entities.GroundVehicle.Defender110.Plant/model.json',
     '/library/models/Worlds.City.World/City.glb',
     '/library/models/Worlds.City.World/manifest.json',

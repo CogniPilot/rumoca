@@ -107,9 +107,12 @@ export function stagedCoastalWorld() {
     .catch(()=>null);
 }
 
+export function modelAssetUrl(id, file) {
+  return new URL(file, new URL('../library/models/' + id + '/', root));
+}
+
 export async function modelMetadata(id) {
-  const path = new URL('../library/models/' + id + '/model.json', root);
-  const response = await fetch(path);
+  const response = await fetch(modelAssetUrl(id, 'model.json'));
   if (!response.ok) throw new Error('Missing model metadata for ' + id);
   return response.json();
 }

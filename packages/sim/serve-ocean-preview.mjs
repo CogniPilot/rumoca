@@ -75,8 +75,13 @@ async function entry(path) {
     const folder = worlds.get(worldAsset[1]), name = worldAsset[2];
     return fileIn(name === 'model.json' ? folder : join(folder, 'Resources/Visualization'), name);
   }
-  const entityMetadata = /^\/library\/models\/Entities\.(\w+)\.(\w+)\.\w+\/model\.json$/.exec(path);
-  if (entityMetadata) return fileIn(join(content,'Entities'), join(entityMetadata[1],entityMetadata[2],'model.json'));
+  const entityAsset = /^\/library\/models\/Entities\.(\w+)\.(\w+)\.\w+\/([^/]+)$/.exec(path);
+  if (entityAsset) {
+    const [, category, entity, name] = entityAsset;
+    const folder = join(content, 'Entities', category, entity);
+    const asset = await fileIn(name === 'model.json' ? folder : join(folder, 'Resources/Visualization'), name);
+    if (asset) return asset;
+  }
   const microduckAssets = '/library/models/Entities.Humanoid.Microduck.Robot/';
   if (path.startsWith(microduckAssets)) return fileIn(system, path.slice(microduckAssets.length));
   if (!path.startsWith('/sim/')) return null;

@@ -2,8 +2,10 @@
 
 An original drive from the existing downtown district onto an uphill highway,
 through the Pine Ridge exit, and down to South Beach. The Modelica terrain
-runs continuously while the browser loads the visible GLB tiles. The prototype
-uses the Rumoca Defender plant with a simple procedural vehicle shell.
+runs continuously while the browser loads the visible GLB tiles. The Defender's
+chassis and individual wheels use the Render System poses.
+The shared [Defender asset](../../../Entities/GroundVehicle/Defender110/Resources/README.md)
+includes the cabin and glazing.
 
 The grid uses 192 m tiles. Near tiles have finer terrain and facade details.
 Far tiles keep a coarse landscape and skyline. The viewer prefetches ahead of
@@ -47,6 +49,6 @@ runtime. Staging samples the Modelica surface runtime for the terrain mesh,
 shoreline, and sign elevations.
 
 The downtown GLB reuses the [City assets and credits](../City/Resources/README.md).
-The terrain, procedural houses and palms, signs, and car shell are original
+The terrain, procedural houses and palms, signs, and roadside props are original
 to this world. For the next scale test, add a region outside the current
 corridor and measure load latency at highway speed before expanding the grid.

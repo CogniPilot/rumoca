@@ -31,11 +31,13 @@ export async function launchAssets(location,defaultManifest,readJSON,defaults={}
   if(!world || !entity)throw Error('Unknown world or entity in the launch address');
   const drive=entity.row.drives?.find(choice=>choice.world===worldName);
   if(!drive)throw Error(entityName+' has no runtime for '+worldName);
+  const visual = entity.row.visualization;
   return {
     map:address(world.row.map,world.base),
     roads:address(world.row.roads,world.base),
     runtime:address(drive.runtime,entity.base),
     model:drive.model,
+    ...(visual ? {visual: {...visual, url: address(visual.glb, entity.base)}} : {}),
     ...(world.builtFrom ? {builtFrom:world.builtFrom} : {})
   };
 }

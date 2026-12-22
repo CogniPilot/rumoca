@@ -2,6 +2,9 @@
 // rows pin the contract (render-system.mjs's header) without a runtime.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {GLTFLoader} from '../viewer/vendor/gltf-loader.mjs';
+import {linkedVisual} from '../viewer/linked-visual.mjs';
 import * as T from '../viewer/vendor/three.module.mjs';
 import {entityLinks, entityPose, renderPrefix, renderedLayout, scalarOutputs} from '../viewer/render-system.mjs';
 import {renderedScene} from '../viewer/rendered.mjs';
@@ -117,6 +120,30 @@ test('the scene places each body and its active links through frames.mjs', () =>
   assert.deepEqual(second.position.toArray(), [0, 0, -0]);
   drawn.remove();
   assert.equal(scene.children.length, 0);
+});
+
+test('the Defender GLB uses the chassis pose and four independent wheel pivots', async () => {
+  const base = new URL('../../../modelica/packs/RumPakStd/Entities/GroundVehicle/Defender110/', import.meta.url);
+  const {visualization} = JSON.parse(await readFile(new URL('model.json', base), 'utf8'));
+  const bytes = await readFile(new URL('Resources/Visualization/' + visualization.glb, base));
+  const {scene: asset} = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');
+  const create = linkedVisual(asset, visualization);
+  const scene = new T.Scene();
+  const layout = renderedLayout(variables);
+  const values = read(layout);
+  values[layout.offsets.nLinks] = 4;
+  const drawn = renderedScene(scene, layout, {visuals: [create]});
+  drawn.update(values);
+  scene.updateMatrixWorld();
+  const chassis = drawn.body(0).getObjectByName('Chassis');
+  assert.ok(chassis.getObjectByName('SteeringWheel'));
+  const forward = new T.Vector3(0, 0, -1).transformDirection(chassis.matrixWorld);
+  assert.ok(forward.distanceTo(new T.Vector3(0, 0, -1)) < 1e-12);
+  for (const [slot, name] of visualization.links.entries()) {
+    const wheel = scene.children[slot + 1].getObjectByName(name);
+    const {r: [east, north, up]} = entityLinks(layout, values, 0)[slot];
+    assert.deepEqual(wheel.getWorldPosition(new T.Vector3()).toArray(), [east, up, -north || 0]);
+  }
 });
 
 test('a meshId the world computes is read each step; a parameter one comes from the index', async () => {

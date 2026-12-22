@@ -118,7 +118,8 @@ System catalog previews
 Resources/Visualization/preview.webp images are rendered thumbnails.
 Hobie 16, Pilothouse sloop, Sea Ray Sundancer 320, Boston Whaler 190,
 Piccard and herring gull show the CogniPilot/ocean_web visualization rigs.
-The Defender 110 preview shows the CogniPilot/bundle_web park SUV CAD model.
+The Defender 110 preview and driving scenes use the CogniPilot/bundle_web
+park SUV CAD model and FreeCAD source, Apache-2.0.
 The Sport Cub S2 preview uses Rumoca's fixed-wing example aircraft as a
 representative visualization. It is not a dimensional reference for the model.
 https://github.com/CogniPilot/ocean_web

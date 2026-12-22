@@ -67,54 +67,6 @@ export function coastalScenery(scene,{layout,signs,tiles,shore}) {
   return coastalSurf(scene,layout,tiles,shore);
 }
 
-export function coastalVehicle(scene) {
-  const body=new T.Group();
-  const paint=new T.MeshStandardMaterial({color:0x9d5840,roughness:.33,metalness:.47});
-  const dark=new T.MeshStandardMaterial({color:0x202130,roughness:.56});
-  const silver=new T.MeshStandardMaterial({color:0x7e8a91,roughness:.4,metalness:.75});
-  const screen=new T.MeshStandardMaterial({color:0x283d51,metalness:.52,roughness:.24});
-  const lamp=new T.MeshBasicMaterial({color:0xffdfad}),tail=new T.MeshBasicMaterial({color:0xd42e38});
-  const box=(size,where,material)=>{
-    const mesh=new T.Mesh(new T.BoxGeometry(...size),material);
-    mesh.position.set(...where);
-    body.add(mesh);
-  };
-  box([1.99,.53,4.73],[0,.23,0],paint);
-  box([1.87,.61,2.55],[0,.77,.46],screen);
-  box([1.95,.095,2.67],[0,1.095,.46],paint);
-  box([1.98,.18,.23],[0,.07,2.34],dark);
-  box([1.98,.18,.23],[0,.07,-2.34],silver);
-  for(const side of [-1,1]) {
-    box([.25,.13,.05],[side*.72,.33,-2.38],lamp);
-    box([.25,.13,.05],[side*.72,.34,2.38],tail);
-    box([.062,.51,2.55],[side*.93,.78,.46],screen);
-    box([.08,.6,.09],[side*.94,.78,.56],paint);
-  }
-  scene.add(body);
-  const tireGeometry=new T.CylinderGeometry(.407,.407,.29,24).rotateZ(Math.PI/2);
-  const hubGeometry=new T.CylinderGeometry(.22,.22,.295,12).rotateZ(Math.PI/2);
-  const wheels=Array.from({length:4},()=>{
-    const group=new T.Group();
-    const tire=new T.Mesh(tireGeometry,dark),hub=new T.Mesh(hubGeometry,silver);
-    group.add(tire,hub);
-    scene.add(group);
-    return group;
-  });
-  return {
-    body,
-    update(values) {
-      const [east,north,up,heading,pitch,roll]=values;
-      body.position.set(east,up,-north);
-      body.rotation.set(pitch,-heading,-roll,'YXZ');
-      for(const [i,wheel] of wheels.entries()){
-        const k=7+3*i;
-        wheel.position.set(values[k],values[k+2],-values[k+1]);
-        wheel.rotation.set(values[21+i],-heading-(i<2?values[19+i]:0),-roll,'YXZ');
-      }
-    }
-  };
-}
-
 export function drawRoute(canvas,paths) {
   const ctx=canvas.getContext('2d');
   const px=x=>25+(x+225)*.37,pz=z=>canvas.height-11-(65-z)*.142;

@@ -10,7 +10,7 @@ test('launch combines a remote world and entity while resolving each against its
   const files={
     'https://sim.test/coastal/pack.json':{schema:1},
     'https://terrain.test/pines/pack.json':{schema:1,worlds:[{id:'pines',map:'map.json',roads:'roads.glb'}]},
-    'https://vehicles.test/rovers/pack.json':{schema:1,entities:[{id:'rover',drives:[
+    'https://vehicles.test/rovers/pack.json':{schema:1,entities:[{id:'rover',visualization:{glb:'rover.glb',body:'Chassis',links:['Wheel']},drives:[
       {world:'pines',runtime:'pines/manifest.json',model:'RoverDrive'}
     ]}]}
   };
@@ -18,6 +18,8 @@ test('launch combines a remote world and entity while resolving each against its
   assert.equal(assets.map.href,'https://terrain.test/pines/map.json');
   assert.equal(assets.runtime.href,'https://vehicles.test/rovers/pines/manifest.json');
   assert.equal(assets.model,'RoverDrive');
+  assert.equal(assets.visual.url.href,'https://vehicles.test/rovers/rover.glb');
+  assert.deepEqual(assets.visual.links,['Wheel']);
   launch.searchParams.set('entity','unknown');
   await assert.rejects(launchAssets(launch,'pack.json',url=>files[url.href]),/Unknown world or entity/);
 });

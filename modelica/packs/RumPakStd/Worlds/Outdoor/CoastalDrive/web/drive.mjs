@@ -5,7 +5,9 @@ import {cityInteriors} from './city-interiors.mjs';
 import {cityTreeWind} from './city-tree-wind.mjs';
 import {streamTiles} from './world-tile-streaming.mjs';
 import {shoreEast} from './terrain.mjs';
-import {coastalScenery,coastalVehicle,drawRoute} from './scenery.mjs';
+import {coastalScenery,drawRoute} from './scenery.mjs';
+import {loadLinkedVisual} from './linked-visual.mjs';
+import {renderedLayout, renderedScene} from './rendered.mjs';
 import {launchAssets} from './asset-pack-catalog.mjs';
 import {coastalGround} from './coastal-ground.mjs';
 
@@ -71,14 +73,12 @@ function controls() {
   };
 }
 
-const coords=(name,n)=>Array.from({length:n},(_,i)=>name+'['+(i+1)+']');
-const wheelCoords=Array.from({length:4},(_,i)=>[1,2,3].map(j=>'wheelsENU['+(i+1)+','+j+']')).flat();
-
 async function start() {
   const assets=await launchAssets(location.href,new URL('pack.json',world).href,fetchJSON,{world:'coastal-drive',entity:'defender-110'});
   const base=new URL('.',assets.runtime);
-  const [map,description,roads]=await Promise.all([
-    fetchJSON(assets.map),fetchJSON(assets.runtime),fetchScene(assets.roads)
+  const [map,description,roads,createVisual]=await Promise.all([
+    fetchJSON(assets.map),fetchJSON(assets.runtime),fetchScene(assets.roads),
+    assets.visual && loadLinkedVisual(assets.visual),
   ]);
   const index=await loadFmuIndex(new URL(description.index,base),description.sha256);
   if(assets.builtFrom && (!index.builtFrom ||
@@ -88,9 +88,15 @@ async function start() {
   if(index.modelName!==assets.model)throw Error('The entity runtime does not match its asset pack');
   const sim=await openFmuSession({index,base,instanceName:'coastal-drive'});
   const inputs=new Float64Array(5),input=sim.bind_inputs('["drive","brake","steering","boost","reverseRequest"]');
-  const output=sim.bind_outputs(JSON.stringify([...coords('chassisENU',3),...coords('attitude',3),'speed',
-    ...wheelCoords,...coords('wheelSteer',2),...coords('wheelSpin',4)]));
-  const steer=controls(),vehicle=coastalVehicle(scene);
+  const layout = renderedLayout(index.variables);
+  const output = sim.bind_outputs(JSON.stringify([...layout.names, 'attitude[1]', 'speed']));
+  const steer = controls(), vehicle = renderedScene(scene, layout, {visuals: [createVisual]});
+  const driveState = values => ({
+    east: values[layout.offsets.pose],
+    north: values[layout.offsets.pose + 1],
+    heading: values[layout.names.length],
+    speed: values[layout.names.length + 1],
+  });
   scene.add(roads);
   const surf=coastalScenery(scene,map);
   let wind;
@@ -138,7 +144,7 @@ async function start() {
   const step=.02;
   renderer.setAnimationLoop(now=>{
     if(ticks===0||ticks%6===0) {
-      const [east,north,,heading,,,speed]=sim.read_bound(output);
+      const {east,north,heading,speed}=driveState(sim.read_bound(output));
       const ahead=Math.min(240,Math.max(70,Math.abs(speed)*5));
       if(viewingSurf)tiles.update(beachEast,-beachNorth,beachEast+45,-beachNorth-60);
       else tiles.update(east,-north,east+Math.sin(heading)*ahead,-north-Math.cos(heading)*ahead);
@@ -148,13 +154,14 @@ async function start() {
     if(ready&&!viewingSurf)accumulator+=dt;
     while(accumulator>=step){steer(inputs);sim.write_bound(input,inputs);sim.step(step);accumulator-=step;}
     const values=sim.read_bound(output);
-    const [east,north,height,heading,,,speed]=values;
+    const {east,north,heading,speed}=driveState(values);
     vehicle.update(values);
+    const position = vehicle.body(0).position;
     forward.set(Math.sin(heading),0,-Math.cos(heading));
-    eye.copy(vehicle.body.position).addScaledVector(forward,-10-Math.min(7,Math.abs(speed)*.22));
-    eye.y=height+4.8;
+    eye.copy(position).addScaledVector(forward,-10-Math.min(7,Math.abs(speed)*.22));
+    eye.y=position.y+4.8;
     camera.position.lerp(eye,ticks===0?1:Math.min(1,dt*7));
-    look.copy(vehicle.body.position).addScaledVector(forward,12);
+    look.copy(position).addScaledVector(forward,12);
     look.y+=1.25;
     if(viewingSurf){
       eye.set(beachEast-1,map.layout.seaLevel+2.95,-beachNorth+9);

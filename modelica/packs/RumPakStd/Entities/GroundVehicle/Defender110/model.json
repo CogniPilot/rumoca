@@ -1,5 +1,10 @@
 {
   "name": "Defender 110",
+  "visualization": {
+    "glb": "defender-110.glb",
+    "body": "Chassis",
+    "links": ["FrontLeft", "FrontRight", "RearLeft", "RearRight"]
+  },
   "liveParameters": [
     {
       "name": "drivePowerLimit",

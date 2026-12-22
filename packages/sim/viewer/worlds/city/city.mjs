@@ -4,13 +4,14 @@ import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
-import {modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
+import {modelAssetUrl, modelMetadata, pageWorld, worlds} from '../../worlds.mjs';
 import {mountModelExplorer} from '../../model-explorer.mjs';
 import {inspectParameters} from '../../runtime-inspector.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
 import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
 import {renderedScene} from '../../rendered.mjs';
+import {loadLinkedVisual} from '../../linked-visual.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the world's entities driven in
@@ -198,7 +199,8 @@ async function run() {
   const requested = address.searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds[world].entities, requested)) throw new Error('This entity is unavailable in this world.');
   const entity = worlds[world].entities[requested];
-  const metadata = await modelMetadata('Entities.'+entity+'.Plant').catch(()=>({name:entity.split('.').at(-1)}));
+  const modelId = 'Entities.' + entity + '.Plant';
+  const metadata = await modelMetadata(modelId).catch(() => ({name: entity.split('.').at(-1)}));
   const {name} = metadata;
   const hud = mountHud(requested, name);
   if (document.body.dataset.bevyHud === 'true') $('vehicleControls').append($('guiControl'));
@@ -231,14 +233,20 @@ async function run() {
     return;
   }
 
-  const [{session, index}, {signals, name: worldName}] = await Promise.all([openRuntime(world), loadScene(scene)]);
+  const visual = metadata.visualization;
+  const [{session, index}, {signals, name: worldName}, createVisual] = await Promise.all([
+    openRuntime(world),
+    loadScene(scene),
+    visual && loadLinkedVisual({...visual, url: modelAssetUrl(modelId, visual.glb)}),
+  ]);
   const layout = renderedLayout(index.variables, renderPrefix(index.variables));
   const scalars = scalarOutputs(index.variables);
   const written = session.bind_inputs(JSON.stringify(inputs));
   const read = session.bind_outputs(JSON.stringify([...layout.names, ...scalars]));
   const scalarAt = Object.fromEntries(scalars.map((name, offset) => [name, layout.names.length + offset]));
   let values = session.read_bound(read);
-  const drawn = renderedScene(scene, layout);
+  const visuals = [createVisual];
+  const drawn = renderedScene(scene, layout, {visuals});
 
   // With an invitation in the address, join its room; other players are drawn as their poses arrive.
   const frame = renderFrame(layout.maxLinks);
@@ -289,7 +297,7 @@ async function run() {
       const now = performance.now(), seen = new Set();
       for (const [id, left, right, fraction] of room.poses(now)) {
         seen.add(id);
-        if (!others.has(id)) others.set(id, renderedScene(scene, peerLayout, {color: 0x4f6f9a}));
+        if (!others.has(id)) others.set(id, renderedScene(scene, peerLayout, {visuals, color: 0x4f6f9a}));
         const blended = blendFrame(left, right, fraction, frame);
         others.get(id).update(blended);
         peerShown = [blended[frame.pose], blended[frame.pose + 1]];

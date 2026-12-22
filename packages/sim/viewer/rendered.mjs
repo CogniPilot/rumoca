@@ -25,16 +25,21 @@ const linkMaterial = new T.MeshStandardMaterial({color: 0x16181b, roughness: 0.9
 /**
  * Everything a world renders, in a three.js scene. `loadMesh(meshId)` resolves
  * an entity's mesh to an Object3D (or rejects, and the placeholder stays).
- * `update(values)` places every entity and its active links from one read.
+ * Optional `visuals` factories supply a body and link meshes in render-slot
+ * order. `update(values)` places every entity and its links from one read.
  */
-export function renderedScene(scene, layout, {loadMesh, color = 0x6f7f5a} = {}) {
-  const entities = layout.entities.map(({scale}) => {
+export function renderedScene(scene, layout, {loadMesh, visuals = [], color = 0x6f7f5a} = {}) {
+  const entities = layout.entities.map(({scale}, index) => {
+    const visual = visuals[index]?.();
     const body = new T.Group();
-    const placeholder = placeholderBody(color);
+    const placeholder = visual?.body ?? placeholderBody(color);
+    visual?.body.scale.setScalar(scale);
     body.add(placeholder);
     scene.add(body);
-    const links = Array.from({length: layout.maxLinks}, () => {
-      const link = new T.Mesh(linkGeometry, linkMaterial);
+    const links = Array.from({length: layout.maxLinks}, (_, index) => {
+      const link = new T.Group();
+      link.add(visual?.links[index] ?? new T.Mesh(linkGeometry, linkMaterial));
+      if (visual?.links[index]) link.scale.setScalar(scale);
       link.visible = false;
       scene.add(link);
       return link;
