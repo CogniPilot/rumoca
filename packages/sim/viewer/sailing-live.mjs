@@ -695,7 +695,6 @@ async function run(saved=readReset(),carried){
     for(const [input,field] of [['hullStations','stationX'],['hullWidths','beamHalf'],['hullOffset','halfSpacing']])race.set(input,model.get(field));
   }
   const course=courseScene(T,scene,race),tender=mode==='whaler'?course.createWhaler():null,audio=cruiserRuntime?.audio??raceAudio(T,harborBed.shelf);
-  const launchHull=race.get('committeeContactVertices');
   const poweredHull=motor??tender,buoyancyPoint=new T.Vector3();
   const hasHullWake=Boolean(vesselCapabilities.wake||hasBoat);
   const islandTop=world?.get('drone.islandPad')?.[2]??island.userData.islandPadTop;
