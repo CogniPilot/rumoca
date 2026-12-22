@@ -1,0 +1,8 @@
+Header
+info
+offset
+encoding
+readReal
+readInteger
+readCodePoints
+readStrings

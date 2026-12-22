@@ -1,14 +1,22 @@
-// Helpers for the Quaternius glTF 2.0 Standard source assets.
-import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+// Read and assemble GLB buffers for the offline asset importer.
+import {readFileSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
-import {execFileSync} from 'node:child_process';
 import {Quaternion,Vector3} from '../../../../../../packages/sim/viewer/vendor/three.module.mjs';
 
 const widths={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
-const types={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
+const types={5120:Int8Array,5122:Int16Array,5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
 const pad=n=>(4-n%4)%4;
 
 export class Asset {
+  static empty() {
+    const asset=Object.create(Asset.prototype);
+    asset.doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:[]}],nodes:[],meshes:[],skins:[],
+      materials:[],images:[],textures:[],accessors:[],bufferViews:[]};
+    asset.nodes=asset.doc.nodes;
+    asset.length=0;
+    asset.chunks=[];
+    return asset;
+  }
   constructor(path) {
     this.dir=dirname(path);
     const bytes=readFileSync(path);
@@ -56,22 +64,6 @@ export class Asset {
       values.forEach((x,i)=>{entry.min[i%w]=Math.min(entry.min[i%w],x);entry.max[i%w]=Math.max(entry.max[i%w],x);});
     }
     return this.doc.accessors.push(entry)-1;
-  }
-  copyAttribute(source,i) {
-    const a=source.doc.accessors[i];
-    return this.add(source.array(i),a.type,a.componentType,!!a.min);
-  }
-  textureBytes(uri) {
-    const original=join(this.dir,uri);
-    return execFileSync('ffmpeg',['-v','error','-i',existsSync(original)?original:original.replace('_png.png','.png'),
-      '-vf','scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos','-frames:v','1','-threads','1',
-      '-f','image2pipe','-c:v','png','pipe:1'],{maxBuffer:4*1024*1024});
-  }
-  embedTextures() {
-    for (const image of this.doc.images) {
-      image.bufferView=this.view(this.textureBytes(image.uri));
-      image.mimeType='image/png';delete image.uri;
-    }
   }
   save(path) {
     this.doc.buffers=[{byteLength:this.length}];

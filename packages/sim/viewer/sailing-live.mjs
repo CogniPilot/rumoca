@@ -27,6 +27,7 @@ import {WaterReflectionBudget,waterReflectionTiers} from './water-reflection-bud
 import {createPerformancePanel,performanceHud} from './performance-hud.mjs';
 import {createMusicRadio} from './music-radio.mjs';
 import {fixedSpawnPoints,entryPose,islandPad,committeePad,islandWalk} from './spawn-sites.mjs';
+import {stationVane} from './station-vane.mjs';
 import {lightStation} from './light-station.mjs';
 import {surveyBoardwalk} from './island-boardwalk.mjs';
 import {guardMeshes} from './boardwalk-guards.mjs';
@@ -707,12 +708,14 @@ async function run(saved=readReset(),carried){
   const islandTop=world?.get('drone.islandPad')?.[2]??island.userData.islandPadTop;
   const shorePad=course.addHelipad(scene,...course.padSize,'island',islandPad.roof);
   shorePad.position.set(islandPad.x,islandPad.y,islandTop);
-  let station,boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
+  let updateVane,station,boardwalkMesh,boardwalkContacts,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
   cleanup(()=>islandDress?.dispose());
   const boardwalk=boardwalkAsset.then(({shell,layout,guards,surface})=>{
     if(!signal.aborted){
       const pier=jetty=buildPier(T,shell,islandGround);
       station=lightStation(T,layout.station,()=>ocean?.U.skyMap);
+      stationVane(station.vane,...layout.station.tower,windAtPedestrian,signal)
+        .then(update=>{updateVane=update;}).catch(error=>{if(!signal.aborted)console.warn(error);});
       station.group.traverse(markShadowMesh);
       scene.add(station.group);
       cleanup(station.dispose);
@@ -6772,6 +6775,7 @@ async function run(saved=readReset(),carried){
       if(closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(camera.position.x,camera.position.y))
         camera.position.z=Math.max(camera.position.z,microduckWalk.deckHeight+.025);
       islandDress?.draw(t,wind,camera.position);
+      updateVane?.(t);
       station?.update(t,ocean.U.sunDir.value.z,camera.position);
       const loadSubject=subjectId&&visitors.cameraSubject(subjectId)?subjectId:animalId;
       const loadId=loadSubject==='gull'?'gull-1':loadSubject;

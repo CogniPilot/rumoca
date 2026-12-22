@@ -6,10 +6,14 @@
 *{box-sizing:border-box}body{margin:0;background:#bdd4df;color:#e9f1ef;font:15px system-ui}canvas{display:block;touch-action:none}
 aside,dialog{background:#102930f5;color:inherit;border:1px solid #628080;border-left:3px solid #ffb65a;border-radius:5px;padding:14px}
 aside{position:fixed;bottom:1rem;left:1rem;max-width:calc(100vw - 2rem)}nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#help{margin:.5em 0 0;font-size:.85em}dialog{width:min(26rem,95vw);color:#e9f1ef}dialog::backdrop{background:#11252d77}h2{font:600 1.4rem Georgia;margin:0 0 1rem}
+#help{margin:.5em 0 0;font-size:.85em}dialog{max-height:90vh;overflow:auto;width:min(32rem,95vw);color:#e9f1ef}dialog::backdrop{background:#11252d77}h2{font:600 1.4rem Georgia;margin:0 0 1rem}
 label{display:grid;gap:4px}fieldset{border:0;padding:0;margin:.8rem 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
 select,button,input{font:inherit;background:#173d45;color:inherit;border:1px solid #75989a;border-radius:4px;padding:.4em .65em}button{cursor:pointer}button:disabled{opacity:.5}
 output{display:block;overflow-wrap:anywhere;font:13px monospace;margin:.6rem 0 1rem}button[type=submit]{background:#34605a}footer{justify-content:flex-end}
+
+dialog{width:min(52rem,96vw)}.studio{display:grid;grid-template-columns:minmax(14rem,1fr) minmax(16rem,1.1fr);gap:1rem}
+figure{margin:0;position:sticky;top:0;align-self:start}#portrait{width:100%;height:min(52vh,24rem);border-radius:4px;cursor:grab}
+figure label{margin-top:.5rem}@media(max-width:620px){.studio{display:block}figure{position:static}#portrait{height:26vh}}
 </style>
 <aside>
 <nav aria-label="Actor controls"><select id="people" aria-label="Controlled actor"></select>
@@ -18,7 +22,11 @@ output{display:block;overflow-wrap:anywhere;font:13px monospace;margin:.6rem 0 1
 <dialog id="actor-editor" aria-labelledby="editor-title"><form>
 <h2 id="editor-title">Spawn an actor</h2>
 <nav><label>Variation seed<input name="seed" type="number" min="0" max="65535" required value="1"></label><button type="button" id="vary">Random seed</button></nav>
-<fieldset aria-label="Appearance"></fieldset>
+<div class="studio"><figure><canvas id="portrait" aria-label="Actor preview, drag to rotate"></canvas>
+<label>Preview pose<select id="pose"><option value="1">Standing</option><option value="2">Walking</option><option value="3">Seated</option><option value="4">Hiking out</option></select></label></figure><fieldset aria-label="Appearance"><label>Height (cm)<input name="heightCm" type="number" min="50" max="230" placeholder="172"></label>
+<label>Garment ease (m)<input name="ease" type="number" min="0" max="0.05" step=".001" value=".012"></label>
+<label>Smile<input name="smile" type="range" min="0" max="1" step=".05" value="0"></label></fieldset></div>
+<details id="coefficients"><summary>Body and facial coefficients</summary></details>
 <label>Modelica declaration<output></output></label><p role="alert"></p>
 <footer><button type="button" id="cancel">Cancel</button><button type="submit">Spawn actor</button></footer>
 </form></dialog>

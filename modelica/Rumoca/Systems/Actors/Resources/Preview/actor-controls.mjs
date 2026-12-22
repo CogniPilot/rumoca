@@ -1,7 +1,7 @@
 // Camera yaw is measured eastward from north. Movement is relative to the view.
 export function actorControls(canvas, cameraButton) {
   const pressed = new Set();
-  const motion = ['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'];
+  const motion = ['w','a','s','d','q','e','arrowup','arrowleft','arrowdown','arrowright'];
   let firstPerson = false, yaw = 0, pitch = 0;
   function toggle() {
     firstPerson = !firstPerson;
@@ -30,18 +30,19 @@ export function actorControls(canvas, cameraButton) {
   const down = (...keys) => Number(keys.some(key => pressed.has(key)));
   return {
     clear: () => pressed.clear(),
-    velocity() {
+    move(dt) {
+      yaw+=dt*1.9*(down('d','arrowright')-down('a','arrowleft'));
       const forward = down('w','arrowup')-down('s','arrowdown');
-      const right = down('d','arrowright')-down('a','arrowleft');
+      const right = down('e')-down('q');
       const speed = 1.6 / Math.max(1, Math.hypot(forward,right));
       return [speed*(forward*Math.sin(yaw)+right*Math.cos(yaw)),
-              speed*(forward*Math.cos(yaw)-right*Math.sin(yaw))];
+              speed*(forward*Math.cos(yaw)-right*Math.sin(yaw)),Math.PI/2-yaw];
     },
     place(camera, root) {
       const {x,y,z} = root.position;
       root.visible = !firstPerson;
       if (firstPerson) {
-        camera.position.set(x,y+1.61,z);
+        camera.position.set(x,y+.936*root.userData.stature,z);
         camera.rotation.order='YXZ';
         camera.rotation.set(pitch,-yaw,0);
       } else {

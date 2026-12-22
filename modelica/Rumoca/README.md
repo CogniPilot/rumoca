@@ -54,6 +54,7 @@ end Example;
 | `MultiBodyLie` | MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody) |
 | `NeuralNetworks` | Shape-static neural-network inference primitives |
 | `Optimization` | Constrained quadratic programs and gradient-based design search |
+| `Parsing` | Readers for structured data files |
 | `Planning` | Path and trajectory planning algorithms |
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `ReinforcementLearning` | Environment interfaces and policy training methods |

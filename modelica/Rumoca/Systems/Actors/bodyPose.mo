@@ -3,6 +3,7 @@ function bodyPose "World poses of the ten rigid segments of an adult figure"
   input Real origin[3],orientation[4],stride "Stride swing in radians";
   input Boolean riding=false;
   input Real hike(min=0,max=1)=0 "Recline from sitting to hiking out";
+  input Real scale=1;
   output Real links[linkCount,7];
 protected
   Real hip[3],shoulder[3],knee[3],elbow[3],center[linkCount,3],angle[linkCount];
@@ -34,7 +35,7 @@ algorithm
     angle[row:row+3]:={thigh,shin,arm,forearm};
   end for;
   for i in 1:linkCount loop
-    links[i,:]:=cat(1,origin+Rumoca.LieGroups.SO3.Quat.rotate(orientation,center[i,:]),
+    links[i,:]:=cat(1,origin+Rumoca.LieGroups.SO3.Quat.rotate(orientation,scale*center[i,:]),
       Rumoca.LieGroups.SO3.Quat.product(orientation,{cos(angle[i]/2),0,sin(angle[i]/2),0}));
   end for;
 end bodyPose;

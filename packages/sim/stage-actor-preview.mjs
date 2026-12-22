@@ -1,10 +1,11 @@
 // Stage the library example with its compiled City pedestrian runtime.
 import {cp, mkdir, readFile, writeFile} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
+import {stageMomentum} from '../../modelica/Rumoca/Systems/Actors/Resources/Source/stage-momentum.mjs';
 import {fileURLToPath} from 'node:url';
 
-const [runtime,destination]=process.argv.slice(2);
-if(!runtime || !destination)throw Error('Usage: node stage-actor-preview.mjs PEDESTRIAN_RUNTIME EMPTY_OUTPUT_DIRECTORY');
+const [runtime,destination,surfaceRuntime]=process.argv.slice(2);
+if(!runtime || !destination)throw Error('Usage: node stage-actor-preview.mjs PEDESTRIAN_RUNTIME OUTPUT_DIRECTORY [SURFACE_RUNTIME]');
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const library=join(root,'modelica/Rumoca');
 const actors=join(library,'Systems/Actors/Resources');
@@ -12,9 +13,9 @@ const viewer=join(root,'packages/sim/viewer');
 const out=resolve(destination);
 await mkdir(out,{recursive:true});
 await cp(actors+'/Preview',out,{recursive:true});
-for (const person of ['PersonMale.glb','PersonFemale.glb','PersonMaleCrewneck.glb','PersonFemaleCrewneck.glb']) {
-  await cp(join(actors,'Visualization',person), join(out,person));
-}
+await mkdir(join(out,'Momentum'),{recursive:true});
+await stageMomentum(actors,join(out,'Momentum','Person.glb'));
+await cp(surfaceRuntime??join(dirname(runtime),'actor-surface'),join(out,'actor-surface'),{recursive:true});
 await cp(join(library,'Worlds/City/Resources/Visualization/City.glb'),join(out,'City.glb'));
 for(const name of ['rendered.mjs','frames.mjs','fmu-session.mjs','vendor/three.module.mjs',
   'vendor/gltf-loader.mjs','vendor/sha256.mjs','vendor/THREE-LICENSE']){

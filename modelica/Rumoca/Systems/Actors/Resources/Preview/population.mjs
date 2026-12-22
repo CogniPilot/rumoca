@@ -1,6 +1,7 @@
+import {actorInstance,angleNames} from './actor-instance.mjs';
 import {openFmuSession} from './fmu-session.mjs';
 import {renderedLayout,entityPose} from './rendered.mjs';
-import {animationFields,createActorVisual} from './actor-visual.mjs';
+const animationFields=['distance','speed','seated','hike'];
 
 const cells = (name,length) => Array.from({length},(_,i)=>name+'['+(i+1)+']');
 
@@ -8,10 +9,10 @@ export function cityPopulation(index,base,loader,scene,selector) {
   const layout = renderedLayout(index.variables);
   const actors = [];
   let active;
-  const outputNames = [...layout.names,...animationFields.map(k=>'animation.'+k),...cells('actorBody',8)];
+  const outputNames = [...layout.names,...animationFields.map(k=>'animation.'+k),...angleNames,...cells('actorBody',8)];
   function update(actor,dt) {
     const values=actor.sim.read_bound(actor.read);
-    actor.visual.update(entityPose(layout,values,0),values.slice(layout.names.length),dt);
+    actor.visual.update(entityPose(layout,values,0),values.slice(layout.names.length,layout.names.length+4),dt,values.slice(-36,-8));
     actor.body=values.slice(-8);
   }
   function select(i) {
@@ -30,12 +31,9 @@ export function cityPopulation(index,base,loader,scene,selector) {
     const sim=await openFmuSession({index,base,instanceName:'person'+(actors.length+1)});
     try {
       sim.set_inputs(JSON.stringify([...Object.entries(config).map(([k,v])=>['appearance.'+k,v]),
-        ['spawnOffset[1]',spawnOffset()],['spawnOffset[2]',0],['velocityENU[1]',0],['velocityENU[2]',0]]));
+        ['controlledFacing',1],['facing',Math.PI/2],['spawnOffset[1]',spawnOffset()],['spawnOffset[2]',0],['velocityENU[1]',0],['velocityENU[2]',0]]));
       sim.step(.02);
-      const look=sim.read_bound(sim.bind_outputs(JSON.stringify(cells('look',4))));
-      const variant=look[0]===2?'Female':'Male', outfit=look[1]===2?'Crewneck':'';
-      const gltf=await loader.loadAsync('Person'+variant+outfit+'.glb');
-      const visual=createActorVisual(gltf,1.72,look);
+      const visual=await actorInstance(sim,loader);
       const actor={sim,visual,read:sim.bind_outputs(JSON.stringify(outputNames)),held:''};
       update(actor,0);
       actors.push(actor);
@@ -52,6 +50,7 @@ export function cityPopulation(index,base,loader,scene,selector) {
     for (const actor of actors) {
       const [east,north]=actor===active?velocity:[0,0];
       const input=[['velocityENU[1]',east],['velocityENU[2]',north]];
+      if (actor===active) input.push(['facing',velocity[2]]);
       if (actor===active && actors.length>1) {
         for (let i=0;i<4;i++) for (let j=0;j<8;j++)
           input.push(['nearby['+(i+1)+','+(j+1)+']',nearby[i]?.body[j]??0]);

@@ -345,8 +345,6 @@ function tower({box,rod,drum,shell,towerFloor,passageCap},m,x,y,radius,foot){
   ring(iron,13.92,.21,.15,.26);
   ring(brass,14.08,.152,.152,.16);
   ring(iron,14.54,.055,.026,.98);
-  rod(iron,[x-.58,y,14.7],[x+.58,y,14.7],.028);
-  box(brass,x+.46,y,14.76,.28,.05,.25);
   // The passage joins the keeper's west wall above the sand.
   box(stone,x+2.55,y,(foot-.06)/2,1.45,2.02,-foot-.06);
   towerFloor(stone,x,y,radius+.33,wallThickness-5-x);
@@ -379,6 +377,14 @@ export function lightStation(T,station,skyMap){
   spiralStair(tools,m,east-cx,northing-cy);
   decorate(T,group,tools,m,east-cx,northing-cy);
   tools.finish();
+  const vane=new T.Group();
+  vane.name="Lighthouse wind vane";
+  vane.position.set(east-cx,northing-cy,14.7);
+  const rotor=workshop(T,vane,m.stone);
+  rotor.rod(m.iron,[-.58,0,0],[.58,0,0],.028);
+  rotor.box(m.brass,.46,0,.06,.28,.05,.25);
+  rotor.finish();
+  group.add(vane);
   const bulb=new T.Vector3(east,northing,deck+12.18);
   const beam=new T.SpotLight(0xffedbe,0,110,.093,.69,1.25);
   beam.position.copy(bulb).sub(group.position);
@@ -405,6 +411,7 @@ export function lightStation(T,station,skyMap){
   }
   function dispose(){
     group.removeFromParent();
+    for(const node of vane.children)node.geometry.dispose();
     for(const node of group.children)node.geometry?.dispose();
     m.stone.bumpMap.dispose();
     for(const mat of Object.values(m)){mat.map?.dispose();mat.dispose();}
@@ -412,7 +419,7 @@ export function lightStation(T,station,skyMap){
     glow.material.dispose();
 
   }
-  return {group,update,dispose};
+  return {group,vane,update,dispose};
 }
 
 // Optical scattering along the rotating lamp axis. Orient the cross-section

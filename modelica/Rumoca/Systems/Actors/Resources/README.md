@@ -1,22 +1,22 @@
 # Kinematic people
 
-Use `Walker` for controllers that supply east and north velocity in metres per second. Each tick sweeps the footprint against world boxes and other bodies. Vertical placement comes from the world's terrain field or a supplied floor height. The gait advances with distance travelled. Start the walker on free ground.
-
-Use `Rider` for passengers. Connect the parent's Rendered port to `mount`, set the seat offset in the hull frame, and vary `hike` from zero (seated) to one (extended). The parent supplies heave, roll and heading. The boat's own ballast model supplies the crew loads.
-
-The skinned adult models in `Visualization/PersonMale.glb` and `Visualization/PersonFemale.glb` share the same animation names. Feed the entity's `rendered.pose` and `animation` state to `Preview/actor-visual.mjs`. The walk phase follows the distance accepted by collision response. At rest the actor shifts to the folded-arms idle. A seated actor follows its vehicle and blends between upright and extended hiking poses. The ten rigid link poses and the older `Person.glb` remain available for existing link-based viewers.
-
-Both bodies wear contemporary clothes. Outfit 1 pairs a short-sleeve T-shirt with jeans. Outfit 2 pairs a crewneck sweatshirt with chinos. Each has low-top sneakers. `Appearance` controls body, outfit, shirt color and hair. A zero choice lets Modelica select that field from the seed. The same seed gives a Walker and Rider the same appearance. For example,
+Use `Walker` for a character driven by east and north velocity. The world supplies terrain or floor height. Each tick sweeps the character footprint against obstacles and nearby actors. Distance travelled advances the gait. Use `Rider` for a passenger. Connect the parent's rendered port to `mount` and set a seat offset in the hull frame. A sailing crew member can blend from sitting to hiking out by varying `hike` from zero to one.
 
 ```modelica
-Rumoca.Systems.Actors.Walker keeper(appearance(seed=88, outfit=2));
-Rumoca.Systems.Actors.Rider passenger(appearance(seed=88, outfit=2));
+Rumoca.Systems.Actors.Walker keeper(appearance(seed=88, outfit=2, heightCm=178));
+Rumoca.Systems.Actors.Rider passenger(appearance(seed=88, outfit=2, heightCm=178));
 ```
 
-The bodies and hair come from [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html), the ordinary walk from [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html), and the folded-arms idle from [Universal Animation Library 2](https://quaternius.com/packs/universalanimationlibrary2.html). All three Standard packs are CC0. The outfits, sneakers and vehicle poses were authored for Rumoca.
+`Appearance` controls body proportions, height, skin and eye colours, hairstyle, wardrobe and garment ease. It also accepts the MHR arrays `identity[45]` and `expression[72]`. Zero for a categorical choice selects a variation from the seed. Walkers and riders share the same appearance definition. `Momentum.SurfaceSample` evaluates the shape basis and garment fit in metres. `Momentum.jointAngles` supplies the procedural standing, walking, riding and hiking poses. The example uses the LOD4 skin and a four-weight skeleton. Hair follows the head.
 
-To rebuild the four GLBs, extract the three Standard packs into one directory. Run `node Source/build-person.mjs PATH_TO_EXTRACTED_PACKS` from this Resources directory with FFmpeg on the path. The builder fits the garments in bind pose and retargets the clips by bone name.
+## Assets in Modelica
 
-Runnable models include `Worlds.City.PedestrianWalk` and `Worlds.Ocean.Scenarios.KeeperWalk`, `HobieCrew` and `SeaRayPassenger` in the Rumoca library. The keeper example includes two floors, the stair flight, walls and furniture. Boat seat offsets are approximate.
+`Resources/Momentum/body.npz` contains the original NumPy arrays for the neutral mesh, triangle indices, joint hierarchy, bind transforms and skinning. `shape_vectors.npy` retains the upstream channel order and centimetre units. Read a member with `Rumoca.Parsing.ZIP.readMember` and decode it with `Rumoca.Parsing.NumPy`. For the neutral mesh in metres use `Rumoca.Systems.Actors.Momentum.restPositions()`.
 
-To play the City example, compile `Rumoca.Worlds.City.PedestrianWalk` with the `fmi-ls-wasm` target and transpile the FMU with `packages/sim/build-runtime.mjs`. From the repository root, run `node packages/sim/stage-actor-preview.mjs PATH_TO_RUNTIME OUTPUT_DIRECTORY`, serve that directory over HTTP, and open `pedestrian.html`. Choose **Spawn actor** to configure a person and copy the displayed Modelica declaration. The selector switches between spawned people. WASD and the arrow keys move relative to the camera. Drag to look around. V switches between third person and eye height. Clicking the scene in first person captures the mouse, and Escape releases it. Use `pedestrian.html?character=female` for the second character.
+The dressed mesh, hair and textures are in `Resources/Visualization/Momentum/Person.glb`. The stage command adds the shape basis in vertex-major order for the browser. The raw resources are shared across characters. `Rumoca.Tests.ActorAssetTests` compares every rest vertex with the GLB and checks the weights. The original rigid-link figure remains available to link-based viewers. [Asset sources, licenses and rebuild inputs](Momentum/NOTICE.md)
+
+## Try the City example
+
+Compile `Rumoca.Worlds.City.PedestrianWalk` and `Rumoca.Systems.Actors.Momentum.SurfaceSample` with the `fmi-ls-wasm` target. Transpile each FMU with `packages/sim/build-runtime.mjs`. From the repository root run `node packages/sim/stage-actor-preview.mjs PEDESTRIAN_RUNTIME OUTPUT_DIRECTORY SURFACE_RUNTIME`, serve the output over HTTP and open `pedestrian.html`.
+
+Open `pedestrian.html?create=1` to start directly in the creator, or choose **Spawn actor** to configure a character, preview poses or copy the Modelica declaration. W/S walks forward and backward, A/D turns and Q/E sidesteps. Drag to look around. V switches to first person. Other library examples include `Worlds.Ocean.Scenarios.KeeperWalk`, `HobieCrew` and `SeaRayPassenger`. Boat seat offsets are approximate.

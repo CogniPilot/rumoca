@@ -1,3 +1,4 @@
+import {portraitViewer} from './actor-portrait.mjs';
 // A presentation host for the City walking example. Collision, gait and world poses come from its FMU.
 import * as T from './vendor/three.module.mjs';
 import {GLTFLoader} from './vendor/gltf-loader.mjs';
@@ -44,21 +45,21 @@ async function start() {
   const controls = actorControls(renderer.domElement,cameraButton);
   const firstBody = new URL(location.href).searchParams.get('character') === 'female' ? 2 : 1;
   await population.spawn({body:firstBody,seed:1,outfit:1,hair:1});
-  await spawnEditor(config=>{controls.clear();return population.spawn(config);});
+  await spawnEditor(config=>{controls.clear();return population.spawn(config);},portraitViewer(index,base,loader,document.querySelector('#portrait')));
   document.querySelector('#new-person').disabled=false;
   cameraButton.disabled=false;
+  if(new URL(location.href).searchParams.get('create')==='1')document.querySelector('#new-person').click();
   controls.place(camera,population.root);
   await renderer.compileAsync(scene,camera);
   let last=performance.now(),carry=0;
-  help.textContent='WASD to walk · Drag to look · V to change view';
+  help.textContent='W/S walk · A/D turn · Q/E strafe · Drag to look · V camera';
   renderer.setAnimationLoop(now=>{
     const seconds = Math.min(.08,Math.max(0,(now-last)/1000));
     carry += seconds;
     last=now;
     const editing = document.querySelector('dialog').open;
     if (editing) controls.clear();
-    const velocity=controls.velocity();
-    while(carry>=.02){population.step(velocity);carry-=.02;}
+    while(carry>=.02){population.step(controls.move(.02));carry-=.02;}
     population.update(seconds);
     const root=population.root;
     controls.place(camera,root);

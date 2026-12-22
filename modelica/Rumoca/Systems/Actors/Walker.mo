@@ -1,14 +1,17 @@
 within Rumoca.Systems.Actors;
 model Walker "Ground-following human driven by planar velocity"
+  Real walking(start=0,fixed=true);
+  output Real jointAngles[14,2]=Momentum.jointAngles(2*Modelica.Constants.pi*distance/(.78*stature),walking,0,0);
   extends Rumoca.Simulation.Robotics.Body(rendered(final maxLinks=linkCount));
-  input Appearance appearance;
-  output Integer look[4]=wardrobe(appearance);
+  extends Character;
   output AnimationState animation=AnimationState(distance=distance,speed=stepLength/tick,seated=false,hike=0);
   extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=1,
-    body={xy[1],xy[2],supportHeight+height/2,radius,radius,height/2,0,bodyId});
+    body={xy[1],xy[2],supportHeight+stature/2,radius,radius,stature/2,0,bodyId});
   parameter Real startXY[2]={0,0},initialHeading=0;
-  parameter Real radius(min=.05)=.21,height(min=.5)=1.72;
+  parameter Real radius(min=.05)=.21;
   parameter Real tick(unit="s",min=.001)=.02;
+  input Boolean controlledFacing=false;
+  input Real facing(unit="rad")=initialHeading;
   input Real velocityENU[2](each unit="m/s")=zeros(2);
   input Real supportHeight(unit="m")=world.terrain({xy[1],xy[2],0},time,worldData)
     "Override with a floor or boardwalk height for an interior or elevated walkway";
@@ -19,6 +22,7 @@ model Walker "Ground-following human driven by planar velocity"
 protected
   Real solids[nObstacles+nBodies+1,7];
 equation
+  der(walking)=(min(1,stepLength/(tick*.75))-walking)/.16;
   for i in 1:nObstacles loop
     solids[i,:]=obstacles[i,:];
   end for;
@@ -27,15 +31,15 @@ equation
   end for;
   solids[nObstacles+nBodies+1,:]=zeros(7);
   when sample(tick,tick) then
-    localXY=walkStep(pre(localXY)+spawnOffset,pre(supportHeight),tick*velocityENU,solids,radius,height)-spawnOffset;
+    localXY=walkStep(pre(localXY)+spawnOffset,pre(supportHeight),tick*velocityENU,solids,radius,stature)-spawnOffset;
     stepLength=sqrt((localXY-pre(localXY))*(localXY-pre(localXY)));
     distance=pre(distance)+stepLength;
-    heading=if stepLength>1e-6 then atan2(localXY[2]-pre(localXY[2]),localXY[1]-pre(localXY[1])) else pre(heading);
+    heading=if controlledFacing then facing elseif stepLength>1e-6 then atan2(localXY[2]-pre(localXY[2]),localXY[1]-pre(localXY[1])) else pre(heading);
   end when;
   sites[1,:]={xy[1],xy[2],supportHeight};
   rendered.pose.r=sites[1,:];
   rendered.pose.q={cos(heading/2),0,0,sin(heading/2)};
   rendered.nLinks=linkCount;
   rendered.linkPose=bodyPose(rendered.pose.r,rendered.pose.q,
-    .52*min(1,stepLength/tick)*sin(2*Modelica.Constants.pi*distance/1.45));
+    .52*min(1,stepLength/tick)*sin(2*Modelica.Constants.pi*distance/1.45),scale=stature/1.72);
 end Walker;
