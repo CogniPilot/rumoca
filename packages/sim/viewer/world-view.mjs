@@ -258,5 +258,6 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    const separateSonar=offsets.has('imagingSonar');
    if(separateSonar)set('imagingSonar',Number(showSonar));
    if(offsets.has('idleCamera'))set('idleCamera',acquireSurvey||(!separateSonar&&showSonar)?-1:1);
- },clearQueued:()=>{queued=0;},set,hasControl:name=>offsets.has(name),flight:hasFlight?flight:null,boat:hasBoat?view('boat',(n,v)=>set(n==='sailVortexLattice'||rigInputs.includes(n)?n:boatInputs[n],v)):null,race:view('race'),wind:view('wind'),get:n=>state.get(n),get time(){return time;}};
+ },clearQueued:()=>{queued=0;},set,hasControl:name=>offsets.has(name),flight:hasFlight?flight:null,boat:hasBoat?view('boat',(n,v)=>set(n==='sailVortexLattice'||rigInputs.includes(n)?n:boatInputs[n],v)):null,race:view('race'),wind:view('wind'),
+   get:name=>state.get(name),has:name=>state.has(name),get time(){return time;}};
 }
