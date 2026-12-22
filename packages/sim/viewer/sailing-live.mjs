@@ -699,7 +699,7 @@ async function run(saved=readReset(),carried){
   shorePad.position.set(islandPad.x,islandPad.y,islandTop);
   drawLifeguardStand(T,shorePad,islandPad,harborBed);
   shorePad.traverse(showInLowWaterCapture);
-  let boardwalkMesh,guardBounds,islandDress,microduckWalk,microduckWalkLoading,towelDeckHeight;
+  let boardwalkMesh,guardBounds,islandDress,scrub,microduckWalk,microduckWalkLoading,towelDeckHeight;
   cleanup(()=>islandDress?.dispose());
   const boardwalk=boardwalkAsset.then(({shell,layout,guards,surface})=>{
     if(!signal.aborted){
@@ -719,7 +719,8 @@ async function run(saved=readReset(),carried){
       island.userData.chartTerrain.boardwalk={centerline:surface.centerline,
         width:2*layout.halfWidth,spur:layout.helipadSpurBounds};
       shell.traverse(showInLowWaterCapture);scene.add(shell);
-      islandScrub(T,island,shell);
+      scrub=islandScrub(T,island,shell);
+      cleanup(()=>scrub.dispose());
       shell.traverse(markShadowMesh);island.traverse(markShadowMesh);
       towelDeckHeight=layout.deckHeight;
     }
@@ -6762,15 +6763,10 @@ async function run(saved=readReset(),carried){
       }
       const pivot=subject?.position??(drone?.active?drone.group.position:sub?.active?sub.mesh.position:orbitCenter);
       const range=Math.max(closeDuck?.29:2,camera.position.distanceTo(pivot));
-      cameras.apply(range,frameSeconds,fastControl(),wildlifeBed);
-      if(!cameraEntity.mount.tracked){
-        const {x,y}=camera.position;
-        const onDeck=closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(x,y);
-        camera.position.z=Math.max(camera.position.z,wildlifeBed(x,y)+(closeDuck?.035:.20),
-          onDeck?microduckWalk.deckHeight+.025:-Infinity);
-      }
+      cameras.apply(range,frameSeconds,fastControl(),wildlifeBed,closeDuck ? .035 : .20,subject?.userData.guardCamera);
+      if(closeDuck&&subject.position.z>=microduckWalk.deckHeight&&microduckWalk.contains(camera.position.x,camera.position.y))
+        camera.position.z=Math.max(camera.position.z,microduckWalk.deckHeight+.025);
       islandDress?.draw(t,wind,camera.position);
-      subject?.userData.guardCamera?.(camera);
       const loadSubject=subjectId&&visitors.cameraSubject(subjectId)?subjectId:animalId;
       const loadId=loadSubject==='gull'?'gull-1':loadSubject;
       remote.npc.inspectLoads(showForces.checked?loadId:null);
@@ -6806,6 +6802,7 @@ async function run(saved=readReset(),carried){
       loads.end(physicsTextLabels.checked);
       // The finely spaced water vertices must follow the vehicle at the waterline.
       surf.update(camera,profile.detail);
+      scrub?.update(camera,profile.detail);
       const waterCenter=Object.hasOwn(islandViews,view)?camera.position:subject?.position??(sub?.active?sub.mesh.position:boat?.group.position??poweredHull?.group.position);
       ocean.dome.position.copy(camera.position);ocean.water.position.set(waterCenter?.x??focus[0],waterCenter?.y??focus[1],0);updateLight(t,roomTime);
       const walking=closeDuck||towelView||agibotEye||view==='agibot'||(agibotWalking&&view==='deck');

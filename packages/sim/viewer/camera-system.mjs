@@ -3,10 +3,11 @@
 export function cameraSystem(T,camera,describe){
   const entities=new Map(),keys=new Set();
   const delta=new T.Vector3(),inverse=new T.Quaternion();
-  let active,free;
+  let active,free,panned=false;
   function select(id){
     if(active?.id===id)return active;
     keys.clear();
+    panned=false;
     free=null;
     let entity=entities.get(id);
     if(!entity){
@@ -61,6 +62,7 @@ export function cameraSystem(T,camera,describe){
     else{
       if(active.mount.tracked)delta.applyQuaternion(inverse);
       active.pan.add(delta);
+      panned=true;
     }
   }
   function zoom(scale){
@@ -79,7 +81,7 @@ export function cameraSystem(T,camera,describe){
     camera.fov=fov;
     camera.updateProjectionMatrix();
   }
-  function apply(range,dt,fast,ground){
+  function apply(range,dt,fast,ground,clearance=.20,guard){
     const {mount,pan,look}=active;
     if(mount.tracked){
       inverse.copy(camera.quaternion).invert();
@@ -96,10 +98,25 @@ export function cameraSystem(T,camera,describe){
       free.position.addScaledVector(delta.normalize().applyQuaternion(free.rotation),(fast?24:4)*dt);
     }
     if(free){
-      free.position.z=Math.max(free.position.z,ground(free.position.x,free.position.y)+.20);
       camera.position.copy(free.position);
       camera.quaternion.copy(free.rotation);
     }
+    guard?.(camera);
+    // Resolve the final observer position, including panned mounts and free flight.
+    const eye=camera.position;
+    const floor=ground(eye.x,eye.y)+(free ? .20 : clearance);
+    if(eye.z<floor){
+      const lift=floor-eye.z;
+      eye.z=floor;
+      if(free)free.position.z=eye.z;
+      else if(panned){
+        // Discard blocked drag so reversing immediately lifts the eye off the ground.
+        delta.set(0,0,lift);
+        if(mount.tracked)delta.applyQuaternion(inverse);
+        pan.add(delta);
+      }
+    }
+    panned=false;
   }
   function snapshot(){
     return {views:Array.from(entities,([key,{orbit,look,pan,zoom}])=>

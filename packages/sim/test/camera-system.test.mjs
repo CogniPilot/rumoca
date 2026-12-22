@@ -113,3 +113,27 @@ test('a sideways drag on a pitched beach camera keeps the horizon level, includi
   assert.ok(Math.abs(roll())<1e-9);
   assert.ok(direction().z<height);
 });
+
+test('pan, free flight and orbit stay above the local beach or seabed without clamping to sea level',()=>{
+  const {camera,controls}=fixture();
+  const bed=x=>x<0?-4:1;
+  function draw(x,z,guard){
+    camera.position.set(x,0,z);
+    camera.quaternion.setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
+    controls.apply(4,.1,false,bed,.20,guard);
+    return camera.position.z;
+  }
+  controls.select('surf');
+  draw(1,2);
+  controls.pan(0,-800,360);
+  assert.equal(draw(1,2),1.2);
+  controls.pan(0,10,360);
+  assert.ok(draw(1,2)>1.2);
+  controls.reset('surf');
+  assert.equal(draw(-2,-2),-2);
+  assert.equal(draw(-2,-6),-3.8);
+  controls.keys.add('Numpad2');
+  assert.equal(draw(-2,-6),-3.8);
+  controls.select('deck');
+  assert.equal(draw(-2,-2,eye=>{eye.position.x=3;}),1.2);
+});

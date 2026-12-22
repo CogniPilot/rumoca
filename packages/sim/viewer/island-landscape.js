@@ -57,6 +57,104 @@ function drawLifeguardStand(T,pad,site,bed){
   box(0,postY+.03,floor+.55,2*postX+.04,.11,.06,blue);
 }
 
+// Bake one height and colour pattern for the whole stand. Coordinates are
+// signed distance across the blade and distance along the curved midrib.
+function leafVeins(T){
+  const width=256,height=512,data=new Uint8Array(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const v=(y+.5)/height,u=(x+.5)/width*2-1,r=Math.abs(u);
+    const rib=Math.exp(-r*(44+135*v));
+    const branch=10*v-1.65*r-.84*r*r+.17*Math.sin(22*v)+(u<0?.27:0);
+    const gap=Math.abs(branch-Math.round(branch));
+    const forks=4.2*branch+7*r+.25*Math.sin(17*u+28*v);
+    const vein=(1-r)*(.42*Math.exp(-22*gap)+.11*Math.exp(-14*Math.abs(forks-Math.round(forks))));
+    const fleck=.026*Math.sin(52*u+9*Math.sin(19*v))*Math.sin(65*v+Math.sin(17*u));
+    const shade=.61+.08*v+fleck+.05*Math.cos(6.28*branch)+vein+.52*rib;
+    const k=4*(y*width+x);
+    data[k]=255*Math.min(1,shade+.17*rib);
+    data[k+1]=255*Math.min(1,shade);
+    data[k+2]=255*Math.min(1,.92*shade);
+    data[k+3]=255;
+  }
+  const texture=new T.DataTexture(data,width,height);
+  texture.generateMipmaps=true;
+  texture.minFilter=T.LinearMipmapLinearFilter;texture.magFilter=T.LinearFilter;
+  texture.needsUpdate=true;
+  return texture;
+}
+
+function scrubBlade(T,close){
+  const points=[],uv=[],indices=[];
+  const rows=close?[0,.085,.12,.18,.26,.36,.46,.56,.66,.76,.85,.92,.97,1]:[0,.36,.68,1];
+  const columns=close?[-1,-.54,0,.54,1]:[-1,1];
+  for(const t of rows){
+    const v=Math.max(0,(t-.085)/.915);
+    const width=.016+.96*Math.pow(Math.sin(Math.PI*v),.68)*(1.13-.33*v);
+    for(const side of columns){
+      const u=side*width;
+      const edge=u*u*(.018*Math.sin(28*t+side)-.086);
+      const fold=.118*Math.sin(3.05*t)+.06*u*(t-.46)+edge+.031*Math.abs(u);
+      const i=points.length/3,j=i-columns.length;
+      points.push(t,u+.12*Math.sin(3*t),fold);
+      uv.push(.5+.47*u,t);
+      if(j>=0&&side!==-1)indices.push(j-1,i-1,i,j-1,i,j);
+    }
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function scrubCanopy(T,land,tiles){
+  const close=scrubBlade(T,true),far=scrubBlade(T,false),map=leafVeins(T);
+  const broadleaf=new T.MeshStandardMaterial({map,bumpMap:map,bumpScale:.0016,
+    roughness:.56,side:T.DoubleSide});
+  // Let some sunlight through the thin blade when looking up from below.
+  broadleaf.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+      #if NUM_DIR_LIGHTS > 0
+        outgoingLight+=.095*diffuseColor.rgb*directionalLights[0].color*
+          max(0.,dot(-normal,directionalLights[0].direction));
+      #endif
+      #include <opaque_fragment>`);
+  };
+  const simple=new T.MeshStandardMaterial({color:0xd4d4d0,roughness:.73,side:T.DoubleSide});
+  const batches=[];
+  for(const leaves of tiles.values()){
+    const mesh=new T.InstancedMesh(far,simple,leaves.length);
+    mesh.name='Coastal leaves';
+    leaves.forEach(([transform,tone],i)=>{
+      mesh.setMatrixAt(i,transform);
+      mesh.setColorAt(i,tone);
+    });
+    mesh.computeBoundingSphere();
+    mesh.boundingSphere.radius+=.20;
+    land.add(mesh);
+    batches.push(mesh);
+  }
+  tiles.clear();
+  const local=new T.Vector3();
+  return {
+    update(camera,detail){
+      local.subVectors(camera.position,land.position);
+      const range=detail===3?7:detail===2?4:2;
+      for(const mesh of batches){
+        const bounds=mesh.boundingSphere;
+        const near=detail>0&&bounds.distanceToPoint(local)<range+(mesh.geometry===close?1.5:0);
+        mesh.geometry=near?close:far;
+        mesh.material=near?broadleaf:simple;
+      }
+    },
+    dispose(){
+      for(const mesh of batches)mesh.dispose();
+      close.dispose();far.dispose();simple.dispose();broadleaf.dispose();map.dispose();
+    }
+  };
+}
+
 // Low coastal scrub is clustered behind the open beach.
 function islandScrub(T,land,boardwalk){
   const {center,height:terrain}=land.userData.chartTerrain;
@@ -96,14 +194,18 @@ function islandScrub(T,land,boardwalk){
       indices.push(first+a,first+b,first+a+sides,first+b,first+b+sides,first+a+sides);
     }
   }
+  const tiles=new Map();
   function leaf(x,y,z,angle,length,width,tilt,tone){
-    const dx=Math.cos(angle)*length,dy=Math.sin(angle)*length,sx=Math.sin(angle)*width,sy=Math.cos(angle)*width;
-    const middle=z+tilt*.51,i=positions.length/3;
-    positions.push(x,y,z,x+.48*dx-sx,y+.48*dy+sy,middle,
-      x+.52*dx+sx,y+.52*dy-sy,middle,x+.49*dx,y+.49*dy,middle+.37*width,
-      x+dx,y+dy,z+tilt);
-    indices.push(i,i+1,i+3,i,i+3,i+2,i+3,i+1,i+4,i+3,i+4,i+2);
-    for(const s of [.67,.91,1,1.10,.98])colors.push(tone.r*s,tone.g*s,tone.b*s);
+    const key=Math.floor(x/10)+100*Math.floor(y/10);
+    if(!tiles.has(key))tiles.set(key,[]);
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const axis=new T.Vector3(length*c,length*s,tilt);
+    const roll=.40*Math.sin(51*x+17*y);
+    const cross=new T.Vector3(-s,c,0).applyAxisAngle(axis.clone().normalize(),roll);
+    const normal=new T.Vector3().crossVectors(axis,cross).normalize();
+    const arch=length*(.85+.39*Math.sin(angle*13+z));
+    const pose=new T.Matrix4().makeBasis(axis,cross.multiplyScalar(width),normal.multiplyScalar(arch));
+    tiles.get(key).push([pose.setPosition(x,y,z),tone.multiplyScalar(1.45)]);
   }
   const shrubs=land.userData.chartTerrain.shrubs=[];
   const groves=[[-36,-18],[-35,-13],[-30,-10],[-24,-10],[-18,-10],[-14,-13],[-12,-18],[-16,-21],
@@ -166,4 +268,9 @@ function islandScrub(T,land,boardwalk){
   const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({vertexColors:true,roughness:.79,side:T.DoubleSide}));
   mesh.name='Coastal scrub';
   land.add(mesh);
+  const canopy=scrubCanopy(T,land,tiles);
+  return {
+    update:canopy.update,
+    dispose(){canopy.dispose();mesh.geometry.dispose();mesh.material.dispose();}
+  };
 }

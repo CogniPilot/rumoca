@@ -327,3 +327,29 @@ test('the harbor overlay spans the current shoreline and the south jetty', async
     assert.ok(w >= bounds.west && e <= bounds.east && s >= bounds.south && n <= bounds.north);
   }
 });
+
+test('coastal leaves gain curvature and veins up close without changing branches', async () => {
+  const source = await readFile(new URL('../viewer/island-landscape.js', import.meta.url), 'utf8');
+  const make = runInNewContext(source + '\nislandScrub', {
+    document: {currentScript: {src: 'https://example.test/land.js'}}, URL
+  });
+  const land = new T.Group(), deck = new T.Group();
+  land.userData.chartTerrain = await islandTerrain();
+  land.position.set(...land.userData.chartTerrain.center, 0);
+  deck.userData = {centerline: '[[900,900],[910,900]]', helipadSpurBounds: [905,910,900,910], halfWidth: 1};
+  const scrub = make(T, land, deck);
+  const batch = land.children.find(mesh => mesh.isInstancedMesh);
+  const far = batch.geometry, placement = batch.instanceMatrix.array.slice();
+  const camera = new T.PerspectiveCamera();
+  camera.position.copy(batch.boundingSphere.center).add(land.position);
+  scrub.update(camera, 3);
+  assert.ok(batch.geometry.index.count > far.index.count);
+  assert.ok(batch.material.map && batch.material.map === batch.material.bumpMap);
+  assert.ok(batch.geometry.attributes.uv.array.every(Number.isFinite));
+  assert.ok(batch.geometry.attributes.normal.array.every(Number.isFinite));
+  camera.position.z += 100;
+  scrub.update(camera, 3);
+  assert.equal(batch.geometry, far);
+  assert.deepEqual(batch.instanceMatrix.array, placement);
+  scrub.dispose();
+});
