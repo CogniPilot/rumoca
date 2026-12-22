@@ -11,6 +11,8 @@ import {padLayout,padMaterial} from './landing-tags.mjs';
 import {vehicleShell} from './vehicle-assets.mjs';
 import {boatAnchorView} from './boat-anchor.mjs';
 import {courseBuoyCapacity,courseMarkName,isCourseGate} from './race-course.mjs';
+import {courseRenderFrame,raceBuoyPositions} from './regatta-render-system.mjs';
+export {raceBuoyPositions} from './regatta-render-system.mjs';
 
 // Compass bearing clockwise from true north in the east/north world frame.
 export function trueBearing(east,north){
@@ -32,13 +34,9 @@ export function firstLeg(race){
   return trueBearing(e,n);
 }
 const shortMark=index=>index===0?'Pin':index===1?'RC':String(index);
-export function raceBuoyPositions(race){
-  if(!race.has('activeBuoys')){
-    const [east,north]=race.getMany(['markEast','markNorth']);
-    return [[race.get('pinEast'),race.get('pinNorth')],...Array.from(east,(x,i)=>[x,north[i]])];
-  }
-  const [east,north,count]=race.getMany(['buoyEast','buoyNorth','activeBuoys']);
-  return Array.from(east.slice(0,count),(x,i)=>[x,north[i]]);
+function placeRaceEntity(object,{r,q:[w,x,y,z]}){
+  object.position.set(...r);
+  object.quaternion.set(x,y,z,w);
 }
 
 function finishMidpoint(race){
@@ -358,17 +356,14 @@ export function courseScene(T,scene,race){
   }
   let previous;
   function setDeckPose(){
-    const [x,y,z,yaw,roll,pitch]=race.get('deckState');
-    boat.position.set(x,y,z);boat.rotation.set(roll,-pitch,yaw,'ZYX');
+    placeRaceEntity(boat,courseRenderFrame(race).launch);
   }
   function updateMotion(sampleWind){
     cloth.updateFlag(race,sampleWind);
-    const positions=raceBuoyPositions(race),poses=race.get('markPose');
+    const poses=courseRenderFrame(race).marks;
     marks.forEach((mark,i)=>{
-      mark.visible=i<positions.length;
-      if(!mark.visible)return;
-      mark.position.set(...positions[i],poses[3*i]);
-      mark.rotation.set(poses[3*i+1],-poses[3*i+2],0,'ZYX');
+      mark.visible=i<poses.length;
+      if(mark.visible)placeRaceEntity(mark,poses[i]);
     });
   }
   function update(label,course){

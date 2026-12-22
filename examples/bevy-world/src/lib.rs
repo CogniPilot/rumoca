@@ -7,12 +7,21 @@ use std::io;
 pub mod fmu;
 #[cfg(feature = "hud")]
 pub mod hud;
+#[cfg(all(
+    any(feature = "web-scene", feature = "web-ocean"),
+    target_arch = "wasm32"
+))]
+mod ocean_water;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web;
+#[cfg(all(feature = "web-ocean", target_arch = "wasm32"))]
+mod web_ocean;
+#[cfg(all(feature = "web-scene", target_arch = "wasm32"))]
+mod web_scene;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, PartialEq, Eq)]
 pub struct SimulationEntity {
     pub id: u32,
     pub mesh: u32,
@@ -65,21 +74,25 @@ pub fn apply_frame(world: &mut World, poses: &[EntityPose]) -> Result<()> {
             }
         });
         for (pose, transform) in checked {
-            let components = (
-                SimulationEntity {
-                    id: pose.id,
-                    mesh: pose.mesh,
-                },
-                transform,
-            );
+            let identity = SimulationEntity {
+                id: pose.id,
+                mesh: pose.mesh,
+            };
             let stored = registry
                 .0
                 .get(&pose.id)
                 .and_then(|entity| world.get_entity_mut(*entity).ok());
             if let Some(mut entity) = stored {
-                entity.insert(components);
+                if entity.get::<SimulationEntity>() != Some(&identity) {
+                    entity.insert(identity);
+                }
+                if entity.get::<Transform>() != Some(&transform) {
+                    entity.insert(transform);
+                }
             } else {
-                registry.0.insert(pose.id, world.spawn(components).id());
+                registry
+                    .0
+                    .insert(pose.id, world.spawn((identity, transform)).id());
             }
         }
     });

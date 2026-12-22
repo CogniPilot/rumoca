@@ -8,6 +8,8 @@ import {showInLowWaterCapture} from '../render-layers.mjs';
 import {hobieTrampoline,forwardTravelerSeat,keepFallsAboveTrampoline,settleMainFalls} from './trampoline.mjs';
 import {routeMastSheet} from './mast-sheet-route.mjs';
 import {loadInstance} from '../fmi3/instance.mjs?api=3';
+import {boatFields,poseFields} from './boat-observations.mjs';
+export {boatFields} from './boat-observations.mjs';
 export function advanceHullWake(model,wake){
   for(const name of ['east','north','heading','surge','sway','sectionVolume'])wake.set(name,model.get(name));
   wake.set('hullHeel',model.get('heel'));
@@ -27,9 +29,6 @@ export function elevation(frame,x,y){
 }
 const mastStationHeights=[.443,.97,2.442,3.914,5.386,6.858,8.33,8.44];
 export const sailingRigFields=['mastStations','mainGooseneck','mainBlockPins'];
-const poseFields=['east','north','heading','heave','heel','pitch','sheet','rudder'];
-const navFields=['buoyancy','vane','navE','navN','courseEstimate','speedE','speedN','cupSpeed','p11','fixE','fixN','drumAngle','payout'];
-export const boatFields=['sailVertex','sailForward','sailPort','foilAxial','foilSide','sheetRotation','footX','boomElevation','surge',...poseFields,...navFields];
 export function observeBoat(model){
  const [vertices,sf,sp,fa,fs,rotation,foot,elevation,surge,...poseAndNav]=model.getMany(boatFields);
  // Preserve the telemetry and multiplayer packet layout, including the two integer states.

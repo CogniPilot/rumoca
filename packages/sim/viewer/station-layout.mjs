@@ -1,10 +1,17 @@
 // Local metres from the centre of the front threshold.
 export const upstairs=2.74, attic=5.49, eave=5.6, gallery=10.41, wallThickness=.22;
-export const stairs={x:2.5,half:.61,start:1,end:4.52,count:16};
+export const stairs={x:2.5,half:.61,start:1,end:4.52,count:16,nosing:.025,tread:.038};
 export const atticStairs={half:.51,start:-4.18,end:-.33,count:16};
 export const spiral={count:60,turn:20,start:.43,outer:1.36};
 export const dormer={halfWidth:.93,back:1.55};
 const tau=2*Math.PI;
+export const chimney={width:.76,depth:.62,shoulder:8.08,crown:8.34,top:8.88};
+export const roofRidge=7.55,roofPitch=.7;
+
+// Local +y points into the room. The hearth and roof pot share this axis.
+export function fireplaceSites(depth){
+  return [{x:-2.43,y:.53,angle:0},{x:4.47,y:depth/2,angle:Math.PI/2}];
+}
 
 export function houseSlabs(depth){
   const {x,half,start,end}=stairs;

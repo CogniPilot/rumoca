@@ -1,10 +1,10 @@
 import {createProfiledWorker} from './worker-profile.mjs';
 import {wreckApproach} from './red-sea-sites.mjs';
-import {oceanVehicles} from './vehicle-catalog.mjs';
+import {vehicleSpecs} from './vehicle-specs.mjs';
 import {cruiserBowLength} from './bow-grid.mjs';
 import {sailingStart,startGate,windBearing,windSpeed} from './sailing-start.mjs';
 // Views share one committed worker snapshot, so every mesh uses the same clock.
-import {boatFields} from './board/boat.mjs';
+import {boatFields} from './board/boat-observations.mjs';
 import {sailPanelFields} from './board/sail-battens.mjs';
 import {boatInertiaFields,cruiserInertiaFields,droneInertiaFields,subInertiaFields} from './inertia-view.mjs';
 import {hullInspectionFields,refinedHullInspectionFields,cruiserInspectionFields,battenInspectionFields} from './physics-view.mjs';
@@ -41,7 +41,7 @@ const rigInputs=['trafficRigCapsules','trafficRigVertices','trafficRigRates','sc
 const rigOutputs=group('boat','rigContactCapsules rigContactVertices rigContactRates');
 export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1,options={}){
  options.signal?.throwIfAborted();
- const vehicle=oceanVehicles.find(item=>item.runtime===mode),capabilities=vehicle?.capabilities;
+ const vehicle=vehicleSpecs.find(item=>item.world==='ocean'&&item.runtime===mode),capabilities=vehicle?.capabilities;
  const hasBoat=mode==='world'||vehicle?.category==='sailboat';
  const hasSub=mode==='world'||vehicle?.category==='submarine',hasFlight=mode==='world'||vehicle?.category==='aircraft';
  const powered=Boolean(capabilities?.engine),hasCabin=Boolean(capabilities?.sternLift),wake=capabilities?.wake;
@@ -134,6 +134,8 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
      ...(capabilities?.anchor?['anchorState','anchorHolding','anchor.horizontalSpeed','anchorGuide']:[]),
      ...(hasSub?['subFloodState','sub.batteryTelemetry','sub.tankLitres','sub.pilotPitchLimit',...group('sub.ocean','tide wind bearing tidalEast')]:[]),
      'race.dockState','race.impacts.events','race.flag.vertex','race.earlyStart','race.finishUtc','race.heatStart','race.startGateEnds','race.committeeMastTop','race.committeeMastX',
+     'race.render.id','race.render.meshId','race.render.pose','race.externalCourse',
+     ...(mode==='whaler'?['render.id','render.meshId','render.pose']:[]),
      'race.useFleetCourse','race.markVelocity','race.buoySpeed','race.activeBuoys','race.buoyEast','race.buoyNorth','race.courseLeg','race.finishGateEnds',
      ...(hasBoat&&mode!=='sloop'?['boat.ballastTrapezeReach','boat.travelerEase','boat.travelerTension','boat.travelerSag','boat.travelerMounts','boat.jibSheet','boat.jibSheetPins','boat.jibSheetLoads','boat.rightingSide','boat.mastStations','boat.mainGooseneck','boat.mainBlockPins','boat.mainBlockClearance','boat.blockStack','boat.mastBend','boat.forestayPath','boat.forestayTension','boat.jibHalyardTension','boat.mastRake','boat.mastRotation','boat.rigCollision',
        'boat.sheetPath','boat.forestayCordAnchor',...[...battenInspectionFields,...sailPanelFields.flat()].map(name=>'boat.'+name)]:[]),

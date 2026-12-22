@@ -204,6 +204,24 @@ test('a sky-only frame cannot bind old reflection or transmission attachments', 
   }
 });
 
+test('planar refraction compiles and captures only when the quality profile enables it', async t => {
+  const ocean = await createOcean();
+  t.after(ocean.dispose);
+  const renderer = {capabilities: {}, setRenderTarget() {}, setClearColor() {}, render() {},
+    getDrawingBufferSize: size => size.set(800, 500)};
+  const camera = new T.PerspectiveCamera();
+  camera.position.z = 5;
+  for (const [quality, disabled, refraction] of [
+    ['balanced', [], false], ['high', [], true], ['high', ['refraction'], false], ['high', [], true],
+  ]) {
+    ocean.setQuality(oceanProfile(quality, false, disabled));
+    assert.equal(Boolean(ocean.water.material.defines.PLANAR_REFRACTION), refraction);
+    ocean.capture(renderer, camera);
+    assert.equal(ocean.U.planarCapture.value, refraction ? 2 : 1);
+    assert.equal(Boolean(ocean.U.transmission.value), refraction);
+  }
+});
+
 test('close sun shadows track a moving deck through heave and camera orbit', () => {
   const sun = new T.DirectionalLight();
   const renderer = {shadowMap: {}, capabilities: {maxTextureSize: 2048}};
@@ -221,6 +239,23 @@ test('close sun shadows track a moving deck through heave and camera orbit', () 
   const first = project(new T.Vector3(10.49, 4, .1), new T.Vector3(5, 3, 2));
   const next = project(new T.Vector3(11.64, 3.47, .29), new T.Vector3(-2, 5, 3));
   assert.ok(first.distanceTo(next) < 1e-9);
+  shadows.dispose();
+});
+
+test('island overview shadows cover the scenery at the camera aim', () => {
+  const sun = new T.DirectionalLight();
+  const shadows = harborShadows(T, {shadowMap: {}}, sun);
+  const eye = new T.Vector3(-34, -78, 69);
+  const aim = new T.Vector3(0, -1, 0);
+  shadows.configure(oceanProfiles.balanced.shadow);
+  shadows.update(new T.Vector3(3, 4, 5).normalize(), eye, eye, false, null, aim);
+  sun.updateMatrixWorld();
+  sun.shadow.updateMatrices(sun);
+  assert.ok(sun.target.position.equals(aim));
+  assert.equal(sun.shadow.camera.right, 64);
+  const projected = aim.clone().applyMatrix4(sun.shadow.matrix);
+  assert.ok(Math.abs(projected.x - .5) < 1e-8 && Math.abs(projected.y - .5) < 1e-8);
+  assert.ok(projected.z > 0 && projected.z < 1);
   shadows.dispose();
 });
 
@@ -680,13 +715,15 @@ test('the Whaler shares textured finishes on its CAD shell and the flag uses sep
   const data = await readFile(file);
   const {scene} = await loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), '');
   const tiles = new Map();
-  const images = {load(url) {
+  const images = new T.TextureLoader();
+  images.load = (url, onLoad) => {
     assert.ok(!tiles.has(url), 'load each material tile once');
     const texture = new T.Texture();
     tiles.set(url, texture);
+    queueMicrotask(() => onLoad?.(texture));
     return texture;
-  }};
-  finishWhaler(T, scene, images);
+  };
+  await finishWhaler(T, scene, images);
   const motor = scene.getObjectByName('Outboard'), shaft = scene.getObjectByName('Propeller');
   assert.equal(shaft.parent, motor);
   assert.ok(motor.position.distanceTo(new T.Vector3(-3.08, 0, 0)) < 1e-5);

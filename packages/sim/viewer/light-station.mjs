@@ -1,5 +1,6 @@
-import {keeperAttic,keeperShell,spiralStair} from './station-rooms.mjs';
-import {dormer,eave,mainRoofSections,wallThickness} from './station-layout.mjs';
+import {keeperAttic,keeperShell,spiralStair,stairRunner} from './station-rooms.mjs';
+import {chimneyBrick,firedClay,keeperFireplaces} from './keeper-fireplaces.mjs';
+import {dormer,eave,mainRoofSections,roofPitch,roofRidge,wallThickness} from './station-layout.mjs';
 import {decorate,interiorFinishes} from './keeper-furnishings.mjs';
 import {deckReflection} from './marine-finishes.mjs';
 
@@ -53,7 +54,7 @@ function masonry(T){
   return new T.MeshStandardMaterial({map,bumpMap,bumpScale:.038,roughness:.89});
 }
 
-function workshop(T,root,stone){
+function workshop(T,root,stone,brickwork){
   const groups=new Map(),zAxis=new T.Vector3(0,0,1),v=new T.Vector3(),n=new T.Vector3();
   function add(g,material,x,y,z,rotation,wrap){
     if(!groups.has(material))groups.set(material,{p:[],n:[],uv:[],indices:[]});
@@ -67,6 +68,10 @@ function workshop(T,root,stone){
         const horizontal=Math.abs(n.z)>.5;
         const u=horizontal?(v.x+x)/6:wrap?wrap[0]+uv.getX(i)*wrap[1]:(Math.abs(n.y)>Math.abs(n.x)?v.x+x:v.y+y)/6;
         out.uv.push(u,horizontal?(v.y+y)/6:(v.z+z)/5.6);
+      }else if(material===brickwork){
+        // Four 225 mm stretchers and eight 75 mm courses per repeat.
+        const u=Math.abs(n.x)>.5?v.y+y:v.x+x;
+        out.uv.push(u/.9,(Math.abs(n.z)>.5?v.y+y:v.z+z)/.6);
       }else out.uv.push(uv.getX(i),uv.getY(i));
     }
     if(g.index)for(const i of g.index.array)out.indices.push(start+i);
@@ -78,6 +83,10 @@ function workshop(T,root,stone){
   }
   function drum(m,x,y,z,rb,rt,height,sides=48){
     add(new T.CylinderGeometry(rt,rb,height,sides).rotateX(Math.PI/2),m,x,y,z,null,[0,2]);
+  }
+  function turned(m,x,y,z,profile){
+    const points=profile.map(([r,h])=>new T.Vector2(r,h));
+    add(new T.LatheGeometry(points,32).rotateX(Math.PI/2),m,x,y,z);
   }
   function sheet(m,x,y,z,w,d,pitch){
     add(new T.PlaneGeometry(w,d),m,x,y,z,new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),pitch));
@@ -146,12 +155,12 @@ function workshop(T,root,stone){
     g.computeVertexNormals();
     add(g,mat,x,y,z,new T.Quaternion().setFromEuler(new T.Euler(rx,ry,0)));
   }
-  return {box,drum,rod,finish,sector,shell,cushion,sheet,gable,towerFloor,passageCap};
+  return {add,box,drum,turned,rod,finish,sector,shell,cushion,sheet,gable,towerFloor,passageCap};
 }
 
-function quarters({box,drum,gable},m,depth,columns,foot){
-  const {stone,iron,trim,roof,rib,green,oak,brick,light,brass}=m;
-  const mid=depth/2,pitch=.7,ridge=7.55;
+function quarters({box,gable},m,depth,columns,foot){
+  const {stone,iron,trim,roof,rib,green,oak,light,brass}=m;
+  const mid=depth/2,pitch=roofPitch,ridge=roofRidge;
 
   box(stone,0,mid-.82,(foot-.06)/2,10.4,depth+1.98,-foot-.06);
   box(stone,0,mid-.82,-.16,10.53,depth+2.08,.18);
@@ -179,12 +188,6 @@ function quarters({box,drum,gable},m,depth,columns,foot){
   gable(stone,-5,depth,ridge-eave);
   gable(stone,5-wallThickness,depth,ridge-eave);
   box(rib,0,mid,ridge+.07,10.87,.18,.14);
-  for(const x of [-3.84,3.84]){
-    box(brick,x,mid+.34,7.46,.68,.76,2.3);
-    for(let i=0;i<15;i++)box(brick,x,mid+.34,7.2+.1*i,.71,.79,.085);
-    box(trim,x,mid+.34,8.67,.86,.9,.14);
-    for(const dx of [-.17,.17])drum(brick,x+dx,mid+.34,8.88,.135,.115,.32,12);
-  }
   // Window coordinates are relative to the outside face of each wall.
   function window(x,y,z,angle,shutters=true){
     const block=(mat,u,v,h,w,d,l)=>box(mat,x+u*Math.cos(angle)-v*Math.sin(angle),
@@ -365,14 +368,19 @@ export function lightStation(T,station,skyMap){
     brass:finish(0xc2904a,.32,.62),light:finish(0xffe4a4),
     lantern:new T.MeshStandardMaterial({color:0x9db6ca,metalness:.36,roughness:.19,transparent:true,opacity:.28,depthWrite:false}),
     lens:finish(0xffefc9,.22)};
-  Object.assign(m,interiorFinishes(T,finish));
+  Object.assign(m,interiorFinishes(T,finish),{
+    chimneyBrick:chimneyBrick(T),clay:firedClay(T),soot:finish(0x29231f,.99),
+    coping:finish(0x9b9180,.95),flashing:finish(0x53595a,.72,.35),
+  });
   m.stone.side=m.iron.side=m.lantern.side=T.DoubleSide;
   for(const [key,mat] of Object.entries(m))mat.name=key;
   for(const mat of [m.lantern,m.iron,m.brass])deckReflection(mat,skyMap);
-  const tools=workshop(T,group,m.stone);
+  const tools=workshop(T,group,m.stone,m.chimneyBrick);
   quarters(tools,m,north-cy,station.columns,station.footing-deck);
+  keeperFireplaces(tools,m,north-cy);
   tower(tools,m,east-cx,northing-cy,radius,station.footing-deck);
   keeperShell(tools,m,north-cy,[-3.63,-1.23,1.23,3.63]);
+  tools.add(stairRunner(T),m.stairCarpet,0,0,0);
   keeperAttic(tools,m,north-cy);
   spiralStair(tools,m,east-cx,northing-cy);
   decorate(T,group,tools,m,east-cx,northing-cy);
@@ -419,7 +427,7 @@ export function lightStation(T,station,skyMap){
     glow.material.dispose();
 
   }
-  return {group,vane,update,dispose};
+  return {group,vane,update,dispose,beacon:beam};
 }
 
 // Optical scattering along the rotating lamp axis. Orient the cross-section

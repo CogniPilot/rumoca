@@ -31,6 +31,9 @@ impl ViewerHud {
 #[derive(Component)]
 struct StatusText;
 
+#[derive(Component)]
+pub struct HudPanel;
+
 pub struct ViewerHudPlugin;
 
 impl Plugin for ViewerHudPlugin {
@@ -45,6 +48,7 @@ impl Plugin for ViewerHudPlugin {
 fn mount(mut commands: Commands, state: Res<ViewerHud>) {
     commands
         .spawn((
+            HudPanel,
             Node {
                 position_type: PositionType::Absolute,
                 top: px(14),

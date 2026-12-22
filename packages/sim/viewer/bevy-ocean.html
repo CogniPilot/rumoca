@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rumoca Ocean · Bevy</title>
+  <link rel="icon" href="./favicon.svg">
+  <link rel="stylesheet" href="./bevy-ocean.css">
+  <script type="module" src="./bevy-ocean.mjs"></script>
+</head>
+<body data-renderer="bevy-ocean">
+  <canvas id="oceanView" aria-label="Interactive Ocean simulator" tabindex="-1"></canvas>
+  <header><h1>Boston Whaler 190</h1><div id="hudReadouts"><output id="telemetry">Starting simulator…</output></div></header>
+  <section id="startup" aria-live="polite"><span id="status">Loading Bevy and Ocean…</span><a data-ocean-home href="./?control=whaler">Return to Ocean</a></section>
+  <section id="controls" aria-label="Boat controls and view" inert>
+    <div>
+      <label>Renderer <select id="sceneRenderer"><option value="bevy">Bevy</option><option value="three">Three.js</option></select></label>
+      <label>Camera <select id="camera"><option value="boat">Chase</option><option value="helm">Helm</option></select></label>
+      <label>Lighting <select id="sky"><option>Day</option><option>Sunset</option><option>Moonlit</option><option>Cycle</option></select></label>
+      <label hidden>HUD <select id="guiManager"><option value="html">Browser</option><option value="bevy">Bevy</option></select></label>
+      <button type="button" id="pause">Pause</button>
+    </div>
+    <div id="helmControls">
+      <label>Throttle <input id="throttle" type="range" min="-1" max="1" step=".005" value="0"></label>
+      <label>Steering <input id="helm" type="range" min="-1" max="1" step=".005" value="0"></label>
+    </div>
+    <p id="keys">W/S throttle · A/D steer</p>
+  </section>
+</body>
+</html>

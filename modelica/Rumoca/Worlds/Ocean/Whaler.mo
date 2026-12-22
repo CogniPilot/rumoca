@@ -1,5 +1,6 @@
 within Rumoca.Worlds.Ocean;
 model Whaler "A Boston Whaler 190 in the Ocean world: its hull wake, anchor and shore contact"
+  extends Rumoca.Simulation.Core.Entity;
   extends Rumoca.Systems.Powerboat.BostonWhaler190.Plant(initialZ=-.01,flotationDatum=.21,
     stationSeaElevation=stationSea,propellerSeaElevation=propellerSea,
     waterVelocityENU=cat(1,world.boatWater.meanFlow[1:2],{0}),
@@ -41,6 +42,9 @@ model Whaler "A Boston Whaler 190 in the Ocean world: its hull wake, anchor and 
   Rumoca.Simulation.Robotics.ShellPort collider;
 
 equation
+  rendered.pose.r=boatPose[1:3];
+  rendered.pose.q=Rumoca.LieGroups.SO3.EulerB321.to_Quat({yaw,pitch,roll});
+  rendered.nLinks=0;
   for i in 1:4 loop
     stationSea[i]=elevation(world.boatWater.tile,world.boatWater.tide,world.swell,
       stationSamplePointsENU[i,1],stationSamplePointsENU[i,2]);

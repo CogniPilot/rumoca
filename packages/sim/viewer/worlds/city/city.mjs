@@ -1,18 +1,19 @@
 import {mountBrowserBevyHud} from '../../browser-bevy-hud.mjs';
 import {cycleCameraOption} from '../../presentation-system.mjs';
-import {browserModelicaViewport} from '../../browser-modelica-viewport.mjs';
+import {createBrowserViewport} from '../../browser-viewport.mjs';
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {openRuntime} from './runtime.mjs';
 import {pageWorld, worlds} from '../../worlds.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
-import {entityPose, renderPrefix, renderedLayout, renderedScene, scalarOutputs, yawOf} from '../../rendered.mjs';
+import {entityPose, renderPrefix, renderedLayout, scalarOutputs, yawOf} from '../../render-system.mjs';
+import {renderedScene} from '../../rendered.mjs';
 import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the world's entities driven in
 // it. The model runs in the built runtime. Every entity is drawn from the
-// world's Render System (rendered.mjs) and the readout lists the runtime's own
+// world's Render System (render-system.mjs) and the readout lists the runtime's own
 // scalar outputs, so nothing here names a vehicle. What is City's own: the
 // scene and its signal lenses, the HUD, and the driver's keys for the five
 // inputs of the drive it runs. The page is the Ocean page (site.mjs, cityPage),
@@ -158,10 +159,10 @@ function createRenderer(canvas, address, controls, signal) {
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   document.body.dataset.renderer = 'three';
-  if (document.body.dataset.modelicaRenderer !== 'true') return renderer;
+  if (document.body.dataset.modelicaRenderer !== 'true' && document.body.dataset.bevyHud !== 'true') return renderer;
 
   controls.append($('rendererControl'));
-  const native = browserModelicaViewport(canvas, $('sceneRenderer'), address, signal);
+  const native = createBrowserViewport(canvas, $('sceneRenderer'), address, signal);
   return {
     render(scene, camera) {
       if (native?.selected) native.draw(scene, camera);

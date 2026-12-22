@@ -7,7 +7,8 @@ function floorInsideWalls(sections,depth){
   ]);
 }
 
-export function keeperShell({box,rod,drum},m,depth,windows){
+export function keeperShell(tools,m,depth,windows){
+  const {box}=tools;
   // Cut openings between the window jambs. Carry the panelling and
   // baseboards through to the returns, leaving the two doors clear.
   function wall(x,y,angle,length,z0,z1,openings,cornerReturn=0){
@@ -76,30 +77,70 @@ export function keeperShell({box,rod,drum},m,depth,windows){
       box(m.oak,x,depth/2,z?5.28:upstairs-.23,.115,depth-.4,.115);
     }
   }
-  const {x,half,count,start,end}=stairs;
-  const step=(end-start)/count;
+  mainStairs(tools,m);
+}
+
+function mainStairs({box,rod,drum},m){
+  const {x,half,count,start,end,nosing,tread}=stairs;
+  const guardStart=start-.048;
+  const step=(end-start)/count,rise=upstairs/count;
   for(let i=0;i<count;i++){
     const y=start+i*step,z=(i+1)*upstairs/count;
-    box(m.oak,x,y+step/2,z-.091,2*half,step,.182);
-    box(m.planks,x,y+step/2-.014,z-.019,2*half+.014,step+.04,.038);
-    box(m.runner,x,y+step/2-.012,z+.002,.82,step+.042,.009);
-    box(m.runner,x,y-.006,z-.096,.82,.015,.164);
-    for(const u of [x-half,x+half]){
-      drum(m.oak,u,y,z+.43,.024,.022,.86,10);
-      if(i%5===0){
-        drum(m.oak,u,y,z+.47,.054,.054,.99,12);
-        drum(m.brass,u,y,z+.95,.065,.046,.065,12);
-      }
+    const riserHeight=rise-tread;
+    box(m.oak,x,y+step/2,z-tread-riserHeight/2,2*half,step,riserHeight);
+    box(m.planks,x,y+(step-nosing)/2,z-tread/2,2*half+.014,step+nosing,tread);
+    for(const side of [-1,1]){
+      const u=x+side*(half-.053),v=y+step/2;
+      if(i%5===0 || i===count-1){
+        drum(m.oak,u,v,z+.48,.054,.054,.96,12);
+        drum(m.brass,u,v,z+.9925,.062,.047,.065,12);
+      }else drum(m.oak,u,v,z+.45,.024,.022,.90,10);
     }
   }
-  for(const u of [x-half,x+half]){
-    rod(m.oak,[u,start,.98],[u,end,upstairs+.98],.048);
-    rod(m.oak,[u,start,.04],[u,end,upstairs+.04],.08);
-    for(let i=0;i<22;i++)drum(m.oak,u,start+i*.161,upstairs+.47,.023,.023,.94,10);
-    box(m.oak,u,(start+end)/2,upstairs+.94,.086,end-start,.071);
+  for(const side of [-1,1]){
+    const flight=x+side*(half-.053),guard=x+side*(half+.055);
+    const first=start+step/2,last=end-step/2;
+    rod(m.oak,[flight,first,rise+.90],[flight,last,upstairs+.90],.045);
+    // The stringer carries the undersides of the treads. The upper-floor
+    // balustrade stands on the landing outside the stair opening.
+    box(m.oak,flight,(start+end)/2,upstairs/2-.10,.095,Math.hypot(end-start,upstairs),.16,
+      Math.atan2(upstairs,end-start));
+    for(let i=0;i<=21;i++)drum(m.oak,guard,guardStart+(last-guardStart)*i/21,upstairs+.45,.023,.023,.90,10);
+    box(m.oak,guard,(guardStart+last)/2,upstairs+.90,.086,last-guardStart,.071);
+    box(m.oak,(flight+guard)/2,last,upstairs+.90,Math.abs(guard-flight),.084,.071);
   }
-  for(let i=0;i<9;i++)drum(m.oak,x-half+i*.15,start,upstairs+.46,.025,.025,.92,10);
-  box(m.oak,x,start,upstairs+.94,2*half,.08,.065);
+  const guardHalf=half+.055;
+  for(let i=1;i<9;i++)drum(m.oak,x-guardHalf+i*2*guardHalf/9,guardStart,upstairs+.45,.025,.025,.90,10);
+  box(m.oak,x,guardStart,upstairs+.90,2*guardHalf,.08,.065);
+}
+
+// Follow the front of each nosing and measure texture length along the cloth.
+export function stairRunner(T){
+  const {x,start,end,count,nosing}=stairs;
+  const step=(end-start)/count,rise=upstairs/count,pile=.006;
+  const profile=[[start-nosing-pile,0]];
+  for(let i=0;i<count;i++){
+    const nose=start+i*step-nosing,top=(i+1)*rise;
+    profile.push([nose-pile,top],[nose-pile*Math.SQRT1_2,top+pile*Math.SQRT1_2],[nose,top+pile]);
+    profile.push([i+1===count?end:nose+step-pile,top+pile]);
+  }
+  const positions=[],uv=[],indices=[];
+  let distance=0;
+  for(let i=1;i<profile.length;i++){
+    const [y0,z0]=profile[i-1],[y1,z1]=profile[i];
+    const next=distance+Math.hypot(y1-y0,z1-z0),base=positions.length/3;
+    for(const [y,z,v] of [[y0,z0,distance],[y1,z1,next]]){
+      positions.push(x-.41,y,z,x+.41,y,z);
+      uv.push(0,v/.54,1,v/.54);
+    }
+    indices.push(base,base+1,base+2,base+2,base+1,base+3);
+    distance=next;
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setIndex(indices);geometry.computeVertexNormals();
+  return geometry;
 }
 
 export function keeperAttic({box,drum,rod},m,depth){

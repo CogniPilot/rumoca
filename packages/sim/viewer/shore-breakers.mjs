@@ -284,6 +284,7 @@ export function shoreBreakers(T,terrain,ocean){
   const caps=spillingWhitecaps(T,ocean,uniforms,material,ribbon(T,21,14,true),droplets(T,164,true));
   let tier,lastTide,amplitude,enabled=true,sprayEnabled=true;
   function setEffects(profile){
+    syncQuality();
     enabled=profile.breakers;
     sprayEnabled=profile.spray;
   }

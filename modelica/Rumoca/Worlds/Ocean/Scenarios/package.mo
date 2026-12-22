@@ -107,13 +107,15 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     output Real propellerWetFraction=boat.propellerWetFraction,propellerDepth=boat.propellerDepth;
     output Real contactHull[42,3]=boat.hull;
     output Integer contactFaces[80,3]=boat.hullFaces;
-    Rumoca.Worlds.Ocean.Whaler boat(mass=mass,waterplaneArea=waterplaneArea,shaftPower=shaftPower,
+    Rumoca.Worlds.Ocean.Whaler boat(id=0,meshId=1,mass=mass,waterplaneArea=waterplaneArea,shaftPower=shaftPower,
       initialEast=initialEast,initialNorth=initialNorth,initialHeading=initialHeading,
       initialRoll=initialRoll,initialPitch=initialPitch,initialBilgeLitres=initialBilgeLitres,
       throttleLever=throttleLever,helmLever=helmLever,bilgePump=bilgePump,lowerAnchor=lowerAnchor,omitWake=omitWake);
     Rumoca.Worlds.Ocean.Harbor.ShellCollision collision(nSites=42,sites=cat(2,boat.hull,fill(280.0,42,1)));
+    Rumoca.Simulation.Core.Systems.Render render(nEntities=1);
   equation
     connect(boat.collider,collision.shell);
+    connect(boat.rendered,render.entities[1]);
     focus=boat.boatPose[1:3];
     committeeLoad=zeros(6);
     anchorHolding={boat.anchor.embedment,boat.anchor.tension};

@@ -41,6 +41,27 @@ function rug(c){
   for(let i=-8;i<=8;i++)for(let j=-5;j<=5;j++)flower(384+39*i,256+j*37,(i+j)%2?9:19,(i+j)%2?1:4);
   flower(384,256,166,3);flower(384,256,42,1);
 }
+function stairWeave(c){
+  c.fillStyle='#783930';c.fillRect(0,0,768,512);
+  const diamond=(x,y,w,h,color)=>{
+    c.fillStyle=color;c.beginPath();
+    c.moveTo(x-w,y);c.lineTo(x,y-h);c.lineTo(x+w,y);c.lineTo(x,y+h);c.closePath();c.fill();
+  };
+  for(const edge of [0,768]){
+    const sign=edge===0?1:-1;
+    for(const [offset,width,color] of [[0,9,'#50362f'],[9,8,'#c19a62'],[17,44,'#33464a'],[61,6,'#bc925b']]){
+      c.fillStyle=color;c.fillRect(edge+sign*offset,0,sign*width,512);
+    }
+    for(let y=0;y<=512;y+=32)diamond(edge+sign*39,y,12,11,'#ba905e');
+  }
+  for(let row=0;row<=4;row++){
+    for(let x=128+(row%2)*64;x<695;x+=128){
+      diamond(x,row*128,21,25,'#a56343');
+      diamond(x,row*128,10,13,'#503c38');
+    }
+  }
+}
+
 function seascape(c,rand){
   const sky=c.createLinearGradient(0,0,0,512);
   ['#36596d','#f9daaa','#879790','#123344'].forEach((v,i)=>sky.addColorStop([0,.53,.54,1][i],v));
@@ -105,14 +126,16 @@ export function interiorFinishes(T,finish){
   const shade=finish(0xf8d59d);
   shade.emissive.setHex(0xff9c41);shade.emissiveIntensity=.48;
   const journals=Object.fromEntries(Object.entries(journalEntries).map(([key,entry])=>[key,journalPage(T,entry)]));
-  return {...journals,planks,runner:painted(T,rug),painting:painted(T,seascape),
+  const stairCarpet=painted(T,stairWeave);
+  stairCarpet.map.wrapT=T.RepeatWrapping;
+  return {...journals,planks,stairCarpet,runner:painted(T,rug),painting:painted(T,seascape),
     plaster:finish(0xf3e3c4),sage:finish(0x8fa69e),seam:finish(0xb1a089),
     cotton:finish(0xf2e7d0),blue:finish(0x375867),shade,
     pane:new T.MeshStandardMaterial({color:0xb3d6e0,transparent:true,opacity:.17,depthWrite:false,roughness:.2})};
 }
 
 export function decorate(T,group,{box,drum,rod,cushion,sheet},m,tx,ty){
-  const {oak,planks,brass,blue,trim,iron,shade,cotton,runner,green,brick}=m;
+  const {oak,planks,brass,blue,trim,shade,cotton,runner,green,brick}=m;
   function lamp(x,y,z){
     drum(brass,x,y,z+.028,.137,.085,.056);
     drum(brass,x,y,z+.2,.02,.017,.38);
@@ -171,10 +194,6 @@ export function decorate(T,group,{box,drum,rod,cushion,sheet},m,tx,ty){
       for(let i=0;i<5;i++)drum(blue,x+side*(.52+i*.043),5.18+.03*(i%2),z+1.48,.053,.036,1.8,9);
     }
   }
-  box(iron,-2.13,.46,.47,1.16,.46,.94);
-  box(oak,-2.13,.48,1.02,1.39,.57,.105);
-  box(brick,-2.13,.702,.36,.77,.033,.67);
-  for(let i=0;i<5;i++)rod(iron,[-2.49+i*.17,.74,.04],[-2.49+i*.17,.74,.48],.017);
   // Turned bedposts, quilt, bedside cabinet and brass pulls.
   const z=upstairs, bedShift=.45;
   box(runner,-2.05,2.63,z+.016,4.05,3.73,.021);

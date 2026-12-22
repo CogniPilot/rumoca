@@ -4,6 +4,8 @@
   "description": "Build-time dependencies of packages/sim. Nothing here is served to a page except the glue module the transpiler generates.",
   "devDependencies": {
     "@bytecodealliance/jco-transpile": "0.23.0",
-    "playwright-core": "1.59.1"
+    "meshoptimizer": "0.25.0",
+    "playwright-core": "1.59.1",
+    "three": "0.160.1"
   }
 }

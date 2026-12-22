@@ -89,6 +89,7 @@ export function waterStreaks(T,scene,name,capacity,bow=false,light){
         #include <colorspace_fragment>
       }`});
   const mesh=new T.Mesh(geometry,material);mesh.name=name;mesh.frustumCulled=false;mesh.renderOrder=1;
+  mesh.userData.waterSpray=true;
   geometry.instanceCount=0;mesh.visible=false;scene.add(mesh);
   let cursor=0,last=-Infinity,dirty=false;
   function emit(x,y,z,t,vx,vy,vz,r,level,exposure){

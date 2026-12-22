@@ -46,21 +46,23 @@ function projectFinish(T,geometry,size){
 }
 
 // Apply once before the loader shares geometry and materials across launch clones.
-export function finishWhaler(T,root,loader=new T.TextureLoader()){
-  const tiles=new Map();
+export async function finishWhaler(T,root,loader=new T.TextureLoader()){
+  const tiles=new Map(),materialTiles=new Map();
   root.traverse(part=>{
     if(!part.isMesh)return;
     const m=part.material,finish=finishes.get(m.name);
     if(!finish)return;
     const [name,size,relief,roughness,metalness,color]=finish;
     if(!tiles.has(name)){
-      const tile=loader.load(new URL('./assets/marine-'+name+'.webp',import.meta.url).href);
-      tile.wrapS=tile.wrapT=T.RepeatWrapping;
-      tile.anisotropy=4;
-      tiles.set(name,tile);
+      const url=new URL('./assets/marine-'+name+'.webp',import.meta.url);
+      tiles.set(name,loader.loadAsync(url.href).then(tile=>{
+        tile.wrapS=tile.wrapT=T.RepeatWrapping;
+        tile.anisotropy=4;
+        return tile;
+      },cause=>{throw new Error('Unable to load the Whaler '+name+' finish',{cause});}));
     }
     projectFinish(T,part.geometry,size);
-    m.map=m.bumpMap=m.roughnessMap=tiles.get(name);
+    materialTiles.set(m,tiles.get(name));
     m.bumpScale=relief;
     m.roughness=roughness;
     m.metalness=metalness;
@@ -68,6 +70,9 @@ export function finishWhaler(T,root,loader=new T.TextureLoader()){
     part.receiveShadow=true;
     part.castShadow=true;
   });
+  await Promise.all(Array.from(materialTiles,async ([material,tile])=>{
+    material.map=material.bumpMap=material.roughnessMap=await tile;
+  }));
 }
 
 export function reflectWhaler(boat,sky){

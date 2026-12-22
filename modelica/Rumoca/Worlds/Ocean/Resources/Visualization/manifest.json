@@ -1,0 +1,9 @@
+{
+  "scene": "harbor.glb",
+  "meshes": {
+    "1": "whaler.glb",
+    "2": "mark.glb",
+    "3": "committee.glb"
+  },
+  "agibot": "agibot.glb"
+}

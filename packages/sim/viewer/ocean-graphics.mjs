@@ -105,13 +105,13 @@ export function harborShadows(T,renderer,sun){
     fit(27);
   }
   function fit(radius){
-    Object.assign(shadow.camera,{left:-radius,right:radius,bottom:-radius,top:radius,near:.2,far:115});
+    Object.assign(shadow.camera,{left:-radius,right:radius,bottom:-radius,top:radius,near:.2,far:Math.max(115,radius*2.4)});
     shadow.camera.updateProjectionMatrix();
     // Keep the filter footprint clear of the curved gelcoat at grazing angles.
     shadow.bias=-.00012*radius/27;
     shadow.normalBias=Math.min(.045,3.4*radius/shadow.mapSize.x);
   }
-  function update(direction,eye,center,cruiser=false,walk=null){
+  function update(direction,eye,center,cruiser=false,walk=null,overview=null){
     if(!sun.castShadow)return;
     // A moving boat must stay on the same shadow texels through translation,
     // heave and camera orbit. Transfer focus smoothly to a distant free camera.
@@ -123,7 +123,10 @@ export function harborShadows(T,renderer,sun){
     focus.z=center.z*(1-follow);
     // Walking motion must not drag the sampling grid across stationary ropes.
     // Keep the whole loop and spur in one fixed projection, including on turns.
-    if(walk){
+    if(overview){
+      focus.copy(overview);
+      radius=T.MathUtils.clamp(eye.distanceTo(overview)*.66,18,64);
+    }else if(walk){
       const close=Math.min(27,Math.ceil(walk.radius)+2);
       const away=T.MathUtils.smoothstep(eye.distanceTo(walk.center),close,close+10);
       focus.lerp(walk.center,1-away);
@@ -132,7 +135,7 @@ export function harborShadows(T,renderer,sun){
     if(radius!==shadow.camera.right)fit(radius);
     sun.target.position.copy(focus);
     sun.target.updateMatrixWorld();
-    sun.position.copy(focus).addScaledVector(direction,55);
+    sun.position.copy(focus).addScaledVector(direction,Math.max(55,1.2*radius));
     renderer.shadowMap.needsUpdate=true;
   }
   return {configure,update,dispose:()=>shadow.dispose()};

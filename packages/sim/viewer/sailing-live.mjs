@@ -1,5 +1,8 @@
+import {beachViews, islandViews} from './harbor-cameras.mjs';
+import {oceanLighting} from './ocean-lighting.mjs';
+import {worldRenderPose} from './render-system.mjs';
 import {mountBrowserBevyHud} from './browser-bevy-hud.mjs';
-import {browserModelicaViewport} from './browser-modelica-viewport.mjs';
+import {createBrowserViewport} from './browser-viewport.mjs';
 import {cameraSystem,modelCameraComponents} from './camera-system.mjs';
 import {reflectWhaler} from './marine-finishes.mjs';
 // Modified by Rumoca for ocean graphics settings.
@@ -245,7 +248,6 @@ async function run(saved=readReset(),carried){
   keyLayout.value=defaultKeyboardLayout;
   const wasd=()=>keyLayout.value==='wasd';
   let url=new URL(location.href);
-  const beachViews=new Set(['surf','rocks','swash']);
   if(beachViews.has(url.searchParams.get('view'))&&!saved&&url.searchParams.get('waves')!=='calm')$('seaState').value='.45';
   if(agibotAvailable&&url.searchParams.get('agibot')==='walk'){
     url.searchParams.delete('agibot');
@@ -401,8 +403,9 @@ async function run(saved=readReset(),carried){
   renderer.debug.checkShaderErrors=mpDebug||url.searchParams.has('debugShaders');
   renderer.setPixelRatio(Math.min(mobile ? .8 : 1,devicePixelRatio));renderer.toneMapping=T.ACESFilmicToneMapping;
   cleanup(()=>{renderer.dispose();renderer.forceContextLoss();});
-  const modelicaViewport=document.body.dataset.modelicaOcean==='true'&&
-    browserModelicaViewport(renderer.domElement,$('sceneRenderer'),url,signal,{ocean:true,up:[0,0,1]});
+  const sharedViewport=createBrowserViewport(renderer.domElement,$('sceneRenderer'),url,signal,{
+    ocean:true,modelicaAvailable:document.body.dataset.modelicaOcean==='true',up:[0,0,1]
+  });
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(52,1,.045,objectDrawRange);camera.up.set(0,0,1);
   const {draw:drawSpawnEffects,prepare:prepareSpawn}=modelSpawnEffects(T,scene,renderer,signal,'z',cue=>audio.playCue(cue));
   let duckPrograms;
@@ -437,13 +440,16 @@ async function run(saved=readReset(),carried){
       })):loadInstance(vessel,inputs)),
     hasBoat?loadVehicleShell(cat?'hobie-hulls':'sloop-hull'):null,
     hasSub?Promise.all([import('./submarine.mjs?hud=2'),loadVehicleShell('survey-pressure-housing')]):null,
-    loadInstance('CompassTelemetry',{}),loadVehicleShell('boston-whaler-190'),
-    preloadSundancer()
+    loadInstance('CompassTelemetry',{}),
+    agibotWalking?import('./agibot-preview.mjs').then(({loadAgibotModel})=>loadAgibotModel(T,signal,{
+      walking:true,wristCameras:url.searchParams.get('agibotWristCameras')==='1'
+    })):null,
+    loadVehicleShell('boston-whaler-190'),preloadSundancer()
   ]);
   const island=await islandReady;
   cleanup(()=>{island.userData.terrainTextures.dispose();island.userData.disposeRockInstances?.();island.userData.disposeRockMaps();island.userData.bed.texture.dispose();island.userData.sand.geometry.dispose();});
   island.traverse(showInLowWaterCapture);
-  const [simulation,,subAssets,compass]=await simulationReady;
+  const [simulation,,subAssets,compass,agibotModel]=await simulationReady;
   reportStartup('Preparing graphics',.72);
   const world=mode?simulation:null;
   if(mode==='motorboat')cruiserRuntime.world=world;
@@ -939,7 +945,7 @@ async function run(saved=readReset(),carried){
     }
     status.textContent='Loading the AgiBot preview';
     const surface=agibotWalking?boardwalkAsset.then(({surface})=>surface):openMicroduckWalk();
-    void Promise.all([import('./agibot-preview.mjs'),surface,boardwalkAsset]).then(async ([{openAgibotPreview},walk,{guards}])=>{
+    const attachPreview=Promise.all([import('./agibot-preview.mjs'),surface,boardwalkAsset]).then(async ([{openAgibotPreview},walk,{guards}])=>{
       const [startX,startY]=walk.centerline[0];
       const [nextX,nextY]=walk.centerline[1];
       const ramp=agibotWalking&&url.searchParams.get('spawn')==='island-ramp'&&
@@ -948,7 +954,7 @@ async function run(saved=readReset(),carried){
         agibotWalking?[startX,startY]:[islandWalk.x+.7,islandWalk.y+.25];
       const heading=ramp||!agibotWalking?0:Math.atan2(nextY-startY,nextX-startX);
       agibotPreview=await openAgibotPreview(T,scene,[x,y,walk.heightAt(x,y)??walk.deckHeight],signal,{
-        guards,windAt:windAtPedestrian,heading,
+        model:agibotModel,guards,windAt:windAtPedestrian,heading,
         heightAt:(east,north,up,slope)=>{
           const deck=walk.heightAt(east,north,slope,up);
           return deck!==null&&up>=deck-.2?deck:harborBed.surfaceHeight(east,north,slope);
@@ -959,10 +965,12 @@ async function run(saved=readReset(),carried){
       const requestedCamera=url.searchParams.get('view');
       addCameraOptions($('cameraDepth'),agibotPreview.views,requestedCamera==='fpv'?'agibot-fpv':requestedCamera,{signal});
       if(agibotPreview.audio)audio.attachAudio(agibotPreview.audio,signal);
-      status.textContent=agibotPreview.source;
-    }).catch(error=>{
-      if(!signal.aborted)status.textContent=error.message;
+      if(!agibotWalking)status.textContent=agibotPreview.source;
     });
+    if(agibotWalking){
+      reportStartup('Waiting for the first AgiBot walking pose',.73);
+      await attachPreview;
+    }else void attachPreview.catch(error=>{if(!signal.aborted)status.textContent=error.message;});
   }
   cleanup(()=>{if(!preserveCruiser)audio.dispose();});
   let lastCountdown=null,raceTick=0,lastReportedFinish=0,appliedCourseFrame,raceDefinition,courseKey='';
@@ -1902,10 +1910,10 @@ async function run(saved=readReset(),carried){
     }
     $('qualityDescription').textContent=preset.description+' Effects save per preset. Resolution and reflections adapt to frame time.';
     shadows.configure(profile.shadow);
+    ocean.setQuality(profile,mobile);
     surf.setEffects(profile);
     reflectionBudget.reset(reflectionCrowded?1:0,profile.skipCaptures?3:profile.refraction?0:2);
     resolution.reset();
-    ocean.setQuality(profile,mobile);
   }
   applyQuality();
   for(const input of effectInputs)input.onchange=()=>{
@@ -2217,22 +2225,7 @@ async function run(saved=readReset(),carried){
   if(skipperOption)cameraMenu.add(skipperOption);
   for(const id of localDucks.keys())cameraMenu.add(new Option(duckLabel(id),id));
   cameraMenu.add(new Option('Beach towel','islandTowel'));
-  // Camera and aim in island coordinates. The beach views ride the tide.
-  const islandViews={
-    dock:['Boat landing',-8,-44,5.3,-20,-35,1.5],
-    parlor:['Keeper’s sitting room',-19.87,-13.96,5.34,-23.43,-11.57,4.83],
-    quarters:['Keeper’s bedroom',-20.7,-14.41,8.12,-23.25,-12.04,7.55],
-    tower:['Lighthouse stairs',-26.29,-13.25,5.27,-29.15,-13.22,5.57],
-    lantern:['Lantern room',-28.36,-12.53,15.78,-29.77,-13.88,15.91],
-    cove:['Sheltered harbor',-42,-65,31,-19,-36,1.8],
-    lighthouse:['Lighthouse',-32,-39,8.1,-23,-14,9],
-    boardwalk:['Island boardwalk',-22,-49,28,-23,-16,5.5],
-    surf:['Beach surf',36.1,-5.5,1.44,38.7,.35,.22],
-    swash:['Beach wash',40.2,-6,4.15,36.8,1,.25],
-    rocks:['Rock pools',-34,-43,2.48,-31,-37,.65],
-    island:['Island overview',-34,-78,69,0,-1,0],
-    reef:['Fringing reef',-38.8,-36.5,-2.1,-42.9,-31.8,-1.86]
-  };
+  const islandViewAim=Object.fromEntries(Object.entries(islandViews).map(([id,view])=>[id,new T.Vector3(...view.slice(4))]));
   for(const [id,[label]] of Object.entries(islandViews))cameraMenu.add(new Option(label,id));
   function showSkipperView(show){
     if(skipperOption)skipperOption.hidden=skipperOption.disabled=!show;
@@ -5359,18 +5352,16 @@ async function run(saved=readReset(),carried){
   let lastEnvironment,lastThunder,padNightIntensity=0;
   function updateLight(time,roomTime,drawSky){
     const sky=$('sky').value,storm=$('storm').checked,environment=sky+'-'+storm;
-    const phase=sky==='Cycle'?roomTime/240:sky==='Sunset'?.055:sky==='Moonlit'?-1:.9;
     if(environment!==lastEnvironment||sky==='Cycle'){
-      const z=Math.sin(phase),x=Math.cos(phase);
-      ocean.U.sunDir.value.set(x,.32,z).normalize();
+      const lighting=oceanLighting(sky,roomTime,storm);
+      ocean.U.sunDir.value.fromArray(lighting.sun);
       ocean.U.moonDir.value.copy(ocean.U.sunDir.value).negate();
       ocean.U.storm.value=Number(storm);
-      const day=Math.max(0,z);
       sun.position.copy(ocean.U.sunDir.value).multiplyScalar(30);
-      sun.intensity=(.12+3.1*day)*(storm?.45:1);
-      sun.color.set(sky==='Sunset'?0xffaf76:0xffe6b4);
-      hemi.intensity=(.27+1.43*day)*(storm?.6:1);
-      padNightIntensity=.65*(1-T.MathUtils.smoothstep(z,-.02,.10));
+      sun.intensity=lighting.key;
+      sun.color.set(lighting.color);
+      hemi.intensity=lighting.fill;
+      padNightIntensity=.65*(1-T.MathUtils.smoothstep(lighting.altitudeSine,-.02,.10));
       lastEnvironment=environment;
     }
     const aircraft=padNightIntensity?remote.drones.map(({group})=>group.position.toArray()):[];
@@ -5686,7 +5677,11 @@ async function run(saved=readReset(),carried){
     }
   }
   if(sub?.active)await prepareCoast();
-  else {
+  else if(sharedViewport?.selected||agibotWalking){
+    // The first frames warm the selected island or WebGPU camera.
+    reportStartup('Preparing the opening view',.79);
+    await boardwalk;
+  }else {
     reportStartup('Preparing surface view',.79);
     const target=new T.WebGLRenderTarget(1,1);
     const passes=[renderer.compileAsync(scene,camera),drawWaterCamera.preload()];
@@ -5698,6 +5693,24 @@ async function run(saved=readReset(),carried){
     }finally{renderer.setRenderTarget(null);}
     try{await Promise.all(passes);}finally{target.dispose();}
   }
+  if(sharedViewport?.selected){
+    reportStartup('Preparing '+sharedViewport.label+' viewport',.79);
+    await sharedViewport.ready();
+  }
+  if(url.searchParams.get('oceanBake')==='1'){
+    const sceneAsset=async name=>{
+      if(name==='contacts'){
+        const [{layout,guards},walk]=await Promise.all([boardwalkAsset,openMicroduckWalk()]);
+        return {layout:{...layout,towel:walk.terrain.layout.towel},roof:walk.terrain.roof,guards};
+      }
+      const origin={whaler:poweredHull?.group,mark:course.marks[0],committee:course.committee}[name];
+      const roots=name==='harbor'?[island,shorePad,station?.group,boardwalkMesh,jetty,
+        scene.getObjectByName('Boardwalk guards'),scene.getObjectByName('Island boardwalk accessories')]:[origin];
+      return {roots,origin};
+    };
+    window.oceanBakeScene=sceneAsset;
+    cleanup(()=>{if(window.oceanBakeScene===sceneAsset)delete window.oceanBakeScene;});
+  }
   const groundSpeed=raceGroundTrack(compass);
   let physicsTimer,courseTarget,courseDial,drawDeadline,appliedRaceStart=0;
   // The mast and cloth the player's own boat was last drawn with. Other players' copies are posed from it.
@@ -5706,7 +5719,7 @@ async function run(saved=readReset(),carried){
   let firstWarmFrame,lastWarmFrame;
   const warmIntervals=[];
   function finishStartup(){
-    if(document.hidden)return;
+    if(document.hidden||sharedViewport?.selected&&!sharedViewport.presented)return;
     const now=performance.now();
     firstWarmFrame??=now;
     if(lastWarmFrame!==undefined){
@@ -5716,7 +5729,7 @@ async function run(saved=readReset(),carried){
     lastWarmFrame=now;
 
     // Wait for the next full scene renders, including water captures.
-    const warm=now-firstWarmFrame>=550 || (warmIntervals.length>=2&&
+    const warm=agibotWalking||now-firstWarmFrame>=550 || (warmIntervals.length>=2&&
       Math.max(...warmIntervals)<=2*Math.min(...warmIntervals));
     // A new room may have no peers. Keep discovery running after the loading screen.
     const rosterReady=remote.npc.synchronized&&remote.visible>0&&(!npcTrafficLoad||npcTraffic);
@@ -6233,8 +6246,15 @@ async function run(saved=readReset(),carried){
         if(motor)checkCruiserPower(world,motor);
         const pose=world.get('boatPose'),engineState=readPoweredState();
         const {engine,rpm,speed,steering,starterRemaining,engineRunning,propellerWetFraction}=engineState;
-        poweredHull.group.position.fromArray(pose);
-        poweredHull.group.rotation.set(pose[3],pose[4],pose[5],'ZYX');
+        const rendered=tender&&worldRenderPose(world);
+        if(rendered){
+          const [w,x,y,z]=rendered.q;
+          poweredHull.group.position.fromArray(rendered.r);
+          poweredHull.group.quaternion.set(x,y,z,w);
+        }else{
+          poweredHull.group.position.fromArray(pose);
+          poweredHull.group.rotation.set(pose[3],pose[4],pose[5],'ZYX');
+        }
         Object.assign(poweredHull,{starterRemaining,engineRunning,propellerWetFraction,maxRPM:world.get('shaftRpmAhead')??poweredHull.maxRPM??1750});
         if(tender){
           tender.draw(engine,frameSeconds,shaftCommand,anchorLowered,bilgeOn);
@@ -6828,13 +6848,15 @@ async function run(saved=readReset(),carried){
       const eyeSurface=ocean.sampleSurface(eyeX,eyeY,true);
       if(inCabin)motor.group.worldToLocal(cabinEye.copy(camera.position));
       const eyeHeight=inCabin?cabinEye.z-motor.cabinSurfaceAt(cabinEye.x,cabinEye.y):camera.position.z-eyeSurface;
-      const modelicaOcean=modelicaViewport?.selected;
-      const legacyEffects=!modelicaOcean||drone?.active;
+      const gpuViewport=sharedViewport?.selected;
+      const modelicaOcean=sharedViewport?.backend==='modelica';
+      const legacyEffects=!gpuViewport||drone?.active;
       updateLight(t,roomTime,legacyEffects);
-      if(legacyEffects){
+      if(legacyEffects||gpuViewport){
         const walking=closeDuck||towelView||Boolean(modelCamera);
         shadows.update(ocean.U.sunDir.value,camera.position,waterCenter??ocean.water.position,
-          Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null);
+          Boolean(motor&&waterCenter===motor.group.position),walking?guardBounds:null,
+          gpuViewport&&Object.hasOwn(islandViewAim,view)?islandViewAim[view]:null);
       }
       // A free camera can cross the sea far outside the fine grid around the hull.
       if(Math.abs(eyeHeight)<surfaceBand&&hullDistance>9)ocean.water.position.set(eyeX,eyeY,0);
@@ -6874,7 +6896,8 @@ async function run(saved=readReset(),carried){
       }
       // At the split waterline the mirror near plane can pass behind the
       // eye. Use sky radiance there and avoid another full scene traversal.
-      if(drawOcean&&!modelicaOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand){
+      let modelicaReflectionScale=0,modelicaRefractionScale=0;
+      if(drawOcean&&!profile.skipCaptures&&eyeHeight>surfaceBand&&(!gpuViewport||modelicaOcean)){
         let reason;
         if(reflectionCrowded!==denseFleet){
           reflectionCrowded=denseFleet;
@@ -6883,8 +6906,16 @@ async function run(saved=readReset(),carried){
         reason??=frame?.gapMs>0?reflectionBudget.sample(frame,running&&playbackRate===1):undefined;
         const tier=captureTier();
         if(reason)logResponsiveness({type:'water-reflections',tier:tier.label,reason});
-        if(tier.captures)ocean.capture(renderer,camera,submergedScenery,bottom.geometry,tier.compact,tier.refraction);
+        if(tier.captures){
+          if(modelicaOcean){
+            modelicaReflectionScale=profile.capture*(tier.compact?.75:1);
+            if(tier.refraction)modelicaRefractionScale=modelicaReflectionScale;
+          }else ocean.capture(renderer,camera,submergedScenery,bottom.geometry,tier.compact,tier.refraction);
+        }
       }else reflectionBudget.pause();
+      if(drawOcean&&modelicaOcean&&eyeHeight<=surfaceBand&&profile.refraction&&captureTier().refraction&&eyeHeight> -35){
+        modelicaRefractionScale=profile.capture*(captureTier().compact?.75:1);
+      }
       probe?.mark('water captures');
       rain.visible=storm && eyeHeight>=-surfaceBand;
       if(rain.visible)rain.material.uniforms.rainWind.value.set(...wind);
@@ -6934,18 +6965,24 @@ async function run(saved=readReset(),carried){
       probe?.mark('view state');
       const programsBefore=probe?renderer.info.programs?.length:undefined;
       const texturesBefore=probe?renderer.info.memory.textures:undefined;
-      const surfaceOnly=drawOcean&&eyeHeight>surfaceBand&&ocean.U.tide.value>=0;
+      const surfaceOnly=drawOcean&&!modelicaRefractionScale&&eyeHeight>surfaceBand&&ocean.U.tide.value>=0;
       const terrainDrawRange=surfaceOnly&&bottom.geometry.userData.reflectionRange;
       const submergedVisible=submergedScenery.visible;
       if(surfaceOnly)submergedScenery.visible=false;
       if(terrainDrawRange)bottom.geometry.setDrawRange(terrainDrawRange.start,terrainDrawRange.count);
       try{
         if(drawOcean){
-          if(modelicaOcean)modelicaViewport.draw(scene,camera,{
-            tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,eyeHeight,waveTime:opticalTime,
-            waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
-            lights:sub?.mesh.visible?piccardLamps:undefined,
-          });
+          if(gpuViewport){
+            const environment={tide:ocean.U.tide.value,sun:ocean.U.sunDir.value,sunLight:sun,seaState:$('seaState').valueAsNumber};
+            if(modelicaOcean)Object.assign(environment,{
+              eyeHeight,waveTime:opticalTime,waves:ocean.readIncidentWaveFrame(),bed:island.userData.bed,
+              beacon:station?.beacon,rain:rain.visible?rain:undefined,breakers:profile.breakers,shafts:storm?0:profile.shafts,
+              clouds:{volume:ocean.U.vaporField.value,travel:ocean.U.cloudTravel.value,storm,detail:profile.detail},
+              reflectionScale:modelicaReflectionScale,refractionScale:modelicaRefractionScale,
+              lights:sub?.mesh.visible?piccardLamps:undefined,
+            });
+            sharedViewport.draw(scene,camera,environment);
+          }
           else drawWaterCamera(scene,camera,{waterFog,airFog:cloudFog,renderBelow,eyeHeight,
             band:surfaceBand,physicalPort:subFpv?opticalPort:null});
         }
@@ -6971,7 +7008,7 @@ async function run(saved=readReset(),carried){
         }
       }else previousSailSide=undefined;
       if(showNameplates)nameplates.draw(camera,drawOcean?nameplateEntries:[],now,innerWidth,innerHeight);
-      const diagnosticRenderer=modelicaOcean?modelicaViewport.diagnosticRenderer:renderer;
+      const diagnosticRenderer=gpuViewport?sharedViewport.diagnosticRenderer:renderer;
       if(drawOcean&&diagnosticRenderer&&coneToggle.checked)drawCameraCones(view,diagnosticRenderer);
       if(drawOcean&&diagnosticRenderer&&collisionToggle.checked){
         drawCollisions(diagnosticRenderer);
@@ -7258,7 +7295,15 @@ function showStartupError(error){
   $('readout').textContent=error.message;
   if(!$('startupScreen').hidden){
     $('startupTitle').textContent='Unable to start simulator';
-    $('startupStatus').textContent=error.message;
+    const status=$('startupStatus');
+    status.textContent=error.message;
+    if(document.body.dataset.renderer?.endsWith('-error')){
+      const address=new URL(location.href),link=document.createElement('a');
+      address.searchParams.set('renderer','three');
+      link.href=address.href;
+      link.textContent='Open with Three.js';
+      status.append(' ',link);
+    }
     $('startupProgress').hidden=true;
     const retry=$('startupRetry');
     retry.hidden=false;

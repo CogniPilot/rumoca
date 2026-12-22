@@ -259,9 +259,12 @@ test('the lip folds back on itself and follows the ocean uniforms without rebuil
     assert.equal(surface.material.defines.ROLLING_SURFACE, 1);
   }
   water.material.defines = {OCEAN_DETAIL: 2, SIMPLE_SURFACE: 1};
-  surf.update(camera, 2);
+  surf.setEffects({breakers:true,spray:true});
+  assert.equal(lip.material.defines.OCEAN_DETAIL, 2);
   assert.equal(lip.material.defines.SIMPLE_SURFACE, 1);
+  assert.equal(caps.material.defines.OCEAN_DETAIL, 2);
   assert.equal(caps.material.defines.WIND_SEA, 1);
+  surf.update(camera, 2);
   surf.update(camera, 3);
   assert.equal(caps.material.uniforms.foamTravel, foamTravel);
   assert.ok(spindrift.visible && spindrift.isPoints);

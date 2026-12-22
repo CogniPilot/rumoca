@@ -129,8 +129,7 @@ export const cruiserHullGLSL=`
    return mix(1.,.08+.92*smoothstep(.01,.72,path),cover);
  }
  bool cruiserWaterExcluded(vec3 world,vec3 eye,inout float opacity,inout float bendLimit){
-   for(int i=0;i<5;i++){
-     if(i>=cruiserCount)break;
+   for(int i=0;i<cruiserCount;++i){
      vec4 pose=cruiserPose[i];
      vec2 d=world.xy-pose.xy;
      if(dot(d,d)>34.)continue;

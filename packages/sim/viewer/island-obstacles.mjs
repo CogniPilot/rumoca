@@ -1,4 +1,4 @@
-import {roomBounds,houseSlabs,stairs,upstairs,gallery,attic,atticSlabs,atticStairs,mainRoofSections} from './station-layout.mjs';
+import {roomBounds,fireplaceSites,chimney,houseSlabs,stairs,upstairs,gallery,attic,atticSlabs,atticStairs,mainRoofSections,roofPitch,roofRidge} from './station-layout.mjs';
 import {rampSolids} from './island-boardwalk.mjs';
 // Modified by Rumoca for footbridge joints and guard contacts.
 export const islandObstacleSlots=6;
@@ -277,6 +277,10 @@ function stationWalls(station){
   const {porch:{west,east,back},deck,columns}=station;
   const cx=(west+east)/2;
   const walls=roomBounds(station);
+  for(const {x,y,angle} of fireplaceSites(station.north-back)){
+    walls.push([cx+x,back+y,deck+.58,.66,.32,.58,angle],
+      [cx+x,back+y,deck+(1.16+chimney.top)/2,chimney.width/2,chimney.depth/2,(chimney.top-1.16)/2,angle]);
+  }
   for(const dx of columns)walls.push([cx+dx,back-1.52,deck+1.34,.085,.085,1.34,0]);
   for(const side of [-1,1])walls.push([cx+side*3.02,back-1.52,deck+.48,1.9,.055,.48,0]);
   return walls;
@@ -300,11 +304,15 @@ function stationSolids(station){
   const {half,start,end}=atticStairs;
   rows.push([cx+start,ridge-half,deck+upstairs,cx+end,ridge-half,deck+attic,
     cx+start,ridge+half,deck+upstairs,cx+end,ridge+half,deck+attic,.17]);
-  const roofHeight=y=>7.55+.075*Math.hypot(1,.7)-.7*Math.abs(y+back-ridge);
+  const roofHeight=y=>roofRidge+.075*Math.hypot(1,roofPitch)-roofPitch*Math.abs(y+back-ridge);
   for(const [a,b,c,d] of mainRoofSections(north-back))slab(cx+a,cx+b,back+c,back+d,roofHeight(c),roofHeight(d),.18);
   slab(west-.38,east+.38,back-2.04,back,2.77,3.21,.18);
   slab(cx-1,cx+1,back-.25,ridge,7.26,7.99,1.65);
-  for(const dx of [-3.84,3.84])slab(cx+dx-.36,cx+dx+.36,ridge,ridge+.73,9,9,2.1);
+  for(const site of fireplaceSites(north-back)){
+    const u=cx+site.x,v=back+site.y;
+    const w=(site.angle===0?chimney.width:chimney.depth)/2,d=(site.angle===0?chimney.depth:chimney.width)/2;
+    slab(u-w,u+w,v-d,v+d,chimney.top,chimney.top,chimney.top);
+  }
   for(const dx of columns)slab(cx+dx-.08,cx+dx+.08,back-1.6,back-1.44,2.68,2.68,2.68);
   slab(x+2,west,y-1,y+1,2.75,2.75,.36);
   // Split each circular footprint into a centre strip and two tapered sides.

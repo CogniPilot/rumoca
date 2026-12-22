@@ -112,3 +112,51 @@ wasm-pack build examples/bevy-world --release --target web \
 The output directory is relative to the example crate unless an absolute
 path is used. Select **Bevy** in the **HUD** picker. The browser retains the
 world session and consumes the action messages from Bevy's UI systems.
+
+## Browser scene renderer
+
+Build the scene module into the same directory passed to the preview server's
+`--bevy-hud` option. Keep the separate `bevy_hud` output to continue offering
+the Bevy HUD independently.
+
+```sh
+wasm-pack build examples/bevy-world --release --target web \
+  --out-dir "$(pwd)/target/bevy-web" --out-name bevy_scene \
+  --no-default-features --features web-scene
+```
+
+Select **Bevy** in **Renderer**, or use `?renderer=bevy`.
+The browser keeps the running world, camera and controls. The scene adapter
+reads geometry and materials from the shared Three.js scene and batches
+static instances for Bevy's WebGPU renderer. Bevy uses the viewport's pixel
+budget and the scene's shadow settings. Its water shader draws animated
+ripples and sky highlights. The Modelica and Three.js water passes also
+provide effects such as scene reflections and refraction.
+
+## Ocean with Bevy ECS
+
+The Ocean Bevy ECS viewer uses the same `Rumoca.Simulation.Core.Systems.Render`
+pose format as the desktop host. The Whaler and regatta models publish the
+entity IDs, mesh IDs and ENU poses for the boat, committee launch and deployed
+marks through the Ocean FMU. The Bevy ECS viewer owns the scenery and GPU
+resources and loads the GLBs with Bevy's glTF loader. The manifest in
+`modelica/Rumoca/Worlds/Ocean/Resources/Visualization` maps the model's mesh IDs
+to the GLB filenames. AgiBot receives body poses from the SONIC walking runner.
+
+Set `OCEAN_URL` to a running Ocean preview with the scenery assets and the
+AgiBot preview bundle. Set `CHROMIUM` to the browser executable. Bake the
+scenery into the preview server's Bevy asset directory and build the module
+alongside it.
+
+```sh
+npm ci --prefix packages/sim
+ocean_assets="$PWD/target/bevy-web/ocean"
+node packages/sim/bake-bevy-ocean.mjs "$OCEAN_URL" "$ocean_assets" "$CHROMIUM"
+wasm-pack build examples/bevy-world --release --target web \
+  --out-dir "$ocean_assets" --out-name bevy_ocean \
+  --no-default-features --features web-ocean
+```
+
+Serve the parent directory with `--bevy-hud`. Open `/sim/bevy-ocean.html`
+with `control=whaler` or `control=agibot`. Select **Bevy** in the **HUD**
+picker to draw the HUD within the scene's Bevy app.

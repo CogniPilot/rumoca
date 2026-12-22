@@ -875,8 +875,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  uniform vec3 searchlightPivot;
  vec3 lampScatter(vec3 surface,float daylight){
    vec3 lit=vec3(0.);
-   for(int i=0;i<5;i++){
-     if(i>=cruiserCount)break;
+   for(int i=0;i<cruiserCount;++i){
      vec4 pose=cruiserPose[i],aim=cruiserAim[i];vec2 delta=surface.xy-pose.xy;
      if((aim.z<.5&&aim.w<.5)||dot(delta,delta)>45.*45.)continue;
      vec3 body=cruiserLocal(surface,pose,cruiserTilt[i]);
@@ -1017,8 +1016,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  uniform vec3 subForwards[10];
  uniform float nearHousing;
  bool subWaterExcluded(vec3 surface){
-   for(int i=0;i<10;++i){
-     if(i>=subPortCount)break;
+   for(int i=0;i<subPortCount;++i){
      vec3 p=surface-subPorts[i].xyz;
      float d2=dot(p,p);
      float r=subPorts[i].w,scale=r/.168;
@@ -1038,8 +1036,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    return vec3(mix(chine.xy,top.xy,t),top.z);
  }
  bool whalerWaterExcluded(vec3 surface){
-   for(int i=0;i<5;i++){
-     if(i>=whalerCount)break;
+   for(int i=0;i<whalerCount;++i){
      vec3 delta=surface-whalerCenter[i];
      if(dot(delta,delta)>11.)continue;
      vec3 p=(whalerLocal[i]*vec4(surface,1.)).xyz;
@@ -1336,12 +1333,16 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      vec2 reflectionFootprint=max(abs(dFdx(uv)),abs(dFdy(uv)))*reflectionSize;
      float filtered=1.-smoothstep(1.,2.5,max(reflectionFootprint.x,reflectionFootprint.y)*exp2(mirrorBlur));
      if(filtered>.001&&objects.a>.001){
+       #ifdef PLANAR_REFRACTION
        if(planarCapture>1.5)objects=mix(objects,filteredReflection(mirrorUV,wp,ref),filtered);
-       else objects*=mix(1.,reflectionCoverage(mirrorUV,wp,ref,1.),filtered);
+       else
+       #endif
+       objects*=mix(1.,reflectionCoverage(mirrorUV,wp,ref,1.),filtered);
      }
      objects*=mirrorVisible*(1.-.90*chop);
      vec3 reflected=reflectedSky*(1.-objects.a)+objects.rgb;
      color=mix(waterColor,reflected,fres);
+     #ifdef PLANAR_REFRACTION
      if(planarCapture>1.5){
      vec3 levelNormal=vec3(0.,0.,1.);
      // Compare both depths in the camera that captured the seabed.
@@ -1363,8 +1364,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      // seabed, moving a near-surface object's refracted silhouette several metres.
      // Bound the bend by the short water path where a ray crosses a Piccard.
      float housingCoverage=0.;
-     for(int i=0;i<10;++i){
-       if(i>=subPortCount)break;
+     for(int i=0;i<subPortCount;++i){
        float scale=subPorts[i].w/.168;
        vec3 towardBody=subPorts[i].xyz-.51*scale*subForwards[i]-wp;
        float along=dot(towardBody,-eye);
@@ -1414,6 +1414,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
      float visible=smoothstep(0.,.025,min(frameMargin.x,frameMargin.y))*step(.001,surfaceDepth);
      color=mix(waterColor+visible*transmitted.rgb,reflected,fres);
      }
+     #endif
      }
      #endif
      // Rough patches scatter more light away from the view. Keep direct sun
@@ -1616,7 +1617,11 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
  let firstTile=true;
  function readIncidentWaveFrame(){
    return {tile:firstTile?null:tile,blend:U.blend.value,swell:U.swell.value,center:U.swellCenter.value,
-     shortModes:U.shortModes.value,bearing:U.bearing.value,wind:U.referenceWind.value};
+     shortModes:U.shortModes.value,bearing:U.bearing.value,wind:U.referenceWind.value,
+     spectrum:spectrumTexture,incident:incidentTexture,period:U.spectrumPeriod.value,drift:U.spectrumDrift.value,
+     spectrumBlend:U.spectrumBlend.value,wakeAvailable:U.wakeAvailable.value,hullSpectrumOnly:U.hullSpectrumOnly.value,
+     boat:U.boat.value,sternFoam:U.sternFoamMap.value,sternRegion:U.sternFoamRegion.value,
+     bow:bowTexture,bowLength,bowAvailable:U.bowAvailable.value};
  }
  function update(old,f){
    if(!f.tile || f.tile.length!==1024)throw Error('Missing Modelica spectral tile');
@@ -1744,6 +1749,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    return true;
  }
  function capture(renderer,camera,submergedScenery,terrain,compact=false,refraction=true){
+   refraction=allowRefraction&&refraction;
    // The simplified layer retains hulls and sails without drawing their
    // small fittings in both optical targets in a crowded fleet.
    const captureSilhouettes=simpleCapture||compact;
@@ -1893,6 +1899,7 @@ function atmosphere(scene,{oceanSurface,sun,hasHullWake,waterCaptureLayer,object
    water.material.defines=vertexSlope||compactMobile?{VERTEX_SLOPE:1}:{};
    if(mobileWater)water.material.defines.MOBILE_WATER=1;
    if(skyOnly)water.material.defines.SIMPLE_SURFACE=1;
+   if(allowRefraction)water.material.defines.PLANAR_REFRACTION=1;
    if(!profile.detail)Object.assign(water.material.defines,{DISABLE_STERN_FOAM:1,DISABLE_BOW_FIELD:1});
    water.material.defines.OCEAN_DETAIL=profile.detail;
    U.oceanDetail.value=profile.detail;
