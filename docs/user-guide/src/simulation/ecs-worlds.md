@@ -21,6 +21,13 @@ the fields its systems need. City supplies road and sidewalk heights and
 static obstacles. Ocean supplies wind and sea state, which the regatta system
 samples at boats, marks, and the jetty.
 
+Ocean's static island geometry comes from the Modelica terrain field.
+`Worlds.Ocean.IslandSurface` samples it on the collision grid.
+The browser uses those samples and the same triangle diagonals for
+rendering, charting, and contact diagnostics. Regenerate the viewer's
+survey with `packages/sim/export-island-surface.mjs` when the terrain changes,
+and rebuild the affected simulation FMUs from the same library revision.
+
 Modelica uses explicit `connect` equations to select which components a system
 receives. The compiler knows the sizes of these connections when it builds a
 scenario. A host can create or remove its own visual entities as poses arrive.

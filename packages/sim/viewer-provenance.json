@@ -42,7 +42,7 @@
   "water-spray.mjs": "light bow mist and stretch airborne droplets along their velocity",
   "world-view.mjs": "bind the committee cloth mesh and negotiate optional independent drives and trim controls",
   "atmosphere.js": "tiered ocean optics, foam, sky, capture lifecycle and shared height sampling for shore breakers",
-  "bathymetry.js": "extended the sand apron to match the Modelica terrain",
+  "bathymetry.js": "read the baked Modelica island heightfield for the visual mesh, chart and diagnostics",
   "board/trampoline.mjs": "smooth clearance for slack mainsheet falls",
   "island-landscape.js": "coastal dune grass and clusters of broadleaf scrub",
   "microduck-ground.mjs": "added the jetty, access ramp and stairs to the walking surface",

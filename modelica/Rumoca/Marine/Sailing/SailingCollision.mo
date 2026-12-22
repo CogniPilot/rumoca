@@ -63,7 +63,7 @@ equation
   when sample(0,.02) then
     sandManifold=if catamaran then Shore.hobieSandManifold({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),
       halfSpacing,pontoonContactVertices,pontoonContactFaces) else zeros(6,7);
-    rockShoreWrench=if catamaran and abs(pre(east)-36)<31 and abs(pre(north)-40)<26 then
+    rockShoreWrench=if catamaran then
       Shore.hobieRockContact({pre(east),pre(north),pre(heave)},pre(heading),pre(rotation),{pre(surge),pre(sway),pre(vertical)},pre(spin),
         halfSpacing,platformContactCorners,pontoonContactVertices,pontoonContactFaces,Shore.rocks,Shore.planes)
       else zeros(6);
