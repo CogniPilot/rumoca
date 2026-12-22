@@ -1,5 +1,5 @@
 // Local metres from the centre of the front threshold.
-export const upstairs=2.74, attic=5.49, gallery=10.41, wallThickness=.22;
+export const upstairs=2.74, attic=5.49, eave=5.6, gallery=10.41, wallThickness=.22;
 export const stairs={x:2.5,half:.61,start:1,end:4.52,count:16};
 export const atticStairs={half:.51,start:-4.18,end:-.33,count:16};
 export const spiral={count:60,turn:20,start:.43,outer:1.36};

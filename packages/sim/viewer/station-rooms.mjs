@@ -1,9 +1,16 @@
-import {stairs,spiral,upstairs,gallery,houseSlabs,attic,atticSlabs,atticStairs,wallThickness} from './station-layout.mjs';
+import {stairs,spiral,upstairs,eave,gallery,houseSlabs,attic,atticSlabs,atticStairs,wallThickness} from './station-layout.mjs';
+
+function floorInsideWalls(sections,depth){
+  const edge=5-wallThickness;
+  return sections.map(([a,b,c,d])=>[
+    Math.max(a,-edge),Math.min(b,edge),Math.max(c,wallThickness),Math.min(d,depth-wallThickness)
+  ]);
+}
 
 export function keeperShell({box,rod,drum},m,depth,windows){
   // Cut openings between the window jambs. Carry the panelling and
   // baseboards through to the returns, leaving the two doors clear.
-  function wall(x,y,angle,length,z0,z1,openings){
+  function wall(x,y,angle,length,z0,z1,openings,cornerReturn=0){
     const c=Math.cos(angle),s=Math.sin(angle);
     const block=(mat,a,b,lo,hi,v=wallThickness/2,d=wallThickness)=>{
       if(b-a<.001||hi-lo<.001)return;
@@ -12,6 +19,10 @@ export function keeperShell({box,rod,drum},m,depth,windows){
     };
     function panel(a,b,l,h){
       block(m.stone,a,b,l,h);
+      // The front and back masonry own the exterior corners. Keep the
+      // paneling and trim behind the adjoining walls.
+      a=Math.max(a,-length/2+cornerReturn);
+      b=Math.min(b,length/2-cornerReturn);
       block(z0?m.sage:m.plaster,a,b,l,h,.225,.014);
       if(l===z0)block(m.oak,a,b,l,l+.13,.25,.052);
       if(h===z1)block(m.trim,a,b,h-.09,h,.25,.06);
@@ -30,29 +41,26 @@ export function keeperShell({box,rod,drum},m,depth,windows){
     panel(last,length/2,z0,z1);
   }
   for(const upper of [false,true]){
-    const z=upper?4.22:1.55,b=upper?upstairs:0,t=upper?5.6:upstairs;
+    const z=upper?4.22:1.55,b=upper?upstairs:0,t=upper?eave:upstairs;
     const panes=xs=>xs.map(x=>[x,.514,z-.71,z+.71]);
     const four=panes(windows);
-    wall(0,0,0,10,b,t,upper?four:[...panes([-3.65]),[0,.65,0,2.31],...panes([3.65])]);
-    wall(0,depth,Math.PI,10,b,t,four);
+    wall(0,0,0,10,b,t,upper?four:[...panes([-3.65]),[0,.65,0,2.31],...panes([3.65])],wallThickness);
+    wall(0,depth,Math.PI,10,b,t,four,wallThickness);
     const side=panes([1.5-depth/2,depth/2-1.5]);
-    wall(5,depth/2,Math.PI/2,depth,b,t,side);
-    wall(-5,depth/2,-Math.PI/2,depth,b,t,upper?side:[[depth/2-2.2,.76,0,2.37]]);
+    const sideLength=depth-2*wallThickness;
+    wall(5,depth/2,Math.PI/2,sideLength,b,t,side);
+    wall(-5,depth/2,-Math.PI/2,sideLength,b,t,upper?side:[[depth/2-2.2,.76,0,2.37]]);
   }
-  for(const [a,b,c,d] of houseSlabs(depth)){
-    const west=Math.max(a,wallThickness-5),east=Math.min(b,5-wallThickness);
-    const south=Math.max(c,wallThickness),north=Math.min(d,depth-wallThickness);
+  const upstairsFloor=floorInsideWalls(houseSlabs(depth),depth);
+  for(const [west,east,south,north] of upstairsFloor){
     // Keep the joists and ceiling behind the masonry on every elevation.
     box(m.oak,(west+east)/2,(south+north)/2,upstairs-.087,east-west,north-south,.16);
     box(m.plaster,(west+east)/2,(south+north)/2,upstairs-.176,east-west,north-south,.022);
   }
   box(m.oak,0,wallThickness/2,-.02,1.30,wallThickness,.04);
   for(const z of [0,upstairs]){
-    const edge=5-wallThickness;
-    const sections=z?houseSlabs(depth):[[-edge,edge,0,depth]];
-    for(const [a,b,c,d] of sections){
-      const west=Math.max(a,-edge),east=Math.min(b,edge);
-      const south=Math.max(c,wallThickness),north=Math.min(d,depth-wallThickness);
+    const sections=z?upstairsFloor:floorInsideWalls([[-5,5,0,depth]],depth);
+    for(const [west,east,south,north] of sections){
       const count=Math.ceil((north-south)/.17),size=(north-south)/count;
       for(let i=0;i<count;i++)box(m.planks,(west+east)/2,south+(i+.5)*size,z-.007,east-west,size,.014);
     }
@@ -95,7 +103,7 @@ export function keeperShell({box,rod,drum},m,depth,windows){
 }
 
 export function keeperAttic({box,drum,rod},m,depth){
-  for(const [a,b,c,d] of atticSlabs(depth))
+  for(const [a,b,c,d] of floorInsideWalls(atticSlabs(depth),depth))
     box(m.oak,(a+b)/2,(c+d)/2,attic-.08,b-a,d-c,.16);
   const {half,start,end,count}=atticStairs, y=depth/2, rise=attic-upstairs;
   const run=(end-start)/count;

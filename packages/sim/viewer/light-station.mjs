@@ -1,5 +1,5 @@
 import {keeperAttic,keeperShell,spiralStair} from './station-rooms.mjs';
-import {dormer,mainRoofSections,wallThickness} from './station-layout.mjs';
+import {dormer,eave,mainRoofSections,wallThickness} from './station-layout.mjs';
 import {decorate,interiorFinishes} from './keeper-furnishings.mjs';
 import {deckReflection} from './marine-finishes.mjs';
 
@@ -82,6 +82,13 @@ function workshop(T,root,stone){
   function sheet(m,x,y,z,w,d,pitch){
     add(new T.PlaneGeometry(w,d),m,x,y,z,new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),pitch));
   }
+  function gable(m,x,depth,rise){
+    const shape=new T.Shape();
+    shape.moveTo(0,0).lineTo(depth,0).lineTo(depth/2,rise).closePath();
+    const mesh=new T.ExtrudeGeometry(shape,{depth:wallThickness,bevelEnabled:false});
+    mesh.rotateX(Math.PI/2).rotateZ(Math.PI/2);
+    add(mesh,m,x,0,eave);
+  }
   function towerFloor(m,x,y,radius,east){
     const half=.76,angle=Math.asin(half/radius),join=radius*Math.cos(angle);
     const shape=new T.Shape();
@@ -139,10 +146,10 @@ function workshop(T,root,stone){
     g.computeVertexNormals();
     add(g,mat,x,y,z,new T.Quaternion().setFromEuler(new T.Euler(rx,ry,0)));
   }
-  return {box,drum,rod,finish,sector,shell,cushion,sheet,towerFloor,passageCap};
+  return {box,drum,rod,finish,sector,shell,cushion,sheet,gable,towerFloor,passageCap};
 }
 
-function quarters({box,drum},m,depth,columns,foot){
+function quarters({box,drum,gable},m,depth,columns,foot){
   const {stone,iron,trim,roof,rib,green,oak,brick,light,brass}=m;
   const mid=depth/2,pitch=.7,ridge=7.55;
 
@@ -168,11 +175,9 @@ function quarters({box,drum},m,depth,columns,foot){
     box(trim,0,mid+side*run,ridge-run*pitch-.06,10.8,.13,.22);
     box(iron,0,mid+side*(run+.08),ridge-run*pitch-.05,10.8,.095,.095);
     for(const end of [-1,1])box(trim,end*5.36,center,h-.04,.13,length,.25,tilt);
-    for(let i=0;i<18;i++){
-      const width=depth*(1-(i+.5)/18);
-      box(stone,side*4.88,mid,5.59+(i+.5)*mid*pitch/18,.24,width,mid*pitch/18+.01);
-    }
   }
+  gable(stone,-5,depth,ridge-eave);
+  gable(stone,5-wallThickness,depth,ridge-eave);
   box(rib,0,mid,ridge+.07,10.87,.18,.14);
   for(const x of [-3.84,3.84]){
     box(brick,x,mid+.34,7.46,.68,.76,2.3);
@@ -225,7 +230,7 @@ function quarters({box,drum},m,depth,columns,foot){
     box(trim,0,-.224,6.46+s*.17,1.05,.03,.033);
     box(roof,s*.57,1.22,7.37,1.48,2.98,.12,0,s*.68);
     box(trim,s*.57,-.28,7.37,1.53,.11,.15,0,s*.68);
-    box(trim,s*dormer.halfWidth,dormer.back/2,6.35,.12,dormer.back,1.54);
+    box(trim,s*dormer.halfWidth,dormer.back/2,6.32,.12,dormer.back,1.48);
   }
   box(trim,0,-.19,5.83,1.34,.22,.09);
   for(const s of [-1,1]){
