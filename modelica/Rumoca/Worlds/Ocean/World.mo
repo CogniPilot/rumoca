@@ -1,6 +1,37 @@
 within Rumoca.Worlds.Ocean;
 model World "The shared sea, wind and swell around a focus point; it holds no vessel"
-  extends Rumoca.Simulation.Robotics.EarthWorld(nObstacles=18,obstacles=Harbor.jetty());
+  extends Rumoca.Simulation.Robotics.EarthWorld(
+    nObstacles=18,obstacles=Harbor.jetty(),nData=13+nGrid*nGrid,
+    redeclare function air=localWind,
+    redeclare function water=localCurrent,
+    redeclare function terrain=bed,
+    redeclare function surface=seaLevel);
+  constant Integer nGrid=Rumoca.Marine.Environment.SpectralSea.N;
+  function localWind "Local air velocity at the focus of the moving ocean patch"
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  algorithm
+    v:=data[1:3];
+  end localWind;
+  function localCurrent "Water velocity at the focus, including the wave orbital velocity"
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  algorithm
+    v:=data[4:6];
+  end localCurrent;
+  function bed "Surveyed island and harbor bed"
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  algorithm
+    value:=Rumoca.Marine.Sailing.Shore.seabed(r[1],r[2]);
+  end bed;
+  function seaLevel "Tide, independent swell and incident wind sea at a sampling station"
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  protected
+    constant Integer n=Rumoca.Marine.Environment.SpectralSea.N;
+  algorithm
+    value:=data[7]+data[8]*sin(data[9]+r[1]*data[10]+r[2]*data[11])
+      +Rumoca.Marine.Environment.elevationAt({{data[13+(i-1)*n+j] for j in 1:n} for i in 1:n},
+        r[1],r[2],Rumoca.Marine.Environment.SpectralSea.length);
+    value:=Harbor.jettySurface(r[1],r[2],value,data[7],data[12],t+data[13]);
+  end seaLevel;
   parameter Real prevailingBearing=atan2(4,10);
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;
   parameter Real stations[7]={-2.520,-1.9,-.9,.15,1.12,1.95,2.520} "Hull stations of the local wake source [m]";
@@ -31,6 +62,8 @@ model World "The shared sea, wind and swell around a focus point; it holds no ve
   discrete output Real waterStamp(start=0,fixed=true);
   output Real waterFraction;
 equation
+  data=cat(1,wind.boatWind,boatWater.velocity,{boatWater.tide},swell,{windBearing,seaClockOffset},
+    {boatWater.tile[div(k-1,nGrid)+1,mod(k-1,nGrid)+1] for k in 1:nGrid*nGrid});
   swell={Rumoca.Marine.Environment.SpectralSea.swellHeight(seaState),-swellOmega*(time+seaClockOffset),swellK*cos(swellBearing),swellK*sin(swellBearing)};
   when sample(0,.1) then
     waterStamp=time;

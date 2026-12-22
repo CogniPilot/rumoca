@@ -1,5 +1,7 @@
-within Rumoca.Marine.Sailing;
+within Rumoca.Systems;
 partial model RegattaBase "Five-minute fleet starts and an equilateral triangular course"
+  import Rumoca.Marine.Sailing.Shore;
+  import Rumoca.Marine.Sailing.CommitteeFlag;
   parameter Integer buoyCapacity=8;
   final parameter Integer legCapacity=32;
   input Real courseBuoyCount=0;
@@ -30,7 +32,7 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
   input Real seaClockOffset=0 "Seconds added to local time for incident sea phase";
   parameter Real swellBearing=Rumoca.Marine.Environment.SpectralSea.swellBearing;
   input Real swellK=Rumoca.Marine.Environment.SpectralSea.swellK;
-  input Real swellOmega=sqrt(Wreck.g*Rumoca.Marine.Environment.SpectralSea.swellK*
+  input Real swellOmega=sqrt(Rumoca.Marine.Wreck.g*Rumoca.Marine.Environment.SpectralSea.swellK*
     tanh(Rumoca.Marine.Environment.SpectralSea.swellK*Rumoca.Marine.Environment.SpectralSea.nearshoreDepth));
   final parameter Real committeeContactVertices[42,3]=Shore.committeeVertices();
   final parameter Integer committeeContactFaces[80,3]=Shore.committeeFaces();
@@ -79,6 +81,8 @@ partial model RegattaBase "Five-minute fleet starts and an equilateral triangula
     lead={bowLead,0,bowHeight},heading=launch.plant.yaw,wind=localAir[buoyCapacity+1,:],
     waterLevel=sum(water)/4,
     contact=landingReaction,tension=lineForce[buoyCapacity+1,:]);
+  Rumoca.Simulation.Core.Systems.Render render(nEntities=buoyCapacity+2)
+    "Mark slots followed by the launch and its mounted flag. activeBuoys selects the deployed marks";
   Rumoca.Systems.Buoy marks[buoyCapacity](id={i for i in 1:buoyCapacity});
   Rumoca.Marine.Environment.MooringLoads markLoads[buoyCapacity](
     each dragArea=fill(Rumoca.Systems.Buoy.dragArea,2),each center={0,0,(pyramidHeight-pyramidDraft)/3},
@@ -521,6 +525,8 @@ equation
   committeeNorth=deckState[2];
   launchPose={deckState[3],deckState[5],deckState[6]};
   connect(launch.rendered,flag.mount);
+  connect(launch.rendered,render.entities[buoyCapacity+1]);
+  connect(flag.rendered,render.entities[buoyCapacity+2]);
   connect(launch.shell,launchLoads.shell);
   localDeck=cat(1,if externalCourse>.5 then coursePoints[4,:] else launch.shell.position[1:2],
     {launch.plant.z,launch.plant.yaw,launch.plant.roll,-launch.plant.pitch},launch.shell.velocity,launch.shell.spin);
@@ -553,6 +559,7 @@ equation
       (useFleetCourse*(fleetBuoys[:,8:10])+(1-useFleetCourse)*(buoySpeed)),activeBuoys,racerBowRig,rigMarkStiffness,rigMarkDamping);
   end when;
   for b in 1:buoyCapacity loop
+    connect(marks[b].rendered,render.entities[b]);
     connect(marks[b].shell,markLoads[b].shell);
     marks[b].origin=laid[b,:];
     marks[b].enabled=activeMark[b];

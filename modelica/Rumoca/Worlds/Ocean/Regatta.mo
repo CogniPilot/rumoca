@@ -1,6 +1,6 @@
 within Rumoca.Worlds.Ocean;
 model Regatta "The race course System: committee, marks and racers, on the Ocean world's sampled surface grids"
-  extends Rumoca.Marine.Sailing.RegattaBase(windSea=world.shortWaves,windSeaBearing=world.windBearing,
+  extends Rumoca.Systems.RegattaBase(windSea=world.shortWaves,windSeaBearing=world.windBearing,
     localAir=courseWind[:,1:2],
     redeclare discrete Real wakeTile[64,64],
     redeclare discrete Real hullWaveTile[64,64],

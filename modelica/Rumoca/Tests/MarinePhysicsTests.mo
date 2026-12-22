@@ -36,14 +36,14 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
   algorithm
     for i in 1:2 loop
       delta:={-1.3*(3-2*i),1.80,0};
-      load:=Marine.Sailing.Regatta.markContact(delta,{1,(i-1)*Modelica.Constants.pi,0,0,0,0,-3,0,0,0,0},
+      load:=Systems.Regatta.markContact(delta,{1,(i-1)*Modelica.Constants.pi,0,0,0,0,-3,0,0,0,0},
         stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
       assert(load[2]>1000,"The bottom of the mark must not mask lateral contact with the hull");
       assert(max(abs(load[1:3]+load[7:9]))<1e-6 and
         max(abs(load[4:6]+load[10:12]+cross(delta,load[1:3])))<1e-6,
         "The reaction on the mark balances the force and moment on the boat");
     end for;
-    load:=Marine.Sailing.Regatta.markContact({-1.3,2.2,0},{1,0,0,0,0,0,-3,0,0,0,0},
+    load:=Systems.Regatta.markContact({-1.3,2.2,0},{1,0,0,0,0,0,-3,0,0,0,0},
       stations,widths,1.02,0,0,zeros(3),zeros(2),zeros(4,7),40000,1400);
     assert(max(abs(load))<1e-6,"A hull clear of the mark must feel no load");
     passed:=true;
@@ -204,7 +204,19 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(max(abs(load))<1e-8,"No force alongside the deck");
     passed:=true;
   end checkDockLoad;
+  function checkJettySurface "Crests hit the deck from below and pile runup reverses with the wind"
+    import Rumoca.Worlds.Ocean.Harbor.jettySurface;
+    output Boolean passed;
+  algorithm
+    assert(jettySurface(40,18.5,1,0,0,0)<.66 and jettySurface(40,22,1,0,0,0)<.66,"Dry decks");
+    assert(abs(jettySurface(40,18.5,-.2,0,0,0)+.2)<1e-8,"Trough passes under the crosshead");
+    assert(jettySurface(36.68,17.75,.2,0,0,0)>jettySurface(36.68,17.75,.2,0,Modelica.Constants.pi,0)+.04,
+      "Incoming wave piles up on the upstream face");
+    assert(abs(jettySurface(40,12,1,0,0,0)-1)<1e-8,"Offshore crest height");
+    passed:=true;
+  end checkJettySurface;
 initial algorithm
+    assert(checkJettySurface(),"Jetty surface response");
     assert(checkDockLoad(),"Harbor shell and jetty contacts");
     assert(checkBowWaves(),"Hobie bow and wind waves");
     assert(checkPontoonMark(),"Pontoon contact with race marks");

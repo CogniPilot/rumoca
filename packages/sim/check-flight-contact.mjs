@@ -114,7 +114,9 @@ async function courseResponse(windSpeed) {
       'race.deckState[3]', 'race.markPose[1,1]', 'race.markPose[1,3]',
       'race.buoyEast[1]', 'race.buoyNorth[1]', 'race.mooringTension[1]',
       'race.markLoads[1].air.wrench[1]', 'race.markLoads[1].air.wrench[5]',
-      'race.markPose[4,1]', 'race.flag.vertex[36,1]', 'race.flag.vertex[36,3]'
+      'race.markPose[4,1]', 'race.flag.vertex[36,1]', 'race.flag.vertex[36,3]',
+      'race.render.pose[1,1]', 'race.render.pose[1,2]', 'race.render.pose[1,3]',
+      'race.render.pose[9,3]', 'race.render.pose[10,3]'
     ]));
     const samples = [];
     for (let i = 0; i < 600; i++) {
@@ -123,6 +125,9 @@ async function courseResponse(windSpeed) {
       const sample = Array.from(session.read_bound(read));
       assert.ok(sample.every(Number.isFinite));
       assert.equal(sample[8], 0, 'unused buoy moved');
+      assert.deepEqual(sample.slice(11, 14), [sample[3], sample[4], sample[1]], 'mark render pose');
+      assert.equal(sample[14], sample[0], 'launch render height');
+      assert.ok(sample[15] > sample[14], 'flag above launch');
       samples.push(sample);
     }
     const range = k => Math.max(...samples.map(s => s[k])) - Math.min(...samples.map(s => s[k]));

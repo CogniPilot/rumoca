@@ -10,7 +10,6 @@ package Wreck
   import Rumoca.Marine.Harbor.ScanOccupancy;
   import Rumoca.Marine.Harbor.Bathymetry;
   import Rumoca.Marine.Harbor.hoistCableStep;
-  import Regatta = Rumoca.Marine.Sailing.RegattaBase;
   constant Real g=9.80665;
   constant Real rho=1025;
   constant Real pi=Modelica.Constants.pi;

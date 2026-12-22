@@ -86,7 +86,7 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
         x:=east+c*along[hull,panel]-s*across[hull];
         y:=north+s*along[hull,panel]+c*across[hull];
         sampled[hull,panel]:=if refine then tide
-          +Rumoca.Marine.Sailing.RegattaBase.elevationAt(wakeGrid,x-driftE,y-driftN,wakePeriod)
+          +Rumoca.Marine.Environment.elevationAt(wakeGrid,x-driftE,y-driftN,wakePeriod)
           +Rumoca.Marine.Wreck.Perception.seaHeight(windGrid,x,y)
           +Rumoca.Marine.Sailing.Sailboat.samplePanelWater({swimmer[(hull-1)*6+i] for i in 1:6},stations,nativeX[panel])
           else oldSurface[hull,min(6,panel)];

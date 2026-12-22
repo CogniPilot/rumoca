@@ -346,9 +346,9 @@ package Scenarios "The Ocean world with its vehicles and Systems placed: one loc
     end for;
     when sample(0,.1) then
       for i in 1:8 loop
-        sampledWake[i]=Rumoca.Marine.Sailing.RegattaBase.localWaveElevation(world.waves.height,world.waves.wakeHeight,receiverPosition[i,:],
+        sampledWake[i]=Rumoca.Systems.RegattaBase.localWaveElevation(world.waves.height,world.waves.wakeHeight,receiverPosition[i,:],
           {world.waves.driftE,world.waves.driftN},{boat.east,boat.north},world.waves.period)
-          +Rumoca.Marine.Sailing.RegattaBase.nearHullElevation(bowSources,bowFrame,bowSpeed,receiverPosition[i,:]);
+          +Rumoca.Systems.RegattaBase.nearHullElevation(bowSources,bowFrame,bowSpeed,receiverPosition[i,:]);
       end for;
       priorWake=if initial() then sampledWake else pre(sampledWake);
     end when;
