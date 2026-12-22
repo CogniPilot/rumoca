@@ -4,7 +4,7 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
   function trial "Dormand-Prince 5(4) endpoint, embedded error, and Shampine quartic extension"
     extends EmbeddedTrial;
   protected
-    Real k1[size(x, 1)];
+    Real k1[size(x,1)];
     Real k2[size(x, 1)];
     Real k3[size(x, 1)];
     Real k4[size(x, 1)];
@@ -13,7 +13,7 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
     Real k7[size(x, 1)];
     Real slope[size(x, 1)];
   algorithm
-    k1 := f(t, x);
+    k1 := if useFirstDerivative then firstDerivative else f(t,x);
     k2 := f(t + h / 5, x + (h / 5) * k1);
     k3 := f(t + h * (3 / 10), x + h * ((3 / 40) * k1 + (9 / 40) * k2));
     k4 := f(t + h * (4 / 5), x + h * ((44 / 45) * k1 - (56 / 15) * k2 + (32 / 9) * k3));

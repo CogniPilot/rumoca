@@ -11,7 +11,7 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
     Real slope[size(x,1)];
     Real lower[size(x,1)];
   algorithm
-    k1 := f(t,x);
+    k1 := if useFirstDerivative then firstDerivative else f(t,x);
     k2 := f(t + h / 2,x + (h / 2) * k1);
     k3 := f(t + h * (3 / 4),x + (h * (3 / 4)) * k2);
     slope := (2 / 9) * k1 + (1 / 3) * k2 + (4 / 9) * k3;

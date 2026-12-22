@@ -5,6 +5,7 @@ function adaptiveEmbeddedStep "Retry an embedded method from the accepted state"
   input EmbeddedTrial evaluateTrial;
   input Integer errorOrder(min=1) "Order of the leading term in the local error estimate";
 protected
+  Real firstDerivative[size(x,1)];
   Real error[size(x,1)];
   Real errorNorm;
   Real scaledError;
@@ -22,15 +23,16 @@ algorithm
   for i in 1:size(x,1) loop
     validSettings := validSettings and atol[i] > 0;
   end for;
-  if not validSettings then
+  if not validSettings or not (t + h > t) then
     return;
   end if;
+  firstDerivative := f(t,x);
   for trial in 1:maxTrials loop
     trialStep := suggestedStep;
     if not (t + trialStep > t) then
       break;
     end if;
-    (xNext,error,dense) := evaluateTrial(f,t,x,trialStep);
+    (xNext,error,dense) := evaluateTrial(f,t,x,trialStep,firstDerivative,true);
     errorNorm := 0;
     for i in 1:size(x,1) loop
       scaledError := abs(error[i]) / (atol[i] + rtol * max(abs(x[i]),abs(xNext[i])));
