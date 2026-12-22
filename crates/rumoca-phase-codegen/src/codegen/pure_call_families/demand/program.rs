@@ -912,18 +912,12 @@ impl<'table> Entry<'_, 'table> {
                 .map_err(|error| CodegenError::template(error.to_string()))?;
         }
         constant_booleans.retain(|argument| body.boolean_input_slot(argument.input).is_some());
-        // A private interface binds each result to its destination, so the
-        // call passes one for every result. Only diagnostic outputs the status
-        // ABI delivers may be left out: their stores are omitted.
-        if private
-            && result_demand
-                .reads
-                .iter()
-                .zip(outputs)
-                .all(|(&read, output)| {
-                    read || output.kind() != solve::SolvePureCallOutputKind::Result
-                })
-        {
+        // A private interface binds each result its caller reads to that
+        // destination. An unread output, a result included, routes the call to
+        // a definition specialized for this demand (`callee_symbol` below),
+        // where the output's slot is dropped and its store is dead, so the
+        // interface binds no address to it and the caller may pass none.
+        if private {
             view["private_call"] = Json::Bool(true);
         }
         let demand = Demand {
