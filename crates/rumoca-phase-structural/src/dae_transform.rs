@@ -112,8 +112,10 @@ pub use self::conserved_balances::expose_conserved_balance;
 pub use self::lc_repair::repairable_owner_count;
 
 /// The source with the hidden constraints a prepared system's blocks state
-/// placed (see [`lc_repair`] and [`block_dependence`]), or `None` when the
-/// source proves none. For a selection made without the reducer's own repair.
+/// placed: each algebraic block whose exact rows are linearly dependent is
+/// re-proved on the source, and the combination replaces one scalar row of its
+/// support. `None` when the source proves none. For a selection made without
+/// the reducer's own repair.
 pub fn repair_hidden_dependence(
     source: &dae::Dae,
     prepared: &PreparedDae<'_>,
