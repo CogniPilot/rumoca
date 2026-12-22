@@ -61,3 +61,28 @@ test('the model browser links the release zip of the workspace version and holds
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test('the model browser catalogs every system folder that declares a system', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-systems-'));
+  try {
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
+    const catalog = new Set(JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8')).map(item => item.id));
+    const systems = join(repo, 'modelica/Rumoca/Systems');
+    const packages = path => readdirSync(path, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && readdirSync(join(path, entry.name)).includes('package.mo'))
+      .map(entry => entry.name);
+    const declared = packages(systems).flatMap(category => packages(join(systems, category))
+      .filter(folder => readdirSync(join(systems, category, folder))
+        .some(file => file.endsWith('.mo') && /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/
+          .test(readFileSync(join(systems, category, folder, file), 'utf8'))))
+      .map(folder => `Systems.${category}.${folder}`));
+    assert.ok(declared.length > 0);
+    // A folder with a system variant is a system: it must not drop out of the
+    // catalog because its entry model went missing.
+    for (const folder of declared) {
+      assert.ok([...catalog].some(id => id.startsWith(folder + '.')), folder);
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
